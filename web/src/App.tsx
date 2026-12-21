@@ -1,5 +1,5 @@
 import { createRootRoute, createRoute, createRouter, Link, Outlet, useMatches, type RouterHistory } from "@tanstack/react-router";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect } from "react";
 
 import { QuickPeekProvider } from "@/components/quick-peek";
 import { Shell } from "@/components/shell";
@@ -8,6 +8,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { LiveProvider } from "@/hooks/use-live";
 import { StatusProvider } from "@/hooks/use-status";
 import { UnsavedGuardProvider } from "@/hooks/use-unsaved-guard";
+import { ensureFieldCatalog, useFieldCatalog } from "@/lib/field-catalog";
 import { createWorkbenchHistory } from "@/lib/hash-history";
 import { commonSearch, executionSearch, fillsSearch, parseSearch, pendingSearch, stringifySearch, workflowSearch } from "@/lib/search";
 import { tabs, workspaces, type Route, type PluginsTab, type UnitsTab } from "@/lib/workspaces";
@@ -91,6 +92,10 @@ declare module "@tanstack/react-router" {
 }
 
 function Workbench() {
+  useFieldCatalog();
+  useEffect(() => {
+    void ensureFieldCatalog();
+  }, []);
   const page = useMatches({ select: matches => matches[1]?.staticData.page ?? "overview" });
   const active = useMatches({ select: matches => matches.at(-1)?.staticData.tab }) ?? page;
   const workspace = workspaces[page];

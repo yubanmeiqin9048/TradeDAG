@@ -241,6 +241,66 @@ class AvailableFieldsResponse(Form):
     fields: tuple[AvailableField, ...] = Field(description="可用字段列表")
 
 
+class StaticFieldItem(Form):
+    """
+    工作台静态业务字段定义，由后端单一事实来源下发供前端渲染与离线推导复用。
+    """
+
+    namespace: FieldNamespace = Field(description="字段命名空间")
+    field: str = Field(description="字段标识")
+    label: str = Field(description="字段中文展示名称")
+    category: Literal[
+        "market", "source", "watchlist", "unit", "position", "trade", "open_order", "sort", "event", "computed"
+    ] = Field(description="业务分组")
+    unit: ValueUnit = Field(description="展示与输入单位提示")
+    expression_token: str = Field(description="可直接插入内联表达式的标识文本")
+    supports_security_override: bool = Field(default=False, description="是否支持指定参考证券或指数")
+    description: str = Field(default="", description="字段业务口径说明")
+
+
+class FieldCatalogGroups(Form):
+    """
+    按业务上下文分组的静态字段目录。
+    """
+
+    market: tuple[StaticFieldItem, ...] = Field(description="行情与证券资料字段")
+    source: tuple[StaticFieldItem, ...] = Field(description="选股来源字段")
+    watchlist: tuple[StaticFieldItem, ...] = Field(description="股票池入池快照字段")
+    unit: tuple[StaticFieldItem, ...] = Field(description="交易单元字段")
+    position: tuple[StaticFieldItem, ...] = Field(description="持仓字段")
+    trade: tuple[StaticFieldItem, ...] = Field(description="当日与最近成交字段")
+    open_order_summary: tuple[StaticFieldItem, ...] = Field(description="在途委托汇总字段")
+    open_order_detail: tuple[StaticFieldItem, ...] = Field(description="在途委托明细字段")
+    sort: tuple[StaticFieldItem, ...] = Field(description="上游排序结果字段")
+    event: tuple[StaticFieldItem, ...] = Field(description="委托事件字段")
+
+
+class FormulaLanguageCatalog(Form):
+    """
+    公式语言内置符号、函数参数个数及编码目录。
+    """
+
+    history: tuple[str, ...] = Field(description="历史 K 线序列字段名")
+    current_symbols: tuple[str, ...] = Field(description="非 DYNAINFO 编码的即时行情字段名")
+    fact_symbols: tuple[str, ...] = Field(description="非 FINANCE 编码的证券资料字段名")
+    position: tuple[str, ...] = Field(description="公式语言内置持仓字段名")
+    event_fields: tuple[str, ...] = Field(description="逐日事件序列字段名")
+    dynainfo_codes: tuple[int, ...] = Field(description="受支持的 DYNAINFO 整数编码")
+    finance_codes: tuple[int, ...] = Field(description="受支持的 FINANCE 整数编码")
+    arity: dict[str, int] = Field(description="函数名到固定参数个数的映射")
+    variadic_min_arity: dict[str, int] = Field(description="变长函数名到最少参数个数的映射")
+    text_functions: tuple[str, ...] = Field(description="接收文本字面量参数的函数名")
+
+
+class FieldCatalogResponse(Form):
+    """
+    运行时下发的静态业务字段与公式语言目录，避免前端硬编码或构建期二次生成。
+    """
+
+    fields: FieldCatalogGroups = Field(description="按上下文分组的静态业务字段")
+    language: FormulaLanguageCatalog = Field(description="公式语言符号与函数目录")
+
+
 class BatchTrialRequest(Form):
     """
     单股、单份持仓或工作流当前输入集合的公式/表达式批量试算请求；不写数据库、不建轮次或计划。

@@ -4,7 +4,8 @@
  * 能否校验、保存和试算仍以服务端为准，前端诊断不拦截任何操作。
  */
 
-import fieldCatalog from "@/api/field-catalog.json";
+import type { FieldCatalog } from "@/api/resources";
+import { getFieldCatalog } from "@/lib/field-catalog";
 
 export interface FunctionSpec {
   name: string;
@@ -114,12 +115,7 @@ export const KEYWORDS: readonly { name: string; summary: string }[] = [
 
 export const FIELD_GROUP_LABELS: Record<FieldGroup, string> = { history: "标准行情", position: "持仓上下文", facts: "证券资料", extension: "扩展行情" };
 
-/** 服务端 CURRENT 表支持的 DYNAINFO 编号（源自后端导出的 field-catalog.json） */
-export const DYNAINFO_CODES: readonly number[] = fieldCatalog.language.dynainfo_codes;
-/** 服务端 FACTS 表支持的 FINANCE 编号（源自后端导出的 field-catalog.json） */
-export const FINANCE_CODES: readonly number[] = fieldCatalog.language.finance_codes;
-
-interface FieldSnippet {
+export interface FieldSnippet {
   label: string;
   detail: string;
   keywords: readonly string[];
@@ -140,14 +136,34 @@ const SNIPPET_EXTRA_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
   "FINANCE(42)": ["上市天数", "上市"],
 };
 
-/** 通达信带编号基础字段的补全项，直接由后端市场字段目录生成，支持按中文业务词检索 */
-export const FIELD_SNIPPETS: readonly FieldSnippet[] = fieldCatalog.fields.market
-  .filter((spec) => spec.expression_token.startsWith("DYNAINFO(") || spec.expression_token.startsWith("FINANCE("))
-  .map((spec) => ({
-    label: spec.expression_token,
-    detail: `${spec.expression_token.startsWith("FINANCE(") ? "证券资料" : "即时行情"} · ${spec.label}（${spec.description}）`,
-    keywords: [spec.label, ...(SNIPPET_EXTRA_KEYWORDS[spec.expression_token] ?? [])],
-  }));
+let cachedSnippetCatalog: FieldCatalog | null = null;
+let cachedSnippets: readonly FieldSnippet[] = [];
+
+/** 服务端 CURRENT 表支持的 DYNAINFO 编号（运行时来自 GET /api/workbench/field-catalog） */
+export function getDynainfoCodes(): readonly number[] {
+  return getFieldCatalog().language.dynainfo_codes;
+}
+
+/** 服务端 FACTS 表支持的 FINANCE 编号（运行时来自 GET /api/workbench/field-catalog） */
+export function getFinanceCodes(): readonly number[] {
+  return getFieldCatalog().language.finance_codes;
+}
+
+/** 通达信带编号基础字段的补全项，直接由后端市场字段目录实时生成，支持按中文业务词检索 */
+export function getFieldSnippets(): readonly FieldSnippet[] {
+  const catalog = getFieldCatalog();
+  if (cachedSnippetCatalog !== catalog) {
+    cachedSnippetCatalog = catalog;
+    cachedSnippets = catalog.fields.market
+      .filter((spec) => spec.expression_token.startsWith("DYNAINFO(") || spec.expression_token.startsWith("FINANCE("))
+      .map((spec) => ({
+        label: spec.expression_token,
+        detail: `${spec.expression_token.startsWith("FINANCE(") ? "证券资料" : "即时行情"} · ${spec.label}（${spec.description}）`,
+        keywords: [spec.label, ...(SNIPPET_EXTRA_KEYWORDS[spec.expression_token] ?? [])],
+      }));
+  }
+  return cachedSnippets;
+}
 
 const up = (s: string) => s.toUpperCase();
 const FUNCTION_MAP = new Map(FUNCTIONS.map((spec) => [spec.name, spec]));
@@ -308,16 +324,18 @@ function reportCallClosing(
   } else if (count !== spec.params.length) {
     flag(call.name, `${spec.name} 需要 ${spec.params.length} 个参数，当前 ${count} 个`);
   } else if (spec.name === "DYNAINFO") {
+    const dynainfoCodes = getDynainfoCodes();
     const args = sig.slice(call.open + 1, closingIndex);
     const code = args.length === 1 && args[0]?.kind === "number" ? Number(args[0].text) : NaN;
-    if (!DYNAINFO_CODES.includes(code)) {
-      flag(call.name, `DYNAINFO 的编号只能是 ${DYNAINFO_CODES.join("、")}`);
+    if (dynainfoCodes.length > 0 && !dynainfoCodes.includes(code)) {
+      flag(call.name, `DYNAINFO 的编号只能是 ${dynainfoCodes.join("、")}`);
     }
   } else if (spec.name === "FINANCE") {
+    const financeCodes = getFinanceCodes();
     const args = sig.slice(call.open + 1, closingIndex);
     const code = args.length === 1 && args[0]?.kind === "number" ? Number(args[0].text) : NaN;
-    if (!FINANCE_CODES.includes(code)) {
-      flag(call.name, `FINANCE 的编号只能是 ${FINANCE_CODES.join("、")}`);
+    if (financeCodes.length > 0 && !financeCodes.includes(code)) {
+      flag(call.name, `FINANCE 的编号只能是 ${financeCodes.join("、")}`);
     }
   }
 }
@@ -542,7 +560,7 @@ export function completionsFor(
       keywords: spec.keywords,
     });
   }
-  for (const snippet of FIELD_SNIPPETS) {
+  for (const snippet of getFieldSnippets()) {
     candidates.push({
       label: snippet.label,
       kind: "field",

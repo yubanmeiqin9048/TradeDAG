@@ -1,7 +1,5 @@
-import json
-from pathlib import Path
-
 from api.application import field_catalog_contract
+from api.workflows import field_catalog
 from factors.language import CURRENT, FACTS, HISTORY, POSITION
 from scheduler.fields import (
     BUILTIN_EXPRESSION_FIELD_MAP,
@@ -16,15 +14,10 @@ from scheduler.fields import (
     WATCHLIST_FIELD_SPECS,
 )
 
-ROOT = Path(__file__).resolve().parents[1]
-CATALOG_PATH = ROOT / "web" / "src" / "api" / "field-catalog.json"
 
-
-def test_web_field_catalog_matches_backend_contract() -> None:
-    assert CATALOG_PATH.is_file(), "缺少 web/src/api/field-catalog.json，请运行 npm --prefix web run contract 生成"
-    actual = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
-    expected = field_catalog_contract()
-    assert actual == expected, "字段或公式语言目录已变更，请运行 npm --prefix web run contract 重新同步"
+def test_field_catalog_endpoint_matches_backend_contract() -> None:
+    response = field_catalog().model_dump(mode="json")
+    assert response == field_catalog_contract()
 
 
 def test_market_field_tokens_exist_in_formula_language() -> None:

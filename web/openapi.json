@@ -3938,6 +3938,97 @@
         }
       }
     },
+    "/api/workbench/field-catalog": {
+      "get": {
+        "tags": [
+          "P04"
+        ],
+        "summary": "Field Catalog",
+        "operationId": "field_catalog",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FieldCatalogResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workbench/node-types": {
       "get": {
         "tags": [
@@ -18320,6 +18411,126 @@
         "title": "FeeRule",
         "description": "A 股交易费用按同一原单的累计成交金额计算，各项分别四舍五入到分。\n写入时由字段约束拒绝负数和非有限值，计算时不再重验。"
       },
+      "FieldCatalogGroups": {
+        "properties": {
+          "market": {
+            "items": {
+              "$ref": "#/components/schemas/StaticFieldItem"
+            },
+            "type": "array",
+            "title": "Market",
+            "description": "行情与证券资料字段"
+          },
+          "source": {
+            "items": {
+              "$ref": "#/components/schemas/StaticFieldItem"
+            },
+            "type": "array",
+            "title": "Source",
+            "description": "选股来源字段"
+          },
+          "watchlist": {
+            "items": {
+              "$ref": "#/components/schemas/StaticFieldItem"
+            },
+            "type": "array",
+            "title": "Watchlist",
+            "description": "股票池入池快照字段"
+          },
+          "unit": {
+            "items": {
+              "$ref": "#/components/schemas/StaticFieldItem"
+            },
+            "type": "array",
+            "title": "Unit",
+            "description": "交易单元字段"
+          },
+          "position": {
+            "items": {
+              "$ref": "#/components/schemas/StaticFieldItem"
+            },
+            "type": "array",
+            "title": "Position",
+            "description": "持仓字段"
+          },
+          "trade": {
+            "items": {
+              "$ref": "#/components/schemas/StaticFieldItem"
+            },
+            "type": "array",
+            "title": "Trade",
+            "description": "当日与最近成交字段"
+          },
+          "open_order_summary": {
+            "items": {
+              "$ref": "#/components/schemas/StaticFieldItem"
+            },
+            "type": "array",
+            "title": "Open Order Summary",
+            "description": "在途委托汇总字段"
+          },
+          "open_order_detail": {
+            "items": {
+              "$ref": "#/components/schemas/StaticFieldItem"
+            },
+            "type": "array",
+            "title": "Open Order Detail",
+            "description": "在途委托明细字段"
+          },
+          "sort": {
+            "items": {
+              "$ref": "#/components/schemas/StaticFieldItem"
+            },
+            "type": "array",
+            "title": "Sort",
+            "description": "上游排序结果字段"
+          },
+          "event": {
+            "items": {
+              "$ref": "#/components/schemas/StaticFieldItem"
+            },
+            "type": "array",
+            "title": "Event",
+            "description": "委托事件字段"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "market",
+          "source",
+          "watchlist",
+          "unit",
+          "position",
+          "trade",
+          "open_order_summary",
+          "open_order_detail",
+          "sort",
+          "event"
+        ],
+        "title": "FieldCatalogGroups",
+        "description": "按业务上下文分组的静态字段目录。"
+      },
+      "FieldCatalogResponse": {
+        "properties": {
+          "fields": {
+            "$ref": "#/components/schemas/FieldCatalogGroups",
+            "description": "按上下文分组的静态业务字段"
+          },
+          "language": {
+            "$ref": "#/components/schemas/FormulaLanguageCatalog",
+            "description": "公式语言符号与函数目录"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "fields",
+          "language"
+        ],
+        "title": "FieldCatalogResponse",
+        "description": "运行时下发的静态业务字段与公式语言目录，避免前端硬编码或构建期二次生成。"
+      },
       "FieldNamespace": {
         "type": "string",
         "enum": [
@@ -18862,6 +19073,106 @@
         ],
         "title": "FormulaCondition",
         "description": "命名输出分别比较后合并；仅筛选公式直接取末尾条件。不可计算不视为条件不满足。"
+      },
+      "FormulaLanguageCatalog": {
+        "properties": {
+          "history": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "History",
+            "description": "历史 K 线序列字段名"
+          },
+          "current_symbols": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Current Symbols",
+            "description": "非 DYNAINFO 编码的即时行情字段名"
+          },
+          "fact_symbols": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Fact Symbols",
+            "description": "非 FINANCE 编码的证券资料字段名"
+          },
+          "position": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Position",
+            "description": "公式语言内置持仓字段名"
+          },
+          "event_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Event Fields",
+            "description": "逐日事件序列字段名"
+          },
+          "dynainfo_codes": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Dynainfo Codes",
+            "description": "受支持的 DYNAINFO 整数编码"
+          },
+          "finance_codes": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Finance Codes",
+            "description": "受支持的 FINANCE 整数编码"
+          },
+          "arity": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Arity",
+            "description": "函数名到固定参数个数的映射"
+          },
+          "variadic_min_arity": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Variadic Min Arity",
+            "description": "变长函数名到最少参数个数的映射"
+          },
+          "text_functions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Text Functions",
+            "description": "接收文本字面量参数的函数名"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "history",
+          "current_symbols",
+          "fact_symbols",
+          "position",
+          "event_fields",
+          "dynainfo_codes",
+          "finance_codes",
+          "arity",
+          "variadic_min_arity",
+          "text_functions"
+        ],
+        "title": "FormulaLanguageCatalog",
+        "description": "公式语言内置符号、函数参数个数及编码目录。"
       },
       "FormulaOutputValue-Input": {
         "properties": {
@@ -27950,6 +28261,74 @@
         ],
         "title": "Stamp",
         "description": "固定输入身份和采集依据。received_at 是成功接收时点。盘口的 source_time 和 sequence\n仅填写可核实的市场更新时间和当日递增序号，两者均缺失时用 identity_problem 说明。"
+      },
+      "StaticFieldItem": {
+        "properties": {
+          "namespace": {
+            "$ref": "#/components/schemas/FieldNamespace",
+            "description": "字段命名空间"
+          },
+          "field": {
+            "type": "string",
+            "title": "Field",
+            "description": "字段标识"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "字段中文展示名称"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "market",
+              "source",
+              "watchlist",
+              "unit",
+              "position",
+              "trade",
+              "open_order",
+              "sort",
+              "event",
+              "computed"
+            ],
+            "title": "Category",
+            "description": "业务分组"
+          },
+          "unit": {
+            "$ref": "#/components/schemas/ValueUnit",
+            "description": "展示与输入单位提示"
+          },
+          "expression_token": {
+            "type": "string",
+            "title": "Expression Token",
+            "description": "可直接插入内联表达式的标识文本"
+          },
+          "supports_security_override": {
+            "type": "boolean",
+            "title": "Supports Security Override",
+            "description": "是否支持指定参考证券或指数",
+            "default": false
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "description": "字段业务口径说明",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "namespace",
+          "field",
+          "label",
+          "category",
+          "unit",
+          "expression_token"
+        ],
+        "title": "StaticFieldItem",
+        "description": "工作台静态业务字段定义，由后端单一事实来源下发供前端渲染与离线推导复用。"
       },
       "StockTraceMatch": {
         "properties": {

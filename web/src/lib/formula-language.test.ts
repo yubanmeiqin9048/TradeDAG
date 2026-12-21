@@ -1,20 +1,19 @@
 // @vitest-environment node
-import fieldCatalog from "@/api/field-catalog.json";
+import { getFieldCatalog, getFieldLabelMap } from "./field-catalog";
 import {
   analyzeFormula,
   completionContext,
   completionsFor,
-  DYNAINFO_CODES,
-  FIELD_SNIPPETS,
   FIELDS,
-  FINANCE_CODES,
   formulaInputRequirement,
   FUNCTIONS,
+  getDynainfoCodes,
+  getFieldSnippets,
+  getFinanceCodes,
   lineColumnAt,
   offsetAt,
   signatureAt,
 } from "./formula-language";
-import { FIELD_LABEL_BY_KEY } from "./graph";
 import { syncOutputs, syncParameters } from "../pages/formulas";
 
 const kinds = (text: string) =>
@@ -303,10 +302,11 @@ describe("内联表达式模式与上下文动态字段", () => {
   });
 });
 
-describe("与后端字段及公式语言目录同步", () => {
+describe("与后端字段及公式语言目录实时同步", () => {
   it("函数表名称、参数个数与变长下限与后端 ARITY 严格一致", () => {
-    const arity = fieldCatalog.language.arity as Record<string, number>;
-    const variadic = fieldCatalog.language.variadic_min_arity as Record<string, number>;
+    const fieldCatalog = getFieldCatalog();
+    const arity = fieldCatalog.language.arity;
+    const variadic = fieldCatalog.language.variadic_min_arity;
     expect(FUNCTIONS.map((f) => f.name).sort()).toEqual(Object.keys(arity).sort());
     for (const fn of FUNCTIONS) {
       expect(fn.params.length).toBe(arity[fn.name]);
@@ -315,6 +315,7 @@ describe("与后端字段及公式语言目录同步", () => {
   });
 
   it("语言内置字段与分组与后端 language 目录严格一致", () => {
+    const fieldCatalog = getFieldCatalog();
     const expectedGroups = new Map<string, string>();
     for (const name of fieldCatalog.language.history) expectedGroups.set(name, "history");
     for (const name of fieldCatalog.language.current_symbols) expectedGroups.set(name, "facts");
@@ -329,16 +330,17 @@ describe("与后端字段及公式语言目录同步", () => {
   });
 
   it("编号补全项与标签映射完整覆盖后端静态字段目录", () => {
+    const fieldCatalog = getFieldCatalog();
     const expectedSnippets = [
-      ...DYNAINFO_CODES.map((code) => `DYNAINFO(${code})`),
-      ...FINANCE_CODES.map((code) => `FINANCE(${code})`),
+      ...getDynainfoCodes().map((code) => `DYNAINFO(${code})`),
+      ...getFinanceCodes().map((code) => `FINANCE(${code})`),
     ].sort();
-    expect(FIELD_SNIPPETS.map((s) => s.label).sort()).toEqual(expectedSnippets);
+    expect(getFieldSnippets().map((s) => s.label).sort()).toEqual(expectedSnippets);
 
     const allStaticKeys = Object.values(fieldCatalog.fields)
       .flat()
       .map((f) => `${f.namespace}:${f.field}`)
       .sort();
-    expect(Object.keys(FIELD_LABEL_BY_KEY).sort()).toEqual(allStaticKeys);
+    expect(Object.keys(getFieldLabelMap()).sort()).toEqual(allStaticKeys);
   });
 });

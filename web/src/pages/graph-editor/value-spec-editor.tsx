@@ -15,13 +15,13 @@ import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { NumberInput } from "@/components/ui/number-input";
+import { fieldLabel, useFieldCatalog } from "@/lib/field-catalog";
 import type { ExternalFieldSpec } from "@/lib/formula-language";
 import {
   collectAvailableFieldsLocal,
   constantOperand,
   defaultInputs,
   expressionOperand,
-  FIELD_LABEL_BY_KEY,
   fieldRefOperand,
   formulaOperand,
   SET_STAT_LABELS,
@@ -110,12 +110,13 @@ export function useAvailableFields(
   editorContext: EditorContext | undefined,
   fieldIndex?: number | null,
 ): AvailableField[] {
+  const catalog = useFieldCatalog();
   const local = useMemo(() => {
     if (!editorContext?.graph || !editorContext.nodeId) {
       return collectAvailableFieldsLocal({ nodes: [], edges: [] }, "", fieldIndex);
     }
     return collectAvailableFieldsLocal(editorContext.graph, editorContext.nodeId, fieldIndex);
-  }, [editorContext?.graph, editorContext?.nodeId, fieldIndex]);
+  }, [catalog, editorContext?.graph, editorContext?.nodeId, fieldIndex]);
 
   const [remote, setRemote] = useState<AvailableField[] | null>(null);
   const graphKey = useMemo(
@@ -537,7 +538,7 @@ export function MissingFallbackEditor({
       : mode === "constant"
         ? `固定值 ${toUnitDisplayValue(constVal, constUnit)}${VALUE_UNIT_SUFFIX[constUnit]}`
         : fallback && typeof fallback !== "number" && fallback.kind === "field"
-          ? `替代 ${FIELD_LABEL_BY_KEY[`${fallback.namespace}:${fallback.field}`] ?? fallback.field}`
+          ? `替代 ${fieldLabel(fallback.namespace, fallback.field) ?? fallback.field}`
           : "替代字段";
 
   return (
@@ -1171,7 +1172,7 @@ function FieldRefSubEditor({
   );
   const currentLabel =
     matched?.display_label ??
-    FIELD_LABEL_BY_KEY[`${value.namespace}:${value.field}`] ??
+    fieldLabel(value.namespace, value.field) ??
     (value.field || "未选字段");
   const supportsSecurity =
     matched?.supports_security_override ?? value.namespace === "market";

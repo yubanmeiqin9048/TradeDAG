@@ -162,16 +162,11 @@ def field_catalog_contract() -> dict[str, Any]:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="从真实路由导出工作台 OpenAPI 与字段目录合同，不启动运行现场")
-    parser.add_argument("--output", type=Path, help="输出 OpenAPI UTF-8 JSON 文件；未指定输出路径时输出到标准输出")
-    parser.add_argument("--catalog", type=Path, help="输出字段与公式语言目录 UTF-8 JSON 文件")
+    parser = argparse.ArgumentParser(description="从真实路由导出工作台 OpenAPI，不启动运行现场")
+    parser.add_argument("--output", type=Path, help="输出 UTF-8 JSON 文件；省略时输出到标准输出")
     args = parser.parse_args()
-    if args.catalog:
-        catalog_doc = json.dumps(field_catalog_contract(), ensure_ascii=False, indent=2) + "\n"
-        args.catalog.write_text(catalog_doc, encoding="utf-8")
-    if args.output or not args.catalog:
-        document = json.dumps(openapi_contract(), ensure_ascii=False, indent=2) + "\n"
-        if args.output:
-            args.output.write_text(document, encoding="utf-8")
-        else:
-            print(document, end="")
+    document = json.dumps(openapi_contract(), ensure_ascii=False, indent=2) + "\n"
+    if args.output:
+        args.output.write_text(document, encoding="utf-8")
+    else:
+        print(document, end="")

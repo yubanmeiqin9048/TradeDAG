@@ -12,6 +12,7 @@ from api.forms import (
     AvailableFieldsResponse,
     DryRunRequest,
     DryRunResetRequest,
+    FieldCatalogResponse,
     Name,
     NodeType,
     Permission,
@@ -77,8 +78,9 @@ from contracts.workflows import (
     default_trade_pricing,
     node_ports,
 )
+from factors.language import language_catalog
 from scheduler.dry_run import DryRunEventInput
-from scheduler.fields import collect_available_fields
+from scheduler.fields import collect_available_fields, static_field_catalog
 from scheduler.service import WorkflowService
 
 type Offset = Annotated[int, Query(ge=0)]
@@ -92,6 +94,11 @@ async def _workflows(request: Request) -> WorkflowService:
 type WorkflowsDep = Annotated[WorkflowService, Depends(_workflows)]
 
 router = APIRouter(prefix="/api/workbench", tags=["P04"])
+
+
+@router.get("/field-catalog", operation_id="field_catalog")
+def field_catalog() -> FieldCatalogResponse:
+    return FieldCatalogResponse.model_validate({"fields": static_field_catalog(), "language": language_catalog()})
 
 
 @router.get("/node-types", operation_id="node_types")

@@ -580,6 +580,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/field-catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Field Catalog */
+        get: operations["field_catalog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/node-types": {
         parameters: {
             query?: never;
@@ -4182,6 +4199,72 @@ export interface components {
              */
             stamp_tax_rate: string;
         };
+        /**
+         * FieldCatalogGroups
+         * @description 按业务上下文分组的静态字段目录。
+         */
+        FieldCatalogGroups: {
+            /**
+             * Market
+             * @description 行情与证券资料字段
+             */
+            market: components["schemas"]["StaticFieldItem"][];
+            /**
+             * Source
+             * @description 选股来源字段
+             */
+            source: components["schemas"]["StaticFieldItem"][];
+            /**
+             * Watchlist
+             * @description 股票池入池快照字段
+             */
+            watchlist: components["schemas"]["StaticFieldItem"][];
+            /**
+             * Unit
+             * @description 交易单元字段
+             */
+            unit: components["schemas"]["StaticFieldItem"][];
+            /**
+             * Position
+             * @description 持仓字段
+             */
+            position: components["schemas"]["StaticFieldItem"][];
+            /**
+             * Trade
+             * @description 当日与最近成交字段
+             */
+            trade: components["schemas"]["StaticFieldItem"][];
+            /**
+             * Open Order Summary
+             * @description 在途委托汇总字段
+             */
+            open_order_summary: components["schemas"]["StaticFieldItem"][];
+            /**
+             * Open Order Detail
+             * @description 在途委托明细字段
+             */
+            open_order_detail: components["schemas"]["StaticFieldItem"][];
+            /**
+             * Sort
+             * @description 上游排序结果字段
+             */
+            sort: components["schemas"]["StaticFieldItem"][];
+            /**
+             * Event
+             * @description 委托事件字段
+             */
+            event: components["schemas"]["StaticFieldItem"][];
+        };
+        /**
+         * FieldCatalogResponse
+         * @description 运行时下发的静态业务字段与公式语言目录，避免前端硬编码或构建期二次生成。
+         */
+        FieldCatalogResponse: {
+            /** @description 按上下文分组的静态业务字段 */
+            fields: components["schemas"]["FieldCatalogGroups"];
+            /** @description 公式语言符号与函数目录 */
+            language: components["schemas"]["FormulaLanguageCatalog"];
+        };
         /** @enum {string} */
         FieldNamespace: "market" | "source" | "watchlist" | "watchlist_field" | "unit" | "position" | "trade" | "open_order" | "event" | "computed" | "sort";
         /**
@@ -4473,6 +4556,66 @@ export interface components {
              * @constant
              */
             kind: "formula";
+        };
+        /**
+         * FormulaLanguageCatalog
+         * @description 公式语言内置符号、函数参数个数及编码目录。
+         */
+        FormulaLanguageCatalog: {
+            /**
+             * History
+             * @description 历史 K 线序列字段名
+             */
+            history: string[];
+            /**
+             * Current Symbols
+             * @description 非 DYNAINFO 编码的即时行情字段名
+             */
+            current_symbols: string[];
+            /**
+             * Fact Symbols
+             * @description 非 FINANCE 编码的证券资料字段名
+             */
+            fact_symbols: string[];
+            /**
+             * Position
+             * @description 公式语言内置持仓字段名
+             */
+            position: string[];
+            /**
+             * Event Fields
+             * @description 逐日事件序列字段名
+             */
+            event_fields: string[];
+            /**
+             * Dynainfo Codes
+             * @description 受支持的 DYNAINFO 整数编码
+             */
+            dynainfo_codes: number[];
+            /**
+             * Finance Codes
+             * @description 受支持的 FINANCE 整数编码
+             */
+            finance_codes: number[];
+            /**
+             * Arity
+             * @description 函数名到固定参数个数的映射
+             */
+            arity: {
+                [key: string]: number;
+            };
+            /**
+             * Variadic Min Arity
+             * @description 变长函数名到最少参数个数的映射
+             */
+            variadic_min_arity: {
+                [key: string]: number;
+            };
+            /**
+             * Text Functions
+             * @description 接收文本字面量参数的函数名
+             */
+            text_functions: string[];
         };
         /**
          * FormulaOutputValue
@@ -9123,6 +9266,49 @@ export interface components {
             identity_problem?: string | null;
         };
         /**
+         * StaticFieldItem
+         * @description 工作台静态业务字段定义，由后端单一事实来源下发供前端渲染与离线推导复用。
+         */
+        StaticFieldItem: {
+            /** @description 字段命名空间 */
+            namespace: components["schemas"]["FieldNamespace"];
+            /**
+             * Field
+             * @description 字段标识
+             */
+            field: string;
+            /**
+             * Label
+             * @description 字段中文展示名称
+             */
+            label: string;
+            /**
+             * Category
+             * @description 业务分组
+             * @enum {string}
+             */
+            category: "market" | "source" | "watchlist" | "unit" | "position" | "trade" | "open_order" | "sort" | "event" | "computed";
+            /** @description 展示与输入单位提示 */
+            unit: components["schemas"]["ValueUnit"];
+            /**
+             * Expression Token
+             * @description 可直接插入内联表达式的标识文本
+             */
+            expression_token: string;
+            /**
+             * Supports Security Override
+             * @description 是否支持指定参考证券或指数
+             * @default false
+             */
+            supports_security_override: boolean;
+            /**
+             * Description
+             * @description 字段业务口径说明
+             * @default
+             */
+            description: string;
+        };
+        /**
          * StockTraceMatch
          * @description 按代码或名称命中的单只证券在本轮的完整跨分支轨迹与各交易单元交易结果。
          */
@@ -13766,6 +13952,89 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WatchlistMutationResult"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    field_catalog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FieldCatalogResponse"];
                 };
             };
             /** @description 正文无法解析 */

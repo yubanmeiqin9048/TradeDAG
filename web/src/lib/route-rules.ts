@@ -5,10 +5,10 @@
  * 画布卡片、属性面板与图编辑器共用此模块，避免逻辑漂移。
  */
 import type { Definition } from "@/api/resources";
+import { fieldLabel } from "@/lib/field-catalog";
 import {
   defaultConfirmation,
   emptyConditionGroup,
-  FIELD_LABEL_BY_KEY,
   isScalarFieldRef,
   isSignalOperand,
   isSignalOutput,
@@ -79,7 +79,7 @@ export function fieldOperandText(op: Extract<NumericOperand, { kind: "field" }>)
   const base =
     op.namespace === "computed"
       ? op.field || "未选计算字段"
-      : FIELD_LABEL_BY_KEY[`${op.namespace}:${op.field}`] ?? (op.field || "未选字段");
+      : fieldLabel(op.namespace, op.field) ?? (op.field || "未选字段");
   const sec = op.security ? `${op.security.market}.${op.security.code}.` : "";
   if (op.namespace === "position" && op.unit_scope === "fixed" && op.unit_id) {
     return `${sec}${base}(固定单元)`;

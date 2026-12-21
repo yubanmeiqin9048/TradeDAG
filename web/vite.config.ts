@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import path from "node:path";
@@ -21,6 +22,24 @@ function syncGeneratedThemeBootstrap(): void {
 
 function rewriteOriginForSameOriginBackend(request: { setHeader(name: string, value: string): void }): void {
   request.setHeader("origin", backendOrigin);
+}
+
+function loadFieldCatalogForVitest(): Record<string, string> {
+  if (!vitestDisablesCssProcessing) return {};
+  const root = path.resolve(__dirname, "..");
+  const venvPython = path.join(root, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
+  const python = process.env.WORKBENCH_PYTHON ?? (existsSync(venvPython) ? venvPython : process.platform === "win32" ? "python" : "python3");
+  const result = spawnSync(
+    python,
+    ["-c", "import json; from api.application import field_catalog_contract; print(json.dumps(field_catalog_contract(), ensure_ascii=False))"],
+    { cwd: root, encoding: "utf8", env: { ...process.env, PYTHONUTF8: "1" }, maxBuffer: 10 * 1024 * 1024 },
+  );
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    throw new Error(`加载后端字段目录失败（${python}）:\n${result.stderr}`);
+  }
+  JSON.parse(result.stdout);
+  return { __TRADEDAG_FIELD_CATALOG__: result.stdout.trim() };
 }
 
 syncGeneratedThemeBootstrap();
@@ -67,5 +86,6 @@ export default defineConfig({
     setupFiles: "./src/test/setup.ts",
     css: false,
     restoreMocks: true,
+    env: loadFieldCatalogForVitest(),
   },
 });

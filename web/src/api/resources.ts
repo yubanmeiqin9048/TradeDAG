@@ -105,6 +105,8 @@ export type ComputedValue = S["ComputedValue"];
 export type AvailableField = S["AvailableField"];
 export type AvailableFieldsRequest = S["AvailableFieldsRequest"];
 export type AvailableFieldsResponse = S["AvailableFieldsResponse"];
+export type StaticFieldItem = S["StaticFieldItem"];
+export type FieldCatalog = S["FieldCatalogResponse"];
 export type WatchlistLifetime = S["WatchlistLifetime"];
 export type WatchlistWriteOperation = S["WatchlistWriteOperation"];
 export type WatchlistSnapshotField = S["WatchlistSnapshotField-Output"];
@@ -256,6 +258,7 @@ export const api = {
   deletePreset: (formulaId: string, presetId: string) =>
     write<Preset>("DELETE", `/formulas/${seg(formulaId)}/presets/${seg(presetId)}`),
 
+  fieldCatalog: (signal?: AbortSignal) => get<FieldCatalog>("/field-catalog", undefined, signal),
   nodeTypes: (signal?: AbortSignal) => get<NodeType[]>("/node-types", undefined, signal),
   strategies: (signal?: AbortSignal) => get<StrategyGroup[]>("/strategies", undefined, signal),
   createWorkflow: (name: string) => write<Workflow>("POST", "/workflows", { name }),

@@ -103,9 +103,9 @@ import { Tip } from "@/components/ui/tooltip";
 import { isUncertain, useAction, useCommand } from "@/hooks/use-command";
 import { usePoll } from "@/hooks/use-poll";
 import { Link, linkOptions, useMatch, useNavigate, useSearch } from "@tanstack/react-router";
+import { fieldLabel } from "@/lib/field-catalog";
 import { beijingDateTime, beijingTime, decimal, shares, shortId, yuan } from "@/lib/format";
 import {
-  FIELD_LABEL_BY_KEY,
   ROUTE_INCOMPUTABLE_PORT_ID,
   ROUTE_OTHER_PORT_ID,
   SET_STAT_LABELS,
@@ -2306,7 +2306,7 @@ function operandLabel(op: AnyValueSpec, snaps?: FormulaSnapshot[]): string {
     const base =
       op.namespace === "computed"
         ? op.field || "计算字段"
-        : FIELD_LABEL_BY_KEY[`${op.namespace}:${op.field}`] ?? op.field;
+        : fieldLabel(op.namespace, op.field) ?? op.field;
     const sec = op.security ? `${op.security.market}.${op.security.code}.` : "";
     return `${sec}${base}`;
   }

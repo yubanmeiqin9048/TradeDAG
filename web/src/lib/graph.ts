@@ -3,9 +3,9 @@
  * 后端仍是最终裁决，校验或保存返回的 Problem 按 node_id / edge_id 定位回画布。
  * 与后端不同：收集全部问题而不是在第一处停止；目录可用时校验公式的适用范围与输出选择。
  */
-import fieldCatalog from "@/api/field-catalog.json";
-import type { AvailableField, Definition } from "@/api/resources";
+import type { AvailableField, Definition, FieldCatalog, StaticFieldItem } from "@/api/resources";
 import type { components } from "@/api/schema";
+import { getFieldCatalog } from "@/lib/field-catalog";
 
 type S = components["schemas"];
 
@@ -1421,36 +1421,41 @@ const decimal = (v: unknown): number | null => {
 };
 type FormulaCatalogEntry = Pick<Definition, "formula_id" | "outputs"> & Partial<Pick<Definition, "text">>;
 
-type StaticCatalogField = Omit<AvailableField, "display_label" | "disambiguate_source">;
-const STATIC_FIELDS = fieldCatalog.fields as Record<keyof typeof fieldCatalog.fields, readonly StaticCatalogField[]>;
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-const DATA_SYMBOL_RE = new RegExp(
-  `(?:^|[^\\p{L}\\p{N}_])(?:${[
-    ...fieldCatalog.language.history,
-    ...fieldCatalog.language.current_symbols,
-    ...fieldCatalog.language.fact_symbols,
-    ...fieldCatalog.language.position,
-    ...fieldCatalog.language.event_fields,
-    ...fieldCatalog.language.text_functions,
-    "DYNAINFO",
-    "FINANCE",
-    "BARSCOUNT",
-    "BARSLASTCOUNT",
-  ]
-    .map(escapeRegExp)
-    .join("|")})(?![\\p{L}\\p{N}_])`,
-  "iu",
-);
+let cachedRegexCatalog: FieldCatalog | null = null;
+let cachedDataSymbolRe: RegExp | null = null;
+let cachedUnscopedPositionExprRe: RegExp | null = null;
 
-const UNSCOPED_POSITION_EXPR_RE = new RegExp(
-  `(?:${[...STATIC_FIELDS.position.map((f) => f.expression_token), "POSITION_"].map(escapeRegExp).join("|")})`,
-  "i",
-);
+function ensureCatalogRegexes(): { dataSymbolRe: RegExp; unscopedPositionExprRe: RegExp } {
+  const catalog = getFieldCatalog();
+  if (cachedRegexCatalog !== catalog || !cachedDataSymbolRe || !cachedUnscopedPositionExprRe) {
+    cachedRegexCatalog = catalog;
+    const dataSymbols = [
+      ...catalog.language.history,
+      ...catalog.language.current_symbols,
+      ...catalog.language.fact_symbols,
+      ...catalog.language.position,
+      ...catalog.language.event_fields,
+      ...catalog.language.text_functions,
+      "DYNAINFO",
+      "FINANCE",
+      "BARSCOUNT",
+      "BARSLASTCOUNT",
+    ];
+    cachedDataSymbolRe = new RegExp(
+      `(?:^|[^\\p{L}\\p{N}_])(?:${dataSymbols.map(escapeRegExp).join("|")})(?![\\p{L}\\p{N}_])`,
+      "iu",
+    );
+    const posSymbols = [...catalog.fields.position.map((f) => f.expression_token), "POSITION_"];
+    cachedUnscopedPositionExprRe = new RegExp(`(?:${posSymbols.map(escapeRegExp).join("|")})`, "i");
+  }
+  return { dataSymbolRe: cachedDataSymbolRe, unscopedPositionExprRe: cachedUnscopedPositionExprRe };
+}
 
 function exprHasMemberData(expr: string): boolean {
   const cleaned = expr.replace(/\{[^}]*\}/g, " ").replace(/'[^'\r\n]*'|"[^"\r\n]*"/g, "''");
-  return DATA_SYMBOL_RE.test(cleaned);
+  return ensureCatalogRegexes().dataSymbolRe.test(cleaned);
 }
 
 /**
@@ -1853,7 +1858,7 @@ function validateOperand(
     if (!op.text.trim()) {
       at("表达式不能为空", "text", portId);
     }
-    if (rejectUnscopedPosition && UNSCOPED_POSITION_EXPR_RE.test(op.text)) {
+    if (rejectUnscopedPosition && ensureCatalogRegexes().unscopedPositionExprRe.test(op.text)) {
       at("多单元持仓排序不能直接引用未指定单元的持仓字段，请指定固定单元或先用计算节点生成综合值", "terms", portId);
     }
     if (op.security && !isMarketReferenceCode(op.security.market, op.security.code)) {
@@ -3227,12 +3232,6 @@ export function computeNodeEmittedFields(
   return deduplicateComputedMeta(out);
 }
 
-export const FIELD_LABEL_BY_KEY: Record<string, string> = Object.fromEntries(
-  Object.values(STATIC_FIELDS)
-    .flat()
-    .map((f) => [`${f.namespace}:${f.field}`, f.label]),
-);
-
 /**
  * 本地草稿可用字段收集器（与后端 scheduler/fields.py 口径一致），供编辑器即时展示或离线单元测试使用。
  * 同源计算字段自动去重，仅在异源同名冲突时附加来源节点标签。
@@ -3387,32 +3386,33 @@ export function collectAvailableFieldsLocal(
       description: collide ? `来自「${item.source_node_name}」的命名计算字段` : "命名计算字段",
     });
   }
-  const pushStatic = (specs: readonly StaticCatalogField[]) => {
+  const staticFields = getFieldCatalog().fields;
+  const pushStatic = (specs: readonly StaticFieldItem[]) => {
     for (const spec of specs) {
       fields.push({ ...spec, display_label: spec.label, disambiguate_source: false });
     }
   };
-  pushStatic(STATIC_FIELDS.market);
+  pushStatic(staticFields.market);
   if (hasStrategyHitCount) {
-    pushStatic(STATIC_FIELDS.source);
+    pushStatic(staticFields.source);
   }
   if (hasWatchlist) {
-    pushStatic(STATIC_FIELDS.watchlist);
+    pushStatic(staticFields.watchlist);
   }
   if (hasHoldings) {
-    pushStatic(STATIC_FIELDS.unit);
-    pushStatic(STATIC_FIELDS.position);
-    pushStatic(STATIC_FIELDS.trade);
-    pushStatic(STATIC_FIELDS.open_order_summary);
+    pushStatic(staticFields.unit);
+    pushStatic(staticFields.position);
+    pushStatic(staticFields.trade);
+    pushStatic(staticFields.open_order_summary);
   }
   if (hasOpenOrders) {
-    pushStatic(STATIC_FIELDS.open_order_detail);
+    pushStatic(staticFields.open_order_detail);
   }
   if (ranked) {
-    pushStatic(STATIC_FIELDS.sort.filter((s) => s.field !== "score" || scored));
+    pushStatic(staticFields.sort.filter((s) => s.field !== "score" || scored));
   }
   if (hasOrderEvent) {
-    pushStatic(STATIC_FIELDS.event);
+    pushStatic(staticFields.event);
   }
 
   const q = query.trim().toLowerCase();
