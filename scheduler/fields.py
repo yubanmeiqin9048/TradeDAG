@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 from contracts.formulas import FieldNamespace, ValueUnit
 from contracts.workflows import (
@@ -725,14 +725,9 @@ SORT_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in 
 EVENT_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in EVENT_FIELD_SPECS}
 _LANGUAGE_POSITION_TOKENS = frozenset({"持仓成本价", "持仓收益率", "持有交易日数", "买入以来最高价"})
 BUILTIN_EXPRESSION_FIELD_MAP: dict[str, tuple[FieldNamespace, str]] = {
-    "来源策略命中数": ("source", "strategy_hit_count"),
-    "入池价格": ("watchlist", "entry_price"),
-    "入池名次": ("watchlist", "entry_rank"),
-    "入池评分": ("watchlist", "entry_score"),
-    "入池天数": ("watchlist", "days_in_watchlist"),
-    "入池经过秒数": ("watchlist", "elapsed_seconds_in_watchlist"),
-    "排序名次": ("sort", "rank"),
-    "排序得分": ("sort", "score"),
+    **{spec.expression_token: (spec.namespace, spec.field) for spec in SOURCE_FIELD_SPECS},
+    **{spec.expression_token: (spec.namespace, spec.field) for spec in WATCHLIST_FIELD_SPECS},
+    **{spec.expression_token: (spec.namespace, spec.field) for spec in SORT_FIELD_SPECS},
     **{spec.expression_token: (spec.namespace, spec.field) for spec in UNIT_FIELD_SPECS},
     **{
         spec.expression_token: (spec.namespace, spec.field)
@@ -743,6 +738,40 @@ BUILTIN_EXPRESSION_FIELD_MAP: dict[str, tuple[FieldNamespace, str]] = {
     **{spec.expression_token: (spec.namespace, spec.field) for spec in OPEN_ORDER_FIELD_SPECS},
     **{spec.expression_token: (spec.namespace, spec.field) for spec in EVENT_FIELD_SPECS},
 }
+
+
+def _serialize_static_specs(specs: tuple[StaticFieldSpec, ...]) -> list[dict[str, Any]]:
+    return [
+        {
+            "namespace": spec.namespace,
+            "field": spec.field,
+            "label": spec.label,
+            "category": spec.category,
+            "unit": spec.unit,
+            "expression_token": spec.expression_token,
+            "supports_security_override": spec.supports_security_override,
+            "description": spec.description,
+        }
+        for spec in specs
+    ]
+
+
+def static_field_catalog() -> dict[str, list[dict[str, Any]]]:
+    """
+    按分组导出全部静态业务字段元数据，供前端离线推导与展示标签复用，避免前后端手写多份字段表。
+    """
+    return {
+        "market": _serialize_static_specs(MARKET_FIELD_SPECS),
+        "source": _serialize_static_specs(SOURCE_FIELD_SPECS),
+        "watchlist": _serialize_static_specs(WATCHLIST_FIELD_SPECS),
+        "unit": _serialize_static_specs(UNIT_FIELD_SPECS),
+        "position": _serialize_static_specs(POSITION_FIELD_SPECS),
+        "trade": _serialize_static_specs(TRADE_FIELD_SPECS),
+        "open_order_summary": _serialize_static_specs(OPEN_ORDER_SUMMARY_FIELD_SPECS),
+        "open_order_detail": _serialize_static_specs(OPEN_ORDER_DETAIL_FIELD_SPECS),
+        "sort": _serialize_static_specs(SORT_FIELD_SPECS),
+        "event": _serialize_static_specs(EVENT_FIELD_SPECS),
+    }
 
 
 def compute_node_emitted_fields(node: Node, *, limit: int | None = None) -> tuple[ComputedFieldMeta, ...]:

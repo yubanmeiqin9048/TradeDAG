@@ -1,0 +1,762 @@
+{
+  "fields": {
+    "market": [
+      {
+        "namespace": "market",
+        "field": "bar_close",
+        "label": "收盘价(C)",
+        "category": "market",
+        "unit": "yuan",
+        "expression_token": "C",
+        "supports_security_override": true,
+        "description": "历史 K 线末根收盘价（元）"
+      },
+      {
+        "namespace": "market",
+        "field": "bar_open",
+        "label": "开盘价(O)",
+        "category": "market",
+        "unit": "yuan",
+        "expression_token": "O",
+        "supports_security_override": true,
+        "description": "历史 K 线末根开盘价（元）"
+      },
+      {
+        "namespace": "market",
+        "field": "bar_high",
+        "label": "最高价(H)",
+        "category": "market",
+        "unit": "yuan",
+        "expression_token": "H",
+        "supports_security_override": true,
+        "description": "历史 K 线末根最高价（元）"
+      },
+      {
+        "namespace": "market",
+        "field": "bar_low",
+        "label": "最低价(L)",
+        "category": "market",
+        "unit": "yuan",
+        "expression_token": "L",
+        "supports_security_override": true,
+        "description": "历史 K 线末根最低价（元）"
+      },
+      {
+        "namespace": "market",
+        "field": "bar_volume",
+        "label": "成交量(V)",
+        "category": "market",
+        "unit": "shares",
+        "expression_token": "V",
+        "supports_security_override": true,
+        "description": "历史 K 线末根成交量（股；表达式 V 单位手）"
+      },
+      {
+        "namespace": "market",
+        "field": "bar_amount",
+        "label": "成交额(AMOUNT)",
+        "category": "market",
+        "unit": "yuan",
+        "expression_token": "AMOUNT",
+        "supports_security_override": true,
+        "description": "历史 K 线末根成交额（元）"
+      },
+      {
+        "namespace": "market",
+        "field": "last",
+        "label": "最新价",
+        "category": "market",
+        "unit": "yuan",
+        "expression_token": "DYNAINFO(7)",
+        "supports_security_override": true,
+        "description": "当前最新成交价（元）"
+      },
+      {
+        "namespace": "market",
+        "field": "open",
+        "label": "今开价",
+        "category": "market",
+        "unit": "yuan",
+        "expression_token": "DYNAINFO(4)",
+        "supports_security_override": true,
+        "description": "当日开盘价（元）"
+      },
+      {
+        "namespace": "market",
+        "field": "high",
+        "label": "当日最高价",
+        "category": "market",
+        "unit": "yuan",
+        "expression_token": "DYNAINFO(5)",
+        "supports_security_override": true,
+        "description": "当日最高价（元）"
+      },
+      {
+        "namespace": "market",
+        "field": "low",
+        "label": "当日最低价",
+        "category": "market",
+        "unit": "yuan",
+        "expression_token": "DYNAINFO(6)",
+        "supports_security_override": true,
+        "description": "当日最低价（元）"
+      },
+      {
+        "namespace": "market",
+        "field": "previous_close",
+        "label": "昨收价",
+        "category": "market",
+        "unit": "yuan",
+        "expression_token": "DYNAINFO(3)",
+        "supports_security_override": true,
+        "description": "有效昨日收盘价（元）"
+      },
+      {
+        "namespace": "market",
+        "field": "change_pct",
+        "label": "涨跌幅",
+        "category": "market",
+        "unit": "percent",
+        "expression_token": "DYNAINFO(14)",
+        "supports_security_override": true,
+        "description": "相对昨收涨跌幅（比例口径，0.05 表示 5%）"
+      },
+      {
+        "namespace": "market",
+        "field": "volume_shares",
+        "label": "当日成交量",
+        "category": "market",
+        "unit": "shares",
+        "expression_token": "DYNAINFO(8)",
+        "supports_security_override": true,
+        "description": "当日累计成交股数（股；表达式 DYNAINFO(8) 单位手）"
+      },
+      {
+        "namespace": "market",
+        "field": "amount",
+        "label": "当日成交额",
+        "category": "market",
+        "unit": "yuan",
+        "expression_token": "DYNAINFO(10)",
+        "supports_security_override": true,
+        "description": "当日累计成交额（元）"
+      },
+      {
+        "namespace": "market",
+        "field": "upper_limit",
+        "label": "涨停价",
+        "category": "market",
+        "unit": "yuan",
+        "expression_token": "DYNAINFO(54)",
+        "supports_security_override": true,
+        "description": "当日涨停价（元，指数不适用）"
+      },
+      {
+        "namespace": "market",
+        "field": "lower_limit",
+        "label": "跌停价",
+        "category": "market",
+        "unit": "yuan",
+        "expression_token": "DYNAINFO(55)",
+        "supports_security_override": true,
+        "description": "当日跌停价（元，指数不适用）"
+      },
+      {
+        "namespace": "market",
+        "field": "auction_price",
+        "label": "竞价最终价",
+        "category": "market",
+        "unit": "yuan",
+        "expression_token": "竞价最终价",
+        "supports_security_override": true,
+        "description": "当日 09:25 最终集合竞价价格（元）"
+      },
+      {
+        "namespace": "market",
+        "field": "auction_amount",
+        "label": "竞价成交额",
+        "category": "market",
+        "unit": "yuan",
+        "expression_token": "DYNAINFO(15)",
+        "supports_security_override": true,
+        "description": "当日 09:25 集合竞价成交额（元）"
+      },
+      {
+        "namespace": "market",
+        "field": "main_net_inflow",
+        "label": "当日主力净流入",
+        "category": "market",
+        "unit": "yuan",
+        "expression_token": "当日主力净流入",
+        "supports_security_override": true,
+        "description": "当日主力资金净流入（元）"
+      },
+      {
+        "namespace": "market",
+        "field": "circulating_shares",
+        "label": "流通股本",
+        "category": "market",
+        "unit": "shares",
+        "expression_token": "CAPITAL",
+        "supports_security_override": true,
+        "description": "当前流通股本（股；表达式 CAPITAL 单位手）"
+      },
+      {
+        "namespace": "market",
+        "field": "total_shares",
+        "label": "总股本",
+        "category": "market",
+        "unit": "shares",
+        "expression_token": "TOTALCAPITAL",
+        "supports_security_override": true,
+        "description": "当前总股本（股；表达式 TOTALCAPITAL 单位手）"
+      },
+      {
+        "namespace": "market",
+        "field": "listing_days",
+        "label": "上市自然日数",
+        "category": "market",
+        "unit": "days",
+        "expression_token": "FINANCE(42)",
+        "supports_security_override": true,
+        "description": "按自然日计算的上市天数，上市当日为 0"
+      }
+    ],
+    "source": [
+      {
+        "namespace": "source",
+        "field": "strategy_hit_count",
+        "label": "来源策略命中数",
+        "category": "source",
+        "unit": "number",
+        "expression_token": "来源策略命中数",
+        "supports_security_override": false,
+        "description": "按不同外部选股策略完整原始快照去重统计的命中数"
+      }
+    ],
+    "watchlist": [
+      {
+        "namespace": "watchlist",
+        "field": "entry_price",
+        "label": "入池价格",
+        "category": "watchlist",
+        "unit": "yuan",
+        "expression_token": "入池价格",
+        "supports_security_override": false,
+        "description": "入池时固定的最新成交价（元）；入池缺少报价时不可计算"
+      },
+      {
+        "namespace": "watchlist",
+        "field": "entry_rank",
+        "label": "入池名次",
+        "category": "watchlist",
+        "unit": "number",
+        "expression_token": "入池名次",
+        "supports_security_override": false,
+        "description": "入池时记录的上游排序名次"
+      },
+      {
+        "namespace": "watchlist",
+        "field": "entry_score",
+        "label": "入池评分",
+        "category": "watchlist",
+        "unit": "number",
+        "expression_token": "入池评分",
+        "supports_security_override": false,
+        "description": "入池时记录的上游排序得分"
+      },
+      {
+        "namespace": "watchlist",
+        "field": "days_in_watchlist",
+        "label": "入池天数",
+        "category": "watchlist",
+        "unit": "days",
+        "expression_token": "入池天数",
+        "supports_security_override": false,
+        "description": "按北京时间自然日计算的入池天数，入池当日为 0"
+      },
+      {
+        "namespace": "watchlist",
+        "field": "elapsed_seconds_in_watchlist",
+        "label": "入池经过秒数",
+        "category": "watchlist",
+        "unit": "seconds",
+        "expression_token": "入池经过秒数",
+        "supports_security_override": false,
+        "description": "自入池时刻起至今经过的秒数"
+      }
+    ],
+    "unit": [
+      {
+        "namespace": "unit",
+        "field": "total_assets",
+        "label": "单元总资产",
+        "category": "unit",
+        "unit": "yuan",
+        "expression_token": "单元总资产",
+        "supports_security_override": false,
+        "description": "交易单元现金与当前全部持仓市值之和（元）"
+      },
+      {
+        "namespace": "unit",
+        "field": "available_cash",
+        "label": "单元可用资金",
+        "category": "unit",
+        "unit": "yuan",
+        "expression_token": "单元可用资金",
+        "supports_security_override": false,
+        "description": "交易单元现金扣除在途买单预占后的可用资金（元）"
+      },
+      {
+        "namespace": "unit",
+        "field": "market_value",
+        "label": "单元持仓市值",
+        "category": "unit",
+        "unit": "yuan",
+        "expression_token": "单元持仓市值",
+        "supports_security_override": false,
+        "description": "交易单元当前全部持仓按最新价计算的市值（元）"
+      },
+      {
+        "namespace": "unit",
+        "field": "holding_count",
+        "label": "单元持股数",
+        "category": "unit",
+        "unit": "number",
+        "expression_token": "单元持股数",
+        "supports_security_override": false,
+        "description": "交易单元当前持有不同证券的只数"
+      },
+      {
+        "namespace": "unit",
+        "field": "remaining_holding_quota",
+        "label": "单元剩余持股名额",
+        "category": "unit",
+        "unit": "number",
+        "expression_token": "单元剩余持股名额",
+        "supports_security_override": false,
+        "description": "交易单元最大持股数扣除持仓及在途买单占名额后的剩余名额"
+      }
+    ],
+    "position": [
+      {
+        "namespace": "position",
+        "field": "shares",
+        "label": "持仓股数",
+        "category": "position",
+        "unit": "shares",
+        "expression_token": "持仓股数",
+        "supports_security_override": false,
+        "description": "当前持仓总股数（股）"
+      },
+      {
+        "namespace": "position",
+        "field": "sellable_shares",
+        "label": "可卖股数",
+        "category": "position",
+        "unit": "shares",
+        "expression_token": "可卖股数",
+        "supports_security_override": false,
+        "description": "扣除预占后的当前可卖股数（股）"
+      },
+      {
+        "namespace": "position",
+        "field": "cost_price",
+        "label": "持仓成本价",
+        "category": "position",
+        "unit": "yuan",
+        "expression_token": "持仓成本价",
+        "supports_security_override": false,
+        "description": "剩余份额含费成本价（元/股）"
+      },
+      {
+        "namespace": "position",
+        "field": "position_pct",
+        "label": "持仓占比",
+        "category": "position",
+        "unit": "percent",
+        "expression_token": "持仓占比",
+        "supports_security_override": false,
+        "description": "该证券持仓市值占单元总资产比例（比例口径，0.2 表示 20%）"
+      },
+      {
+        "namespace": "position",
+        "field": "return_pct",
+        "label": "持仓收益率",
+        "category": "position",
+        "unit": "percent",
+        "expression_token": "持仓收益率",
+        "supports_security_override": false,
+        "description": "相对含费成本收益率（比例口径，0.05 表示 5%）"
+      },
+      {
+        "namespace": "position",
+        "field": "held_days",
+        "label": "持有交易日数",
+        "category": "position",
+        "unit": "days",
+        "expression_token": "持有交易日数",
+        "supports_security_override": false,
+        "description": "按最早剩余批次计算的交易日数"
+      },
+      {
+        "namespace": "position",
+        "field": "day_start_shares",
+        "label": "日初持仓股数",
+        "category": "position",
+        "unit": "shares",
+        "expression_token": "日初持仓股数",
+        "supports_security_override": false,
+        "description": "该单元该证券当日交易开始前的持仓股数，盘中重开保持"
+      },
+      {
+        "namespace": "position",
+        "field": "holding_high",
+        "label": "买入以来最高价",
+        "category": "position",
+        "unit": "yuan",
+        "expression_token": "买入以来最高价",
+        "supports_security_override": false,
+        "description": "持仓期间不复权最高价（元）"
+      }
+    ],
+    "trade": [
+      {
+        "namespace": "trade",
+        "field": "today_buy_shares",
+        "label": "今日买入股数",
+        "category": "trade",
+        "unit": "shares",
+        "expression_token": "今日买入股数",
+        "supports_security_override": false,
+        "description": "该单元该证券今日已成交买入总股数"
+      },
+      {
+        "namespace": "trade",
+        "field": "today_buy_amount",
+        "label": "今日买入金额",
+        "category": "trade",
+        "unit": "yuan",
+        "expression_token": "今日买入金额",
+        "supports_security_override": false,
+        "description": "该单元该证券今日已成交买入总金额（元）"
+      },
+      {
+        "namespace": "trade",
+        "field": "today_buy_count",
+        "label": "今日买入次数",
+        "category": "trade",
+        "unit": "number",
+        "expression_token": "今日买入次数",
+        "supports_security_override": false,
+        "description": "该单元该证券今日有成交的独立买单张数（分笔计 1，无成交撤单计 0）"
+      },
+      {
+        "namespace": "trade",
+        "field": "today_sell_shares",
+        "label": "今日卖出股数",
+        "category": "trade",
+        "unit": "shares",
+        "expression_token": "今日卖出股数",
+        "supports_security_override": false,
+        "description": "该单元该证券今日已成交卖出总股数"
+      },
+      {
+        "namespace": "trade",
+        "field": "today_sell_amount",
+        "label": "今日卖出金额",
+        "category": "trade",
+        "unit": "yuan",
+        "expression_token": "今日卖出金额",
+        "supports_security_override": false,
+        "description": "该单元该证券今日已成交卖出总金额（元）"
+      },
+      {
+        "namespace": "trade",
+        "field": "today_sell_count",
+        "label": "今日卖出次数",
+        "category": "trade",
+        "unit": "number",
+        "expression_token": "今日卖出次数",
+        "supports_security_override": false,
+        "description": "该单元该证券今日有成交的独立卖单张数（分笔计 1，无成交撤单计 0）"
+      },
+      {
+        "namespace": "trade",
+        "field": "last_fill_price",
+        "label": "最近成交价",
+        "category": "trade",
+        "unit": "yuan",
+        "expression_token": "最近成交价",
+        "supports_security_override": false,
+        "description": "该单元该证券最近一笔成交均价（元/股）；无成交时不可计算"
+      },
+      {
+        "namespace": "trade",
+        "field": "last_fill_elapsed_seconds",
+        "label": "距最近成交秒数",
+        "category": "trade",
+        "unit": "seconds",
+        "expression_token": "距最近成交秒数",
+        "supports_security_override": false,
+        "description": "当前时刻距最近一笔成交经过的秒数；无成交时不可计算"
+      },
+      {
+        "namespace": "trade",
+        "field": "last_buy_price",
+        "label": "最近买入价",
+        "category": "trade",
+        "unit": "yuan",
+        "expression_token": "最近买入价",
+        "supports_security_override": false,
+        "description": "该单元该证券最近一笔买入成交均价（元/股）；无买入成交时不可计算"
+      },
+      {
+        "namespace": "trade",
+        "field": "last_buy_elapsed_seconds",
+        "label": "距最近买入秒数",
+        "category": "trade",
+        "unit": "seconds",
+        "expression_token": "距最近买入秒数",
+        "supports_security_override": false,
+        "description": "当前时刻距最近一笔买入成交经过的秒数；无买入成交时不可计算"
+      },
+      {
+        "namespace": "trade",
+        "field": "last_sell_price",
+        "label": "最近卖出价",
+        "category": "trade",
+        "unit": "yuan",
+        "expression_token": "最近卖出价",
+        "supports_security_override": false,
+        "description": "该单元该证券最近一笔卖出成交均价（元/股）；无卖出成交时不可计算"
+      },
+      {
+        "namespace": "trade",
+        "field": "last_sell_elapsed_seconds",
+        "label": "距最近卖出秒数",
+        "category": "trade",
+        "unit": "seconds",
+        "expression_token": "距最近卖出秒数",
+        "supports_security_override": false,
+        "description": "当前时刻距最近一笔卖出成交经过的秒数；无卖出成交时不可计算"
+      }
+    ],
+    "open_order_summary": [
+      {
+        "namespace": "open_order",
+        "field": "inflight_buy_shares",
+        "label": "在途买入股数",
+        "category": "open_order",
+        "unit": "shares",
+        "expression_token": "在途买入股数",
+        "supports_security_override": false,
+        "description": "该单元该证券当前未终结买单的未成交余量（股）"
+      },
+      {
+        "namespace": "open_order",
+        "field": "inflight_sell_shares",
+        "label": "在途卖出股数",
+        "category": "open_order",
+        "unit": "shares",
+        "expression_token": "在途卖出股数",
+        "supports_security_override": false,
+        "description": "该单元该证券当前未终结卖单的未成交余量（股）"
+      }
+    ],
+    "open_order_detail": [
+      {
+        "namespace": "open_order",
+        "field": "order_price",
+        "label": "委托限价",
+        "category": "open_order",
+        "unit": "yuan",
+        "expression_token": "委托限价",
+        "supports_security_override": false,
+        "description": "当前未终结委托限价（元/股）；无在途委托时不可计算"
+      },
+      {
+        "namespace": "open_order",
+        "field": "order_shares",
+        "label": "委托申报股数",
+        "category": "open_order",
+        "unit": "shares",
+        "expression_token": "委托申报股数",
+        "supports_security_override": false,
+        "description": "当前未终结委托申报股数；无在途委托时不可计算"
+      },
+      {
+        "namespace": "open_order",
+        "field": "filled_shares",
+        "label": "委托已成交股数",
+        "category": "open_order",
+        "unit": "shares",
+        "expression_token": "委托已成交股数",
+        "supports_security_override": false,
+        "description": "当前未终结委托已成交股数；无在途委托时不可计算"
+      },
+      {
+        "namespace": "open_order",
+        "field": "wait_seconds",
+        "label": "委托等待秒数",
+        "category": "open_order",
+        "unit": "seconds",
+        "expression_token": "委托等待秒数",
+        "supports_security_override": false,
+        "description": "当前未终结委托自提交以来的等待秒数；无在途委托时不可计算"
+      }
+    ],
+    "sort": [
+      {
+        "namespace": "sort",
+        "field": "rank",
+        "label": "排序名次",
+        "category": "sort",
+        "unit": "number",
+        "expression_token": "排序名次",
+        "supports_security_override": false,
+        "description": "上游排序产生的稳定名次（从 1 开始）"
+      },
+      {
+        "namespace": "sort",
+        "field": "score",
+        "label": "排序得分",
+        "category": "sort",
+        "unit": "number",
+        "expression_token": "排序得分",
+        "supports_security_override": false,
+        "description": "上游单项或加权排序产生的得分"
+      }
+    ],
+    "event": [
+      {
+        "namespace": "event",
+        "field": "fill_price",
+        "label": "本笔成交价",
+        "category": "event",
+        "unit": "yuan",
+        "expression_token": "本笔成交价",
+        "supports_security_override": false,
+        "description": "本笔成交价格（元/股）"
+      },
+      {
+        "namespace": "event",
+        "field": "fill_shares",
+        "label": "本笔成交股数",
+        "category": "event",
+        "unit": "shares",
+        "expression_token": "本笔成交股数",
+        "supports_security_override": false,
+        "description": "本笔成交股数（股）"
+      },
+      {
+        "namespace": "event",
+        "field": "cumulative_filled_shares",
+        "label": "累计成交股数",
+        "category": "event",
+        "unit": "shares",
+        "expression_token": "累计成交股数",
+        "supports_security_override": false,
+        "description": "原单累计成交股数（股）"
+      },
+      {
+        "namespace": "event",
+        "field": "cumulative_filled_amount",
+        "label": "累计成交金额",
+        "category": "event",
+        "unit": "yuan",
+        "expression_token": "累计成交金额",
+        "supports_security_override": false,
+        "description": "原单累计成交金额（元）"
+      }
+    ]
+  },
+  "language": {
+    "history": [
+      "C",
+      "CLOSE",
+      "L",
+      "LOW",
+      "H",
+      "HIGH",
+      "O",
+      "OPEN",
+      "VOL",
+      "V",
+      "AMOUNT"
+    ],
+    "current_symbols": [
+      "竞价最终价",
+      "当日主力净流入"
+    ],
+    "fact_symbols": [
+      "CAPITAL",
+      "TOTALCAPITAL"
+    ],
+    "position": [
+      "持仓成本价",
+      "持仓收益率",
+      "持有交易日数",
+      "买入以来最高价"
+    ],
+    "event_fields": [
+      "收盘封板",
+      "开板次数",
+      "收盘封单额",
+      "上榜"
+    ],
+    "dynainfo_codes": [
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      10,
+      14,
+      15,
+      54,
+      55
+    ],
+    "finance_codes": [
+      42
+    ],
+    "arity": {
+      "MA": 2,
+      "CROSS": 2,
+      "LONGCROSS": 3,
+      "BETWEEN": 3,
+      "BARSCOUNT": 1,
+      "EMA": 2,
+      "SMA": 3,
+      "IF": 3,
+      "REF": 2,
+      "LLV": 2,
+      "HHV": 2,
+      "ABS": 1,
+      "MIN": 2,
+      "MAX": 2,
+      "CONST": 1,
+      "SUM": 2,
+      "COUNT": 2,
+      "BARSLASTCOUNT": 1,
+      "DYNAINFO": 1,
+      "FINANCE": 1,
+      "STD": 2,
+      "COALESCE": 2,
+      "CODELIKE": 1,
+      "NAMELIKE": 1,
+      "NAMEINCLUDE": 1,
+      "INBLOCK": 1
+    },
+    "variadic_min_arity": {
+      "COALESCE": 2
+    },
+    "text_functions": [
+      "CODELIKE",
+      "INBLOCK",
+      "NAMEINCLUDE",
+      "NAMELIKE"
+    ]
+  }
+}

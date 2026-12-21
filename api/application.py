@@ -40,9 +40,11 @@ from contracts.ledger import AccountReconciliation
 from contracts.sources import Sources
 from contracts.workbench import ServiceStatus
 from execution_rules.service import WorkbenchExecution
+from factors.language import language_catalog
 from factors.service import FormulaService
 from market.calendar import XshgCalendar
 from portfolio.ledger import WorkbenchLedger
+from scheduler.fields import static_field_catalog
 from scheduler.service import WorkflowService
 from scheduler.watchlists import WatchlistService
 from storage.backups import Backups
@@ -149,12 +151,27 @@ def openapi_contract() -> dict[str, Any]:
     return copy.deepcopy(_shared_template()[1])
 
 
+def field_catalog_contract() -> dict[str, Any]:
+    """
+    导出业务字段目录与公式语言元数据合同，供前端共享单一事实来源。
+    """
+    return {
+        "fields": static_field_catalog(),
+        "language": language_catalog(),
+    }
+
+
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="从真实路由导出工作台 OpenAPI，不启动运行现场")
-    parser.add_argument("--output", type=Path, help="输出 UTF-8 JSON 文件；省略时输出到标准输出")
+    parser = argparse.ArgumentParser(description="从真实路由导出工作台 OpenAPI 与字段目录合同，不启动运行现场")
+    parser.add_argument("--output", type=Path, help="输出 OpenAPI UTF-8 JSON 文件；未指定输出路径时输出到标准输出")
+    parser.add_argument("--catalog", type=Path, help="输出字段与公式语言目录 UTF-8 JSON 文件")
     args = parser.parse_args()
-    document = json.dumps(openapi_contract(), ensure_ascii=False, indent=2) + "\n"
-    if args.output:
-        args.output.write_text(document, encoding="utf-8")
-    else:
-        print(document, end="")
+    if args.catalog:
+        catalog_doc = json.dumps(field_catalog_contract(), ensure_ascii=False, indent=2) + "\n"
+        args.catalog.write_text(catalog_doc, encoding="utf-8")
+    if args.output or not args.catalog:
+        document = json.dumps(openapi_contract(), ensure_ascii=False, indent=2) + "\n"
+        if args.output:
+            args.output.write_text(document, encoding="utf-8")
+        else:
+            print(document, end="")

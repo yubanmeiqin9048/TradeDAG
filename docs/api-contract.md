@@ -16,7 +16,7 @@
 
 命令向标准输出提供 OpenAPI JSON，不启动服务或连接终端。客户端按 `operationId` 和请求、响应 schema 接入；联调步骤与开发检查见 [README](../README.md#本地开发)。
 
-更新 Web 合同时执行 `npm --prefix web run contract`，该命令先从同一套真实路由重新导出 `web/openapi.json`，再生成 `web/src/api/schema.ts`。默认使用项目 `.venv` 中的 Python；共用其他虚拟环境时可通过 `WORKBENCH_PYTHON` 指定解释器绝对路径。
+更新 Web 合同时执行 `npm --prefix web run contract`，该命令从同一套真实后端定义导出 `web/openapi.json`、`web/src/api/schema.ts` 与字段及公式语言目录 `web/src/api/field-catalog.json`。默认使用项目 `.venv` 中的 Python；共用其他虚拟环境时可通过 `WORKBENCH_PYTHON` 指定解释器绝对路径。
 
 ## 调用与恢复
 

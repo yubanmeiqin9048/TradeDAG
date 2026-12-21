@@ -1,13 +1,20 @@
 // @vitest-environment node
+import fieldCatalog from "@/api/field-catalog.json";
 import {
   analyzeFormula,
   completionContext,
   completionsFor,
+  DYNAINFO_CODES,
+  FIELD_SNIPPETS,
+  FIELDS,
+  FINANCE_CODES,
   formulaInputRequirement,
+  FUNCTIONS,
   lineColumnAt,
   offsetAt,
   signatureAt,
 } from "./formula-language";
+import { FIELD_LABEL_BY_KEY } from "./graph";
 import { syncOutputs, syncParameters } from "../pages/formulas";
 
 const kinds = (text: string) =>
@@ -293,5 +300,45 @@ describe("内联表达式模式与上下文动态字段", () => {
     const ctx = completionContext(analysis, text, text.length)!;
     const items = completionsFor(analysis, ctx, false, 60, opts);
     expect(items[0]).toMatchObject({ label: "五日均线", kind: "field", insert: "五日均线" });
+  });
+});
+
+describe("与后端字段及公式语言目录同步", () => {
+  it("函数表名称、参数个数与变长下限与后端 ARITY 严格一致", () => {
+    const arity = fieldCatalog.language.arity as Record<string, number>;
+    const variadic = fieldCatalog.language.variadic_min_arity as Record<string, number>;
+    expect(FUNCTIONS.map((f) => f.name).sort()).toEqual(Object.keys(arity).sort());
+    for (const fn of FUNCTIONS) {
+      expect(fn.params.length).toBe(arity[fn.name]);
+      expect(fn.minParams).toBe(variadic[fn.name]);
+    }
+  });
+
+  it("语言内置字段与分组与后端 language 目录严格一致", () => {
+    const expectedGroups = new Map<string, string>();
+    for (const name of fieldCatalog.language.history) expectedGroups.set(name, "history");
+    for (const name of fieldCatalog.language.current_symbols) expectedGroups.set(name, "facts");
+    for (const name of fieldCatalog.language.fact_symbols) expectedGroups.set(name, "facts");
+    for (const name of fieldCatalog.language.position) expectedGroups.set(name, "position");
+    for (const name of fieldCatalog.language.event_fields) expectedGroups.set(name, "extension");
+
+    expect(FIELDS.map((f) => f.name).sort()).toEqual([...expectedGroups.keys()].sort());
+    for (const field of FIELDS) {
+      expect(field.group).toBe(expectedGroups.get(field.name));
+    }
+  });
+
+  it("编号补全项与标签映射完整覆盖后端静态字段目录", () => {
+    const expectedSnippets = [
+      ...DYNAINFO_CODES.map((code) => `DYNAINFO(${code})`),
+      ...FINANCE_CODES.map((code) => `FINANCE(${code})`),
+    ].sort();
+    expect(FIELD_SNIPPETS.map((s) => s.label).sort()).toEqual(expectedSnippets);
+
+    const allStaticKeys = Object.values(fieldCatalog.fields)
+      .flat()
+      .map((f) => `${f.namespace}:${f.field}`)
+      .sort();
+    expect(Object.keys(FIELD_LABEL_BY_KEY).sort()).toEqual(allStaticKeys);
   });
 });

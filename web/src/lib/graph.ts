@@ -3,6 +3,7 @@
  * 后端仍是最终裁决，校验或保存返回的 Problem 按 node_id / edge_id 定位回画布。
  * 与后端不同：收集全部问题而不是在第一处停止；目录可用时校验公式的适用范围与输出选择。
  */
+import fieldCatalog from "@/api/field-catalog.json";
 import type { AvailableField, Definition } from "@/api/resources";
 import type { components } from "@/api/schema";
 
@@ -1420,8 +1421,32 @@ const decimal = (v: unknown): number | null => {
 };
 type FormulaCatalogEntry = Pick<Definition, "formula_id" | "outputs"> & Partial<Pick<Definition, "text">>;
 
-const DATA_SYMBOL_RE =
-  /(?:^|[^\p{L}\p{N}_])(?:C|CLOSE|L|LOW|H|HIGH|O|OPEN|VOL|V|AMOUNT|DYNAINFO|FINANCE|CAPITAL|TOTALCAPITAL|CODELIKE|NAMELIKE|NAMEINCLUDE|INBLOCK|BARSCOUNT)(?![\p{L}\p{N}_])|(?:持仓成本价|持仓收益率|持有交易日数|买入以来最高价|竞价最终价|当日主力净流入|收盘封板|开板次数|收盘封单额|上榜)/iu;
+type StaticCatalogField = Omit<AvailableField, "display_label" | "disambiguate_source">;
+const STATIC_FIELDS = fieldCatalog.fields as Record<keyof typeof fieldCatalog.fields, readonly StaticCatalogField[]>;
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const DATA_SYMBOL_RE = new RegExp(
+  `(?:^|[^\\p{L}\\p{N}_])(?:${[
+    ...fieldCatalog.language.history,
+    ...fieldCatalog.language.current_symbols,
+    ...fieldCatalog.language.fact_symbols,
+    ...fieldCatalog.language.position,
+    ...fieldCatalog.language.event_fields,
+    ...fieldCatalog.language.text_functions,
+    "DYNAINFO",
+    "FINANCE",
+    "BARSCOUNT",
+    "BARSLASTCOUNT",
+  ]
+    .map(escapeRegExp)
+    .join("|")})(?![\\p{L}\\p{N}_])`,
+  "iu",
+);
+
+const UNSCOPED_POSITION_EXPR_RE = new RegExp(
+  `(?:${[...STATIC_FIELDS.position.map((f) => f.expression_token), "POSITION_"].map(escapeRegExp).join("|")})`,
+  "i",
+);
 
 function exprHasMemberData(expr: string): boolean {
   const cleaned = expr.replace(/\{[^}]*\}/g, " ").replace(/'[^'\r\n]*'|"[^"\r\n]*"/g, "''");
@@ -1828,7 +1853,7 @@ function validateOperand(
     if (!op.text.trim()) {
       at("表达式不能为空", "text", portId);
     }
-    if (rejectUnscopedPosition && /(持仓股数|可卖股数|持仓成本|持仓收益率|持有交易日数|买入以来最高价|POSITION_)/i.test(op.text)) {
+    if (rejectUnscopedPosition && UNSCOPED_POSITION_EXPR_RE.test(op.text)) {
       at("多单元持仓排序不能直接引用未指定单元的持仓字段，请指定固定单元或先用计算节点生成综合值", "terms", portId);
     }
     if (op.security && !isMarketReferenceCode(op.security.market, op.security.code)) {
@@ -3202,104 +3227,11 @@ export function computeNodeEmittedFields(
   return deduplicateComputedMeta(out);
 }
 
-const LOCAL_MARKET_FIELDS: readonly Omit<AvailableField, "display_label" | "disambiguate_source">[] = [
-  { namespace: "market", field: "bar_close", label: "收盘价(C)", category: "market", unit: "yuan", expression_token: "C", supports_security_override: true, description: "历史 K 线末根收盘价（元）" },
-  { namespace: "market", field: "bar_open", label: "开盘价(O)", category: "market", unit: "yuan", expression_token: "O", supports_security_override: true, description: "历史 K 线末根开盘价（元）" },
-  { namespace: "market", field: "bar_high", label: "最高价(H)", category: "market", unit: "yuan", expression_token: "H", supports_security_override: true, description: "历史 K 线末根最高价（元）" },
-  { namespace: "market", field: "bar_low", label: "最低价(L)", category: "market", unit: "yuan", expression_token: "L", supports_security_override: true, description: "历史 K 线末根最低价（元）" },
-  { namespace: "market", field: "bar_volume", label: "成交量(V)", category: "market", unit: "shares", expression_token: "V", supports_security_override: true, description: "历史 K 线末根成交量（股；表达式 V 单位手）" },
-  { namespace: "market", field: "bar_amount", label: "成交额(AMOUNT)", category: "market", unit: "yuan", expression_token: "AMOUNT", supports_security_override: true, description: "历史 K 线末根成交额（元）" },
-  { namespace: "market", field: "last", label: "最新价", category: "market", unit: "yuan", expression_token: "DYNAINFO(7)", supports_security_override: true, description: "当前最新成交价（元）" },
-  { namespace: "market", field: "open", label: "今开价", category: "market", unit: "yuan", expression_token: "DYNAINFO(4)", supports_security_override: true, description: "当日开盘价（元）" },
-  { namespace: "market", field: "high", label: "当日最高价", category: "market", unit: "yuan", expression_token: "DYNAINFO(5)", supports_security_override: true, description: "当日最高价（元）" },
-  { namespace: "market", field: "low", label: "当日最低价", category: "market", unit: "yuan", expression_token: "DYNAINFO(6)", supports_security_override: true, description: "当日最低价（元）" },
-  { namespace: "market", field: "previous_close", label: "昨收价", category: "market", unit: "yuan", expression_token: "DYNAINFO(3)", supports_security_override: true, description: "有效昨日收盘价（元）" },
-  { namespace: "market", field: "change_pct", label: "涨跌幅", category: "market", unit: "percent", expression_token: "DYNAINFO(14)", supports_security_override: true, description: "相对昨收涨跌幅（比例口径，0.05 表示 5%）" },
-  { namespace: "market", field: "volume_shares", label: "当日成交量", category: "market", unit: "shares", expression_token: "DYNAINFO(8)", supports_security_override: true, description: "当日累计成交股数（股；表达式 DYNAINFO(8) 单位手）" },
-  { namespace: "market", field: "amount", label: "当日成交额", category: "market", unit: "yuan", expression_token: "DYNAINFO(10)", supports_security_override: true, description: "当日累计成交额（元）" },
-  { namespace: "market", field: "upper_limit", label: "涨停价", category: "market", unit: "yuan", expression_token: "DYNAINFO(54)", supports_security_override: true, description: "当日涨停价（元，指数不适用）" },
-  { namespace: "market", field: "lower_limit", label: "跌停价", category: "market", unit: "yuan", expression_token: "DYNAINFO(55)", supports_security_override: true, description: "当日跌停价（元，指数不适用）" },
-  { namespace: "market", field: "auction_price", label: "竞价最终价", category: "market", unit: "yuan", expression_token: "竞价最终价", supports_security_override: true, description: "当日 09:25 最终集合竞价价格（元）" },
-  { namespace: "market", field: "auction_amount", label: "竞价成交额", category: "market", unit: "yuan", expression_token: "DYNAINFO(15)", supports_security_override: true, description: "当日 09:25 集合竞价成交额（元）" },
-  { namespace: "market", field: "main_net_inflow", label: "当日主力净流入", category: "market", unit: "yuan", expression_token: "当日主力净流入", supports_security_override: true, description: "当日主力资金净流入（元）" },
-  { namespace: "market", field: "circulating_shares", label: "流通股本", category: "market", unit: "shares", expression_token: "CAPITAL", supports_security_override: true, description: "当前流通股本（股；表达式 CAPITAL 单位手）" },
-  { namespace: "market", field: "total_shares", label: "总股本", category: "market", unit: "shares", expression_token: "TOTALCAPITAL", supports_security_override: true, description: "当前总股本（股；表达式 TOTALCAPITAL 单位手）" },
-  { namespace: "market", field: "listing_days", label: "上市自然日数", category: "market", unit: "days", expression_token: "FINANCE(42)", supports_security_override: true, description: "按自然日计算的上市天数，上市当日为 0" },
-];
-
-const LOCAL_UNIT_FIELDS: readonly Omit<AvailableField, "display_label" | "disambiguate_source">[] = [
-  { namespace: "unit", field: "total_assets", label: "单元总资产", category: "unit", unit: "yuan", expression_token: "单元总资产", supports_security_override: false, description: "交易单元现金与当前全部持仓市值之和（元）" },
-  { namespace: "unit", field: "available_cash", label: "单元可用资金", category: "unit", unit: "yuan", expression_token: "单元可用资金", supports_security_override: false, description: "交易单元现金扣除在途买单预占后的可用资金（元）" },
-  { namespace: "unit", field: "market_value", label: "单元持仓市值", category: "unit", unit: "yuan", expression_token: "单元持仓市值", supports_security_override: false, description: "交易单元当前全部持仓按最新价计算的市值（元）" },
-  { namespace: "unit", field: "holding_count", label: "单元持股数", category: "unit", unit: "number", expression_token: "单元持股数", supports_security_override: false, description: "交易单元当前持有不同证券的只数" },
-  { namespace: "unit", field: "remaining_holding_quota", label: "单元剩余持股名额", category: "unit", unit: "number", expression_token: "单元剩余持股名额", supports_security_override: false, description: "交易单元最大持股数扣除持仓及在途买单占名额后的剩余名额" },
-];
-
-const LOCAL_POSITION_FIELDS: readonly Omit<AvailableField, "display_label" | "disambiguate_source">[] = [
-  { namespace: "position", field: "shares", label: "持仓股数", category: "position", unit: "shares", expression_token: "持仓股数", supports_security_override: false, description: "当前持仓总股数（股）" },
-  { namespace: "position", field: "sellable_shares", label: "可卖股数", category: "position", unit: "shares", expression_token: "可卖股数", supports_security_override: false, description: "扣除预占后的当前可卖股数（股）" },
-  { namespace: "position", field: "cost_price", label: "持仓成本价", category: "position", unit: "yuan", expression_token: "持仓成本价", supports_security_override: false, description: "含费持仓成本价（元/股）" },
-  { namespace: "position", field: "position_pct", label: "持仓占比", category: "position", unit: "percent", expression_token: "持仓占比", supports_security_override: false, description: "该证券持仓市值占单元总资产比例（0.2 表示 20%）" },
-  { namespace: "position", field: "return_pct", label: "持仓收益率", category: "position", unit: "percent", expression_token: "持仓收益率", supports_security_override: false, description: "持仓收益率比例（0.2 表示 20%）" },
-  { namespace: "position", field: "held_days", label: "持有交易日数", category: "position", unit: "days", expression_token: "持有交易日数", supports_security_override: false, description: "按最早剩余批次计算的交易日数" },
-  { namespace: "position", field: "day_start_shares", label: "日初持仓股数", category: "position", unit: "shares", expression_token: "日初持仓股数", supports_security_override: false, description: "该单元该证券当日交易开始前的持仓股数，盘中重开保持" },
-  { namespace: "position", field: "holding_high", label: "买入以来最高价", category: "position", unit: "yuan", expression_token: "买入以来最高价", supports_security_override: false, description: "持仓期间不复权最高价（元）" },
-];
-
-const LOCAL_TRADE_FIELDS: readonly Omit<AvailableField, "display_label" | "disambiguate_source">[] = [
-  { namespace: "trade", field: "today_buy_shares", label: "今日买入股数", category: "trade", unit: "shares", expression_token: "今日买入股数", supports_security_override: false, description: "该单元该证券今日已成交买入总股数" },
-  { namespace: "trade", field: "today_buy_amount", label: "今日买入金额", category: "trade", unit: "yuan", expression_token: "今日买入金额", supports_security_override: false, description: "该单元该证券今日已成交买入总金额（元）" },
-  { namespace: "trade", field: "today_buy_count", label: "今日买入次数", category: "trade", unit: "number", expression_token: "今日买入次数", supports_security_override: false, description: "该单元该证券今日有成交的独立买单张数" },
-  { namespace: "trade", field: "today_sell_shares", label: "今日卖出股数", category: "trade", unit: "shares", expression_token: "今日卖出股数", supports_security_override: false, description: "该单元该证券今日已成交卖出总股数" },
-  { namespace: "trade", field: "today_sell_amount", label: "今日卖出金额", category: "trade", unit: "yuan", expression_token: "今日卖出金额", supports_security_override: false, description: "该单元该证券今日已成交卖出总金额（元）" },
-  { namespace: "trade", field: "today_sell_count", label: "今日卖出次数", category: "trade", unit: "number", expression_token: "今日卖出次数", supports_security_override: false, description: "该单元该证券今日有成交的独立卖单张数" },
-  { namespace: "trade", field: "last_fill_price", label: "最近成交价", category: "trade", unit: "yuan", expression_token: "最近成交价", supports_security_override: false, description: "该单元该证券最近一笔成交均价（元/股）" },
-  { namespace: "trade", field: "last_fill_elapsed_seconds", label: "距最近成交秒数", category: "trade", unit: "seconds", expression_token: "距最近成交秒数", supports_security_override: false, description: "当前时刻距最近一笔成交经过的秒数" },
-  { namespace: "trade", field: "last_buy_price", label: "最近买入价", category: "trade", unit: "yuan", expression_token: "最近买入价", supports_security_override: false, description: "该单元该证券最近一笔买入成交均价（元/股）" },
-  { namespace: "trade", field: "last_buy_elapsed_seconds", label: "距最近买入秒数", category: "trade", unit: "seconds", expression_token: "距最近买入秒数", supports_security_override: false, description: "当前时刻距最近一笔买入成交经过的秒数" },
-  { namespace: "trade", field: "last_sell_price", label: "最近卖出价", category: "trade", unit: "yuan", expression_token: "最近卖出价", supports_security_override: false, description: "该单元该证券最近一笔卖出成交均价（元/股）" },
-  { namespace: "trade", field: "last_sell_elapsed_seconds", label: "距最近卖出秒数", category: "trade", unit: "seconds", expression_token: "距最近卖出秒数", supports_security_override: false, description: "当前时刻距最近一笔卖出成交经过的秒数" },
-];
-
-const LOCAL_OPEN_ORDER_SUMMARY_FIELDS: readonly Omit<AvailableField, "display_label" | "disambiguate_source">[] = [
-  { namespace: "open_order", field: "inflight_buy_shares", label: "在途买入股数", category: "open_order", unit: "shares", expression_token: "在途买入股数", supports_security_override: false, description: "当前未终结买单的未成交余量（股）" },
-  { namespace: "open_order", field: "inflight_sell_shares", label: "在途卖出股数", category: "open_order", unit: "shares", expression_token: "在途卖出股数", supports_security_override: false, description: "当前未终结卖单的未成交余量（股）" },
-];
-
-const LOCAL_OPEN_ORDER_DETAIL_FIELDS: readonly Omit<AvailableField, "display_label" | "disambiguate_source">[] = [
-  { namespace: "open_order", field: "order_price", label: "委托限价", category: "open_order", unit: "yuan", expression_token: "委托限价", supports_security_override: false, description: "当前未终结委托限价（元/股）" },
-  { namespace: "open_order", field: "order_shares", label: "委托申报股数", category: "open_order", unit: "shares", expression_token: "委托申报股数", supports_security_override: false, description: "当前未终结委托申报股数" },
-  { namespace: "open_order", field: "filled_shares", label: "委托已成交股数", category: "open_order", unit: "shares", expression_token: "委托已成交股数", supports_security_override: false, description: "当前未终结委托已成交股数" },
-  { namespace: "open_order", field: "wait_seconds", label: "委托等待秒数", category: "open_order", unit: "seconds", expression_token: "委托等待秒数", supports_security_override: false, description: "当前未终结委托自提交以来的等待秒数" },
-];
-
-const LOCAL_WATCHLIST_FIELDS: readonly Omit<AvailableField, "display_label" | "disambiguate_source">[] = [
-  { namespace: "watchlist", field: "entry_price", label: "入池价格", category: "watchlist", unit: "yuan", expression_token: "入池价格", supports_security_override: false, description: "入池时固定的最新成交价（元）" },
-  { namespace: "watchlist", field: "entry_rank", label: "入池名次", category: "watchlist", unit: "number", expression_token: "入池名次", supports_security_override: false, description: "入池时记录的上游排序名次" },
-  { namespace: "watchlist", field: "entry_score", label: "入池评分", category: "watchlist", unit: "number", expression_token: "入池评分", supports_security_override: false, description: "入池时记录的上游排序得分" },
-  { namespace: "watchlist", field: "days_in_watchlist", label: "入池天数", category: "watchlist", unit: "days", expression_token: "入池天数", supports_security_override: false, description: "按北京时间自然日计算的入池天数" },
-  { namespace: "watchlist", field: "elapsed_seconds_in_watchlist", label: "入池经过秒数", category: "watchlist", unit: "seconds", expression_token: "入池经过秒数", supports_security_override: false, description: "自入池时刻至今经过的秒数" },
-];
-
-export const FIELD_LABEL_BY_KEY: Record<string, string> = Object.fromEntries([
-  ...LOCAL_MARKET_FIELDS.map((f) => [`${f.namespace}:${f.field}`, f.label]),
-  ...LOCAL_WATCHLIST_FIELDS.map((f) => [`${f.namespace}:${f.field}`, f.label]),
-  ...LOCAL_UNIT_FIELDS.map((f) => [`${f.namespace}:${f.field}`, f.label]),
-  ...LOCAL_POSITION_FIELDS.map((f) => [`${f.namespace}:${f.field}`, f.label]),
-  ...LOCAL_TRADE_FIELDS.map((f) => [`${f.namespace}:${f.field}`, f.label]),
-  ...LOCAL_OPEN_ORDER_SUMMARY_FIELDS.map((f) => [`${f.namespace}:${f.field}`, f.label]),
-  ...LOCAL_OPEN_ORDER_DETAIL_FIELDS.map((f) => [`${f.namespace}:${f.field}`, f.label]),
-  ["source:strategy_hit_count", "来源策略命中数"],
-  ["sort:rank", "排序名次"],
-  ["sort:score", "排序得分"],
-]);
-
-const LOCAL_EVENT_FIELDS: Omit<AvailableField, "display_label" | "disambiguate_source">[] = [
-  { namespace: "event", field: "fill_price", label: "本笔成交价", category: "event", unit: "yuan", expression_token: "本笔成交价", supports_security_override: false, description: "本笔成交价格（元/股）" },
-  { namespace: "event", field: "fill_shares", label: "本笔成交股数", category: "event", unit: "shares", expression_token: "本笔成交股数", supports_security_override: false, description: "本笔成交股数（股）" },
-  { namespace: "event", field: "cumulative_filled_shares", label: "累计成交股数", category: "event", unit: "shares", expression_token: "累计成交股数", supports_security_override: false, description: "原单累计成交股数（股）" },
-  { namespace: "event", field: "cumulative_filled_amount", label: "累计成交金额", category: "event", unit: "yuan", expression_token: "累计成交金额", supports_security_override: false, description: "原单累计成交金额（元）" },
-];
+export const FIELD_LABEL_BY_KEY: Record<string, string> = Object.fromEntries(
+  Object.values(STATIC_FIELDS)
+    .flat()
+    .map((f) => [`${f.namespace}:${f.field}`, f.label]),
+);
 
 /**
  * 本地草稿可用字段收集器（与后端 scheduler/fields.py 口径一致），供编辑器即时展示或离线单元测试使用。
@@ -3455,79 +3387,32 @@ export function collectAvailableFieldsLocal(
       description: collide ? `来自「${item.source_node_name}」的命名计算字段` : "命名计算字段",
     });
   }
-  for (const m of LOCAL_MARKET_FIELDS) {
-    fields.push({ ...m, display_label: m.label, disambiguate_source: false });
-  }
+  const pushStatic = (specs: readonly StaticCatalogField[]) => {
+    for (const spec of specs) {
+      fields.push({ ...spec, display_label: spec.label, disambiguate_source: false });
+    }
+  };
+  pushStatic(STATIC_FIELDS.market);
   if (hasStrategyHitCount) {
-    fields.push({
-      namespace: "source",
-      field: "strategy_hit_count",
-      label: "来源策略命中数",
-      display_label: "来源策略命中数",
-      category: "source",
-      unit: "number",
-      expression_token: "来源策略命中数",
-      disambiguate_source: false,
-      supports_security_override: false,
-      description: "当前成员命中的选股来源策略个数",
-    });
+    pushStatic(STATIC_FIELDS.source);
   }
   if (hasWatchlist) {
-    for (const w of LOCAL_WATCHLIST_FIELDS) {
-      fields.push({ ...w, display_label: w.label, disambiguate_source: false });
-    }
+    pushStatic(STATIC_FIELDS.watchlist);
   }
   if (hasHoldings) {
-    for (const u of LOCAL_UNIT_FIELDS) {
-      fields.push({ ...u, display_label: u.label, disambiguate_source: false });
-    }
-    for (const p of LOCAL_POSITION_FIELDS) {
-      fields.push({ ...p, display_label: p.label, disambiguate_source: false });
-    }
-    for (const t of LOCAL_TRADE_FIELDS) {
-      fields.push({ ...t, display_label: t.label, disambiguate_source: false });
-    }
-    for (const o of LOCAL_OPEN_ORDER_SUMMARY_FIELDS) {
-      fields.push({ ...o, display_label: o.label, disambiguate_source: false });
-    }
+    pushStatic(STATIC_FIELDS.unit);
+    pushStatic(STATIC_FIELDS.position);
+    pushStatic(STATIC_FIELDS.trade);
+    pushStatic(STATIC_FIELDS.open_order_summary);
   }
   if (hasOpenOrders) {
-    for (const o of LOCAL_OPEN_ORDER_DETAIL_FIELDS) {
-      fields.push({ ...o, display_label: o.label, disambiguate_source: false });
-    }
+    pushStatic(STATIC_FIELDS.open_order_detail);
   }
   if (ranked) {
-    fields.push({
-      namespace: "sort",
-      field: "rank",
-      label: "排序名次",
-      display_label: "排序名次",
-      category: "sort",
-      unit: "number",
-      expression_token: "排序名次",
-      disambiguate_source: false,
-      supports_security_override: false,
-      description: "上游排序节点的名次（1 为首位）",
-    });
-  }
-  if (scored) {
-    fields.push({
-      namespace: "sort",
-      field: "score",
-      label: "排序得分",
-      display_label: "排序得分",
-      category: "sort",
-      unit: "number",
-      expression_token: "排序得分",
-      disambiguate_source: false,
-      supports_security_override: false,
-      description: "上游排序节点的综合得分",
-    });
+    pushStatic(STATIC_FIELDS.sort.filter((s) => s.field !== "score" || scored));
   }
   if (hasOrderEvent) {
-    for (const ev of LOCAL_EVENT_FIELDS) {
-      fields.push({ ...ev, display_label: ev.label, disambiguate_source: false });
-    }
+    pushStatic(STATIC_FIELDS.event);
   }
 
   const q = query.trim().toLowerCase();

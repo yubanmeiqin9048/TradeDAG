@@ -75,47 +75,11 @@ export function formulaText(use: FormulaUse, formulas: readonly Definition[]): s
   return `${name}${args.length ? `(${args.join(", ")})` : ""}${out}${sec}`;
 }
 
-export const FIELD_LABELS: Record<string, string> = {
-  "market.bar_close": "收盘价(C)",
-  "market.bar_open": "开盘价(O)",
-  "market.bar_high": "最高价(H)",
-  "market.bar_low": "最低价(L)",
-  "market.bar_volume": "成交量(V)",
-  "market.bar_amount": "成交额(AMOUNT)",
-  "market.last": "最新价",
-  "market.open": "今开价",
-  "market.high": "当日最高价",
-  "market.low": "当日最低价",
-  "market.previous_close": "昨收价",
-  "market.change_pct": "涨跌幅",
-  "market.volume_shares": "当日成交量",
-  "market.amount": "当日成交额",
-  "market.upper_limit": "涨停价",
-  "market.lower_limit": "跌停价",
-  "market.auction_price": "竞价最终价",
-  "market.auction_amount": "竞价成交额",
-  "market.main_net_inflow": "当日主力净流入",
-  "market.circulating_shares": "流通股本",
-  "market.total_shares": "总股本",
-  "market.listing_days": "上市自然日数",
-  "position.shares": "持仓股数",
-  "position.sellable_shares": "可卖股数",
-  "position.cost_price": "持仓成本",
-  "position.return_pct": "持仓收益率",
-  "position.held_days": "持有交易日数",
-  "position.holding_high": "买入以来最高价",
-  "source.strategy_hit_count": "来源策略命中数",
-  "sort.rank": "排序名次",
-  "sort.score": "排序得分",
-};
-
 export function fieldOperandText(op: Extract<NumericOperand, { kind: "field" }>): string {
   const base =
     op.namespace === "computed"
       ? op.field || "未选计算字段"
-      : FIELD_LABELS[`${op.namespace}.${op.field}`] ??
-        FIELD_LABEL_BY_KEY[`${op.namespace}:${op.field}`] ??
-        (op.field || "未选字段");
+      : FIELD_LABEL_BY_KEY[`${op.namespace}:${op.field}`] ?? (op.field || "未选字段");
   const sec = op.security ? `${op.security.market}.${op.security.code}.` : "";
   if (op.namespace === "position" && op.unit_scope === "fixed" && op.unit_id) {
     return `${sec}${base}(固定单元)`;

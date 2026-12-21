@@ -4,6 +4,8 @@
  * 能否校验、保存和试算仍以服务端为准，前端诊断不拦截任何操作。
  */
 
+import fieldCatalog from "@/api/field-catalog.json";
+
 export interface FunctionSpec {
   name: string;
   /** 参数占位名，长度即服务端要求的参数个数（变长函数见 minParams） */
@@ -112,10 +114,10 @@ export const KEYWORDS: readonly { name: string; summary: string }[] = [
 
 export const FIELD_GROUP_LABELS: Record<FieldGroup, string> = { history: "标准行情", position: "持仓上下文", facts: "证券资料", extension: "扩展行情" };
 
-/** 服务端 CURRENT 表支持的 DYNAINFO 编号 */
-export const DYNAINFO_CODES: readonly number[] = [3, 4, 5, 6, 7, 8, 10, 14, 15, 54, 55];
-/** 服务端 FACTS 表支持的 FINANCE 编号 */
-export const FINANCE_CODES: readonly number[] = [42];
+/** 服务端 CURRENT 表支持的 DYNAINFO 编号（源自后端导出的 field-catalog.json） */
+export const DYNAINFO_CODES: readonly number[] = fieldCatalog.language.dynainfo_codes;
+/** 服务端 FACTS 表支持的 FINANCE 编号（源自后端导出的 field-catalog.json） */
+export const FINANCE_CODES: readonly number[] = fieldCatalog.language.finance_codes;
 
 interface FieldSnippet {
   label: string;
@@ -123,21 +125,29 @@ interface FieldSnippet {
   keywords: readonly string[];
 }
 
-/** 通达信带编号基础字段的补全项，支持按中文业务词检索并直接插入对应编号表达式 */
-const FIELD_SNIPPETS: readonly FieldSnippet[] = [
-  { label: "DYNAINFO(3)", detail: "即时行情 · 昨收价（元）", keywords: ["昨收价", "昨收", "前收盘价"] },
-  { label: "DYNAINFO(4)", detail: "即时行情 · 今开价（元）", keywords: ["今开价", "开盘价", "今开", "开盘"] },
-  { label: "DYNAINFO(5)", detail: "即时行情 · 当日最高价（元）", keywords: ["当日最高价", "最高价", "最高"] },
-  { label: "DYNAINFO(6)", detail: "即时行情 · 当日最低价（元）", keywords: ["当日最低价", "最低价", "最低"] },
-  { label: "DYNAINFO(7)", detail: "即时行情 · 最新价 / 现价（元）", keywords: ["最新价", "现价", "最新"] },
-  { label: "DYNAINFO(8)", detail: "即时行情 · 当日成交量（手）", keywords: ["当日成交量", "成交股数", "成交量", "总手"] },
-  { label: "DYNAINFO(10)", detail: "即时行情 · 当日成交额（元）", keywords: ["当日成交额", "成交额", "总额"] },
-  { label: "DYNAINFO(14)", detail: "即时行情 · 涨跌幅（比例口径，0.05 表示 5%）", keywords: ["涨跌幅", "涨幅"] },
-  { label: "DYNAINFO(15)", detail: "即时行情 · 竞价成交额 / 开盘金额（元）", keywords: ["竞价成交额", "开盘金额", "竞价金额", "竞价"] },
-  { label: "DYNAINFO(54)", detail: "即时行情 · 涨停价（元）", keywords: ["涨停价", "涨停"] },
-  { label: "DYNAINFO(55)", detail: "即时行情 · 跌停价（元）", keywords: ["跌停价", "跌停"] },
-  { label: "FINANCE(42)", detail: "证券资料 · 上市自然日数（上市当日为 0）", keywords: ["上市自然日数", "上市天数", "上市"] },
-];
+const SNIPPET_EXTRA_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
+  "DYNAINFO(3)": ["昨收", "前收盘价"],
+  "DYNAINFO(4)": ["开盘价", "今开", "开盘"],
+  "DYNAINFO(5)": ["最高价", "最高"],
+  "DYNAINFO(6)": ["最低价", "最低"],
+  "DYNAINFO(7)": ["现价", "最新"],
+  "DYNAINFO(8)": ["成交股数", "成交量", "总手"],
+  "DYNAINFO(10)": ["成交额", "总额"],
+  "DYNAINFO(14)": ["涨幅"],
+  "DYNAINFO(15)": ["开盘金额", "竞价金额", "竞价"],
+  "DYNAINFO(54)": ["涨停"],
+  "DYNAINFO(55)": ["跌停"],
+  "FINANCE(42)": ["上市天数", "上市"],
+};
+
+/** 通达信带编号基础字段的补全项，直接由后端市场字段目录生成，支持按中文业务词检索 */
+export const FIELD_SNIPPETS: readonly FieldSnippet[] = fieldCatalog.fields.market
+  .filter((spec) => spec.expression_token.startsWith("DYNAINFO(") || spec.expression_token.startsWith("FINANCE("))
+  .map((spec) => ({
+    label: spec.expression_token,
+    detail: `${spec.expression_token.startsWith("FINANCE(") ? "证券资料" : "即时行情"} · ${spec.label}（${spec.description}）`,
+    keywords: [spec.label, ...(SNIPPET_EXTRA_KEYWORDS[spec.expression_token] ?? [])],
+  }));
 
 const up = (s: string) => s.toUpperCase();
 const FUNCTION_MAP = new Map(FUNCTIONS.map((spec) => [spec.name, spec]));

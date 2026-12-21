@@ -9,6 +9,7 @@ import re
 from collections.abc import Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
+from typing import Any
 
 from contracts.common import Problem, Rejected
 from contracts.formulas import Definition
@@ -89,6 +90,24 @@ ARITY = {
 VARIADIC_MIN_ARITY = {"COALESCE": 2}
 PRIORITY = {"OR": 1, "AND": 2, ">": 3, "=": 3, "<>": 3, "<": 3, ">=": 3, "<=": 3, "+": 4, "-": 4, "*": 5, "/": 5}
 RESERVED = set(HISTORY | EVENT_FIELDS | CURRENT | FACTS | POSITION | ARITY | PRIORITY) | TEXT_FUNCTIONS | {"NOT"}
+
+
+def language_catalog() -> dict[str, Any]:
+    """
+    导出公式语言内置符号、函数参数个数及编码目录，供前端词法分析与同步校验作为单一事实来源。
+    """
+    return {
+        "history": list(HISTORY),
+        "current_symbols": [name for name in CURRENT if not name.startswith("DYNAINFO(")],
+        "fact_symbols": [name for name in FACTS if not name.startswith("FINANCE(")],
+        "position": list(POSITION),
+        "event_fields": list(EVENT_FIELDS),
+        "dynainfo_codes": sorted(int(name[9:-1]) for name in CURRENT if name.startswith("DYNAINFO(")),
+        "finance_codes": sorted(int(name[8:-1]) for name in FACTS if name.startswith("FINANCE(")),
+        "arity": dict(ARITY),
+        "variadic_min_arity": dict(VARIADIC_MIN_ARITY),
+        "text_functions": sorted(TEXT_FUNCTIONS),
+    }
 
 
 @dataclass(frozen=True)
