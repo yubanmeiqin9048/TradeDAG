@@ -20,6 +20,25 @@ export interface FieldSpec {
   summary: string;
 }
 
+export interface ExternalFieldSpec {
+  /** 表达式中实际输入的标识符（如 expression_token）。 */
+  name: string;
+  /** 展示名称（与 name 不同时附在补全说明中）。 */
+  label?: string;
+  /** 来源或语义说明。 */
+  summary?: string;
+}
+
+export interface AnalyzeFormulaOptions {
+  /**
+   * - `formula`（默认）：公式库完整公式，允许 `名称:` 输出声明与自由参数。
+   * - `expression`：工作流内联表达式，支持 `externalFields` 上下文变量，不把未知标识符当作公式参数。
+   */
+  mode?: "formula" | "expression";
+  /** 当前节点上下文提供的额外可用字段（上游计算字段、股票池/交易事实字段等）。 */
+  externalFields?: readonly ExternalFieldSpec[];
+}
+
 export const FUNCTIONS: readonly FunctionSpec[] = [
   { name: "MA", params: ["X", "N"], summary: "N 周期简单移动平均" },
   { name: "EMA", params: ["X", "N"], summary: "N 周期指数移动平均" },
@@ -273,12 +292,19 @@ function reportCallClosing(
 
 /**
  * 切分、分类并诊断公式文本。分类顺序与服务端解析一致：语句开头的声明、关键字、函数调用、
- * 此前已声明的名称、字段，其余标识符即为参数。
+ * 此前已声明的名称、字段，其余标识符在公式模式下为参数、在内联表达式模式下提示未识别。
  *
  * :param text: 公式原文
+ * :param options: 分析模式与上下文动态字段
  * :return: 覆盖全文的记号（含空白与注释）、声明、推导出的参数与输出及诊断
  */
-export function analyzeFormula(text: string): FormulaAnalysis {
+export function analyzeFormula(text: string, options?: AnalyzeFormulaOptions): FormulaAnalysis {
+  const mode = options?.mode ?? "formula";
+  const externalFieldMap = new Map<string, ExternalFieldSpec>();
+  for (const field of options?.externalFields ?? []) {
+    const key = up(field.name);
+    if (key && !externalFieldMap.has(key)) externalFieldMap.set(key, field);
+  }
   const tokens: Working[] = [];
   for (const match of text.matchAll(TOKEN)) {
     const start = match.index ?? 0;
@@ -316,9 +342,15 @@ export function analyzeFormula(text: string): FormulaAnalysis {
       end: token.end,
     };
     const normalizedName = up(token.text);
-    if (RESERVED.has(normalizedName)) flag(token, `「${token.text}」与函数、字段或关键字重名`);
-    else if (declared.has(normalizedName)) flag(token, `「${token.text}」重复声明`);
-    else declared.set(normalizedName, declaration);
+    if (mode === "expression" && declarationKind === "output") {
+      flag(token, `内联表达式无需使用「${token.text}:」声明输出`);
+    } else if (RESERVED.has(normalizedName)) {
+      flag(token, `「${token.text}」与函数、字段或关键字重名`);
+    } else if (declared.has(normalizedName)) {
+      flag(token, `「${token.text}」重复声明`);
+    } else {
+      declared.set(normalizedName, declaration);
+    }
     declarations.push(declaration);
     token.kind = declarationKind;
   });
@@ -346,10 +378,13 @@ export function analyzeFormula(text: string): FormulaAnalysis {
     else if (declaration) {
       token.kind = "unknown";
       flag(token, `「${token.text}」在声明之前被引用`);
-    } else if (FIELD_MAP.has(key)) token.kind = "field";
+    } else if (FIELD_MAP.has(key) || externalFieldMap.has(key)) token.kind = "field";
     else if (FUNCTION_MAP.has(key)) {
       token.kind = "function";
       flag(token, `函数「${token.text}」后缺少括号`);
+    } else if (mode === "expression") {
+      token.kind = "unknown";
+      flag(token, `未识别的字段或变量「${token.text}」`);
     } else {
       token.kind = "parameter";
       if (!seen.has(key)) (seen.add(key), parameters.push(token.text));
@@ -434,6 +469,7 @@ export function completionsFor(
   context: CompletionContext,
   forced = false,
   limit = 60,
+  options?: AnalyzeFormulaOptions,
 ): Completion[] {
   if (!context.prefix && !forced) return [];
   const candidates: Completion[] = [];
@@ -451,6 +487,16 @@ export function completionsFor(
       detail: `${spec.name}(${spec.params.join(",")}) · ${spec.summary}`,
       insert: `${spec.name}()`,
       caretOffset: -1,
+    });
+  }
+  for (const spec of options?.externalFields ?? []) {
+    const detailParts = [spec.label && spec.label !== spec.name ? spec.label : null, spec.summary].filter(Boolean);
+    candidates.push({
+      label: spec.name,
+      kind: "field",
+      detail: detailParts.join(" · ") || "当前节点可用字段",
+      insert: spec.name,
+      caretOffset: 0,
     });
   }
   for (const spec of FIELDS) {

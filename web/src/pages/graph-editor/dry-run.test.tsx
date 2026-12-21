@@ -12,6 +12,7 @@ import {
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { toast } from "@/components/ui/toast";
 import { renderWithRouter as render } from "@/test/router";
+import { selectOption } from "@/test/ui";
 
 import { GraphEditor } from "./index";
 
@@ -393,8 +394,8 @@ describe("GraphEditor 试运行交互", () => {
     );
 
     // 1. Select "全部入口预览" and run dry run
-    const entrySelect = await screen.findByLabelText("试运行入口");
-    fireEvent.change(entrySelect, { target: { value: "all" } });
+    const entrySelect = await screen.findByRole("combobox", { name: "试运行入口" });
+    await selectOption(entrySelect, "全部入口预览");
     fireEvent.click(screen.getByRole("button", { name: /^试运行$/ }));
 
     await waitFor(() => expect(dryRunSpy).toHaveBeenCalledTimes(1));
@@ -467,8 +468,8 @@ describe("GraphEditor 试运行交互", () => {
     );
 
     // Select event entry t-event -> fetches real samples, falls back to manual sample form with "手动样本" badge
-    const entrySelect = await screen.findByLabelText("试运行入口");
-    fireEvent.change(entrySelect, { target: { value: "t-event" } });
+    const entrySelect = await screen.findByRole("combobox", { name: "试运行入口" });
+    await selectOption(entrySelect, "入口：入池触发入口");
 
     await waitFor(() => expect(listSamplesSpy).toHaveBeenCalledWith("wf-dry", "t-event", expect.any(Object), expect.any(AbortSignal)));
     expect(await screen.findByText("手动样本")).toBeInTheDocument();
@@ -599,13 +600,15 @@ describe("GraphEditor 试运行交互", () => {
       </TooltipProvider>,
     );
 
-    const entrySelect = await screen.findByLabelText("试运行入口");
-    fireEvent.change(entrySelect, { target: { value: "t-event" } });
+    const entrySelect = await screen.findByRole("combobox", { name: "试运行入口" });
+    await selectOption(entrySelect, "入口：入池触发入口");
 
-    const sampleSelect = (await screen.findByLabelText("事件样本")) as HTMLSelectElement;
-    await waitFor(() => expect(sampleSelect.value).toBe("ev-latest"));
+    const sampleSelect = await screen.findByRole("combobox", { name: "事件样本" });
+    await waitFor(() =>
+      expect(sampleSelect).toHaveTextContent("早盘观察池 · 加入 1 只（SZ.000001）"),
+    );
 
-    fireEvent.change(sampleSelect, { target: { value: "ev-older" } });
+    await selectOption(sampleSelect, "早盘观察池 · 加入 1 只（SH.600519）");
     fireEvent.click(screen.getByRole("button", { name: /^试运行$/ }));
 
     await waitFor(() => expect(dryRunSpy).toHaveBeenCalledTimes(1));

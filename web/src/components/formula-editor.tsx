@@ -26,8 +26,10 @@ import {
   lineColumnAt,
   offsetAt,
   signatureAt,
+  type AnalyzeFormulaOptions,
   type Completion,
   type CompletionKind,
+  type ExternalFieldSpec,
   type Token,
   type TokenKind,
 } from "@/lib/formula-language";
@@ -48,11 +50,16 @@ export interface FormulaEditorHandle {
 
 const LINE_HEIGHT = 20;
 const PADDING_Y = 16;
+const COMPACT_PADDING_Y = 12;
 const MIN_VISIBLE_LINES = 3;
 const MAX_VISIBLE_LINES = 16;
+const COMPACT_MIN_VISIBLE_LINES = 2;
+const COMPACT_MAX_VISIBLE_LINES = 6;
 const WORD_CHAR = /[\p{L}\p{N}_]/u;
 
-const LAYER = "absolute inset-0 m-0 whitespace-pre px-3 py-2 font-mono text-xs leading-5 tracking-normal [tab-size:4]";
+const LAYER_BASE = "absolute inset-0 m-0 whitespace-pre font-mono text-xs leading-5 tracking-normal [tab-size:4]";
+const LAYER_FULL = `${LAYER_BASE} px-3 py-2`;
+const LAYER_COMPACT = `${LAYER_BASE} px-2.5 py-1.5`;
 
 const COLOR: Record<TokenKind, string> = {
   space: "",
@@ -122,8 +129,13 @@ function renderTokens(tokens: Token[], markers: Marker[], decorate: (token: Toke
   return nodes;
 }
 
-function editorHeightForLines(lineCount: number): number {
-  return Math.min(Math.max(lineCount, MIN_VISIBLE_LINES), MAX_VISIBLE_LINES) * LINE_HEIGHT + PADDING_Y;
+function editorHeightForLines(
+  lineCount: number,
+  minLines: number,
+  maxLines: number,
+  paddingY: number,
+): number {
+  return Math.min(Math.max(lineCount, minLines), maxLines) * LINE_HEIGHT + paddingY;
 }
 
 function completionPopupPosition(marker: HTMLElement, editor: HTMLTextAreaElement) {
@@ -166,6 +178,7 @@ function currentProblemForText(
 
 /**
  * 受控公式编辑器；参数与输出由文本推导，不需要调用方传入。
+ * 支持 `mode="expression"` + `externalFields` + `compact` 以在工作流侧栏内联表达式中复用。
  *
  * :param problem: 最近一次校验或保存返回的文本问题；每个新对象定位一次光标，文本改动后标记自动消失
  */
@@ -177,6 +190,12 @@ export function FormulaEditor({
   problem,
   ariaLabel = "公式文本",
   editorRef,
+  mode = "formula",
+  externalFields,
+  compact = false,
+  minLines,
+  maxLines,
+  className,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -185,6 +204,12 @@ export function FormulaEditor({
   problem?: FormulaProblem | null;
   ariaLabel?: string;
   editorRef?: Ref<FormulaEditorHandle>;
+  mode?: "formula" | "expression";
+  externalFields?: readonly ExternalFieldSpec[];
+  compact?: boolean;
+  minLines?: number;
+  maxLines?: number;
+  className?: string;
 }) {
   const areaRef = useRef<HTMLTextAreaElement>(null);
   const preRef = useRef<HTMLPreElement>(null);
@@ -193,6 +218,7 @@ export function FormulaEditor({
   const completionPopupAnchorRef = useRef<HTMLSpanElement>(null);
   const pendingCaret = useRef<number | null>(null);
   const suppressOpen = useRef(false);
+  const hasInteracted = useRef(false);
   const id = useId();
   const listId = `${id}-list`;
   const statusId = `${id}-status`;
@@ -205,10 +231,15 @@ export function FormulaEditor({
   const [completionPopupPos, setCompletionPopupPos] = useState<{ top: number; left: number } | null>(null);
   const [problemAnchor, setProblemAnchor] = useState<{ problem: FormulaProblem; text: string } | null>(null);
 
-  const analysis = useMemo(() => analyzeFormula(value), [value]);
+  const analysisOptions = useMemo<AnalyzeFormulaOptions>(
+    () => ({ mode, externalFields }),
+    [mode, externalFields],
+  );
+  const analysis = useMemo(() => analyzeFormula(value, analysisOptions), [value, analysisOptions]);
   const { diagnostics } = analysis;
   const context = completionPopup && !readOnly ? completionContext(analysis, value, caret) : null;
-  const items: Completion[] = context && completionPopup ? completionsFor(analysis, context, completionPopup.forced) : [];
+  const items: Completion[] =
+    context && completionPopup ? completionsFor(analysis, context, completionPopup.forced, 60, analysisOptions) : [];
   const showing = focused && items.length > 0;
   const activeIndex = Math.min(active, Math.max(items.length - 1, 0));
   const activeItem = showing ? items[activeIndex] : undefined;
@@ -292,7 +323,10 @@ export function FormulaEditor({
     syncScroll();
   }, [problem]);
 
-  const readCaret = () => setCaret(areaRef.current?.selectionStart ?? 0);
+  const readCaret = () => {
+    hasInteracted.current = true;
+    setCaret(areaRef.current?.selectionStart ?? 0);
+  };
 
   useImperativeHandle(
     editorRef,
@@ -301,10 +335,16 @@ export function FormulaEditor({
       insertSnippet: (snippet: string, caretDelta = 0) => {
         if (readOnly) return;
         const el = areaRef.current;
-        const start = el ? el.selectionStart : value.length;
-        const end = el ? el.selectionEnd : value.length;
-        const next = value.slice(0, start) + snippet + value.slice(end);
-        const target = Math.max(0, Math.min(next.length, start + snippet.length + caretDelta));
+        const rawStart = el ? el.selectionStart : value.length;
+        const rawEnd = el ? el.selectionEnd : value.length;
+        const appendAtEnd = !hasInteracted.current && rawStart === 0 && rawEnd === 0 && value.length > 0;
+        const start = appendAtEnd ? value.length : rawStart;
+        const end = appendAtEnd ? value.length : rawEnd;
+        const sep = appendAtEnd && !/[\s(+\-*/=<>]$/.test(value) ? " " : "";
+        const inserted = `${sep}${snippet}`;
+        const next = value.slice(0, start) + inserted + value.slice(end);
+        const target = Math.max(0, Math.min(next.length, start + inserted.length + caretDelta));
+        hasInteracted.current = true;
         setCompletionPopup(null);
         pendingCaret.current = target;
         setCaret(target);
@@ -409,42 +449,55 @@ export function FormulaEditor({
     }
   };
 
-  const height = editorHeightForLines(lineCount);
+  const effectiveMinLines = minLines ?? (compact ? COMPACT_MIN_VISIBLE_LINES : MIN_VISIBLE_LINES);
+  const effectiveMaxLines = maxLines ?? (compact ? COMPACT_MAX_VISIBLE_LINES : MAX_VISIBLE_LINES);
+  const layerClass = compact ? LAYER_COMPACT : LAYER_FULL;
+  const height = editorHeightForLines(
+    lineCount,
+    effectiveMinLines,
+    effectiveMaxLines,
+    compact ? COMPACT_PADDING_Y : PADDING_Y,
+  );
+  const showLineCol = !compact || lineCount > 1 || Boolean(activeProblem);
 
   return (
     <div
       className={cn(
-        "mt-1 grid grid-cols-[auto_minmax(0,1fr)] rounded-md border border-input bg-inset focus-within:border-primary",
+        "grid rounded-md border border-input bg-card shadow-control transition-[border-color,box-shadow] duration-150 focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/15",
+        compact ? "grid-cols-1" : "mt-1 grid-cols-[auto_minmax(0,1fr)] bg-inset shadow-none focus-within:border-primary focus-within:ring-0",
         activeProblem && "border-destructive focus-within:border-destructive",
+        className,
       )}
     >
-      <div
-        aria-hidden
-        className="min-w-9 select-none overflow-hidden rounded-tl-md border-r border-border-soft bg-overlay/[.03] py-2 pr-2 pl-1.5 text-right font-mono text-xs leading-5 text-faint"
-      >
-        <div ref={gutterRef}>
-          {Array.from({ length: lineCount }, (_, index) => (
-            <div
-              key={index}
-              className={cn(
-                "h-5 tabular-nums",
-                warnLines.has(index + 1) && "text-body",
-                activeProblem?.line === index + 1 && "font-bold text-fail-fg",
-              )}
-            >
-              {index + 1}
-            </div>
-          ))}
+      {!compact && (
+        <div
+          aria-hidden
+          className="min-w-9 select-none overflow-hidden rounded-tl-md border-r border-border-soft bg-overlay/[.03] py-2 pr-2 pl-1.5 text-right font-mono text-xs leading-5 text-faint"
+        >
+          <div ref={gutterRef}>
+            {Array.from({ length: lineCount }, (_, index) => (
+              <div
+                key={index}
+                className={cn(
+                  "h-5 tabular-nums",
+                  warnLines.has(index + 1) && "text-body",
+                  activeProblem?.line === index + 1 && "font-bold text-fail-fg",
+                )}
+              >
+                {index + 1}
+              </div>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
       <div className="relative min-w-0" style={{ height }}>
-        <pre ref={preRef} aria-hidden className={cn(LAYER, "pointer-events-none overflow-hidden text-foreground")}>
+        <pre ref={preRef} aria-hidden className={cn(layerClass, "pointer-events-none overflow-hidden text-foreground")}>
           {renderTokens(analysis.tokens, markers, decorate)}
         </pre>
         <textarea
           ref={areaRef}
           className={cn(
-            LAYER,
+            layerClass,
             "size-full resize-none overflow-auto bg-transparent text-transparent caret-foreground outline-none",
             "selection:bg-primary/30 placeholder:text-faint",
           )}
@@ -471,7 +524,10 @@ export function FormulaEditor({
             setCompletionPopup(null);
           }}
           onScroll={syncScroll}
-          onFocus={() => setFocused(true)}
+          onFocus={() => {
+            hasInteracted.current = true;
+            setFocused(true);
+          }}
           onBlur={() => {
             setFocused(false);
             setCompletionPopup(null);
@@ -493,7 +549,7 @@ export function FormulaEditor({
             sideOffset={0}
             initialFocus={false}
             finalFocus={false}
-            className="w-72 border-input text-xs"
+            className={cn("border-input text-xs", compact ? "w-64 max-w-[calc(100vw-2rem)]" : "w-72")}
           >
             <ul id={listId} role="listbox" aria-label="补全候选" className="m-0 max-h-56 list-none overflow-y-auto p-1">
               {items.map((item, index) => (
@@ -522,7 +578,10 @@ export function FormulaEditor({
       </div>
       <div
         id={statusId}
-        className="col-span-2 flex min-h-6 items-center justify-between gap-3 rounded-b-md border-t border-border-soft bg-overlay/[.03] px-3 py-0.5 text-2xs text-faint"
+        className={cn(
+          "flex min-h-6 items-center justify-between gap-2 rounded-b-md border-t border-border-soft bg-overlay/[.03] py-0.5 text-2xs text-faint",
+          compact ? "px-2.5" : "col-span-2 gap-3 px-3",
+        )}
       >
         {activeProblem ? (
           <span role="status" className="truncate font-medium text-fail-fg">
@@ -546,15 +605,21 @@ export function FormulaEditor({
           </span>
         ) : first ? (
           <span className="truncate text-body">
-            第 {lineColumnAt(value, first.start).line} 行 · {first.message}
-            {diagnostics.length > 1 && ` 等 ${diagnostics.length} 处`}（提示，以服务端校验为准）
+            {lineCount > 1 ? `第 ${lineColumnAt(value, first.start).line} 行 · ` : ""}
+            {first.message}
+            {diagnostics.length > 1 && ` 等 ${diagnostics.length} 处`}
+            {compact ? "" : "（提示，以服务端校验为准）"}
           </span>
         ) : (
-          <span>{readOnly ? "只读" : "Ctrl+空格 补全 · Enter/Tab 接受 · Esc 关闭"}</span>
+          <span className="truncate">
+            {readOnly ? "只读" : compact ? "Ctrl+空格 补全函数与字段" : "Ctrl+空格 补全 · Enter/Tab 接受 · Esc 关闭"}
+          </span>
         )}
-        <span className="flex-none font-mono tabular-nums">
-          行 {position.line}，列 {position.column}
-        </span>
+        {showLineCol && (
+          <span className="flex-none font-mono tabular-nums">
+            行 {position.line}，列 {position.column}
+          </span>
+        )}
       </div>
     </div>
   );

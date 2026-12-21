@@ -244,3 +244,40 @@ describe("推导公式 K 线输入需求", () => {
     });
   });
 });
+
+describe("内联表达式模式与上下文动态字段", () => {
+  const externalFields = [
+    { name: "五日均线", label: "五日均线", summary: "计算 · 命名计算字段" },
+    { name: "买入均价", label: "买入均价", summary: "股票池 · 入池价" },
+  ];
+
+  it("将上下文外部字段着色为 field 且无诊断，未知标识符报错而不视为公式参数", () => {
+    const ok = analyzeFormula("最新价 / 五日均线 - 1", { mode: "expression", externalFields });
+    expect(ok.diagnostics).toEqual([]);
+    expect(ok.parameters).toEqual([]);
+    expect(
+      ok.tokens.filter((t) => t.text === "五日均线").map((t) => t.kind),
+    ).toEqual(["field"]);
+
+    const bad = analyzeFormula("最新价 / 未知字段", { mode: "expression", externalFields });
+    expect(bad.parameters).toEqual([]);
+    expect(bad.diagnostics.map((d) => d.message)).toEqual(["未识别的字段或变量「未知字段」"]);
+  });
+
+  it("提示内联表达式无需使用 名称: 输出声明，但允许中间变量", () => {
+    const withOutput = analyzeFormula("结果:最新价/五日均线", { mode: "expression", externalFields });
+    expect(withOutput.diagnostics.map((d) => d.message)).toContain("内联表达式无需使用「结果:」声明输出");
+
+    const withVar = analyzeFormula("基准:=五日均线;\n最新价/基准-1", { mode: "expression", externalFields });
+    expect(withVar.diagnostics).toEqual([]);
+  });
+
+  it("补全候选包含上下文外部字段与通达信函数", () => {
+    const text = "最新价 / 五";
+    const opts = { mode: "expression" as const, externalFields };
+    const analysis = analyzeFormula(text, opts);
+    const ctx = completionContext(analysis, text, text.length)!;
+    const items = completionsFor(analysis, ctx, false, 60, opts);
+    expect(items[0]).toMatchObject({ label: "五日均线", kind: "field", insert: "五日均线" });
+  });
+});

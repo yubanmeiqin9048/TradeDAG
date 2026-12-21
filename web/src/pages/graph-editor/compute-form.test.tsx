@@ -13,6 +13,7 @@ import {
   type NodeConfig,
 } from "@/lib/graph";
 import { TrialCard } from "@/pages/formulas/trial-card";
+import { selectOption } from "@/test/ui";
 
 import { NodeForm, type Catalog } from "./node-form";
 
@@ -124,6 +125,16 @@ describe("Ticket #270 ComputeNode 与批量试算 UI", () => {
     fireEvent.click(localBtn);
 
     expect(screen.getByLabelText("超额 表达式")).toHaveValue("止盈阈值");
+
+    // 3. 验证内联表达式接入了通用公式编辑器：Ctrl+空格可补全上下文计算字段与通达信函数
+    const exprArea = screen.getByRole("textbox", { name: "超额 表达式" }) as HTMLTextAreaElement;
+    fireEvent.focus(exprArea);
+    fireEvent.change(exprArea, { target: { value: "止盈阈值 + 止", selectionStart: 8 } });
+    exprArea.setSelectionRange(8, 8);
+    fireEvent.keyDown(exprArea, { key: " ", ctrlKey: true });
+    const listbox = await screen.findByRole("listbox", { name: "补全候选" });
+    expect(listbox).toHaveTextContent("止盈阈值");
+    fireEvent.keyDown(exprArea, { key: "Escape" });
   });
 
   it("支持公式参数绑定为字段并在 ComputeNode 试算面板定位预热不足/缺失错误", async () => {
@@ -186,7 +197,7 @@ describe("Ticket #270 ComputeNode 与批量试算 UI", () => {
     render(<Harness />);
 
     // 将 BASE 参数从固定数值切换为绑定字段
-    fireEvent.change(screen.getByLabelText("偏离 BASE 绑定方式"), { target: { value: "field" } });
+    await selectOption(screen.getByRole("combobox", { name: "偏离 BASE 绑定方式" }), "绑定字段");
     expect(
       latest.fields[0]?.kind === "field" &&
         latest.fields[0].value.kind === "formula" &&

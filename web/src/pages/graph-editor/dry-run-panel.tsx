@@ -11,6 +11,7 @@ import {
   type Watchlist,
 } from "@/api/resources";
 import { Badge } from "@/components/ui/badge";
+import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { RESULT_STATUS, type Tone } from "@/lib/labels";
@@ -18,6 +19,7 @@ import { ROUTE_INCOMPUTABLE_PORT_ID, type DraftNode, type Graph } from "@/lib/gr
 import { cn } from "@/lib/utils";
 
 import type { Overlay, PortStatOverlay } from "./canvas";
+import { Select } from "./inspector-primitives";
 
 export type TriggerSchedule = Extract<DraftNode["config"], { kind: "trigger" }>["schedule"];
 
@@ -300,63 +302,68 @@ export function DryRunToolbar({
   }, [workflowId, selectedEntryNode?.node_id, schedKey]);
 
   const effectiveManual = eventEntry && (selectedSampleId === "manual" || realSamples.length === 0);
+  const entryOptions: [string, string][] = [
+    ...triggerNodes.map((n): [string, string] => [n.node_id, `入口：${displayNodeName(n, n.node_id)}`]),
+    ...(triggerNodes.length > 0 ? ([["all", "全部入口预览"]] as [string, string][]) : []),
+  ];
+  const sampleOptions: [string, string][] = [
+    ...realSamples.map((s): [string, string] => [s.sample_id, s.label || s.sample_id]),
+    ["manual", "手动填写样本"],
+  ];
+  const unitOptions: [string, string][] = units.map((u) => [u.unit_id, u.config.name]);
 
   return (
     <div className="flex flex-wrap items-center gap-2 border-b border-border-soft bg-inset/50 px-3 py-1.5 text-xs sm:px-4">
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         <span className="font-medium text-muted-foreground">试运行</span>
         <Badge tone={hasUnsavedChanges ? "warn" : "mute"}>{hasUnsavedChanges ? "草稿" : "正式修订"}</Badge>
-        <select
-          aria-label="试运行入口"
-          value={selectedEntryId}
-          onChange={(e) => onSelectEntryId(e.target.value)}
-          className="h-7 max-w-full min-w-0 rounded-md border border-border bg-card px-2 text-xs text-foreground"
-        >
-          {triggerNodes.map((n) => (
-            <option key={n.node_id} value={n.node_id}>
-              入口：{displayNodeName(n, n.node_id)}
-            </option>
-          ))}
-          {triggerNodes.length > 0 && <option value="all">全部入口预览</option>}
-        </select>
+        <div className="min-w-0 max-w-full">
+          <Select
+            size="sm"
+            ariaLabel="试运行入口"
+            value={selectedEntryId}
+            placeholder="选择试运行入口"
+            disabled={entryOptions.length === 0}
+            options={entryOptions}
+            onChange={onSelectEntryId}
+            className="w-auto min-w-[140px] max-w-[220px]"
+          />
+        </div>
       </div>
 
       {eventEntry && (
         <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:border-l sm:border-border-soft sm:pl-2">
-          <select
-            aria-label="事件样本"
-            value={effectiveManual ? "manual" : selectedSampleId}
-            onChange={(e) => onSelectSampleId(e.target.value)}
-            className="h-7 max-w-[min(240px,100%)] min-w-0 rounded-md border border-border bg-card px-2 text-xs text-foreground"
-          >
-            {realSamples.map((s) => (
-              <option key={s.sample_id} value={s.sample_id}>
-                {s.label || s.sample_id}
-              </option>
-            ))}
-            <option value="manual">手动填写样本</option>
-          </select>
+          <div className="min-w-0 max-w-[min(240px,100%)]">
+            <Select
+              size="sm"
+              ariaLabel="事件样本"
+              value={effectiveManual ? "manual" : selectedSampleId}
+              options={sampleOptions}
+              onChange={onSelectSampleId}
+              className="w-auto min-w-[132px] max-w-[240px]"
+            />
+          </div>
 
           {effectiveManual && (
             <>
               <Badge tone="warn">手动样本</Badge>
-              <select
-                aria-label="样本市场"
+              <Select<"SH" | "SZ">
+                size="sm"
+                ariaLabel="样本市场"
                 value={manualDraft.market}
-                onChange={(e) =>
-                  onChangeManualDraft({ ...manualDraft, market: e.target.value as "SH" | "SZ" })
-                }
-                className="h-7 rounded-md border border-border bg-card px-1.5 text-xs text-foreground"
-              >
-                <option value="SH">SH</option>
-                <option value="SZ">SZ</option>
-              </select>
+                options={[
+                  ["SH", "SH"],
+                  ["SZ", "SZ"],
+                ]}
+                onChange={(market) => onChangeManualDraft({ ...manualDraft, market })}
+                className="w-[68px]"
+              />
               <Input
                 aria-label="样本证券代码"
                 value={manualDraft.code}
                 onChange={(e) => onChangeManualDraft({ ...manualDraft, code: e.target.value })}
                 placeholder="600519"
-                className="h-7 w-24 text-xs"
+                className="h-7 w-24 font-mono text-xs"
               />
               {selectedEntryNode?.config.kind === "trigger" &&
                 selectedEntryNode.config.schedule.mode === "order_event" && (
@@ -366,28 +373,24 @@ export function DryRunToolbar({
                       value={manualDraft.fillPrice}
                       onChange={(e) => onChangeManualDraft({ ...manualDraft, fillPrice: e.target.value })}
                       placeholder="10.00"
-                      className="h-7 w-20 text-xs"
+                      className="h-7 w-20 font-mono text-xs"
                     />
                     <Input
                       aria-label="样本股数"
                       value={manualDraft.fillShares}
                       onChange={(e) => onChangeManualDraft({ ...manualDraft, fillShares: e.target.value })}
                       placeholder="100"
-                      className="h-7 w-16 text-xs"
+                      className="h-7 w-16 font-mono text-xs"
                     />
                     {units.length > 0 && (
-                      <select
-                        aria-label="样本单元"
+                      <Select
+                        size="sm"
+                        ariaLabel="样本单元"
                         value={manualDraft.unitId || units[0]?.unit_id || ""}
-                        onChange={(e) => onChangeManualDraft({ ...manualDraft, unitId: e.target.value })}
-                        className="h-7 rounded-md border border-border bg-card px-1.5 text-xs text-foreground"
-                      >
-                        {units.map((u) => (
-                          <option key={u.unit_id} value={u.unit_id}>
-                            {u.config.name}
-                          </option>
-                        ))}
-                      </select>
+                        options={unitOptions}
+                        onChange={(unitId) => onChangeManualDraft({ ...manualDraft, unitId })}
+                        className="w-auto min-w-[96px] max-w-[160px]"
+                      />
                     )}
                   </>
                 )}
@@ -499,57 +502,35 @@ export function DryRunResultDrawer({
         </span>
 
         <div className="ml-auto flex flex-wrap items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setTab("nodes")}
-            className={cn(
-              "rounded px-2 py-0.5 text-2xs",
-              tab === "nodes" ? "bg-muted font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            节点出口 ({report.node_results.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("watchlists")}
-            className={cn(
-              "rounded px-2 py-0.5 text-2xs",
-              tab === "watchlists"
-                ? "bg-muted font-medium text-foreground"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            股票池差异 ({report.watchlist_diffs.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("trades")}
-            className={cn(
-              "rounded px-2 py-0.5 text-2xs",
-              tab === "trades"
-                ? "bg-muted font-medium text-foreground"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            预览交易 ({report.preview_plans.length}/{report.preview_skips.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("cancels")}
-            className={cn(
-              "rounded px-2 py-0.5 text-2xs",
-              tab === "cancels"
-                ? "bg-muted font-medium text-foreground"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            预览撤单 ({report.preview_cancels.length})
-          </button>
+          <div className="inline-flex flex-wrap items-center gap-0.5 rounded-lg bg-overlay/[.06] p-0.5">
+            {(
+              [
+                ["nodes", `节点出口 (${report.node_results.length})`],
+                ["watchlists", `股票池差异 (${report.watchlist_diffs.length})`],
+                ["trades", `预览交易 (${report.preview_plans.length}/${report.preview_skips.length})`],
+                ["cancels", `预览撤单 (${report.preview_cancels.length})`],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setTab(key)}
+                className={cn(
+                  "rounded-md px-2 py-0.5 text-2xs transition-colors",
+                  tab === key
+                    ? "bg-card font-medium text-foreground shadow-xs ring-1 ring-border"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           <button
             type="button"
             aria-label="关闭试运行结果"
             onClick={onClose}
-            className="ml-1 grid size-6 place-items-center rounded text-faint hover:bg-muted hover:text-foreground"
+            className="ml-1 grid size-6 place-items-center rounded-md text-faint hover:bg-muted hover:text-foreground"
           >
             <X className="size-3.5" />
           </button>
@@ -558,9 +539,9 @@ export function DryRunResultDrawer({
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-2.5">
         {report.problem && (
-          <p className="mb-2 rounded border border-fail-border bg-fail-bg px-2.5 py-1.5 text-2xs text-fail-fg">
+          <Banner tone="fail" variant="inline" className="mb-2">
             {report.problem.message}
-          </p>
+          </Banner>
         )}
 
         {tab === "nodes" && (

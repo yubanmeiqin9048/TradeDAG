@@ -15,6 +15,7 @@ import {
   type TakeNode,
 } from "@/lib/graph";
 import { nodeSummary } from "@/lib/node-summary";
+import { selectOption } from "@/test/ui";
 
 import { NodeForm, type Catalog } from "./node-form";
 
@@ -145,7 +146,7 @@ describe("Ticket #271 集合统计、组合排序与截取 UI", () => {
     expect(statSelect).toBeInTheDocument();
 
     // Switch to match_ratio -> condition sub-editor appears with denominator tooltip
-    fireEvent.change(statSelect, { target: { value: "match_ratio" } });
+    await selectOption(statSelect, "满足条件占比");
     expect(latest.fields[0]?.kind).toBe("field");
     if (latest.fields[0]?.kind === "field") {
       expect(latest.fields[0].value.kind).toBe("set_stat");
@@ -158,7 +159,7 @@ describe("Ticket #271 集合统计、组合排序与截取 UI", () => {
     expect(await screen.findByRole("tooltip")).toHaveTextContent(/有效.*分母/);
 
     // Switch to share_of_sum -> target value editor appears
-    fireEvent.change(statSelect, { target: { value: "share_of_sum" } });
+    await selectOption(statSelect, "个体占总和比例");
     if (latest.fields[0]?.kind === "field" && latest.fields[0].value.kind === "set_stat") {
       expect(latest.fields[0].value.stat).toBe("share_of_sum");
       expect(latest.fields[0].value.target).not.toBeNull();

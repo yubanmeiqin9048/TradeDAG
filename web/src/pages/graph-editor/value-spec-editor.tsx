@@ -1,5 +1,5 @@
-import { ChevronRight, CircleHelp, Search, SlidersHorizontal, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ChevronRight, Search, SlidersHorizontal, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   api,
@@ -9,13 +9,13 @@ import {
   type InputSpec,
   type ValueUnit,
 } from "@/api/resources";
+import { FormulaEditor, type FormulaEditorHandle } from "@/components/formula-editor";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { NumberInput } from "@/components/ui/number-input";
-import { Tip } from "@/components/ui/tooltip";
+import type { ExternalFieldSpec } from "@/lib/formula-language";
 import {
   collectAvailableFieldsLocal,
   constantOperand,
@@ -29,7 +29,6 @@ import {
   type CompareCondition,
   type Comparison,
   type ConditionGroup,
-  type ExpressionValue,
   type FieldRefValue,
   type FormulaOutputValue,
   type FormulaUse,
@@ -46,6 +45,17 @@ import {
   VALUE_UNIT_SUFFIX,
 } from "@/lib/labels";
 import { cn } from "@/lib/utils";
+
+import {
+  Check,
+  Field,
+  FormulaCombobox,
+  HelpTip,
+  Segmented,
+  Select,
+} from "./inspector-primitives";
+
+export { HelpTip };
 
 export interface EditorContext {
   workflowId?: string;
@@ -84,6 +94,14 @@ const CATEGORY_LABEL: Record<AvailableField["category"], string> = {
 const UNIT_OPTIONS: [ValueUnit, string][] = (
   Object.entries(VALUE_UNIT_LABEL) as [ValueUnit, string][]
 );
+
+function toExternalFields(fields: readonly AvailableField[]): ExternalFieldSpec[] {
+  return fields.map((f) => ({
+    name: f.expression_token,
+    label: f.display_label,
+    summary: [CATEGORY_LABEL[f.category], f.description].filter(Boolean).join(" · "),
+  }));
+}
 
 /**
  * 读取当前编辑节点处可用业务字段：立即给出本地推导结果，并在具备 workflowId 与草稿图时同步请求后端字段接口。
@@ -138,41 +156,6 @@ export function useAvailableFields(
   return remote ?? local;
 }
 
-/** 轻量下拉框，保持与 node-form 视觉一致，避免循环依赖。 */
-function SimpleSelect<T extends string>({
-  ariaLabel,
-  value,
-  options,
-  placeholder,
-  onChange,
-}: {
-  ariaLabel: string;
-  value: T | "";
-  options: readonly [T, string][];
-  placeholder?: string;
-  onChange: (value: T) => void;
-}) {
-  return (
-    <select
-      aria-label={ariaLabel}
-      value={value}
-      onChange={(e) => onChange(e.target.value as T)}
-      className="h-7 w-full rounded-md border border-input bg-card px-2 text-xs text-foreground outline-none focus:border-foreground/50"
-    >
-      {placeholder && (
-        <option value="" disabled>
-          {placeholder}
-        </option>
-      )}
-      {options.map(([optVal, optLabel]) => (
-        <option key={optVal} value={optVal}>
-          {optLabel}
-        </option>
-      ))}
-    </select>
-  );
-}
-
 /**
  * 可搜索业务字段选择器；支持“选择字段引用”与“向表达式插入字段”两种模式。
  * 仅在异源同名冲突时通过 display_label 标明来源节点。
@@ -205,16 +188,16 @@ export function SearchableFieldPicker({
   return (
     <div className="flex flex-col gap-1.5 rounded-lg border border-border-soft bg-card p-2">
       <div className="relative">
-        <Search className="pointer-events-none absolute top-1/2 left-2 size-3 -translate-y-1/2 text-faint" />
+        <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
         <Input
           aria-label={ariaLabel}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="搜索中文名称、字段标识或来源…"
-          className="h-7 pl-6.5 text-xs"
+          className="h-7 pl-7 text-xs"
         />
       </div>
-      <div className="max-h-40 overflow-y-auto divide-y divide-border-soft/60">
+      <div className="max-h-40 divide-y divide-border-soft/60 overflow-y-auto">
         {filtered.length === 0 ? (
           <p className="py-2 text-center text-2xs text-faint">没有匹配的可用字段</p>
         ) : (
@@ -257,18 +240,75 @@ export function SearchableFieldPicker({
   );
 }
 
-export function HelpTip({ content, label = "说明" }: { content?: ReactNode; label?: string }) {
-  if (!content) return null;
+/**
+ * 统一内联表达式编辑器：复用通用 FormulaEditor（语法着色、函数签名、上下文可用字段补全与轻量诊断），
+ * 并提供「插入字段」快捷面板。
+ */
+export function InlineExpressionEditor({
+  value,
+  fields,
+  ariaLabel,
+  searchAriaLabel,
+  placeholder = "例如：最新价 / 五日均线 - 1 或 涨跌幅 >= 5%",
+  label = "表达式",
+  tip = "支持 20% 比例写法、通达信函数如 MA(C,5) 及 COALESCE；按 Ctrl+空格 补全函数与可用字段。",
+  minLines = 2,
+  onChange,
+}: {
+  value: string;
+  fields: readonly AvailableField[];
+  ariaLabel: string;
+  searchAriaLabel?: string;
+  placeholder?: string;
+  label?: string;
+  tip?: string;
+  minLines?: number;
+  onChange: (next: string) => void;
+}) {
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const editorRef = useRef<FormulaEditorHandle | null>(null);
+  const externalFields = useMemo(() => toExternalFields(fields), [fields]);
+
   return (
-    <Tip content={content} side="top">
-      <button
-        type="button"
-        aria-label={label}
-        className="inline-flex size-4 shrink-0 cursor-help items-center justify-center rounded-full text-faint transition-colors hover:bg-overlay/[.06] hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
-      >
-        <CircleHelp aria-hidden className="size-3" />
-      </button>
-    </Tip>
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="inline-flex min-w-0 items-center gap-1 text-2xs font-medium text-muted-foreground">
+          <span className="truncate">{label}</span>
+          {tip && <HelpTip label={`${label}语法说明`} content={tip} />}
+        </span>
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          className="h-6 px-2 text-2xs"
+          onClick={() => setPickerOpen((o) => !o)}
+        >
+          {pickerOpen ? "收起字段" : "插入字段"}
+        </Button>
+      </div>
+      <FormulaEditor
+        editorRef={editorRef}
+        mode="expression"
+        compact
+        minLines={minLines}
+        value={value}
+        externalFields={externalFields}
+        ariaLabel={ariaLabel}
+        placeholder={placeholder}
+        onChange={onChange}
+      />
+      {pickerOpen && (
+        <SearchableFieldPicker
+          fields={fields}
+          mode="insert"
+          ariaLabel={searchAriaLabel ?? `${ariaLabel} 搜索待插入字段`}
+          onPick={(picked) => {
+            editorRef.current?.insertSnippet(picked.expression_token);
+            setPickerOpen(false);
+          }}
+        />
+      )}
+    </div>
   );
 }
 
@@ -302,61 +342,66 @@ export function ReferenceSecurityPicker({
       defaultOpen={Boolean(security)}
       className="group overflow-hidden rounded-lg border border-border-soft bg-inset/35"
     >
-      <CollapsibleTrigger className="flex w-full cursor-pointer items-center gap-1.5 px-2.5 py-1.5 text-left text-2xs text-muted-foreground transition-colors select-none hover:bg-overlay/[.03] hover:text-foreground">
+      <CollapsibleTrigger className="flex w-full cursor-pointer items-center gap-1.5 px-2.5 py-2 text-left text-2xs text-muted-foreground transition-colors select-none hover:bg-overlay/[.03] hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none">
         <ChevronRight className="size-3 shrink-0 transition-transform group-data-open:rotate-90" />
         <span className="font-medium">参考证券</span>
-        <span className="ml-auto truncate font-mono text-2xs text-faint">{summary}</span>
+        <span className="ml-auto truncate rounded bg-card px-1.5 py-0.5 font-mono text-2xs text-faint">
+          {summary}
+        </span>
       </CollapsibleTrigger>
-      <CollapsibleContent className="flex flex-col gap-1.5 border-t border-border-soft/70 p-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-2xs font-medium text-muted-foreground">参考证券 / 指数</span>
-          {security && (
-            <button
-              type="button"
-              onClick={() => {
+      <CollapsibleContent className="flex flex-col gap-2 border-t border-border-soft bg-card p-2.5">
+        <Field
+          label="参考证券 / 指数"
+          aside={
+            security && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCustomOpen(false);
+                  onChange(null);
+                }}
+                className="inline-flex cursor-pointer items-center gap-0.5 font-sans text-2xs text-faint hover:text-foreground"
+              >
+                <X className="size-3" />
+                恢复当前股票
+              </button>
+            )
+          }
+        >
+          <Select
+            ariaLabel={`${prefix}参考证券`}
+            value={selectValue}
+            options={[
+              ["__current__", "当前股票"],
+              ...REFERENCE_INDICES.map((idx): [string, string] => [
+                `${idx.market}.${idx.code}`,
+                idx.label,
+              ]),
+              ["__custom__", "其他证券或指数…"],
+            ]}
+            onChange={(val) => {
+              if (val === "__current__") {
                 setCustomOpen(false);
                 onChange(null);
-              }}
-              className="inline-flex cursor-pointer items-center gap-0.5 text-2xs text-faint hover:text-foreground"
-            >
-              <X className="size-3" />
-              恢复当前股票
-            </button>
-          )}
-        </div>
-        <SimpleSelect
-          ariaLabel={`${prefix}参考证券`}
-          value={selectValue}
-          options={[
-            ["__current__", "当前股票"],
-            ...REFERENCE_INDICES.map((idx): [string, string] => [
-              `${idx.market}.${idx.code}`,
-              idx.label,
-            ]),
-            ["__custom__", "其他证券或指数…"],
-          ]}
-          onChange={(val) => {
-            if (val === "__current__") {
-              setCustomOpen(false);
-              onChange(null);
-              return;
-            }
-            if (val === "__custom__") {
-              setCustomOpen(true);
-              return;
-            }
-            const found = REFERENCE_INDICES.find((idx) => `${idx.market}.${idx.code}` === val);
-            if (found) {
-              setCustomOpen(false);
-              setMarket(found.market);
-              setCode(found.code);
-              onChange({ market: found.market, code: found.code, name: found.label.split("（")[0] });
-            }
-          }}
-        />
+                return;
+              }
+              if (val === "__custom__") {
+                setCustomOpen(true);
+                return;
+              }
+              const found = REFERENCE_INDICES.find((idx) => `${idx.market}.${idx.code}` === val);
+              if (found) {
+                setCustomOpen(false);
+                setMarket(found.market);
+                setCode(found.code);
+                onChange({ market: found.market, code: found.code, name: found.label.split("（")[0] });
+              }
+            }}
+          />
+        </Field>
         {customOpen && (
-          <div className="grid grid-cols-[72px_minmax(0,1fr)] gap-1.5">
-            <SimpleSelect
+          <div className="grid grid-cols-[76px_minmax(0,1fr)] gap-2">
+            <Select
               ariaLabel={`${prefix}参考市场`}
               value={market}
               options={[
@@ -373,7 +418,7 @@ export function ReferenceSecurityPicker({
               value={code}
               placeholder="6 位代码，如 000300"
               maxLength={6}
-              className="h-7 font-mono text-xs"
+              className="font-mono"
               onChange={(e) => {
                 const nextCode = e.target.value.replace(/\D/g, "").slice(0, 6);
                 setCode(nextCode);
@@ -404,60 +449,51 @@ export function KlineInputSpecEditor({
   const adjustLabel = ADJUST_OPTIONS.find(([v]) => v === spec.adjustment)?.[1] ?? spec.adjustment;
   return (
     <Collapsible className="group overflow-hidden rounded-lg border border-border-soft bg-inset/35">
-      <CollapsibleTrigger className="flex w-full cursor-pointer items-center gap-1.5 px-2.5 py-1.5 text-left text-2xs text-muted-foreground transition-colors select-none hover:bg-overlay/[.03] hover:text-foreground">
+      <CollapsibleTrigger className="flex w-full cursor-pointer items-center gap-1.5 px-2.5 py-2 text-left text-2xs text-muted-foreground transition-colors select-none hover:bg-overlay/[.03] hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none">
         <ChevronRight className="size-3 shrink-0 transition-transform group-data-open:rotate-90" />
         <SlidersHorizontal aria-hidden className="size-3 shrink-0 text-faint" />
-        <span className="font-medium">K 线口径</span>
-        <span className="ml-auto flex items-center gap-1 font-mono text-2xs text-faint">
-          <span>{periodLabel}</span>
-          <span>·</span>
-          <span>{adjustLabel}</span>
-          <span>·</span>
-          <span>{spec.include_in_progress ? "含进行中" : "已收盘"}</span>
-          <span>·</span>
-          <span>{spec.window}根</span>
+        <span className="font-medium">K 线输入</span>
+        <span className="ml-auto flex min-w-0 items-center gap-1 truncate font-mono text-2xs text-faint">
+          <span className="rounded bg-card px-1 py-0.5">{periodLabel}</span>
+          <span className="rounded bg-card px-1 py-0.5">{adjustLabel}</span>
+          <span className="rounded bg-card px-1 py-0.5">
+            {spec.window} 根{spec.include_in_progress ? " · 含当前" : ""}
+          </span>
         </span>
       </CollapsibleTrigger>
-      <CollapsibleContent className="flex flex-col gap-2 border-t border-border-soft/70 p-2.5">
+      <CollapsibleContent className="flex flex-col gap-2.5 border-t border-border-soft bg-card p-2.5">
         <div className="grid grid-cols-2 gap-2">
-          <label className="flex flex-col gap-1 text-2xs text-muted-foreground">
-            周期
-            <SimpleSelect
+          <Field label="周期">
+            <Select
               ariaLabel={`${prefix}K 线周期`}
               value={spec.period}
               options={PERIOD_OPTIONS}
               onChange={(period) => onChange({ ...spec, period })}
             />
-          </label>
-          <label className="flex flex-col gap-1 text-2xs text-muted-foreground">
-            复权
-            <SimpleSelect
-              ariaLabel={`${prefix}复权方式`}
-              value={spec.adjustment}
-              options={ADJUST_OPTIONS}
-              onChange={(adjustment) => onChange({ ...spec, adjustment })}
-            />
-          </label>
-        </div>
-        <div className="grid grid-cols-2 items-end gap-2">
-          <label className="flex flex-col gap-1 text-2xs text-muted-foreground">
-            窗口根数
+          </Field>
+          <Field label="窗口根数">
             <NumberInput
               aria-label={`${prefix}窗口根数`}
               integer
               value={spec.window}
               onChange={(window) => onChange({ ...spec, window: Math.max(1, Math.trunc(window)) })}
             />
-          </label>
-          <label className="flex h-7 cursor-pointer items-center gap-1.5 text-2xs text-foreground">
-            <Checkbox
-              aria-label={`${prefix}含进行中 K 线`}
-              checked={spec.include_in_progress}
-              onCheckedChange={(checked) => onChange({ ...spec, include_in_progress: Boolean(checked) })}
-            />
-            包含进行中 K 线
-          </label>
+          </Field>
         </div>
+        <Field label="复权">
+          <Segmented
+            label={`${prefix}复权方式`}
+            value={spec.adjustment}
+            options={ADJUST_OPTIONS}
+            onChange={(adjustment) => onChange({ ...spec, adjustment })}
+          />
+        </Field>
+        <Check
+          label="包含未完成的当前 K 线"
+          ariaLabel={`${prefix}含进行中 K 线`}
+          checked={spec.include_in_progress}
+          onChange={(checked) => onChange({ ...spec, include_in_progress: checked })}
+        />
       </CollapsibleContent>
     </Collapsible>
   );
@@ -509,33 +545,33 @@ export function MissingFallbackEditor({
       defaultOpen={mode !== "none"}
       className="group overflow-hidden rounded-lg border border-border-soft bg-inset/35"
     >
-      <CollapsibleTrigger className="flex w-full cursor-pointer items-center gap-1.5 px-2.5 py-1.5 text-left text-2xs text-muted-foreground transition-colors select-none hover:bg-overlay/[.03] hover:text-foreground">
+      <CollapsibleTrigger className="flex w-full cursor-pointer items-center gap-1.5 px-2.5 py-2 text-left text-2xs text-muted-foreground transition-colors select-none hover:bg-overlay/[.03] hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none">
         <ChevronRight className="size-3 shrink-0 transition-transform group-data-open:rotate-90" />
         <span className="font-medium">缺失回退</span>
-        <span className="ml-auto truncate font-mono text-2xs text-faint">{fallbackSummary}</span>
+        <span className="ml-auto truncate rounded bg-card px-1.5 py-0.5 font-mono text-2xs text-faint">
+          {fallbackSummary}
+        </span>
       </CollapsibleTrigger>
-      <CollapsibleContent className="flex flex-col gap-1.5 border-t border-border-soft/70 p-2.5">
-        <div className="flex items-center gap-1">
-          <span className="text-2xs font-medium text-muted-foreground">单股缺失回退</span>
-          <HelpTip
-            label="单股缺失回退说明"
-            content="仅在单只股票字段缺失时生效，不掩盖公共行情故障。"
+      <CollapsibleContent className="flex flex-col gap-2 border-t border-border-soft bg-card p-2.5">
+        <Field
+          label="单股缺失回退"
+          tip="仅在单只股票字段缺失时生效，不掩盖公共行情故障。"
+        >
+          <Select
+            ariaLabel={`${prefix}缺失回退方式`}
+            value={mode}
+            options={[
+              ["none", "不设置（缺失时不可计算）"],
+              ["constant", "固定替代值"],
+              ["field", "替代字段"],
+            ]}
+            onChange={(nextMode) => {
+              if (nextMode === "none") onChange(null);
+              else if (nextMode === "constant") onChange(constantOperand(0, unit));
+              else onChange(fieldRefOperand("market", "previous_close"));
+            }}
           />
-        </div>
-        <SimpleSelect
-          ariaLabel={`${prefix}缺失回退方式`}
-          value={mode}
-          options={[
-            ["none", "不设置（缺失时不可计算）"],
-            ["constant", "固定替代值"],
-            ["field", "替代字段"],
-          ]}
-          onChange={(nextMode) => {
-            if (nextMode === "none") onChange(null);
-            else if (nextMode === "constant") onChange(constantOperand(0, unit));
-            else onChange(fieldRefOperand("market", "previous_close"));
-          }}
-        />
+        </Field>
         {mode === "constant" && (
           <div className="flex items-center gap-1.5">
             <NumberInput
@@ -572,7 +608,7 @@ export function MissingFallbackEditor({
   );
 }
 
-/** 公式参数绑定编辑器：支持每个参数在「固定数值」与「动态字段/计算结果」间切换。 */
+/** 公式参数绑定编辑器：支持每个参数在「固定数值」与「动态字段/内联表达式」间切换。 */
 export function FormulaParameterBindings({
   def,
   use,
@@ -607,7 +643,7 @@ export function FormulaParameterBindings({
         return (
           <div
             key={`${def.formula_id}:${p.name}`}
-            className="flex flex-col gap-1.5 rounded-md border border-border-soft/70 bg-card p-2"
+            className="flex flex-col gap-2 rounded-lg border border-border-soft bg-card p-2.5"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-foreground">
@@ -616,8 +652,9 @@ export function FormulaParameterBindings({
                   ({p.minimum}–{p.maximum})
                 </span>
               </span>
-              <div className="w-28">
-                <SimpleSelect
+              <div className="w-28 shrink-0">
+                <Select
+                  size="sm"
                   ariaLabel={`${prefix}${p.name} 绑定方式`}
                   value={bindingMode}
                   options={[
@@ -692,17 +729,20 @@ export function FormulaParameterBindings({
               />
             )}
             {bindingMode === "expression" && typeof raw !== "number" && raw.kind === "expression" && (
-              <Input
-                aria-label={`${prefix}${p.name} 表达式`}
+              <InlineExpressionEditor
                 value={raw.text}
+                fields={fields}
+                minLines={1}
+                label="参数表达式"
+                ariaLabel={`${prefix}${p.name} 表达式`}
+                searchAriaLabel={`${prefix}${p.name} 搜索待插入字段`}
                 placeholder="如 昨收价 * 1.05"
-                className="h-7 font-mono text-xs"
-                onChange={(e) =>
+                onChange={(text) =>
                   onChange({
                     ...use,
                     parameters: {
                       ...use.parameters,
-                      [p.name]: { ...raw, text: e.target.value },
+                      [p.name]: { ...raw, text },
                     },
                   })
                 }
@@ -717,7 +757,7 @@ export function FormulaParameterBindings({
 
 /**
  * 统一 ValueSpec 编辑器：支持常量（含 % <-> 0.2 单位换算）、可搜索字段引用、
- * 内联表达式（支持搜索并插入字段）和公式输出（含动态参数绑定与参考指数）。
+ * 内联表达式（复用 FormulaEditor 与可用字段补全/插入）和公式输出（含动态参数绑定与参考指数）。
  */
 export function ValueSpecEditor({
   value,
@@ -743,8 +783,6 @@ export function ValueSpecEditor({
   onChange: (next: ValueSpec) => void;
 }) {
   const prefix = ariaPrefix ? `${ariaPrefix} ` : "";
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const exprRef = useRef<HTMLTextAreaElement | null>(null);
 
   const switchKind = (nextKind: ValueSpec["kind"]) => {
     if (nextKind === value.kind) return;
@@ -784,20 +822,6 @@ export function ValueSpecEditor({
     }
   };
 
-  const insertToken = (expr: ExpressionValue, token: string) => {
-    const el = exprRef.current;
-    const text = expr.text;
-    if (el && el.selectionStart != null && el.selectionEnd != null) {
-      const start = el.selectionStart;
-      const end = el.selectionEnd;
-      const nextText = `${text.slice(0, start)}${token}${text.slice(end)}`;
-      onChange({ ...expr, text: nextText });
-    } else {
-      const sep = text.length > 0 && !/[\s(+\-*/=<>]$/.test(text) ? " " : "";
-      onChange({ ...expr, text: `${text}${sep}${token}` });
-    }
-  };
-
   const kindOptions: [ValueSpec["kind"], string][] = (
     [
       ["constant", "固定值"],
@@ -809,28 +833,24 @@ export function ValueSpecEditor({
   ).filter(([k]) => !allowedKinds || allowedKinds.includes(k));
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-2.5">
       {kindOptions.length > 1 && (
-        <label className="flex flex-col gap-1 text-2xs text-muted-foreground">
-          值来源
-          <SimpleSelect
+        <Field label="值来源">
+          <Select
             ariaLabel={`${prefix}值来源`}
             value={value.kind}
             options={kindOptions}
             onChange={switchKind}
           />
-        </label>
+        </Field>
       )}
 
       {value.kind === "constant" && (
         <div className={cn("grid gap-2", !lockUnit && "grid-cols-[minmax(0,1fr)_108px]")}>
-          <label className="flex flex-col gap-1 text-2xs text-muted-foreground">
-            <span className="inline-flex items-center gap-1">
-              <span>数值</span>
-              {value.unit === "percent" && (
-                <HelpTip label="百分比输入说明" content="直接输入百分数，例如 20 表示 20%。" />
-              )}
-            </span>
+          <Field
+            label="数值"
+            tip={value.unit === "percent" ? "直接输入百分数，例如 20 表示 20%。" : undefined}
+          >
             <div className="flex items-center gap-1.5">
               <NumberInput
                 aria-label={`${prefix}数值`}
@@ -845,17 +865,16 @@ export function ValueSpecEditor({
                 </span>
               )}
             </div>
-          </label>
+          </Field>
           {!lockUnit && (
-            <label className="flex flex-col gap-1 text-2xs text-muted-foreground">
-              单位
-              <SimpleSelect
+            <Field label="单位">
+              <Select
                 ariaLabel={`${prefix}单位`}
                 value={value.unit}
                 options={UNIT_OPTIONS}
                 onChange={(unit) => onChange({ ...value, unit })}
               />
-            </label>
+            </Field>
           )}
         </div>
       )}
@@ -872,44 +891,13 @@ export function ValueSpecEditor({
 
       {value.kind === "expression" && (
         <div className="flex flex-col gap-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1 text-2xs font-medium text-muted-foreground">
-              <span>表达式</span>
-              <HelpTip
-                label="表达式语法说明"
-                content="支持 20% 比例写法、通达信函数如 MA(C,5) 及 COALESCE。"
-              />
-            </span>
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              className="h-6 px-2 text-2xs"
-              onClick={() => setPickerOpen((o) => !o)}
-            >
-              {pickerOpen ? "收起字段" : "插入字段"}
-            </Button>
-          </div>
-          <textarea
-            ref={exprRef}
-            aria-label={`${prefix}表达式`}
-            rows={2}
+          <InlineExpressionEditor
             value={value.text}
-            placeholder="例如：最新价 / 五日均线 - 1 或 涨跌幅 >= 5%"
-            onChange={(e) => onChange({ ...value, text: e.target.value })}
-            className="w-full rounded-md border border-input bg-card px-2.5 py-1.5 font-mono text-xs text-foreground outline-none focus:border-foreground/50"
+            fields={fields}
+            ariaLabel={`${prefix}表达式`}
+            searchAriaLabel={`${prefix}搜索待插入字段`}
+            onChange={(text) => onChange({ ...value, text })}
           />
-          {pickerOpen && (
-            <SearchableFieldPicker
-              fields={fields}
-              mode="insert"
-              ariaLabel={`${prefix}搜索待插入字段`}
-              onPick={(picked) => {
-                insertToken(value, picked.expression_token);
-                setPickerOpen(false);
-              }}
-            />
-          )}
           <ReferenceSecurityPicker
             security={value.security}
             ariaPrefix={ariaPrefix}
@@ -1045,13 +1033,9 @@ export function SetStatSubEditor({
   };
 
   return (
-    <div className="flex flex-col gap-2 rounded-md border border-border/80 bg-muted/20 p-2">
-      <div className="flex flex-col gap-1 text-2xs text-muted-foreground">
-        <span className="inline-flex items-center gap-1">
-          <span>统计类型</span>
-          <HelpTip label="统计类型说明" content={SET_STAT_HINT[value.stat]} />
-        </span>
-        <SimpleSelect
+    <div className="flex flex-col gap-2.5 rounded-lg border border-border-soft bg-inset/45 p-2.5">
+      <Field label="统计类型" tip={SET_STAT_HINT[value.stat]}>
+        <Select
           ariaLabel={`${prefix}统计类型`}
           value={value.stat}
           options={SET_STAT_OPTIONS}
@@ -1064,10 +1048,10 @@ export function SetStatSubEditor({
             onChange(next);
           }}
         />
-      </div>
+      </Field>
 
       {isTargetStat && (
-        <div className="flex flex-col gap-1.5 border-t border-border/60 pt-2">
+        <div className="flex flex-col gap-2 border-t border-border-soft pt-2.5">
           <span className="text-2xs font-medium text-muted-foreground">统计目标值</span>
           <ValueSpecEditor
             value={value.target ?? fieldRefOperand("market", "last")}
@@ -1082,7 +1066,7 @@ export function SetStatSubEditor({
       )}
 
       {isConditionStat && firstCompare && (
-        <div className="flex flex-col gap-2 border-t border-border/60 pt-2">
+        <div className="flex flex-col gap-2 border-t border-border-soft pt-2.5">
           <span className="text-2xs font-medium text-muted-foreground">统计条件</span>
           <ValueSpecEditor
             value={firstCompare.left}
@@ -1094,9 +1078,8 @@ export function SetStatSubEditor({
             onChange={(left) => updateFirstCompare({ ...firstCompare, left })}
           />
           <div className="grid grid-cols-[84px_minmax(0,1fr)] gap-2">
-            <label className="flex flex-col gap-1 text-2xs text-muted-foreground">
-              比较
-              <SimpleSelect
+            <Field label="比较">
+              <Select
                 ariaLabel={`${prefix}条件比较符`}
                 value={firstCompare.comparison.operator}
                 options={COMPARE_OPS}
@@ -1111,9 +1094,8 @@ export function SetStatSubEditor({
                   })
                 }
               />
-            </label>
-            <label className="flex flex-col gap-1 text-2xs text-muted-foreground">
-              阈值
+            </Field>
+            <Field label="阈值">
               {firstCompare.comparison.threshold.kind === "constant" ? (
                 <NumberInput
                   aria-label={`${prefix}条件阈值`}
@@ -1150,7 +1132,7 @@ export function SetStatSubEditor({
                   }
                 />
               )}
-            </label>
+            </Field>
           </div>
         </div>
       )}
@@ -1277,15 +1259,14 @@ function FormulaOutputSubEditor({
   const selectedOutput = value.output ? value.output : "__signal__";
 
   return (
-    <div className="flex flex-col gap-2">
-      <div className="grid grid-cols-2 gap-2">
-        <label className="flex flex-col gap-1 text-2xs text-muted-foreground">
-          公式
-          <SimpleSelect
+    <div className="flex flex-col gap-2.5">
+      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,0.8fr)] gap-2">
+        <Field label="公式">
+          <FormulaCombobox
             ariaLabel={`${prefix}选择公式`}
             value={value.use.formula_id}
             placeholder="选择公式"
-            options={selectable.map((f): [string, string] => [f.formula_id, f.name])}
+            formulas={selectable}
             onChange={(formulaId) => {
               const picked = selectable.find((f) => f.formula_id === formulaId);
               if (!picked) return;
@@ -1302,10 +1283,9 @@ function FormulaOutputSubEditor({
               });
             }}
           />
-        </label>
-        <label className="flex flex-col gap-1 text-2xs text-muted-foreground">
-          输出
-          <SimpleSelect
+        </Field>
+        <Field label="输出">
+          <Select
             ariaLabel={`${prefix}公式输出`}
             value={selectedOutput}
             placeholder="选择输出"
@@ -1326,7 +1306,7 @@ function FormulaOutputSubEditor({
               }
             }}
           />
-        </label>
+        </Field>
       </div>
       {def && (
         <FormulaParameterBindings
