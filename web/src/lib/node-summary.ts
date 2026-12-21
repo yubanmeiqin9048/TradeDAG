@@ -338,7 +338,7 @@ export function nodeSummary(config: NodeConfig | GraphNode["config"], catalog: S
         if (confText) extras.push(confText);
         if (c.show_other) extras.push("显其他");
       } else {
-        if (c.rules.some((r) => confirmationSummary(r))) extras.push("含确认门控");
+        if (c.rules.some((r) => confirmationSummary(r))) extras.push("含频控");
         if (!c.show_other) extras.push("隐其他");
       }
       if (c.show_incomputable) extras.push("显不可计算");

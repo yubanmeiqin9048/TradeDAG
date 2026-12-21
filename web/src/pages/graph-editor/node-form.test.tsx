@@ -157,7 +157,7 @@ it("条件分流节点选择仅筛选公式时直接判断条件，不配置命�
     comparisons: {},
     combine: "all",
   }], "any", "板块排除(1) · 条件为真时通过"));
-  expect(screen.getByText("末尾未命名表达式为真时通过，无需选择输出或设置比较规则。")).toBeInTheDocument();
+  expect(screen.getByText("末尾表达式为真时通过，无需设置比较规则。")).toBeInTheDocument();
   expect(screen.queryByText("选择输出")).not.toBeInTheDocument();
   expect(screen.queryByRole("combobox", { name: /比较符/ })).not.toBeInTheDocument();
   expect(screen.queryByRole("radiogroup", { name: "输出组合" })).not.toBeInTheDocument();
@@ -488,6 +488,8 @@ it("条件分流可展开与隐藏未连接的不可计算出口，已连接时�
   }
 
   const { unmount } = render(<Harness connected={false} />);
+  expect(screen.queryByRole("switch", { name: "展开不可计算出口" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /更多设置/ }));
   const toggle = screen.getByRole("switch", { name: "展开不可计算出口" });
   expect(toggle).not.toBeChecked();
   expect(toggle).toBeEnabled();
@@ -498,10 +500,12 @@ it("条件分流可展开与隐藏未连接的不可计算出口，已连接时�
   unmount();
 
   render(<Harness connected={true} />);
+  expect(screen.getByRole("button", { name: /更多设置/ })).toHaveTextContent("显示「不可计算」");
+  fireEvent.click(screen.getByRole("button", { name: /更多设置/ }));
   const lockedToggle = screen.getByRole("switch", { name: "展开不可计算出口" });
   expect(lockedToggle).toBeChecked();
   expect(lockedToggle).toHaveAttribute("aria-disabled", "true");
-  expect(screen.getByText(/已连接下游，断开连线后才可隐藏/)).toBeInTheDocument();
+  expect(screen.getByText("已连接")).toBeInTheDocument();
 });
 
 it("条件分流面板支持多规则复制、自动/自定义命名与唯一性保护、兜底显隐锁定和最后一路不可删", () => {
@@ -594,6 +598,7 @@ it("条件分流面板支持多规则复制、自动/自定义命名与唯一性
   expect(saved!.kind === "route" && saved!.rules[0]!.custom_name).toBe(false);
   expect(saved!.kind === "route" && saved!.rules[0]!.name).toContain("30");
 
+  fireEvent.click(screen.getByRole("button", { name: /更多设置/ }));
   const toggleOther = screen.getByRole("switch", { name: "在画布显示「其他」出口" });
   expect(toggleOther).toBeEnabled();
   fireEvent.click(toggleOther);
@@ -1419,21 +1424,26 @@ it("筛选节点支持确认方式（连续次数/持续秒数）、放行方式
   }
   render(<Harness />);
 
-  // Single-rule hides match-mode switcher and defaults to immediate + every_match
+  // Single-rule hides match-mode switcher and folds confirmation/pass_mode/exits under 更多设置
   expect(screen.queryByRole("radiogroup", { name: "匹配模式" })).not.toBeInTheDocument();
-  expect(screen.getByText("默认立即 · 每次")).toBeInTheDocument();
+  const moreTrigger = screen.getByRole("button", { name: /更多设置/ });
+  expect(moreTrigger).toHaveTextContent("默认");
+  expect(screen.queryByRole("radiogroup", { name: "确认方式" })).not.toBeInTheDocument();
 
-  // Switch confirmation to consecutive_count and pass_mode to first_match
+  // Open 更多设置 -> switch confirmation to consecutive_count and pass_mode to first_match
+  fireEvent.click(moreTrigger);
   fireEvent.click(screen.getByRole("radio", { name: "连续次数" }));
   expect(latest.kind === "route" && latest.rules[0]!.confirmation?.mode).toBe("consecutive_count");
-  fireEvent.click(screen.getByRole("radio", { name: "首次满足" }));
+  fireEvent.click(screen.getByRole("radio", { name: "当日仅首次" }));
   expect(latest.kind === "route" && latest.rules[0]!.pass_mode).toBe("first_match");
+  expect(screen.getByRole("button", { name: /更多设置/ })).toHaveTextContent("连续 3 次 · 当日仅首次");
 
   // Switch confirmation to duration_seconds and pass_mode to rising_edge
   fireEvent.click(screen.getByRole("radio", { name: "持续秒数" }));
   expect(latest.kind === "route" && latest.rules[0]!.confirmation?.mode).toBe("duration_seconds");
-  fireEvent.click(screen.getByRole("radio", { name: "由不满足转为满足" }));
+  fireEvent.click(screen.getByRole("radio", { name: "转满足时" }));
   expect(latest.kind === "route" && latest.rules[0]!.pass_mode).toBe("rising_edge");
+  expect(screen.getByRole("button", { name: /更多设置/ })).toHaveTextContent("持续 30 秒 · 转满足时");
 
   // Adding a 2nd rule opens match-mode dialog; picking independent preserves rule-1 confirmation & pass_mode
   fireEvent.click(screen.getByRole("button", { name: "添加分流规则" }));

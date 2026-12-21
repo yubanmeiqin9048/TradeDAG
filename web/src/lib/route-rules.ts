@@ -121,9 +121,9 @@ export function confirmationSummary(rule: RouteRule): string {
     parts.push(`持续 ${conf.seconds} 秒`);
   }
   if (rule.pass_mode === "first_match") {
-    parts.push("首次满足");
+    parts.push("当日仅首次");
   } else if (rule.pass_mode === "rising_edge") {
-    parts.push("由不满足转为满足");
+    parts.push("转满足时");
   }
   return parts.join(" · ");
 }

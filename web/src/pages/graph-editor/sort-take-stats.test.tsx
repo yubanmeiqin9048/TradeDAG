@@ -104,7 +104,7 @@ describe("Ticket #271 集合统计、组合排序与截取 UI", () => {
     expect(screen.queryByRole("radiogroup", { name: "排序方式" })).not.toBeInTheDocument();
   });
 
-  it("独立截取节点可配置保留数量并在摘要与提示中明确保留原名次", () => {
+  it("独立截取节点可配置保留数量并在说明气泡中明确保留原名次", async () => {
     let latest: TakeNode = defaultConfig("take") as TakeNode;
     function Harness() {
       const [cfg, setCfg] = useState<NodeConfig>(latest);
@@ -113,14 +113,15 @@ describe("Ticket #271 集合统计、组合排序与截取 UI", () => {
     }
 
     render(<Harness />);
-    expect(screen.getByText(/保留原名次/)).toBeInTheDocument();
+    fireEvent.focus(screen.getByRole("button", { name: "保留前几项说明" }));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(/保留原名次/);
     const input = screen.getByLabelText("保留数量");
     fireEvent.change(input, { target: { value: "3" } });
     expect(latest.count).toBe(3);
     expect(nodeSummary(latest, CATALOG)).toBe("取前 3 只");
   });
 
-  it("计算节点支持切换值来源为集合统计并配置条件占比与个体占总和比例", () => {
+  it("计算节点支持切换值来源为集合统计并配置条件占比与个体占总和比例", async () => {
     let latest: ComputeNode = {
       kind: "compute",
       fields: [
@@ -140,10 +141,10 @@ describe("Ticket #271 集合统计、组合排序与截取 UI", () => {
     }
 
     render(<Harness />);
-    const statSelect = screen.getByLabelText(/统计类型/);
+    const statSelect = screen.getByRole("combobox", { name: /统计类型/ });
     expect(statSelect).toBeInTheDocument();
 
-    // Switch to match_ratio -> condition sub-editor appears with denominator hint
+    // Switch to match_ratio -> condition sub-editor appears with denominator tooltip
     fireEvent.change(statSelect, { target: { value: "match_ratio" } });
     expect(latest.fields[0]?.kind).toBe("field");
     if (latest.fields[0]?.kind === "field") {
@@ -153,7 +154,8 @@ describe("Ticket #271 集合统计、组合排序与截取 UI", () => {
         expect(latest.fields[0].value.condition?.items.length).toBeGreaterThanOrEqual(1);
       }
     }
-    expect(screen.getByText(/有效.*分母/)).toBeInTheDocument();
+    fireEvent.focus(screen.getByRole("button", { name: "统计类型说明" }));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(/有效.*分母/);
 
     // Switch to share_of_sum -> target value editor appears
     fireEvent.change(statSelect, { target: { value: "share_of_sum" } });

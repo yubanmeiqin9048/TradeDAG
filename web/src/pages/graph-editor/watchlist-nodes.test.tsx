@@ -167,6 +167,9 @@ describe("Watchlist & WatchlistWrite nodes", () => {
     expect(nodeSummary(config, CATALOG)).toBe("添加 → 早盘观察池");
     expect(screen.queryByLabelText("指定捕获字段")).toBeNull();
     expect(screen.getByText("自动 · 全部 2 项")).toBeTruthy();
+    // 入池快照默认折叠，展开后查看并切换上游计算字段捕获
+    expect(screen.queryByText("early_strength")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /入池快照/ }));
     expect(screen.getByText("early_strength")).toBeTruthy();
     expect(screen.getByText("ma_bias")).toBeTruthy();
 

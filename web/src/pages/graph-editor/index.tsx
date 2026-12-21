@@ -10,6 +10,7 @@ import {
   LayoutGrid,
   Maximize,
   Network,
+  Pencil,
   Play,
   Plus,
   Redo2,
@@ -54,7 +55,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
@@ -1606,71 +1606,122 @@ export function GraphEditor({
             aria-label="检查器"
             className="absolute inset-y-2 right-2 z-30 flex w-[min(384px,calc(100%-16px))] flex-none flex-col overflow-hidden rounded-xl border border-border bg-background shadow-popover lg:static lg:inset-auto lg:z-auto lg:w-[384px] lg:rounded-none lg:border-0 lg:border-l lg:border-border-soft lg:shadow-none"
           >
-            <div className="flex min-w-0 flex-none items-center gap-2.5 border-b border-border-soft bg-inset px-4 py-3">
+            <div className="flex min-w-0 flex-none items-center gap-2 border-b border-border-soft bg-inset px-3.5 py-2.5">
               <KindIcon
                 kind={node.config.kind}
                 action={node.config.kind === "trade" ? node.config.action : undefined}
-                className="size-8 rounded-lg"
+                className="size-7 shrink-0 rounded-lg"
               />
-              <div className="min-w-0 flex-1">
-                <h3 className="truncate text-sm font-semibold whitespace-nowrap">
-                  {node.name?.trim() ||
-                    (node.config.kind === "trade" ? TRADE_ACTION_LABEL[node.config.action] : kindName(node.config.kind))}
-                </h3>
+              <div className="group/title min-w-0 flex-1">
+                <div className="flex min-w-0 items-center gap-1">
+                  {node.config.kind === "trigger" ? (() => {
+                    const triggerConfig = node.config;
+                    return (
+                      <input
+                        type="text"
+                        aria-label="入口名称"
+                        placeholder="触发入口"
+                        value={triggerConfig.name}
+                        onChange={(e) =>
+                          putNode(node.node_id, { config: { ...triggerConfig, name: e.target.value } })
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") e.currentTarget.blur();
+                        }}
+                        className="-ml-1.5 min-w-0 flex-1 truncate rounded-md bg-transparent px-1.5 py-0.5 text-sm font-semibold text-foreground placeholder:text-foreground/75 transition-colors hover:bg-overlay/[.05] focus:bg-card focus:ring-1 focus:ring-ring focus:outline-none"
+                      />
+                    );
+                  })() : (
+                    <input
+                      type="text"
+                      aria-label="节点名称"
+                      placeholder={
+                        node.config.kind === "trade"
+                          ? TRADE_ACTION_LABEL[node.config.action]
+                          : kindName(node.config.kind)
+                      }
+                      value={node.name ?? ""}
+                      onChange={(e) => putNode(node.node_id, { name: e.target.value })}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") e.currentTarget.blur();
+                      }}
+                      className="-ml-1.5 min-w-0 flex-1 truncate rounded-md bg-transparent px-1.5 py-0.5 text-sm font-semibold text-foreground placeholder:text-foreground transition-colors hover:bg-overlay/[.05] focus:bg-card focus:ring-1 focus:ring-ring focus:outline-none"
+                    />
+                  )}
+                  <Pencil
+                    aria-hidden
+                    className="pointer-events-none size-3 shrink-0 text-faint opacity-0 transition-opacity group-hover/title:opacity-100 group-focus-within/title:opacity-0"
+                  />
+                </div>
                 <Tip content={`节点标识：${node.node_id}`}>
-                  <p className="mt-0.5 truncate font-mono text-2xs text-faint">
-                    {node.name?.trim()
-                      ? `${node.config.kind === "trade" ? TRADE_ACTION_LABEL[node.config.action] : kindName(node.config.kind)} · `
-                      : ""}
+                  <p className="truncate font-mono text-2xs text-faint">
+                    {node.config.kind === "trade"
+                      ? TRADE_ACTION_LABEL[node.config.action]
+                      : kindName(node.config.kind)}
+                    {" · "}
                     {shortId(node.node_id.replace(/^n_/, ""), "n-")}
-                    {node.config.kind !== "trigger" && ` · ${node.enabled ? "已启用" : "已停用"}`}
+                    {node.config.kind !== "trigger" && !node.enabled && " · 已停用"}
                   </p>
                 </Tip>
               </div>
-              {node.config.kind !== "trigger" && (
-                <Tip content="停用的节点在轮次中记为已停用">
-                  <span className="inline-flex shrink-0 items-center">
-                    <Switch
+              <div className="flex shrink-0 items-center gap-1">
+                {node.config.kind !== "trigger" ? (
+                  <Tip content={node.enabled ? "停用后本节点不参与运行" : "启用此节点"}>
+                    <span className="mr-0.5 inline-flex shrink-0 items-center">
+                      <Switch
+                        size="sm"
+                        aria-label="启用节点"
+                        checked={node.enabled}
+                        onCheckedChange={(checked) => putNode(node.node_id, { enabled: checked })}
+                      />
+                    </span>
+                  </Tip>
+                ) : (
+                  <Tip content="复制入口（含启动连线）">
+                    <Button
                       size="sm"
-                      aria-label="启用节点"
-                      checked={node.enabled}
-                      onCheckedChange={(checked) => putNode(node.node_id, { enabled: checked })}
-                    />
-                  </span>
+                      variant="ghost"
+                      className="size-7 shrink-0 p-0"
+                      aria-label="复制入口"
+                      onClick={() => copyEntry(node)}
+                    >
+                      <Copy className="size-3.5" />
+                    </Button>
+                  </Tip>
+                )}
+                <Tip content="运行到此节点（试运行）">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="size-7 shrink-0 p-0"
+                    aria-label="运行到此节点"
+                    onClick={() => void runDryRun(node.node_id)}
+                  >
+                    <Play className="size-3.5" />
+                  </Button>
                 </Tip>
-              )}
-              <Tip content="仅校验此节点及全部上游依赖并试运行">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="shrink-0 px-2 text-2xs"
-                  onClick={() => void runDryRun(node.node_id)}
-                >
-                  <Play />
-                  运行到此节点
-                </Button>
-              </Tip>
-              <Tip content="删除节点（Delete / Backspace）">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="shrink-0 px-1.5 hover:text-fail-fg"
-                  aria-label="删除节点"
-                  onClick={removeSelected}
-                >
-                  <Trash2 />
-                </Button>
-              </Tip>
-              <Tip content="关闭检查器">
-                <button
-                  type="button"
-                  aria-label="关闭检查器"
-                  onClick={() => setSel(undefined)}
-                  className="grid size-7 shrink-0 place-items-center rounded-md text-faint hover:bg-overlay/[.05] hover:text-foreground"
-                >
-                  <X className="size-3.5" />
-                </button>
-              </Tip>
+                <Tip content="删除节点（Delete / Backspace）">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="size-7 shrink-0 p-0 hover:text-fail-fg"
+                    aria-label="删除节点"
+                    onClick={removeSelected}
+                  >
+                    <Trash2 className="size-3.5" />
+                  </Button>
+                </Tip>
+                <Tip content="关闭检查器">
+                  <button
+                    type="button"
+                    aria-label="关闭检查器"
+                    onClick={() => setSel(undefined)}
+                    className="grid size-7 shrink-0 place-items-center rounded-md text-faint hover:bg-overlay/[.05] hover:text-foreground"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                </Tip>
+              </div>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3.5">
               <div className="flex flex-col gap-3">
@@ -1693,29 +1744,6 @@ export function GraphEditor({
                     ))}
                   </ul>
                 </Banner>
-              )}
-              {node.config.kind === "trigger" && (
-                <div className="flex items-center justify-between rounded-lg border border-border-soft bg-inset/60 px-3 py-2">
-                  <span className="text-2xs text-muted-foreground">快捷复用入口与启动连线</span>
-                  <Button size="sm" variant="secondary" className="h-6 px-2" onClick={() => copyEntry(node)}>
-                    <Copy />
-                    复制入口
-                  </Button>
-                </div>
-              )}
-              {node.config.kind !== "trigger" && (
-                <div className="flex flex-col gap-1.5 rounded-xl border border-border-soft bg-inset/45 p-3">
-                  <label htmlFor={`node-name-${node.node_id}`} className="text-2xs font-medium text-muted-foreground">
-                    节点名称
-                  </label>
-                  <Input
-                    id={`node-name-${node.node_id}`}
-                    aria-label="节点名称"
-                    placeholder={kindName(node.config.kind)}
-                    value={node.name ?? ""}
-                    onChange={(e) => putNode(node.node_id, { name: e.target.value })}
-                  />
-                </div>
               )}
               <NodeForm
                 key={node.node_id}

@@ -31,6 +31,7 @@ import { cn } from "@/lib/utils";
 
 import {
   FormulaParameterBindings,
+  HelpTip,
   KlineInputSpecEditor,
   MissingFallbackEditor,
   ReferenceSecurityPicker,
@@ -398,14 +399,15 @@ export function ComputeForm({
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-col gap-1.5 rounded-xl border border-border-soft bg-inset/45 p-3">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-medium text-foreground">顺序计算项</span>
-          <span className="text-2xs text-faint">共 {c.fields.length} 项 · 后项可引用前项</span>
-        </div>
-        <p className="text-2xs text-muted-foreground">
-          本节点固定计算时点与输入范围，生成的命名字段随成员向下游传递，可在条件分流或排序中直接引用。
-        </p>
+      <div className="flex items-center justify-between gap-2 px-0.5">
+        <span className="inline-flex items-center gap-1 text-xs font-semibold text-foreground">
+          <span>顺序计算项</span>
+          <HelpTip
+            label="顺序计算项说明"
+            content="按顺序计算，后项可引用前项。生成的命名字段随股票传递给下游筛选、排序或交易节点。"
+          />
+        </span>
+        <span className="font-mono text-2xs text-faint tabular-nums">共 {c.fields.length} 项</span>
       </div>
 
       <div className="flex flex-col gap-2">

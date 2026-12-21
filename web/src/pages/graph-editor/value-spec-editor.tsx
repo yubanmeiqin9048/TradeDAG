@@ -1,5 +1,5 @@
-import { ChevronRight, Search, SlidersHorizontal, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { ChevronRight, CircleHelp, Search, SlidersHorizontal, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import {
   api,
@@ -15,6 +15,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { NumberInput } from "@/components/ui/number-input";
+import { Tip } from "@/components/ui/tooltip";
 import {
   collectAvailableFieldsLocal,
   constantOperand,
@@ -256,7 +257,22 @@ export function SearchableFieldPicker({
   );
 }
 
-/** 可选参考证券或指数选择器：留空表示当前股票，支持常见指数快捷选择或自定义代码。 */
+export function HelpTip({ content, label = "说明" }: { content?: ReactNode; label?: string }) {
+  if (!content) return null;
+  return (
+    <Tip content={content} side="top">
+      <button
+        type="button"
+        aria-label={label}
+        className="inline-flex size-4 shrink-0 cursor-help items-center justify-center rounded-full text-faint transition-colors hover:bg-overlay/[.06] hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+      >
+        <CircleHelp aria-hidden className="size-3" />
+      </button>
+    </Tip>
+  );
+}
+
+/** 可选参考证券或指数选择器：默认折叠为单行摘要「当前股票」，按需展开切换参考指数或自定义代码。 */
 export function ReferenceSecurityPicker({
   security,
   ariaPrefix = "",
@@ -268,92 +284,108 @@ export function ReferenceSecurityPicker({
 }) {
   const prefix = ariaPrefix ? `${ariaPrefix} ` : "";
   const currentKey = security ? `${security.market}.${security.code}` : "__current__";
-  const isPreset = REFERENCE_INDICES.some((idx) => `${idx.market}.${idx.code}` === currentKey);
+  const matchedPreset = REFERENCE_INDICES.find((idx) => `${idx.market}.${idx.code}` === currentKey);
+  const isPreset = Boolean(matchedPreset);
   const [customOpen, setCustomOpen] = useState(Boolean(security && !isPreset));
   const [market, setMarket] = useState<"SH" | "SZ">(security?.market ?? "SH");
   const [code, setCode] = useState(security?.code ?? "");
 
   const selectValue = !security ? "__current__" : isPreset ? currentKey : "__custom__";
+  const summary = !security
+    ? "当前股票"
+    : matchedPreset
+      ? matchedPreset.label.split("（")[0]
+      : `${security.market}.${security.code}`;
 
   return (
-    <div className="flex flex-col gap-1.5">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-2xs font-medium text-muted-foreground">参考证券 / 指数</span>
-        {security && (
-          <button
-            type="button"
-            onClick={() => {
+    <Collapsible
+      defaultOpen={Boolean(security)}
+      className="group overflow-hidden rounded-lg border border-border-soft bg-inset/35"
+    >
+      <CollapsibleTrigger className="flex w-full cursor-pointer items-center gap-1.5 px-2.5 py-1.5 text-left text-2xs text-muted-foreground transition-colors select-none hover:bg-overlay/[.03] hover:text-foreground">
+        <ChevronRight className="size-3 shrink-0 transition-transform group-data-open:rotate-90" />
+        <span className="font-medium">参考证券</span>
+        <span className="ml-auto truncate font-mono text-2xs text-faint">{summary}</span>
+      </CollapsibleTrigger>
+      <CollapsibleContent className="flex flex-col gap-1.5 border-t border-border-soft/70 p-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-2xs font-medium text-muted-foreground">参考证券 / 指数</span>
+          {security && (
+            <button
+              type="button"
+              onClick={() => {
+                setCustomOpen(false);
+                onChange(null);
+              }}
+              className="inline-flex cursor-pointer items-center gap-0.5 text-2xs text-faint hover:text-foreground"
+            >
+              <X className="size-3" />
+              恢复当前股票
+            </button>
+          )}
+        </div>
+        <SimpleSelect
+          ariaLabel={`${prefix}参考证券`}
+          value={selectValue}
+          options={[
+            ["__current__", "当前股票"],
+            ...REFERENCE_INDICES.map((idx): [string, string] => [
+              `${idx.market}.${idx.code}`,
+              idx.label,
+            ]),
+            ["__custom__", "其他证券或指数…"],
+          ]}
+          onChange={(val) => {
+            if (val === "__current__") {
               setCustomOpen(false);
               onChange(null);
-            }}
-            className="inline-flex cursor-pointer items-center gap-0.5 text-2xs text-faint hover:text-foreground"
-          >
-            <X className="size-3" />
-            恢复当前股票
-          </button>
+              return;
+            }
+            if (val === "__custom__") {
+              setCustomOpen(true);
+              return;
+            }
+            const found = REFERENCE_INDICES.find((idx) => `${idx.market}.${idx.code}` === val);
+            if (found) {
+              setCustomOpen(false);
+              setMarket(found.market);
+              setCode(found.code);
+              onChange({ market: found.market, code: found.code, name: found.label.split("（")[0] });
+            }
+          }}
+        />
+        {customOpen && (
+          <div className="grid grid-cols-[72px_minmax(0,1fr)] gap-1.5">
+            <SimpleSelect
+              ariaLabel={`${prefix}参考市场`}
+              value={market}
+              options={[
+                ["SH", "SH"],
+                ["SZ", "SZ"],
+              ]}
+              onChange={(m) => {
+                setMarket(m);
+                if (/^\d{6}$/.test(code)) onChange({ market: m, code });
+              }}
+            />
+            <Input
+              aria-label={`${prefix}参考证券代码`}
+              value={code}
+              placeholder="6 位代码，如 000300"
+              maxLength={6}
+              className="h-7 font-mono text-xs"
+              onChange={(e) => {
+                const nextCode = e.target.value.replace(/\D/g, "").slice(0, 6);
+                setCode(nextCode);
+                if (/^\d{6}$/.test(nextCode)) {
+                  onChange({ market, code: nextCode });
+                }
+              }}
+            />
+          </div>
         )}
-      </div>
-      <SimpleSelect
-        ariaLabel={`${prefix}参考证券`}
-        value={selectValue}
-        options={[
-          ["__current__", "当前股票"],
-          ...REFERENCE_INDICES.map((idx): [string, string] => [
-            `${idx.market}.${idx.code}`,
-            idx.label,
-          ]),
-          ["__custom__", "其他证券或指数…"],
-        ]}
-        onChange={(val) => {
-          if (val === "__current__") {
-            setCustomOpen(false);
-            onChange(null);
-            return;
-          }
-          if (val === "__custom__") {
-            setCustomOpen(true);
-            return;
-          }
-          const found = REFERENCE_INDICES.find((idx) => `${idx.market}.${idx.code}` === val);
-          if (found) {
-            setCustomOpen(false);
-            setMarket(found.market);
-            setCode(found.code);
-            onChange({ market: found.market, code: found.code, name: found.label.split("（")[0] });
-          }
-        }}
-      />
-      {customOpen && (
-        <div className="grid grid-cols-[72px_minmax(0,1fr)] gap-1.5">
-          <SimpleSelect
-            ariaLabel={`${prefix}参考市场`}
-            value={market}
-            options={[
-              ["SH", "SH"],
-              ["SZ", "SZ"],
-            ]}
-            onChange={(m) => {
-              setMarket(m);
-              if (/^\d{6}$/.test(code)) onChange({ market: m, code });
-            }}
-          />
-          <Input
-            aria-label={`${prefix}参考证券代码`}
-            value={code}
-            placeholder="6 位代码，如 000300"
-            maxLength={6}
-            className="h-7 font-mono text-xs"
-            onChange={(e) => {
-              const nextCode = e.target.value.replace(/\D/g, "").slice(0, 6);
-              setCode(nextCode);
-              if (/^\d{6}$/.test(nextCode)) {
-                onChange({ market, code: nextCode });
-              }
-            }}
-          />
-        </div>
-      )}
-    </div>
+      </CollapsibleContent>
+    </Collapsible>
   );
 }
 
@@ -463,58 +495,80 @@ export function MissingFallbackEditor({
       ? fallback.unit
       : unit;
 
+  const fallbackSummary =
+    mode === "none"
+      ? "不可计算"
+      : mode === "constant"
+        ? `固定值 ${toUnitDisplayValue(constVal, constUnit)}${VALUE_UNIT_SUFFIX[constUnit]}`
+        : fallback && typeof fallback !== "number" && fallback.kind === "field"
+          ? `替代 ${FIELD_LABEL_BY_KEY[`${fallback.namespace}:${fallback.field}`] ?? fallback.field}`
+          : "替代字段";
+
   return (
-    <div className="flex flex-col gap-1.5 rounded-lg border border-border-soft/80 bg-inset/35 p-2">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-2xs font-medium text-muted-foreground">单股缺失回退</span>
-        <span className="text-[10px] text-faint">不掩盖公共行情故障</span>
-      </div>
-      <SimpleSelect
-        ariaLabel={`${prefix}缺失回退方式`}
-        value={mode}
-        options={[
-          ["none", "不设置（缺失时不可计算）"],
-          ["constant", "固定替代值"],
-          ["field", "替代字段"],
-        ]}
-        onChange={(nextMode) => {
-          if (nextMode === "none") onChange(null);
-          else if (nextMode === "constant") onChange(constantOperand(0, unit));
-          else onChange(fieldRefOperand("market", "previous_close"));
-        }}
-      />
-      {mode === "constant" && (
-        <div className="flex items-center gap-1.5">
-          <NumberInput
-            aria-label={`${prefix}缺失回退值`}
-            value={toUnitDisplayValue(constVal, constUnit)}
-            onChange={(display) =>
-              onChange(constantOperand(fromUnitDisplayValue(display, constUnit), constUnit))
+    <Collapsible
+      defaultOpen={mode !== "none"}
+      className="group overflow-hidden rounded-lg border border-border-soft bg-inset/35"
+    >
+      <CollapsibleTrigger className="flex w-full cursor-pointer items-center gap-1.5 px-2.5 py-1.5 text-left text-2xs text-muted-foreground transition-colors select-none hover:bg-overlay/[.03] hover:text-foreground">
+        <ChevronRight className="size-3 shrink-0 transition-transform group-data-open:rotate-90" />
+        <span className="font-medium">缺失回退</span>
+        <span className="ml-auto truncate font-mono text-2xs text-faint">{fallbackSummary}</span>
+      </CollapsibleTrigger>
+      <CollapsibleContent className="flex flex-col gap-1.5 border-t border-border-soft/70 p-2.5">
+        <div className="flex items-center gap-1">
+          <span className="text-2xs font-medium text-muted-foreground">单股缺失回退</span>
+          <HelpTip
+            label="单股缺失回退说明"
+            content="仅在单只股票字段缺失时生效，不掩盖公共行情故障。"
+          />
+        </div>
+        <SimpleSelect
+          ariaLabel={`${prefix}缺失回退方式`}
+          value={mode}
+          options={[
+            ["none", "不设置（缺失时不可计算）"],
+            ["constant", "固定替代值"],
+            ["field", "替代字段"],
+          ]}
+          onChange={(nextMode) => {
+            if (nextMode === "none") onChange(null);
+            else if (nextMode === "constant") onChange(constantOperand(0, unit));
+            else onChange(fieldRefOperand("market", "previous_close"));
+          }}
+        />
+        {mode === "constant" && (
+          <div className="flex items-center gap-1.5">
+            <NumberInput
+              aria-label={`${prefix}缺失回退值`}
+              value={toUnitDisplayValue(constVal, constUnit)}
+              onChange={(display) =>
+                onChange(constantOperand(fromUnitDisplayValue(display, constUnit), constUnit))
+              }
+            />
+            {VALUE_UNIT_SUFFIX[constUnit] && (
+              <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                {VALUE_UNIT_SUFFIX[constUnit]}
+              </span>
+            )}
+          </div>
+        )}
+        {mode === "field" && fallback && typeof fallback !== "number" && fallback.kind === "field" && (
+          <SearchableFieldPicker
+            fields={fields}
+            mode="select"
+            ariaLabel={`${prefix}搜索替代字段`}
+            selectedKey={`${fallback.namespace}:${fallback.field}:${fallback.source_node_id ?? ""}`}
+            onPick={(picked) =>
+              onChange(
+                fieldRefOperand(picked.namespace as FieldNamespace, picked.field, {
+                  source_node_id: picked.namespace === "computed" ? picked.source_node_id ?? null : null,
+                }),
+              )
             }
           />
-          {VALUE_UNIT_SUFFIX[constUnit] && (
-            <span className="shrink-0 font-mono text-xs text-muted-foreground">
-              {VALUE_UNIT_SUFFIX[constUnit]}
-            </span>
-          )}
-        </div>
-      )}
-      {mode === "field" && fallback && typeof fallback !== "number" && fallback.kind === "field" && (
-        <SearchableFieldPicker
-          fields={fields}
-          mode="select"
-          ariaLabel={`${prefix}搜索替代字段`}
-          selectedKey={`${fallback.namespace}:${fallback.field}:${fallback.source_node_id ?? ""}`}
-          onPick={(picked) =>
-            onChange(
-              fieldRefOperand(picked.namespace as FieldNamespace, picked.field, {
-                source_node_id: picked.namespace === "computed" ? picked.source_node_id ?? null : null,
-              }),
-            )
-          }
-        />
-      )}
-    </div>
+        )}
+      </CollapsibleContent>
+    </Collapsible>
   );
 }
 
@@ -769,7 +823,12 @@ export function ValueSpecEditor({
       {value.kind === "constant" && (
         <div className="grid grid-cols-[minmax(0,1fr)_108px] gap-2">
           <label className="flex flex-col gap-1 text-2xs text-muted-foreground">
-            数值{value.unit === "percent" ? "（输入百分数，如 20 表示 20%）" : ""}
+            <span className="inline-flex items-center gap-1">
+              <span>数值</span>
+              {value.unit === "percent" && (
+                <HelpTip label="百分比输入说明" content="直接输入百分数，例如 20 表示 20%。" />
+              )}
+            </span>
             <div className="flex items-center gap-1.5">
               <NumberInput
                 aria-label={`${prefix}数值`}
@@ -810,8 +869,12 @@ export function ValueSpecEditor({
       {value.kind === "expression" && (
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-2xs font-medium text-muted-foreground">
-              表达式（支持 20% 比例、MA(C,5)、COALESCE）
+            <span className="inline-flex items-center gap-1 text-2xs font-medium text-muted-foreground">
+              <span>表达式</span>
+              <HelpTip
+                label="表达式语法说明"
+                content="支持 20% 比例写法、通达信函数如 MA(C,5) 及 COALESCE。"
+              />
             </span>
             <Button
               type="button"
@@ -979,8 +1042,11 @@ export function SetStatSubEditor({
 
   return (
     <div className="flex flex-col gap-2 rounded-md border border-border/80 bg-muted/20 p-2">
-      <label className="flex flex-col gap-1 text-2xs text-muted-foreground">
-        统计类型
+      <div className="flex flex-col gap-1 text-2xs text-muted-foreground">
+        <span className="inline-flex items-center gap-1">
+          <span>统计类型</span>
+          <HelpTip label="统计类型说明" content={SET_STAT_HINT[value.stat]} />
+        </span>
         <SimpleSelect
           ariaLabel={`${prefix}统计类型`}
           value={value.stat}
@@ -994,8 +1060,7 @@ export function SetStatSubEditor({
             onChange(next);
           }}
         />
-        <span className="text-[11px] leading-relaxed text-faint">{SET_STAT_HINT[value.stat]}</span>
-      </label>
+      </div>
 
       {isTargetStat && (
         <div className="flex flex-col gap-1.5 border-t border-border/60 pt-2">

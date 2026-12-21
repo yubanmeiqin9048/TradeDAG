@@ -597,7 +597,8 @@ it("节点库仅提供条件分流而不提供独立筛选，并支持创建、�
   expect(container.querySelector(`[data-port-node='${routeId}'][data-port-id='other']`)).toBeNull();
   expect(container.querySelector(`[data-port-node='${routeId}'][data-port-id='incomputable']`)).toBeNull();
 
-  // Expand "other" exit in inspector so it becomes visible on canvas
+  // Expand "other" exit inside folded "更多设置" in inspector so it becomes visible on canvas
+  fireEvent.click(screen.getByRole("button", { name: /更多设置/ }));
   fireEvent.click(screen.getByRole("switch", { name: "在画布显示「其他」出口" }));
   const routeOther = container.querySelector(`[data-port-node='${routeId}'][data-port-id='other']`) as HTMLElement;
   expect(routeOther).toHaveAttribute("aria-label", "输出端口 其他");
@@ -615,6 +616,7 @@ it("节点库仅提供条件分流而不提供独立筛选，并支持创建、�
   // Configure rule 1 condition & verify connected "other" exit switch is locked on
   fireEvent.pointerDown(routeNodeEl, { button: 0, clientX: 380, clientY: 110 });
   fireEvent.pointerUp(routeNodeEl, { button: 0, clientX: 380, clientY: 110 });
+  fireEvent.click(screen.getByRole("button", { name: /更多设置/ }));
   expect(screen.getByRole("switch", { name: "在画布显示「其他」出口" })).toHaveAttribute("aria-disabled", "true");
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
   const combo = screen.getByRole("combobox", { name: "公式" });
@@ -845,6 +847,7 @@ it("多路互斥规则：画布点击定位、双击改名、拖动调序保接�
   expect(screen.getByText(/5 节点 · 3 连线/)).toBeInTheDocument();
   expect(container.querySelector("[data-canvas-node='n-take-20']")).toBeTruthy();
 
+  fireEvent.click(within(inspector).getByRole("button", { name: /更多设置/ }));
   fireEvent.click(within(inspector).getByRole("switch", { name: "在画布显示「其他」出口" }));
   expect(container.querySelector("[data-port-node='n-route'][data-port-id='other']")).toBeNull();
 
@@ -1075,6 +1078,7 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
   const r1Node = container.querySelector("[data-canvas-node='n-r1']") as HTMLElement;
   fireEvent.pointerDown(r1Node, { button: 0, clientX: 460, clientY: 110 });
   fireEvent.pointerUp(r1Node, { button: 0, clientX: 460, clientY: 110 });
+  fireEvent.click(await screen.findByRole("button", { name: /更多设置/ }));
   const incSwitch = await screen.findByRole("switch", { name: "展开不可计算出口" });
   expect(incSwitch).not.toBeChecked();
   fireEvent.click(incSwitch);
@@ -1102,6 +1106,8 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
 
   fireEvent.pointerDown(r1Node, { button: 0, clientX: 460, clientY: 110 });
   fireEvent.pointerUp(r1Node, { button: 0, clientX: 460, clientY: 110 });
+  expect(screen.getByRole("button", { name: /更多设置/ })).toHaveTextContent("显示「不可计算」");
+  fireEvent.click(screen.getByRole("button", { name: /更多设置/ }));
   expect(screen.getByRole("switch", { name: "展开不可计算出口" })).toHaveAttribute("aria-disabled", "true");
 
   const sortOut = container.querySelector("[data-port-node='n-sort'][data-port-id='out']") as HTMLElement;
