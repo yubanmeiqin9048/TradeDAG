@@ -116,7 +116,7 @@ def node_types() -> tuple[NodeType, ...]:
     ] = (
         ("trigger", "触发入口", "trigger", (), TriggerNode("trigger", "触发入口", ManualSchedule("manual"))),
         ("source", "选股来源", "fetch", (), SourceNode("source", "", "")),
-        ("watchlist", "股票池", "fetch", (), WatchlistNode("watchlist", "")),
+        ("watchlist", "读取股票池", "fetch", (), WatchlistNode("watchlist", "")),
         ("positions", "读取持仓", "fetch", (), PositionsNode("positions", ())),
         ("open_orders", "在途委托", "fetch", (), OpenOrdersNode("open_orders", (), None, "current_workflow")),
         ("securities", "指定股票", "fetch", (), SecuritiesNode("securities", ())),

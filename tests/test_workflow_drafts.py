@@ -370,6 +370,14 @@ def test_http_node_types_categories_and_draft_lifecycle_across_reopen(tmp_path: 
         assert by_kind["take"] == "process"
         trigger_entries = [(item["kind"], item["name"]) for item in items if item["category"] == "trigger"]
         assert trigger_entries == [("trigger", "触发入口")]
+        fetch_entries = [(item["kind"], item["name"]) for item in items if item["category"] == "fetch"]
+        assert fetch_entries == [
+            ("source", "选股来源"),
+            ("watchlist", "读取股票池"),
+            ("positions", "读取持仓"),
+            ("open_orders", "在途委托"),
+            ("securities", "指定股票"),
+        ]
         action_entries = [(item["kind"], item["name"]) for item in items if item["category"] == "action"]
         assert action_entries == [
             ("watchlist_write", "写入股票池"),

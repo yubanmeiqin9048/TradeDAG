@@ -19,7 +19,7 @@ import { GraphEditor } from "./index";
 const NODE_TYPES: NodeType[] = [
   { kind: "trigger", name: "触发入口", category: "trigger", input_types: [], ports: [] },
   { kind: "securities", name: "指定股票", category: "fetch", input_types: ["start"], ports: [] },
-  { kind: "watchlist", name: "股票池", category: "fetch", input_types: ["start"], ports: [] },
+  { kind: "watchlist", name: "读取股票池", category: "fetch", input_types: ["start"], ports: [] },
   { kind: "watchlist_write", name: "写入股票池", category: "action", input_types: ["stocks"], ports: [] },
   { kind: "trade", name: "交易", category: "action", input_types: ["stocks"], ports: [] },
   { kind: "cancel", name: "撤单", category: "action", input_types: ["stocks"], ports: [] },

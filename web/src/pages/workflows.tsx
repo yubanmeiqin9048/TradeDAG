@@ -2866,7 +2866,7 @@ function nodeConfigDetails(
       };
     case "watchlist":
       return {
-        heading: "股票池",
+        heading: "读取股票池",
         items: [`目标：${c.watchlist_id.trim() ? watchlistLabel(c.watchlist_id, catalog) : "未选股票池"}`],
       };
     case "positions":
@@ -4225,7 +4225,7 @@ export function RunDetail({
                             onClick={() => openDrawerFor(r.result_id)}
                             className="flex w-full flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                           >
-                            {meta.kind && <KindIcon kind={meta.kind} className="size-6 flex-none" />}
+                            {meta.kind && <KindIcon kind={meta.kind} action={meta.tradeAction} className="size-6 flex-none" />}
                             <span className="flex-none text-xs font-semibold text-foreground">
                               {kindOf(r.node_id)}
                             </span>
@@ -4525,7 +4525,7 @@ export function RunDetail({
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       {drawerMeta.kind && (
-                        <KindIcon kind={drawerMeta.kind} className="size-6 flex-none" />
+                        <KindIcon kind={drawerMeta.kind} action={drawerMeta.tradeAction} className="size-6 flex-none" />
                       )}
                       <SheetTitle>{kindOf(drawerResult.node_id)} · 成员明细</SheetTitle>
                       <Badge tone={drawerMeta.badgeTone} dot={drawerMeta.badgeTone === "live" || drawerMeta.badgeTone === "ok"}>

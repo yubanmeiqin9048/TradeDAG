@@ -8,13 +8,15 @@
  */
 import {
   AlertTriangle,
-  ArrowDownRight,
   ArrowLeftRight,
-  ArrowUpRight,
   Bookmark,
   BookmarkPlus,
   Briefcase,
   Calculator,
+  CircleEqual,
+  CircleMinus,
+  CirclePlus,
+  CircleX,
   Clock,
   Database,
   GitFork,
@@ -28,7 +30,6 @@ import {
   Plus,
   Scissors,
   Trash2,
-  XCircle,
   Zap,
   type LucideIcon,
 } from "lucide-react";
@@ -448,11 +449,11 @@ const KIND_VISUAL: Record<string, { icon: LucideIcon; tone: string }> = {
   sort: { icon: ListOrdered, tone: NEUTRAL },
   take: { icon: Scissors, tone: NEUTRAL },
   watchlist_write: { icon: BookmarkPlus, tone: NEUTRAL },
-  buy: { icon: ArrowUpRight, tone: "bg-buy/10 text-buy-fg" },
-  sell: { icon: ArrowDownRight, tone: "bg-sell/10 text-sell-fg" },
-  rebalance: { icon: ArrowLeftRight, tone: "bg-primary/10 text-primary" },
+  buy: { icon: CirclePlus, tone: "bg-buy/10 text-buy-fg" },
+  sell: { icon: CircleMinus, tone: "bg-sell/10 text-sell-fg" },
+  rebalance: { icon: CircleEqual, tone: "bg-primary/10 text-primary" },
   trade: { icon: ArrowLeftRight, tone: NEUTRAL },
-  cancel: { icon: XCircle, tone: "bg-sell/10 text-sell-fg" },
+  cancel: { icon: CircleX, tone: "bg-sell/10 text-sell-fg" },
 };
 
 /** 节点类别图标块，画布、节点面板与结果表共用同一套视觉。 */

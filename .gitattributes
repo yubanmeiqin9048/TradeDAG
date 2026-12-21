@@ -1,4 +1,6 @@
 web/index.html text eol=lf
 web/static/index.html text eol=lf
+web/public/theme-init.js text eol=lf
+web/static/theme-init.js text eol=lf
 start-tradedag.cmd text eol=crlf
 start-tradedag.sh text eol=lf
