@@ -1,6 +1,7 @@
 /**
  * 交易单元页面共用的类型、核对提示、表格和数值组件。
  */
+import type { UseQueryResult } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
 import type { ApiError } from "@/api/client";
@@ -13,7 +14,7 @@ import { isNonZeroDecimal, signedYuan } from "@/lib/decimal";
 import { UNKNOWN, beijingTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-export const ACCOUNT_CHANGES = { topics: ["account"] } as const;
+export const ACCOUNT_TOPICS = ["account"] as const;
 
 export type Reconciliation = Awaited<ReturnType<typeof api.refreshAccount>>;
 export type Account = Awaited<ReturnType<typeof api.account>>;
@@ -21,13 +22,7 @@ export type AccountResources = Awaited<ReturnType<typeof api.accountResources>>;
 export type ProjectionBasis = NonNullable<AccountResources["baseline"]>;
 export type Unassigned = Awaited<ReturnType<typeof api.unassigned>>;
 
-export type BasicPoll<T> = {
-  data: T | undefined;
-  error: ApiError | undefined;
-  loading: boolean;
-  refreshing?: boolean;
-  refresh: () => unknown | Promise<boolean>;
-};
+export type BasicQuery<T> = Pick<UseQueryResult<T, ApiError>, "data" | "error" | "isPending" | "refetch">;
 
 export type LotDraft = {
   market: "SH" | "SZ";

@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import {
   Archive,
   ArrowDownToLine,
@@ -12,6 +13,7 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 
+import { queryKeys } from "@/api/queries";
 import { api, type Unit, type UnitConfig, type UnitConfigInput } from "@/api/resources";
 import { EnvironmentPill } from "@/components/environment-pill";
 import { SecurityLabel, securityText } from "@/components/security-label";
@@ -47,21 +49,21 @@ import { toast } from "@/components/ui/toast";
 import { Toggle } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { useAction } from "@/hooks/use-command";
-import { usePoll } from "@/hooks/use-poll";
 import { useVisibleOnce } from "@/hooks/use-visible-once";
 import { CENT_DEC, compareDecimal, isPositiveDecimal, subtractDecimal, sumDecimal } from "@/lib/decimal";
 import { decimal, shares, yuan } from "@/lib/format";
+import { refetchAll, workbenchQueryOptions } from "@/lib/query";
 import { cn } from "@/lib/utils";
 
 import { SimulationPanel } from "./simulation-panel";
 import {
-  ACCOUNT_CHANGES,
+  ACCOUNT_TOPICS,
   Field,
   Figure,
   Table,
   TableSkeleton,
   formatSinglePositionPct,
-  type BasicPoll,
+  type BasicQuery,
   type Unassigned,
 } from "./shared";
 
@@ -257,7 +259,7 @@ export function UnitDetail({
 }: {
   onCopy?: () => void;
   unit: Unit;
-  unassigned: BasicPoll<Unassigned>;
+  unassigned: BasicQuery<Unassigned>;
   onChanged: () => void;
   onOpenAllocate: () => void;
 }) {
@@ -265,15 +267,30 @@ export function UnitDetail({
   const positionsView = useVisibleOnce<HTMLElement>();
   const lotsView = useVisibleOnce<HTMLElement>();
   const reservationsView = useVisibleOnce<HTMLElement>();
-  const positions = usePoll((s) => api.positions({ unit_id: id, limit: 200 }, s), [id], {
-    ...ACCOUNT_CHANGES, enabled: positionsView.visible,
-  });
-  const lots = usePoll((s) => api.lots({ unit_id: id, limit: 200 }, s), [id], {
-    ...ACCOUNT_CHANGES, enabled: lotsView.visible,
-  });
-  const reservations = usePoll((s) => api.reservations({ unit_id: id, limit: 200 }, s), [id], {
-    ...ACCOUNT_CHANGES, enabled: reservationsView.visible,
-  });
+  const positions = useQuery(
+    workbenchQueryOptions({
+      queryKey: queryKeys.units.positions(id, 200),
+      queryFn: (s) => api.positions({ unit_id: id, limit: 200 }, s),
+      topics: ACCOUNT_TOPICS,
+      enabled: positionsView.visible,
+    }),
+  );
+  const lots = useQuery(
+    workbenchQueryOptions({
+      queryKey: queryKeys.units.lots(id, 200),
+      queryFn: (s) => api.lots({ unit_id: id, limit: 200 }, s),
+      topics: ACCOUNT_TOPICS,
+      enabled: lotsView.visible,
+    }),
+  );
+  const reservations = useQuery(
+    workbenchQueryOptions({
+      queryKey: queryKeys.units.reservations(id, 200),
+      queryFn: (s) => api.reservations({ unit_id: id, limit: 200 }, s),
+      topics: ACCOUNT_TOPICS,
+      enabled: reservationsView.visible,
+    }),
+  );
   const archive = useAction(api.archiveUnit);
 
   const [editOpen, setEditOpen] = useState(false);
@@ -311,11 +328,11 @@ export function UnitDetail({
   const shownRes = onlyActiveRes ? resItems.filter((r) => r.status === "active") : resItems;
 
   const refreshUnitTables = () =>
-    Promise.all([
-      ...(positionsView.visible ? [positions.reload()] : []),
-      ...(lotsView.visible ? [lots.reload()] : []),
-      ...(reservationsView.visible ? [reservations.reload()] : []),
-    ]).then((results) => results.every(Boolean));
+    refetchAll(
+      positionsView.visible && positions,
+      lotsView.visible && lots,
+      reservationsView.visible && reservations,
+    );
 
   return (
     <div className="flex min-w-0 flex-none flex-col gap-4">
@@ -456,7 +473,7 @@ export function UnitDetail({
             <RefreshButton
               tip="刷新持仓、批次与预占"
               aria-label="刷新单元持仓"
-              refreshing={positions.refreshing || lots.refreshing || reservations.refreshing}
+              refreshing={positions.isRefetching || lots.isRefetching || reservations.isRefetching}
               onRefresh={refreshUnitTables}
             />
           }
@@ -493,7 +510,7 @@ export function UnitDetail({
           </div>
         )}
 
-        {positions.loading && !positions.data ? (
+        {positions.isPending && !positions.data ? (
           <TableSkeleton rows={3} />
         ) : positions.error && !positions.data ? (
           <EmptyState
@@ -502,7 +519,7 @@ export function UnitDetail({
             title="持仓读取失败"
             description={positions.error.problem.message}
             action={
-              <Button size="sm" variant="secondary" onClick={() => void positions.refresh()}>
+              <Button size="sm" variant="secondary" onClick={() => void positions.refetch()}>
                 <RefreshCw />
                 重试
               </Button>
@@ -594,7 +611,7 @@ export function UnitDetail({
               )
             }
           />
-          {lots.loading && !lots.data ? (
+          {lots.isPending && !lots.data ? (
             <TableSkeleton rows={3} />
           ) : lots.error && !lots.data ? (
             <EmptyState
@@ -603,7 +620,7 @@ export function UnitDetail({
               title="持仓批次读取失败"
               description={lots.error.problem.message}
               action={
-                <Button size="sm" variant="secondary" onClick={() => void lots.refresh()}>
+                <Button size="sm" variant="secondary" onClick={() => void lots.refetch()}>
                   重试
                 </Button>
               }
@@ -651,7 +668,7 @@ export function UnitDetail({
               )
             }
           />
-          {reservations.loading && !reservations.data ? (
+          {reservations.isPending && !reservations.data ? (
             <TableSkeleton rows={3} />
           ) : reservations.error && !reservations.data ? (
             <EmptyState
@@ -660,7 +677,7 @@ export function UnitDetail({
               title="预占记录读取失败"
               description={reservations.error.problem.message}
               action={
-                <Button size="sm" variant="secondary" onClick={() => void reservations.refresh()}>
+                <Button size="sm" variant="secondary" onClick={() => void reservations.refetch()}>
                   重试
                 </Button>
               }

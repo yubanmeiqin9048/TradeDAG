@@ -1,3 +1,4 @@
+import { keepPreviousData, useQuery, type UseQueryResult } from "@tanstack/react-query";
 import {
   AlertTriangle,
   Archive,
@@ -33,6 +34,16 @@ import {
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { ApiError } from "@/api/client";
+import {
+  allWorkflowsQueryOptions,
+  nodeTypesQueryOptions,
+  queryKeys,
+  revisionQueryOptions,
+  snapshotBatchQueryOptions,
+  strategiesQueryOptions,
+  unitsPageQueryOptions,
+  watchlistsQueryOptions,
+} from "@/api/queries";
 import {
   api,
   type Batch,
@@ -101,10 +112,10 @@ import { toast } from "@/components/ui/toast";
 import { Toggle } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { isUncertain, useAction, useCommand } from "@/hooks/use-command";
-import { usePoll } from "@/hooks/use-poll";
 import { Link, linkOptions, useMatch, useNavigate, useSearch } from "@tanstack/react-router";
 import { fieldLabel } from "@/lib/field-catalog";
 import { beijingDateTime, beijingTime, decimal, shares, shortId, yuan } from "@/lib/format";
+import { refetchAll, workbenchQueryOptions } from "@/lib/query";
 import {
   ROUTE_INCOMPUTABLE_PORT_ID,
   ROUTE_OTHER_PORT_ID,
@@ -294,17 +305,6 @@ function submissionState(entries: EntryOverview[], environment: TradingEnvironme
   return allowed === entries.length ? ["全允许", "ok"] : ["部分允许", "warn"];
 }
 
-async function loadAllWorkflows(signal: AbortSignal) {
-  const first = await api.workflows({ limit: 200 }, signal);
-  const items = [...first.items];
-  while (items.length < first.total) {
-    const next = await api.workflows({ limit: 200, offset: items.length }, signal);
-    if (!next.items.length) break;
-    items.push(...next.items);
-  }
-  return { ...first, items };
-}
-
 function resolveEntryLabel(
   entryNamesById: ReadonlyMap<string, string>,
   entryId: string,
@@ -317,7 +317,7 @@ export function WorkflowsPage() {
   const go = useWorkflowNavigation();
   const navigate = useNavigate();
   const { recentIds, recordVisit } = useWorkflowPrefs();
-  const workflows = usePoll((s) => loadAllWorkflows(s), [], { topics: ["workflows"] });
+  const workflows = useQuery(allWorkflowsQueryOptions());
   const workflow = useMatch({ from: "/workflows/$workflowId", shouldThrow: false });
   const run = useMatch({ from: "/workflows/$workflowId/runs/$runId", shouldThrow: false });
   const editor = useMatch({ from: "/workflows/$workflowId/edit", shouldThrow: false });
@@ -360,10 +360,10 @@ export function WorkflowsPage() {
         archivedCount={runningOnly ? 0 : archivedCount}
         showArchived={showArchived}
         onShowArchived={setShowArchived}
-        poll={workflows}
+        poll={{ error: workflows.error, loading: workflows.isPending }}
         onSelect={handleSelectWorkflow}
         onCreate={() => setCreateOpen(true)}
-        onChanged={workflows.refresh}
+        onChanged={() => void workflows.refetch()}
       />
       {runningOnly && (
         <span className="inline-flex h-6 items-center gap-1.5 rounded-md border border-border-soft bg-inset px-2 text-2xs font-medium text-body">
@@ -391,7 +391,7 @@ export function WorkflowsPage() {
       submitLabel="创建工作流"
       action={api.createWorkflow}
       onDone={(w) => {
-        workflows.refresh();
+        void workflows.refetch();
         toast.success("已创建工作流", w.name);
         go(w.workflow_id);
       }}
@@ -406,7 +406,7 @@ export function WorkflowsPage() {
           wf={current}
           runId={link.run}
           editing={link.edit}
-          onChanged={workflows.refresh}
+          onChanged={() => void workflows.refetch()}
           switcher={switcher}
           leaveGuard={editorLeaveGuard}
         />
@@ -418,7 +418,7 @@ export function WorkflowsPage() {
     <>
       <Studio>
         <header className="flex h-14 flex-none items-center gap-3 border-b px-4">{switcher}</header>
-        {workflows.loading ? (
+        {workflows.isPending ? (
           <StudioBodySkeleton />
         ) : workflows.error ? (
           <div className="grid flex-1 place-items-center p-6">
@@ -427,7 +427,7 @@ export function WorkflowsPage() {
               title="工作流列表读取失败"
               description={workflows.error.problem.message}
               action={
-                <Button size="sm" onClick={workflows.refresh}>
+                <Button size="sm" onClick={() => void workflows.refetch()}>
                   <RotateCcw />
                   重试读取
                 </Button>
@@ -631,20 +631,30 @@ function WorkflowStudio({
   const id = wf.workflow_id;
   const isEditing = editing && !wf.archived;
   const runViewPollsEnabled = !isEditing;
-  const nodeTypes = usePoll((s) => api.nodeTypes(s), []);
-  const strategies = usePoll((s) => api.strategies(s), [], { enabled: runViewPollsEnabled });
-  const units = usePoll((s) => api.units({ limit: 200 }, s), [], { enabled: runViewPollsEnabled, topics: ["account"] });
-  const watchlists = usePoll((s) => api.watchlists(s), [], { enabled: runViewPollsEnabled, topics: ["watchlists"] });
-  const runs = usePoll((s) => api.workflowRuns(id, { limit: 50 }, s), [id], { enabled: runViewPollsEnabled, topics: ["runs"] });
+  const nodeTypes = useQuery(nodeTypesQueryOptions());
+  const strategies = useQuery(strategiesQueryOptions({ enabled: runViewPollsEnabled }));
+  const units = useQuery(unitsPageQueryOptions({ limit: 200 }, { enabled: runViewPollsEnabled }));
+  const watchlists = useQuery(watchlistsQueryOptions({ enabled: runViewPollsEnabled }));
+  const runs = useQuery(
+    workbenchQueryOptions({
+      queryKey: queryKeys.workflows.runs(id, 50),
+      queryFn: (s) => api.workflowRuns(id, { limit: 50 }, s),
+      enabled: runViewPollsEnabled,
+      topics: ["runs"],
+    }),
+  );
   const action = useAction(api.workflowAction);
   const authorization = useAction(
     async (environment: TradingEnvironment, next: boolean, entry?: EntryOverview) =>
       entry ? api.authorizeEntry(id, entry.entry_id, environment, next) : api.authorizeWorkflow(id, environment, next),
   );
-  const entries = usePoll(
-    (s) => allPages((offset) => api.entries(id, { offset, limit: 100 }, s)),
-    [id, wf.revision_id],
-    { enabled: runViewPollsEnabled, topics: ["workflows", "runs"] },
+  const entries = useQuery(
+    workbenchQueryOptions({
+      queryKey: queryKeys.workflows.entries(id, wf.revision_id),
+      queryFn: (s) => allPages((offset) => api.entries(id, { offset, limit: 100 }, s)),
+      enabled: runViewPollsEnabled,
+      topics: ["workflows", "runs"],
+    }),
   );
   const [form, setForm] = useState<"rename" | "copy">();
   const [confirmState, setConfirmState] = useState<
@@ -711,10 +721,13 @@ function WorkflowStudio({
   };
   const runList = runs.data?.items ?? [];
   const listedRun = runList.find((r) => r.run_id === runId);
-  const selectedRun = usePoll(
-    (s) => (runId && !listedRun ? api.run(runId, s) : Promise.resolve(undefined)),
-    [runId, listedRun?.run_id],
-    { enabled: runViewPollsEnabled, topics: ["runs"] },
+  const selectedRun = useQuery(
+    workbenchQueryOptions({
+      queryKey: queryKeys.runs.detail(runId ?? ""),
+      queryFn: (s) => api.run(runId!, s),
+      enabled: runViewPollsEnabled && Boolean(runId && !listedRun),
+      topics: ["runs"],
+    }),
   );
   const fetchedRun = selectedRun.data;
   const latest = runList[0];
@@ -731,7 +744,7 @@ function WorkflowStudio({
   const triggerSummary = summarizeWorkflowEntries(entryList, {
     workflowPaused: wf.paused,
     workflowArchived: wf.archived,
-    loading: entries.loading,
+    loading: entries.isPending,
     error: Boolean(entries.error),
   });
   const toggleInspector = (tab: "entries" | "runs") => {
@@ -781,7 +794,7 @@ function WorkflowStudio({
     entry?: EntryOverview,
   ): Promise<void> => {
     if (await authorization.run(environment, next, entry)) {
-      entries.refresh();
+      void entries.refetch();
       onChanged();
       const envName = ENVIRONMENT_LABEL[environment];
       toast.success(
@@ -1162,7 +1175,7 @@ function WorkflowStudio({
         go(id, targetRunId);
       }}
       onRun={(run) => {
-        runs.refresh();
+        void runs.refetch();
         setInspectorTab(null);
         go(id, run.run_id);
       }}
@@ -1225,7 +1238,7 @@ function WorkflowStudio({
               />
             ) : runId ? (
               <div className="relative grid flex-1 place-items-center p-6">
-                {selectedRun.loading ? (
+                {selectedRun.isPending && !listedRun ? (
                   <RunSkeleton />
                 ) : (
                   <EmptyState
@@ -1251,7 +1264,7 @@ function WorkflowStudio({
                 onSaved={onChanged}
                 leaveGuard={leaveGuard}
                 latestRun={latest}
-                runsLoading={runs.loading}
+                runsLoading={runs.isPending}
                 entries={entryList}
                 focusedEntryId={inspectorTab === "entries" ? focusedEntryId : undefined}
                 onSelectEntry={openEntryInspector}
@@ -1318,10 +1331,16 @@ function EntryEventHistory({
   onNavigateRun?: (runId: string) => void;
 }) {
   const go = useWorkflowNavigation();
-  const events = usePoll(
-    (s) => api.entryEvents(id, entry.entry_id, { offset: 0, limit: 20 }, s),
-    [id, entry.entry_id, entry.queued_event_count, entry.loop_blocked_event_count, entry.latest_event?.event_id],
-    { topics: ["runs"] },
+  const events = useQuery(
+    workbenchQueryOptions({
+      queryKey: queryKeys.workflows.entryEvents(id, entry.entry_id, {
+        queued: entry.queued_event_count,
+        loopBlocked: entry.loop_blocked_event_count,
+        latestEventId: entry.latest_event?.event_id,
+      }),
+      queryFn: (s) => api.entryEvents(id, entry.entry_id, { offset: 0, limit: 20 }, s),
+      topics: ["runs"],
+    }),
   );
   const openRun = (targetRunId: string) => {
     if (onNavigateRun) onNavigateRun(targetRunId);
@@ -1329,12 +1348,12 @@ function EntryEventHistory({
   };
   return (
     <div className="rounded-md border bg-inset/70 text-2xs" data-testid="entry-event-history">
-      {events.loading && !events.data ? (
+      {events.isPending && !events.data ? (
         <div className="space-y-1.5 p-2.5">
           <Skeleton className="h-5 w-full" />
         </div>
       ) : (
-        <PollStatus poll={events} compact empty="暂无事件记录" count={events.data?.items.length} />
+        <PollStatus poll={{ error: events.error, loading: events.isPending }} compact empty="暂无事件记录" count={events.data?.items.length} />
       )}
       <ul className="divide-y divide-border-soft">
         {events.data?.items.map((item: EntryEvent) => {
@@ -1390,24 +1409,31 @@ function SkipHistory({
 }) {
   const [offset, setOffset] = useState(0);
   const go = useWorkflowNavigation();
-  const history = usePoll(
-    (s) => api.entrySkips(id, entry.entry_id, { offset, limit: pageSize }, s),
-    [id, entry.entry_id, offset, pageSize, entry.skip_count],
-    { topics: ["runs"] },
-  );
+  const history = useQuery({
+    ...workbenchQueryOptions({
+      queryKey: queryKeys.workflows.entrySkips(id, entry.entry_id, {
+        offset,
+        limit: pageSize,
+        skipCount: entry.skip_count,
+      }),
+      queryFn: (s) => api.entrySkips(id, entry.entry_id, { offset, limit: pageSize }, s),
+      topics: ["runs"],
+    }),
+    placeholderData: keepPreviousData,
+  });
   const openRun = (targetRunId: string) => {
     if (onNavigateRun) onNavigateRun(targetRunId);
     else go(id, targetRunId);
   };
   return (
     <div className="rounded-md border bg-inset/70 text-2xs">
-      {history.loading && !history.data ? (
+      {history.isPending && !history.data ? (
         <div className="space-y-1.5 p-2.5">
           <Skeleton className="h-5 w-full" />
           <Skeleton className="h-5 w-4/5" />
         </div>
       ) : (
-        <PollStatus poll={history} compact empty="暂无跳过记录" count={history.data?.items.length} />
+        <PollStatus poll={{ error: history.error, loading: history.isPending }} compact empty="暂无跳过记录" count={history.data?.items.length} />
       )}
       <ul className="divide-y divide-border-soft">
         {history.data?.items.map((item) => (
@@ -1486,7 +1512,7 @@ function StudioInspectorContent({
   onTabChange: (tab: "entries" | "runs") => void;
   onClose: () => void;
   wf: Workflow;
-  entries: ReturnType<typeof usePoll<Page<EntryOverview>>>;
+  entries: UseQueryResult<Page<EntryOverview>, ApiError>;
   entryList: EntryOverview[];
   focusedEntryId?: string;
   skipEntry?: EntryOverview;
@@ -1497,7 +1523,7 @@ function StudioInspectorContent({
   onOpenEdit: () => void;
   onNavigateRun: (runId: string) => void;
   onRun: (run: Run) => void;
-  runs: ReturnType<typeof usePoll<Page<Run>>>;
+  runs: UseQueryResult<Page<Run>, ApiError>;
   runList: Run[];
   shownRuns: Run[];
   currentRun?: Run;
@@ -1622,7 +1648,7 @@ function StudioInspectorContent({
                 ) : undefined
               }
             />
-            {entries.loading && !entries.data ? (
+            {entries.isPending && !entries.data ? (
               <div className="space-y-2 p-3">
                 <Skeleton className="h-16 w-full rounded-md" />
                 <Skeleton className="h-16 w-full rounded-md" />
@@ -1662,7 +1688,7 @@ function StudioInspectorContent({
                         wf={wf}
                         entry={entry}
                         focused={focusedEntryId === entry.entry_id}
-                        refresh={entries.refresh}
+                        refresh={() => void entries.refetch()}
                         canChangeSubmission={canChangeSubmission}
                         onSubmissionChange={(environment, next) => onSubmissionChange(entry, environment, next)}
                         onOpenSkipDrawer={() => onOpenSkip(entry)}
@@ -1740,8 +1766,8 @@ function StudioInspectorContent({
                 <RefreshButton
                   tip="刷新轮次记录"
                   aria-label="刷新轮次时间轴"
-                  refreshing={runs.refreshing}
-                  onRefresh={() => runs.reload()}
+                  refreshing={runs.isRefetching}
+                  onRefresh={() => refetchAll(runs)}
                 />
               </>
             }
@@ -1764,7 +1790,7 @@ function StudioInspectorContent({
             </span>
             {unselected && <Check aria-hidden className="size-3.5 flex-none text-foreground" />}
           </button>
-          {runs.loading && !runs.data ? (
+          {runs.isPending && !runs.data ? (
             <div className="space-y-2 px-3.5 py-3">
               <Skeleton className="h-5 w-16" />
               <Skeleton className="h-11 w-full rounded-lg" />
@@ -1781,7 +1807,7 @@ function StudioInspectorContent({
                 onSelect={(r) => onSelectRun(r === currentRun?.run_id ? undefined : r)}
               />
               <PollStatus
-                poll={runs}
+                poll={{ error: runs.error, loading: runs.isPending }}
                 compact
                 empty={entryFilter && runList.length ? "该入口暂无记录" : "尚无轮次"}
                 emptyHint={
@@ -2104,7 +2130,10 @@ function CurrentGraph({
   onClearFocusedEntry?: () => void;
 }) {
   const go = useWorkflowNavigation();
-  const revision = usePoll((s) => api.revision(wf.workflow_id, wf.revision_id, s), [wf.workflow_id, wf.revision_id]);
+  const revision = useQuery({
+    ...revisionQueryOptions(wf.workflow_id, wf.revision_id),
+    placeholderData: keepPreviousData,
+  });
   if (editing && revision.data && nodeTypes) {
     return (
       <GraphEditor
@@ -2139,7 +2168,7 @@ function CurrentGraph({
               title="当前修订读取失败"
               description={revision.error.problem.message}
               action={
-                <Button size="sm" onClick={revision.refresh}>
+                <Button size="sm" onClick={() => void revision.refetch()}>
                   <RotateCcw />
                   重试读取
                 </Button>
@@ -2585,7 +2614,7 @@ function MemberTracePanel({
 }: {
   trace: MemberTrace | undefined;
   loading: boolean;
-  error: ApiError | undefined;
+  error: ApiError | null | undefined;
   nodes: GraphNode[];
   currentNodeId: string;
   kindName: (k: string) => string;
@@ -3185,8 +3214,8 @@ interface RunViewProps {
 
 function RunHistory(props: RunViewProps) {
   const { workflow_id, revision_id } = props.run;
-  const basis = usePoll((s) => api.revision(workflow_id, revision_id, s), [workflow_id, revision_id]);
-  if (basis.loading) return <RunSkeleton />;
+  const basis = useQuery(revisionQueryOptions(workflow_id, revision_id));
+  if (basis.isPending) return <RunSkeleton />;
   if (basis.error || basis.data?.revision_id !== revision_id || basis.data.workflow_id !== workflow_id) {
     return (
       <div className="grid flex-1 place-items-center p-6">
@@ -3288,58 +3317,59 @@ export function RunDetail({
   const go = useWorkflowNavigation();
   const stale = !!currentRevisionId && currentRevisionId !== run.revision_id;
   const nodes = graph.nodes;
-  const results = usePoll(
-    (s) => allPages(offset => api.runResults(run.run_id, { offset, limit: 200 }, s)),
-    [run.run_id, run.status],
-    { topics: ["runs"] },
+  const results = useQuery(
+    workbenchQueryOptions({
+      queryKey: queryKeys.runs.results(run.run_id, run.status),
+      queryFn: (s) => allPages(offset => api.runResults(run.run_id, { offset, limit: 200 }, s)),
+      topics: ["runs"],
+    }),
   );
   const entry = nodes.find(n=>n.node_id===run.entry_id)?.config;
   const hasTrades = nodes.some((n) => run.node_ids.includes(n.node_id) && n.config.kind === "trade");
-  const execution = usePoll(async (signal) => {
-    if (!hasTrades) return undefined;
-    const { items: [batch] } = await api.batches({ run_id: run.run_id, limit: 1 }, signal);
-    const plansByNode = new Map<string, Plan[]>();
-    const skipsByNode = new Map<string, NodeSkip[]>();
-    if (!batch) return { plansByNode, skipsByNode };
-    const intents = new Map(batch.intents.map((intent) => [intent.intent_id, intent]));
-    const [plans, skips] = await Promise.all([
-      allPages((offset) => api.plans({ batch_id: batch.batch_id, offset, limit: 200 }, signal)),
-      allPages((offset) => api.batchSkips(batch.batch_id, { offset, limit: 200 }, signal)),
-    ]);
-    for (const plan of plans.items) {
-      const nodeIds = new Set(plan.intent_ids.map((id) => intents.get(id)?.node_id ?? plan.main_node_id));
-      for (const nodeId of nodeIds) {
-        const group = plansByNode.get(nodeId) ?? [];
-        group.push(plan);
-        plansByNode.set(nodeId, group);
-      }
-    }
-    for (const skip of skips.items) {
-      const intent = intents.get(skip.intent_id);
-      if (!intent) continue;
-      const group = skipsByNode.get(intent.node_id) ?? [];
-      group.push({ ...skip, position: intent.position, environment: intent.environment });
-      skipsByNode.set(intent.node_id, group);
-    }
-    return { plansByNode, skipsByNode };
-  }, [run.run_id, hasTrades, run.status], { topics: ["plans", "runs"] });
+  const execution = useQuery(
+    workbenchQueryOptions({
+      queryKey: [...queryKeys.runs.execution(run.run_id), run.status],
+      queryFn: async (signal) => {
+        const { items: [batch] } = await api.batches({ run_id: run.run_id, limit: 1 }, signal);
+        const plansByNode = new Map<string, Plan[]>();
+        const skipsByNode = new Map<string, NodeSkip[]>();
+        if (!batch) return { plansByNode, skipsByNode };
+        const intents = new Map(batch.intents.map((intent) => [intent.intent_id, intent]));
+        const [plans, skips] = await Promise.all([
+          allPages((offset) => api.plans({ batch_id: batch.batch_id, offset, limit: 200 }, signal)),
+          allPages((offset) => api.batchSkips(batch.batch_id, { offset, limit: 200 }, signal)),
+        ]);
+        for (const plan of plans.items) {
+          const nodeIds = new Set(plan.intent_ids.map((id) => intents.get(id)?.node_id ?? plan.main_node_id));
+          for (const nodeId of nodeIds) {
+            const group = plansByNode.get(nodeId) ?? [];
+            group.push(plan);
+            plansByNode.set(nodeId, group);
+          }
+        }
+        for (const skip of skips.items) {
+          const intent = intents.get(skip.intent_id);
+          if (!intent) continue;
+          const group = skipsByNode.get(intent.node_id) ?? [];
+          group.push({ ...skip, position: intent.position, environment: intent.environment });
+          skipsByNode.set(intent.node_id, group);
+        }
+        return { plansByNode, skipsByNode };
+      },
+      enabled: hasTrades,
+      topics: ["plans", "runs"],
+    }),
+  );
   const byNode = nodeResultsForRun(results.data?.items ?? [], run.run_id);
   const list = run.node_ids.flatMap(id => byNode.get(id) ?? []);
   const frozenSnapshotIds = useMemo(
     () => frozenSnapshotIdsForResults(list),
     [list.map((r) => `${r.result_id}:${(r.snapshot_ids ?? []).join(",")}`).join("|")],
   );
-  const runSnapshotsPoll = usePoll(
-    async (s) => {
-      if (!frozenSnapshotIds.length) return [] as FormulaSnapshot[];
-      const settled = await Promise.allSettled(frozenSnapshotIds.map((id) => api.snapshot(id, s)));
-      return settled
-        .filter((item): item is PromiseFulfilledResult<FormulaSnapshot> => item.status === "fulfilled")
-        .map((item) => item.value);
-    },
-    [frozenSnapshotIds.join()],
+  const runSnapshotsQuery = useQuery(
+    snapshotBatchQueryOptions(frozenSnapshotIds, { enabled: frozenSnapshotIds.length > 0 }),
   );
-  const runSnapshots = runSnapshotsPoll.data ?? [];
+  const runSnapshots = runSnapshotsQuery.data ?? [];
   const runFormulas = useMemo<Definition[]>(() => {
     const byFormulaId = new Map<string, Definition>();
     for (const snap of runSnapshots) {
@@ -3353,23 +3383,23 @@ export function RunDetail({
   const tracedKey = tracedSubject ? subjectKey(tracedSubject) : "";
   const [stockSearchInput, setStockSearchInput] = useState("");
   const [stockSearchQuery, setStockSearchQuery] = useState("");
-  const stockTracePoll = usePoll(
-    async (s) => {
-      if (!stockSearchQuery) return null;
-      return api.traceRunStock(run.run_id, stockSearchQuery, s);
-    },
-    [run.run_id, stockSearchQuery],
+  const stockTraceQuery = useQuery(
+    workbenchQueryOptions({
+      queryKey: queryKeys.runs.stockTrace(run.run_id, stockSearchQuery),
+      queryFn: (s) => api.traceRunStock(run.run_id, stockSearchQuery, s),
+      enabled: Boolean(stockSearchQuery),
+    }),
   );
   const activeStockTrace: RunStockTrace | undefined =
-    stockSearchQuery && stockTracePoll.data?.run_id === run.run_id ? stockTracePoll.data : undefined;
-  const memberTracePoll = usePoll(
-    async (s) => {
-      if (!tracedSubject) return null;
-      return api.memberTrace(run.run_id, tracedSubject, s);
-    },
-    [run.run_id, tracedKey],
+    stockSearchQuery && stockTraceQuery.data?.run_id === run.run_id ? stockTraceQuery.data : undefined;
+  const memberTraceQuery = useQuery(
+    workbenchQueryOptions({
+      queryKey: queryKeys.runs.memberTrace(run.run_id, tracedKey),
+      queryFn: (s) => api.memberTrace(run.run_id, tracedSubject!, s),
+      enabled: Boolean(tracedSubject),
+    }),
   );
-  const activeTrace = tracedSubject && memberTracePoll.data?.run_id === run.run_id ? memberTracePoll.data : undefined;
+  const activeTrace = tracedSubject && memberTraceQuery.data?.run_id === run.run_id ? memberTraceQuery.data : undefined;
   const pathHighlight = useMemo<PathHighlight | undefined>(() => {
     if (activeStockTrace && activeStockTrace.matches.length > 0) {
       const nodeIds = new Set<string>();
@@ -3811,7 +3841,7 @@ export function RunDetail({
             <div className="flex flex-none items-center gap-2 border-b border-border-soft bg-inset/50 px-3 py-2">
               <Search aria-hidden className="size-3 text-muted-foreground" />
               <span className="font-semibold text-foreground">按股追溯：{stockSearchQuery}</span>
-              {stockTracePoll.error ? (
+              {stockTraceQuery.error ? (
                 <Badge tone="warn">读取失败</Badge>
               ) : activeStockTrace?.detail_state === "pruned" ? (
                 <Badge tone="mute">已清理</Badge>
@@ -3835,12 +3865,12 @@ export function RunDetail({
               </Button>
             </div>
             <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3">
-              {stockTracePoll.loading && !activeStockTrace && !stockTracePoll.error && (
+              {stockTraceQuery.isLoading && !activeStockTrace && !stockTraceQuery.error && (
                 <p className="text-muted-foreground">正在按冻结原修订读取轨迹…</p>
               )}
-              {stockTracePoll.error && (
+              {stockTraceQuery.error && (
                 <Banner tone="fail" variant="inline" role="alert">
-                  读取失败：{stockTracePoll.error.problem.message}
+                  读取失败：{stockTraceQuery.error.problem.message}
                 </Banner>
               )}
               {activeStockTrace?.detail_state === "pruned" && (
@@ -4099,7 +4129,7 @@ export function RunDetail({
               );
             })}
           </nav>
-        ) : results.loading && !results.data ? (
+        ) : results.isPending && !results.data ? (
           <div className="flex flex-1 items-center gap-2">
             <Skeleton className="h-6 w-20 rounded-md" />
             <Skeleton className="h-6 w-24 rounded-md" />
@@ -4109,7 +4139,7 @@ export function RunDetail({
           <div className="flex min-w-0 flex-1 items-center gap-2 text-2xs text-body">
             <AlertTriangle aria-hidden className="size-3.5 shrink-0" />
             <span className="truncate">{results.error.problem.message}</span>
-            <Button size="sm" variant="ghost" className="h-6 shrink-0 px-2 text-2xs" onClick={results.refresh}>
+            <Button size="sm" variant="ghost" className="h-6 shrink-0 px-2 text-2xs" onClick={() => void results.refetch()}>
               <RotateCcw className="size-3" />
               重试
             </Button>
@@ -4199,7 +4229,7 @@ export function RunDetail({
                 </div>
               </SheetHeader>
               <SheetBody className="flex flex-col bg-background">
-                {results.loading && !results.data ? (
+                {results.isPending && !results.data ? (
                   <div className="flex flex-col gap-2.5 p-5">
                     <Skeleton className="h-14 w-full rounded-lg" />
                     <Skeleton className="h-14 w-full rounded-lg" />
@@ -4372,7 +4402,7 @@ export function RunDetail({
                   </ul>
                 ) : (
                   <div className="p-6">
-                    <PollStatus poll={results} compact empty="该轮次尚无节点结果" count={overviewList.length} />
+                    <PollStatus poll={{ error: results.error, loading: results.isPending }} compact empty="该轮次尚无节点结果" count={overviewList.length} />
                   </div>
                 )}
               </SheetBody>
@@ -4750,8 +4780,8 @@ export function RunDetail({
                     tracedSubject ? (
                       <MemberTracePanel
                         trace={activeTrace}
-                        loading={memberTracePoll.loading}
-                        error={memberTracePoll.error}
+                        loading={memberTraceQuery.isLoading}
+                        error={memberTraceQuery.error}
                         nodes={nodes}
                         currentNodeId={drawerResult.node_id}
                         kindName={kindName}
@@ -4884,31 +4914,36 @@ function Members({
   const resolvedPortId =
     result.ports.find((p) => p.port_id === activePortId)?.port_id ?? result.ports[0]?.port_id ?? "";
   const activePort = result.ports.find((p) => p.port_id === resolvedPortId);
-  const members = usePoll(
-    async (s) => {
-      const page =
-        multiPort && resolvedPortId
-          ? await api.portMembers(result.run_id, result.node_id, resolvedPortId, kind, { offset, limit }, s)
-          : await api.members(result.result_id, kind, { offset, limit }, s);
-      return { kind, portId: resolvedPortId, offset, page };
-    },
-    [
-      result.result_id,
-      result.run_id,
-      result.node_id,
-      result.status,
-      result.total,
-      result.skipped_total,
-      multiPort,
-      resolvedPortId,
-      activePort?.status,
-      activePort?.total,
-      activePort?.skipped_total,
-      kind,
-      offset,
-    ],
-    { topics: ["runs"] },
-  );
+  const members = useQuery({
+    ...workbenchQueryOptions({
+      queryKey: [
+        ...queryKeys.runs.members(
+          result.run_id,
+          result.node_id,
+          result.result_id,
+          multiPort ? resolvedPortId : undefined,
+          kind,
+          offset,
+          limit,
+        ),
+        result.status,
+        result.total,
+        result.skipped_total,
+        activePort?.status,
+        activePort?.total,
+        activePort?.skipped_total,
+      ],
+      queryFn: async (s) => {
+        const page =
+          multiPort && resolvedPortId
+            ? await api.portMembers(result.run_id, result.node_id, resolvedPortId, kind, { offset, limit }, s)
+            : await api.members(result.result_id, kind, { offset, limit }, s);
+        return { kind, portId: resolvedPortId, offset, page };
+      },
+      topics: ["runs"],
+    }),
+    placeholderData: keepPreviousData,
+  });
   const page =
     members.data?.kind === kind && members.data.portId === resolvedPortId && members.data.offset === offset
       ? members.data.page
@@ -4931,10 +4966,13 @@ function Members({
     new Set(list.flatMap((m) => Object.keys(m.outputs ?? {}))),
   );
   const snapshotIds = mergeSnapshotIds(result.snapshot_ids, memberSnapshotIds);
-  const snaps = usePoll(
-    (s) =>
-      Promise.all(snapshotIds.map(id => api.snapshot(id, s))),
-    [snapshotIds.join()],
+  const snaps = useQuery(
+    workbenchQueryOptions({
+      queryKey: ["snapshots", "node", snapshotIds],
+      queryFn: (s) => Promise.all(snapshotIds.map((id) => api.snapshot(id, s))),
+      enabled: snapshotIds.length > 0,
+      staleTime: Infinity,
+    }),
   );
   const resolvedSnaps = useMemo(() => {
     const byId = new Map<string, FormulaSnapshot>();
@@ -5698,7 +5736,7 @@ function PollStatus({
   count,
   compact = false,
 }: {
-  poll: { error: ApiError | undefined; loading: boolean };
+  poll: { error: ApiError | null | undefined; loading: boolean };
   empty: string;
   emptyHint?: string;
   emptyAction?: ReactNode;

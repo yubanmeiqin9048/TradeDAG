@@ -1,6 +1,16 @@
+import { useQuery } from "@tanstack/react-query";
+import { Link, linkOptions } from "@tanstack/react-router";
 import { ArrowUpRight, Layers, Receipt, RefreshCw, Search, ShieldAlert, Wallet } from "lucide-react";
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 
+import {
+  ACCOUNT_TOPICS,
+  batchQueryOptions,
+  orderQueryOptions,
+  planQueryOptions,
+  queryKeys,
+  unitsPageQueryOptions,
+} from "@/api/queries";
 import { api, type Order, type Plan, type Position, type Unit } from "@/api/resources";
 import { EnvironmentPill } from "@/components/environment-pill";
 import { SecurityLabel } from "@/components/security-label";
@@ -12,11 +22,10 @@ import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTit
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { useCommand } from "@/hooks/use-command";
-import { usePoll } from "@/hooks/use-poll";
 import { subtractDecimal } from "@/lib/decimal";
 import { UNKNOWN, beijingDateTime, decimal, shares, shortId, yuan } from "@/lib/format";
 import { ACCEPTANCE, RUN_STATUS, SEND_STATE, SIDE, pricingText } from "@/lib/labels";
-import { Link, linkOptions } from "@tanstack/react-router";
+import { workbenchQueryOptions } from "@/lib/query";
 import { useOrigin } from "@/lib/return-link";
 import { cn } from "@/lib/utils";
 import { EvidenceSheet } from "@/pages/execution/evidence-sheet";
@@ -166,18 +175,15 @@ function PlanPeekContent({
   onSelect: (next: PeekTarget) => void;
   onClose: () => void;
 }) {
-  const planPoll = usePoll((signal) => api.plan(planId, signal), [planId], { topics: ["plans"] });
-  const plan: Plan | undefined = planPoll.data;
-  const batchPoll = usePoll(
-    (signal) => (plan ? api.batch(plan.batch_id, signal) : Promise.resolve(undefined)),
-    [plan?.batch_id],
-  );
-  const linkedOrderPoll = usePoll(
-    (signal) =>
-      plan && plan.status === "submitted"
-        ? api.orders({ plan_id: plan.plan_id, limit: 1 }, signal).then((p) => p.items[0])
-        : Promise.resolve(undefined),
-    [plan?.plan_id, plan?.status],
+  const planQuery = useQuery(planQueryOptions(planId));
+  const plan: Plan | undefined = planQuery.data;
+  const batchQuery = useQuery(batchQueryOptions(plan?.batch_id ?? "", { enabled: Boolean(plan?.batch_id) }));
+  const linkedOrderQuery = useQuery(
+    workbenchQueryOptions<Order | null>({
+      queryKey: queryKeys.plans.linkedOrder(plan?.plan_id ?? ""),
+      queryFn: (signal) => api.orders({ plan_id: plan!.plan_id, limit: 1 }, signal).then((p) => p.items[0] ?? null),
+      enabled: Boolean(plan && plan.status === "submitted"),
+    }),
   );
   const from = useOrigin();
   const full = fullPage({ kind: "plan", id: planId }, from);
@@ -231,8 +237,8 @@ function PlanPeekContent({
       </SheetHeader>
 
       <SheetBody className="flex flex-col gap-5 p-5">
-        {planPoll.error && <ErrorBanner error={planPoll.error} />}
-        {planPoll.loading && !plan ? (
+        {planQuery.error && <ErrorBanner error={planQuery.error} />}
+        {planQuery.isPending && !plan ? (
           <div className="space-y-3">
             <Skeleton className="h-14 w-full" />
             <Skeleton className="h-24 w-full" />
@@ -275,29 +281,29 @@ function PlanPeekContent({
                   <span className="text-faint">批次编号</span>
                   <CopyableId value={plan.batch_id} prefix="B-" label="批次编号" />
                 </div>
-                {batchPoll.data && (
+                {batchQuery.data && (
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-faint">来源轮次</span>
                     <Link
                       to="/workflows/$workflowId/runs/$runId"
-                      params={{ workflowId: batchPoll.data.workflow_id, runId: batchPoll.data.run_id }} search={{ from }}
+                      params={{ workflowId: batchQuery.data.workflow_id, runId: batchQuery.data.run_id }} search={{ from }}
                       onClick={onClose}
                       className="inline-flex items-center gap-1 font-mono text-foreground hover:underline"
                     >
-                      {shortId(batchPoll.data.run_id, "R-")}
+                      {shortId(batchQuery.data.run_id, "R-")}
                       <ArrowUpRight className="size-3 text-faint" />
                     </Link>
                   </div>
                 )}
-                {linkedOrderPoll.data && (
+                {linkedOrderQuery.data && (
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-faint">已生成原单</span>
                     <button
                       type="button"
-                      onClick={() => onSelect({ kind: "order", id: linkedOrderPoll.data!.order_id })}
+                      onClick={() => onSelect({ kind: "order", id: linkedOrderQuery.data!.order_id })}
                       className="inline-flex cursor-pointer items-center gap-1 font-mono text-foreground hover:underline"
                     >
-                      {shortId(linkedOrderPoll.data.order_id, "O-")}
+                      {shortId(linkedOrderQuery.data.order_id, "O-")}
                       <Receipt className="size-3 text-faint" />
                     </button>
                   </div>
@@ -327,16 +333,15 @@ function OrderPeekContent({
   onSelect: (next: PeekTarget) => void;
   onClose: () => void;
 }) {
-  const orderPoll = usePoll((signal) => api.order(orderId, signal), [orderId], { topics: ["orders"] });
-  const order: Order | undefined = orderPoll.data;
-  const planPoll = usePoll(
-    (signal) => (order ? api.plan(order.plan_id, signal) : Promise.resolve(undefined)),
-    [order?.plan_id],
-  );
-  const fillsPoll = usePoll(
-    (signal) => api.fills(orderId, { limit: 10 }, signal),
-    [orderId],
-    { topics: ["orders"] },
+  const orderQuery = useQuery(orderQueryOptions(orderId));
+  const order: Order | undefined = orderQuery.data;
+  const planQuery = useQuery(planQueryOptions(order?.plan_id ?? "", { enabled: Boolean(order?.plan_id), topics: [] }));
+  const fillsQuery = useQuery(
+    workbenchQueryOptions({
+      queryKey: queryKeys.orders.fills(orderId, 10),
+      queryFn: (signal) => api.fills(orderId, { limit: 10 }, signal),
+      topics: ["orders"],
+    }),
   );
   const queryOrder = useCommand(api.queryOrder);
   const [evidenceOpen, setEvidenceOpen] = useState(false);
@@ -351,8 +356,8 @@ function OrderPeekContent({
     const res = await queryOrder.run(order.order_id);
     if (res) {
       toast.success("已完成原单核对查询", `${shortId(res.order_id, "O-")} · ${SEND_STATE[res.send_state]}`);
-      orderPoll.refresh();
-      fillsPoll.refresh();
+      void orderQuery.refetch();
+      void fillsQuery.refetch();
     }
   };
 
@@ -371,12 +376,12 @@ function OrderPeekContent({
           </ButtonLink>
         </div>
         <SheetTitle className="mt-1.5 flex items-center gap-2 text-base">
-          {planPoll.data ? (
+          {planQuery.data ? (
             <>
-              <span className={planPoll.data.side === "buy" ? "text-buy-fg" : "text-sell-fg"}>
-                {SIDE[planPoll.data.side]}
+              <span className={planQuery.data.side === "buy" ? "text-buy-fg" : "text-sell-fg"}>
+                {SIDE[planQuery.data.side]}
               </span>
-              <SecurityLabel security={planPoll.data.position.security} />
+              <SecurityLabel security={planQuery.data.position.security} />
             </>
           ) : (
             <span>原单速览 · {shortId(orderId, "O-")}</span>
@@ -386,9 +391,9 @@ function OrderPeekContent({
       </SheetHeader>
 
       <SheetBody className="flex flex-col gap-5 p-5">
-        {orderPoll.error && <ErrorBanner error={orderPoll.error} />}
+        {orderQuery.error && <ErrorBanner error={orderQuery.error} />}
         {queryOrder.error && <ErrorBanner error={queryOrder.error} />}
-        {orderPoll.loading && !order ? (
+        {orderQuery.isPending && !order ? (
           <div className="space-y-3">
             <Skeleton className="h-14 w-full" />
             <Skeleton className="h-24 w-full" />
@@ -408,8 +413,8 @@ function OrderPeekContent({
                 <PeekKv
                   label="成交股数"
                   value={
-                    planPoll.data
-                      ? `${shares(order.filled_shares)} / ${shares(planPoll.data.shares)} 股`
+                    planQuery.data
+                      ? `${shares(order.filled_shares)} / ${shares(planQuery.data.shares)} 股`
                       : `${shares(order.filled_shares)} 股`
                   }
                   mono
@@ -432,27 +437,27 @@ function OrderPeekContent({
                     {shortId(order.plan_id, "P-")}
                   </button>
                 </div>
-                {planPoll.data && (
+                {planQuery.data && (
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-faint">所属单元</span>
                     <button
                       type="button"
-                      onClick={() => onSelect({ kind: "unit", id: planPoll.data!.position.unit_id })}
+                      onClick={() => onSelect({ kind: "unit", id: planQuery.data!.position.unit_id })}
                       className="cursor-pointer font-mono text-foreground hover:underline"
                     >
-                      {shortId(planPoll.data.position.unit_id, "U-")}
+                      {shortId(planQuery.data.position.unit_id, "U-")}
                     </button>
                   </div>
                 )}
               </div>
             </PeekSection>
 
-            <PeekSection title={`已记成交（${fillsPoll.data?.total ?? 0}）`}>
-              {fillsPoll.loading && !fillsPoll.data ? (
+            <PeekSection title={`已记成交（${fillsQuery.data?.total ?? 0}）`}>
+              {fillsQuery.isPending && !fillsQuery.data ? (
                 <Skeleton className="h-12 w-full" />
-              ) : (fillsPoll.data?.items.length ?? 0) > 0 ? (
+              ) : (fillsQuery.data?.items.length ?? 0) > 0 ? (
                 <div className="divide-y divide-border-soft rounded-lg border border-border-soft bg-card text-xs">
-                  {fillsPoll.data!.items.map((f) => (
+                  {fillsQuery.data!.items.map((f) => (
                     <div key={f.fill_id} className="flex items-center justify-between gap-2 px-3 py-2 font-mono tabular-nums">
                       <span className="text-muted-foreground">{f.trading_date}</span>
                       <span>
@@ -498,10 +503,10 @@ function OrderPeekContent({
                 open={evidenceOpen}
                 onOpenChange={setEvidenceOpen}
                 order={order}
-                plan={planPoll.data}
+                plan={planQuery.data}
                 onDone={() => {
-                  orderPoll.refresh();
-                  fillsPoll.refresh();
+                  void orderQuery.refetch();
+                  void fillsQuery.refetch();
                 }}
               />
             )}
@@ -513,15 +518,17 @@ function OrderPeekContent({
 }
 
 function UnitPeekContent({ unitId, onClose }: { unitId: string; onClose: () => void }) {
-  const unitsPoll = usePoll((signal) => api.units({ limit: 200 }, signal), [], { topics: ["account", "orders"] });
-  const positionsPoll = usePoll(
-    (signal) => api.positions({ unit_id: unitId, limit: 50 }, signal),
-    [unitId],
-    { topics: ["account", "orders"] },
+  const unitsQuery = useQuery(unitsPageQueryOptions({ limit: 200 }, { topics: ACCOUNT_TOPICS }));
+  const positionsQuery = useQuery(
+    workbenchQueryOptions({
+      queryKey: queryKeys.units.positions(unitId, 50),
+      queryFn: (signal) => api.positions({ unit_id: unitId, limit: 50 }, signal),
+      topics: ACCOUNT_TOPICS,
+    }),
   );
 
-  const unit: Unit | undefined = unitsPoll.data?.items.find((u) => u.unit_id === unitId);
-  const positions: Position[] = (positionsPoll.data?.items ?? []).filter((p) => p.shares > 0);
+  const unit: Unit | undefined = unitsQuery.data?.items.find((u) => u.unit_id === unitId);
+  const positions: Position[] = (positionsQuery.data?.items ?? []).filter((p) => p.shares > 0);
   const from = useOrigin();
   const full = fullPage({ kind: "unit", id: unitId }, from);
   const availableCash = unit ? subtractDecimal(unit.cash, unit.reserved_cash) : undefined;
@@ -550,8 +557,8 @@ function UnitPeekContent({ unitId, onClose }: { unitId: string; onClose: () => v
       </SheetHeader>
 
       <SheetBody className="flex flex-col gap-5 p-5">
-        {unitsPoll.error && <ErrorBanner error={unitsPoll.error} />}
-        {unitsPoll.loading && !unit ? (
+        {unitsQuery.error && <ErrorBanner error={unitsQuery.error} />}
+        {unitsQuery.isPending && !unit ? (
           <div className="space-y-3">
             <Skeleton className="h-20 w-full" />
             <Skeleton className="h-28 w-full" />
@@ -572,7 +579,7 @@ function UnitPeekContent({ unitId, onClose }: { unitId: string; onClose: () => v
             </PeekSection>
 
             <PeekSection title={`当前持仓（${positions.length}）`}>
-              {positionsPoll.loading && !positionsPoll.data ? (
+              {positionsQuery.isPending && !positionsQuery.data ? (
                 <Skeleton className="h-16 w-full" />
               ) : positions.length > 0 ? (
                 <div className="divide-y divide-border-soft rounded-lg border border-border-soft bg-card text-xs">

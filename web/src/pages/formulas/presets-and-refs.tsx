@@ -1,11 +1,13 @@
 /**
  * 公式库辅助模块：参数预设卡片、新增预设弹窗、工作流引用卡片与结构化报错横幅。
  */
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { ArrowUpRight, GitBranch, Plus, RefreshCw, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useEffect, useState, type ReactNode, type Ref } from "react";
 
-import { Link } from "@tanstack/react-router";
 import { newCommandKey, type ApiError } from "@/api/client";
+import { queryKeys, workflowsPageQueryOptions } from "@/api/queries";
 import { api, type Definition, type InputSpec, type Page, type Preset, type Reference } from "@/api/resources";
 import { CountBadge } from "@/components/ui/count-badge";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
@@ -29,10 +31,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
 import { useAction } from "@/hooks/use-command";
-import { usePoll, type Poll } from "@/hooks/use-poll";
 import { useVisibleOnce } from "@/hooks/use-visible-once";
 import { shortId } from "@/lib/format";
 import { formulaInputRequirement } from "@/lib/formula-language";
+import { workbenchQueryOptions } from "@/lib/query";
 import { cn } from "@/lib/utils";
 
 export const PERIOD: Record<InputSpec["period"], string> = {
@@ -89,7 +91,7 @@ export function PresetsCard({
   cardRef: Ref<HTMLElement>;
   def: Definition;
   readOnly: boolean;
-  presets: Poll<Page<Preset>>;
+  presets: UseQueryResult<Page<Preset>, ApiError>;
   onApplyPreset: (preset: Preset) => void;
 }) {
   const remove = useAction(api.deletePreset);
@@ -119,7 +121,7 @@ export function PresetsCard({
       />
 
       <div className="flex-1">
-        {presets.loading && !presets.data ? (
+        {presets.isPending && !presets.data ? (
           <div className="space-y-2 p-4">
             <Skeleton className="h-9 w-full" />
             <Skeleton className="h-9 w-full" />
@@ -131,7 +133,7 @@ export function PresetsCard({
             title="参数预设读取失败"
             description={presets.error.problem.message}
             action={
-              <Button size="sm" variant="secondary" onClick={() => void presets.refresh()}>
+              <Button size="sm" variant="secondary" onClick={() => void presets.refetch()}>
                 <RefreshCw />
                 重试
               </Button>
@@ -213,7 +215,7 @@ export function PresetsCard({
         open={addOpen}
         onOpenChange={setAddOpen}
         def={def}
-        onCreated={() => void presets.refresh()}
+        onCreated={() => void presets.refetch()}
       />
 
       <ConfirmDialog
@@ -239,7 +241,7 @@ export function PresetsCard({
           if (!deleteTarget) return;
           if (await remove.run(def.formula_id, deleteTarget.preset_id)) {
             toast.success("已删除参数预设", deleteTarget.name);
-            void presets.refresh();
+            void presets.refetch();
           }
         }}
       />
@@ -376,15 +378,16 @@ function AddPresetDialog({
 
 export function ReferencesCard({ formulaId, formulaText }: { formulaId: string; formulaText?: string }) {
   const { ref, visible } = useVisibleOnce<HTMLElement>();
-  const refs = usePoll((s) => api.references(formulaId, { limit: 100 }, s), [formulaId], {
-    enabled: visible,
-    topics: ["formulas", "workflows"],
-  });
+  const refs = useQuery(
+    workbenchQueryOptions({
+      queryKey: queryKeys.formulas.references(formulaId, 100),
+      queryFn: (s) => api.references(formulaId, { limit: 100 }, s),
+      enabled: visible,
+      topics: ["formulas", "workflows"],
+    }),
+  );
   const list: Reference[] = refs.data?.items ?? [];
-  const workflows = usePoll((s) => api.workflows({ limit: 200 }, s), [], {
-    enabled: list.length > 0,
-    topics: ["workflows"],
-  });
+  const workflows = useQuery(workflowsPageQueryOptions({ limit: 200 }, { enabled: list.length > 0 }));
   const wfName = (id: string) => workflows.data?.items.find((w) => w.workflow_id === id)?.name ?? shortId(id, "W-");
 
   return (
@@ -399,7 +402,7 @@ export function ReferencesCard({ formulaId, formulaText }: { formulaId: string; 
         hint="哪些工作流修订的节点正在使用此公式"
       />
       <div className="flex-1">
-        {refs.loading && !refs.data ? (
+        {refs.isPending && !refs.data ? (
           <div className="space-y-2 p-4">
             <Skeleton className="h-9 w-full" />
             <Skeleton className="h-9 w-full" />
@@ -411,7 +414,7 @@ export function ReferencesCard({ formulaId, formulaText }: { formulaId: string; 
             title="引用列表读取失败"
             description={refs.error.problem.message}
             action={
-              <Button size="sm" variant="secondary" onClick={() => void refs.refresh()}>
+              <Button size="sm" variant="secondary" onClick={() => void refs.refetch()}>
                 <RefreshCw />
                 重试
               </Button>

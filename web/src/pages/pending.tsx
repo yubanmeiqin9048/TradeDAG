@@ -1,3 +1,5 @@
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { Link, useMatch, useNavigate, useSearch } from "@tanstack/react-router";
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -15,6 +17,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+import { planQueryOptions, queryKeys, statusQueryOptions } from "@/api/queries";
 import { api, type Plan, type Unit, type Workflow } from "@/api/resources";
 import { EnvironmentFilterControl } from "@/components/environment-filter";
 import { SecurityLabel, securityText } from "@/components/security-label";
@@ -32,12 +35,10 @@ import { Tip } from "@/components/ui/tooltip";
 import { useEnvironmentFilter } from "@/hooks/use-environment-filter";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useNow } from "@/hooks/use-now";
-import { usePoll } from "@/hooks/use-poll";
-import { Link, useMatch, useNavigate, useSearch } from "@tanstack/react-router";
-import { useWorkbenchStatus } from "@/hooks/use-status";
 import { sumDecimal } from "@/lib/decimal";
 import { beijingTime, decimal, secondsLeft, shares, shortId, yuan } from "@/lib/format";
 import { ENVIRONMENT_LABEL, RUN_STATUS, SEND_STATE, SERVICE, SIDE, type Tone } from "@/lib/labels";
+import { workbenchQueryOptions } from "@/lib/query";
 import { cn } from "@/lib/utils";
 
 import { OtherDetail, PlanDetail, PlanDetailSkeleton } from "./pending/detail-panel";
@@ -121,14 +122,20 @@ export function PendingPage() {
   const selectedId = planId ?? orderId ?? runId;
   const { filter: envFilter, environment, setFilter: setEnvFilter } = useEnvironmentFilter(query.env, "/pending");
   const compact = useMediaQuery("(max-width: 1024px)");
-  const overview = usePoll(
-    (s) => api.pending(environment ? { environment } : undefined, s),
-    [environment],
-    PENDING_CHANGES,
-  );
-  const status = useWorkbenchStatus();
+  const overview = useQuery({
+    ...workbenchQueryOptions({
+      queryKey: queryKeys.pending.overview(environment),
+      queryFn: (s) => api.pending(environment ? { environment } : undefined, s),
+      topics: PENDING_CHANGES.topics,
+    }),
+    placeholderData: keepPreviousData,
+  });
+  const status = useQuery(statusQueryOptions());
   const [snapshot, setSnapshot] = useState<Plan>();
-  const selection = selectedId ? { id: selectedId, plan: snapshot?.plan_id === planId ? snapshot : undefined } : undefined;
+  const activeSelectedId = selectedId ?? snapshot?.plan_id;
+  const selection = activeSelectedId
+    ? { id: activeSelectedId, plan: snapshot?.plan_id === activeSelectedId ? snapshot : undefined }
+    : undefined;
   const [compactOpen, setCompactOpen] = useState(Boolean(selectedId));
   const [search, setSearch] = useState("");
 
@@ -166,10 +173,11 @@ export function PendingPage() {
   const shouldFetchSelectedPlanDetail = Boolean(
     selection && (selection.plan || selection.id === planId) && !selectedPlanListed,
   );
-  const tracked = usePoll<Plan | undefined>(
-    (s) => (shouldFetchSelectedPlanDetail && selection ? api.plan(selection.id, s) : Promise.resolve(undefined)),
-    [selection?.id, shouldFetchSelectedPlanDetail],
-    PLAN_CHANGES,
+  const tracked = useQuery(
+    planQueryOptions(selection?.id ?? "", {
+      enabled: Boolean(shouldFetchSelectedPlanDetail && selection),
+      topics: PLAN_CHANGES.topics,
+    }),
   );
 
   const liveSelected = tracked.data?.plan_id === selection?.id ? tracked.data : undefined;
@@ -256,7 +264,7 @@ export function PendingPage() {
     if (envFilter === "simulated" && (s.service === "terminal" || s.service === "reconciliation")) return false;
     return true;
   });
-  const queueInitialLoading = overview.loading && !data && !items.length && !readErrors;
+  const queueInitialLoading = overview.isPending && !data && !items.length && !readErrors;
   const isDeepLoading = Boolean(planId && selection?.id === planId && !current);
   const showDetailPane = Boolean(current || isDeepLoading);
 
@@ -278,7 +286,11 @@ export function PendingPage() {
   };
 
   const refreshAll = () =>
-    Promise.all([overview.reload(), status.reload(), tracked.reload()]).then(([ok]) => ok);
+    Promise.all([
+      overview.refetch(),
+      status.refetch(),
+      shouldFetchSelectedPlanDetail && selection ? tracked.refetch() : undefined,
+    ]).then(([result]) => !result.isError);
 
   const selectItem = (item: Item) => {
     setSelection(item);
@@ -376,8 +388,8 @@ export function PendingPage() {
         onStart={() => setSelection(current)}
         onDone={(result) => {
           advanceFrom(current.id, result);
-          void overview.refresh();
-          void tracked.refresh();
+          void overview.refetch();
+          if (shouldFetchSelectedPlanDetail && selection) void tracked.refetch();
         }}
       />
     ) : current ? (
@@ -387,7 +399,7 @@ export function PendingPage() {
         wfName={wfName}
         onClose={compact ? () => setCompactOpen(false) : undefined}
         onDone={() => {
-          void overview.refresh();
+          void overview.refetch();
         }}
       />
     ) : isDeepLoading ? (
@@ -656,7 +668,7 @@ export function PendingPage() {
             <RefreshButton
               tip="立即刷新待处理队列"
               aria-label="刷新队列"
-              refreshing={overview.refreshing}
+              refreshing={overview.isRefetching}
               onRefresh={refreshAll}
             />
           </div>

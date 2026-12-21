@@ -1,6 +1,9 @@
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useMatch, useNavigate, useSearch } from "@tanstack/react-router";
 import { ArrowUpRight, CheckCircle2, ClipboardCheck, RefreshCw, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { orderQueryOptions, queryKeys, unitsPageQueryOptions } from "@/api/queries";
 import { api, type Unit } from "@/api/resources";
 import { EnvironmentFilterControl } from "@/components/environment-filter";
 import { EnvironmentPill } from "@/components/environment-pill";
@@ -17,10 +20,9 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tip } from "@/components/ui/tooltip";
 import { useEnvironmentFilter } from "@/hooks/use-environment-filter";
-import { usePoll } from "@/hooks/use-poll";
-import { useMatch, useNavigate, useSearch } from "@tanstack/react-router";
 import { shares, shortId, yuan } from "@/lib/format";
 import { SEND_STATE } from "@/lib/labels";
+import { refetchAll, workbenchQueryOptions } from "@/lib/query";
 import { cn } from "@/lib/utils";
 
 import {
@@ -52,32 +54,37 @@ export function ExecutionPage() {
   const { filter: envFilter, environment, setFilter: setEnvFilter } = useEnvironmentFilter(query.env, "/execution");
   const [search, setSearch] = useState("");
 
-  const orders = usePoll(
-    (s) =>
-      api.orders(
-        {
-          reconciliation: filter === "all" || filter === "open" ? undefined : filter,
-          open_only: filter === "open" ? true : undefined,
-          environment,
-          unit_id: scopedUnitId,
-          cycle_id: scopedCycleId,
-          limit: 200,
-        },
-        s,
-      ),
-    [filter, environment, scopedUnitId, scopedCycleId],
-    ORDER_CHANGES,
-  );
-  const summary = usePoll(
-    (s) => api.orderSummary({ environment, unit_id: scopedUnitId, cycle_id: scopedCycleId }, s),
-    [environment, scopedUnitId, scopedCycleId],
-    ORDER_CHANGES,
-  );
-  const units = usePoll((s) => api.units({ limit: 200 }, s), [], { topics: ["account"] });
-  const detail = usePoll(
-    (signal) => (selected ? api.order(selected, signal) : Promise.resolve(undefined)),
-    [selected],
-    ORDER_CHANGES,
+  const ordersParams = {
+    reconciliation: filter === "all" || filter === "open" ? undefined : filter,
+    open_only: filter === "open" ? true : undefined,
+    environment,
+    unit_id: scopedUnitId,
+    cycle_id: scopedCycleId,
+    limit: 200,
+  };
+  const orders = useQuery({
+    ...workbenchQueryOptions({
+      queryKey: queryKeys.orders.list(ordersParams),
+      queryFn: (s) => api.orders(ordersParams, s),
+      topics: ORDER_CHANGES.topics,
+    }),
+    placeholderData: keepPreviousData,
+  });
+  const summaryParams = { environment, unit_id: scopedUnitId, cycle_id: scopedCycleId };
+  const summary = useQuery({
+    ...workbenchQueryOptions({
+      queryKey: queryKeys.orders.summary(summaryParams),
+      queryFn: (s) => api.orderSummary(summaryParams, s),
+      topics: ORDER_CHANGES.topics,
+    }),
+    placeholderData: keepPreviousData,
+  });
+  const units = useQuery(unitsPageQueryOptions({ limit: 200 }));
+  const detail = useQuery(
+    orderQueryOptions(selected ?? "", {
+      enabled: Boolean(selected),
+      topics: ORDER_CHANGES.topics,
+    }),
   );
 
   const unitMap = useMemo(
@@ -113,8 +120,7 @@ export function ExecutionPage() {
   };
   const possiblySentCount = sum?.possibly_sent ?? 0;
 
-  const refreshAll = () =>
-    Promise.all([orders.reload(), summary.reload(), detail.reload()]).then((results) => results.every(Boolean));
+  const refreshAll = () => refetchAll(orders, summary, selected ? detail : undefined);
 
   const filterSearchPreservingScope = (next: FilterKey) => ({
     ...query,
@@ -155,7 +161,7 @@ export function ExecutionPage() {
     return () => window.removeEventListener("keydown", onKeyDown);
   });
 
-  const initialLoading = orders.loading && !orders.data;
+  const initialLoading = orders.isPending && !orders.data;
   const hasScopedQuery = Boolean(scopedUnitId || scopedCycleId);
 
   return (
@@ -168,7 +174,7 @@ export function ExecutionPage() {
               variant="inline"
               role="alert"
               action={
-                <Button size="sm" variant="secondary" onClick={() => void summary.reload()}>
+                <Button size="sm" variant="secondary" onClick={() => void summary.refetch()}>
                   重试统计
                 </Button>
               }
@@ -208,7 +214,7 @@ export function ExecutionPage() {
               <RefreshButton
                 tip="刷新原单列表"
                 aria-label="刷新原单列表"
-                refreshing={orders.refreshing || summary.refreshing}
+                refreshing={orders.isRefetching || summary.isRefetching}
                 onRefresh={refreshAll}
               />
             }
@@ -264,7 +270,7 @@ export function ExecutionPage() {
                     f === "tracking" && possiblySentCount > 0
                       ? `${meta.hint} · 其中 ${possiblySentCount} 笔发送结果未知`
                       : meta.hint;
-                  const countLoading = summary.loading && !sum;
+                  const countLoading = summary.isPending && !sum;
 
                   return (
                     <Tip key={f} content={tipText}>
@@ -470,7 +476,7 @@ export function ExecutionPage() {
               onBackToList={() => selectFilter("all")}
               onChanged={() => void refreshAll()}
             />
-          ) : selected && detail.loading ? (
+          ) : selected && detail.isPending ? (
             <OrderDetailSkeleton />
           ) : selected && detail.error ? (
             <Card className="flex flex-1 items-center justify-center">
@@ -480,7 +486,7 @@ export function ExecutionPage() {
                 description={detail.error.problem.message}
                 action={
                   <div className="flex items-center gap-2">
-                    <Button size="sm" variant="secondary" onClick={() => void detail.refresh()}>
+                    <Button size="sm" variant="secondary" onClick={() => void detail.refetch()}>
                       <RefreshCw />
                       重试读取
                     </Button>

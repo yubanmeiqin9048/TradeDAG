@@ -1,6 +1,9 @@
+import { useQuery } from "@tanstack/react-query";
+import { Link, linkOptions } from "@tanstack/react-router";
 import { ArrowUpRight, Check, ChevronRight, Lock, ShieldAlert, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
+import { batchQueryOptions, planQueryOptions, queryKeys } from "@/api/queries";
 import { api, type Order, type Plan, type Unit } from "@/api/resources";
 import { PeekLink, type PeekTarget } from "@/components/quick-peek";
 import { SecurityLabel, securityText } from "@/components/security-label";
@@ -13,7 +16,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
 import { useAction, useCommand } from "@/hooks/use-command";
-import { usePoll } from "@/hooks/use-poll";
 import { UNKNOWN, beijingDateTime, beijingTime, decimal, secondsLeft, shares, shortId, yuan } from "@/lib/format";
 import {
   ENVIRONMENT_LABEL,
@@ -26,7 +28,7 @@ import {
   pricingText,
   sessionsText,
 } from "@/lib/labels";
-import { Link, linkOptions } from "@tanstack/react-router";
+import { workbenchQueryOptions } from "@/lib/query";
 import { useOrigin } from "@/lib/return-link";
 import { cn } from "@/lib/utils";
 import { EvidenceSheet } from "@/pages/execution/evidence-sheet";
@@ -66,20 +68,28 @@ export function PlanDetail({
   onStart: () => void;
   onDone: (plan?: Plan) => void;
 }) {
-  const batch = usePoll((s) => api.batch(plan.batch_id, s), [plan.batch_id]);
+  const batch = useQuery(batchQueryOptions(plan.batch_id));
   const from = useOrigin();
-  const resources = usePoll((s) => api.planResources(plan.plan_id, s), [plan.plan_id], RESOURCE_CHANGES);
+  const resources = useQuery(
+    workbenchQueryOptions({
+      queryKey: queryKeys.plans.resources(plan.plan_id),
+      queryFn: (s) => api.planResources(plan.plan_id, s),
+      topics: RESOURCE_CHANGES.topics,
+    }),
+  );
   const available = resources.data;
   const confirm = useAction(api.confirmPlan);
   const cancel = useAction(api.cancelPlan);
   const [confirmedOrder, setOrder] = useState<Order>();
   const [cancelOpen, setCancelOpen] = useState(false);
   const submitted = planState === "submitted";
-  const original = usePoll(
-    async (signal) =>
-      submitted ? (await api.orders({ plan_id: plan.plan_id, limit: 1 }, signal)).items[0] : undefined,
-    [plan.plan_id, submitted],
-    ORDER_CHANGES,
+  const original = useQuery(
+    workbenchQueryOptions<Order | null>({
+      queryKey: queryKeys.plans.linkedOrder(plan.plan_id),
+      queryFn: async (signal) => (await api.orders({ plan_id: plan.plan_id, limit: 1 }, signal)).items[0] ?? null,
+      topics: ORDER_CHANGES.topics,
+      enabled: submitted,
+    }),
   );
   const order = original.data ?? cancel.error?.problem.order ?? confirmedOrder;
   const mode = order ? "submitted" : planState;
@@ -89,7 +99,7 @@ export function PlanDetail({
   const canCancel = !order && (mode === "pending" || mode === "authorized") && left > 0;
   const manual = plan.rule.confirmation === "manual";
   const [label, tone, dot] = planBadge(plan, mode, now);
-  const resourcesLoading = resources.loading && !available;
+  const resourcesLoading = resources.isPending && !available;
 
   const submit = async () => {
     onStart();
@@ -515,9 +525,8 @@ export function OtherDetail({
   const [evidenceOpen, setEvidenceOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
   const orderPlanId = item.kind === "run" ? undefined : (queried ?? item.order).plan_id;
-  const orderPlan = usePoll(
-    (signal) => (orderPlanId ? api.plan(orderPlanId, signal) : Promise.resolve(undefined)),
-    [orderPlanId],
+  const orderPlan = useQuery(
+    planQueryOptions(orderPlanId ?? "", { enabled: Boolean(orderPlanId), topics: [] }),
   );
 
   if (item.kind === "run") {

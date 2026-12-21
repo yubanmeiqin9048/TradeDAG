@@ -66,7 +66,7 @@ export function ErrorBanner({
   error,
   className,
 }: {
-  error: ApiError | undefined;
+  error: ApiError | null | undefined;
   className?: string;
 }) {
   if (!error) return null;

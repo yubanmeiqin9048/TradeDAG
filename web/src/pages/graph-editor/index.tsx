@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
   Check,
@@ -23,6 +24,12 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { ApiError, type Problem } from "@/api/client";
+import {
+  formulasListQueryOptions,
+  strategiesQueryOptions,
+  unitsPageQueryOptions,
+  watchlistsQueryOptions,
+} from "@/api/queries";
 import {
   api,
   type DryRunEventSample,
@@ -60,7 +67,6 @@ import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
 import { useAction } from "@/hooks/use-command";
-import { usePoll } from "@/hooks/use-poll";
 import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 import { shortId } from "@/lib/format";
 import {
@@ -332,10 +338,10 @@ export function GraphEditor({
     portId: string;
     ruleName: string;
   } | null>(null);
-  const strategies = usePoll((s) => api.strategies(s), []);
-  const units = usePoll((s) => api.units({ limit: 100 }, s), [], { topics: ["account"] });
-  const formulas = usePoll((s) => api.formulas({ limit: 100 }, s), [], { topics: ["formulas"] });
-  const watchlists = usePoll((s) => api.watchlists(s), [], { topics: ["watchlists"] });
+  const strategies = useQuery(strategiesQueryOptions());
+  const units = useQuery(unitsPageQueryOptions({ limit: 100 }));
+  const formulas = useQuery(formulasListQueryOptions(100));
+  const watchlists = useQuery(watchlistsQueryOptions());
 
   const drySessionIdRef = useRef<string>(
     typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"

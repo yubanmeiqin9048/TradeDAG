@@ -1,6 +1,7 @@
 /**
  * 数据备份与隔离恢复面板（`#/plugins/backups`）。
  */
+import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -13,6 +14,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { queryKeys } from "@/api/queries";
 import { api, type BackupEntry, type Restored } from "@/api/resources";
 import { Badge } from "@/components/ui/badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";
@@ -36,14 +38,20 @@ import { RefreshButton } from "@/components/ui/refresh-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { useAction } from "@/hooks/use-command";
-import { usePoll } from "@/hooks/use-poll";
 import { beijingTime, shortId } from "@/lib/format";
+import { refetchAll, workbenchQueryOptions } from "@/lib/query";
 import { cn } from "@/lib/utils";
 
 type VerifiedMap = Record<string, { ok: boolean; at: string }>;
 
 export function BackupsPanel() {
-  const poll = usePoll((s) => api.backups({ limit: 20 }, s), [], { polling: false });
+  const backupsQuery = useQuery(
+    workbenchQueryOptions({
+      queryKey: queryKeys.backups.list(20),
+      queryFn: (s) => api.backups({ limit: 20 }, s),
+      fallbackPoll: false,
+    }),
+  );
   const [verified, setVerified] = useState<VerifiedMap>({});
   const create = useAction(api.createBackup);
   const verify = useAction(api.verifyBackup);
@@ -51,16 +59,22 @@ export function BackupsPanel() {
   const [restoreTarget, setRestoreTarget] = useState<BackupEntry | null>(null);
   const [restored, setRestored] = useState<Restored>();
   const [lastCmd, setLastCmd] = useState<"create" | "verify">("create");
-  const retentionPoll = usePoll((s) => api.retentionSettings(s), [], { polling: false });
+  const retentionQuery = useQuery(
+    workbenchQueryOptions({
+      queryKey: queryKeys.backups.retention,
+      queryFn: (s) => api.retentionSettings(s),
+      fallbackPoll: false,
+    }),
+  );
   const saveRetention = useAction((days: number | null) => api.updateRetentionSettings(days));
   const [permanentRetention, setPermanentRetention] = useState(false);
   const [retentionDaysInput, setRetentionDaysInput] = useState("30");
 
   const loadedRetention =
-    retentionPoll.data &&
-    typeof retentionPoll.data === "object" &&
-    "detail_retention_days" in retentionPoll.data
-      ? retentionPoll.data.detail_retention_days
+    retentionQuery.data &&
+    typeof retentionQuery.data === "object" &&
+    "detail_retention_days" in retentionQuery.data
+      ? retentionQuery.data.detail_retention_days
       : undefined;
 
   useEffect(() => {
@@ -78,7 +92,7 @@ export function BackupsPanel() {
       const saved = await saveRetention.run(null);
       if (saved) {
         toast.success("已更新明细保留策略", "永久保留全部运行明细");
-        void retentionPoll.refresh();
+        void retentionQuery.refetch();
       }
       return;
     }
@@ -90,12 +104,12 @@ export function BackupsPanel() {
     const saved = await saveRetention.run(parsed);
     if (saved) {
       toast.success("已更新明细保留策略", `普通逐股中间明细保留最近 ${parsed} 天`);
-      void retentionPoll.refresh();
+      void retentionQuery.refetch();
     }
   };
 
-  const items = poll.data?.items ?? [];
-  const initialLoading = poll.loading && !poll.data;
+  const items = backupsQuery.data?.items ?? [];
+  const initialLoading = backupsQuery.isPending && !backupsQuery.data;
   const activeError = lastCmd === "create" ? (create.error ?? verify.error) : (verify.error ?? create.error);
 
   const handleCreate = async () => {
@@ -103,7 +117,7 @@ export function BackupsPanel() {
     const created = await create.run();
     if (created) {
       toast.success("备份已创建", shortId(created.backup_id, "BK-"));
-      void poll.refresh();
+      void backupsQuery.refetch();
     }
   };
 
@@ -114,7 +128,7 @@ export function BackupsPanel() {
           <>
             <DatabaseBackup aria-hidden className="size-3.5 text-muted-foreground" />
             <span>本机数据备份</span>
-            {poll.data && <CountBadge value={poll.data.total} />}
+            {backupsQuery.data && <CountBadge value={backupsQuery.data.total} />}
           </>
         }
         hint="恢复时只写入指定的空目录，不覆盖当前工作台数据"
@@ -123,8 +137,8 @@ export function BackupsPanel() {
             <RefreshButton
               label="刷新列表"
               tip="重新读取本机备份目录清单"
-              refreshing={poll.refreshing}
-              onRefresh={() => poll.reload()}
+              refreshing={backupsQuery.isRefetching}
+              onRefresh={() => refetchAll(backupsQuery)}
             />
             <Button
               size="sm"
@@ -197,19 +211,19 @@ export function BackupsPanel() {
 
       <div className="flex flex-none flex-col gap-2 px-4 pt-3 empty:hidden">
         <ErrorBanner error={activeError} />
-        {poll.error && poll.data && (
+        {backupsQuery.error && backupsQuery.data && (
           <Banner
             tone="warn"
             variant="inline"
             role="alert"
             action={
-              <Button size="sm" variant="secondary" onClick={() => void poll.refresh()}>
+              <Button size="sm" variant="secondary" onClick={() => void backupsQuery.refetch()}>
                 <RefreshCw />
                 重试读取
               </Button>
             }
           >
-            {poll.error.problem.message}
+            {backupsQuery.error.problem.message}
           </Banner>
         )}
         {restored && (
@@ -325,14 +339,14 @@ export function BackupsPanel() {
               );
             })}
           </ul>
-        ) : poll.error && poll.error.problem.code !== "not_found" ? (
+        ) : backupsQuery.error && backupsQuery.error.problem.code !== "not_found" ? (
           <EmptyState
             compact
             tone="warn"
             title="读取备份列表失败"
-            description={poll.error.problem.message}
+            description={backupsQuery.error.problem.message}
             action={
-              <Button size="sm" variant="secondary" onClick={() => void poll.refresh()}>
+              <Button size="sm" variant="secondary" onClick={() => void backupsQuery.refetch()}>
                 <RefreshCw />
                 重试读取
               </Button>
@@ -360,9 +374,9 @@ export function BackupsPanel() {
         )}
       </div>
 
-      {poll.data && (
+      {backupsQuery.data && (
         <div className="flex flex-none flex-wrap items-center justify-between gap-2 border-t border-border-soft bg-inset/40 px-4 py-2 text-2xs text-faint">
-          <span className="font-mono tabular-nums">读取于 {beijingTime(poll.data.refreshed_at)}</span>
+          <span className="font-mono tabular-nums">读取于 {beijingTime(backupsQuery.data.refreshed_at)}</span>
           <span>校验结论仅在当前页面会话内保留</span>
         </div>
       )}

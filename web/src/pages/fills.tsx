@@ -1,6 +1,9 @@
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { ArrowUpRight, Receipt, RefreshCw, Search, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
+import { queryKeys, unitsPageQueryOptions, workflowsPageQueryOptions } from "@/api/queries";
 import { api, type FillRecord, type Unit, type Workflow } from "@/api/resources";
 import { EnvironmentFilterControl } from "@/components/environment-filter";
 import { PeekLink } from "@/components/quick-peek";
@@ -19,15 +22,14 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { DataTable, DataTableBody, DataTableHead, DataTableHeader } from "@/components/ui/table";
 import { Tip } from "@/components/ui/tooltip";
 import { useEnvironmentFilter } from "@/hooks/use-environment-filter";
-import { usePoll } from "@/hooks/use-poll";
-import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { beijingDateTime, decimal, shares, shortId, yuan } from "@/lib/format";
 import { ENVIRONMENT_LABEL, SIDE } from "@/lib/labels";
+import { refetchAll, workbenchQueryOptions } from "@/lib/query";
 import { useOrigin } from "@/lib/return-link";
 import { cn } from "@/lib/utils";
 
 const PAGE_SIZE = 50;
-const FILL_CHANGES = { topics: ["orders", "account"] } as const;
+const FILL_TOPICS = ["orders", "account"] as const;
 
 export function FillsPage() {
   const navigate = useNavigate({ from: "/fills" });
@@ -42,24 +44,24 @@ export function FillsPage() {
     setOffset(0);
   }, [environment, unitFilter, cycleFilter, orderFilter]);
 
-  const fills = usePoll(
-    (signal) =>
-      api.fillsList(
-        {
-          offset,
-          limit: PAGE_SIZE,
-          environment,
-          unit_id: unitFilter,
-          cycle_id: cycleFilter,
-          order_id: orderFilter,
-        },
-        signal,
-      ),
-    [offset, environment, unitFilter, cycleFilter, orderFilter],
-    FILL_CHANGES,
-  );
-  const units = usePoll((signal) => api.units({ limit: 200 }, signal), [], { topics: ["account"] });
-  const workflows = usePoll((signal) => api.workflows({ limit: 200 }, signal), [], { topics: ["workflows"] });
+  const fillsParams = {
+    offset,
+    limit: PAGE_SIZE,
+    environment,
+    unit_id: unitFilter,
+    cycle_id: cycleFilter,
+    order_id: orderFilter,
+  };
+  const fills = useQuery({
+    ...workbenchQueryOptions({
+      queryKey: queryKeys.fills.list(fillsParams),
+      queryFn: (signal) => api.fillsList(fillsParams, signal),
+      topics: FILL_TOPICS,
+    }),
+    placeholderData: keepPreviousData,
+  });
+  const units = useQuery(unitsPageQueryOptions({ limit: 200 }));
+  const workflows = useQuery(workflowsPageQueryOptions({ limit: 200 }));
 
   const unitMap = useMemo(
     () => new Map<string, Unit>((units.data?.items ?? []).map((u) => [u.unit_id, u])),
@@ -98,7 +100,7 @@ export function FillsPage() {
           variant="inline"
           role="alert"
           action={
-            <Button size="sm" variant="secondary" onClick={() => void fills.reload()}>
+            <Button size="sm" variant="secondary" onClick={() => void fills.refetch()}>
               <RefreshCw />
               重试读取
             </Button>
@@ -128,8 +130,8 @@ export function FillsPage() {
               <RefreshButton
                 tip="刷新成交记录"
                 aria-label="刷新成交记录"
-                refreshing={fills.refreshing}
-                onRefresh={() => fills.reload()}
+                refreshing={fills.isRefetching}
+                onRefresh={() => refetchAll(fills)}
               />
             </div>
           }
@@ -185,7 +187,7 @@ export function FillsPage() {
         </div>
 
         <div className="min-h-0 flex-1 overflow-auto">
-          {fills.loading && !fills.data ? (
+          {fills.isPending && !fills.data ? (
             <div className="flex flex-col gap-2.5 p-4">
               <Skeleton className="h-9 w-full" />
               <Skeleton className="h-9 w-full" />

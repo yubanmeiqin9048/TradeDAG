@@ -1,7 +1,10 @@
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useMatch, useNavigate, useSearch } from "@tanstack/react-router";
 import { Layers, Plus, RefreshCw, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { api, type TradingEnvironment, type Unit } from "@/api/resources";
+import { allUnitsQueryOptions, queryKeys } from "@/api/queries";
+import { api, type Unit } from "@/api/resources";
 import { EnvironmentFilterControl } from "@/components/environment-filter";
 import { EnvironmentPill } from "@/components/environment-pill";
 import { Badge } from "@/components/ui/badge";
@@ -17,29 +20,17 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
 import { useEnvironmentFilter } from "@/hooks/use-environment-filter";
-import { usePoll } from "@/hooks/use-poll";
-import { useMatch, useNavigate, useSearch } from "@tanstack/react-router";
 import type { UnitsTab } from "@/lib/workspaces";
 import { isPositiveDecimal, sumDecimal } from "@/lib/decimal";
 import { shortId, yuan } from "@/lib/format";
+import { workbenchQueryOptions } from "@/lib/query";
 import { cn } from "@/lib/utils";
 
 import { ExternalTrades, FeeCard, UnassignedDetail } from "./units/account-panels";
 import { AccountStrip } from "./units/account-strip";
 import { AllocationSheet } from "./units/allocation-sheet";
-import { ACCOUNT_CHANGES, NEW_LOT, type AllocationPreset } from "./units/shared";
+import { ACCOUNT_TOPICS, NEW_LOT, type AllocationPreset } from "./units/shared";
 import { UnitConfigDialog, UnitDetail } from "./units/unit-detail";
-
-async function loadUnits(environment: TradingEnvironment | undefined, signal: AbortSignal) {
-  const first = await api.units({ environment, limit: 200 }, signal);
-  const items = [...first.items];
-  while (items.length < first.total) {
-    const next = await api.units({ environment, limit: 200, offset: items.length }, signal);
-    if (!next.items.length) break;
-    items.push(...next.items);
-  }
-  return { ...first, items };
-}
 
 function isListOrPageShortcutTarget(target: Element | null, list: HTMLElement | null): boolean {
   return Boolean(target && list?.contains(target)) || target === document.body || target === document.documentElement;
@@ -63,14 +54,33 @@ export function UnitsPage({
   const unassignedTab = useMatch({ from: "/units/unassigned", shouldThrow: false });
   const feeTab = useMatch({ from: "/units/fee-rule", shouldThrow: false });
   const activeTab = tab ?? (unassignedTab ? "unassigned" : feeTab ? "fee-rule" : "units");
-  const units = usePoll((s) => loadUnits(environment, s), [environment], ACCOUNT_CHANGES);
-  const account = usePoll((s) => api.account(s), [], ACCOUNT_CHANGES);
-  const unassigned = usePoll((s) => api.unassigned(s), [], ACCOUNT_CHANGES);
-  const feeSummaryNeeded = !embedded || activeTab === "fee-rule";
-  const fee = usePoll((s) => api.feeRule(s), [], {
-    ...ACCOUNT_CHANGES,
-    enabled: feeSummaryNeeded,
+  const units = useQuery({
+    ...allUnitsQueryOptions(environment),
+    placeholderData: keepPreviousData,
   });
+  const account = useQuery(
+    workbenchQueryOptions({
+      queryKey: queryKeys.account.snapshot,
+      queryFn: (s) => api.account(s),
+      topics: ACCOUNT_TOPICS,
+    }),
+  );
+  const unassigned = useQuery(
+    workbenchQueryOptions({
+      queryKey: queryKeys.account.unassigned,
+      queryFn: (s) => api.unassigned(s),
+      topics: ACCOUNT_TOPICS,
+    }),
+  );
+  const feeSummaryNeeded = !embedded || activeTab === "fee-rule";
+  const fee = useQuery(
+    workbenchQueryOptions({
+      queryKey: queryKeys.account.feeRule,
+      queryFn: (s) => api.feeRule(s),
+      topics: ACCOUNT_TOPICS,
+      enabled: feeSummaryNeeded,
+    }),
+  );
 
   const [createOpen, setCreateOpen] = useState(false);
   const [copyFrom, setCopyFrom] = useState<Unit>();
@@ -155,7 +165,7 @@ export function UnitsPage({
         unassigned={unassigned}
         viewingUnassigned={viewingUnassigned}
         onViewUnassigned={() => switchTab("unassigned")}
-        onRefreshed={() => void units.refresh()}
+        onRefreshed={() => void units.refetch()}
       />
 
       {viewingUnassigned ? (
@@ -186,8 +196,8 @@ export function UnitsPage({
       ) : viewingFee ? (
         <section className="flex-none lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:pr-0.5">
           {fee.data || feeMissing ? (
-            <FeeCard key={JSON.stringify(fee.data ?? null)} rule={fee.data} onSaved={() => void fee.refresh()} />
-          ) : fee.loading ? (
+            <FeeCard key={JSON.stringify(fee.data ?? null)} rule={fee.data} onSaved={() => void fee.refetch()} />
+          ) : fee.isPending ? (
             <Card className="mx-auto w-full max-w-4xl shrink-0 overflow-hidden">
               <CardHeader title="A 股交易费用" hint="实盘统一费率与虚拟单元初始费率" />
               <div className="grid grid-cols-2 gap-4 p-4">
@@ -206,7 +216,7 @@ export function UnitsPage({
                 title="A 股交易费用读取失败"
                 description={fee.error?.problem.message ?? "请稍后重试"}
                 action={
-                  <Button size="sm" variant="secondary" onClick={() => void fee.refresh()}>
+                  <Button size="sm" variant="secondary" onClick={() => void fee.refetch()}>
                     <RefreshCw />
                     重新读取
                   </Button>
@@ -265,7 +275,7 @@ export function UnitsPage({
             )}
 
             <div className="lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
-              {units.loading && !units.data ? (
+              {units.isPending && !units.data ? (
                 <div className="flex flex-col gap-2.5 p-3">
                   <Skeleton className="h-[68px] w-full rounded-lg" />
                   <Skeleton className="h-[68px] w-full rounded-lg" />
@@ -278,7 +288,7 @@ export function UnitsPage({
                   title="交易单元读取失败"
                   description={units.error.problem.message}
                   action={
-                    <Button size="sm" variant="secondary" onClick={() => void units.refresh()}>
+                    <Button size="sm" variant="secondary" onClick={() => void units.refetch()}>
                       <RefreshCw />
                       重试
                     </Button>
@@ -409,12 +419,12 @@ export function UnitsPage({
                 onCopy={() => setCopyFrom(current)}
                 unassigned={unassigned}
                 onChanged={() => {
-                  void units.refresh();
-                  void unassigned.refresh();
+                  void units.refetch();
+                  void unassigned.refetch();
                 }}
                 onOpenAllocate={() => openAllocate({ unitId: current.unit_id })}
               />
-            ) : units.loading && !units.data ? (
+            ) : units.isPending && !units.data ? (
               <Card className="flex flex-none flex-col gap-4 p-5">
                 <Skeleton className="h-8 w-52" />
                 <div className="grid grid-cols-4 gap-3">
@@ -458,7 +468,7 @@ export function UnitsPage({
         onDone={(u) => {
           setSearch("");
           selectUnit(u.unit_id, "all");
-          void units.refresh();
+          void units.refetch();
           toast.success("已创建交易单元", u.config.name);
         }}
       />
@@ -470,8 +480,8 @@ export function UnitsPage({
         account={account}
         unassigned={unassigned}
         onConfirmed={() => {
-          void units.refresh();
-          void unassigned.refresh();
+          void units.refetch();
+          void unassigned.refetch();
           setAllocationEpoch((n) => n + 1);
         }}
       />

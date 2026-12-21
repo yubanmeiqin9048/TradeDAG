@@ -24,7 +24,7 @@ import {
   Table,
   type Account,
   type AllocationPreset,
-  type BasicPoll,
+  type BasicQuery,
   type LotDraft,
   type Unassigned,
 } from "./shared";
@@ -40,8 +40,8 @@ export function AllocationSheet({
   preset: AllocationPreset | null;
   onClose: () => void;
   activeUnits: Unit[];
-  account: BasicPoll<Account>;
-  unassigned: BasicPoll<Unassigned>;
+  account: BasicQuery<Account>;
+  unassigned: BasicQuery<Unassigned>;
   onConfirmed: () => void;
 }) {
   const open = preset !== null;
@@ -82,8 +82,8 @@ function AllocationWorkflow({
 }: {
   preset: AllocationPreset;
   activeUnits: Unit[];
-  account: BasicPoll<Account>;
-  unassigned: BasicPoll<Unassigned>;
+  account: BasicQuery<Account>;
+  unassigned: BasicQuery<Unassigned>;
   onConfirmed: () => void;
   onClose: () => void;
 }) {
@@ -184,8 +184,8 @@ function AllocationWorkflow({
               onClick={async () => {
                 const result = await refreshAccount.run();
                 if (result) {
-                  void account.refresh();
-                  void unassigned.refresh();
+                  void account.refetch();
+                  void unassigned.refetch();
                   reportReconciliation(result);
                 }
               }}
@@ -322,7 +322,7 @@ function AllocationWorkflow({
         >
           {!snapshot && (
             <Banner tone="warn" variant="inline">
-              {unassigned.loading ? "正在读取已保存的归属依据…" : "尚无可用于归属预览的保存记录。"}
+              {unassigned.isPending ? "正在读取已保存的归属依据…" : "尚无可用于归属预览的保存记录。"}
             </Banner>
           )}
           <div className="rounded-lg border bg-card p-4">

@@ -1,3 +1,5 @@
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import {
   Activity,
   ArrowUpRight,
@@ -12,6 +14,8 @@ import {
 } from "lucide-react";
 import { useMemo, useState, type Ref } from "react";
 
+import type { ApiError } from "@/api/client";
+import { batchQueryOptions, planQueryOptions, queryKeys, workflowsPageQueryOptions } from "@/api/queries";
 import {
   api,
   type BookedFill,
@@ -40,12 +44,11 @@ import { StatusDot } from "@/components/ui/status-dot";
 import { toast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
 import { useCommand } from "@/hooks/use-command";
-import { usePoll, type Poll } from "@/hooks/use-poll";
 import { useVisibleOnce } from "@/hooks/use-visible-once";
 import { avgFillPrice, sumDecimal } from "@/lib/decimal";
 import { UNKNOWN, beijingDateTime, beijingTime, decimal, shares, shortId, yuan } from "@/lib/format";
 import { ACCEPTANCE, ENVIRONMENT_TRADE_LABEL, SEND_STATE, SIDE, type Tone } from "@/lib/labels";
-import { Link } from "@tanstack/react-router";
+import { workbenchQueryOptions } from "@/lib/query";
 import { useOrigin } from "@/lib/return-link";
 import { cn } from "@/lib/utils";
 
@@ -82,29 +85,39 @@ export function OrderDetail({
   const id = order.order_id;
   const from = useOrigin();
   const isSimulated = order.environment === "simulated";
-  const plan = usePoll((s) => api.plan(order.plan_id, s), [order.plan_id], PLAN_CHANGES);
+  const plan = useQuery(planQueryOptions(order.plan_id, { topics: PLAN_CHANGES.topics }));
   const p = plan.data;
-  const batch = usePoll(
-    (s) => (p?.batch_id ? api.batch(p.batch_id, s) : Promise.resolve(undefined)),
-    [p?.batch_id],
-  );
-  const workflows = usePoll(
-    (s) => (batch.data?.workflow_id ? api.workflows({ limit: 200 }, s) : Promise.resolve(undefined)),
-    [Boolean(batch.data?.workflow_id)],
-    { topics: ["workflows"] },
+  const batch = useQuery(batchQueryOptions(p?.batch_id ?? "", { enabled: Boolean(p?.batch_id) }));
+  const workflows = useQuery(
+    workflowsPageQueryOptions({ limit: 200 }, { enabled: Boolean(batch.data?.workflow_id) }),
   );
 
   const fillsView = useVisibleOnce<HTMLElement>();
   const rightView = useVisibleOnce<HTMLElement>();
-  const fills = usePoll((s) => api.fills(id, { limit: 200 }, s), [id], { ...ORDER_CHANGES, enabled: fillsView.visible });
-  const evidence = usePoll((s) => api.evidence(id, { limit: 200 }, s), [id], {
-    ...ORDER_CHANGES,
-    enabled: !isSimulated && rightView.visible,
-  });
-  const matches = usePoll((s) => api.orderMatches(id, { limit: 200 }, s), [id], {
-    ...ORDER_CHANGES,
-    enabled: isSimulated && rightView.visible,
-  });
+  const fills = useQuery(
+    workbenchQueryOptions({
+      queryKey: queryKeys.orders.fills(id, 200),
+      queryFn: (s) => api.fills(id, { limit: 200 }, s),
+      topics: ORDER_CHANGES.topics,
+      enabled: fillsView.visible,
+    }),
+  );
+  const evidence = useQuery(
+    workbenchQueryOptions({
+      queryKey: queryKeys.orders.evidence(id, 200),
+      queryFn: (s) => api.evidence(id, { limit: 200 }, s),
+      topics: ORDER_CHANGES.topics,
+      enabled: !isSimulated && rightView.visible,
+    }),
+  );
+  const matches = useQuery(
+    workbenchQueryOptions({
+      queryKey: queryKeys.orders.matches(id, 200),
+      queryFn: (s) => api.orderMatches(id, { limit: 200 }, s),
+      topics: ORDER_CHANGES.topics,
+      enabled: isSimulated && rightView.visible,
+    }),
+  );
   const query = useCommand(api.queryOrder);
   const cancel = useCommand(api.cancelOrder);
 
@@ -129,11 +142,11 @@ export function OrderDetail({
 
   const changed = () => {
     onChanged();
-    void fills.refresh();
+    if (fillsView.visible) void fills.refetch();
     if (isSimulated) {
-      void matches.refresh();
-    } else {
-      void evidence.refresh();
+      if (rightView.visible) void matches.refetch();
+    } else if (rightView.visible) {
+      void evidence.refetch();
     }
   };
 
@@ -633,7 +646,7 @@ function BookedFillsCard({
   isSimulated,
 }: {
   ref: Ref<HTMLElement>;
-  fills: Poll<{ items: BookedFill[]; total: number; refreshed_at: string }>;
+  fills: UseQueryResult<{ items: BookedFill[]; total: number; refreshed_at: string }, ApiError>;
   items: BookedFill[];
   isSimulated: boolean;
 }) {
@@ -659,7 +672,7 @@ function BookedFillsCard({
         }
       />
 
-      {fills.loading && !fills.data ? (
+      {fills.isPending && !fills.data ? (
         <div className="flex flex-col gap-2 p-4">
           <Skeleton className="h-7 w-full" />
           <Skeleton className="h-7 w-full" />
@@ -673,7 +686,7 @@ function BookedFillsCard({
           description={fills.error.problem.message}
           className="min-h-0 flex-1"
           action={
-            <Button size="sm" variant="secondary" onClick={() => void fills.refresh()}>
+            <Button size="sm" variant="secondary" onClick={() => void fills.refetch()}>
               <RefreshCw />
               重试
             </Button>
@@ -743,7 +756,7 @@ function SimulatedMatchesCard({
   side,
 }: {
   ref: Ref<HTMLElement>;
-  matches: Poll<{ items: SimulatedMatch[]; total: number; refreshed_at: string }>;
+  matches: UseQueryResult<{ items: SimulatedMatch[]; total: number; refreshed_at: string }, ApiError>;
   items: SimulatedMatch[];
   side: Plan["side"] | undefined;
 }) {
@@ -758,14 +771,14 @@ function SimulatedMatchesCard({
         }
         hint="依据实时对手盘五档与集合竞价结果生成，非券商真实成交凭证"
         aside={
-          <Button size="sm" variant="ghost" onClick={() => void matches.refresh()}>
+          <Button size="sm" variant="ghost" onClick={() => void matches.refetch()}>
             <RefreshCw className="size-3" />
             刷新
           </Button>
         }
       />
 
-      {matches.loading && !matches.data ? (
+      {matches.isPending && !matches.data ? (
         <div className="flex flex-col gap-3 p-4">
           <Skeleton className="h-20 w-full" />
           <Skeleton className="h-20 w-full" />
@@ -778,7 +791,7 @@ function SimulatedMatchesCard({
           description={matches.error.problem.message}
           className="min-h-0 flex-1"
           action={
-            <Button size="sm" variant="secondary" onClick={() => void matches.refresh()}>
+            <Button size="sm" variant="secondary" onClick={() => void matches.refetch()}>
               <RefreshCw />
               重试
             </Button>
@@ -922,7 +935,7 @@ function EvidenceCard({
   onAdd,
 }: {
   ref: Ref<HTMLElement>;
-  evidence: Poll<{ items: Evidence[]; total: number; refreshed_at: string }>;
+  evidence: UseQueryResult<{ items: Evidence[]; total: number; refreshed_at: string }, ApiError>;
   items: Evidence[];
   onAdd: () => void;
 }) {
@@ -946,7 +959,7 @@ function EvidenceCard({
         }
       />
 
-      {evidence.loading && !evidence.data ? (
+      {evidence.isPending && !evidence.data ? (
         <div className="flex flex-col gap-3 p-4">
           <Skeleton className="h-16 w-full" />
           <Skeleton className="h-16 w-full" />
@@ -959,7 +972,7 @@ function EvidenceCard({
           description={evidence.error.problem.message}
           className="min-h-0 flex-1"
           action={
-            <Button size="sm" variant="secondary" onClick={() => void evidence.refresh()}>
+            <Button size="sm" variant="secondary" onClick={() => void evidence.refetch()}>
               <RefreshCw />
               重试
             </Button>

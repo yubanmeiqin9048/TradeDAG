@@ -12,14 +12,15 @@ import {
   Workflow as WorkflowIcon,
   type LucideIcon,
 } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { useMatch, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 
-import { api, type Workflow } from "@/api/resources";
+import { allWorkflowsQueryOptions } from "@/api/queries";
+import type { Workflow } from "@/api/resources";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tip } from "@/components/ui/tooltip";
-import { usePoll } from "@/hooks/use-poll";
-import { useMatch, useNavigate } from "@tanstack/react-router";
 import type { PagePath } from "@/lib/workspaces";
 import { shortId } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -50,17 +51,6 @@ type PaletteItem =
   | { kind: "workflow"; workflow: Workflow }
   | { kind: "page"; page: PageTarget };
 
-async function loadAllWorkflows(signal: AbortSignal) {
-  const first = await api.workflows({ limit: 200 }, signal);
-  const items = [...first.items];
-  while (items.length < first.total) {
-    const next = await api.workflows({ limit: 200, offset: items.length }, signal);
-    if (!next.items.length) break;
-    items.push(...next.items);
-  }
-  return { ...first, items };
-}
-
 export function QuickSwitcher({ compact = false }: { compact?: boolean }) {
   const navigate = useNavigate();
   const workflowId = useMatch({ from: "/workflows/$workflowId", shouldThrow: false })?.params.workflowId;
@@ -70,10 +60,7 @@ export function QuickSwitcher({ compact = false }: { compact?: boolean }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const { pinnedIds, recentIds, isPinned, togglePin } = useWorkflowPrefs();
 
-  const workflows = usePoll((s) => loadAllWorkflows(s), [], {
-    enabled: open,
-    topics: ["workflows"],
-  });
+  const workflows = useQuery(allWorkflowsQueryOptions({ enabled: open }));
 
   useEffect(() => {
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
@@ -228,7 +215,7 @@ export function QuickSwitcher({ compact = false }: { compact?: boolean }) {
             <div className="px-3 py-1 text-[11px] font-medium text-faint">
               工作流{workflows.data ? `（${matchedWorkflows.length}）` : ""}
             </div>
-            {workflows.loading && !workflows.data ? (
+            {workflows.isPending && !workflows.data ? (
               <div className="px-3.5 py-2.5 text-2xs text-faint">读取工作流列表…</div>
             ) : workflows.error && !workflows.data ? (
               <div className="px-3.5 py-2.5 text-2xs text-body">

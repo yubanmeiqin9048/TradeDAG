@@ -64,7 +64,7 @@ export interface WorkflowPickerPanelProps {
   archivedCount: number;
   showArchived: boolean;
   onShowArchived: (v: boolean) => void;
-  poll: { error: ApiError | undefined; loading: boolean };
+  poll: { error: ApiError | null | undefined; loading: boolean };
   onSelect: (w: Workflow) => void;
   onCreate: () => void;
   onClose: () => void;
@@ -338,7 +338,7 @@ export interface WorkflowDockProps {
   archivedCount: number;
   showArchived: boolean;
   onShowArchived: (v: boolean) => void;
-  poll: { error: ApiError | undefined; loading: boolean };
+  poll: { error: ApiError | null | undefined; loading: boolean };
   onSelect: (w: Workflow) => void;
   onCreate: () => void;
   onChanged?: () => void;

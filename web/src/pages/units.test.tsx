@@ -224,7 +224,7 @@ it("单元明细可见后独立读取，刷新不触发未查看明细，切换�
   const reservations = vi.spyOn(api, "reservations").mockResolvedValue(empty);
   const detail = (unit: Unit) => (
     <UnitDetail key={unit.unit_id} unit={unit}
-      unassigned={{ data: UNASSIGNED_DATA, loading: false, error: undefined, refresh: vi.fn() }}
+      unassigned={{ data: UNASSIGNED_DATA, isPending: false, error: null, refetch: vi.fn() }}
       onChanged={vi.fn()} onOpenAllocate={vi.fn()} />
   );
   const view = renderWithRouter(detail(UNIT_A));
@@ -279,7 +279,7 @@ it("在途预占筛选可切换仅看占用中与全部记录", async () => {
     refreshed_at: NOW,
   });
   renderWithRouter(<UnitDetail unit={UNIT_A}
-    unassigned={{ data: UNASSIGNED_DATA, loading: false, error: undefined, refresh: vi.fn() }}
+    unassigned={{ data: UNASSIGNED_DATA, isPending: false, error: null, refetch: vi.fn() }}
     onChanged={vi.fn()} onOpenAllocate={vi.fn()} />);
   reveal(screen.getByRole("heading", { name: "在途预占" }));
   const filter = await screen.findByRole("button", { name: "全部（2）", pressed: false });

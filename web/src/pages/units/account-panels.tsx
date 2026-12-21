@@ -1,3 +1,4 @@
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
   ArrowDownToLine,
@@ -8,6 +9,7 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 
+import { queryKeys } from "@/api/queries";
 import { api, type FeeRule, type Unit } from "@/api/resources";
 import { SecurityLabel } from "@/components/security-label";
 import { CountBadge } from "@/components/ui/count-badge";
@@ -23,19 +25,19 @@ import { RefreshButton } from "@/components/ui/refresh-button";
 import { toast } from "@/components/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useAction } from "@/hooks/use-command";
-import { usePoll } from "@/hooks/use-poll";
 import { useVisibleOnce } from "@/hooks/use-visible-once";
 import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 import { DEC, estimateFee, formatRateHint, isPositiveDecimal } from "@/lib/decimal";
 import { beijingDateTime, shares, yuan } from "@/lib/format";
+import { refetchAll, workbenchQueryOptions } from "@/lib/query";
 import { cn } from "@/lib/utils";
 
 import {
-  ACCOUNT_CHANGES,
+  ACCOUNT_TOPICS,
   Table,
   TableSkeleton,
   type Account,
-  type BasicPoll,
+  type BasicQuery,
   type Unassigned,
 } from "./shared";
 
@@ -46,8 +48,8 @@ export function UnassignedDetail({
   onAllocateAll,
   onAllocateHolding,
 }: {
-  account: BasicPoll<Account>;
-  unassigned: BasicPoll<Unassigned>;
+  account: BasicQuery<Account>;
+  unassigned: BasicQuery<Unassigned>;
   canAllocate: boolean;
   onAllocateAll: () => void;
   onAllocateHolding: (holding: Account["holdings"][number]) => void;
@@ -84,7 +86,7 @@ export function UnassignedDetail({
               </div>
             }
           />
-          {unassigned.loading && !u ? (
+          {unassigned.isPending && !u ? (
             <TableSkeleton rows={3} />
           ) : unassigned.error && !u ? (
             <EmptyState
@@ -93,7 +95,7 @@ export function UnassignedDetail({
               title="未分配资产读取失败"
               description={unassigned.error.problem.message}
               action={
-                <Button size="sm" variant="secondary" onClick={() => void unassigned.refresh()}>
+                <Button size="sm" variant="secondary" onClick={() => void unassigned.refetch()}>
                   重试
                 </Button>
               }
@@ -148,7 +150,7 @@ export function UnassignedDetail({
             hint="下单终端最近一次账户快照"
             aside={a && `收到于 ${beijingDateTime(a.received_at)}`}
           />
-          {account.loading && !a ? (
+          {account.isPending && !a ? (
             <TableSkeleton rows={3} />
           ) : account.error && account.error.problem.code !== "not_found" && !a ? (
             <EmptyState
@@ -157,7 +159,7 @@ export function UnassignedDetail({
               title="账户快照读取失败"
               description={account.error.problem.message}
               action={
-                <Button size="sm" variant="secondary" onClick={() => void account.refresh()}>
+                <Button size="sm" variant="secondary" onClick={() => void account.refetch()}>
                   重试
                 </Button>
               }
@@ -196,8 +198,14 @@ export function UnassignedDetail({
 export function ExternalTrades({ units }: { units: Unit[] }) {
   const [offset, setOffset] = useState(0);
   const { ref, visible } = useVisibleOnce<HTMLElement>();
-  const trades = usePoll((signal) => api.externalTrades({ offset, limit: 50 }, signal), [offset], {
-    ...ACCOUNT_CHANGES, enabled: visible,
+  const trades = useQuery({
+    ...workbenchQueryOptions({
+      queryKey: queryKeys.account.externalTrades(offset, 50),
+      queryFn: (signal) => api.externalTrades({ offset, limit: 50 }, signal),
+      topics: ACCOUNT_TOPICS,
+      enabled: visible,
+    }),
+    placeholderData: keepPreviousData,
   });
   const unitNameById = useMemo(() => new Map(units.map((u) => [u.unit_id, u.config.name])), [units]);
   const items = trades.data?.items ?? [];
@@ -217,13 +225,13 @@ export function ExternalTrades({ units }: { units: Unit[] }) {
           <RefreshButton
             tip="刷新人工成交归属记录"
             aria-label="刷新人工成交归属"
-            refreshing={trades.refreshing}
-            onRefresh={() => trades.reload()}
+            refreshing={trades.isRefetching}
+            onRefresh={() => refetchAll(trades)}
           />
         }
       />
 
-      {trades.loading && !trades.data ? (
+      {trades.isPending && !trades.data ? (
         <TableSkeleton rows={4} />
       ) : trades.error && !trades.data ? (
         <EmptyState
@@ -232,7 +240,7 @@ export function ExternalTrades({ units }: { units: Unit[] }) {
           title="人工成交归属读取失败"
           description={trades.error.problem.message}
           action={
-            <Button size="sm" variant="secondary" onClick={() => void trades.refresh()}>
+            <Button size="sm" variant="secondary" onClick={() => void trades.refetch()}>
               重试
             </Button>
           }

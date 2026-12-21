@@ -1,6 +1,9 @@
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { ArrowLeftRight, ArrowUpRight, ChevronRight, RotateCcw } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
+import { queryKeys } from "@/api/queries";
 import { api, type FeeRule, type Unit } from "@/api/resources";
 import { PeekLink } from "@/components/quick-peek";
 import { SecurityLabel } from "@/components/security-label";
@@ -32,7 +35,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useAction } from "@/hooks/use-command";
-import { usePoll } from "@/hooks/use-poll";
 import {
   CENT_DEC,
   DEC,
@@ -42,12 +44,12 @@ import {
   signedYuan,
 } from "@/lib/decimal";
 import { beijingDateTime, shares, yuan } from "@/lib/format";
+import { workbenchQueryOptions } from "@/lib/query";
 import { useOrigin } from "@/lib/return-link";
 import { cn } from "@/lib/utils";
-import { Link } from "@tanstack/react-router";
 
 import { FeeCard } from "./account-panels";
-import { ACCOUNT_CHANGES, Field } from "./shared";
+import { ACCOUNT_TOPICS, Field } from "./shared";
 
 type SimulationCycle = Awaited<ReturnType<typeof api.cycles>>["items"][number];
 
@@ -91,7 +93,14 @@ export function SimulationPanel({
   const [resetOpen, setResetOpen] = useState(false);
   const [feeOpen, setFeeOpen] = useState(false);
 
-  const cycles = usePoll((signal) => api.cycles(id, { offset, limit: 20 }, signal), [id, offset], ACCOUNT_CHANGES);
+  const cycles = useQuery({
+    ...workbenchQueryOptions({
+      queryKey: queryKeys.units.cycles(id, offset, 20),
+      queryFn: (signal) => api.cycles(id, { offset, limit: 20 }, signal),
+      topics: ACCOUNT_TOPICS,
+    }),
+    placeholderData: keepPreviousData,
+  });
   const resume = useAction(api.resumeSimulation);
 
   const items = cycles.data?.items ?? [];
@@ -155,7 +164,7 @@ export function SimulationPanel({
         <ErrorBanner error={resume.error ?? cycles.error} className="mx-4 mt-3" />
       )}
 
-      {cycles.loading && !cycles.data ? (
+      {cycles.isPending && !cycles.data ? (
         <div className="flex flex-col gap-2 px-4 py-3">
           <Skeleton className="h-12 w-full rounded-lg" />
         </div>
@@ -257,7 +266,7 @@ export function SimulationPanel({
         available={available}
         onDone={() => {
           setOffset(0);
-          if (!offset) void cycles.refresh();
+          if (!offset) void cycles.refetch();
           onChanged();
         }}
       />
@@ -269,7 +278,7 @@ export function SimulationPanel({
         cycleId={cycleId}
         onDone={() => {
           setOffset(0);
-          if (!offset) void cycles.refresh();
+          if (!offset) void cycles.refetch();
           onChanged();
         }}
       />

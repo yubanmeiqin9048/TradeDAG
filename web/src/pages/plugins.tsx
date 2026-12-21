@@ -1,3 +1,5 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMatch, useNavigate } from "@tanstack/react-router";
 import {
   AlertTriangle,
   ArrowRight,
@@ -16,6 +18,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { ApiError } from "@/api/client";
+import { queryKeys, statusQueryOptions } from "@/api/queries";
 import {
   api,
   type CapabilitySummaryView,
@@ -45,13 +48,11 @@ import { toast } from "@/components/ui/toast";
 import { Toggle } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { isUncertain, useAction } from "@/hooks/use-command";
-import { usePoll } from "@/hooks/use-poll";
-import { useMatch, useNavigate } from "@tanstack/react-router";
 import type { PluginsTab } from "@/lib/workspaces";
 import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
-import { useWorkbenchStatus } from "@/hooks/use-status";
 import { beijingDateTime, beijingTime } from "@/lib/format";
 import { SERVICE, SERVICE_STATE } from "@/lib/labels";
+import { cancelInFlightQuery, commitQueryData, workbenchQueryOptions } from "@/lib/query";
 import {
   buildCapabilitySelectionBody,
   buildPluginConfigUpdate,
@@ -100,14 +101,26 @@ export function PluginsPage({
   const activeTab = tab ?? (backups ? "backups" : "plugins");
   const selectedPluginId = useMatch({ from: "/plugins/items/$pluginId", shouldThrow: false })?.params.pluginId;
 
+  const queryClient = useQueryClient();
+  const overviewEpochRef = useRef(0);
   const [checkingCapabilities, setCheckingCapabilities] = useState<ReadonlySet<string>>();
   const [configWrites, setConfigWrites] = useState<ReadonlyMap<string, ConfigWriteState>>(() => new Map());
-  const overview = usePoll((signal) => api.listPlugins(signal), [], {
-    enabled: activeTab === "plugins",
-    topics: ["status"],
-    onRead: () => setCheckingCapabilities(undefined),
-  });
-  const status = useWorkbenchStatus();
+  const overview = useQuery(
+    workbenchQueryOptions<PluginsOverview>({
+      queryKey: queryKeys.plugins.overview,
+      queryFn: async (signal) => {
+        const token = ++overviewEpochRef.current;
+        const result = await api.listPlugins(signal);
+        if (!signal.aborted && token === overviewEpochRef.current) {
+          setCheckingCapabilities(undefined);
+        }
+        return result;
+      },
+      enabled: activeTab === "plugins",
+      topics: ["status"],
+    }),
+  );
+  const status = useQuery(statusQueryOptions());
 
   const data = overview.data;
   const plugins = data?.plugins ?? [];
@@ -141,16 +154,22 @@ export function PluginsPage({
   }, [plugins, selectedPluginId]);
 
   const restartRequired = hasPendingRestart(data);
-  const initialLoading = overview.loading && !data;
+  const initialLoading = overview.isPending && !data;
+
+  const cancelOverviewInFlight = () => {
+    overviewEpochRef.current += 1;
+    cancelInFlightQuery(queryClient, queryKeys.plugins.overview);
+  };
 
   const handleChanged = () => {
-    overview.invalidate();
-    void overview.refresh();
-    void status.refresh();
+    cancelOverviewInFlight();
+    void overview.refetch();
+    void status.refetch();
   };
 
   const handleCapabilitySaved = (updated: CapabilitySummaryView) => {
-    overview.commit((prev) => {
+    overviewEpochRef.current += 1;
+    commitQueryData<PluginsOverview>(queryClient, queryKeys.plugins.overview, (prev) => {
       if (!prev) return prev;
       const nextCapabilities = prev.capabilities.map((cap) =>
         cap.capability_id === updated.capability_id ? updated : cap,
@@ -161,8 +180,8 @@ export function PluginsPage({
         restart_required: nextCapabilities.some((cap) => cap.restart_required),
       };
     });
-    void overview.refresh();
-    void status.refresh();
+    void overview.refetch();
+    void status.refetch();
   };
 
   const switchTab = (next: PluginsTab) => {
@@ -180,7 +199,8 @@ export function PluginsPage({
     }
   };
 
-  const refreshOverview = () => Promise.all([overview.reload(), status.reload()]).then(([ok]) => ok);
+  const refreshOverview = () =>
+    Promise.all([overview.refetch(), status.refetch()]).then(([res]) => !res.isError);
 
   return (
     <div
@@ -214,7 +234,7 @@ export function PluginsPage({
             <RefreshButton
               label="刷新"
               tip="重新读取插件列表、能力状态与终端连接核验结果"
-              refreshing={overview.refreshing}
+              refreshing={overview.isRefetching}
               onRefresh={refreshOverview}
             />
           )}
@@ -246,7 +266,7 @@ export function PluginsPage({
                     variant="inline"
                     role="alert"
                     action={
-                      <Button size="sm" variant="secondary" onClick={() => void overview.refresh()}>
+                      <Button size="sm" variant="secondary" onClick={() => void overview.refetch()}>
                         <RefreshCw />
                         重试读取
                       </Button>
@@ -267,7 +287,7 @@ export function PluginsPage({
                   title="读取插件目录失败"
                   description={overview.error?.problem.message ?? "未能获取插件列表与能力状态，请重试"}
                   action={
-                    <Button size="sm" variant="secondary" onClick={() => void overview.refresh()}>
+                    <Button size="sm" variant="secondary" onClick={() => void overview.refetch()}>
                       <RefreshCw />
                       重试读取
                     </Button>
@@ -287,20 +307,20 @@ export function PluginsPage({
                         <RefreshButton
                           label="刷新"
                           tip="重新读取插件列表、能力状态与终端连接核验结果"
-                          refreshing={overview.refreshing}
+                          refreshing={overview.isRefetching}
                           onRefresh={refreshOverview}
                         />
                       ) : undefined
                     }
-                    onRefresh={() => void overview.refresh()}
+                    onRefresh={() => void overview.refetch()}
                     onFocusPlugin={(id) => selectPlugin(id, true)}
                     onTerminalConnected={() => {
-                      void overview.refresh();
-                      void status.refresh();
+                      void overview.refetch();
+                      void status.refetch();
                     }}
                     onMutateStart={() => {
-                      overview.invalidate();
-                      if (checkingCapabilities?.size) void overview.refresh();
+                      cancelOverviewInFlight();
+                      if (checkingCapabilities?.size) void overview.refetch();
                     }}
                     onUncertain={(id) => {
                       setCheckingCapabilities((current) => new Set([...(current ?? []), id]));
@@ -321,8 +341,8 @@ export function PluginsPage({
                     setConfigWrites={setConfigWrites}
                     onSelectPlugin={(id) => selectPlugin(id)}
                     onCapabilityMutateStart={() => {
-                      overview.invalidate();
-                      if (checkingCapabilities?.size) void overview.refresh();
+                      cancelOverviewInFlight();
+                      if (checkingCapabilities?.size) void overview.refetch();
                     }}
                     onCapabilityUncertain={(capId) => {
                       setCheckingCapabilities((current) => new Set([...(current ?? []), capId]));
@@ -386,7 +406,7 @@ function CapabilitiesCard({
   overview: PluginsOverview;
   pluginNames: ReadonlyMap<string, string>;
   checkingCapabilities: ReadonlySet<string> | undefined;
-  readError: ApiError | undefined;
+  readError: ApiError | null | undefined;
   refreshAction?: React.ReactNode;
   onRefresh: () => void;
   onFocusPlugin: (pluginId: string) => void;
@@ -452,7 +472,7 @@ function CapabilitySelectionRow({
   plugins: readonly PluginView[];
   pluginNames: ReadonlyMap<string, string>;
   checking: boolean;
-  readError: ApiError | undefined;
+  readError: ApiError | null | undefined;
   onRefresh: () => void;
   onFocusPlugin: (pluginId: string) => void;
   onTerminalConnected: () => void;
@@ -1115,13 +1135,26 @@ function PluginConfigPanel({
   setWriteState: SetConfigWriteState;
   onChanged: () => void;
 }) {
-  const poll = usePoll((signal) => api.getPluginConfig(plugin.plugin_id, signal), [plugin.plugin_id], {
-    topics: ["status"],
-    onRead: () => setWriteState(undefined, "checking"),
-  });
-  const view = poll.data;
+  const queryClient = useQueryClient();
+  const configEpochRef = useRef(0);
+  const configKey = queryKeys.plugins.config(plugin.plugin_id);
+  const configQuery = useQuery(
+    workbenchQueryOptions<PluginConfigView>({
+      queryKey: configKey,
+      queryFn: async (signal) => {
+        const token = ++configEpochRef.current;
+        const result = await api.getPluginConfig(plugin.plugin_id, signal);
+        if (!signal.aborted && token === configEpochRef.current) {
+          setWriteState(undefined, "checking");
+        }
+        return result;
+      },
+      topics: ["status"],
+    }),
+  );
+  const view = configQuery.data;
 
-  if (poll.loading && !view) {
+  if (configQuery.isPending && !view) {
     return (
       <div className="flex flex-col gap-3 px-4 py-4">
         <Skeleton className="h-4 w-24" />
@@ -1137,9 +1170,9 @@ function PluginConfigPanel({
         compact
         tone="warn"
         title="读取插件配置失败"
-        description={poll.error?.problem.message ?? "未能获取插件配置字段定义"}
+        description={configQuery.error?.problem.message ?? "未能获取插件配置字段定义"}
         action={
-          <Button size="sm" variant="secondary" onClick={() => void poll.refresh()}>
+          <Button size="sm" variant="secondary" onClick={() => void configQuery.refetch()}>
             <RefreshCw />
             重试读取
           </Button>
@@ -1156,21 +1189,24 @@ function PluginConfigPanel({
       visible={visible}
       writeState={writeState}
       onWriteSettled={() => setWriteState(undefined, "writing")}
-      readError={poll.error}
-      onRefresh={() => void poll.refresh()}
+      readError={configQuery.error}
+      onRefresh={() => void configQuery.refetch()}
       onMutateStart={() => {
         setWriteState("writing");
-        poll.invalidate();
+        configEpochRef.current += 1;
+        cancelInFlightQuery(queryClient, configKey);
       }}
       onUncertain={() => {
         setWriteState("checking", "writing");
-        poll.invalidate();
-        void poll.refresh();
+        configEpochRef.current += 1;
+        cancelInFlightQuery(queryClient, configKey);
+        void configQuery.refetch();
         onChanged();
       }}
       onUpdated={(updated) => {
-        poll.commit(updated);
-        void poll.refresh();
+        configEpochRef.current += 1;
+        commitQueryData<PluginConfigView>(queryClient, configKey, updated);
+        void configQuery.refetch();
         onChanged();
       }}
     />
@@ -1194,7 +1230,7 @@ function PluginConfigForm({
   visible: boolean;
   writeState: ConfigWriteState | undefined;
   onWriteSettled: () => void;
-  readError: ApiError | undefined;
+  readError: ApiError | null | undefined;
   onRefresh: () => void;
   onMutateStart: () => void;
   onUncertain: () => void;
@@ -1562,7 +1598,7 @@ function PluginConfigForm({
   );
 }
 
-function WriteVerification({ error, onRefresh }: { error: ApiError | undefined; onRefresh: () => void }) {
+function WriteVerification({ error, onRefresh }: { error: ApiError | null | undefined; onRefresh: () => void }) {
   return (
     <Banner
       tone="warn"

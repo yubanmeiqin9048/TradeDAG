@@ -3,9 +3,11 @@
  * 再经 BroadcastChannel 广播给其余标签页，避免 HTTP/1.1 6 并发连接上限被多标签页耗尽。
  * 首次建连不强制全量重读，避免与组件挂载首查叠成双重请求浪涌；断线重连或主标签页切换后全量补读。
  */
+import { QueryClientContext } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { EVENTS_PATH, parseChangeTopics, type ChangeTopic } from "@/api/events";
+import { getLiveQueryCoordinator } from "@/lib/query";
 
 /** 变更通知：调用方应发起一次重读，重复通知由调用方自行合并。 */
 export type LiveListener = () => void;
@@ -116,6 +118,7 @@ export function LiveProvider({
   channel?: LiveChannelFactory;
   locks?: LiveLockManager;
 }) {
+  const queryClient = useContext(QueryClientContext);
   const [connected, setConnected] = useState(false);
   const connectedRef = useRef(false);
   const registrations = useRef(new Set<Registration>());
@@ -149,6 +152,7 @@ export function LiveProvider({
   const reconnect = useCallback(() => reconnectRef.current(), []);
 
   useEffect(() => {
+    const coordinator = queryClient ? getLiveQueryCoordinator(queryClient) : undefined;
     let disposed = false;
     let isLeader = false;
     let hasConnectedOnce = false;
@@ -178,6 +182,7 @@ export function LiveProvider({
       const reconnected = hasConnectedOnce;
       hasConnectedOnce = true;
       updateConnected(true);
+      coordinator?.onConnected(reconnected);
       if (reconnected) {
         notify("all");
         broadcast({ type: "reconnect" });
@@ -191,12 +196,14 @@ export function LiveProvider({
       const topics = parseChangeTopics((event as MessageEvent<string>).data);
       if (!topics.length) return;
       notify(topics);
+      coordinator?.onChange(topics);
       broadcast({ type: "change", topics });
     }
 
     function onError() {
       if (disposed) return;
       updateConnected(false);
+      coordinator?.onDisconnected();
       broadcast({ type: "state", connected: false });
       if (events?.readyState === CLOSED) {
         events.close();
@@ -223,6 +230,7 @@ export function LiveProvider({
     function retryNow() {
       if (disposed) return;
       notify("all");
+      coordinator?.onChange("all");
       if (isLeader) {
         if (!connectedRef.current) {
           events?.close();
@@ -254,14 +262,22 @@ export function LiveProvider({
         }
         if (isLeader) return;
         if (msg.type === "state") {
-          if (msg.connected) hasConnectedOnce = true;
-          updateConnected(msg.connected);
+          if (msg.connected) {
+            hasConnectedOnce = true;
+            updateConnected(true);
+            coordinator?.onConnected(false);
+          } else {
+            updateConnected(false);
+            coordinator?.onDisconnected();
+          }
         } else if (msg.type === "reconnect") {
           hasConnectedOnce = true;
           updateConnected(true);
           notify("all");
+          coordinator?.onConnected(true);
         } else if (msg.type === "change") {
           notify(msg.topics);
+          coordinator?.onChange(msg.topics);
         }
       };
 
@@ -298,8 +314,9 @@ export function LiveProvider({
       lockAbort.abort();
       releaseLeader?.();
       bus?.close();
+      coordinator?.detach();
     };
-  }, [channel, create, locks, notify, source, updateConnected]);
+  }, [channel, create, locks, notify, queryClient, source, updateConnected]);
 
   const value = useMemo<LiveContextValue>(
     () => ({ connected, isConnected, subscribe, reconnect }),

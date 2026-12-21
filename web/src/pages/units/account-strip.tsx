@@ -1,5 +1,7 @@
+import { useQuery } from "@tanstack/react-query";
 import { ArrowUpRight, ChevronDown, Info, RefreshCw } from "lucide-react";
 
+import { queryKeys } from "@/api/queries";
 import { api } from "@/api/resources";
 import { SecurityLabel, securityText } from "@/components/security-label";
 import { CountBadge } from "@/components/ui/count-badge";
@@ -11,19 +13,19 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tip } from "@/components/ui/tooltip";
 import { useAction } from "@/hooks/use-command";
-import { usePoll } from "@/hooks/use-poll";
 import { isLargeCashSyncDelta, isNonZeroDecimal, isPositiveDecimal, signedYuan } from "@/lib/decimal";
 import { beijingDateTime, shares, shortId, yuan } from "@/lib/format";
+import { workbenchQueryOptions } from "@/lib/query";
 import { cn } from "@/lib/utils";
 
 import {
-  ACCOUNT_CHANGES,
+  ACCOUNT_TOPICS,
   Figure,
   reconciliationIssues,
   reportReconciliation,
   type Account,
   type AccountResources,
-  type BasicPoll,
+  type BasicQuery,
   type ProjectionBasis,
   type Unassigned,
 } from "./shared";
@@ -50,15 +52,27 @@ export function AccountStrip({
   onViewUnassigned,
   onRefreshed,
 }: {
-  account: BasicPoll<Account>;
-  unassigned: BasicPoll<Unassigned>;
+  account: BasicQuery<Account>;
+  unassigned: BasicQuery<Unassigned>;
   viewingUnassigned: boolean;
   onViewUnassigned: () => void;
   onRefreshed: () => void;
 }) {
   const refresh = useAction(api.refreshAccount);
-  const reconciliation = usePoll((signal) => api.accountReconciliation(signal), [], ACCOUNT_CHANGES);
-  const resources = usePoll((signal) => api.accountResources(signal), [], ACCOUNT_CHANGES);
+  const reconciliation = useQuery(
+    workbenchQueryOptions({
+      queryKey: queryKeys.account.reconciliation,
+      queryFn: (signal) => api.accountReconciliation(signal),
+      topics: ACCOUNT_TOPICS,
+    }),
+  );
+  const resources = useQuery(
+    workbenchQueryOptions({
+      queryKey: queryKeys.account.resources,
+      queryFn: (signal) => api.accountResources(signal),
+      topics: ACCOUNT_TOPICS,
+    }),
+  );
   const latestCheck = reconciliation.data;
   const projectedResources = resources.data;
   const projectionBasis = projectedResources?.baseline;
@@ -79,10 +93,10 @@ export function AccountStrip({
   const refreshAccountAndReconcile = async () => {
     const snapshot = await refresh.run();
     if (!snapshot) return;
-    void account.refresh();
-    void unassigned.refresh();
-    void reconciliation.refresh();
-    void resources.refresh();
+    void account.refetch();
+    void unassigned.refetch();
+    void reconciliation.refetch();
+    void resources.refetch();
     onRefreshed();
     reportReconciliation(snapshot);
   };
@@ -107,7 +121,7 @@ export function AccountStrip({
               label="推算可用现金"
               value={yuan(projectedResources?.available_cash)}
               unit={projectedResources?.available_cash != null ? "元" : undefined}
-              loading={resources.loading && !projectedResources}
+              loading={resources.isPending && !projectedResources}
             />
             <Popover>
               <PopoverTrigger
@@ -124,7 +138,7 @@ export function AccountStrip({
                   }
                   value={projectedHoldingsCount ?? "—"}
                   unit={projectedHoldingsCount != null ? "只" : undefined}
-                  loading={resources.loading && !projectedResources}
+                  loading={resources.isPending && !projectedResources}
                 />
               </PopoverTrigger>
               {projectedResources && (
@@ -189,7 +203,7 @@ export function AccountStrip({
                 label="未分配现金"
                 value={unassignedAssets ? yuan(unassignedAssets.cash) : "—"}
                 unit={unassignedAssets ? "元" : undefined}
-                loading={unassigned.loading && !unassignedAssets}
+                loading={unassigned.isPending && !unassignedAssets}
                 emphasis={hasUnassignedCash ? "info" : undefined}
               />
             </button>
@@ -205,7 +219,7 @@ export function AccountStrip({
                 label="未分配持仓"
                 value={unassignedAssets ? String(unassignedAssets.holdings.length) : "—"}
                 unit={unassignedAssets ? "只" : undefined}
-                loading={unassigned.loading && !unassignedAssets}
+                loading={unassigned.isPending && !unassignedAssets}
                 emphasis={hasUnassignedHoldings ? "info" : undefined}
               />
             </button>
@@ -221,7 +235,7 @@ export function AccountStrip({
                   <span>采集于 {beijingDateTime(accountSnapshot.received_at)}</span>
                   <SnapshotPopover snapshot={accountSnapshot} />
                 </>
-              ) : account.loading ? (
+              ) : account.isPending ? (
                 <Skeleton className="h-3.5 w-28" />
               ) : (
                 <span className="text-body">{missing}</span>
@@ -234,19 +248,19 @@ export function AccountStrip({
                 label="实测可用现金"
                 value={accountSnapshot ? yuan(accountSnapshot.available_cash) : "—"}
                 unit={accountSnapshot ? "元" : undefined}
-                loading={account.loading && !accountSnapshot}
+                loading={account.isPending && !accountSnapshot}
               />
               <Figure
                 label="实测冻结现金"
                 value={accountSnapshot ? yuan(accountSnapshot.frozen_cash) : "—"}
                 unit={accountSnapshot ? "元" : undefined}
-                loading={account.loading && !accountSnapshot}
+                loading={account.isPending && !accountSnapshot}
               />
               <Figure
                 label="实测持仓"
                 value={accountSnapshot ? String(accountSnapshot.holdings.length) : "—"}
                 unit={accountSnapshot ? "只" : undefined}
-                loading={account.loading && !accountSnapshot}
+                loading={account.isPending && !accountSnapshot}
               />
             </div>
 

@@ -21,8 +21,12 @@ import {
   Workflow,
   type LucideIcon,
 } from "lucide-react";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 
+import type { ApiError } from "@/api/client";
+import { queryKeys, statusQueryOptions } from "@/api/queries";
 import { api, type ServiceStatus } from "@/api/resources";
 import { QuickSwitcher } from "@/components/quick-switcher";
 import { ReturnBar } from "@/components/return-bar";
@@ -39,14 +43,12 @@ import { Tip } from "@/components/ui/tooltip";
 import { useLive } from "@/hooks/use-live";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useNow } from "@/hooks/use-now";
-import { usePoll, type Poll } from "@/hooks/use-poll";
-import { Link } from "@tanstack/react-router";
 import { workspaces, type PagePath, type Route, type WorkspaceId } from "@/lib/workspaces";
-import { useWorkbenchStatus } from "@/hooks/use-status";
 import { useTheme } from "@/hooks/use-theme";
 import { beijingDateTime, beijingSeconds, beijingTime } from "@/lib/format";
 import { SERVICE, session, type Tone } from "@/lib/labels";
 import { describeCapabilityService } from "@/lib/plugins";
+import { refetchAll, workbenchQueryOptions } from "@/lib/query";
 import type { ThemePreference } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
@@ -188,7 +190,7 @@ export function Shell({
 }) {
   const now = useNow();
   const theme = useTheme();
-  const status = useWorkbenchStatus();
+  const status = useQuery(statusQueryOptions());
   const mobile = useMediaQuery("(max-width: 639px)");
   const narrow = useMediaQuery("(max-width: 1080px)");
   const [manualCollapsed, setManualCollapsed] = useState<boolean | null>(readStoredCollapsed);
@@ -205,9 +207,13 @@ export function Shell({
     }
   };
 
-  const pending = usePoll((signal) => api.plans({ status: "pending", limit: 1 }, signal), [], {
-    topics: ["plans"],
-  });
+  const pending = useQuery(
+    workbenchQueryOptions({
+      queryKey: queryKeys.plans.list({ status: "pending", limit: 1 }),
+      queryFn: (signal) => api.plans({ status: "pending", limit: 1 }, signal),
+      topics: ["plans"],
+    }),
+  );
 
   const workspace = workspaces[route];
   const calendar = status.data?.find((s) => s.service === "calendar");
@@ -495,7 +501,7 @@ function SystemPulse({
   route,
   compact = false,
 }: {
-  status: Poll<ServiceStatus[]>;
+  status: UseQueryResult<ServiceStatus[], ApiError>;
   route: Route;
   compact?: boolean;
 }) {
@@ -568,8 +574,8 @@ function SystemPulse({
             <RefreshButton
               label="重读"
               tip="重新读取本机状态快照"
-              refreshing={status.refreshing}
-              onRefresh={() => status.reload()}
+              refreshing={status.isRefetching}
+              onRefresh={() => refetchAll(status)}
             />
           </header>
 
@@ -591,7 +597,7 @@ function SystemPulse({
                 className="h-6 px-2"
                 onClick={() => {
                   live.reconnect();
-                  void status.refresh();
+                  void status.refetch();
                 }}
               >
                 立即重连
@@ -603,7 +609,7 @@ function SystemPulse({
             <div className="flex flex-col gap-2.5 px-3.5 py-3.5">
               <p className="text-xs leading-relaxed text-body">{status.error?.problem.message}</p>
               <div className="flex items-center justify-between">
-                <Button size="sm" variant="secondary" onClick={() => void status.refresh()}>
+                <Button size="sm" variant="secondary" onClick={() => void status.refetch()}>
                   重试读取
                 </Button>
               </div>

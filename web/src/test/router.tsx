@@ -1,9 +1,11 @@
+import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { RouterContextProvider, RouterProvider, useMatches } from "@tanstack/react-router";
 import { render } from "@testing-library/react";
 import { useLayoutEffect, type ReactElement, type ReactNode } from "react";
 import { beforeEach } from "vitest";
 
 import { createWorkbenchRouter } from "@/App";
+import { createWorkbenchQueryClient } from "@/lib/query";
 import type { PagePath } from "@/lib/workspaces";
 
 export function startAt(path: PagePath) {
@@ -11,12 +13,20 @@ export function startAt(path: PagePath) {
 }
 
 export function renderApp() {
+  const queryClient = createWorkbenchQueryClient();
   const router = createWorkbenchRouter();
   function App() {
-    useLayoutEffect(() => () => router.history.destroy(), []);
-    return <RouterProvider router={router} />;
+    useLayoutEffect(() => () => {
+      router.history.destroy();
+      queryClient.clear();
+    }, []);
+    return (
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    );
   }
-  return render(<App />);
+  return { ...render(<App />), queryClient };
 }
 
 function Ready({ children }: { children: ReactNode }) {
@@ -24,7 +34,16 @@ function Ready({ children }: { children: ReactNode }) {
   return ready ? children : null;
 }
 
+export function renderWithQuery(view: ReactElement, queryClient: QueryClient = createWorkbenchQueryClient()) {
+  function Wrapper({ children }: { children: ReactNode }) {
+    useLayoutEffect(() => () => queryClient.clear(), []);
+    return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+  }
+  return { ...render(view, { wrapper: Wrapper }), queryClient };
+}
+
 export function renderWithRouter(view: ReactElement, waitForMatch = false) {
+  const queryClient = createWorkbenchQueryClient();
   const router = createWorkbenchRouter();
   if (waitForMatch) void router.load({ sync: true });
   function Context({ children }: { children: ReactNode }) {
@@ -33,11 +52,16 @@ export function renderWithRouter(view: ReactElement, waitForMatch = false) {
       return () => {
         unsubscribe();
         router.history.destroy();
+        queryClient.clear();
       };
     }, []);
-    return <RouterContextProvider router={router}>{waitForMatch ? <Ready>{children}</Ready> : children}</RouterContextProvider>;
+    return (
+      <QueryClientProvider client={queryClient}>
+        <RouterContextProvider router={router}>{waitForMatch ? <Ready>{children}</Ready> : children}</RouterContextProvider>
+      </QueryClientProvider>
+    );
   }
-  return { ...render(view, { wrapper: Context }), router };
+  return { ...render(view, { wrapper: Context }), router, queryClient };
 }
 
 export function renderPage(view: ReactElement) {

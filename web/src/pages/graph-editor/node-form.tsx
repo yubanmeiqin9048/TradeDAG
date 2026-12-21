@@ -4,6 +4,8 @@
  * 版式约定：按语义分组为卡片区块，顶栏展示实时规则摘要；
  * 两三个互斥选项用分段切换，多选项用统一样式下拉框；不常改的 K 线输入折叠为一行摘要胶囊。
  */
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import {
   AlertTriangle,
   ArrowDown,
@@ -20,8 +22,8 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { Link } from "@tanstack/react-router";
-import { api, type AvailableField, type Definition, type Preset, type StrategyGroup, type Unit, type Watchlist } from "@/api/resources";
+import { formulaPresetsQueryOptions } from "@/api/queries";
+import { type AvailableField, type Definition, type Preset, type StrategyGroup, type Unit, type Watchlist } from "@/api/resources";
 import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
@@ -3888,26 +3890,19 @@ function FormulaPicker({
     return allowedByKind && (!f.archived || f.formula_id === use.formula_id);
   });
   const [picked, setPicked] = useState<string[]>([]);
-  const [presets, setPresets] = useState<Preset[]>([]);
   const labelWith = (name: string) => (ariaPrefix ? `${ariaPrefix} ${name}` : name);
 
-  useEffect(() => {
-    if (!def || def.parameters.length === 0) {
-      setPresets([]);
-      return;
-    }
-    const ctrl = new AbortController();
-    Promise.resolve(api.presets(def.formula_id, { offset: 0, limit: 100 }, ctrl.signal))
-      .then((res) => {
-        if (!ctrl.signal.aborted && res && Array.isArray(res.items)) {
-          setPresets(res.items);
-        }
-      })
-      .catch(() => {
-        if (!ctrl.signal.aborted) setPresets([]);
-      });
-    return () => ctrl.abort();
-  }, [def?.formula_id, def?.parameters.length]);
+  const presetsQuery = useQuery(
+    formulaPresetsQueryOptions(
+      def?.formula_id ?? "",
+      { offset: 0, limit: 100 },
+      { enabled: Boolean(def && def.parameters.length > 0) },
+    ),
+  );
+  const presets: Preset[] =
+    def && def.parameters.length > 0 && Array.isArray(presetsQuery.data?.items)
+      ? presetsQuery.data.items
+      : [];
   const inputReq = useMemo(
     () =>
       def

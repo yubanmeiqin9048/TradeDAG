@@ -1,6 +1,8 @@
+import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Bookmark, Pencil, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { queryKeys, watchlistsQueryOptions } from "@/api/queries";
 import {
   api,
   type Watchlist,
@@ -22,10 +24,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { SecurityLabel } from "@/components/security-label";
 import { useAction } from "@/hooks/use-command";
-import { usePoll } from "@/hooks/use-poll";
 import { beijingDateTime, yuan } from "@/lib/format";
 import { marketForCode } from "@/lib/graph";
 import { WATCHLIST_LIFETIME_LABEL } from "@/lib/labels";
+import { refetchAll, workbenchQueryOptions } from "@/lib/query";
 import { cn } from "@/lib/utils";
 
 function parseSecurityTokens(raw: string): { securities: { market: "SH" | "SZ"; code: string }[]; error?: string } {
@@ -58,7 +60,7 @@ function parseSecurityTokens(raw: string): { securities: { market: "SH" | "SZ"; 
 }
 
 export function WatchlistsPage() {
-  const list = usePoll((s) => api.watchlists(s), [], { topics: ["watchlists"] });
+  const list = useQuery(watchlistsQueryOptions());
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState("");
@@ -81,10 +83,13 @@ export function WatchlistsPage() {
     }
   }, [items, selectedId]);
 
-  const detail = usePoll(
-    (s) => (selectedId ? api.watchlist(selectedId, s) : Promise.resolve(null)),
-    [selectedId],
-    { enabled: Boolean(selectedId), topics: ["watchlists"] },
+  const detail = useQuery(
+    workbenchQueryOptions({
+      queryKey: queryKeys.watchlists.detail(selectedId ?? ""),
+      queryFn: (s) => api.watchlist(selectedId!, s),
+      enabled: Boolean(selectedId),
+      topics: ["watchlists"],
+    }),
   );
 
   const createAct = useAction(api.createWatchlist);
@@ -102,7 +107,7 @@ export function WatchlistsPage() {
       setCreateOpen(false);
       setNewName("");
       setSelectedId(created.watchlist_id);
-      list.refresh();
+      void list.refetch();
     }
   };
 
@@ -114,8 +119,8 @@ export function WatchlistsPage() {
     if (updated) {
       toast.success("已重命名股票池", updated.name);
       setRenameTarget(null);
-      list.refresh();
-      detail.refresh();
+      void list.refetch();
+      if (selectedId) void detail.refetch();
     }
   };
 
@@ -125,7 +130,7 @@ export function WatchlistsPage() {
     if (ok !== undefined) {
       toast.success("已删除股票池", deleteTarget.name);
       setDeleteTarget(null);
-      list.refresh();
+      void list.refetch();
     }
   };
 
@@ -148,8 +153,8 @@ export function WatchlistsPage() {
         `加入 ${joined.length} · 更新 ${updated.length} · 保留 ${unchanged.length}`,
       );
       setAddInput("");
-      list.refresh();
-      detail.refresh();
+      void list.refetch();
+      void detail.refetch();
     }
   };
 
@@ -160,8 +165,8 @@ export function WatchlistsPage() {
     });
     if (res) {
       toast.success("已移出股票池", member.security.name ?? member.security.code);
-      list.refresh();
-      detail.refresh();
+      void list.refetch();
+      void detail.refetch();
     }
   };
 
@@ -178,7 +183,10 @@ export function WatchlistsPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <RefreshButton onRefresh={() => { list.refresh(); detail.refresh(); }} refreshing={list.loading} />
+          <RefreshButton
+            onRefresh={() => refetchAll(list, selectedId ? detail : undefined)}
+            refreshing={list.isRefetching || detail.isRefetching}
+          />
           <Button size="sm" onClick={() => setCreateOpen(true)}>
             <Plus className="size-3.5" />
             新建股票池
@@ -193,7 +201,7 @@ export function WatchlistsPage() {
         <Card className="h-fit">
           <CardHeader title="全部股票池" hint={`共 ${items.length} 个`} />
           <div className="divide-y divide-border-soft">
-            {!list.data && list.loading ? (
+            {!list.data && list.isPending ? (
               <div className="space-y-2 p-3">
                 <Skeleton className="h-10 w-full" />
                 <Skeleton className="h-10 w-full" />

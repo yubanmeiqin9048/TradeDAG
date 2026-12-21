@@ -1,0 +1,331 @@
+/**
+ * 工作台服务端查询的统一 queryKey 与 queryOptions 工厂。
+ * 所有页面、Shell、QuickSwitcher 与 QuickPeek 共享同一套键空间，确保跨组件缓存复用、请求去重与 SSE 按主题失效一致。
+ */
+import type { ChangeTopic } from "@/api/events";
+import {
+  api,
+  type Definition,
+  type FormulaSnapshot,
+  type NodeType,
+  type Order,
+  type Page,
+  type Plan,
+  type PluginConfigView,
+  type PluginsOverview,
+  type Preset,
+  type Revision,
+  type ServiceStatus,
+  type StrategyGroup,
+  type TradingEnvironment,
+  type Unit,
+  type Watchlist,
+  type Workflow,
+} from "@/api/resources";
+import { workbenchQueryOptions } from "@/lib/query";
+
+export const STATUS_TOPICS: readonly ChangeTopic[] = ["status", "runs"];
+export const ACCOUNT_TOPICS: readonly ChangeTopic[] = ["account", "orders"];
+export const ORDER_TOPICS: readonly ChangeTopic[] = ["orders"];
+export const PLAN_TOPICS: readonly ChangeTopic[] = ["plans"];
+
+export const queryKeys = {
+  fieldCatalog: ["field-catalog"] as const,
+  status: ["status"] as const,
+  nodeTypes: ["node-types"] as const,
+  strategies: ["strategies"] as const,
+  plugins: {
+    overview: ["plugins", "overview"] as const,
+    config: (pluginId: string) => ["plugins", pluginId, "config"] as const,
+  },
+  backups: {
+    list: (limit: number) => ["backups", { limit }] as const,
+    retention: ["settings", "retention"] as const,
+  },
+  workflows: {
+    all: ["workflows", "all"] as const,
+    page: (params: { offset?: number; limit?: number }) => ["workflows", "page", params] as const,
+    revision: (workflowId: string, revisionId: string) =>
+      ["workflows", workflowId, "revisions", revisionId] as const,
+    runs: (workflowId: string, limit: number) => ["workflows", workflowId, "runs", { limit }] as const,
+    entries: (workflowId: string, revisionId: string) =>
+      ["workflows", workflowId, "entries", revisionId] as const,
+    entryEvents: (
+      workflowId: string,
+      entryId: string,
+      cursor: { queued: number; loopBlocked: number; latestEventId: string | undefined },
+    ) => ["workflows", workflowId, "entries", entryId, "events", cursor] as const,
+    entrySkips: (
+      workflowId: string,
+      entryId: string,
+      params: { offset: number; limit: number; skipCount: number },
+    ) => ["workflows", workflowId, "entries", entryId, "skips", params] as const,
+  },
+  runs: {
+    detail: (runId: string) => ["runs", runId] as const,
+    results: (runId: string, status: string) => ["runs", runId, "results", status] as const,
+    execution: (runId: string) => ["runs", runId, "execution"] as const,
+    snapshots: (snapshotIds: readonly string[]) => ["snapshots", "batch", snapshotIds] as const,
+    stockTrace: (runId: string, query: string) => ["runs", runId, "trace", query] as const,
+    memberTrace: (runId: string, key: string) => ["runs", runId, "member-trace", key] as const,
+    members: (
+      runId: string,
+      nodeId: string,
+      resultId: string,
+      portId: string | undefined,
+      kind: "members" | "skipped-members",
+      offset: number,
+      limit: number,
+    ) => ["runs", runId, "nodes", nodeId, resultId, portId ?? "", kind, { offset, limit }] as const,
+  },
+  units: {
+    all: (environment: TradingEnvironment | undefined) => ["units", "all", environment ?? "all"] as const,
+    page: (params: { offset?: number; limit?: number; environment?: TradingEnvironment }) =>
+      ["units", "page", params] as const,
+    positions: (unitId: string, limit: number) => ["units", unitId, "positions", { limit }] as const,
+    lots: (unitId: string, limit: number) => ["units", unitId, "lots", { limit }] as const,
+    reservations: (unitId: string, limit: number) => ["units", unitId, "reservations", { limit }] as const,
+    cycles: (unitId: string, offset: number, limit: number) => ["units", unitId, "cycles", { offset, limit }] as const,
+  },
+  account: {
+    snapshot: ["account", "snapshot"] as const,
+    reconciliation: ["account", "reconciliation"] as const,
+    resources: ["account", "resources"] as const,
+    unassigned: ["account", "unassigned"] as const,
+    externalTrades: (offset: number, limit: number) => ["account", "external-trades", { offset, limit }] as const,
+    feeRule: ["account", "fee-rule"] as const,
+  },
+  plans: {
+    list: (params: Record<string, unknown>) => ["plans", "list", params] as const,
+    detail: (planId: string) => ["plans", planId] as const,
+    resources: (planId: string) => ["plans", planId, "resources"] as const,
+    linkedOrder: (planId: string) => ["plans", planId, "linked-order"] as const,
+  },
+  batches: {
+    detail: (batchId: string) => ["batches", batchId] as const,
+  },
+  orders: {
+    list: (params: Record<string, unknown>) => ["orders", "list", params] as const,
+    summary: (params: Record<string, unknown>) => ["orders", "summary", params] as const,
+    detail: (orderId: string) => ["orders", orderId] as const,
+    fills: (orderId: string, limit: number) => ["orders", orderId, "fills", { limit }] as const,
+    evidence: (orderId: string, limit: number) => ["orders", orderId, "evidence", { limit }] as const,
+    matches: (orderId: string, limit: number) => ["orders", orderId, "matches", { limit }] as const,
+  },
+  fills: {
+    list: (params: Record<string, unknown>) => ["fills", "list", params] as const,
+  },
+  pending: {
+    overview: (environment: TradingEnvironment | undefined) =>
+      ["pending", "overview", environment ?? "all"] as const,
+  },
+  overview: {
+    summary: (params: Record<string, unknown>) => ["overview", "summary", params] as const,
+    detail: (params: Record<string, unknown>) => ["overview", "detail", params] as const,
+  },
+  formulas: {
+    list: (limit: number) => ["formulas", "list", { limit }] as const,
+    presets: (formulaId: string, params: { offset?: number; limit?: number }) =>
+      ["formulas", formulaId, "presets", params] as const,
+    references: (formulaId: string, limit: number) => ["formulas", formulaId, "references", { limit }] as const,
+  },
+  watchlists: {
+    list: ["watchlists", "list"] as const,
+    detail: (watchlistId: string) => ["watchlists", watchlistId] as const,
+  },
+};
+
+export async function loadAllWorkflows(signal: AbortSignal): Promise<Page<Workflow>> {
+  const first = await api.workflows({ limit: 200 }, signal);
+  const items = [...first.items];
+  while (items.length < first.total) {
+    const next = await api.workflows({ limit: 200, offset: items.length }, signal);
+    if (!next.items.length) break;
+    items.push(...next.items);
+  }
+  return { ...first, items };
+}
+
+export async function loadAllUnits(
+  environment: TradingEnvironment | undefined,
+  signal: AbortSignal,
+): Promise<Page<Unit>> {
+  const first = await api.units({ environment, limit: 200 }, signal);
+  const items = [...first.items];
+  while (items.length < first.total) {
+    const next = await api.units({ environment, limit: 200, offset: items.length }, signal);
+    if (!next.items.length) break;
+    items.push(...next.items);
+  }
+  return { ...first, items };
+}
+
+export function statusQueryOptions() {
+  return workbenchQueryOptions<ServiceStatus[]>({
+    queryKey: queryKeys.status,
+    queryFn: (signal) => api.status(signal),
+    topics: STATUS_TOPICS,
+  });
+}
+
+export function allWorkflowsQueryOptions(options?: { enabled?: boolean }) {
+  return workbenchQueryOptions<Page<Workflow>>({
+    queryKey: queryKeys.workflows.all,
+    queryFn: (signal) => loadAllWorkflows(signal),
+    topics: ["workflows"],
+    ...options,
+  });
+}
+
+export function workflowsPageQueryOptions(
+  params: { offset?: number; limit?: number } = { limit: 200 },
+  options?: { enabled?: boolean; topics?: readonly ChangeTopic[] },
+) {
+  return workbenchQueryOptions<Page<Workflow>>({
+    queryKey: queryKeys.workflows.page(params),
+    queryFn: (signal) => api.workflows(params, signal),
+    topics: options?.topics ?? ["workflows"],
+    enabled: options?.enabled,
+  });
+}
+
+export function unitsPageQueryOptions(
+  params: { offset?: number; limit?: number; environment?: TradingEnvironment } = { limit: 200 },
+  options?: { enabled?: boolean; topics?: readonly ChangeTopic[] },
+) {
+  return workbenchQueryOptions<Page<Unit>>({
+    queryKey: queryKeys.units.page(params),
+    queryFn: (signal) => api.units(params, signal),
+    topics: options?.topics ?? ["account"],
+    enabled: options?.enabled,
+  });
+}
+
+export function allUnitsQueryOptions(environment: TradingEnvironment | undefined) {
+  return workbenchQueryOptions<Page<Unit>>({
+    queryKey: queryKeys.units.all(environment),
+    queryFn: (signal) => loadAllUnits(environment, signal),
+    topics: ACCOUNT_TOPICS,
+  });
+}
+
+export function watchlistsQueryOptions(options?: { enabled?: boolean }) {
+  return workbenchQueryOptions<Watchlist[]>({
+    queryKey: queryKeys.watchlists.list,
+    queryFn: (signal) => api.watchlists(signal),
+    topics: ["watchlists"],
+    ...options,
+  });
+}
+
+export function formulasListQueryOptions(limit = 500) {
+  return workbenchQueryOptions<Page<Definition>>({
+    queryKey: queryKeys.formulas.list(limit),
+    queryFn: (signal) => api.formulas({ limit }, signal),
+    topics: ["formulas"],
+  });
+}
+
+export function formulaPresetsQueryOptions(
+  formulaId: string,
+  params: { offset?: number; limit?: number } = { limit: 100 },
+  options?: { enabled?: boolean; topics?: readonly ChangeTopic[] },
+) {
+  return workbenchQueryOptions<Page<Preset>>({
+    queryKey: queryKeys.formulas.presets(formulaId, params),
+    queryFn: (signal) => api.presets(formulaId, params, signal),
+    topics: options?.topics,
+    enabled: options?.enabled,
+  });
+}
+
+export function nodeTypesQueryOptions() {
+  return workbenchQueryOptions<NodeType[]>({
+    queryKey: queryKeys.nodeTypes,
+    queryFn: (signal) => api.nodeTypes(signal),
+    staleTime: Infinity,
+  });
+}
+
+export function strategiesQueryOptions(options?: { enabled?: boolean }) {
+  return workbenchQueryOptions<StrategyGroup[]>({
+    queryKey: queryKeys.strategies,
+    queryFn: (signal) => api.strategies(signal),
+    ...options,
+  });
+}
+
+export function revisionQueryOptions(workflowId: string, revisionId: string) {
+  return workbenchQueryOptions<Revision>({
+    queryKey: queryKeys.workflows.revision(workflowId, revisionId),
+    queryFn: (signal) => api.revision(workflowId, revisionId, signal),
+    staleTime: Infinity,
+  });
+}
+
+export function planQueryOptions(
+  planId: string,
+  options?: { enabled?: boolean; topics?: readonly ChangeTopic[] },
+) {
+  return workbenchQueryOptions<Plan>({
+    queryKey: queryKeys.plans.detail(planId),
+    queryFn: (signal) => api.plan(planId, signal),
+    topics: options?.topics ?? PLAN_TOPICS,
+    enabled: options?.enabled,
+  });
+}
+
+export function batchQueryOptions(batchId: string, options?: { enabled?: boolean }) {
+  return workbenchQueryOptions({
+    queryKey: queryKeys.batches.detail(batchId),
+    queryFn: (signal) => api.batch(batchId, signal),
+    enabled: options?.enabled,
+  });
+}
+
+export function orderQueryOptions(
+  orderId: string,
+  options?: { enabled?: boolean; topics?: readonly ChangeTopic[] },
+) {
+  return workbenchQueryOptions<Order>({
+    queryKey: queryKeys.orders.detail(orderId),
+    queryFn: (signal) => api.order(orderId, signal),
+    topics: options?.topics ?? ORDER_TOPICS,
+    enabled: options?.enabled,
+  });
+}
+
+export function pluginsOverviewQueryOptions(options?: { enabled?: boolean }) {
+  return workbenchQueryOptions<PluginsOverview>({
+    queryKey: queryKeys.plugins.overview,
+    queryFn: (signal) => api.listPlugins(signal),
+    topics: ["status"],
+    ...options,
+  });
+}
+
+export function pluginConfigQueryOptions(pluginId: string, options?: { enabled?: boolean }) {
+  return workbenchQueryOptions<PluginConfigView>({
+    queryKey: queryKeys.plugins.config(pluginId),
+    queryFn: (signal) => api.getPluginConfig(pluginId, signal),
+    topics: ["status"],
+    ...options,
+  });
+}
+
+export function snapshotBatchQueryOptions(snapshotIds: readonly string[], options?: { enabled?: boolean }) {
+  return workbenchQueryOptions<FormulaSnapshot[]>({
+    queryKey: queryKeys.runs.snapshots(snapshotIds),
+    queryFn: async (signal) => {
+      if (!snapshotIds.length) return [];
+      const settled = await Promise.allSettled(snapshotIds.map((id) => api.snapshot(id, signal)));
+      const loaded: FormulaSnapshot[] = [];
+      for (const item of settled) {
+        if (item.status === "fulfilled") loaded.push(item.value);
+      }
+      return loaded;
+    },
+    staleTime: Infinity,
+    ...options,
+  });
+}

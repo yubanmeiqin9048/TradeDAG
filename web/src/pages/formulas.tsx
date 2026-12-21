@@ -1,3 +1,5 @@
+import { useQuery } from "@tanstack/react-query";
+import { useMatch, useNavigate } from "@tanstack/react-router";
 import {
   Archive,
   CheckCircle2,
@@ -15,6 +17,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { newCommandKey } from "@/api/client";
+import { formulaPresetsQueryOptions, formulasListQueryOptions } from "@/api/queries";
 import { api, type Definition, type EntryImpact, type Preset } from "@/api/resources";
 import { CountBadge } from "@/components/ui/count-badge";
 import { EntryImpactPreview, EntryImpactSummary } from "@/components/entry-impact";
@@ -43,13 +46,12 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
 import { useAction } from "@/hooks/use-command";
-import { usePoll } from "@/hooks/use-poll";
-import { useMatch, useNavigate } from "@tanstack/react-router";
 import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 import { useVisibleOnce } from "@/hooks/use-visible-once";
 import { getBuiltinFormulaPrefix } from "@/lib/field-catalog";
 import { shortId } from "@/lib/format";
 import { analyzeFormula } from "@/lib/formula-language";
+import { refetchAll } from "@/lib/query";
 import { cn } from "@/lib/utils";
 
 import { FormulaErrorBanner, PresetsCard, ReferencesCard } from "./formulas/presets-and-refs";
@@ -155,7 +157,7 @@ export function FormulasPage() {
   const selected = useMatch({ from: "/formulas/$formulaId", shouldThrow: false })?.params.formulaId;
   const openFormula = (formulaId: string) => void navigate({ to: "/formulas/$formulaId", params: { formulaId }, search: true });
   const clearFormula = () => void navigate({ to: "/formulas", search: true });
-  const formulas = usePoll((s) => api.formulas({ limit: 500 }, s), [], { topics: ["formulas"] });
+  const formulas = useQuery(formulasListQueryOptions(500));
   const [filter, setFilter] = useState<FilterKey>("active");
   const [draft, setDraft] = useState<Definition>();
   const [lastSaved, setLastSaved] = useState<Definition>();
@@ -248,7 +250,7 @@ export function FormulasPage() {
     }
   };
 
-  const initialLoading = formulas.loading && !formulas.data;
+  const initialLoading = formulas.isPending && !formulas.data;
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-background">
@@ -259,7 +261,7 @@ export function FormulasPage() {
             variant="inline"
             role="alert"
             action={
-              <Button size="sm" variant="secondary" onClick={() => void formulas.refresh()}>
+              <Button size="sm" variant="secondary" onClick={() => void formulas.refetch()}>
                 <RefreshCw />
                 重试读取
               </Button>
@@ -284,8 +286,8 @@ export function FormulasPage() {
                 <RefreshButton
                   tip="刷新公式列表"
                   aria-label="刷新公式列表"
-                  refreshing={formulas.refreshing}
-                  onRefresh={() => formulas.reload()}
+                  refreshing={formulas.isRefetching}
+                  onRefresh={() => refetchAll(formulas)}
                 />
                 <Button size="sm" variant="secondary" onClick={() => guardLeave({ kind: "new" })}>
                   <Plus />
@@ -433,7 +435,7 @@ export function FormulasPage() {
                       title="公式列表读取失败"
                       description={formulas.error.problem.message}
                       action={
-                        <Button size="sm" variant="secondary" onClick={() => void formulas.refresh()}>
+                        <Button size="sm" variant="secondary" onClick={() => void formulas.refetch()}>
                           <RefreshCw />
                           重试
                         </Button>
@@ -512,13 +514,13 @@ export function FormulasPage() {
                 setLastSaved(d);
                 setDraft(undefined);
                 openFormula(d.formula_id);
-                void formulas.refresh();
+                void formulas.refetch();
               }}
               onArchived={() => {
                 releaseGuard();
                 setDetailDirty(false);
                 clearFormula();
-                void formulas.refresh();
+                void formulas.refetch();
               }}
             />
           ) : (
@@ -605,10 +607,12 @@ function FormulaDetail({
   const { ref: presetsRef, visible: presetsVisible } = useVisibleOnce<HTMLElement>();
   const { ref: trialPresetsRef, visible: trialPresetsVisible } = useVisibleOnce<HTMLDivElement>();
   const presetsVisibleInAnyEntry = presetsVisible || trialPresetsVisible;
-  const presets = usePoll(
-    (s) => api.presets(def.formula_id, { limit: 100 }, s),
-    [def.formula_id],
-    { enabled: !isNew && presetsVisibleInAnyEntry, topics: ["formulas"] },
+  const presets = useQuery(
+    formulaPresetsQueryOptions(
+      def.formula_id,
+      { limit: 100 },
+      { enabled: !isNew && presetsVisibleInAnyEntry, topics: ["formulas"] },
+    ),
   );
   const remembered = useRef({ params: new Map<string, Param>(), outs: new Map<string, Out>() });
   const save = useAction(api.saveFormula);

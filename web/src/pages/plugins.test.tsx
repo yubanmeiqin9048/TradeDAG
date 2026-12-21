@@ -11,7 +11,7 @@ import {
 } from "@/api/resources";
 import { toast } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { FALLBACK_POLL_MS } from "@/hooks/use-poll";
+import { FALLBACK_POLL_MS } from "@/lib/query";
 import { LiveProvider } from "@/hooks/use-live";
 import { fakeEventSource, FakeEventSource } from "@/test/event-source";
 import { selectOption } from "@/test/ui";

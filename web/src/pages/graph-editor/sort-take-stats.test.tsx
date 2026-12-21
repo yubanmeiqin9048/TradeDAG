@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { renderWithQuery as render } from "@/test/router";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 

@@ -1,6 +1,8 @@
 import { useSyncExternalStore } from "react";
 
+import { queryKeys } from "@/api/queries";
 import { api, type FieldCatalog } from "@/api/resources";
+import { workbenchQueryOptions } from "@/lib/query";
 
 const EMPTY_FIELD_CATALOG: FieldCatalog = {
   fields: {
@@ -58,8 +60,6 @@ function readVitestPreloadedCatalog(): FieldCatalog | null {
 
 const preloaded = readVitestPreloadedCatalog();
 let currentCatalog: FieldCatalog = preloaded ?? EMPTY_FIELD_CATALOG;
-let hydrated = preloaded !== null;
-let inflight: Promise<FieldCatalog> | null = null;
 const listeners = new Set<() => void>();
 
 let cachedLabelCatalog: FieldCatalog | null = null;
@@ -75,7 +75,6 @@ export function getFieldCatalog(): FieldCatalog {
 
 export function setFieldCatalog(catalog: FieldCatalog): void {
   currentCatalog = catalog;
-  hydrated = true;
   notify();
 }
 
@@ -90,21 +89,19 @@ export function useFieldCatalog(): FieldCatalog {
   return useSyncExternalStore(subscribeFieldCatalog, getFieldCatalog, getFieldCatalog);
 }
 
-export function ensureFieldCatalog(): Promise<FieldCatalog> {
-  if (hydrated) return Promise.resolve(currentCatalog);
-  if (!inflight) {
-    inflight = api
-      .fieldCatalog()
-      .then((catalog) => {
-        setFieldCatalog(catalog);
-        return catalog;
-      })
-      .catch(() => currentCatalog)
-      .finally(() => {
-        inflight = null;
-      });
-  }
-  return inflight;
+/** 工作台字段与语言目录的 TanStack Query 定义：拉取成功后同步写入模块镜像供纯逻辑函数同步读取。 */
+export function fieldCatalogQueryOptions() {
+  return workbenchQueryOptions<FieldCatalog>({
+    queryKey: queryKeys.fieldCatalog,
+    queryFn: async (signal) => {
+      const catalog = await api.fieldCatalog(signal);
+      setFieldCatalog(catalog);
+      return catalog;
+    },
+    staleTime: Infinity,
+    gcTime: Infinity,
+    ...(preloaded ? { initialData: preloaded } : {}),
+  });
 }
 
 export function getFieldLabelMap(): Record<string, string> {

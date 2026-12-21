@@ -1,3 +1,5 @@
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { Link, linkOptions, useSearch } from "@tanstack/react-router";
 import {
   Activity,
   AlertTriangle,
@@ -18,6 +20,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
+import { queryKeys } from "@/api/queries";
 import {
   api,
   type OverviewAttributionDimension,
@@ -54,20 +57,14 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { useEnvironmentFilter } from "@/hooks/use-environment-filter";
-import { usePoll } from "@/hooks/use-poll";
-import { Link, linkOptions, useSearch } from "@tanstack/react-router";
 import { isNonZeroDecimal, isPositiveDecimal, signedYuan } from "@/lib/decimal";
 import { decimal, shares, shortId, yuan } from "@/lib/format";
+import { refetchAll, workbenchQueryOptions } from "@/lib/query";
 import { useOrigin } from "@/lib/return-link";
 import { cn } from "@/lib/utils";
 
-const OVERVIEW_CHANGES = {
-  topics: ["account", "plans", "orders", "workflows", "runs"],
-} as const;
-
-const DETAIL_CHANGES = {
-  topics: ["account", "orders"],
-} as const;
+const OVERVIEW_TOPICS = ["account", "plans", "orders", "workflows", "runs"] as const;
+const DETAIL_TOPICS = ["account", "orders"] as const;
 
 const RANGE_OPTIONS: { value: OverviewRange; label: string }[] = [
   { value: "7d", label: "近 7 天" },
@@ -204,98 +201,102 @@ export function OverviewPage() {
     pageSize,
   ]);
 
-  const overview = usePoll(
-    (signal) =>
-      api.overview(
-        {
+  const overviewParams = {
+    ...(environment ? { environment } : {}),
+    range,
+    ...(unitId ? { unit_id: unitId } : {}),
+    ...(workflowId ? { workflow_id: workflowId } : {}),
+    ...(tradingDate ? { trading_date: tradingDate } : {}),
+  };
+  const overview = useQuery({
+    ...workbenchQueryOptions({
+      queryKey: queryKeys.overview.summary(overviewParams),
+      queryFn: (signal) => api.overview(overviewParams, signal),
+      topics: OVERVIEW_TOPICS,
+    }),
+    placeholderData: keepPreviousData,
+  });
+
+  const detailParams = {
+    detailTab,
+    environment,
+    range,
+    unitId,
+    workflowId,
+    tradingDate,
+    posSort,
+    buyStatus,
+    buySort,
+    closedSort,
+    attrDimension,
+    attrSort,
+    search,
+    offset,
+    pageSize,
+  };
+  const detail = useQuery({
+    ...workbenchQueryOptions<DetailPollResult>({
+      queryKey: queryKeys.overview.detail(detailParams),
+      queryFn: async (signal) => {
+        const baseScope = {
           ...(environment ? { environment } : {}),
-          range,
           ...(unitId ? { unit_id: unitId } : {}),
           ...(workflowId ? { workflow_id: workflowId } : {}),
-          ...(tradingDate ? { trading_date: tradingDate } : {}),
-        },
-        signal,
-      ),
-    [environment, range, unitId, workflowId, tradingDate],
-    OVERVIEW_CHANGES,
-  );
-
-  const detail = usePoll<DetailPollResult>(
-    async (signal) => {
-      if (detailTab === "funnel") return { tab: "funnel", page: null };
-      const baseScope = {
-        ...(environment ? { environment } : {}),
-        ...(unitId ? { unit_id: unitId } : {}),
-        ...(workflowId ? { workflow_id: workflowId } : {}),
-        ...(search ? { search } : {}),
-        offset,
-        limit: pageSize,
-      };
-      if (detailTab === "positions") {
-        return { tab: "positions", page: await api.overviewPositions({ ...baseScope, sort: posSort }, signal) };
-      }
-      if (detailTab === "buys") {
+          ...(search ? { search } : {}),
+          offset,
+          limit: pageSize,
+        };
+        if (detailTab === "positions") {
+          return { tab: "positions", page: await api.overviewPositions({ ...baseScope, sort: posSort }, signal) };
+        }
+        if (detailTab === "buys") {
+          return {
+            tab: "buys",
+            page: await api.overviewBuys(
+              {
+                ...baseScope,
+                range,
+                ...(tradingDate ? { trading_date: tradingDate } : {}),
+                status: buyStatus,
+                sort: buySort,
+              },
+              signal,
+            ),
+          };
+        }
+        if (detailTab === "closed") {
+          return {
+            tab: "closed",
+            page: await api.overviewClosedTrades(
+              {
+                ...baseScope,
+                range,
+                ...(tradingDate ? { trading_date: tradingDate } : {}),
+                sort: closedSort,
+              },
+              signal,
+            ),
+          };
+        }
         return {
-          tab: "buys",
-          page: await api.overviewBuys(
+          tab: "attribution",
+          page: await api.overviewAttributions(
             {
               ...baseScope,
+              dimension: attrDimension,
               range,
               ...(tradingDate ? { trading_date: tradingDate } : {}),
-              status: buyStatus,
-              sort: buySort,
+              sort: attrSort,
             },
             signal,
           ),
         };
-      }
-      if (detailTab === "closed") {
-        return {
-          tab: "closed",
-          page: await api.overviewClosedTrades(
-            {
-              ...baseScope,
-              range,
-              ...(tradingDate ? { trading_date: tradingDate } : {}),
-              sort: closedSort,
-            },
-            signal,
-          ),
-        };
-      }
-      return {
-        tab: "attribution",
-        page: await api.overviewAttributions(
-          {
-            ...baseScope,
-            dimension: attrDimension,
-            range,
-            ...(tradingDate ? { trading_date: tradingDate } : {}),
-            sort: attrSort,
-          },
-          signal,
-        ),
-      };
-    },
-    [
-      detailTab,
-      environment,
-      range,
-      unitId,
-      workflowId,
-      tradingDate,
-      posSort,
-      buyStatus,
-      buySort,
-      closedSort,
-      attrDimension,
-      attrSort,
-      search,
-      offset,
-      pageSize,
-    ],
-    DETAIL_CHANGES,
-  );
+      },
+      topics: DETAIL_TOPICS,
+      enabled: detailTab !== "funnel",
+    }),
+    placeholderData: keepPreviousData,
+  });
 
   const data = overview.data;
   const counts = data?.counts;
@@ -305,7 +306,7 @@ export function OverviewPage() {
   const funnel = data?.execution_funnel;
   const totals = data?.detail_totals;
   const filterOptions = data?.filters;
-  const initialLoading = overview.loading && !data;
+  const initialLoading = overview.isPending && !data;
 
   const unitItems = useMemo(
     () => [
@@ -590,11 +591,8 @@ export function OverviewPage() {
           <RefreshButton
             tip="刷新分析看板"
             aria-label="刷新分析看板"
-            refreshing={overview.refreshing || detail.refreshing}
-            onRefresh={() => {
-              void overview.reload();
-              if (detailTab !== "funnel") void detail.reload();
-            }}
+            refreshing={overview.isRefetching || detail.isRefetching}
+            onRefresh={() => refetchAll(overview, detailTab !== "funnel" && detail)}
           />
         </nav>
       </section>
