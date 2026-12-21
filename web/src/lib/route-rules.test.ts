@@ -7,7 +7,6 @@ import {
   emptyUse,
   formulaOperand,
   ROUTE_OTHER_PORT_ID,
-  validate,
   type Edge,
   type Graph,
   type NodeConfig,
@@ -16,7 +15,6 @@ import {
   addRouteRule,
   conditionSummary,
   connectedRuleImpact,
-  diagnoseRouteRules,
   duplicateRouteRule,
   isRouteOtherHidden,
   removeRouteRule,
@@ -237,19 +235,6 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
       "tier-10",
       "other",
     ]);
-
-    const g: Graph = {
-      ...blankGraph(),
-      nodes: [
-        { node_id: "src", x: 0, y: 0, enabled: true, name: "", config: { kind: "source", plugin_id: "p", strategy_id: "s" } },
-        { node_id: "rt", x: 200, y: 0, enabled: true, name: "", config: hiddenCfg },
-        { node_id: "t1", x: 460, y: 0, enabled: true, name: "", config: { kind: "take", count: 3 } },
-      ],
-      edges: connectedEdges,
-    };
-    expect(validate(g)).toContainEqual(
-      expect.objectContaining({ node_id: "rt", field: "show_other", port_id: "other" }),
-    );
   });
 
   it("跨因子与区间比较生成清晰可读摘要（如 均线(5) > 均线(20)）", () => {
@@ -319,177 +304,7 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
     ).toBe("最新价 ∈ [均线(20), 均线(60)]");
   });
 
-  it("静态诊断准确识别同参数确定遮蔽、重复规则与简单区间矛盾，调序后立即更新且不误报不同参数或复杂公式", () => {
-    const retUse = { ...emptyUse(), formula_id: "ret", outputs: ["收益率"], parameters: { scale: 1 } };
-    const ma5 = { ...emptyUse(), formula_id: "ma", outputs: ["均线"], parameters: { N: 5 } };
-    const ma20 = { ...emptyUse(), formula_id: "ma", outputs: ["均线"], parameters: { N: 20 } };
-    const ma20Week = {
-      ...emptyUse(),
-      formula_id: "ma",
-      outputs: ["均线"],
-      parameters: { N: 20 },
-      inputs: { period: "60m" as const, adjustment: "none" as const, include_in_progress: false, window: 20 },
-    };
-
-    const geRule = (port_id: string, name: string, threshold: number) => ({
-      port_id,
-      name,
-      custom_name: false, pass_mode: "every_match" as const,
-      condition: {
-        kind: "group" as const,
-        combine: "all" as const,
-        items: [
-          {
-            kind: "formula" as const,
-            use: retUse,
-            comparisons: { 收益率: { operator: "ge" as const, threshold: constantOperand(threshold), upper: null } },
-            combine: "all" as const,
-          },
-        ],
-      },
-    });
-
-    const shadowed = diagnoseRouteRules([geRule("r10", "至少10%", 10), geRule("r20", "至少20%", 20)], "exclusive");
-    expect(shadowed).toHaveLength(1);
-    expect(shadowed[0]).toMatchObject({
-      kind: "shadowed",
-      port_id: "r20",
-      related_port_id: "r10",
-    });
-    expect(shadowed[0]!.message).toContain("至少20%");
-    expect(shadowed[0]!.message).toContain("至少10%");
-    const independent = diagnoseRouteRules([
-      geRule("r10", "至少10%", 10), geRule("r20", "至少20%", 20), geRule("dup", "重复", 20),
-    ], "independent");
-    expect(independent.map((warning) => warning.kind)).toEqual(["duplicate"]);
-    expect(independent[0]!.message).not.toContain("不会命中");
-
-    expect(diagnoseRouteRules([geRule("r20", "至少20%", 20), geRule("r10", "至少10%", 10)], "exclusive")).toEqual([]);
-
-    const dup = diagnoseRouteRules([
-      geRule("r1", "首路", 10),
-      {
-        port_id: "r2",
-        name: "次路",
-        custom_name: false, pass_mode: "every_match" as const,
-        condition: {
-          kind: "group",
-          combine: "all",
-          items: [
-            {
-              kind: "compare",
-              left: formulaOperand(retUse, "收益率"),
-              comparison: { operator: "ge", threshold: constantOperand(10), upper: null },
-            },
-          ],
-        },
-      },
-    ], "exclusive");
-    expect(dup).toHaveLength(1);
-    expect(dup[0]).toMatchObject({ kind: "duplicate", port_id: "r2", related_port_id: "r1" });
-
-    const contra = diagnoseRouteRules([
-      {
-        port_id: "c1",
-        name: "矛盾规则",
-        custom_name: false, pass_mode: "every_match" as const,
-        condition: {
-          kind: "group",
-          combine: "all",
-          items: [
-            {
-              kind: "compare",
-              left: formulaOperand(retUse, "收益率"),
-              comparison: { operator: "ge", threshold: constantOperand(20), upper: null },
-            },
-            {
-              kind: "compare",
-              left: formulaOperand(retUse, "收益率"),
-              comparison: { operator: "le", threshold: constantOperand(10), upper: null },
-            },
-          ],
-        },
-      },
-    ], "exclusive");
-    expect(contra).toHaveLength(1);
-    expect(contra[0]).toMatchObject({ kind: "contradiction", port_id: "c1" });
-
-    expect(
-      diagnoseRouteRules([
-        {
-          port_id: "r1",
-          name: "MA5",
-          custom_name: false, pass_mode: "every_match" as const,
-          condition: {
-            kind: "group",
-            combine: "all",
-            items: [
-              {
-                kind: "compare",
-                left: formulaOperand(ma5, "均线"),
-                comparison: { operator: "ge", threshold: constantOperand(10), upper: null },
-              },
-            ],
-          },
-        },
-        {
-          port_id: "r2",
-          name: "MA20",
-          custom_name: false, pass_mode: "every_match" as const,
-          condition: {
-            kind: "group",
-            combine: "all",
-            items: [
-              {
-                kind: "compare",
-                left: formulaOperand(ma20, "均线"),
-                comparison: { operator: "ge", threshold: constantOperand(20), upper: null },
-              },
-            ],
-          },
-        },
-      ], "exclusive"),
-    ).toEqual([]);
-
-    expect(
-      diagnoseRouteRules([
-        {
-          port_id: "r1",
-          name: "交叉1",
-          custom_name: false, pass_mode: "every_match" as const,
-          condition: {
-            kind: "group",
-            combine: "all",
-            items: [
-              {
-                kind: "compare",
-                left: formulaOperand(ma5, "均线"),
-                comparison: { operator: "gt", threshold: formulaOperand(ma20, "均线"), upper: null },
-              },
-            ],
-          },
-        },
-        {
-          port_id: "r2",
-          name: "交叉2",
-          custom_name: false, pass_mode: "every_match" as const,
-          condition: {
-            kind: "group",
-            combine: "all",
-            items: [
-              {
-                kind: "compare",
-                left: formulaOperand(ma5, "均线"),
-                comparison: { operator: "gt", threshold: formulaOperand(ma20Week, "均线"), upper: null },
-              },
-            ],
-          },
-        },
-      ], "exclusive"),
-    ).toEqual([]);
-  });
-
-  it("信号输出摘要以「= 是 / = 否」呈现，并按 {0, 1} 离散域诊断矛盾、重复与遮蔽", () => {
+  it("信号输出摘要以「= 是 / = 否」呈现", () => {
     const limitStatus: Definition = {
       formula_id: "limit-status",
       name: "行情技术 · 涨停状态",
@@ -527,60 +342,5 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
         [limitStatus],
       ),
     ).toBe("涨停状态.收盘涨停 = 否");
-
-    const warnings = diagnoseRouteRules(
-      [
-        {
-          port_id: "r1",
-          name: "全部",
-          custom_name: false, pass_mode: "every_match" as const,
-          condition: { kind: "group", combine: "any", items: [yesCond, noCond] },
-        },
-        {
-          port_id: "r2",
-          name: "涨停",
-          custom_name: false, pass_mode: "every_match" as const,
-          condition: { kind: "group", combine: "all", items: [yesCond] },
-        },
-      ],
-      "exclusive",
-      [limitStatus],
-    );
-    expect(warnings).toEqual([
-      expect.objectContaining({ kind: "shadowed", port_id: "r2", related_port_id: "r1" }),
-    ]);
-
-    const dupWarnings = diagnoseRouteRules(
-      [
-        {
-          port_id: "r1",
-          name: "是",
-          custom_name: false, pass_mode: "every_match" as const,
-          condition: { kind: "group", combine: "all", items: [yesCond] },
-        },
-        {
-          port_id: "r2",
-          name: "大于0",
-          custom_name: false, pass_mode: "every_match" as const,
-          condition: {
-            kind: "group",
-            combine: "all",
-            items: [
-              {
-                kind: "formula",
-                use: sigUse,
-                comparisons: { 收盘涨停: { operator: "gt", threshold: constantOperand(0), upper: null } },
-                combine: "all",
-              },
-            ],
-          },
-        },
-      ],
-      "exclusive",
-      [limitStatus],
-    );
-    expect(dupWarnings).toEqual([
-      expect.objectContaining({ kind: "duplicate", port_id: "r2", related_port_id: "r1" }),
-    ]);
   });
 });

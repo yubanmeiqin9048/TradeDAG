@@ -888,6 +888,22 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
     return selected;
   });
   vi.spyOn(api, "run").mockImplementation(async () => selected);
+  vi.spyOn(api, "inspectGraph").mockImplementation(async (_wid, g) => {
+    const issues = [];
+    for (const n of g.nodes) {
+      if (n.config.kind !== "trigger") continue;
+      if (n.config.run_seconds <= 0) {
+        issues.push({ code: "invalid" as const, message: "最长轮次须为正整数秒", node_id: n.node_id, field: "run_seconds" });
+      }
+      if (n.config.result_seconds <= 0) {
+        issues.push({ code: "invalid" as const, message: "实时结果有效期须为正整数秒", node_id: n.node_id, field: "result_seconds" });
+      }
+      if (!g.edges.some((e) => e.source_node_id === n.node_id)) {
+        issues.push({ code: "invalid" as const, message: "触发入口至少连接一条出边", node_id: n.node_id, field: "edges" });
+      }
+    }
+    return { valid: issues.length === 0, issues, warnings: [] };
+  });
   HTMLElement.prototype.scrollTo = vi.fn();
   window.location.hash="#/workflows/graph/edit";
   renderPage(<WorkflowsPage/>);
@@ -902,7 +918,7 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
     const input = screen.getByRole("textbox", {name: label});
     expect(input).toHaveValue(String(initial));
     fireEvent.change(input, {target: {value: "0"}});
-    expect(screen.getByText(`${label.replace("（秒）", "")}须为正整数秒`)).toBeInTheDocument();
+    expect(await screen.findByText(`${label.replace("（秒）", "")}须为正整数秒`)).toBeInTheDocument();
     fireEvent.change(input, {target: {value: String(value)}});
   }
   await selectOption(screen.getByRole("combobox", { name: "调度模式" }), "交易日指定时刻");
@@ -910,10 +926,11 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   await selectOption(screen.getByRole("combobox", { name: "调度模式" }), "交易日窗口内固定间隔");
   fireEvent.change(screen.getByLabelText("间隔秒数"), {target:{value:"45"}});
   fireEvent.change(screen.getByLabelText("窗口 2 开始"), {target:{value:"13:01:05"}});
-  expect(screen.getByRole("button",{name:"保存为新修订"})).toBeDisabled();
+  await waitFor(() => expect(screen.getByRole("button",{name:"保存为新修订"})).toBeDisabled());
   const port=screen.getByLabelText("拖到来源或持仓建立启动连线");
   fireEvent.pointerDown(port);
   fireEvent.pointerUp(screen.getByText("Niulai · 竞价长龙",{exact:true}));
+  await waitFor(() => expect(screen.getByRole("button",{name:"保存为新修订"})).toBeEnabled());
   const confirm = vi.spyOn(window, "confirm");
   fireEvent.click(screen.getByRole("button",{name:"保存为新修订"}));
   expect(await screen.findByText(/后端：来源策略不在目录中/)).toBeInTheDocument();

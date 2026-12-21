@@ -3,7 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Unit } from "@/api/resources";
-import { collectAvailableFieldsLocal, defaultConfig, validate, type Graph } from "@/lib/graph";
+import { getFieldCatalog } from "@/lib/field-catalog";
+import { defaultConfig } from "@/lib/graph";
 import { nodeSummary } from "@/lib/node-summary";
 
 import { NodeForm, type Catalog } from "./node-form";
@@ -143,71 +144,17 @@ describe("Ticket #276: open_orders, cancel forms & trading-fact namespaces", () 
     ).toBe("撤单 · 沿用输入归属 · 仅卖单 · 单元内受管委托");
   });
 
-  it("exposes unit/position/trade/open_order fields by upstream capabilities and validates open_orders -> route -> cancel", () => {
-    const graph: Graph = {
-      nodes: [
-        { node_id: "t1", name: "", x: 0, y: 0, enabled: true, config: defaultConfig("trigger") },
-        {
-          node_id: "oo1",
-          name: "",
-          x: 120,
-          y: 0,
-          enabled: true,
-          config: { kind: "open_orders", unit_ids: ["u-live"], side: "buy", scope: "current_workflow" },
-        },
-        {
-          node_id: "rt1",
-          name: "",
-          x: 240,
-          y: 0,
-          enabled: true,
-          config: {
-            kind: "route",
-            match_mode: "exclusive",
-            rules: [
-              {
-                port_id: "r1",
-                name: "超时买单",
-                custom_name: false,
-                pass_mode: "every_match",
-                condition: {
-                  kind: "group",
-                  combine: "all",
-                  items: [
-                    {
-                      kind: "compare",
-                      left: { kind: "field", namespace: "open_order", field: "wait_seconds", unit_scope: "current" },
-                      comparison: { operator: "ge", threshold: { kind: "constant", value: 60, unit: "seconds" } },
-                    },
-                  ],
-                },
-              },
-            ],
-            show_other: false,
-            show_incomputable: false,
-            unit_ids: [],
-          },
-        },
-        {
-          node_id: "cnl1",
-          name: "",
-          x: 360,
-          y: 0,
-          enabled: true,
-          config: { kind: "cancel", unit_scope: "inherit", unit_ids: [], side: "buy", scope: "current_workflow" },
-        },
-      ],
-      edges: [
-        { edge_id: "e1", source_node_id: "t1", source_port_id: "start", target_node_id: "oo1", target_port_id: "start", kind: "start" },
-        { edge_id: "e2", source_node_id: "oo1", source_port_id: "out", target_node_id: "rt1", target_port_id: "in", kind: "data" },
-        { edge_id: "e3", source_node_id: "rt1", source_port_id: "r1", target_node_id: "cnl1", target_port_id: "in", kind: "data" },
-      ],
-    };
-
-    expect(validate(graph)).toEqual([]);
-
-    const fields = collectAvailableFieldsLocal(graph, "rt1");
-    const keys = new Set(fields.map((f) => `${f.namespace}:${f.field}`));
+  it("exposes unit/position/trade/open_order static fields from backend field-catalog", () => {
+    const { fields } = getFieldCatalog();
+    const keys = new Set(
+      [
+        ...fields.unit,
+        ...fields.position,
+        ...fields.trade,
+        ...fields.open_order_summary,
+        ...fields.open_order_detail,
+      ].map((f) => `${f.namespace}:${f.field}`),
+    );
     expect(keys.has("unit:total_assets")).toBe(true);
     expect(keys.has("unit:remaining_holding_quota")).toBe(true);
     expect(keys.has("position:day_start_shares")).toBe(true);

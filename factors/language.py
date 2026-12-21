@@ -59,42 +59,145 @@ POSITION = {
     "买入以来最高价": "holding_high",
 }
 EVENT_FIELDS = {"收盘封板": "sealed", "开板次数": "broken_count", "收盘封单额": "seal_amount", "上榜": "dragon_board"}
-ARITY = {
-    "MA": 2,
-    "CROSS": 2,
-    "LONGCROSS": 3,
-    "BETWEEN": 3,
-    "BARSCOUNT": 1,
-    "EMA": 2,
-    "SMA": 3,
-    "IF": 3,
-    "REF": 2,
-    "LLV": 2,
-    "HHV": 2,
-    "ABS": 1,
-    "MIN": 2,
-    "MAX": 2,
-    "CONST": 1,
-    "SUM": 2,
-    "COUNT": 2,
-    "BARSLASTCOUNT": 1,
-    "DYNAINFO": 1,
-    "FINANCE": 1,
-    "STD": 2,
-    "COALESCE": 2,
-    "CODELIKE": 1,
-    "NAMELIKE": 1,
-    "NAMEINCLUDE": 1,
-    "INBLOCK": 1,
-}
+WINDOWS: frozenset[str] = frozenset({"REF", "MA", "SUM", "COUNT", "HHV", "LLV", "EMA", "SMA", "STD"})
+SERIES_FUNCTIONS: frozenset[str] = WINDOWS | frozenset({"CROSS", "LONGCROSS", "BARSCOUNT", "BARSLASTCOUNT"})
 VARIADIC_MIN_ARITY = {"COALESCE": 2}
+
+_DYNAINFO_CODE_LABELS: dict[int, str] = {
+    3: "昨收",
+    4: "今开",
+    5: "最高",
+    6: "最低",
+    7: "现价",
+    8: "总量（手）",
+    10: "总金额（元）",
+    14: "涨跌幅比例（0.05 表示 5%）",
+    15: "开盘金额（元）",
+    54: "涨停价",
+    55: "跌停价",
+}
+_FINANCE_CODE_LABELS: dict[int, str] = {
+    42: "上市自然日数",
+}
+
+
+def _dynainfo_codes() -> list[int]:
+    return sorted(int(name[9:-1]) for name in CURRENT if name.startswith("DYNAINFO("))
+
+
+def _finance_codes() -> list[int]:
+    return sorted(int(name[8:-1]) for name in FACTS if name.startswith("FINANCE("))
+
+
+def _format_code_summary(prefix: str, codes: list[int], labels: dict[int, str]) -> str:
+    items = "、".join(f"{code} {labels.get(code, str(code))}" for code in codes)
+    return f"{prefix}，N 为固定编号：{items}"
+
+
+@dataclass(frozen=True)
+class FunctionSpecMeta:
+    """
+    公式语言内置函数元数据，用于解析校验、补全与语法速查共享单一事实来源。
+    """
+
+    name: str
+    params: tuple[str, ...]
+    summary: str
+    min_params: int | None = None
+
+
+@dataclass(frozen=True)
+class FieldSpecMeta:
+    """
+    公式语言内置字段元数据，用于着色、补全与语法速查共享单一事实来源。
+    """
+
+    name: str
+    group: str
+    summary: str
+    keywords: tuple[str, ...] = ()
+
+
+FUNCTION_SPECS: tuple[FunctionSpecMeta, ...] = (
+    FunctionSpecMeta("MA", ("X", "N"), "N 周期简单移动平均"),
+    FunctionSpecMeta("EMA", ("X", "N"), "N 周期指数移动平均"),
+    FunctionSpecMeta("SMA", ("X", "N", "M"), "加权移动平均，M 为 1 至 N"),
+    FunctionSpecMeta("REF", ("X", "N"), "N 周期前的值"),
+    FunctionSpecMeta("HHV", ("X", "N"), "近 N 周期最高值"),
+    FunctionSpecMeta("LLV", ("X", "N"), "近 N 周期最低值"),
+    FunctionSpecMeta("SUM", ("X", "N"), "近 N 周期累加，N=0 从窗口首个有效值累计，支持序列周期"),
+    FunctionSpecMeta("BARSCOUNT", ("X",), "窗口首个有效值至当前的周期数"),
+    FunctionSpecMeta("BARSLASTCOUNT", ("条件",), "连续成立的周期数；窗口内无法确定起点时不可计算"),
+    FunctionSpecMeta("COUNT", ("条件", "N"), "近 N 周期条件成立次数"),
+    FunctionSpecMeta("STD", ("X", "N"), "估算标准差，N 不小于 2"),
+    FunctionSpecMeta("CROSS", ("A", "B"), "A 在末根上穿 B"),
+    FunctionSpecMeta("LONGCROSS", ("A", "B", "N"), "前 N 周期 A 严格小于 B，末根上穿 B"),
+    FunctionSpecMeta("BETWEEN", ("A", "B", "C"), "A 介于 B 和 C 之间，包含两端，顺序不限"),
+    FunctionSpecMeta("IF", ("条件", "A", "B"), "条件非 0 取 A，否则取 B"),
+    FunctionSpecMeta(
+        "COALESCE",
+        ("X", "Y"),
+        "依次取首个非缺失输入；仅回退输入缺失，不掩盖行情读取故障",
+        min_params=VARIADIC_MIN_ARITY["COALESCE"],
+    ),
+    FunctionSpecMeta("ABS", ("X",), "绝对值"),
+    FunctionSpecMeta("MIN", ("A", "B"), "较小值"),
+    FunctionSpecMeta("MAX", ("A", "B"), "较大值"),
+    FunctionSpecMeta("CONST", ("X",), "取序列末值作为常量"),
+    FunctionSpecMeta(
+        "DYNAINFO",
+        ("N",),
+        _format_code_summary("即时行情", _dynainfo_codes(), _DYNAINFO_CODE_LABELS),
+    ),
+    FunctionSpecMeta(
+        "FINANCE",
+        ("N",),
+        _format_code_summary("证券资料", _finance_codes(), _FINANCE_CODE_LABELS),
+    ),
+    FunctionSpecMeta("CODELIKE", ("'前缀'",), "证券代码以该文本开头"),
+    FunctionSpecMeta("NAMELIKE", ("'前缀'",), "证券名称以该文本开头"),
+    FunctionSpecMeta("NAMEINCLUDE", ("'文本'",), "证券名称包含该文本"),
+    FunctionSpecMeta("INBLOCK", ("'HY.行业名'",), "精确匹配当前行业，例如 INBLOCK('HY.云服务')"),
+)
+ARITY: dict[str, int] = {spec.name: len(spec.params) for spec in FUNCTION_SPECS}
+
+FIELD_SPECS: tuple[FieldSpecMeta, ...] = (
+    FieldSpecMeta("上榜", "extension", "已收盘日线是否上龙虎榜，最多 60 日，榜单未公布时不可计算"),
+    FieldSpecMeta("收盘封板", "extension", "已收盘交易日是否封板，覆盖未知时不可计算"),
+    FieldSpecMeta("开板次数", "extension", "已收盘交易日开板次数，包含回封"),
+    FieldSpecMeta("收盘封单额", "extension", "已收盘交易日封单额（元）"),
+    FieldSpecMeta("买入以来最高价", "position", "最早剩余买入批次起的不复权最高价"),
+    FieldSpecMeta("竞价最终价", "facts", "9:25 最终撮合价格"),
+    FieldSpecMeta("当日主力净流入", "facts", "当日主力净流入（元）"),
+    FieldSpecMeta("C", "history", "收盘价", ("收盘价", "收盘")),
+    FieldSpecMeta("CLOSE", "history", "收盘价"),
+    FieldSpecMeta("O", "history", "开盘价", ("开盘价", "开盘")),
+    FieldSpecMeta("OPEN", "history", "开盘价"),
+    FieldSpecMeta("H", "history", "最高价", ("最高价", "最高")),
+    FieldSpecMeta("HIGH", "history", "最高价"),
+    FieldSpecMeta("L", "history", "最低价", ("最低价", "最低")),
+    FieldSpecMeta("LOW", "history", "最低价"),
+    FieldSpecMeta("V", "history", "成交量（手）", ("成交量", "成交股数")),
+    FieldSpecMeta("VOL", "history", "成交量（手）"),
+    FieldSpecMeta("AMOUNT", "history", "成交额（元）", ("成交额",)),
+    FieldSpecMeta("CAPITAL", "facts", "流通股本（手）", ("流通股本", "流通盘")),
+    FieldSpecMeta("TOTALCAPITAL", "facts", "总股本（手）", ("总股本",)),
+    FieldSpecMeta("持仓成本价", "position", "含费成本（元/股），仅持仓上下文"),
+    FieldSpecMeta("持仓收益率", "position", "比例口径（0.05 表示 5%，可用 5% 直接比较），仅持仓上下文"),
+    FieldSpecMeta("持有交易日数", "position", "买入当天为 0，仅持仓上下文"),
+)
+KEYWORD_SPECS: tuple[tuple[str, str], ...] = (
+    ("AND", "且"),
+    ("OR", "或"),
+    ("NOT", "非"),
+)
 PRIORITY = {"OR": 1, "AND": 2, ">": 3, "=": 3, "<>": 3, "<": 3, ">=": 3, "<=": 3, "+": 4, "-": 4, "*": 5, "/": 5}
 RESERVED = set(HISTORY | EVENT_FIELDS | CURRENT | FACTS | POSITION | ARITY | PRIORITY) | TEXT_FUNCTIONS | {"NOT"}
 
 
 def language_catalog() -> dict[str, Any]:
     """
-    导出公式语言内置符号、函数参数个数及编码目录，供前端词法分析与同步校验作为单一事实来源。
+    导出公式语言内置符号、函数签名、序列函数与编码目录，供前端词法分析、补全与速查共享单一事实来源。
     """
     return {
         "history": list(HISTORY),
@@ -102,11 +205,31 @@ def language_catalog() -> dict[str, Any]:
         "fact_symbols": [name for name in FACTS if not name.startswith("FINANCE(")],
         "position": list(POSITION),
         "event_fields": list(EVENT_FIELDS),
-        "dynainfo_codes": sorted(int(name[9:-1]) for name in CURRENT if name.startswith("DYNAINFO(")),
-        "finance_codes": sorted(int(name[8:-1]) for name in FACTS if name.startswith("FINANCE(")),
+        "dynainfo_codes": _dynainfo_codes(),
+        "finance_codes": _finance_codes(),
         "arity": dict(ARITY),
         "variadic_min_arity": dict(VARIADIC_MIN_ARITY),
         "text_functions": sorted(TEXT_FUNCTIONS),
+        "series_functions": sorted(SERIES_FUNCTIONS),
+        "functions": [
+            {
+                "name": spec.name,
+                "params": list(spec.params),
+                "min_params": spec.min_params,
+                "summary": spec.summary,
+            }
+            for spec in FUNCTION_SPECS
+        ],
+        "fields": [
+            {
+                "name": spec.name,
+                "group": spec.group,
+                "summary": spec.summary,
+                "keywords": list(spec.keywords),
+            }
+            for spec in FIELD_SPECS
+        ],
+        "keywords": [{"name": name, "summary": summary} for name, summary in KEYWORD_SPECS],
     }
 
 
@@ -245,7 +368,8 @@ class _Parser:
                     raise self.fail(token, "DYNAINFO 编码必须是固定整数或本次标量参数")
                 field = f"DYNAINFO({int(code)})"
                 if field not in CURRENT:
-                    raise self.fail(token, "DYNAINFO 仅支持编码 3、4、5、6、7、8、10、14、15、54、55", unsupported=True)
+                    codes = "、".join(str(c) for c in _dynainfo_codes())
+                    raise self.fail(token, f"DYNAINFO 仅支持编码 {codes}", unsupported=True)
                 node = Expr(token, field)
             elif word == "FINANCE":
                 code = args[0].value
@@ -253,7 +377,8 @@ class _Parser:
                     raise self.fail(token, "FINANCE 编码必须是固定整数或本次标量参数")
                 field = f"FINANCE({int(code)})"
                 if field not in FACTS:
-                    raise self.fail(token, "FINANCE 仅支持编码 42", unsupported=True)
+                    codes = "、".join(str(c) for c in _finance_codes())
+                    raise self.fail(token, f"FINANCE 仅支持编码 {codes}", unsupported=True)
                 node = Expr(token, field)
             else:
                 node = Expr(token, word, tuple(args))

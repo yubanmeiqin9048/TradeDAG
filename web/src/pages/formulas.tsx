@@ -47,6 +47,7 @@ import { usePoll } from "@/hooks/use-poll";
 import { useMatch, useNavigate } from "@tanstack/react-router";
 import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 import { useVisibleOnce } from "@/hooks/use-visible-once";
+import { getBuiltinFormulaPrefix } from "@/lib/field-catalog";
 import { shortId } from "@/lib/format";
 import { analyzeFormula } from "@/lib/formula-language";
 import { cn } from "@/lib/utils";
@@ -78,7 +79,7 @@ const KIND_USAGE: Record<Out["kind"], string> = {
   number: "排序 / 阈值",
 };
 
-const isBuiltin = (d: Definition) => d.formula_id.startsWith("builtin-");
+const isBuiltin = (d: Definition) => d.formula_id.startsWith(getBuiltinFormulaPrefix());
 
 const SAMPLE = "{示例：均线金叉，可直接改写}\n快线:MA(C,FAST);\n慢线:MA(C,SLOW);\n金叉:CROSS(快线,慢线);";
 

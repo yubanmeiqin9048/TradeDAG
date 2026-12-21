@@ -1,7 +1,7 @@
 /**
- * 通达信公式子集的前端词法与轻量诊断；词表与 factors/language.py 的 HISTORY、FACTS、POSITION、ARITY、
- * DYNAINFO 编号保持一致。只服务于着色、补全、签名提示、参数与输出推导和提前提示；
- * 能否校验、保存和试算仍以服务端为准，前端诊断不拦截任何操作。
+ * 通达信公式子集的前端词法与轻量诊断；函数、字段、关键字、序列函数及 DYNAINFO/FINANCE 编号
+ * 全部由后端 GET /api/workbench/field-catalog 统一下发，不在前端重复维护词表。
+ * 只服务于着色、补全、签名提示、参数与输出推导和提前提示；能否校验、保存和试算仍以服务端为准。
  */
 
 import type { FieldCatalog } from "@/api/resources";
@@ -10,7 +10,7 @@ import { getFieldCatalog } from "@/lib/field-catalog";
 export interface FunctionSpec {
   name: string;
   /** 参数占位名，长度即服务端要求的参数个数（变长函数见 minParams） */
-  params: string[];
+  params: readonly string[];
   minParams?: number;
   summary: string;
 }
@@ -23,6 +23,11 @@ export interface FieldSpec {
   summary: string;
   /** 中文业务提示词（仅用于补全检索，不作为公式语言保留标识符） */
   keywords?: readonly string[];
+}
+
+export interface KeywordSpec {
+  name: string;
+  summary: string;
 }
 
 export interface ExternalFieldSpec {
@@ -44,76 +49,12 @@ export interface AnalyzeFormulaOptions {
   externalFields?: readonly ExternalFieldSpec[];
 }
 
-export const FUNCTIONS: readonly FunctionSpec[] = [
-  { name: "MA", params: ["X", "N"], summary: "N 周期简单移动平均" },
-  { name: "EMA", params: ["X", "N"], summary: "N 周期指数移动平均" },
-  { name: "SMA", params: ["X", "N", "M"], summary: "加权移动平均，M 为 1 至 N" },
-  { name: "REF", params: ["X", "N"], summary: "N 周期前的值" },
-  { name: "HHV", params: ["X", "N"], summary: "近 N 周期最高值" },
-  { name: "LLV", params: ["X", "N"], summary: "近 N 周期最低值" },
-  { name: "SUM", params: ["X", "N"], summary: "近 N 周期累加，N=0 从窗口首个有效值累计，支持序列周期" },
-  { name: "BARSCOUNT", params: ["X"], summary: "窗口首个有效值至当前的周期数" },
-  { name: "BARSLASTCOUNT", params: ["条件"], summary: "连续成立的周期数；窗口内无法确定起点时不可计算" },
-  { name: "COUNT", params: ["条件", "N"], summary: "近 N 周期条件成立次数" },
-  { name: "STD", params: ["X", "N"], summary: "估算标准差，N 不小于 2" },
-  { name: "CROSS", params: ["A", "B"], summary: "A 在末根上穿 B" },
-  { name: "LONGCROSS", params: ["A", "B", "N"], summary: "前 N 周期 A 严格小于 B，末根上穿 B" },
-  { name: "BETWEEN", params: ["A", "B", "C"], summary: "A 介于 B 和 C 之间，包含两端，顺序不限" },
-  { name: "IF", params: ["条件", "A", "B"], summary: "条件非 0 取 A，否则取 B" },
-  { name: "COALESCE", params: ["X", "Y"], minParams: 2, summary: "依次取首个非缺失输入；仅回退输入缺失，不掩盖行情读取故障" },
-  { name: "ABS", params: ["X"], summary: "绝对值" },
-  { name: "MIN", params: ["A", "B"], summary: "较小值" },
-  { name: "MAX", params: ["A", "B"], summary: "较大值" },
-  { name: "CONST", params: ["X"], summary: "取序列末值作为常量" },
-  {
-    name: "DYNAINFO",
-    params: ["N"],
-    summary: "即时行情，N 为固定编号：3 昨收、4 今开、5 最高、6 最低、7 现价、8 总量（手）、10 总金额（元）、14 涨跌幅比例（0.05 表示 5%）、15 开盘金额（元）、54 涨停价、55 跌停价",
-  },
-  {
-    name: "FINANCE",
-    params: ["N"],
-    summary: "证券资料，N 为固定编号：42 上市自然日数",
-  },
-  { name: "CODELIKE", params: ["'前缀'"], summary: "证券代码以该文本开头" },
-  { name: "NAMELIKE", params: ["'前缀'"], summary: "证券名称以该文本开头" },
-  { name: "NAMEINCLUDE", params: ["'文本'"], summary: "证券名称包含该文本" },
-  { name: "INBLOCK", params: ["'HY.行业名'"], summary: "精确匹配当前行业，例如 INBLOCK('HY.云服务')" },
-];
-
-export const FIELDS: readonly FieldSpec[] = [
-  { name: "上榜", group: "extension", summary: "已收盘日线是否上龙虎榜，最多 60 日，榜单未公布时不可计算" },
-  { name: "收盘封板", group: "extension", summary: "已收盘交易日是否封板，覆盖未知时不可计算" },
-  { name: "开板次数", group: "extension", summary: "已收盘交易日开板次数，包含回封" },
-  { name: "收盘封单额", group: "extension", summary: "已收盘交易日封单额（元）" },
-  { name: "买入以来最高价", group: "position", summary: "最早剩余买入批次起的不复权最高价" },
-  { name: "竞价最终价", group: "facts", summary: "9:25 最终撮合价格" },
-  { name: "当日主力净流入", group: "facts", summary: "当日主力净流入（元）" },
-  { name: "C", group: "history", summary: "收盘价", keywords: ["收盘价", "收盘"] },
-  { name: "CLOSE", group: "history", summary: "收盘价" },
-  { name: "O", group: "history", summary: "开盘价", keywords: ["开盘价", "开盘"] },
-  { name: "OPEN", group: "history", summary: "开盘价" },
-  { name: "H", group: "history", summary: "最高价", keywords: ["最高价", "最高"] },
-  { name: "HIGH", group: "history", summary: "最高价" },
-  { name: "L", group: "history", summary: "最低价", keywords: ["最低价", "最低"] },
-  { name: "LOW", group: "history", summary: "最低价" },
-  { name: "V", group: "history", summary: "成交量（手）", keywords: ["成交量", "成交股数"] },
-  { name: "VOL", group: "history", summary: "成交量（手）" },
-  { name: "AMOUNT", group: "history", summary: "成交额（元）", keywords: ["成交额"] },
-  { name: "CAPITAL", group: "facts", summary: "流通股本（手）", keywords: ["流通股本", "流通盘"] },
-  { name: "TOTALCAPITAL", group: "facts", summary: "总股本（手）", keywords: ["总股本"] },
-  { name: "持仓成本价", group: "position", summary: "含费成本（元/股），仅持仓上下文" },
-  { name: "持仓收益率", group: "position", summary: "比例口径（0.05 表示 5%，可用 5% 直接比较），仅持仓上下文" },
-  { name: "持有交易日数", group: "position", summary: "买入当天为 0，仅持仓上下文" },
-];
-
-export const KEYWORDS: readonly { name: string; summary: string }[] = [
-  { name: "AND", summary: "且" },
-  { name: "OR", summary: "或" },
-  { name: "NOT", summary: "非" },
-];
-
-export const FIELD_GROUP_LABELS: Record<FieldGroup, string> = { history: "标准行情", position: "持仓上下文", facts: "证券资料", extension: "扩展行情" };
+export const FIELD_GROUP_LABELS: Record<FieldGroup, string> = {
+  history: "标准行情",
+  position: "持仓上下文",
+  facts: "证券资料",
+  extension: "扩展行情",
+};
 
 export interface FieldSnippet {
   label: string;
@@ -121,23 +62,83 @@ export interface FieldSnippet {
   keywords: readonly string[];
 }
 
-const SNIPPET_EXTRA_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
-  "DYNAINFO(3)": ["昨收", "前收盘价"],
-  "DYNAINFO(4)": ["开盘价", "今开", "开盘"],
-  "DYNAINFO(5)": ["最高价", "最高"],
-  "DYNAINFO(6)": ["最低价", "最低"],
-  "DYNAINFO(7)": ["现价", "最新"],
-  "DYNAINFO(8)": ["成交股数", "成交量", "总手"],
-  "DYNAINFO(10)": ["成交额", "总额"],
-  "DYNAINFO(14)": ["涨幅"],
-  "DYNAINFO(15)": ["开盘金额", "竞价金额", "竞价"],
-  "DYNAINFO(54)": ["涨停"],
-  "DYNAINFO(55)": ["跌停"],
-  "FINANCE(42)": ["上市天数", "上市"],
-};
+const up = (s: string) => s.toUpperCase();
 
-let cachedSnippetCatalog: FieldCatalog | null = null;
-let cachedSnippets: readonly FieldSnippet[] = [];
+interface LanguageIndex {
+  functions: readonly FunctionSpec[];
+  fields: readonly FieldSpec[];
+  keywords: readonly KeywordSpec[];
+  snippets: readonly FieldSnippet[];
+  functionMap: ReadonlyMap<string, FunctionSpec>;
+  fieldMap: ReadonlyMap<string, FieldSpec>;
+  keywordMap: ReadonlyMap<string, KeywordSpec>;
+  reserved: ReadonlySet<string>;
+  historyFieldNames: ReadonlySet<string>;
+  eventFieldNames: ReadonlySet<string>;
+  seriesFunctions: ReadonlySet<string>;
+}
+
+let cachedCatalog: FieldCatalog | null = null;
+let cachedIndex: LanguageIndex | null = null;
+
+function getLanguageIndex(): LanguageIndex {
+  const catalog = getFieldCatalog();
+  if (cachedCatalog !== catalog || !cachedIndex) {
+    cachedCatalog = catalog;
+    const functions: FunctionSpec[] = catalog.language.functions.map((spec) => ({
+      name: spec.name,
+      params: spec.params,
+      ...(spec.min_params != null ? { minParams: spec.min_params } : {}),
+      summary: spec.summary,
+    }));
+    const fields: FieldSpec[] = catalog.language.fields.map((spec) => ({
+      name: spec.name,
+      group: spec.group,
+      summary: spec.summary,
+      ...(spec.keywords.length > 0 ? { keywords: spec.keywords } : {}),
+    }));
+    const keywords: KeywordSpec[] = catalog.language.keywords.map((kw) => ({
+      name: kw.name,
+      summary: kw.summary,
+    }));
+    const snippets: FieldSnippet[] = catalog.fields.market
+      .filter((spec) => spec.expression_token.startsWith("DYNAINFO(") || spec.expression_token.startsWith("FINANCE("))
+      .map((spec) => ({
+        label: spec.expression_token,
+        detail: `${spec.expression_token.startsWith("FINANCE(") ? "证券资料" : "即时行情"} · ${spec.label}（${spec.description}）`,
+        keywords: [spec.label, ...spec.keywords],
+      }));
+    const functionMap = new Map(functions.map((spec) => [up(spec.name), spec]));
+    const fieldMap = new Map(fields.map((spec) => [up(spec.name), spec]));
+    const keywordMap = new Map(keywords.map((kw) => [up(kw.name), kw]));
+    cachedIndex = {
+      functions,
+      fields,
+      keywords,
+      snippets,
+      functionMap,
+      fieldMap,
+      keywordMap,
+      reserved: new Set([...functionMap.keys(), ...fieldMap.keys(), ...keywordMap.keys()]),
+      historyFieldNames: new Set(catalog.language.history.map(up)),
+      eventFieldNames: new Set(catalog.language.event_fields.map(up)),
+      seriesFunctions: new Set(catalog.language.series_functions.map(up)),
+    };
+  }
+  return cachedIndex;
+}
+
+export function getFunctions(): readonly FunctionSpec[] {
+  return getLanguageIndex().functions;
+}
+
+export function getFields(): readonly FieldSpec[] {
+  return getLanguageIndex().fields;
+}
+
+export function getKeywords(): readonly KeywordSpec[] {
+  return getLanguageIndex().keywords;
+}
 
 /** 服务端 CURRENT 表支持的 DYNAINFO 编号（运行时来自 GET /api/workbench/field-catalog） */
 export function getDynainfoCodes(): readonly number[] {
@@ -151,42 +152,8 @@ export function getFinanceCodes(): readonly number[] {
 
 /** 通达信带编号基础字段的补全项，直接由后端市场字段目录实时生成，支持按中文业务词检索 */
 export function getFieldSnippets(): readonly FieldSnippet[] {
-  const catalog = getFieldCatalog();
-  if (cachedSnippetCatalog !== catalog) {
-    cachedSnippetCatalog = catalog;
-    cachedSnippets = catalog.fields.market
-      .filter((spec) => spec.expression_token.startsWith("DYNAINFO(") || spec.expression_token.startsWith("FINANCE("))
-      .map((spec) => ({
-        label: spec.expression_token,
-        detail: `${spec.expression_token.startsWith("FINANCE(") ? "证券资料" : "即时行情"} · ${spec.label}（${spec.description}）`,
-        keywords: [spec.label, ...(SNIPPET_EXTRA_KEYWORDS[spec.expression_token] ?? [])],
-      }));
-  }
-  return cachedSnippets;
+  return getLanguageIndex().snippets;
 }
-
-const up = (s: string) => s.toUpperCase();
-const FUNCTION_MAP = new Map(FUNCTIONS.map((spec) => [spec.name, spec]));
-const FIELD_MAP = new Map(FIELDS.map((spec) => [up(spec.name), spec]));
-const KEYWORD_MAP = new Map(KEYWORDS.map((keyword) => [keyword.name, keyword]));
-const RESERVED = new Set([...FUNCTION_MAP.keys(), ...FIELD_MAP.keys(), ...KEYWORD_MAP.keys()]);
-const HISTORY_FIELD_NAMES = new Set(FIELDS.filter((spec) => spec.group === "history").map((spec) => up(spec.name)));
-const EVENT_FIELD_NAMES = new Set(FIELDS.filter((spec) => spec.group === "extension").map((spec) => up(spec.name)));
-const SERIES_FUNCTIONS = new Set([
-  "REF",
-  "MA",
-  "SUM",
-  "COUNT",
-  "HHV",
-  "LLV",
-  "EMA",
-  "SMA",
-  "STD",
-  "CROSS",
-  "LONGCROSS",
-  "BARSCOUNT",
-  "BARSLASTCOUNT",
-]);
 
 const IDENT_SOURCE = String.raw`[\p{L}_][\p{L}\p{N}_]*`;
 const NUMBER_SOURCE = String.raw`(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?%?`;
@@ -313,8 +280,9 @@ function reportCallClosing(
   sig: Working[],
   closingIndex: number,
   flag: DiagnosticFlag,
+  lang: LanguageIndex,
 ): void {
-  const spec = call.name && FUNCTION_MAP.get(up(call.name.text));
+  const spec = call.name && lang.functionMap.get(up(call.name.text));
   if (!call.name || !spec) return;
   const count = closingIndex === call.open + 1 ? 0 : call.commas + 1;
   if (spec.minParams !== undefined) {
@@ -349,6 +317,7 @@ function reportCallClosing(
  * :return: 覆盖全文的记号（含空白与注释）、声明、推导出的参数与输出及诊断
  */
 export function analyzeFormula(text: string, options?: AnalyzeFormulaOptions): FormulaAnalysis {
+  const lang = getLanguageIndex();
   const mode = options?.mode ?? "formula";
   const externalFieldMap = new Map<string, ExternalFieldSpec>();
   for (const field of options?.externalFields ?? []) {
@@ -394,7 +363,7 @@ export function analyzeFormula(text: string, options?: AnalyzeFormulaOptions): F
     const normalizedName = up(token.text);
     if (mode === "expression" && declarationKind === "output") {
       flag(token, `内联表达式无需使用「${token.text}:」声明输出`);
-    } else if (RESERVED.has(normalizedName)) {
+    } else if (lang.reserved.has(normalizedName)) {
       flag(token, `「${token.text}」与函数、字段或关键字重名`);
     } else if (declared.has(normalizedName)) {
       flag(token, `「${token.text}」重复声明`);
@@ -420,16 +389,16 @@ export function analyzeFormula(text: string, options?: AnalyzeFormulaOptions): F
     if (token.kind !== "identifier") return;
     const key = up(token.text);
     const declaration = declared.get(key);
-    if (KEYWORD_MAP.has(key)) token.kind = "keyword";
+    if (lang.keywordMap.has(key)) token.kind = "keyword";
     else if (sig[index + 1]?.text === "(") {
-      token.kind = FUNCTION_MAP.has(key) ? "function" : "unknown";
+      token.kind = lang.functionMap.has(key) ? "function" : "unknown";
       if (token.kind === "unknown") flag(token, `不支持的函数「${token.text}」`);
     } else if (declaration && declaration.start < token.start) token.kind = declaration.kind;
     else if (declaration) {
       token.kind = "unknown";
       flag(token, `「${token.text}」在声明之前被引用`);
-    } else if (FIELD_MAP.has(key) || externalFieldMap.has(key)) token.kind = "field";
-    else if (FUNCTION_MAP.has(key)) {
+    } else if (lang.fieldMap.has(key) || externalFieldMap.has(key)) token.kind = "field";
+    else if (lang.functionMap.has(key)) {
       token.kind = "function";
       flag(token, `函数「${token.text}」后缺少括号`);
     } else if (mode === "expression") {
@@ -454,7 +423,7 @@ export function analyzeFormula(text: string, options?: AnalyzeFormulaOptions): F
     } else if (token.text === ")") {
       const top = callStack.pop();
       if (!top) return flag(token, "多余的右括号");
-      reportCallClosing(top, sig, index, flag);
+      reportCallClosing(top, sig, index, flag, lang);
     } else if (token.text === ";") reportUnclosed();
   });
   reportUnclosed();
@@ -530,7 +499,8 @@ export function completionsFor(
   for (const name of analysis.parameters) {
     candidates.push({ label: name, kind: "parameter", detail: "公式参数", insert: name, caretOffset: 0 });
   }
-  for (const spec of FUNCTIONS) {
+  const lang = getLanguageIndex();
+  for (const spec of lang.functions) {
     candidates.push({
       label: spec.name,
       kind: "function",
@@ -550,7 +520,7 @@ export function completionsFor(
       keywords: spec.label && spec.label !== spec.name ? [spec.label] : undefined,
     });
   }
-  for (const spec of FIELDS) {
+  for (const spec of lang.fields) {
     candidates.push({
       label: spec.name,
       kind: "field",
@@ -560,7 +530,7 @@ export function completionsFor(
       keywords: spec.keywords,
     });
   }
-  for (const snippet of getFieldSnippets()) {
+  for (const snippet of lang.snippets) {
     candidates.push({
       label: snippet.label,
       kind: "field",
@@ -570,7 +540,7 @@ export function completionsFor(
       keywords: snippet.keywords,
     });
   }
-  for (const keyword of KEYWORDS) {
+  for (const keyword of lang.keywords) {
     candidates.push({ label: keyword.name, kind: "keyword", detail: keyword.summary, insert: `${keyword.name} `, caretOffset: 0 });
   }
 
@@ -610,13 +580,14 @@ export interface Signature {
 
 /** 光标所在的最内层已支持函数调用，用于参数提示。 */
 export function signatureAt(analysis: FormulaAnalysis, caret: number): Signature | null {
+  const lang = getLanguageIndex();
   const stack: { spec: FunctionSpec | undefined; argument: number }[] = [];
   let previous: Token | undefined;
   for (const token of analysis.tokens) {
     if (token.end > caret) break;
     if (token.kind === "space" || token.kind === "comment") continue;
     if (token.text === "(") {
-      stack.push({ spec: previous?.kind === "function" ? FUNCTION_MAP.get(up(previous.text)) : undefined, argument: 0 });
+      stack.push({ spec: previous?.kind === "function" ? lang.functionMap.get(up(previous.text)) : undefined, argument: 0 });
     } else if (token.text === ",") {
       const top = stack.at(-1);
       if (top) top.argument += 1;
@@ -682,6 +653,7 @@ export function formulaInputRequirement(
   text: string,
   selectedOutputs?: readonly string[],
 ): FormulaInputRequirement {
+  const lang = getLanguageIndex();
   const analysis = analyzeFormula(text);
   const sig = analysis.tokens.filter((token) => token.kind !== "space" && token.kind !== "comment");
   if (sig.length === 0 || analysis.diagnostics.length > 0) return FALLBACK_INPUT_REQUIREMENT;
@@ -722,11 +694,11 @@ export function formulaInputRequirement(
       if (token.kind === "unknown") return FALLBACK_INPUT_REQUIREMENT;
       const key = up(token.text);
       if (token.kind === "field") {
-        if (HISTORY_FIELD_NAMES.has(key)) flags.usesHistory = true;
-        if (EVENT_FIELD_NAMES.has(key)) flags.usesEvent = true;
+        if (lang.historyFieldNames.has(key)) flags.usesHistory = true;
+        if (lang.eventFieldNames.has(key)) flags.usesEvent = true;
         if (key === "上榜") flags.usesDragonBoard = true;
       } else if (token.kind === "function") {
-        if (SERIES_FUNCTIONS.has(key)) flags.usesSeriesFn = true;
+        if (lang.seriesFunctions.has(key)) flags.usesSeriesFn = true;
       } else if (token.kind === "variable" || token.kind === "output") {
         const ref = declaredDeps.get(key);
         if (ref) {

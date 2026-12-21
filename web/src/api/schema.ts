@@ -769,6 +769,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/workflows/{workflow_id}/inspect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Inspect Workflow Graph */
+        post: operations["inspect_graph"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/workflows/{workflow_id}/fields": {
         parameters: {
             query?: never;
@@ -2831,6 +2848,8 @@ export interface components {
              */
             synced_at: string;
         };
+        /** @enum {string} */
+        ChangeTopic: "plans" | "orders" | "runs" | "account" | "workflows" | "formulas" | "watchlists" | "status";
         /**
          * CompareCondition
          * @description 统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、字段、内联表达式、公式输出或集合统计。
@@ -4257,13 +4276,27 @@ export interface components {
         };
         /**
          * FieldCatalogResponse
-         * @description 运行时下发的静态业务字段与公式语言目录，避免前端硬编码或构建期二次生成。
+         * @description 运行时下发的静态业务字段、公式语言、事件主题与基础交易规则目录，避免前端硬编码或二次生成。
          */
         FieldCatalogResponse: {
             /** @description 按上下文分组的静态业务字段 */
             fields: components["schemas"]["FieldCatalogGroups"];
             /** @description 公式语言符号与函数目录 */
             language: components["schemas"]["FormulaLanguageCatalog"];
+            /**
+             * Change Topics
+             * @description SSE 变更事件流支持的全部主题
+             */
+            change_topics: components["schemas"]["ChangeTopic"][];
+            /** @description 普通 A 股与参考指数代码识别规则 */
+            security_rules: components["schemas"]["SecurityRulesCatalog"];
+            /** @description 交易数量、盘口定价与分流保留规则 */
+            trade_rules: components["schemas"]["TradeRulesCatalog"];
+            /**
+             * Builtin Formula Prefix
+             * @description 内置公式只读模板标识前缀
+             */
+            builtin_formula_prefix: string;
         };
         /** @enum {string} */
         FieldNamespace: "market" | "source" | "watchlist" | "watchlist_field" | "unit" | "position" | "trade" | "open_order" | "event" | "computed" | "sort";
@@ -4558,8 +4591,78 @@ export interface components {
             kind: "formula";
         };
         /**
+         * FormulaFieldItem
+         * @description 公式语言内置字段元数据。
+         */
+        FormulaFieldItem: {
+            /**
+             * Name
+             * @description 字段标识符
+             */
+            name: string;
+            /**
+             * Group
+             * @description 字段分组
+             * @enum {string}
+             */
+            group: "history" | "position" | "facts" | "extension";
+            /**
+             * Summary
+             * @description 字段中文口径说明
+             */
+            summary: string;
+            /**
+             * Keywords
+             * @description 中文业务补全检索词
+             * @default []
+             */
+            keywords: string[];
+        };
+        /**
+         * FormulaFunctionItem
+         * @description 公式语言内置函数元数据。
+         */
+        FormulaFunctionItem: {
+            /**
+             * Name
+             * @description 函数名
+             */
+            name: string;
+            /**
+             * Params
+             * @description 参数占位名列表，长度即固定参数个数
+             */
+            params: string[];
+            /**
+             * Min Params
+             * @description 变长函数最少参数个数；固定参数函数为空
+             */
+            min_params?: number | null;
+            /**
+             * Summary
+             * @description 函数中文用途说明
+             */
+            summary: string;
+        };
+        /**
+         * FormulaKeywordItem
+         * @description 公式语言内置逻辑关键字元数据。
+         */
+        FormulaKeywordItem: {
+            /**
+             * Name
+             * @description 关键字标识
+             */
+            name: string;
+            /**
+             * Summary
+             * @description 关键字中文说明
+             */
+            summary: string;
+        };
+        /**
          * FormulaLanguageCatalog
-         * @description 公式语言内置符号、函数参数个数及编码目录。
+         * @description 公式语言内置符号、函数签名、序列函数及编码目录。
          */
         FormulaLanguageCatalog: {
             /**
@@ -4616,6 +4719,26 @@ export interface components {
              * @description 接收文本字面量参数的函数名
              */
             text_functions: string[];
+            /**
+             * Series Functions
+             * @description 依赖历史序列输入的窗口与序列函数名
+             */
+            series_functions: string[];
+            /**
+             * Functions
+             * @description 全部内置函数签名与说明
+             */
+            functions: components["schemas"]["FormulaFunctionItem"][];
+            /**
+             * Fields
+             * @description 全部内置字段定义与说明
+             */
+            fields: components["schemas"]["FormulaFieldItem"][];
+            /**
+             * Keywords
+             * @description 逻辑关键字列表
+             */
+            keywords: components["schemas"]["FormulaKeywordItem"][];
         };
         /**
          * FormulaOutputValue
@@ -4752,6 +4875,29 @@ export interface components {
             nodes: components["schemas"]["Node-Output"][];
             /** Edges */
             edges: components["schemas"]["Edge"][];
+        };
+        /**
+         * GraphInspection
+         * @description 草稿图静态检查结果：同时返回收集到的校验问题与条件分流非阻断规则诊断警告。
+         */
+        GraphInspection: {
+            /**
+             * Valid
+             * @description 草稿图是否通过全部后端校验
+             */
+            valid: boolean;
+            /**
+             * Issues
+             * @description 后端收集到的全部校验问题
+             * @default []
+             */
+            issues: components["schemas"]["Problem-Output"][];
+            /**
+             * Warnings
+             * @description 条件分流规则静态诊断警告，不阻止保存
+             * @default []
+             */
+            warnings: components["schemas"]["GraphWarning"][];
         };
         /**
          * GraphWarning
@@ -8045,6 +8191,28 @@ export interface components {
             entries: components["schemas"]["EntryImpact"][];
         };
         /**
+         * ReferenceIndexItem
+         * @description 常用参考指数条目。
+         */
+        ReferenceIndexItem: {
+            /**
+             * Market
+             * @description 交易所代码
+             * @enum {string}
+             */
+            market: "SH" | "SZ";
+            /**
+             * Code
+             * @description 六位指数代码
+             */
+            code: string;
+            /**
+             * Label
+             * @description 展示名称
+             */
+            label: string;
+        };
+        /**
          * RemoveWatchlistMembersRequest
          * @description 手工从股票池移除成员的请求体。
          */
@@ -8714,6 +8882,37 @@ export interface components {
              */
             name?: string | null;
         };
+        /**
+         * SecurityRulesCatalog
+         * @description 沪深普通 A 股与参考指数识别规则目录。
+         */
+        SecurityRulesCatalog: {
+            /**
+             * Sh Stock Prefixes
+             * @description 沪市普通 A 股三位代码前缀
+             */
+            sh_stock_prefixes: string[];
+            /**
+             * Sz Stock Prefixes
+             * @description 深市普通 A 股三位代码前缀
+             */
+            sz_stock_prefixes: string[];
+            /**
+             * Sh Index Prefixes
+             * @description 沪市参考指数三位代码前缀
+             */
+            sh_index_prefixes: string[];
+            /**
+             * Sz Index Prefixes
+             * @description 深市参考指数三位代码前缀
+             */
+            sz_index_prefixes: string[];
+            /**
+             * Reference Indices
+             * @description 常用参考指数列表
+             */
+            reference_indices: components["schemas"]["ReferenceIndexItem"][];
+        };
         /** @enum {string} */
         SellSizingMode: "all" | "fixed_shares" | "fixed_amount" | "position_pct" | "sellable_pct";
         /**
@@ -9302,6 +9501,12 @@ export interface components {
              * @default
              */
             description: string;
+            /**
+             * Keywords
+             * @description 用于中文业务补全检索的扩展关键词
+             * @default []
+             */
+            keywords: string[];
         };
         /**
          * StockTraceMatch
@@ -9795,6 +10000,42 @@ export interface components {
              * @default false
              */
             pre_submit: boolean;
+        };
+        /**
+         * TradeRulesCatalog
+         * @description 交易数量模式、盘口定价限制及条件分流保留名称目录。
+         */
+        TradeRulesCatalog: {
+            /**
+             * Buy Sizing Modes
+             * @description 买入节点支持的数量方式列表
+             */
+            buy_sizing_modes: components["schemas"]["BuySizingMode"][];
+            /**
+             * Sell Sizing Modes
+             * @description 卖出节点支持的数量方式列表
+             */
+            sell_sizing_modes: components["schemas"]["SellSizingMode"][];
+            /**
+             * Rebalance Sizing Modes
+             * @description 调仓节点支持的数量方式列表
+             */
+            rebalance_sizing_modes: components["schemas"]["RebalanceSizingMode"][];
+            /**
+             * Book Pricing Modes
+             * @description 仅限连续竞价的盘口定价方式列表
+             */
+            book_pricing_modes: components["schemas"]["PricingMode"][];
+            /**
+             * Route Reserved Port Ids
+             * @description 条件分流节点保留端口身份列表
+             */
+            route_reserved_port_ids: string[];
+            /**
+             * Route Reserved Rule Names
+             * @description 条件分流节点保留固定出口名称列表
+             */
+            route_reserved_rule_names: string[];
         };
         /**
          * TradeSizing
@@ -15067,6 +15308,95 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Validation"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    inspect_graph: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workflow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Graph-Input"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphInspection"];
                 };
             };
             /** @description 正文无法解析 */

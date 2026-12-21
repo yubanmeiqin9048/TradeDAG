@@ -826,7 +826,7 @@ it("按上游能力门控排序名次与得分选项，改线丢失能力时在�
   expect(screen.getByText(/上游未提供可用排序名次/)).toBeInTheDocument();
 });
 
-test("RouteForm 对确定遮蔽、重复与区间矛盾在对应规则上展示非阻断警告，调序后清空且不同参数不误报", () => {
+test("RouteForm 对后端返回的遮蔽、重复与区间矛盾警告在对应规则上展示并在清空后移除", () => {
   const maFormula: Definition = {
     formula_id: "ma",
     name: "技术 · 均线",
@@ -852,96 +852,89 @@ test("RouteForm 对确定遮蔽、重复与区间矛盾在对应规则上展示�
         {
           kind: "compare" as const,
           left: { kind: "formula" as const, use: makeUse(n), output: "均线" },
-          comparison: { operator: "ge" as const, threshold: { kind: "constant" as const, value: threshold , unit: "number" as const}, upper: null },
+          comparison: { operator: "ge" as const, threshold: { kind: "constant" as const, value: threshold, unit: "number" as const }, upper: null },
         },
       ],
     },
   });
 
-  function Editor({ initial }: { initial: NodeConfig }) {
-    const [config, setConfig] = useState<NodeConfig>(initial);
-    return (
-      <NodeForm
-        config={config}
-        catalog={{ strategies: [], units: [], formulas: [maFormula] }}
-        inputs={[]}
-        onChange={setConfig}
-      />
-    );
-  }
+  const routeConfig: NodeConfig = {
+    kind: "route",
+    match_mode: "exclusive",
+    show_other: true,
+    show_incomputable: false,
+    unit_ids: [],
+    rules: [
+      makeGeRule("r10", "至少10%", 5, 10),
+      makeGeRule("r20", "至少20%", 5, 20),
+      makeGeRule("r30", "矛盾路", 5, 30),
+    ],
+  };
 
-  const { container, unmount } = render(
-    <Editor
-      initial={{
-        kind: "route",
-        match_mode: "exclusive",
-        show_other: true,
-        show_incomputable: false, unit_ids: [],
-        rules: [makeGeRule("r10", "至少10%", 5, 10), makeGeRule("r20", "至少20%", 5, 20)],
-      }}
-    />,
-  );
-  const r20Card = container.querySelector("[data-panel-rule='r20']") as HTMLElement;
-  const r10Card = container.querySelector("[data-panel-rule='r10']") as HTMLElement;
-  expect(r20Card.querySelector("[data-rule-warning='shadowed']")?.textContent).toContain("至少10%");
-  expect(r10Card.querySelector("[data-rule-warning]")).toBeNull();
-
-  fireEvent.click(screen.getByRole("button", { name: "上移规则 至少20%" }));
-  expect(container.querySelector("[data-rule-warning]")).toBeNull();
-  unmount();
-
-  const multi = render(
-    <Editor
-      initial={{
-        kind: "route",
-        match_mode: "exclusive",
-        show_other: true,
-        show_incomputable: false, unit_ids: [],
-        rules: [
-          makeGeRule("r1", "首路", 5, 10),
-          makeGeRule("r2", "重复路", 5, 10),
+  const view = render(
+    <NodeForm
+      config={routeConfig}
+      catalog={{ strategies: [], units: [], formulas: [maFormula] }}
+      inputs={[]}
+      onChange={() => {}}
+      routeContext={{
+        warnings: [
           {
-            port_id: "r3",
-            name: "矛盾路",
-            custom_name: false, pass_mode: "every_match" as const,
-            condition: {
-              kind: "group",
-              combine: "all",
-              items: [
-                {
-                  kind: "compare",
-                  left: { kind: "formula", use: makeUse(5), output: "均线" },
-                  comparison: { operator: "ge", threshold: { kind: "constant", value: 20 , unit: "number"}, upper: null },
-                },
-                {
-                  kind: "compare",
-                  left: { kind: "formula", use: makeUse(5), output: "均线" },
-                  comparison: { operator: "le", threshold: { kind: "constant", value: 10 , unit: "number"}, upper: null },
-                },
-              ],
-            },
+            kind: "shadowed",
+            node_id: "rt",
+            port_id: "r20",
+            related_port_id: "r10",
+            message: "规则「至少20%」被先前规则「至少10%」确定遮蔽，将永远不会命中",
+          },
+          {
+            kind: "contradiction",
+            node_id: "rt",
+            port_id: "r30",
+            related_port_id: null,
+            message: "规则「矛盾路」存在简单区间矛盾，该规则无法命中",
           },
         ],
       }}
     />,
   );
-  expect(multi.container.querySelector("[data-panel-rule='r2'] [data-rule-warning='duplicate']")).not.toBeNull();
-  expect(multi.container.querySelector("[data-panel-rule='r3'] [data-rule-warning='contradiction']")).not.toBeNull();
-  multi.unmount();
+  const r20Card = view.container.querySelector("[data-panel-rule='r20']") as HTMLElement;
+  const r10Card = view.container.querySelector("[data-panel-rule='r10']") as HTMLElement;
+  const r30Card = view.container.querySelector("[data-panel-rule='r30']") as HTMLElement;
+  expect(r20Card.querySelector("[data-rule-warning='shadowed']")?.textContent).toContain("至少10%");
+  expect(r10Card.querySelector("[data-rule-warning]")).toBeNull();
+  expect(r30Card.querySelector("[data-rule-warning='contradiction']")).not.toBeNull();
 
-  const diffParams = render(
-    <Editor
-      initial={{
-        kind: "route",
-        match_mode: "exclusive",
-        show_other: true,
-        show_incomputable: false, unit_ids: [],
-        rules: [makeGeRule("r5", "MA5", 5, 10), makeGeRule("r20", "MA20", 20, 20)],
+  view.rerender(
+    <NodeForm
+      config={routeConfig}
+      catalog={{ strategies: [], units: [], formulas: [maFormula] }}
+      inputs={[]}
+      onChange={() => {}}
+      routeContext={{
+        warnings: [
+          {
+            kind: "duplicate",
+            node_id: "rt",
+            port_id: "r20",
+            related_port_id: "r10",
+            message: "规则「至少20%」与先前规则「至少10%」条件重复",
+          },
+        ],
       }}
     />,
   );
-  expect(diffParams.container.querySelector("[data-rule-warning]")).toBeNull();
-  diffParams.unmount();
+  expect(view.container.querySelector("[data-panel-rule='r20'] [data-rule-warning='duplicate']")).not.toBeNull();
+
+  view.rerender(
+    <NodeForm
+      config={routeConfig}
+      catalog={{ strategies: [], units: [], formulas: [maFormula] }}
+      inputs={[]}
+      onChange={() => {}}
+      routeContext={{ warnings: [] }}
+    />,
+  );
+  expect(view.container.querySelector("[data-rule-warning]")).toBeNull();
 });
 
 it("公式选择器按所选输出自适应隐藏无 K 线输入并约束逐日事件为已收盘日线", async () => {

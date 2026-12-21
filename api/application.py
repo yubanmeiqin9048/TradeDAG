@@ -30,6 +30,7 @@ from api.sources import router as source_router
 from api.status import router as status_router
 from api.terminal import router as terminal_router
 from api.watchlists import router as watchlist_router
+from api.workflows import field_catalog
 from api.workflows import router as workflow_router
 from app.events import ChangeFeed
 from app.orchestration import WorkbenchOrchestrator
@@ -40,11 +41,9 @@ from contracts.ledger import AccountReconciliation
 from contracts.sources import Sources
 from contracts.workbench import ServiceStatus
 from execution_rules.service import WorkbenchExecution
-from factors.language import language_catalog
 from factors.service import FormulaService
 from market.calendar import XshgCalendar
 from portfolio.ledger import WorkbenchLedger
-from scheduler.fields import static_field_catalog
 from scheduler.service import WorkflowService
 from scheduler.watchlists import WatchlistService
 from storage.backups import Backups
@@ -153,12 +152,9 @@ def openapi_contract() -> dict[str, Any]:
 
 def field_catalog_contract() -> dict[str, Any]:
     """
-    导出业务字段目录与公式语言元数据合同，供前端共享单一事实来源。
+    导出业务字段目录、公式语言、变更主题与基础规则合同，供前端共享单一事实来源。
     """
-    return {
-        "fields": static_field_catalog(),
-        "language": language_catalog(),
-    }
+    return field_catalog().model_dump(mode="json")
 
 
 if __name__ == "__main__":

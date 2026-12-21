@@ -18,7 +18,6 @@ import { NumberInput } from "@/components/ui/number-input";
 import { fieldLabel, useFieldCatalog } from "@/lib/field-catalog";
 import type { ExternalFieldSpec } from "@/lib/formula-language";
 import {
-  collectAvailableFieldsLocal,
   constantOperand,
   defaultInputs,
   expressionOperand,
@@ -39,7 +38,7 @@ import {
 } from "@/lib/graph";
 import {
   fromUnitDisplayValue,
-  REFERENCE_INDICES,
+  getReferenceIndices,
   toUnitDisplayValue,
   VALUE_UNIT_LABEL,
   VALUE_UNIT_SUFFIX,
@@ -61,6 +60,7 @@ export interface EditorContext {
   workflowId?: string;
   nodeId?: string;
   graph?: Graph;
+  availableFields?: readonly AvailableField[];
 }
 
 const PERIOD_OPTIONS: [InputSpec["period"], string][] = [
@@ -104,21 +104,26 @@ function toExternalFields(fields: readonly AvailableField[]): ExternalFieldSpec[
 }
 
 /**
- * 读取当前编辑节点处可用业务字段：立即给出本地推导结果，并在具备 workflowId 与草稿图时同步请求后端字段接口。
+ * 读取当前编辑节点处可用业务字段：在具备 workflowId 与草稿图时由后端 POST /workflows/{id}/fields 统一计算，
+ * 未提供 workflowId 时优先使用注入字段列表，否则仅回退静态行情字段（不再在前端重复推导整图字段能力）。
  */
 export function useAvailableFields(
   editorContext: EditorContext | undefined,
   fieldIndex?: number | null,
 ): AvailableField[] {
   const catalog = useFieldCatalog();
-  const local = useMemo(() => {
-    if (!editorContext?.graph || !editorContext.nodeId) {
-      return collectAvailableFieldsLocal({ nodes: [], edges: [] }, "", fieldIndex);
+  const fallbackFields = useMemo<AvailableField[]>(() => {
+    if (editorContext?.availableFields) {
+      return [...editorContext.availableFields];
     }
-    return collectAvailableFieldsLocal(editorContext.graph, editorContext.nodeId, fieldIndex);
-  }, [catalog, editorContext?.graph, editorContext?.nodeId, fieldIndex]);
+    return catalog.fields.market.map((spec) => ({
+      ...spec,
+      display_label: spec.label,
+      disambiguate_source: false,
+    }));
+  }, [catalog, editorContext?.availableFields]);
 
-  const [remote, setRemote] = useState<AvailableField[] | null>(null);
+  const [remote, setRemote] = useState<{ nodeId: string; fields: AvailableField[] } | null>(null);
   const graphKey = useMemo(
     () => (editorContext?.graph ? JSON.stringify(editorContext.graph) : ""),
     [editorContext?.graph],
@@ -132,29 +137,36 @@ export function useAvailableFields(
       setRemote(null);
       return;
     }
-    let cancelled = false;
+    const controller = new AbortController();
     Promise.resolve(
-      api.listAvailableFields(workflowId, {
-        graph,
-        node_id: nodeId,
-        query: "",
-        field_index: fieldIndex ?? null,
-      }),
+      api.listAvailableFields(
+        workflowId,
+        {
+          graph,
+          node_id: nodeId,
+          query: "",
+          field_index: fieldIndex ?? null,
+        },
+        controller.signal,
+      ),
     )
       .then((res) => {
-        if (!cancelled && res && Array.isArray(res.fields)) {
-          setRemote(res.fields);
+        if (!controller.signal.aborted && res && Array.isArray(res.fields)) {
+          setRemote({ nodeId, fields: res.fields });
         }
       })
       .catch(() => {
-        if (!cancelled) setRemote(null);
+        // 保留最近一次有效字段或回退静态行情字段，避免编辑抖动
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [editorContext?.workflowId, editorContext?.nodeId, graphKey, fieldIndex]);
 
-  return remote ?? local;
+  if (remote && remote.nodeId === editorContext?.nodeId) {
+    return remote.fields;
+  }
+  return fallbackFields;
 }
 
 /**
@@ -323,9 +335,11 @@ export function ReferenceSecurityPicker({
   ariaPrefix?: string;
   onChange: (next: { market: "SH" | "SZ"; code: string; name?: string | null } | null) => void;
 }) {
+  useFieldCatalog();
+  const referenceIndices = getReferenceIndices();
   const prefix = ariaPrefix ? `${ariaPrefix} ` : "";
   const currentKey = security ? `${security.market}.${security.code}` : "__current__";
-  const matchedPreset = REFERENCE_INDICES.find((idx) => `${idx.market}.${idx.code}` === currentKey);
+  const matchedPreset = referenceIndices.find((idx) => `${idx.market}.${idx.code}` === currentKey);
   const isPreset = Boolean(matchedPreset);
   const [customOpen, setCustomOpen] = useState(Boolean(security && !isPreset));
   const [market, setMarket] = useState<"SH" | "SZ">(security?.market ?? "SH");
@@ -374,7 +388,7 @@ export function ReferenceSecurityPicker({
             value={selectValue}
             options={[
               ["__current__", "当前股票"],
-              ...REFERENCE_INDICES.map((idx): [string, string] => [
+              ...referenceIndices.map((idx): [string, string] => [
                 `${idx.market}.${idx.code}`,
                 idx.label,
               ]),
@@ -390,7 +404,7 @@ export function ReferenceSecurityPicker({
                 setCustomOpen(true);
                 return;
               }
-              const found = REFERENCE_INDICES.find((idx) => `${idx.market}.${idx.code}` === val);
+              const found = referenceIndices.find((idx) => `${idx.market}.${idx.code}` === val);
               if (found) {
                 setCustomOpen(false);
                 setMarket(found.market);

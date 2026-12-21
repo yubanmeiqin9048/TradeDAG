@@ -80,8 +80,8 @@ type Method = "POST" | "PUT" | "PATCH" | "DELETE";
  * 发送不带命令身份的写请求；后端直接写入或按资源标识去重。
  * 网络中断时抛出 read_failed，调用方按需核对或重试。
  */
-export function write<T>(method: Method, path: string, body?: unknown): Promise<T> {
-  return send<T>(method, path, null, body);
+export function write<T>(method: Method, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  return send<T>(method, path, null, body, signal);
 }
 
 /**
@@ -92,7 +92,13 @@ export function command<T>(method: Method, path: string, key: string, body?: unk
   return send<T>(method, path, key, body);
 }
 
-async function send<T>(method: Method, path: string, key: string | null, body?: unknown): Promise<T> {
+async function send<T>(
+  method: Method,
+  path: string,
+  key: string | null,
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
   if (key !== null) headers["Idempotency-Key"] = key;
   if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -102,8 +108,10 @@ async function send<T>(method: Method, path: string, key: string | null, body?: 
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal,
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") throw error;
     if (key !== null) {
       throw new ApiError(0, { code: "commit_unknown", message: "请求已发出但未收到回应，请按原身份重新核对" });
     }

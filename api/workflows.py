@@ -13,6 +13,7 @@ from api.forms import (
     DryRunRequest,
     DryRunResetRequest,
     FieldCatalogResponse,
+    GraphInspection,
     Name,
     NodeType,
     Permission,
@@ -23,7 +24,7 @@ from api.forms import (
     Validation,
 )
 from api.http import Key
-from contracts.common import EntryImpact, Page, PositionKey, Security, Side
+from contracts.common import CHANGE_TOPICS, EntryImpact, Page, PositionKey, Security, Side, security_rules_catalog
 from contracts.dry_run import DryRunResetResult, DryRunResponse, EventSamplesResponse
 from contracts.formulas import ConstantValue
 from contracts.trace import RunStockTrace
@@ -71,7 +72,9 @@ from contracts.workflows import (
     WorkflowDraft,
     WorkflowDraftState,
     node_ports,
+    trade_rules_catalog,
 )
+from factors.builtin_formulas import BUILTIN_FORMULA_PREFIX
 from factors.language import language_catalog
 from scheduler.dry_run import DryRunEventInput
 from scheduler.fields import collect_available_fields, static_field_catalog
@@ -92,7 +95,16 @@ router = APIRouter(prefix="/api/workbench", tags=["P04"])
 
 @router.get("/field-catalog", operation_id="field_catalog")
 def field_catalog() -> FieldCatalogResponse:
-    return FieldCatalogResponse.model_validate({"fields": static_field_catalog(), "language": language_catalog()})
+    return FieldCatalogResponse.model_validate(
+        {
+            "fields": static_field_catalog(),
+            "language": language_catalog(),
+            "change_topics": list(CHANGE_TOPICS),
+            "security_rules": security_rules_catalog(),
+            "trade_rules": trade_rules_catalog(),
+            "builtin_formula_prefix": BUILTIN_FORMULA_PREFIX,
+        }
+    )
 
 
 @router.get("/node-types", operation_id="node_types")
@@ -181,6 +193,12 @@ def authorization(service: WorkflowsDep, workflow_id: str, body: Permission) -> 
 def validate_graph(service: WorkflowsDep, workflow_id: str, body: Graph) -> Validation:
     warnings = service.validate(workflow_id, body)
     return Validation(valid=True, warnings=warnings)
+
+
+@router.post("/workflows/{workflow_id}/inspect", operation_id="inspect_graph")
+def inspect_workflow_graph(service: WorkflowsDep, workflow_id: str, body: Graph) -> GraphInspection:
+    issues, warnings = service.inspect(workflow_id, body)
+    return GraphInspection(valid=len(issues) == 0, issues=issues, warnings=warnings)
 
 
 @router.post("/workflows/{workflow_id}/fields", operation_id="list_available_fields")

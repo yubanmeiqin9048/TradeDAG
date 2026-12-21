@@ -84,6 +84,50 @@ describe("Ticket #270 ComputeNode 与批量试算 UI", () => {
     };
 
     let latest: ComputeNode = graph.nodes[4]!.config as ComputeNode;
+    const availableFields = [
+      {
+        namespace: "computed" as const,
+        field: "动量",
+        label: "动量",
+        display_label: "动量（早盘计算）",
+        category: "computed" as const,
+        unit: "number" as const,
+        expression_token: "动量",
+        source_node_id: "c1",
+        source_label: "早盘计算",
+        disambiguate_source: true,
+        supports_security_override: false,
+        description: "来自「早盘计算」的命名计算字段",
+      },
+      {
+        namespace: "computed" as const,
+        field: "动量",
+        label: "动量",
+        display_label: "动量（尾盘计算）",
+        category: "computed" as const,
+        unit: "number" as const,
+        expression_token: "动量",
+        source_node_id: "c2",
+        source_label: "尾盘计算",
+        disambiguate_source: true,
+        supports_security_override: false,
+        description: "来自「尾盘计算」的命名计算字段",
+      },
+      {
+        namespace: "computed" as const,
+        field: "止盈阈值",
+        label: "止盈阈值",
+        display_label: "止盈阈值",
+        category: "computed" as const,
+        unit: "percent" as const,
+        expression_token: "止盈阈值",
+        source_node_id: "c3",
+        source_label: null,
+        disambiguate_source: false,
+        supports_security_override: false,
+        description: "命名计算字段",
+      },
+    ];
     function Harness() {
       const [cfg, setCfg] = useState<NodeConfig>(latest);
       latest = cfg as ComputeNode;
@@ -92,7 +136,11 @@ describe("Ticket #270 ComputeNode 与批量试算 UI", () => {
           config={cfg}
           catalog={CATALOG}
           inputs={[]}
-          editorContext={{ nodeId: "c3", graph: { ...graph, nodes: graph.nodes.map((n) => (n.node_id === "c3" ? { ...n, config: cfg } : n)) } }}
+          editorContext={{
+            nodeId: "c3",
+            graph: { ...graph, nodes: graph.nodes.map((n) => (n.node_id === "c3" ? { ...n, config: cfg } : n)) },
+            availableFields,
+          }}
           onChange={setCfg}
         />
       );

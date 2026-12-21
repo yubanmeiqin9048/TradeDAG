@@ -5,12 +5,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, type EntryEvent, type EntryOverview, type Revision, type Unit, type Watchlist, type Workflow } from "@/api/resources";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
-  collectAvailableFieldsLocal,
   defaultConfig,
   nodePorts,
-  validate,
   type DraftNode,
-  type Graph,
   type NodeConfig,
 } from "@/lib/graph";
 import { nodeSummary } from "@/lib/node-summary";
@@ -104,33 +101,10 @@ describe("Event-driven TriggerNode (watchlist_event & order_event)", () => {
       40,
       200,
     );
-    const route = makeNode("r1", defaultConfig("route"), 320, 200);
-    const graph: Graph = {
-      nodes: [wlTrigger, ordTrigger, route],
-      edges: [
-        {
-          edge_id: "e1",
-          kind: "data",
-          source_node_id: "t_ord",
-          source_port_id: "out",
-          target_node_id: "r1",
-          target_port_id: "in",
-        },
-      ],
-    };
-
-    const available = collectAvailableFieldsLocal(graph, "r1");
-    expect(available.filter((f) => f.namespace === "event").map((f) => f.field)).toEqual([
-      "fill_price",
-      "fill_shares",
-      "cumulative_filled_shares",
-      "cumulative_filled_amount",
+    expect(nodePorts(ordTrigger.config).map((p) => `${p.port_id}:${p.edge_kind}`)).toEqual([
+      "out:data",
+      "start:start",
     ]);
-
-    // wlTrigger has no outgoing edge yet -> local validation reports missing outgoing edge
-    expect(validate(graph)).toContainEqual(
-      expect.objectContaining({ node_id: "t_wl", field: "edges" }),
-    );
 
     const { container } = renderWithRouter(
       <TooltipProvider>

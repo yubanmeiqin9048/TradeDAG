@@ -60,6 +60,7 @@ class StaticFieldSpec:
     quote_field: str | None = None
     fact_field: str | None = None
     history_field: str | None = None
+    keywords: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -155,16 +156,52 @@ MARKET_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
         history_field="amount",
     ),
     StaticFieldSpec(
-        "market", "last", "最新价", "market", "yuan", "DYNAINFO(7)", True, "当前最新成交价（元）", quote_field="last"
+        "market",
+        "last",
+        "最新价",
+        "market",
+        "yuan",
+        "DYNAINFO(7)",
+        True,
+        "当前最新成交价（元）",
+        quote_field="last",
+        keywords=("现价", "最新"),
     ),
     StaticFieldSpec(
-        "market", "open", "今开价", "market", "yuan", "DYNAINFO(4)", True, "当日开盘价（元）", quote_field="open"
+        "market",
+        "open",
+        "今开价",
+        "market",
+        "yuan",
+        "DYNAINFO(4)",
+        True,
+        "当日开盘价（元）",
+        quote_field="open",
+        keywords=("开盘价", "今开", "开盘"),
     ),
     StaticFieldSpec(
-        "market", "high", "当日最高价", "market", "yuan", "DYNAINFO(5)", True, "当日最高价（元）", quote_field="high"
+        "market",
+        "high",
+        "当日最高价",
+        "market",
+        "yuan",
+        "DYNAINFO(5)",
+        True,
+        "当日最高价（元）",
+        quote_field="high",
+        keywords=("最高价", "最高"),
     ),
     StaticFieldSpec(
-        "market", "low", "当日最低价", "market", "yuan", "DYNAINFO(6)", True, "当日最低价（元）", quote_field="low"
+        "market",
+        "low",
+        "当日最低价",
+        "market",
+        "yuan",
+        "DYNAINFO(6)",
+        True,
+        "当日最低价（元）",
+        quote_field="low",
+        keywords=("最低价", "最低"),
     ),
     StaticFieldSpec(
         "market",
@@ -176,6 +213,7 @@ MARKET_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
         True,
         "有效昨日收盘价（元）",
         quote_field="previous_close",
+        keywords=("昨收", "前收盘价"),
     ),
     StaticFieldSpec(
         "market",
@@ -187,6 +225,7 @@ MARKET_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
         True,
         "相对昨收涨跌幅（比例口径，0.05 表示 5%）",
         quote_field="change_pct",
+        keywords=("涨幅",),
     ),
     StaticFieldSpec(
         "market",
@@ -198,6 +237,7 @@ MARKET_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
         True,
         "当日累计成交股数（股；表达式 DYNAINFO(8) 单位手）",
         quote_field="volume_shares",
+        keywords=("成交股数", "成交量", "总手"),
     ),
     StaticFieldSpec(
         "market",
@@ -209,6 +249,7 @@ MARKET_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
         True,
         "当日累计成交额（元）",
         quote_field="amount",
+        keywords=("成交额", "总额"),
     ),
     StaticFieldSpec(
         "market",
@@ -220,6 +261,7 @@ MARKET_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
         True,
         "当日涨停价（元，指数不适用）",
         quote_field="upper_limit",
+        keywords=("涨停",),
     ),
     StaticFieldSpec(
         "market",
@@ -231,6 +273,7 @@ MARKET_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
         True,
         "当日跌停价（元，指数不适用）",
         quote_field="lower_limit",
+        keywords=("跌停",),
     ),
     StaticFieldSpec(
         "market",
@@ -253,6 +296,7 @@ MARKET_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
         True,
         "当日 09:25 集合竞价成交额（元）",
         quote_field="auction_amount",
+        keywords=("开盘金额", "竞价金额", "竞价"),
     ),
     StaticFieldSpec(
         "market",
@@ -297,6 +341,7 @@ MARKET_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
         True,
         "按自然日计算的上市天数，上市当日为 0",
         fact_field="listing_date",
+        keywords=("上市天数", "上市"),
     ),
 )
 
@@ -751,6 +796,7 @@ def _serialize_static_specs(specs: tuple[StaticFieldSpec, ...]) -> list[dict[str
             "expression_token": spec.expression_token,
             "supports_security_override": spec.supports_security_override,
             "description": spec.description,
+            "keywords": list(spec.keywords),
         }
         for spec in specs
     ]

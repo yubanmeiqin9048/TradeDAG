@@ -5294,6 +5294,118 @@
         }
       }
     },
+    "/api/workbench/workflows/{workflow_id}/inspect": {
+      "post": {
+        "tags": [
+          "P04"
+        ],
+        "summary": "Inspect Workflow Graph",
+        "operationId": "inspect_graph",
+        "parameters": [
+          {
+            "name": "workflow_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workflow Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Graph-Input"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphInspection"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workbench/workflows/{workflow_id}/fields": {
       "post": {
         "tags": [
@@ -15906,6 +16018,19 @@
         "title": "CashSync",
         "description": "以终端实测总现金同步未分配现金的核对记录；差额不直接认定为手续费、结息或其他单一原因。"
       },
+      "ChangeTopic": {
+        "type": "string",
+        "enum": [
+          "plans",
+          "orders",
+          "runs",
+          "account",
+          "workflows",
+          "formulas",
+          "watchlists",
+          "status"
+        ]
+      },
       "CompareCondition-Input": {
         "properties": {
           "left": {
@@ -18520,16 +18645,41 @@
           "language": {
             "$ref": "#/components/schemas/FormulaLanguageCatalog",
             "description": "公式语言符号与函数目录"
+          },
+          "change_topics": {
+            "items": {
+              "$ref": "#/components/schemas/ChangeTopic"
+            },
+            "type": "array",
+            "title": "Change Topics",
+            "description": "SSE 变更事件流支持的全部主题"
+          },
+          "security_rules": {
+            "$ref": "#/components/schemas/SecurityRulesCatalog",
+            "description": "普通 A 股与参考指数代码识别规则"
+          },
+          "trade_rules": {
+            "$ref": "#/components/schemas/TradeRulesCatalog",
+            "description": "交易数量、盘口定价与分流保留规则"
+          },
+          "builtin_formula_prefix": {
+            "type": "string",
+            "title": "Builtin Formula Prefix",
+            "description": "内置公式只读模板标识前缀"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "fields",
-          "language"
+          "language",
+          "change_topics",
+          "security_rules",
+          "trade_rules",
+          "builtin_formula_prefix"
         ],
         "title": "FieldCatalogResponse",
-        "description": "运行时下发的静态业务字段与公式语言目录，避免前端硬编码或构建期二次生成。"
+        "description": "运行时下发的静态业务字段、公式语言、事件主题与基础交易规则目录，避免前端硬编码或二次生成。"
       },
       "FieldNamespace": {
         "type": "string",
@@ -19074,6 +19224,114 @@
         "title": "FormulaCondition",
         "description": "命名输出分别比较后合并；仅筛选公式直接取末尾条件。不可计算不视为条件不满足。"
       },
+      "FormulaFieldItem": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "字段标识符"
+          },
+          "group": {
+            "type": "string",
+            "enum": [
+              "history",
+              "position",
+              "facts",
+              "extension"
+            ],
+            "title": "Group",
+            "description": "字段分组"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary",
+            "description": "字段中文口径说明"
+          },
+          "keywords": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Keywords",
+            "description": "中文业务补全检索词",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "group",
+          "summary"
+        ],
+        "title": "FormulaFieldItem",
+        "description": "公式语言内置字段元数据。"
+      },
+      "FormulaFunctionItem": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "函数名"
+          },
+          "params": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Params",
+            "description": "参数占位名列表，长度即固定参数个数"
+          },
+          "min_params": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Params",
+            "description": "变长函数最少参数个数；固定参数函数为空"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary",
+            "description": "函数中文用途说明"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "params",
+          "summary"
+        ],
+        "title": "FormulaFunctionItem",
+        "description": "公式语言内置函数元数据。"
+      },
+      "FormulaKeywordItem": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "关键字标识"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary",
+            "description": "关键字中文说明"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "summary"
+        ],
+        "title": "FormulaKeywordItem",
+        "description": "公式语言内置逻辑关键字元数据。"
+      },
       "FormulaLanguageCatalog": {
         "properties": {
           "history": {
@@ -19155,6 +19413,38 @@
             "type": "array",
             "title": "Text Functions",
             "description": "接收文本字面量参数的函数名"
+          },
+          "series_functions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Series Functions",
+            "description": "依赖历史序列输入的窗口与序列函数名"
+          },
+          "functions": {
+            "items": {
+              "$ref": "#/components/schemas/FormulaFunctionItem"
+            },
+            "type": "array",
+            "title": "Functions",
+            "description": "全部内置函数签名与说明"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/FormulaFieldItem"
+            },
+            "type": "array",
+            "title": "Fields",
+            "description": "全部内置字段定义与说明"
+          },
+          "keywords": {
+            "items": {
+              "$ref": "#/components/schemas/FormulaKeywordItem"
+            },
+            "type": "array",
+            "title": "Keywords",
+            "description": "逻辑关键字列表"
           }
         },
         "additionalProperties": false,
@@ -19169,10 +19459,14 @@
           "finance_codes",
           "arity",
           "variadic_min_arity",
-          "text_functions"
+          "text_functions",
+          "series_functions",
+          "functions",
+          "fields",
+          "keywords"
         ],
         "title": "FormulaLanguageCatalog",
-        "description": "公式语言内置符号、函数参数个数及编码目录。"
+        "description": "公式语言内置符号、函数签名、序列函数及编码目录。"
       },
       "FormulaOutputValue-Input": {
         "properties": {
@@ -19486,6 +19780,40 @@
         ],
         "title": "Graph",
         "description": "整图保存的节点与连接。启动和数据连接有各自的目标约束。"
+      },
+      "GraphInspection": {
+        "properties": {
+          "valid": {
+            "type": "boolean",
+            "title": "Valid",
+            "description": "草稿图是否通过全部后端校验"
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/Problem-Output"
+            },
+            "type": "array",
+            "title": "Issues",
+            "description": "后端收集到的全部校验问题",
+            "default": []
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/GraphWarning"
+            },
+            "type": "array",
+            "title": "Warnings",
+            "description": "条件分流规则静态诊断警告，不阻止保存",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "valid"
+        ],
+        "title": "GraphInspection",
+        "description": "草稿图静态检查结果：同时返回收集到的校验问题与条件分流非阻断规则诊断警告。"
       },
       "GraphWarning": {
         "properties": {
@@ -26057,6 +26385,38 @@
         "title": "Reference",
         "description": "定位当前保存修订中每一处引用，含候选/持仓上下文。"
       },
+      "ReferenceIndexItem": {
+        "properties": {
+          "market": {
+            "type": "string",
+            "enum": [
+              "SH",
+              "SZ"
+            ],
+            "title": "Market",
+            "description": "交易所代码"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "六位指数代码"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "展示名称"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "market",
+          "code",
+          "label"
+        ],
+        "title": "ReferenceIndexItem",
+        "description": "常用参考指数条目。"
+      },
       "RemoveWatchlistMembersRequest": {
         "properties": {
           "securities": {
@@ -27215,6 +27575,61 @@
         "title": "Security",
         "description": "候选按市场和六位代码区分，不使用名称或来源作为身份。"
       },
+      "SecurityRulesCatalog": {
+        "properties": {
+          "sh_stock_prefixes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sh Stock Prefixes",
+            "description": "沪市普通 A 股三位代码前缀"
+          },
+          "sz_stock_prefixes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sz Stock Prefixes",
+            "description": "深市普通 A 股三位代码前缀"
+          },
+          "sh_index_prefixes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sh Index Prefixes",
+            "description": "沪市参考指数三位代码前缀"
+          },
+          "sz_index_prefixes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sz Index Prefixes",
+            "description": "深市参考指数三位代码前缀"
+          },
+          "reference_indices": {
+            "items": {
+              "$ref": "#/components/schemas/ReferenceIndexItem"
+            },
+            "type": "array",
+            "title": "Reference Indices",
+            "description": "常用参考指数列表"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sh_stock_prefixes",
+          "sz_stock_prefixes",
+          "sh_index_prefixes",
+          "sz_index_prefixes",
+          "reference_indices"
+        ],
+        "title": "SecurityRulesCatalog",
+        "description": "沪深普通 A 股与参考指数识别规则目录。"
+      },
       "SellSizingMode": {
         "type": "string",
         "enum": [
@@ -28303,6 +28718,15 @@
             "title": "Description",
             "description": "字段业务口径说明",
             "default": ""
+          },
+          "keywords": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Keywords",
+            "description": "用于中文业务补全检索的扩展关键词",
+            "default": []
           }
         },
         "additionalProperties": false,
@@ -29064,6 +29488,70 @@
         "type": "object",
         "title": "TradeRule",
         "description": "交易执行规则。priority 数字越小优先级越高，默认 0（同级对称裁决）。"
+      },
+      "TradeRulesCatalog": {
+        "properties": {
+          "buy_sizing_modes": {
+            "items": {
+              "$ref": "#/components/schemas/BuySizingMode"
+            },
+            "type": "array",
+            "title": "Buy Sizing Modes",
+            "description": "买入节点支持的数量方式列表"
+          },
+          "sell_sizing_modes": {
+            "items": {
+              "$ref": "#/components/schemas/SellSizingMode"
+            },
+            "type": "array",
+            "title": "Sell Sizing Modes",
+            "description": "卖出节点支持的数量方式列表"
+          },
+          "rebalance_sizing_modes": {
+            "items": {
+              "$ref": "#/components/schemas/RebalanceSizingMode"
+            },
+            "type": "array",
+            "title": "Rebalance Sizing Modes",
+            "description": "调仓节点支持的数量方式列表"
+          },
+          "book_pricing_modes": {
+            "items": {
+              "$ref": "#/components/schemas/PricingMode"
+            },
+            "type": "array",
+            "title": "Book Pricing Modes",
+            "description": "仅限连续竞价的盘口定价方式列表"
+          },
+          "route_reserved_port_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Route Reserved Port Ids",
+            "description": "条件分流节点保留端口身份列表"
+          },
+          "route_reserved_rule_names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Route Reserved Rule Names",
+            "description": "条件分流节点保留固定出口名称列表"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "buy_sizing_modes",
+          "sell_sizing_modes",
+          "rebalance_sizing_modes",
+          "book_pricing_modes",
+          "route_reserved_port_ids",
+          "route_reserved_rule_names"
+        ],
+        "title": "TradeRulesCatalog",
+        "description": "交易数量模式、盘口定价限制及条件分流保留名称目录。"
       },
       "TradeSizing-Input": {
         "properties": {

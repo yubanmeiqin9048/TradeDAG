@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
-import { ApiError } from "@/api/client";
+import { ApiError, type Problem } from "@/api/client";
 import {
   api,
   type DryRunEventSample,
@@ -88,10 +88,10 @@ import {
   removeEdge,
   removeNodes,
   routeInputCapabilities,
-  validate,
   type DraftNode,
   type Edge,
   type Graph,
+  type GraphWarning,
   type NodeConfig,
   type NodeKind,
   type PortDescriptor,
@@ -102,7 +102,6 @@ import {
   ROUTE_MODES,
   addRouteRule,
   connectedRuleImpact,
-  diagnoseGraph,
   removeRouteRule,
   renameRouteRule,
   reorderRouteRules,
@@ -126,6 +125,7 @@ import { NodeForm, type Catalog } from "./node-form";
 
 const MAX_HISTORY = 50;
 const DRAFT_AUTOSAVE_MS = 300;
+const GRAPH_INSPECT_DEBOUNCE_MS = 120;
 
 const MENU_CATEGORIES: ReadonlyArray<{ key: NodeCategory; label: string }> = [
   { key: "trigger", label: "触发" },
@@ -398,8 +398,13 @@ export function GraphEditor({
     return statuses;
   }, [activeDryReport, graph, structuralSnapshot]);
 
-  const check = useAction(api.validateGraph);
+  const check = useAction(api.inspectGraph);
   const save = useAction(api.saveRevision);
+  const [inspection, setInspection] = useState<{ issues: Problem[]; warnings: GraphWarning[] }>({
+    issues: [],
+    warnings: [],
+  });
+  const firstInspectRef = useRef(true);
 
   const formulaDefinitions = formulas.data?.items;
   const catalog: Catalog = {
@@ -411,14 +416,29 @@ export function GraphEditor({
   const kindName = (kind: string) =>
     nodeTypes.find((t) => t.kind === kind)?.name ??
     (kind === "trigger" ? "触发入口" : kind === "trade" ? "交易" : kind);
-  const issues = useMemo(
-    () => validate(structuralSnapshot.graph, formulaDefinitions),
-    [structuralSnapshot, formulaDefinitions],
-  );
-  const warnings = useMemo(
-    () => diagnoseGraph(structuralSnapshot.graph, formulaDefinitions),
-    [structuralSnapshot, formulaDefinitions],
-  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const delay = firstInspectRef.current ? 0 : GRAPH_INSPECT_DEBOUNCE_MS;
+    firstInspectRef.current = false;
+    const run = () => {
+      void api
+        .inspectGraph(wf.workflow_id, structuralSnapshot.graph, controller.signal)
+        .then((res) => {
+          if (controller.signal.aborted || !res) return;
+          setInspection({ issues: res.issues, warnings: res.warnings });
+        })
+        .catch(() => undefined);
+    };
+    const timer = delay > 0 ? setTimeout(run, delay) : null;
+    if (delay === 0) run();
+    return () => {
+      if (timer) clearTimeout(timer);
+      controller.abort();
+    };
+  }, [wf.workflow_id, structuralSnapshot, formulaDefinitions]);
+
+  const { issues, warnings } = inspection;
   const problem = (save.error ?? check.error)?.problem;
   const flagged = new Set(
     [
@@ -653,7 +673,7 @@ export function GraphEditor({
             : undefined;
         if (source && sourcePort && targetPort) {
           const verdict = canConnectPorts(
-            next, source.node_id, sourcePort.port_id, node.node_id, targetPort.port_id, catalog.formulas,
+            next, source.node_id, sourcePort.port_id, node.node_id, targetPort.port_id,
           );
           if (!verdict.ok) {
             toast.error("无法建立连线", verdict.reason);
@@ -838,7 +858,6 @@ export function GraphEditor({
         sourcePortId,
         targetNodeId,
         resolvedTargetPortId,
-        catalog.formulas,
       );
       if (!verdict.ok) {
         toast.error("无法建立连线", verdict.reason);
@@ -1058,13 +1077,18 @@ export function GraphEditor({
 
   const runCheck = async () => {
     const res = await check.run(wf.workflow_id, graph);
-    if (res) {
+    if (!res) return;
+    setInspection({ issues: res.issues, warnings: res.warnings });
+    if (res.valid) {
       setChecked(structure);
-      const warnCount = res.warnings?.length ?? 0;
+      const warnCount = res.warnings.length;
       toast.success(
         "后端校验通过",
         `${graph.nodes.length} 个节点 · ${graph.edges.length} 条连线${warnCount > 0 ? ` · ${warnCount} 项规则警告` : ""}`,
       );
+    } else {
+      setChecked(undefined);
+      toast.error("后端校验未通过", `发现 ${res.issues.length} 个问题`);
     }
   };
 
@@ -1220,11 +1244,10 @@ export function GraphEditor({
         graph,
         insertEdgeTarget,
         nodeTypes.map((t) => t.kind as NodeKind),
-        catalog.formulas,
       ),
     );
     return nodeTypes.filter((t) => allowed.has(t.kind as NodeKind));
-  }, [graph, insertEdgeTarget, nodeTypes, catalog.formulas]);
+  }, [graph, insertEdgeTarget, nodeTypes]);
   const label = (id: string) => {
     const n = graph.nodes.find((x) => x.node_id === id);
     return n ? `${nodeDisplayTitle(n, kindName)} · ${summary(id)}` : id;
@@ -1363,7 +1386,6 @@ export function GraphEditor({
           <Button
             size="sm"
             variant="secondary"
-            disabled={issues.length > 0}
             pending={check.pending}
             pendingText="校验中…"
             onClick={() => void runCheck()}
@@ -1762,6 +1784,7 @@ export function GraphEditor({
                           return counts;
                         })(),
                         onDeleteRule: (portId) => handleRequestDeleteRule(node.node_id, portId),
+                        warnings: warnings.filter((w) => w.node_id === node.node_id),
                         ...routeInputCapabilities(graph, node.node_id),
                       }
                     : undefined

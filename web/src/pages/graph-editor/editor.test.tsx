@@ -476,6 +476,22 @@ it("编辑器按端口接线、即时拒绝非法方向/类型/循环，并支�
     },
   };
 
+  vi.spyOn(api, "inspectGraph").mockImplementation(async (_wid, g) => {
+    const hasSubtrahend = g.edges.some((e) => e.target_node_id === "n-diff" && e.target_port_id === "subtrahend");
+    const issues = hasSubtrahend
+      ? []
+      : [
+          {
+            code: "invalid" as const,
+            message: "至少需要 1 条连线",
+            field: "edges",
+            node_id: "n-diff",
+            port_id: "subtrahend",
+          },
+        ];
+    return { valid: issues.length === 0, issues, warnings: [] };
+  });
+
   const { container } = render(
     <TooltipProvider>
       <GraphEditor wf={WF} revision={rev} nodeTypes={types} onSaved={() => {}} onClose={() => {}} />
@@ -504,7 +520,7 @@ it("编辑器按端口接线、即时拒绝非法方向/类型/循环，并支�
   expect(newEdgeGroup).not.toBeNull();
   expect(screen.getByRole("button", { name: "删除连线" })).toBeInTheDocument();
 
-  const issueBtn = screen.getByRole("button", { name: /排除名单.*至少需要 1 条连线/ });
+  const issueBtn = await screen.findByRole("button", { name: /排除名单.*至少需要 1 条连线/ });
   fireEvent.click(issueBtn);
   const inspector = screen.getByLabelText("检查器");
   expect(inspector).toHaveTextContent("集合运算");
@@ -515,7 +531,9 @@ it("编辑器按端口接线、即时拒绝非法方向/类型/循环，并支�
   fireEvent.pointerDown(src2Out, { button: 0, clientX: 370, clientY: 148 });
   fireEvent.pointerUp(subtrahendIn, { button: 0, clientX: 440, clientY: 88 });
   expect(screen.getByText(/5 节点 · 4 连线/)).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: /排除名单.*至少需要 1 条连线/ })).not.toBeInTheDocument();
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: /排除名单.*至少需要 1 条连线/ })).not.toBeInTheDocument(),
+  );
 });
 
 it("节点库仅提供条件分流而不提供独立筛选，并支持创建、接线双出口、保存后重开", async () => {
@@ -1480,6 +1498,27 @@ it("页面配置排序名次与得分分流及截取，保存重开后保留；�
     },
   };
 
+  vi.spyOn(api, "inspectGraph").mockImplementation(async (_wid, g) => {
+    const sort = g.nodes.find((n) => n.node_id === "n-sort");
+    const routeInFromSort = g.edges.some((e) => e.source_node_id === "n-sort" && e.target_node_id === "n-route");
+    const issues = [];
+    if (!routeInFromSort) {
+      issues.push(
+        { code: "invalid" as const, message: "须有本路径可用的排序依据", field: "value", node_id: "n-route", port_id: "rule-rank" },
+        { code: "invalid" as const, message: "须有本路径可用的排序依据", field: "value", node_id: "n-route", port_id: "rule-score" },
+      );
+    } else if (sort?.config.kind === "sort" && sort.config.method === "lexicographic") {
+      issues.push({
+        code: "invalid" as const,
+        message: "须有本路径可用的排序依据",
+        field: "value",
+        node_id: "n-route",
+        port_id: "rule-score",
+      });
+    }
+    return { valid: issues.length === 0, issues, warnings: [] };
+  });
+
   const { container, unmount } = render(
     <TooltipProvider>
       <GraphEditor wf={WF} revision={baseRev} nodeTypes={types} onSaved={() => {}} onClose={() => {}} />
@@ -1534,9 +1573,11 @@ it("页面配置排序名次与得分分流及截取，保存重开后保留；�
   fireEvent.pointerDown(srcOut, { button: 0, clientX: 360, clientY: 140 });
   fireEvent.pointerUp(routeIn, { button: 0, clientX: 640, clientY: 140 });
 
-  const afterRewire = reopened.getByRole("region", { name: "校验问题" });
-  expect(afterRewire).toHaveTextContent(/原名次前二.*须有本路径可用的排序依据/);
-  expect(afterRewire).toHaveTextContent(/高评分档.*须有本路径可用的排序依据/);
+  await waitFor(() => {
+    const afterRewire = reopened.getByRole("region", { name: "校验问题" });
+    expect(afterRewire).toHaveTextContent(/原名次前二.*须有本路径可用的排序依据/);
+    expect(afterRewire).toHaveTextContent(/高评分档.*须有本路径可用的排序依据/);
+  });
   expect(reopened.getByRole("button", { name: "保存为新修订" })).toBeDisabled();
 
   const routeNode = reopened.container.querySelector("[data-canvas-node='n-route']") as HTMLElement;
@@ -1664,13 +1705,33 @@ test("编辑器展示规则遮蔽非阻断警告且允许保存，调序后警�
     },
   };
 
+  vi.spyOn(api, "inspectGraph").mockImplementation(async (_wid, g) => {
+    const rt = g.nodes.find((n) => n.node_id === "n-rt");
+    const rules = rt?.config.kind === "route" ? rt.config.rules : [];
+    const idx10 = rules.findIndex((r) => r.port_id === "r10");
+    const idx20 = rules.findIndex((r) => r.port_id === "r20");
+    const warnings =
+      idx10 >= 0 && idx20 > idx10
+        ? [
+            {
+              kind: "shadowed" as const,
+              node_id: "n-rt",
+              port_id: "r20",
+              related_port_id: "r10",
+              message: "规则「至少20%」被先前规则「至少10%」确定遮蔽，将永远不会命中",
+            },
+          ]
+        : [];
+    return { valid: true, issues: [], warnings };
+  });
+
   const { container } = render(
     <TooltipProvider>
       <GraphEditor wf={WF} revision={rev} nodeTypes={types} onSaved={() => {}} onClose={() => {}} />
     </TooltipProvider>,
   );
 
-  expect(screen.getByText("1 项警告")).toBeInTheDocument();
+  expect(await screen.findByText("1 项警告")).toBeInTheDocument();
   expect(screen.queryByText(/个问题/)).toBeNull();
 
   const r20Row = container.querySelector("[data-canvas-node='n-rt'] [data-route-row='r20']") as HTMLElement;
@@ -1689,7 +1750,7 @@ test("编辑器展示规则遮蔽非阻断警告且允许保存，调序后警�
     .find((btn) => btn.getAttribute("aria-label") !== "删除规则 至少20%")!;
   fireEvent.click(dupDeleteBtn);
   fireEvent.click(screen.getByRole("button", { name: "上移规则 至少20%" }));
-  expect(screen.queryByText(/项警告/)).toBeNull();
+  await waitFor(() => expect(screen.queryByText(/项警告/)).toBeNull());
   expect(container.querySelector("[data-rule-warning]")).toBeNull();
 });
 

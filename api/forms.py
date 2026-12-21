@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import Field, StrictBool, StrictInt, StrictStr
 
-from contracts.common import PositionKey, Problem, Security, Subject
+from contracts.common import ChangeTopic, PositionKey, Problem, Security, Subject
 from contracts.data import Stamp
 from contracts.dry_run import DryRunSourceKind
 from contracts.execution import Order, Plan
@@ -25,11 +25,15 @@ from contracts.workbench import (
     OverviewUnitPerformance,
 )
 from contracts.workflows import (
+    BuySizingMode,
     Graph,
     GraphWarning,
     OrderEventFacts,
     PortDescriptor,
+    PricingMode,
+    RebalanceSizingMode,
     Run,
+    SellSizingMode,
     WatchlistEventFacts,
     Workflow,
 )
@@ -252,6 +256,7 @@ class StaticFieldItem(Form):
     expression_token: str = Field(description="可直接插入内联表达式的标识文本")
     supports_security_override: bool = Field(default=False, description="是否支持指定参考证券或指数")
     description: str = Field(default="", description="字段业务口径说明")
+    keywords: tuple[str, ...] = Field(default=(), description="用于中文业务补全检索的扩展关键词")
 
 
 class FieldCatalogGroups(Form):
@@ -271,9 +276,40 @@ class FieldCatalogGroups(Form):
     event: tuple[StaticFieldItem, ...] = Field(description="委托事件字段")
 
 
+class FormulaFunctionItem(Form):
+    """
+    公式语言内置函数元数据。
+    """
+
+    name: str = Field(description="函数名")
+    params: tuple[str, ...] = Field(description="参数占位名列表，长度即固定参数个数")
+    min_params: int | None = Field(default=None, description="变长函数最少参数个数；固定参数函数为空")
+    summary: str = Field(description="函数中文用途说明")
+
+
+class FormulaFieldItem(Form):
+    """
+    公式语言内置字段元数据。
+    """
+
+    name: str = Field(description="字段标识符")
+    group: Literal["history", "position", "facts", "extension"] = Field(description="字段分组")
+    summary: str = Field(description="字段中文口径说明")
+    keywords: tuple[str, ...] = Field(default=(), description="中文业务补全检索词")
+
+
+class FormulaKeywordItem(Form):
+    """
+    公式语言内置逻辑关键字元数据。
+    """
+
+    name: str = Field(description="关键字标识")
+    summary: str = Field(description="关键字中文说明")
+
+
 class FormulaLanguageCatalog(Form):
     """
-    公式语言内置符号、函数参数个数及编码目录。
+    公式语言内置符号、函数签名、序列函数及编码目录。
     """
 
     history: tuple[str, ...] = Field(description="历史 K 线序列字段名")
@@ -286,15 +322,68 @@ class FormulaLanguageCatalog(Form):
     arity: dict[str, int] = Field(description="函数名到固定参数个数的映射")
     variadic_min_arity: dict[str, int] = Field(description="变长函数名到最少参数个数的映射")
     text_functions: tuple[str, ...] = Field(description="接收文本字面量参数的函数名")
+    series_functions: tuple[str, ...] = Field(description="依赖历史序列输入的窗口与序列函数名")
+    functions: tuple[FormulaFunctionItem, ...] = Field(description="全部内置函数签名与说明")
+    fields: tuple[FormulaFieldItem, ...] = Field(description="全部内置字段定义与说明")
+    keywords: tuple[FormulaKeywordItem, ...] = Field(description="逻辑关键字列表")
+
+
+class ReferenceIndexItem(Form):
+    """
+    常用参考指数条目。
+    """
+
+    market: Literal["SH", "SZ"] = Field(description="交易所代码")
+    code: str = Field(description="六位指数代码")
+    label: str = Field(description="展示名称")
+
+
+class SecurityRulesCatalog(Form):
+    """
+    沪深普通 A 股与参考指数识别规则目录。
+    """
+
+    sh_stock_prefixes: tuple[str, ...] = Field(description="沪市普通 A 股三位代码前缀")
+    sz_stock_prefixes: tuple[str, ...] = Field(description="深市普通 A 股三位代码前缀")
+    sh_index_prefixes: tuple[str, ...] = Field(description="沪市参考指数三位代码前缀")
+    sz_index_prefixes: tuple[str, ...] = Field(description="深市参考指数三位代码前缀")
+    reference_indices: tuple[ReferenceIndexItem, ...] = Field(description="常用参考指数列表")
+
+
+class TradeRulesCatalog(Form):
+    """
+    交易数量模式、盘口定价限制及条件分流保留名称目录。
+    """
+
+    buy_sizing_modes: tuple[BuySizingMode, ...] = Field(description="买入节点支持的数量方式列表")
+    sell_sizing_modes: tuple[SellSizingMode, ...] = Field(description="卖出节点支持的数量方式列表")
+    rebalance_sizing_modes: tuple[RebalanceSizingMode, ...] = Field(description="调仓节点支持的数量方式列表")
+    book_pricing_modes: tuple[PricingMode, ...] = Field(description="仅限连续竞价的盘口定价方式列表")
+    route_reserved_port_ids: tuple[str, ...] = Field(description="条件分流节点保留端口身份列表")
+    route_reserved_rule_names: tuple[str, ...] = Field(description="条件分流节点保留固定出口名称列表")
 
 
 class FieldCatalogResponse(Form):
     """
-    运行时下发的静态业务字段与公式语言目录，避免前端硬编码或构建期二次生成。
+    运行时下发的静态业务字段、公式语言、事件主题与基础交易规则目录，避免前端硬编码或二次生成。
     """
 
     fields: FieldCatalogGroups = Field(description="按上下文分组的静态业务字段")
     language: FormulaLanguageCatalog = Field(description="公式语言符号与函数目录")
+    change_topics: tuple[ChangeTopic, ...] = Field(description="SSE 变更事件流支持的全部主题")
+    security_rules: SecurityRulesCatalog = Field(description="普通 A 股与参考指数代码识别规则")
+    trade_rules: TradeRulesCatalog = Field(description="交易数量、盘口定价与分流保留规则")
+    builtin_formula_prefix: str = Field(description="内置公式只读模板标识前缀")
+
+
+class GraphInspection(Form):
+    """
+    草稿图静态检查结果：同时返回收集到的校验问题与条件分流非阻断规则诊断警告。
+    """
+
+    valid: bool = Field(description="草稿图是否通过全部后端校验")
+    issues: tuple[Problem, ...] = Field(default=(), description="后端收集到的全部校验问题")
+    warnings: tuple[GraphWarning, ...] = Field(default=(), description="条件分流规则静态诊断警告，不阻止保存")
 
 
 class BatchTrialRequest(Form):

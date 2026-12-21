@@ -8,20 +8,9 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from sqlite3 import Connection
-from typing import Literal
 
-type ChangeTopic = Literal["plans", "orders", "runs", "account", "workflows", "formulas", "watchlists", "status"]
-
-TOPICS: tuple[ChangeTopic, ...] = (
-    "plans",
-    "orders",
-    "runs",
-    "account",
-    "workflows",
-    "formulas",
-    "watchlists",
-    "status",
-)
+from contracts.common import CHANGE_TOPICS as TOPICS
+from contracts.common import ChangeTopic
 
 
 @dataclass(frozen=True)

@@ -42,6 +42,7 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Tip } from "@/components/ui/tooltip";
+import { getTradeRules, useFieldCatalog } from "@/lib/field-catalog";
 import { yuan } from "@/lib/format";
 import { formulaInputRequirement } from "@/lib/formula-language";
 import {
@@ -76,6 +77,7 @@ import {
   type Comparison,
   type ConfirmationRule,
   type FormulaUse,
+  type GraphWarning,
   type InputSpec,
   type NodeConfig,
   type NumericOperand,
@@ -99,7 +101,6 @@ import {
   comparisonText,
   conditionSummary,
   confirmationSummary,
-  diagnoseRouteRules,
   ROUTE_MODES,
   duplicateRouteRule,
   formulaText,
@@ -786,6 +787,8 @@ export interface RouteEditorContext {
   scored?: boolean;
   /** 本路径上游是否提供可用来源策略命中数。 */
   hasStrategyHitCount?: boolean;
+  /** 后端图检查返回给当前条件分流节点的非阻断规则警告。 */
+  warnings?: readonly GraphWarning[];
 }
 
 export function NodeForm({
@@ -1533,29 +1536,32 @@ function WatchlistWriteForm({
   );
 }
 
-const BUY_SIZING_OPTIONS: [TradeSizing["mode"], string][] = [
-  ["fixed_shares", "固定股数"],
-  ["fixed_amount", "固定金额"],
-  ["available_cash_pct", "可用资金比例"],
-  ["total_assets_pct", "总资产比例"],
-  ["equal_batch", "本批等额分配"],
-  ["remaining_quota", "按剩余名额分配"],
-];
+const SIZING_MODE_LABEL: Record<TradeSizing["mode"], string> = {
+  fixed_shares: "固定股数",
+  fixed_amount: "固定金额",
+  available_cash_pct: "可用资金比例",
+  total_assets_pct: "总资产比例",
+  equal_batch: "本批等额分配",
+  remaining_quota: "按剩余名额分配",
+  all: "全部卖出",
+  position_pct: "持仓比例",
+  sellable_pct: "可卖比例",
+  target_shares: "目标股数",
+  target_value: "目标市值",
+  target_weight_pct: "目标仓位比例",
+  equal_weight_batch: "本批等权",
+};
 
-const SELL_SIZING_OPTIONS: [TradeSizing["mode"], string][] = [
-  ["all", "全部卖出"],
-  ["fixed_shares", "固定股数"],
-  ["fixed_amount", "固定金额"],
-  ["position_pct", "持仓比例"],
-  ["sellable_pct", "可卖比例"],
-];
-
-const REBALANCE_SIZING_OPTIONS: [TradeSizing["mode"], string][] = [
-  ["target_shares", "目标股数"],
-  ["target_value", "目标市值"],
-  ["target_weight_pct", "目标仓位比例"],
-  ["equal_weight_batch", "本批等权"],
-];
+function sizingOptionsForAction(action: Of<"trade">["action"]): [TradeSizing["mode"], string][] {
+  const rules = getTradeRules();
+  const modes =
+    action === "buy"
+      ? rules.buy_sizing_modes
+      : action === "sell"
+        ? rules.sell_sizing_modes
+        : rules.rebalance_sizing_modes;
+  return modes.map((mode) => [mode as TradeSizing["mode"], SIZING_MODE_LABEL[mode as TradeSizing["mode"]] ?? mode]);
+}
 
 function sizingDefaultUnit(mode: TradeSizing["mode"]): ValueUnit {
   if (mode === "fixed_shares" || mode === "target_shares") return "shares";
@@ -1606,6 +1612,7 @@ function TradeForm({
   editorContext?: EditorContext;
   onChange: (next: Of<"trade">) => void;
 }) {
+  useFieldCatalog();
   const fields = useAvailableFields(editorContext);
   const scope = c.unit_scope ?? "fixed";
   const ids = c.unit_ids ?? [];
@@ -1616,12 +1623,7 @@ function TradeForm({
   const book = isBookPricingMode(p.mode);
   const offsetMode = p.offset_mode ?? "none";
 
-  const modeOptions =
-    c.action === "buy"
-      ? BUY_SIZING_OPTIONS
-      : c.action === "sell"
-        ? SELL_SIZING_OPTIONS
-        : REBALANCE_SIZING_OPTIONS;
+  const modeOptions = sizingOptionsForAction(c.action);
   const modeLabel = c.action === "buy" ? "买入方式" : c.action === "sell" ? "卖出方式" : "调仓方式";
   const needsValue = sizing.mode !== "all" && sizing.mode !== "remaining_quota";
   const sizingUnit = sizingDefaultUnit(sizing.mode);
@@ -2696,13 +2698,20 @@ function RouteForm({
   const otherCount = outgoingCounts?.get(ROUTE_OTHER_PORT_ID) ?? 0;
   const diagnosticsByPort = useMemo(() => {
     const map = new Map<string, RouteRuleDiagnostic[]>();
-    for (const d of diagnoseRouteRules(c.rules, c.match_mode, formulas)) {
+    for (const d of routeContext?.warnings ?? []) {
+      if (!d.port_id) continue;
+      const item: RouteRuleDiagnostic = {
+        kind: d.kind,
+        port_id: d.port_id,
+        related_port_id: d.related_port_id ?? null,
+        message: d.message,
+      };
       const list = map.get(d.port_id);
-      if (list) list.push(d);
-      else map.set(d.port_id, [d]);
+      if (list) list.push(item);
+      else map.set(d.port_id, [item]);
     }
     return map;
-  }, [c.rules, c.match_mode, formulas]);
+  }, [routeContext?.warnings]);
   const diagnosticBadgeLabel = (kind: RouteRuleDiagnostic["kind"]) =>
     kind === "duplicate" ? "重复" : kind === "contradiction" ? "区间矛盾" : "被遮蔽";
 
@@ -4225,8 +4234,7 @@ function FormulaPicker({
   );
 }
 
-const isBookPricingMode = (mode: Mode) =>
-  mode === "bid" || mode === "ask" || mode === "counterparty" || mode === "same_side";
+const isBookPricingMode = (mode: Mode) => getTradeRules().book_pricing_modes.includes(mode);
 const BOOK_PRICING_DISABLED_SESSIONS = {
   opening_auction: false,
   closing_auction: false,

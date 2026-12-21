@@ -5,10 +5,11 @@
  * 画布卡片、属性面板与图编辑器共用此模块，避免逻辑漂移。
  */
 import type { Definition } from "@/api/resources";
-import { fieldLabel } from "@/lib/field-catalog";
+import { fieldLabel, getTradeRules } from "@/lib/field-catalog";
 import {
   defaultConfirmation,
   emptyConditionGroup,
+  getRouteReservedPortIds,
   isScalarFieldRef,
   isSignalOperand,
   isSignalOutput,
@@ -16,7 +17,6 @@ import {
   outputPorts,
   ROUTE_INCOMPUTABLE_PORT_ID,
   ROUTE_OTHER_PORT_ID,
-  ROUTE_RESERVED_PORT_IDS,
   SET_STAT_LABELS,
   signalComparisonValue,
   type Comparison,
@@ -25,7 +25,6 @@ import {
   type Edge,
   type FormulaUse,
   type Graph,
-  type GraphWarning,
   type NodeConfig,
   type NumericOperand,
   type PortDescriptor,
@@ -47,8 +46,10 @@ export function routeSummary(config: RouteConfig): string {
   return `${mode.label} · ${config.rules.length} 路`;
 }
 
-/** 同一条件分流节点内禁止普通规则使用的固定特殊出口名称。 */
-export const ROUTE_RESERVED_RULE_NAMES: ReadonlySet<string> = new Set(["其他", "不可计算"]);
+/** 同一条件分流节点内禁止普通规则使用的固定特殊出口名称（由后端 field-catalog 统一下发）。 */
+export function getRouteReservedRuleNames(): ReadonlySet<string> {
+  return new Set(getTradeRules().route_reserved_rule_names);
+}
 
 const OP_SIGN: Record<Comparison["operator"], string> = {
   gt: ">",
@@ -209,14 +210,15 @@ export function isRuleConditionConfigured(rule: Pick<RouteRule, "condition">): b
 
 /** 在给定已占用名称集合下生成同节点内唯一且不与固定出口重名的规则名称。 */
 export function uniqueRuleName(base: string, existingNames: ReadonlySet<string>): string {
+  const reserved = getRouteReservedRuleNames();
   const trimmed = base.trim();
-  const root = !trimmed || ROUTE_RESERVED_RULE_NAMES.has(trimmed) ? "规则" : trimmed;
-  if (!existingNames.has(root) && !ROUTE_RESERVED_RULE_NAMES.has(root)) {
+  const root = !trimmed || reserved.has(trimmed) ? "规则" : trimmed;
+  if (!existingNames.has(root) && !reserved.has(root)) {
     return root;
   }
   for (let n = 2; ; n += 1) {
     const candidate = `${root} (${n})`;
-    if (!existingNames.has(candidate) && !ROUTE_RESERVED_RULE_NAMES.has(candidate)) {
+    if (!existingNames.has(candidate) && !reserved.has(candidate)) {
       return candidate;
     }
   }
@@ -230,7 +232,7 @@ export function validateRuleName(
 ): string | null {
   const clean = name.trim();
   if (!clean) return "规则名称不能为空";
-  if (ROUTE_RESERVED_RULE_NAMES.has(clean)) {
+  if (getRouteReservedRuleNames().has(clean)) {
     return `规则名称不能与固定出口「${clean}」重名`;
   }
   const conflict = rules.some((r) => r.port_id !== selfPortId && r.name.trim() === clean);
@@ -259,9 +261,10 @@ export function syncRuleAutoName(
 /** 分配同节点内唯一且不与保留端口冲突的新规则端口身份。 */
 export function allocateRulePortId(rules: readonly RouteRule[]): string {
   const used = new Set(rules.map((r) => r.port_id));
+  const reserved = getRouteReservedPortIds();
   for (;;) {
     const candidate = newId("rule");
-    if (!used.has(candidate) && !ROUTE_RESERVED_PORT_IDS.has(candidate)) {
+    if (!used.has(candidate) && !reserved.has(candidate)) {
       return candidate;
     }
   }
@@ -390,7 +393,7 @@ export function removeRouteRule(
   nodeId: string,
   portId: string,
 ): Graph | null {
-  if (portId === ROUTE_OTHER_PORT_ID || ROUTE_RESERVED_PORT_IDS.has(portId)) {
+  if (portId === ROUTE_OTHER_PORT_ID || getRouteReservedPortIds().has(portId)) {
     return null;
   }
   const node = graph.nodes.find((n) => n.node_id === nodeId);
@@ -459,491 +462,6 @@ export interface RouteRuleDiagnostic {
   port_id: string;
   related_port_id?: string | null;
   message: string;
-}
-
-const FLIP_OP: Record<string, string> = {
-  eq: "eq",
-  ne: "ne",
-  gt: "lt",
-  ge: "le",
-  lt: "gt",
-  le: "ge",
-};
-
-interface Interval {
-  lo: number;
-  loInc: boolean;
-  hi: number;
-  hiInc: boolean;
-}
-
-type NormNode =
-  | { kind: "interval"; operandKey: string; intervals: Interval[] }
-  | { kind: "opaque"; canonicalKey: string }
-  | { kind: "group"; combine: "all" | "any"; items: NormNode[] };
-
-function normNum(v: number): number {
-  return v === 0 ? 0 : v;
-}
-
-function intervalNonEmpty(iv: Interval): boolean {
-  return iv.lo < iv.hi || (iv.lo === iv.hi && iv.loInc && iv.hiInc);
-}
-
-function normalizeIntervals(items: Interval[]): Interval[] {
-  const valid = items.filter(intervalNonEmpty);
-  if (valid.length === 0) return [];
-  valid.sort((a, b) => {
-    if (a.lo !== b.lo) return a.lo - b.lo;
-    if (a.loInc !== b.loInc) return a.loInc ? -1 : 1;
-    if (a.hi !== b.hi) return a.hi - b.hi;
-    if (a.hiInc !== b.hiInc) return a.hiInc ? -1 : 1;
-    return 0;
-  });
-  const merged: Interval[] = [valid[0]!];
-  for (let i = 1; i < valid.length; i++) {
-    const nxt = valid[i]!;
-    const cur = merged[merged.length - 1]!;
-    if (cur.hi > nxt.lo || (cur.hi === nxt.lo && (cur.hiInc || nxt.loInc))) {
-      let hi = cur.hi;
-      let hiInc = cur.hiInc;
-      if (nxt.hi > cur.hi) {
-        hi = nxt.hi;
-        hiInc = nxt.hiInc;
-      } else if (nxt.hi === cur.hi) {
-        hiInc = cur.hiInc || nxt.hiInc;
-      }
-      merged[merged.length - 1] = { lo: cur.lo, loInc: cur.loInc, hi, hiInc };
-    } else {
-      merged.push(nxt);
-    }
-  }
-  return merged;
-}
-
-function intersectIntervals(a: Interval[], b: Interval[]): Interval[] {
-  const out: Interval[] = [];
-  for (const ia of a) {
-    for (const ib of b) {
-      let lo: number;
-      let loInc: boolean;
-      if (ia.lo > ib.lo) {
-        lo = ia.lo;
-        loInc = ia.loInc;
-      } else if (ib.lo > ia.lo) {
-        lo = ib.lo;
-        loInc = ib.loInc;
-      } else {
-        lo = ia.lo;
-        loInc = ia.loInc && ib.loInc;
-      }
-      let hi: number;
-      let hiInc: boolean;
-      if (ia.hi < ib.hi) {
-        hi = ia.hi;
-        hiInc = ia.hiInc;
-      } else if (ib.hi < ia.hi) {
-        hi = ib.hi;
-        hiInc = ib.hiInc;
-      } else {
-        hi = ia.hi;
-        hiInc = ia.hiInc && ib.hiInc;
-      }
-      const iv: Interval = { lo, loInc, hi, hiInc };
-      if (intervalNonEmpty(iv)) out.push(iv);
-    }
-  }
-  return normalizeIntervals(out);
-}
-
-function unionIntervals(a: Interval[], b: Interval[]): Interval[] {
-  return normalizeIntervals([...a, ...b]);
-}
-
-function intervalContains(sup: Interval, sub: Interval): boolean {
-  const loOk = sup.lo < sub.lo || (sup.lo === sub.lo && (sup.loInc || !sub.loInc));
-  const hiOk = sub.hi < sup.hi || (sub.hi === sup.hi && (sup.hiInc || !sub.hiInc));
-  return loOk && hiOk;
-}
-
-function isSubsetIntervals(sub: Interval[], sup: Interval[]): boolean {
-  return sub.every((a) => sup.some((b) => intervalContains(b, a)));
-}
-
-function intervalsFromConstantComparison(
-  operator: string,
-  threshold: number,
-  upper: number | null | undefined,
-): Interval[] | null {
-  if (!Number.isFinite(threshold)) return null;
-  const t = normNum(threshold);
-  switch (operator) {
-    case "eq":
-      return [{ lo: t, loInc: true, hi: t, hiInc: true }];
-    case "ne":
-      return [
-        { lo: -Infinity, loInc: false, hi: t, hiInc: false },
-        { lo: t, loInc: false, hi: Infinity, hiInc: false },
-      ];
-    case "gt":
-      return [{ lo: t, loInc: false, hi: Infinity, hiInc: false }];
-    case "ge":
-      return [{ lo: t, loInc: true, hi: Infinity, hiInc: false }];
-    case "lt":
-      return [{ lo: -Infinity, loInc: false, hi: t, hiInc: false }];
-    case "le":
-      return [{ lo: -Infinity, loInc: false, hi: t, hiInc: true }];
-    case "between": {
-      if (upper == null || !Number.isFinite(upper)) return null;
-      const u = normNum(upper);
-      if (u < t) return null;
-      return [{ lo: t, loInc: true, hi: u, hiInc: true }];
-    }
-    default:
-      return null;
-  }
-}
-
-function canonicalFormulaOperandKey(use: FormulaUse, output: string): string {
-  const params = Object.entries(use.parameters ?? {})
-    .map(([k, v]) => [k, typeof v === "number" ? normNum(v) : v] as const)
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  const inputs = [
-    use.inputs.period,
-    use.inputs.adjustment,
-    Boolean(use.inputs.include_in_progress),
-    Math.trunc(Number(use.inputs.window)),
-  ];
-  const sec = use.security ? `${use.security.market}.${use.security.code}` : null;
-  return JSON.stringify(["formula", use.formula_id, output, params, inputs, sec]);
-}
-
-function canonicalOperandKey(op: NumericOperand): string | null {
-  if (op.kind === "constant") {
-    if (!Number.isFinite(op.value)) return null;
-    return JSON.stringify(["const", normNum(op.value)]);
-  }
-  if (op.kind === "field") {
-    if (!op.field.trim()) return null;
-    const sec = op.security ? `${op.security.market}.${op.security.code}` : null;
-    return JSON.stringify(["field", op.namespace, op.field, op.source_node_id ?? null, op.unit_scope, op.unit_id ?? null, sec]);
-  }
-  if (op.kind === "expression") {
-    if (!op.text.trim()) return null;
-    const sec = op.security ? `${op.security.market}.${op.security.code}` : null;
-    return JSON.stringify(["expression", op.text.trim(), sec, op.input_spec ?? null]);
-  }
-  if (op.kind === "set_stat") {
-    return JSON.stringify(["set_stat", op]);
-  }
-  if (!op.use.formula_id.trim()) return null;
-  return canonicalFormulaOperandKey(op.use, op.output ?? "");
-}
-
-type FormulaOutputsRef = Pick<Definition, "formula_id" | "outputs">;
-
-const SIGNAL_DOMAIN: Interval[] = [
-  { lo: 0, loInc: true, hi: 0, hiInc: true },
-  { lo: 1, loInc: true, hi: 1, hiInc: true },
-];
-
-function buildFormulaOutputsMap(
-  formulas: readonly FormulaOutputsRef[],
-): ReadonlyMap<string, FormulaOutputsRef> {
-  return new Map(formulas.map((f) => [f.formula_id, f]));
-}
-
-function normalizeSingleComparison(
-  left: NumericOperand,
-  comparison: Comparison,
-  formulaMap: ReadonlyMap<string, FormulaOutputsRef>,
-): NormNode | null {
-  if (left.kind !== "constant" && comparison.threshold.kind === "constant") {
-    if (comparison.operator !== "between" || comparison.upper?.kind === "constant") {
-      const opKey = canonicalOperandKey(left);
-      if (!opKey) return null;
-      const upperVal = comparison.upper?.kind === "constant" ? comparison.upper.value : null;
-      let intervals = intervalsFromConstantComparison(
-        comparison.operator,
-        comparison.threshold.value,
-        upperVal,
-      );
-      if (!intervals) return null;
-      if (isSignalOperand(left, formulaMap)) {
-        intervals = intersectIntervals(intervals, SIGNAL_DOMAIN);
-      }
-      return { kind: "interval", operandKey: opKey, intervals };
-    }
-  }
-  if (
-    left.kind === "constant" &&
-    comparison.operator !== "between" &&
-    comparison.threshold.kind !== "constant"
-  ) {
-    const opKey = canonicalOperandKey(comparison.threshold);
-    if (!opKey) return null;
-    const flipped = FLIP_OP[comparison.operator];
-    if (!flipped) return null;
-    let intervals = intervalsFromConstantComparison(flipped, left.value, null);
-    if (!intervals) return null;
-    if (isSignalOperand(comparison.threshold, formulaMap)) {
-      intervals = intersectIntervals(intervals, SIGNAL_DOMAIN);
-    }
-    return { kind: "interval", operandKey: opKey, intervals };
-  }
-
-  let lk = canonicalOperandKey(left);
-  let rk = canonicalOperandKey(comparison.threshold);
-  if (!lk || !rk) return null;
-  if (comparison.operator === "between") {
-    if (!comparison.upper) return null;
-    const uk = canonicalOperandKey(comparison.upper);
-    if (!uk) return null;
-    return { kind: "opaque", canonicalKey: JSON.stringify(["between", lk, rk, uk]) };
-  }
-  let op: string = comparison.operator;
-  if ((op === "eq" || op === "ne") && rk < lk) {
-    [lk, rk] = [rk, lk];
-  } else if (op === "lt" || op === "le") {
-    [lk, rk] = [rk, lk];
-    op = FLIP_OP[op]!;
-  }
-  return { kind: "opaque", canonicalKey: JSON.stringify([op, lk, rk]) };
-}
-
-function boundJson(v: number): number | string {
-  if (v === -Infinity) return "-inf";
-  if (v === Infinity) return "inf";
-  return normNum(v);
-}
-
-function normCanonicalKey(node: NormNode): string {
-  if (node.kind === "interval") {
-    const ivs = node.intervals.map((iv) => [boundJson(iv.lo), iv.loInc, boundJson(iv.hi), iv.hiInc]);
-    return JSON.stringify(["interval", node.operandKey, ivs]);
-  }
-  if (node.kind === "opaque") {
-    return JSON.stringify(["opaque", node.canonicalKey]);
-  }
-  const childKeys = Array.from(new Set(node.items.map(normCanonicalKey))).sort();
-  return JSON.stringify([node.combine, childKeys]);
-}
-
-function combineNodes(
-  combine: "all" | "any",
-  children: NormNode[],
-  contradictions: string[],
-): NormNode {
-  const flat: NormNode[] = [];
-  for (const child of children) {
-    if (child.kind === "group" && child.combine === combine) {
-      flat.push(...child.items);
-    } else {
-      flat.push(child);
-    }
-  }
-
-  const intervalByKey = new Map<string, Interval[]>();
-  const intervalOrder: string[] = [];
-  const others: NormNode[] = [];
-  for (const item of flat) {
-    if (item.kind === "interval") {
-      const prev = intervalByKey.get(item.operandKey);
-      if (!prev) {
-        intervalByKey.set(item.operandKey, item.intervals);
-        intervalOrder.push(item.operandKey);
-      } else {
-        const merged =
-          combine === "all"
-            ? intersectIntervals(prev, item.intervals)
-            : unionIntervals(prev, item.intervals);
-        intervalByKey.set(item.operandKey, merged);
-        if (combine === "all" && merged.length === 0) {
-          contradictions.push(item.operandKey);
-        }
-      }
-    } else {
-      others.push(item);
-    }
-  }
-
-  const dedupOthers: NormNode[] = [];
-  const seenKeys = new Set<string>();
-  for (const item of others) {
-    const k = normCanonicalKey(item);
-    if (!seenKeys.has(k)) {
-      seenKeys.add(k);
-      dedupOthers.push(item);
-    }
-  }
-
-  const mergedItems: NormNode[] = intervalOrder.map((k) => ({
-    kind: "interval" as const,
-    operandKey: k,
-    intervals: intervalByKey.get(k)!,
-  }));
-  mergedItems.push(...dedupOthers);
-  if (mergedItems.length === 1) return mergedItems[0]!;
-  return { kind: "group", combine, items: mergedItems };
-}
-
-function normalizeConditionNode(
-  node: ConditionNode,
-  contradictions: string[],
-  formulaMap: ReadonlyMap<string, FormulaOutputsRef>,
-): NormNode | null {
-  if (node.kind === "compare") {
-    return normalizeSingleComparison(node.left, node.comparison, formulaMap);
-  }
-  if (node.kind === "formula") {
-    if (!node.use.formula_id.trim()) return null;
-    if (node.use.outputs.length === 0) {
-      const params = Object.entries(node.use.parameters ?? {})
-        .map(([k, v]) => [k, normNum(Number(v))] as const)
-        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-      const inputs = [
-        node.use.inputs.period,
-        node.use.inputs.adjustment,
-        Boolean(node.use.inputs.include_in_progress),
-        Math.trunc(Number(node.use.inputs.window)),
-      ];
-      return {
-        kind: "opaque",
-        canonicalKey: JSON.stringify(["filter", node.use.formula_id, params, inputs]),
-      };
-    }
-    const parts: NormNode[] = [];
-    for (const outName of node.use.outputs) {
-      const comparison = node.comparisons[outName];
-      if (!comparison) return null;
-      const singleUse: FormulaUse = { ...node.use, outputs: [outName] };
-      const part = normalizeSingleComparison(
-        { kind: "formula", use: singleUse, output: outName },
-        comparison,
-        formulaMap,
-      );
-      if (!part) return null;
-      parts.push(part);
-    }
-    if (parts.length === 0) return null;
-    if (parts.length === 1) return parts[0]!;
-    return combineNodes(node.combine, parts, contradictions);
-  }
-  if (node.items.length === 0) return null;
-  const children: NormNode[] = [];
-  for (const item of node.items) {
-    const norm = normalizeConditionNode(item, contradictions, formulaMap);
-    if (!norm) return null;
-    children.push(norm);
-  }
-  return combineNodes(node.combine, children, contradictions);
-}
-
-function isUnsatisfiable(node: NormNode): boolean {
-  if (node.kind === "interval") return node.intervals.length === 0;
-  if (node.kind === "opaque") return false;
-  if (node.combine === "all") return node.items.some(isUnsatisfiable);
-  return node.items.length > 0 && node.items.every(isUnsatisfiable);
-}
-
-function implies(sub: NormNode, sup: NormNode): boolean {
-  if (sub.kind === "group" && sub.combine === "any") {
-    return sub.items.every((item) => implies(item, sup));
-  }
-  if (sup.kind === "group" && sup.combine === "all") {
-    return sup.items.every((item) => implies(sub, item));
-  }
-  if (sub.kind === "group" && sub.combine === "all") {
-    if (sup.kind === "group" && sup.combine === "any") {
-      return sup.items.some((item) => implies(sub, item));
-    }
-    return sub.items.some((item) => implies(item, sup));
-  }
-  if (sup.kind === "group" && sup.combine === "any") {
-    return sup.items.some((item) => implies(sub, item));
-  }
-  if (sub.kind === "interval" && sup.kind === "interval" && sub.operandKey === sup.operandKey) {
-    return isSubsetIntervals(sub.intervals, sup.intervals);
-  }
-  return normCanonicalKey(sub) === normCanonicalKey(sup);
-}
-
-/**
- * 对条件分流节点的规则列表执行确定性静态诊断（非阻断，不自动重排，不猜测复杂公式）：
- * 识别简单区间矛盾、重复规则以及同参数同因子的确定遮蔽。
- */
-export function diagnoseRouteRules(
-  rules: readonly RouteRule[],
-  mode: RouteConfig["match_mode"],
-  formulas: readonly FormulaOutputsRef[] = [],
-): RouteRuleDiagnostic[] {
-  const formulaMap = buildFormulaOutputsMap(formulas);
-  const warnings: RouteRuleDiagnostic[] = [];
-  const analyzed: Array<{ rule: RouteRule; norm: NormNode; key: string }> = [];
-  for (const rule of rules) {
-    const contradictions: string[] = [];
-    const norm = normalizeConditionNode(rule.condition, contradictions, formulaMap);
-    if (!norm) continue;
-    const unsat = isUnsatisfiable(norm);
-    if (unsat) {
-      warnings.push({
-        kind: "contradiction",
-        port_id: rule.port_id,
-        related_port_id: null,
-        message: `规则「${rule.name}」存在简单区间矛盾，该规则无法命中`,
-      });
-    } else if (contradictions.length > 0) {
-      warnings.push({
-        kind: "contradiction",
-        port_id: rule.port_id,
-        related_port_id: null,
-        message: `规则「${rule.name}」包含不可同时满足的简单区间条件`,
-      });
-    }
-    const key = normCanonicalKey(norm);
-    const dupOf = analyzed.find((prev) => prev.key === key)?.rule;
-    if (dupOf) {
-      warnings.push({
-        kind: "duplicate",
-        port_id: rule.port_id,
-        related_port_id: dupOf.port_id,
-        message: `规则「${rule.name}」与先前规则「${dupOf.name}」条件重复${mode === "exclusive" ? "，将永远不会命中" : ""}`,
-      });
-    } else if (!unsat && mode === "exclusive") {
-      const shadowedBy = analyzed.find((prev) => implies(norm, prev.norm))?.rule;
-      if (shadowedBy) {
-        warnings.push({
-          kind: "shadowed",
-          port_id: rule.port_id,
-          related_port_id: shadowedBy.port_id,
-          message: `规则「${rule.name}」被先前规则「${shadowedBy.name}」确定遮蔽，将永远不会命中`,
-        });
-      }
-    }
-    analyzed.push({ rule, norm, key });
-  }
-  return warnings;
-}
-
-/** 收集整张工作流草稿所有条件分流节点的非阻断规则诊断警告。 */
-export function diagnoseGraph(
-  g: Graph,
-  formulas: readonly FormulaOutputsRef[] = [],
-): GraphWarning[] {
-  const warnings: GraphWarning[] = [];
-  for (const node of g.nodes) {
-    if (node.config.kind !== "route") continue;
-    for (const d of diagnoseRouteRules(node.config.rules, node.config.match_mode, formulas)) {
-      warnings.push({
-        kind: d.kind,
-        message: d.message,
-        node_id: node.node_id,
-        port_id: d.port_id,
-        related_port_id: d.related_port_id ?? null,
-      });
-    }
-  }
-  return warnings;
 }
 
 /** 递归收集条件树中当前上游路径不支持的标量字段类型（名次/得分/来源策略命中数），按固定顺序去重返回。 */

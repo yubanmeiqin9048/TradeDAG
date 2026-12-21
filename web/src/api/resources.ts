@@ -107,6 +107,11 @@ export type AvailableFieldsRequest = S["AvailableFieldsRequest"];
 export type AvailableFieldsResponse = S["AvailableFieldsResponse"];
 export type StaticFieldItem = S["StaticFieldItem"];
 export type FieldCatalog = S["FieldCatalogResponse"];
+export type FormulaFunctionItem = S["FormulaFunctionItem"];
+export type FormulaFieldItem = S["FormulaFieldItem"];
+export type FormulaKeywordItem = S["FormulaKeywordItem"];
+export type ReferenceIndexItem = S["ReferenceIndexItem"];
+export type GraphInspection = S["GraphInspection"];
 export type WatchlistLifetime = S["WatchlistLifetime"];
 export type WatchlistWriteOperation = S["WatchlistWriteOperation"];
 export type WatchlistSnapshotField = S["WatchlistSnapshotField-Output"];
@@ -285,6 +290,8 @@ export const api = {
     ),
   validateGraph: (id: string, graph: GraphInput) =>
     write<S["Validation"]>("POST", `/workflows/${seg(id)}/validate`, graph),
+  inspectGraph: (id: string, graph: GraphInput, signal?: AbortSignal) =>
+    write<GraphInspection>("POST", `/workflows/${seg(id)}/inspect`, graph, signal),
   dryRunWorkflow: (id: string, body: DryRunRequest) =>
     write<DryRunResponse>("POST", `/workflows/${seg(id)}/dry-run`, body),
   resetDryRunSession: (id: string, sessionId: string) =>
@@ -295,8 +302,8 @@ export const api = {
     query?: Record<string, string | number | boolean | undefined | null>,
     signal?: AbortSignal,
   ) => get<EventSamplesResponse>(`/workflows/${seg(id)}/entries/${seg(entryId)}/event-samples`, query, signal),
-  listAvailableFields: (id: string, body: AvailableFieldsRequest) =>
-    write<AvailableFieldsResponse>("POST", `/workflows/${seg(id)}/fields`, body),
+  listAvailableFields: (id: string, body: AvailableFieldsRequest, signal?: AbortSignal) =>
+    write<AvailableFieldsResponse>("POST", `/workflows/${seg(id)}/fields`, body, signal),
   saveRevision: (id: string, body: SaveGraph) =>
     write<S["SavedRevision"]>("POST", `/workflows/${seg(id)}/revisions`, body),
   revisionImpact: (id: string, body: SaveGraph) =>

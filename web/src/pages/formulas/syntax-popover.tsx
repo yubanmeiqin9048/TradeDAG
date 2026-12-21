@@ -12,7 +12,8 @@ import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { copyText } from "@/lib/clipboard";
-import { FIELD_GROUP_LABELS, FIELDS, FUNCTIONS, KEYWORDS } from "@/lib/formula-language";
+import { useFieldCatalog } from "@/lib/field-catalog";
+import { FIELD_GROUP_LABELS, getFields, getFunctions, getKeywords } from "@/lib/formula-language";
 
 export function SyntaxReferencePopover({
   readOnly,
@@ -24,21 +25,25 @@ export function SyntaxReferencePopover({
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<"functions" | "fields" | "syntax">("functions");
   const [search, setSearch] = useState("");
+  const catalog = useFieldCatalog();
+  const functions = getFunctions();
+  const fields = getFields();
+  const keywords = getKeywords();
   const kw = search.trim().toLowerCase();
 
   const filteredFunctions = useMemo(
     () =>
-      FUNCTIONS.filter(
+      functions.filter(
         (fn) => !kw || fn.name.toLowerCase().includes(kw) || fn.summary.toLowerCase().includes(kw),
       ),
-    [kw],
+    [catalog, functions, kw],
   );
   const filteredFields = useMemo(
     () =>
-      FIELDS.filter(
+      fields.filter(
         (f) => !kw || f.name.toLowerCase().includes(kw) || f.summary.toLowerCase().includes(kw),
       ),
-    [kw],
+    [catalog, fields, kw],
   );
 
   const triggerInsert = async (snippet: string, caretDelta = 0) => {
@@ -67,8 +72,8 @@ export function SyntaxReferencePopover({
             <TabsList aria-label="语法速查分类" className="gap-1 border-0 bg-transparent p-0">
               {(
                 [
-                  ["functions", `函数 ${FUNCTIONS.length}`],
-                  ["fields", `字段 ${FIELDS.length}`],
+                  ["functions", `函数 ${functions.length}`],
+                  ["fields", `字段 ${fields.length}`],
                   ["syntax", "语法"],
                 ] as const
               ).map(([k, label]) => (
@@ -181,7 +186,7 @@ export function SyntaxReferencePopover({
               <div>
                 <p className="font-semibold text-foreground">逻辑与比较</p>
                 <div className="mt-1 flex flex-wrap gap-1.5">
-                  {KEYWORDS.map((k) => (
+                  {keywords.map((k) => (
                     <button
                       key={k.name}
                       type="button"

@@ -20,9 +20,10 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { useAction } from "@/hooks/use-command";
+import { useFieldCatalog } from "@/lib/field-catalog";
 import { formulaInputRequirement, type InputRequirementMode } from "@/lib/formula-language";
-import { marketForCode } from "@/lib/graph";
-import { PROBLEM_CODE_LABEL, REFERENCE_INDICES, TRIAL_STATUS_LABEL } from "@/lib/labels";
+import { isMarketReferenceCode, marketForCode } from "@/lib/graph";
+import { getReferenceIndices, PROBLEM_CODE_LABEL, TRIAL_STATUS_LABEL } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
 import { ADJUST, Field, FormulaErrorBanner, PERIOD } from "./presets-and-refs";
@@ -58,7 +59,7 @@ function parseSecurityList(raw: string): Array<{ market: "SH" | "SZ"; code: stri
       continue;
     }
     if (/^\d{6}$/.test(clean)) {
-      const m = marketForCode(clean) ?? (clean.startsWith("399") ? "SZ" : "SH");
+      const m = marketForCode(clean) ?? (isMarketReferenceCode("SZ", clean) ? "SZ" : "SH");
       const k = `${m}.${clean}`;
       if (!seen.has(k)) {
         seen.add(k);
@@ -84,6 +85,8 @@ export function TrialCard({
   presetFill?: { seq: number; values: Record<string, number> };
   trialRef?: Ref<TrialCardHandle>;
 }) {
+  useFieldCatalog();
+  const referenceIndices = getReferenceIndices();
   const [trialMode, setTrialMode] = useState<TrialMode>("security");
   const [selectedOutputs, setSelectedOutputs] = useState<string[]>(() => def.outputs.map((o) => o.name));
   const [market, setMarket] = useState<"SH" | "SZ">("SH");
@@ -244,7 +247,7 @@ export function TrialCard({
             {trialMode === "security" && (
               <div className="flex flex-wrap items-center gap-1">
                 <span className="text-2xs text-faint">参考指数：</span>
-                {REFERENCE_INDICES.map((idx) => (
+                {referenceIndices.map((idx) => (
                   <button
                     key={`${idx.market}.${idx.code}`}
                     type="button"

@@ -1396,7 +1396,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
           const linkTargetValid = Boolean(
             link &&
               link.fromDir === "out" &&
-              ins.some((p) => canConnectPorts(graph, link.from, link.fromPort, n.node_id, p.port_id, formulas).ok),
+              ins.some((p) => canConnectPorts(graph, link.from, link.fromPort, n.node_id, p.port_id).ok),
           );
           const startNodePointer = (e: PointerEvent, portId?: string) => {
             if (nodeDefersPointerToCanvasPan(e.button, spacePanHeld)) return;
@@ -1523,7 +1523,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                 const topPx = portOffsetYForNode(n, port.port_id, "in", graph.edges, hasRunPorts);
                 const isConnected = connectedIn.has(port.port_id);
                 const dropCheck = link
-                  ? canConnectPorts(graph, link.from, link.fromPort, n.node_id, port.port_id, formulas)
+                  ? canConnectPorts(graph, link.from, link.fromPort, n.node_id, port.port_id)
                   : undefined;
                 const validDrop = Boolean(dropCheck?.ok);
                 const dropHint = dropCheck && !dropCheck.ok ? dropCheck.reason : port.label;

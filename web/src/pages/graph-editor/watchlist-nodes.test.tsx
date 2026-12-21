@@ -1,13 +1,12 @@
 import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { Watchlist } from "@/api/resources";
+import type { AvailableField, Watchlist } from "@/api/resources";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { getFieldCatalog } from "@/lib/field-catalog";
 import {
-  collectAvailableFieldsLocal,
   defaultComputedField,
   defaultConfig,
-  validate,
   type DraftNode,
   type Graph,
   type NodeConfig,
@@ -55,50 +54,8 @@ describe("Watchlist & WatchlistWrite nodes", () => {
     vi.restoreAllMocks();
   });
 
-  it("exposes watchlist fields locally when downstream of WatchlistNode and validates missing watchlist", () => {
-    const graph: Graph = {
-      nodes: [
-        makeNode("t1", defaultConfig("trigger")),
-        makeNode("wl", { kind: "watchlist", watchlist_id: "wl-1" }),
-        makeNode("flt", {
-          kind: "route",
-          match_mode: "exclusive",
-          show_other: false,
-          show_incomputable: false,
-          unit_ids: [],
-          rules: [
-            {
-              port_id: "r1",
-              name: "涨过入池价",
-              custom_name: false,
-              pass_mode: "every_match",
-              condition: {
-                kind: "group",
-                combine: "all",
-                items: [
-                  {
-                    kind: "compare",
-                    left: { kind: "field", namespace: "market", field: "last", unit_scope: "current" },
-                    comparison: {
-                      operator: "gt",
-                      threshold: { kind: "field", namespace: "watchlist", field: "entry_price", unit_scope: "current" },
-                    },
-                  },
-                ],
-              },
-            },
-          ],
-        }),
-      ],
-      edges: [
-        { edge_id: "e1", source_node_id: "t1", source_port_id: "start", target_node_id: "wl", target_port_id: "start", kind: "start" },
-        { edge_id: "e2", source_node_id: "wl", source_port_id: "out", target_node_id: "flt", target_port_id: "in", kind: "data" },
-      ],
-    };
-
-    expect(validate(graph)).toEqual([]);
-    const fields = collectAvailableFieldsLocal(graph, "flt");
-    const wlFields = fields.filter((f) => f.namespace === "watchlist").map((f) => f.field);
+  it("exposes watchlist fields from backend field-catalog", () => {
+    const wlFields = getFieldCatalog().fields.watchlist.map((f) => f.field);
     expect(wlFields).toEqual([
       "entry_price",
       "entry_rank",
@@ -106,18 +63,6 @@ describe("Watchlist & WatchlistWrite nodes", () => {
       "days_in_watchlist",
       "elapsed_seconds_in_watchlist",
     ]);
-
-    const badGraph: Graph = {
-      ...graph,
-      nodes: [
-        graph.nodes[0]!,
-        makeNode("wl", { kind: "watchlist", watchlist_id: "" }),
-        graph.nodes[2]!,
-      ],
-    };
-    expect(validate(badGraph)).toContainEqual(
-      expect.objectContaining({ node_id: "wl", field: "watchlist_id" }),
-    );
   });
 
   it("auto-detects upstream computed fields in WatchlistWriteNode and toggles selection via checkboxes", () => {
@@ -147,6 +92,36 @@ describe("Watchlist & WatchlistWrite nodes", () => {
         { edge_id: "e3", source_node_id: "cmp", source_port_id: "out", target_node_id: "wr", target_port_id: "in", kind: "data" },
       ],
     });
+    const upstreamFields: AvailableField[] = [
+      {
+        namespace: "computed",
+        field: "early_strength",
+        label: "early_strength",
+        display_label: "early_strength",
+        category: "computed",
+        unit: "number",
+        expression_token: "early_strength",
+        source_node_id: "cmp",
+        source_label: null,
+        disambiguate_source: false,
+        supports_security_override: false,
+        description: "命名计算字段",
+      },
+      {
+        namespace: "computed",
+        field: "ma_bias",
+        label: "ma_bias",
+        display_label: "ma_bias",
+        category: "computed",
+        unit: "number",
+        expression_token: "ma_bias",
+        source_node_id: "cmp",
+        source_label: null,
+        disambiguate_source: false,
+        supports_security_override: false,
+        description: "命名计算字段",
+      },
+    ];
     const onChange = vi.fn((next: NodeConfig) => {
       config = next;
     });
@@ -156,7 +131,7 @@ describe("Watchlist & WatchlistWrite nodes", () => {
           config={config}
           catalog={CATALOG}
           inputs={[]}
-          editorContext={{ nodeId: "wr", graph: buildGraph(config) }}
+          editorContext={{ nodeId: "wr", graph: buildGraph(config), availableFields: upstreamFields }}
           onChange={onChange}
         />
       </TooltipProvider>
@@ -227,13 +202,6 @@ describe("Watchlist & WatchlistWrite nodes", () => {
         { edge_id: "e2", source_node_id: "src", source_port_id: "out", target_node_id: "wr", target_port_id: "in", kind: "data" },
       ],
     });
-    expect(validate(buildGraph(config))).toContainEqual(
-      expect.objectContaining({ node_id: "wr", field: "capture_fields" }),
-    );
-    expect(
-      validate(buildGraph({ ...config, operation: "remove" })),
-    ).toEqual([]);
-
     const onChange = vi.fn((next: NodeConfig) => {
       config = next;
     });
@@ -243,7 +211,7 @@ describe("Watchlist & WatchlistWrite nodes", () => {
           config={config}
           catalog={CATALOG}
           inputs={[]}
-          editorContext={{ nodeId: "wr", graph: buildGraph(config) }}
+          editorContext={{ nodeId: "wr", graph: buildGraph(config), availableFields: [] }}
           onChange={onChange}
         />
       </TooltipProvider>,

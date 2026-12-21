@@ -7,9 +7,7 @@ import {
   defaultConfig,
   fieldRefOperand,
   setStatOperand,
-  validate,
   type ComputeNode,
-  type Graph,
   type NodeConfig,
   type SortNode,
   type TakeNode,
@@ -164,81 +162,5 @@ describe("Ticket #271 集合统计、组合排序与截取 UI", () => {
       expect(latest.fields[0].value.stat).toBe("share_of_sum");
       expect(latest.fields[0].value.target).not.toBeNull();
     }
-  });
-
-  it("本地图校验拦截负 top_n 与多单元未指定单元的持仓排序，放行固定单元排序", () => {
-    const baseNodes = [
-      {
-        node_id: "trg",
-        name: "",
-        x: 0,
-        y: 0,
-        enabled: true,
-        config: {
-          kind: "trigger" as const,
-          name: "入口",
-          schedule: { mode: "manual" as const },
-          run_seconds: 300,
-          result_seconds: 60,
-          plan_seconds: 60,
-        },
-      },
-      {
-        node_id: "pos",
-        name: "",
-        x: 100,
-        y: 0,
-        enabled: true,
-        config: { kind: "positions" as const, unit_ids: ["u1", "u2"] },
-      },
-    ];
-    const edges = [
-      { edge_id: "e1", source_node_id: "trg", source_port_id: "start", target_node_id: "pos", target_port_id: "start", kind: "start" as const },
-      { edge_id: "e2", source_node_id: "pos", source_port_id: "out", target_node_id: "s1", target_port_id: "in", kind: "data" as const },
-    ];
-
-    const badGraph: Graph = {
-      nodes: [
-        ...baseNodes,
-        {
-          node_id: "s1",
-          name: "",
-          x: 200,
-          y: 0,
-          enabled: true,
-          config: {
-            kind: "sort",
-            method: "single",
-            top_n: -1,
-            terms: [{ value: fieldRefOperand("position", "shares", { unit_scope: "current" }), direction: "descending", weight: 1 }],
-          },
-        },
-      ],
-      edges,
-    };
-    const badIssues = validate(badGraph, []);
-    expect(badIssues.some((i) => i.node_id === "s1" && i.field === "top_n")).toBe(true);
-    expect(badIssues.some((i) => i.node_id === "s1" && i.message.includes("多单元"))).toBe(true);
-
-    const okGraph: Graph = {
-      nodes: [
-        ...baseNodes,
-        {
-          node_id: "s1",
-          name: "",
-          x: 200,
-          y: 0,
-          enabled: true,
-          config: {
-            kind: "sort",
-            method: "single",
-            top_n: 3,
-            terms: [{ value: fieldRefOperand("position", "shares", { unit_scope: "fixed", unit_id: "u1" }), direction: "descending", weight: 1 }],
-          },
-        },
-      ],
-      edges,
-    };
-    expect(validate(okGraph, [])).toEqual([]);
   });
 });

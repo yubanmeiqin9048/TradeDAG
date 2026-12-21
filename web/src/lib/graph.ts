@@ -1,11 +1,10 @@
 /**
- * 工作流图草稿与本地校验。规则与 scheduler/graph.py 的 analyze 一致，用于保存前在画布上就地提示；
- * 后端仍是最终裁决，校验或保存返回的 Problem 按 node_id / edge_id 定位回画布。
- * 与后端不同：收集全部问题而不是在第一处停止；目录可用时校验公式的适用范围与输出选择。
+ * 工作流图草稿、端口描述、连线结构检查、子图操作与自动排版。
+ * 完整语义校验、规则诊断与可用字段目录统一由后端 /inspect 与 /fields 裁决。
  */
-import type { AvailableField, Definition, FieldCatalog, StaticFieldItem } from "@/api/resources";
+import type { Definition } from "@/api/resources";
 import type { components } from "@/api/schema";
-import { getFieldCatalog } from "@/lib/field-catalog";
+import { getSecurityRules, getTradeRules } from "@/lib/field-catalog";
 
 type S = components["schemas"];
 
@@ -60,47 +59,19 @@ export type TradeNodeConfig = Extract<NodeConfig, { kind: "trade" }>;
 
 export const ROUTE_OTHER_PORT_ID = "other";
 export const ROUTE_INCOMPUTABLE_PORT_ID = "incomputable";
-export const ROUTE_RESERVED_PORT_IDS = new Set(["in", ROUTE_OTHER_PORT_ID, ROUTE_INCOMPUTABLE_PORT_ID]);
 
-export type TradeEligibility = "eligible" | "restricted" | "mixed";
-
-export interface Issue {
-  message: string;
-  field: string;
-  node_id?: string;
-  edge_id?: string;
-  entry_id?: string;
-  port_id?: string;
+/** 同一条件分流节点保留的固定端口 ID 集合（由后端 field-catalog 统一下发）。 */
+export function getRouteReservedPortIds(): ReadonlySet<string> {
+  return new Set(getTradeRules().route_reserved_port_ids);
 }
 
-type Context = "candidate" | "position";
+export type TradeEligibility = "eligible" | "restricted" | "mixed";
 
 interface InputBinding {
   edge_id: string;
   source_node_id: string;
   source_port_id: string;
   target_port_id: string;
-}
-
-export interface ComputedFieldMeta {
-  source_node_id: string;
-  source_node_name: string;
-  name: string;
-  unit: ValueUnit;
-}
-
-interface Step {
-  context: Context;
-  hasHoldings: boolean;
-  holdingUnitIds: Set<string>;
-  hasStrategyHitCount: boolean;
-  hasWatchlist: boolean;
-  ranked: boolean;
-  scored: boolean;
-  rankDataBacked: boolean;
-  defaultEligibility: TradeEligibility;
-  portEligibilities: Map<string, TradeEligibility>;
-  computedFields: ComputedFieldMeta[];
 }
 
 export function newId(prefix: string): string {
@@ -587,21 +558,23 @@ export function isStart(kind: NodeKind): boolean {
 const STOCKS_DATA_TYPES: Array<"stocks"> = ["stocks"];
 
 /**
- * 识别普通 A 股代码对应的沪深市场；非受支持代码返回 undefined。
+ * 识别普通 A 股代码对应的沪深市场；非受支持代码返回 undefined（前缀由后端 field-catalog 下发）。
  */
 export function marketForCode(code: string): "SH" | "SZ" | undefined {
   if (!/^\d{6}$/.test(code)) return undefined;
-  if (/^(?:600|601|603|605|688)/.test(code)) return "SH";
-  if (/^(?:000|001|002|003|300|301)/.test(code)) return "SZ";
+  const rules = getSecurityRules();
+  if (rules.sh_stock_prefixes.some((p) => code.startsWith(p))) return "SH";
+  if (rules.sz_stock_prefixes.some((p) => code.startsWith(p))) return "SZ";
   return undefined;
 }
 
-/** 识别行情参考证券（普通 A 股或沪深常见指数，如 SH.000300、SH.000001、SZ.399001、SZ.399006）。 */
+/** 识别行情参考证券（普通 A 股或沪深常见指数，前缀由后端 field-catalog 下发）。 */
 export function isMarketReferenceCode(market: "SH" | "SZ", code: string): boolean {
   if (!/^\d{6}$/.test(code)) return false;
   if (marketForCode(code) === market) return true;
-  if (market === "SH" && /^(?:000|880)/.test(code)) return true;
-  if (market === "SZ" && /^399/.test(code)) return true;
+  const rules = getSecurityRules();
+  if (market === "SH" && rules.sh_index_prefixes.some((p) => code.startsWith(p))) return true;
+  if (market === "SZ" && rules.sz_index_prefixes.some((p) => code.startsWith(p))) return true;
   return false;
 }
 
@@ -955,7 +928,6 @@ export function canConnectPorts(
   sourcePortId: string,
   targetNodeId: string,
   targetPortId: string,
-  formulas: readonly FormulaCatalogEntry[] = [],
 ): ConnectCheck {
   const sourceNode = g.nodes.find((n) => n.node_id === sourceNodeId);
   const targetNode = g.nodes.find((n) => n.node_id === targetNodeId);
@@ -1014,8 +986,7 @@ export function canConnectPorts(
       target_node_id: targetNodeId,
       target_port_id: targetPortId,
     };
-    const byFormula = new Map(formulas.map((f) => [f.formula_id, f]));
-    if (createsIllegalRestrictedTrade({ nodes: g.nodes, edges: [...g.edges, candidateEdge] }, byFormula)) {
+    if (createsIllegalRestrictedTrade({ nodes: g.nodes, edges: [...g.edges, candidateEdge] })) {
       return { ok: false, reason: "不可计算出口成员未经有效替代判断，不能直接连接交易节点" };
     }
   }
@@ -1194,7 +1165,6 @@ export function insertableKindsForEdge(
   g: Graph,
   edge: Edge,
   candidateKinds: readonly NodeKind[],
-  formulas?: readonly FormulaCatalogEntry[],
 ): NodeKind[] {
   if (edge.kind !== "data") return [];
   const src = g.nodes.find((n) => n.node_id === edge.source_node_id);
@@ -1227,7 +1197,6 @@ export function insertableKindsForEdge(
       srcPort.port_id,
       probeNode.node_id,
       inPorts[0]!.port_id,
-      formulas,
     );
     if (!firstLeg.ok) continue;
     const withFirstEdge: Graph = {
@@ -1250,7 +1219,6 @@ export function insertableKindsForEdge(
       outPort.port_id,
       tgt.node_id,
       tgtPort.port_id,
-      formulas,
     );
     if (secondLeg.ok) result.push(kind);
   }
@@ -1355,211 +1323,7 @@ export function reachableNodes(g: Pick<Graph, "edges" | "nodes">, entries: strin
   return reachable;
 }
 
-const finite = (v: unknown) => typeof v === "number" && Number.isFinite(v);
-const decimal = (v: unknown): number | null => {
-  if (v === null || v === undefined || v === "") return null;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : NaN;
-};
-type FormulaCatalogEntry = Pick<Definition, "formula_id" | "outputs"> & Partial<Pick<Definition, "text">>;
-
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-let cachedRegexCatalog: FieldCatalog | null = null;
-let cachedDataSymbolRe: RegExp | null = null;
-let cachedUnscopedPositionExprRe: RegExp | null = null;
-
-function ensureCatalogRegexes(): { dataSymbolRe: RegExp; unscopedPositionExprRe: RegExp } {
-  const catalog = getFieldCatalog();
-  if (cachedRegexCatalog !== catalog || !cachedDataSymbolRe || !cachedUnscopedPositionExprRe) {
-    cachedRegexCatalog = catalog;
-    const dataSymbols = [
-      ...catalog.language.history,
-      ...catalog.language.current_symbols,
-      ...catalog.language.fact_symbols,
-      ...catalog.language.position,
-      ...catalog.language.event_fields,
-      ...catalog.language.text_functions,
-      "DYNAINFO",
-      "FINANCE",
-      "BARSCOUNT",
-      "BARSLASTCOUNT",
-    ];
-    cachedDataSymbolRe = new RegExp(
-      `(?:^|[^\\p{L}\\p{N}_])(?:${dataSymbols.map(escapeRegExp).join("|")})(?![\\p{L}\\p{N}_])`,
-      "iu",
-    );
-    const posSymbols = [...catalog.fields.position.map((f) => f.expression_token), "POSITION_"];
-    cachedUnscopedPositionExprRe = new RegExp(`(?:${posSymbols.map(escapeRegExp).join("|")})`, "i");
-  }
-  return { dataSymbolRe: cachedDataSymbolRe, unscopedPositionExprRe: cachedUnscopedPositionExprRe };
-}
-
-function exprHasMemberData(expr: string): boolean {
-  const cleaned = expr.replace(/\{[^}]*\}/g, " ").replace(/'[^'\r\n]*'|"[^"\r\n]*"/g, "''");
-  return ensureCatalogRegexes().dataSymbolRe.test(cleaned);
-}
-
-/**
- * 静态识别所选公式输出是否仅依赖字面量/参数常量（不引用行情、辅助事实、证券代码或持仓字段）。
- * 无法读取公式文本时按非纯常量处理，交由后端最终裁决。
- */
-export function isConstantOnlyFormulaUse(
-  use: FormulaUse,
-  formulas: ReadonlyMap<string, FormulaCatalogEntry>,
-): boolean {
-  const text = formulas.get(use.formula_id)?.text;
-  if (!text) return false;
-  const noComments = text.replace(/\{[^}]*\}/g, " ");
-  if (!exprHasMemberData(noComments)) return true;
-
-  const statements = noComments
-    .split(";")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  const defs = new Map<string, string>();
-  let trailing = "";
-  for (const stmt of statements) {
-    const match = stmt.match(/^([^\W\d]\w*)\s*:?=\s*([\s\S]+)$|^([^\W\d]\w*)\s*:\s*([\s\S]+)$/u);
-    if (match) {
-      const name = (match[1] ?? match[3] ?? "").toUpperCase();
-      const body = match[2] ?? match[4] ?? "";
-      defs.set(name, body);
-    } else {
-      trailing = stmt;
-    }
-  }
-
-  const roots = use.outputs.length > 0 ? use.outputs.map((o) => o.toUpperCase()) : [null];
-  const hasData = (body: string, visited: Set<string>): boolean => {
-    if (exprHasMemberData(body)) return true;
-    const cleaned = body.replace(/'[^'\r\n]*'|"[^"\r\n]*"/g, "''");
-    const ids = cleaned.match(/[^\W\d]\w*/gu) ?? [];
-    for (const raw of ids) {
-      const key = raw.toUpperCase();
-      if (!visited.has(key) && defs.has(key)) {
-        visited.add(key);
-        if (hasData(defs.get(key)!, visited)) return true;
-      }
-    }
-    return false;
-  };
-
-  for (const root of roots) {
-    const body = root === null ? trailing : defs.get(root);
-    if (body === undefined) return false;
-    if (hasData(body, new Set(root === null ? [] : [root]))) return false;
-  }
-  return true;
-}
-
-function operandIsReal(
-  op: NumericOperand,
-  rankDataBacked: boolean,
-  formulas: ReadonlyMap<string, FormulaCatalogEntry>,
-): boolean {
-  if (op.kind === "constant") return false;
-  if (op.kind === "field") {
-    if (op.namespace === "sort" && (op.field === "rank" || op.field === "score")) return rankDataBacked;
-    return true;
-  }
-  if (op.kind === "expression") return Boolean(op.text.trim());
-  if (op.kind === "set_stat") {
-    if (op.stat === "count") return false;
-    if (op.stat === "match_count" || op.stat === "match_ratio") {
-      return Boolean(op.condition && op.condition.items.length > 0);
-    }
-    return Boolean(op.target && operandIsReal(op.target, rankDataBacked, formulas));
-  }
-  return !isConstantOnlyFormulaUse(op.use, formulas);
-}
-
-function comparisonHasRealOperand(
-  comparison: Comparison,
-  rankDataBacked: boolean,
-  formulas: ReadonlyMap<string, FormulaCatalogEntry>,
-): boolean {
-  if (operandIsReal(comparison.threshold, rankDataBacked, formulas)) return true;
-  if (comparison.upper != null && operandIsReal(comparison.upper, rankDataBacked, formulas)) return true;
-  return false;
-}
-
-function conditionLifts(
-  cond: Exclude<ConditionNode, { kind: "group" }>,
-  rankDataBacked: boolean,
-  formulas: ReadonlyMap<string, FormulaCatalogEntry>,
-  forOther: boolean,
-): boolean {
-  if (cond.kind === "compare") {
-    return (
-      operandIsReal(cond.left, rankDataBacked, formulas) ||
-      comparisonHasRealOperand(cond.comparison, rankDataBacked, formulas)
-    );
-  }
-  if (cond.use.outputs.length === 0) return !isConstantOnlyFormulaUse(cond.use, formulas);
-  const flags = cond.use.outputs
-    .filter((name) => name in cond.comparisons)
-    .map(
-      (name) =>
-        !isConstantOnlyFormulaUse({ ...cond.use, outputs: [name] }, formulas) ||
-        comparisonHasRealOperand(cond.comparisons[name]!, rankDataBacked, formulas),
-    );
-  if (!flags.length) return !isConstantOnlyFormulaUse(cond.use, formulas);
-  if (forOther) {
-    return cond.combine === "all" ? flags.every(Boolean) : flags.some(Boolean);
-  }
-  return cond.combine === "all" ? flags.some(Boolean) : flags.every(Boolean);
-}
-
-function nodeLiftsMatch(
-  cond: ConditionNode,
-  rankDataBacked: boolean,
-  formulas: ReadonlyMap<string, FormulaCatalogEntry>,
-): boolean {
-  if (cond.kind === "group") {
-    const flags = cond.items.map((item) => nodeLiftsMatch(item, rankDataBacked, formulas));
-    return cond.combine === "all" ? flags.some(Boolean) : flags.length > 0 && flags.every(Boolean);
-  }
-  return conditionLifts(cond, rankDataBacked, formulas, false);
-}
-
-function nodeLiftsOther(
-  cond: ConditionNode,
-  rankDataBacked: boolean,
-  formulas: ReadonlyMap<string, FormulaCatalogEntry>,
-): boolean {
-  if (cond.kind === "group") {
-    const flags = cond.items.map((item) => nodeLiftsOther(item, rankDataBacked, formulas));
-    return cond.combine === "all" ? flags.length > 0 && flags.every(Boolean) : flags.some(Boolean);
-  }
-  return conditionLifts(cond, rankDataBacked, formulas, true);
-}
-
-function ruleLiftsMatch(
-  rule: RouteRule,
-  rankDataBacked: boolean,
-  formulas: ReadonlyMap<string, FormulaCatalogEntry>,
-): boolean {
-  return nodeLiftsMatch(rule.condition, rankDataBacked, formulas);
-}
-
-function ruleLiftsOther(
-  rule: RouteRule,
-  rankDataBacked: boolean,
-  formulas: ReadonlyMap<string, FormulaCatalogEntry>,
-): boolean {
-  return nodeLiftsOther(rule.condition, rankDataBacked, formulas);
-}
-
-function portEligibilityOf(step: Step | undefined, portId: string): TradeEligibility {
-  if (!step) return "eligible";
-  return step.portEligibilities.get(portId) ?? step.defaultEligibility;
-}
-
-function createsIllegalRestrictedTrade(
-  g: Pick<Graph, "nodes" | "edges">,
-  formulas: ReadonlyMap<string, FormulaCatalogEntry>,
-): boolean {
+function createsIllegalRestrictedTrade(g: Pick<Graph, "nodes" | "edges">): boolean {
   const nodes = new Map(g.nodes.map((n) => [n.node_id, n]));
   const dataInputs = new Map<string, InputBinding[]>([...nodes.keys()].map((k) => [k, []]));
   const parents = new Map<string, string[]>([...nodes.keys()].map((k) => [k, []]));
@@ -1582,344 +1346,63 @@ function createsIllegalRestrictedTrade(
 
   const degree = new Map([...parents].map(([k, v]) => [k, v.length]));
   const queue = [...nodes.keys()].filter((k) => !degree.get(k));
-  const steps = new Map<string, Step>();
+  const defaultElig = new Map<string, TradeEligibility>();
+  const portElig = new Map<string, Map<string, TradeEligibility>>();
+  const eligOf = (nodeId: string, portId: string): TradeEligibility =>
+    portElig.get(nodeId)?.get(portId) ?? defaultElig.get(nodeId) ?? "eligible";
 
   while (queue.length) {
     const k = queue.shift()!;
     const n = nodes.get(k)!;
     const c = n.config;
     const ins = dataInputs.get(k)!;
-    let defaultEligibility: TradeEligibility = "eligible";
-    let rankDataBacked = false;
-    const portEligibilities = new Map<string, TradeEligibility>();
+    let nextDefault: TradeEligibility = "eligible";
+    const nextPorts = new Map<string, TradeEligibility>();
 
     if (c.kind === "set" && ins.length > 0) {
-      const inElig = ins.map((inp) => portEligibilityOf(steps.get(inp.source_node_id), inp.source_port_id));
+      const inElig = ins.map((inp) => eligOf(inp.source_node_id, inp.source_port_id));
       if (c.operation === "union") {
-        defaultEligibility = inElig.every((e) => e === "eligible")
+        nextDefault = inElig.every((e) => e === "eligible")
           ? "eligible"
           : inElig.every((e) => e === "restricted")
             ? "restricted"
             : "mixed";
       } else if (c.operation === "intersection") {
-        defaultEligibility = inElig.some((e) => e === "restricted")
+        nextDefault = inElig.some((e) => e === "restricted")
           ? "restricted"
           : inElig.some((e) => e === "mixed")
             ? "mixed"
             : "eligible";
       } else {
         const minInp = ins.find((inp) => inp.target_port_id === "minuend");
-        defaultEligibility = minInp ? portEligibilityOf(steps.get(minInp.source_node_id), minInp.source_port_id) : "eligible";
+        nextDefault = minInp ? eligOf(minInp.source_node_id, minInp.source_port_id) : "eligible";
       }
     } else if (c.kind === "route") {
       const prevInp = ins[0];
-      const prevStep = prevInp ? steps.get(prevInp.source_node_id) : undefined;
-      const prevElig = prevInp ? portEligibilityOf(prevStep, prevInp.source_port_id) : "eligible";
-      rankDataBacked = prevStep?.rankDataBacked ?? false;
+      const prevElig = prevInp ? eligOf(prevInp.source_node_id, prevInp.source_port_id) : "eligible";
       for (const rule of c.rules) {
-        const lifts = ruleLiftsMatch(rule, rankDataBacked, formulas);
-        portEligibilities.set(rule.port_id, prevElig === "eligible" || lifts ? "eligible" : prevElig);
+        nextPorts.set(rule.port_id, "eligible");
       }
-      const liftsOther = c.rules.some((r) => ruleLiftsOther(r, rankDataBacked, formulas));
-      portEligibilities.set(ROUTE_OTHER_PORT_ID, prevElig === "eligible" || liftsOther ? "eligible" : prevElig);
-      portEligibilities.set(ROUTE_INCOMPUTABLE_PORT_ID, "restricted");
-      defaultEligibility = prevElig;
-    } else if (c.kind === "compute") {
+      nextPorts.set(ROUTE_OTHER_PORT_ID, "eligible");
+      nextPorts.set(ROUTE_INCOMPUTABLE_PORT_ID, "restricted");
+      nextDefault = prevElig;
+    } else if (c.kind === "compute" || c.kind === "sort" || c.kind === "take") {
       const prevInp = ins[0];
-      const prevStep = prevInp ? steps.get(prevInp.source_node_id) : undefined;
-      defaultEligibility = prevInp ? portEligibilityOf(prevStep, prevInp.source_port_id) : "eligible";
-      rankDataBacked = prevStep?.rankDataBacked ?? false;
-    } else if (c.kind === "sort") {
-      const prevInp = ins[0];
-      defaultEligibility = prevInp ? portEligibilityOf(steps.get(prevInp.source_node_id), prevInp.source_port_id) : "eligible";
-      rankDataBacked = c.terms.some((t) => {
-        if (t.weight <= 0) return false;
-        const val = sortTermValue(t);
-        return val ? operandIsReal(val, false, formulas) : false;
-      });
-    } else if (c.kind === "take") {
-      const prevInp = ins[0];
-      const prevStep = prevInp ? steps.get(prevInp.source_node_id) : undefined;
-      defaultEligibility = prevInp ? portEligibilityOf(prevStep, prevInp.source_port_id) : "eligible";
-      rankDataBacked = prevStep?.rankDataBacked ?? false;
+      nextDefault = prevInp ? eligOf(prevInp.source_node_id, prevInp.source_port_id) : "eligible";
     } else if (c.kind === "trade" || c.kind === "cancel") {
       const prevInp = ins[0];
-      const prevElig = prevInp ? portEligibilityOf(steps.get(prevInp.source_node_id), prevInp.source_port_id) : "eligible";
+      const prevElig = prevInp ? eligOf(prevInp.source_node_id, prevInp.source_port_id) : "eligible";
       if (prevElig === "restricted") return true;
     }
 
-    steps.set(k, {
-      context: c.kind === "positions" || c.kind === "open_orders" ? "position" : "candidate",
-      hasHoldings: c.kind === "positions" || c.kind === "open_orders",
-      holdingUnitIds: new Set(),
-      hasStrategyHitCount: c.kind === "source",
-      hasWatchlist: c.kind === "watchlist",
-      ranked: false,
-      scored: false,
-      rankDataBacked,
-      defaultEligibility,
-      portEligibilities,
-      computedFields: [],
-    });
+    defaultElig.set(k, nextDefault);
+    portElig.set(k, nextPorts);
     for (const child of children.get(k)!) {
       degree.set(child, degree.get(child)! - 1);
       if (!degree.get(child)) queue.push(child);
     }
   }
   return false;
-}
-
-function formulaUseIssue(
-  use: FormulaUse,
-  formulas: ReadonlyMap<string, FormulaCatalogEntry>,
-  kind: "route" | "sort",
-): string | null {
-  if (!use.formula_id.trim()) return kind === "route" ? "须选择公式" : "须选择公式与输出";
-  const outputCount = formulas.get(use.formula_id)?.outputs.length;
-  if (outputCount === 0) {
-    if (kind === "sort") return "仅筛选公式不能用于排序";
-    if (use.outputs.length > 0) return "仅筛选公式不选择命名输出";
-  }
-  // 未加载到定义时，仅判断引用结构；由后端确认空输出是否适用于所选公式。
-  const outputsRequired = kind === "sort" || (outputCount ?? 0) > 0;
-  if (
-    (outputsRequired && use.outputs.length === 0) ||
-    use.outputs.some((name) => !name.trim()) ||
-    new Set(use.outputs).size !== use.outputs.length
-  ) {
-    return "须选择公式与输出";
-  }
-  return null;
-}
-
-function validateSignalComparison(
-  comparison: Comparison,
-  portId: string,
-  at: (message: string, field: string, port_id?: string) => void,
-) {
-  if (signalComparisonValue(comparison) === null) {
-    at("信号输出仅支持判断是或否", "comparisons", portId);
-  }
-}
-
-function validateOperand(
-  op: NumericOperand,
-  portId: string,
-  prev: Step,
-  at: (message: string, field: string, port_id?: string) => void,
-  formulas: ReadonlyMap<string, FormulaCatalogEntry>,
-  allowSignal = true,
-  rejectUnscopedPosition = false,
-) {
-  if (op.kind === "constant") {
-    if (!finite(op.value)) at("常量数值无效", "comparisons", portId);
-    return;
-  }
-  if (op.kind === "set_stat") {
-    if (op.stat === "count") {
-      if (op.target != null || op.condition != null) {
-        at("成员数统计不需要目标值或条件", "stat", portId);
-      }
-    } else if (op.stat === "match_count" || op.stat === "match_ratio") {
-      if (op.target != null) at("条件计数与占比统计不能指定数值目标", "target", portId);
-      if (!op.condition) {
-        at("条件计数与占比统计必须配置条件组", "condition", portId);
-      } else {
-        validateConditionGroup(op.condition, portId, prev, at, formulas);
-      }
-    } else {
-      if (op.condition != null) at("数值集合统计不能指定条件组", "condition", portId);
-      if (!op.target) {
-        at("数值集合统计必须指定目标值来源", "target", portId);
-      } else {
-        validateOperand(op.target, portId, prev, at, formulas, true, rejectUnscopedPosition);
-      }
-    }
-    if (op.fallback != null && typeof op.fallback !== "number") {
-      validateOperand(op.fallback, portId, prev, at, formulas, false, rejectUnscopedPosition);
-    }
-    return;
-  }
-  if (op.kind === "field") {
-    if (!op.field.trim()) {
-      at("字段引用不能为空", "value", portId);
-      return;
-    }
-    if (op.security && !isMarketReferenceCode(op.security.market, op.security.code)) {
-      at(`参考证券 ${op.security.market}.${op.security.code} 不受支持`, "security", portId);
-    }
-    if (op.namespace === "source") {
-      if (!prev.hasStrategyHitCount) {
-        at("当前输入缺少来源策略命中数字段，须先接入选股来源", "value", portId);
-      }
-      return;
-    }
-    if (op.namespace === "watchlist" || op.namespace === "watchlist_field") {
-      if (!prev.hasWatchlist) {
-        at("当前输入缺少股票池入池快照，须先接入股票池节点", "value", portId);
-      }
-      return;
-    }
-    if (op.namespace === "sort") {
-      if ((op.field === "score" && !prev.scored) || (op.field === "rank" && !prev.ranked)) {
-        at("须有本路径可用的排序依据", "value", portId);
-      }
-      return;
-    }
-    if (
-      op.namespace === "unit" ||
-      op.namespace === "position" ||
-      op.namespace === "trade" ||
-      op.namespace === "open_order"
-    ) {
-      if (op.unit_scope === "fixed") {
-        if (!op.unit_id?.trim()) at("固定引用单元时必须指定交易单元", "comparisons", portId);
-      } else if (rejectUnscopedPosition) {
-        at("多单元持仓排序不能直接引用未指定单元的持仓字段，请指定固定单元或先用计算节点生成综合值", "terms", portId);
-      } else if (!prev.hasHoldings && prev.holdingUnitIds.size === 0) {
-        at("当前输入缺少明确交易单元归属，请先接入持仓、在途委托或在筛选中指定交易单元", "comparisons", portId);
-      }
-      return;
-    }
-    if (op.namespace === "computed") {
-      const matching = prev.computedFields.filter((f) => f.name === op.field);
-      if (matching.length === 0) {
-        at(`上游不存在计算字段「${op.field}」`, "value", portId);
-      } else if (matching.length > 1 && !op.source_node_id) {
-        at(`存在多个同名计算字段「${op.field}」，请指定来源节点`, "value", portId);
-      } else if (op.source_node_id && !matching.some((f) => f.source_node_id === op.source_node_id)) {
-        at(`指定来源节点不包含计算字段「${op.field}」`, "value", portId);
-      }
-    }
-    if (op.fallback != null && typeof op.fallback !== "number") {
-      validateOperand(op.fallback, portId, prev, at, formulas, false, rejectUnscopedPosition);
-    }
-    return;
-  }
-  if (op.kind === "expression") {
-    if (!op.text.trim()) {
-      at("表达式不能为空", "text", portId);
-    }
-    if (rejectUnscopedPosition && ensureCatalogRegexes().unscopedPositionExprRe.test(op.text)) {
-      at("多单元持仓排序不能直接引用未指定单元的持仓字段，请指定固定单元或先用计算节点生成综合值", "terms", portId);
-    }
-    if (op.security && !isMarketReferenceCode(op.security.market, op.security.code)) {
-      at(`参考证券 ${op.security.market}.${op.security.code} 不受支持`, "security", portId);
-    }
-    if (op.fallback != null && typeof op.fallback !== "number") {
-      validateOperand(op.fallback, portId, prev, at, formulas, false, rejectUnscopedPosition);
-    }
-    return;
-  }
-  if (!op.use.formula_id.trim()) {
-    at("公式操作数须选择公式", "comparisons", portId);
-    return;
-  }
-  const sec = op.security ?? op.use.security;
-  if (sec && !isMarketReferenceCode(sec.market, sec.code)) {
-    at(`参考证券 ${sec.market}.${sec.code} 不受支持`, "security", portId);
-  }
-  for (const paramVal of Object.values(op.use.parameters ?? {})) {
-    if (typeof paramVal !== "number") {
-      validateOperand(paramVal, portId, prev, at, formulas, false);
-    }
-  }
-  if (op.fallback != null && typeof op.fallback !== "number") {
-    validateOperand(op.fallback, portId, prev, at, formulas, false);
-  }
-  const def = formulas.get(op.use.formula_id);
-  const outName = (op.output ?? "").trim();
-  if (!outName) {
-    if (def && def.outputs.length > 0 && op.use.outputs.length > 0) {
-      at("公式操作数须选择单个命名输出且与引用一致", "comparisons", portId);
-    }
-    return;
-  }
-  if (op.use.outputs.length !== 1 || op.use.outputs[0] !== outName) {
-    at("公式操作数须选择单个命名输出且与引用一致", "comparisons", portId);
-    return;
-  }
-  if (def && def.outputs.length > 0 && !def.outputs.some((o) => o.name === outName)) {
-    at("所选公式输出不存在", "comparisons", portId);
-    return;
-  }
-  if (!allowSignal && isSignalOutput(def, outName)) {
-    at("信号输出不能作为数值比较的右操作数或区间端点", "comparisons", portId);
-  }
-}
-
-function validateComparison(
-  comparison: Comparison,
-  portId: string,
-  prev: Step,
-  at: (message: string, field: string, port_id?: string) => void,
-  formulas: ReadonlyMap<string, FormulaCatalogEntry>,
-) {
-  validateOperand(comparison.threshold, portId, prev, at, formulas, false);
-  const upper = comparison.upper ?? null;
-  if (comparison.operator === "between") {
-    if (upper === null) {
-      at("闭区间须配置上限操作数", "comparisons", portId);
-      return;
-    }
-    validateOperand(upper, portId, prev, at, formulas, false);
-    if (
-      comparison.threshold.kind === "constant" &&
-      upper.kind === "constant" &&
-      finite(comparison.threshold.value) &&
-      finite(upper.value) &&
-      upper.value < comparison.threshold.value
-    ) {
-      at("闭区间上限不能小于下限", "comparisons", portId);
-    }
-  } else if (upper !== null) {
-    at("仅闭区间运算符支持上限", "comparisons", portId);
-  }
-}
-
-function validateConditionGroup(
-  group: ConditionGroup,
-  portId: string,
-  prev: Step,
-  at: (message: string, field: string, port_id?: string) => void,
-  formulas: ReadonlyMap<string, FormulaCatalogEntry>,
-) {
-  if (!group.items.length) {
-    at("条件组至少需要一个条件或子条件组", "conditions", portId);
-    return;
-  }
-  for (const cond of group.items) {
-    if (cond.kind === "group") {
-      validateConditionGroup(cond, portId, prev, at, formulas);
-      continue;
-    }
-    if (cond.kind === "compare") {
-      validateOperand(cond.left, portId, prev, at, formulas, true);
-      if (isSignalOperand(cond.left, formulas)) {
-        validateSignalComparison(cond.comparison, portId, at);
-        validateOperand(cond.comparison.threshold, portId, prev, at, formulas, false);
-      } else {
-        validateComparison(cond.comparison, portId, prev, at, formulas);
-      }
-      continue;
-    }
-    const useIssue = formulaUseIssue(cond.use, formulas, "route");
-    if (useIssue) at(useIssue, "use", portId);
-    const names = Object.keys(cond.comparisons);
-    if (names.length !== cond.use.outputs.length || names.some((name) => !cond.use.outputs.includes(name))) {
-      at("每个选定输出必须且只能配置一条比较规则", "comparisons", portId);
-    }
-    if (!useIssue && cond.use.outputs.length === 0 && cond.combine !== "all") {
-      at("仅筛选公式无需组合输出", "combine", portId);
-    }
-    for (const [outName, comparison] of Object.entries(cond.comparisons)) {
-      if (isSignalFormulaOutput(cond.use.formula_id, outName, formulas)) {
-        validateSignalComparison(comparison, portId, at);
-      } else {
-        validateComparison(comparison, portId, prev, at, formulas);
-      }
-    }
-  }
 }
 
 /** 推导指定节点上游输入所具备的排序名次与排序得分能力，供条件编辑器按能力门控操作数选项。 */
@@ -1982,752 +1465,10 @@ export function routeInputCapabilities(
   return parent ? outputOf(parent.source_node_id) : { ranked: false, scored: false, hasStrategyHitCount: false };
 }
 
-function configIssues(n: DraftNode, prev: Step, out: Issue[], formulas: ReadonlyMap<string, FormulaCatalogEntry>) {
-  const c = n.config;
-  const at = (message: string, field: string, port_id?: string) =>
-    out.push(port_id ? { message, field, node_id: n.node_id, port_id } : { message, field, node_id: n.node_id });
-  if (c.kind === "compute") {
-    if (!c.fields.length) {
-      at("计算节点至少需要一个计算项", "fields");
-      return;
-    }
-    const localNames = new Set<string>();
-    const progressive: Step = { ...prev, computedFields: [...prev.computedFields] };
-    const nodeName = (n.name ?? "").trim() || "计算";
-    for (const item of c.fields) {
-      if (item.kind === "field") {
-        const clean = item.name.trim();
-        if (!clean) {
-          at("计算字段名称不能为空", "fields");
-        } else if (localNames.has(clean)) {
-          at(`同一计算节点内字段名称「${clean}」重复`, "fields");
-        } else {
-          localNames.add(clean);
-        }
-        validateOperand(item.value, "out", progressive, at, formulas, true);
-        if (clean) {
-          progressive.computedFields = deduplicateComputedMeta([
-            ...progressive.computedFields,
-            { source_node_id: n.node_id, source_node_name: nodeName, name: clean, unit: item.unit },
-          ]);
-        }
-      } else {
-        if (!item.use.formula_id.trim()) {
-          at("多输出公式项须选择公式", "fields");
-        } else {
-          const sec = item.use.security;
-          if (sec && !isMarketReferenceCode(sec.market, sec.code)) {
-            at(`参考证券 ${sec.market}.${sec.code} 不受支持`, "security");
-          }
-          for (const paramVal of Object.values(item.use.parameters ?? {})) {
-            if (typeof paramVal !== "number") {
-              validateOperand(paramVal, "out", progressive, at, formulas, false);
-            }
-          }
-          const aliases = item.aliases ?? {};
-          const emittedNames = item.use.outputs.length
-            ? item.use.outputs.map((o) => (aliases[o] ?? o).trim())
-            : [(aliases["信号"] ?? "信号").trim()];
-          for (const nm of emittedNames) {
-            if (!nm) {
-              at("公式输出别名不能为空", "fields");
-            } else if (localNames.has(nm)) {
-              at(`同一计算节点内字段名称「${nm}」重复`, "fields");
-            } else {
-              localNames.add(nm);
-              progressive.computedFields = deduplicateComputedMeta([
-                ...progressive.computedFields,
-                { source_node_id: n.node_id, source_node_name: nodeName, name: nm, unit: "number" },
-              ]);
-            }
-          }
-        }
-        if (item.fallback != null && typeof item.fallback !== "number") {
-          validateOperand(item.fallback, "out", progressive, at, formulas, false);
-        }
-      }
-    }
-  } else if (c.kind === "route") {
-    if (!c.rules.length) at("条件分流至少需要一条普通规则", "rules");
-    const routeUnits = c.unit_ids ?? [];
-    if (routeUnits.length && (new Set(routeUnits).size !== routeUnits.length || routeUnits.some((u) => !u.trim()))) {
-      at("筛选指定的交易单元不能重复或为空", "unit_ids");
-    }
-    const routeStep: Step = routeUnits.length
-      ? { ...prev, context: "position", holdingUnitIds: new Set(routeUnits) }
-      : prev;
-    const seenPorts = new Set<string>();
-    const seenNames = new Set<string>(["其他", "不可计算"]);
-    for (const rule of c.rules) {
-      if (!rule.port_id.trim() || ROUTE_RESERVED_PORT_IDS.has(rule.port_id) || seenPorts.has(rule.port_id)) {
-        at("规则端口身份为空、重复或与保留端口冲突", "ports", rule.port_id);
-      } else {
-        seenPorts.add(rule.port_id);
-      }
-      const cleanName = rule.name.trim();
-      if (!cleanName) {
-        at("规则名称不能为空", "rules", rule.port_id);
-      } else if (seenNames.has(cleanName)) {
-        at("同一节点内的规则名称不能重复或与固定出口重名", "rules", rule.port_id);
-      } else {
-        seenNames.add(cleanName);
-      }
-      if (rule.confirmation?.mode === "consecutive_count" && rule.confirmation.count < 1) {
-        at("连续满足次数须为正整数", "rules", rule.port_id);
-      }
-      if (rule.confirmation?.mode === "duration_seconds" && rule.confirmation.seconds <= 0) {
-        at("持续满足秒数须大于 0", "rules", rule.port_id);
-      }
-      validateConditionGroup(rule.condition, rule.port_id, routeStep, at, formulas);
-    }
-  } else if (c.kind === "sort") {
-    if (c.top_n != null && (!Number.isInteger(c.top_n) || c.top_n < 0)) {
-      at("截取数量不能为负", "top_n");
-    }
-    if (
-      !c.terms.length ||
-      (c.method === "single" && c.terms.length !== 1) ||
-      c.terms.some((t) => !finite(t.weight) || t.weight < 0) ||
-      !c.terms.some((t) => t.weight > 0)
-    ) {
-      at("排序项、方向或权重无效", "terms");
-    }
-    const rejectUnscoped = prev.holdingUnitIds.size > 1;
-    for (const t of c.terms) {
-      const val = sortTermValue(t);
-      if (!val) {
-        at("每个排序项须配置排序值或公式输出", "terms");
-      } else if (val.kind === "formula") {
-        const useIssue = formulaUseIssue(val.use, formulas, "sort");
-        if (useIssue) at(useIssue, "terms");
-        if (val.use.outputs.length > 1) at("每个排序项须选择一个输出", "terms");
-        const sec = val.security ?? val.use.security;
-        if (sec && !isMarketReferenceCode(sec.market, sec.code)) {
-          at(`参考证券 ${sec.market}.${sec.code} 不受支持`, "security");
-        }
-        for (const paramVal of Object.values(val.use.parameters ?? {})) {
-          if (typeof paramVal !== "number") {
-            validateOperand(paramVal, "out", prev, at, formulas, false, rejectUnscoped);
-          }
-        }
-      } else {
-        validateOperand(val, "out", prev, at, formulas, true, rejectUnscoped);
-      }
-    }
-  } else if (c.kind === "take") {
-    if (!Number.isInteger(c.count) || c.count < 0)
-      at("截取数量不能为负", "count");
-  } else if (c.kind === "watchlist_write") {
-    if (!c.watchlist_id.trim()) at("须选择目标股票池", "watchlist_id");
-    const cap = c.capture_fields ?? [];
-    if (cap.length) {
-      const cleaned = cap.map((name) => name.trim());
-      if (cleaned.some((name) => !name) || new Set(cleaned).size !== cleaned.length) {
-        at("显式捕获字段名不能为空或重复", "capture_fields");
-      } else if (c.operation !== "remove") {
-        const availableNames = new Set(prev.computedFields.map((item) => item.name));
-        const missing = cleaned.filter((name) => !availableNames.has(name));
-        if (missing.length) {
-          at(`上游不存在捕获字段「${missing.join("、")}」`, "capture_fields");
-        }
-      }
-    }
-  } else if (c.kind === "trade") {
-    const scope = c.unit_scope ?? "fixed";
-    const ids = c.unit_ids ?? [];
-    if (scope === "inherit") {
-      if (!prev.hasHoldings && prev.holdingUnitIds.size === 0) {
-        at("当前输入缺少交易单元归属，请改为指定交易单元或从持仓路径接入", "edges");
-      }
-      if (ids.length > 0) {
-        at("沿用输入归属时不能同时指定交易单元列表", "unit_ids");
-      }
-    } else if (!ids.length || new Set(ids).size !== ids.length || ids.some((u) => !u.trim())) {
-      at("须明确选择不同的交易单元", "unit_ids");
-    }
-    const s = c.sizing;
-    const tradePrev =
-      scope === "fixed" && ids.length > 0
-        ? { ...prev, hasHoldings: true, hasUnitScope: true }
-        : prev;
-    const BUY_MODES = new Set([
-      "fixed_shares",
-      "fixed_amount",
-      "available_cash_pct",
-      "total_assets_pct",
-      "equal_batch",
-      "remaining_quota",
-    ]);
-    const SELL_MODES = new Set(["all", "fixed_shares", "fixed_amount", "position_pct", "sellable_pct"]);
-    const REBALANCE_MODES = new Set(["target_shares", "target_value", "target_weight_pct", "equal_weight_batch"]);
-    if (!s) {
-      at("请设置交易数量方式", "sizing");
-    } else {
-      if (c.action === "buy" && !BUY_MODES.has(s.mode)) {
-        at("买入节点不支持当前数量方式", "sizing");
-      } else if (c.action === "sell" && !SELL_MODES.has(s.mode)) {
-        at("卖出节点不支持当前数量方式", "sizing");
-      } else if (c.action === "rebalance" && !REBALANCE_MODES.has(s.mode)) {
-        at("调仓节点不支持当前数量方式", "sizing");
-      }
-      const valSpec = tradeSizingValue(s);
-      if (s.mode === "all" || s.mode === "remaining_quota") {
-        if (s.shares != null || s.value != null) {
-          at("全部卖出与按剩余名额分配无需填写数值", "sizing");
-        }
-      } else if (!valSpec) {
-        at("请填写交易数量、金额或比例", "sizing");
-      } else {
-        validateOperand(valSpec, "in", tradePrev, at, formulas, false);
-        if (valSpec.kind === "constant") {
-          const v = valSpec.value;
-          if (!Number.isFinite(v)) {
-            at("交易数量或比例须为有限数值", "sizing");
-          } else if (s.mode === "fixed_shares" && (!Number.isInteger(v) || v <= 0)) {
-            at("固定股数须为正整数", "sizing");
-          } else if (s.mode === "fixed_amount" && v <= 0) {
-            at("固定金额须大于 0", "sizing");
-          } else if (
-            (s.mode === "available_cash_pct" ||
-              s.mode === "total_assets_pct" ||
-              s.mode === "equal_batch" ||
-              s.mode === "position_pct" ||
-              s.mode === "sellable_pct" ||
-              s.mode === "equal_weight_batch") &&
-            (v <= 0 || v > 1)
-          ) {
-            at("比例须在 0% 到 100% 之间（不含 0%）", "sizing");
-          } else if (s.mode === "target_shares" && (!Number.isInteger(v) || v < 0)) {
-            at("调仓目标股数须为非负整数", "sizing");
-          } else if (s.mode === "target_value" && v < 0) {
-            at("调仓目标市值不能为负", "sizing");
-          } else if (s.mode === "target_weight_pct" && (v < 0 || v > 1)) {
-            at("目标仓位比例须在 0% 到 100% 之间", "sizing");
-          }
-        }
-      }
-      if (c.action !== "rebalance") {
-        if (s.direction && s.direction !== "both") {
-          at("仅调仓节点可限制调仓方向", "sizing");
-        }
-        if (s.min_delta != null) {
-          at("仅调仓节点可设置最小调整差额", "sizing");
-        }
-      } else if (s.min_delta != null) {
-        validateOperand(s.min_delta, "in", tradePrev, at, formulas, false);
-        if (s.min_delta.kind === "constant") {
-          const mv = s.min_delta.value;
-          if (!Number.isFinite(mv) || mv <= 0) {
-            at("最小调整差额阈值须大于 0", "sizing");
-          } else if ((s.min_delta_unit ?? "amount") === "weight_pct" && mv > 1) {
-            at("最小调整仓位比例须在 0% 到 100% 之间", "sizing");
-          }
-        }
-      }
-    }
-    if (c.max_buy_count != null) {
-      if (c.action !== "buy") {
-        at("仅买入节点可设置本次最多买入证券数", "max_buy_count");
-      } else if (!Number.isInteger(c.max_buy_count) || c.max_buy_count <= 0) {
-        at("本次最多买入证券数须为正整数", "max_buy_count");
-      }
-    }
-    const r = c.rule ?? defaultRule(c.action);
-    const p = r.pricing ?? defaultPricing(c.action);
-    const rank = p.rank ?? null;
-    const price = decimal(p.price);
-    const offsetMode = p.offset_mode ?? "none";
-    const offsetVal = decimal(p.offset_value);
-    if (offsetMode === "none") {
-      if (offsetVal !== null && offsetVal !== 0) {
-        at("未启用价格偏移时偏移量须为 0", "pricing");
-      }
-    } else if (offsetMode === "amount") {
-      if (offsetVal === null || !Number.isFinite(offsetVal)) {
-        at("金额偏移量无效", "pricing");
-      }
-    } else if (offsetVal === null || !Number.isFinite(offsetVal) || offsetVal <= -1) {
-      at("比例偏移量须大于 -100%", "pricing");
-    }
-    if (p.mode === "bid" || p.mode === "ask") {
-      if (
-        rank === null ||
-        ![1, 2, 3, 4, 5].includes(rank) ||
-        price !== null ||
-        p.value != null ||
-        r.pre_submit ||
-        r.opening_auction ||
-        r.closing_auction
-      ) {
-        at("盘口定价仅限连续竞价有效档位", "pricing");
-      }
-    } else if (p.mode === "counterparty" || p.mode === "same_side") {
-      if (
-        (rank !== null && ![1, 2, 3, 4, 5].includes(rank)) ||
-        price !== null ||
-        p.value != null ||
-        r.pre_submit ||
-        r.opening_auction ||
-        r.closing_auction
-      ) {
-        at("对手方或同侧盘口定价仅限连续竞价 1 至 5 档", "pricing");
-      }
-    } else if (p.mode === "fixed") {
-      if (rank !== null || p.value != null || price === null || !Number.isFinite(price) || price <= 0) {
-        at("固定价格须为正数", "pricing");
-      }
-    } else if (p.mode === "field") {
-      if (rank !== null || price !== null || p.value?.kind !== "field") {
-        at("字段定价须选择有效字段引用", "pricing");
-      }
-    } else if (p.mode === "formula") {
-      if (rank !== null || price !== null || (p.value?.kind !== "formula" && p.value?.kind !== "expression")) {
-        at("公式定价须选择有效公式输出或表达式", "pricing");
-      }
-    } else if (rank !== null || price !== null || p.value != null) {
-      at("参考价定价不能同时填写档位、固定价或动态来源", "pricing");
-    }
-  } else if (c.kind === "cancel") {
-    const scope = c.unit_scope ?? "inherit";
-    const ids = c.unit_ids ?? [];
-    if (scope === "inherit") {
-      if (!prev.hasHoldings && prev.holdingUnitIds.size === 0) {
-        at("当前输入缺少交易单元归属，请改为指定交易单元或从持仓、在途委托路径接入", "edges");
-      }
-      if (ids.length > 0) {
-        at("沿用输入归属时不能同时指定交易单元列表", "unit_ids");
-      }
-    } else if (!ids.length || new Set(ids).size !== ids.length || ids.some((u) => !u.trim())) {
-      at("须明确选择不同的交易单元", "unit_ids");
-    }
-  }
-}
-
-const BEIJING_CLOCK_PATTERN = /^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/;
-
 /** 判断指定入口覆盖的路径是否包含交易执行节点；纯选股路径返回 false，以便隐藏计划期限。 */
 export function entryHasTradePath(g: Graph, entryId: string): boolean {
   const covered = reachableNodes(g, [entryId]);
   return g.nodes.some((n) => covered.has(n.node_id) && n.config.kind === "trade");
-}
-
-/** 返回全部问题；空数组表示本地校验通过。 */
-export function validate(g: Graph, formulas: readonly FormulaCatalogEntry[] = []): Issue[] {
-  const out: Issue[] = [];
-  const byFormula = new Map(formulas.map((formula) => [formula.formula_id, formula]));
-
-  const nodes = new Map<string, DraftNode>();
-  const portsByNode = new Map<string, Map<string, PortDescriptor>>();
-  for (const n of g.nodes) {
-    if (!n.node_id.trim() || nodes.has(n.node_id)) {
-      out.push({
-        message: "节点标识为空或重复",
-        field: "node_id",
-        node_id: n.node_id,
-      });
-      continue;
-    }
-    if (!finite(n.x) || !finite(n.y)) {
-      out.push({
-        message: "画布坐标必须是有限数值",
-        field: finite(n.x) ? "y" : "x",
-        node_id: n.node_id,
-      });
-    }
-    nodes.set(n.node_id, n);
-    const portMap = new Map<string, PortDescriptor>();
-    for (const p of nodePorts(n.config)) {
-      portMap.set(p.port_id, p);
-    }
-    portsByNode.set(n.node_id, portMap);
-  }
-
-  const incomingByPort = new Map<string, Edge[]>();
-  const outgoingByPort = new Map<string, Edge[]>();
-  const dataInputs = new Map<string, InputBinding[]>([...nodes.keys()].map((k) => [k, []]));
-  const parents = new Map<string, string[]>([...nodes.keys()].map((k) => [k, []]));
-  const children = new Map<string, string[]>([...nodes.keys()].map((k) => [k, []]));
-  const seenEdgeIds = new Set<string>();
-  const seenPortPairs = new Set<string>();
-  const portKey = (nodeId: string, portId: string) => `${nodeId}\0${portId}`;
-
-  for (const e of g.edges) {
-    const a = e.source_node_id;
-    const spId = e.source_port_id;
-    const b = e.target_node_id;
-    const tpId = e.target_port_id;
-    if (!e.edge_id.trim() || seenEdgeIds.has(e.edge_id) || !nodes.has(a) || !nodes.has(b)) {
-      out.push({
-        message: "连线标识为空、重复或节点不存在",
-        field: "edges",
-        edge_id: e.edge_id,
-      });
-      continue;
-    }
-    seenEdgeIds.add(e.edge_id);
-
-    const sourcePort = portsByNode.get(a)?.get(spId);
-    if (!sourcePort) {
-      out.push({
-        message: "起点输出端口不存在",
-        field: "source_port_id",
-        node_id: a,
-        edge_id: e.edge_id,
-        port_id: spId,
-      });
-      continue;
-    }
-    if (sourcePort.direction !== "out") {
-      out.push({
-        message: "连线起点必须是输出端口",
-        field: "source_port_id",
-        node_id: a,
-        edge_id: e.edge_id,
-        port_id: spId,
-      });
-      continue;
-    }
-
-    const targetPort = portsByNode.get(b)?.get(tpId);
-    if (!targetPort) {
-      out.push({
-        message: "终点输入端口不存在",
-        field: "target_port_id",
-        node_id: b,
-        edge_id: e.edge_id,
-        port_id: tpId,
-      });
-      continue;
-    }
-    if (targetPort.direction !== "in") {
-      out.push({
-        message: "连线终点必须是输入端口",
-        field: "target_port_id",
-        node_id: b,
-        edge_id: e.edge_id,
-        port_id: tpId,
-      });
-      continue;
-    }
-
-    if (sourcePort.edge_kind !== e.kind || targetPort.edge_kind !== e.kind) {
-      out.push({
-        message: "连线类型与端口不匹配",
-        field: "edges",
-        node_id: b,
-        edge_id: e.edge_id,
-        port_id: tpId,
-      });
-      continue;
-    }
-
-    const pairKey = `${a}\0${spId}\0${b}\0${tpId}`;
-    if (seenPortPairs.has(pairKey)) {
-      out.push({
-        message: "同一对端口不能重复连线",
-        field: "edges",
-        edge_id: e.edge_id,
-      });
-      continue;
-    }
-    seenPortPairs.add(pairKey);
-
-    if (e.kind === "data" && !sourcePort.data_types.some((t) => targetPort.data_types.includes(t))) {
-      out.push({
-        message: "端口数据类型不匹配",
-        field: "edges",
-        node_id: b,
-        edge_id: e.edge_id,
-        port_id: tpId,
-      });
-    }
-
-    const outKey = portKey(a, spId);
-    const outList = outgoingByPort.get(outKey) ?? [];
-    outList.push(e);
-    outgoingByPort.set(outKey, outList);
-
-    const inKey = portKey(b, tpId);
-    const inList = incomingByPort.get(inKey) ?? [];
-    inList.push(e);
-    incomingByPort.set(inKey, inList);
-
-    if (e.kind === "data") {
-      dataInputs.get(b)!.push({
-        edge_id: e.edge_id,
-        source_node_id: a,
-        source_port_id: spId,
-        target_port_id: tpId,
-      });
-      if (!parents.get(b)!.includes(a)) {
-        parents.get(b)!.push(a);
-        children.get(a)!.push(b);
-      }
-    }
-  }
-
-  const degree = new Map([...parents].map(([k, v]) => [k, v.length]));
-  const queue = [...nodes.keys()].filter((k) => !degree.get(k));
-  const steps = new Map<string, Step>();
-  while (queue.length) {
-    const k = queue.shift()!;
-    const n = nodes.get(k)!;
-    const c = n.config;
-    const ins = dataInputs.get(k)!;
-    const declared = portsByNode.get(k)!;
-    const at = (message: string, field: string, port_id?: string) =>
-      out.push(port_id ? { message, field, node_id: k, port_id } : { message, field, node_id: k });
-
-    for (const port of declared.values()) {
-      const connected =
-        port.direction === "in"
-          ? (incomingByPort.get(portKey(k, port.port_id)) ?? [])
-          : (outgoingByPort.get(portKey(k, port.port_id)) ?? []);
-      if (connected.length < port.min_edges) {
-        at(`端口「${port.label}」至少需要 ${port.min_edges} 条连线`, "edges", port.port_id);
-      }
-      if (port.max_edges != null && connected.length > port.max_edges) {
-        at(`端口「${port.label}」最多允许 ${port.max_edges} 条连线`, "edges", port.port_id);
-      }
-    }
-
-    let step: Step = {
-      context: "candidate",
-      hasHoldings: false,
-      holdingUnitIds: new Set(),
-      hasStrategyHitCount: false,
-      hasWatchlist: false,
-      ranked: false,
-      scored: false,
-      rankDataBacked: false,
-      defaultEligibility: "eligible",
-      portEligibilities: new Map(),
-      computedFields: [],
-    };
-    if (c.kind === "trigger") {
-      if (!c.name.trim()) at("须填写入口名称", "name");
-      for (const { key, label } of ENTRY_DURATIONS) {
-        if (!Number.isSafeInteger(c[key]) || c[key] <= 0) at(`${label}须为正整数秒`, key);
-      }
-      if (!n.enabled) at("请通过暂停控制停用入口", "enabled");
-      const schedule = c.schedule;
-      if (schedule.mode === "daily") {
-        if (!schedule.times.length) at("至少填写一个每日指定时刻", "schedule");
-        else if (schedule.times.some((t) => !BEIJING_CLOCK_PATTERN.test(t))) {
-          at("请填写有效的北京时间时刻", "schedule");
-        }
-      }
-      if (schedule.mode === "interval") {
-        if (!Number.isSafeInteger(schedule.seconds) || schedule.seconds < 1) at("间隔须为正整数秒", "schedule");
-        const windows = [...schedule.windows].sort((a, b) => a.start.localeCompare(b.start));
-        if (!windows.length) at("至少填写一个窗口", "schedule");
-        windows.forEach((w, i) => {
-          if (!w.start || !w.end || w.end <= w.start) at("窗口结束时间须晚于开始时间", "schedule");
-          if (i > 0 && w.start < windows[i - 1].end) at("同一入口的窗口不能重叠", "schedule");
-        });
-      }
-      if (schedule.mode === "watchlist_event") {
-        if (!schedule.watchlist_id.trim()) at("须选择监听的目标股票池", "schedule");
-        step.hasWatchlist = true;
-      }
-      if (schedule.mode === "order_event") {
-        const unitIds = schedule.unit_ids ?? [];
-        const nodeIds = schedule.node_ids ?? [];
-        if ((schedule.scope ?? "current_workflow") === "units") {
-          if (unitIds.length === 0) at("按交易单元监听委托事件时至少选择一个交易单元", "schedule");
-          if (nodeIds.length > 0) at("按交易单元跨工作流监听时不能限定来源交易节点", "schedule");
-        }
-        step.hasHoldings = true;
-        for (const uid of unitIds) step.holdingUnitIds.add(uid);
-      }
-      if (isEventSchedule(schedule)) {
-        const outTotal =
-          (outgoingByPort.get(portKey(k, "out"))?.length ?? 0) +
-          (outgoingByPort.get(portKey(k, "start"))?.length ?? 0);
-        if (outTotal < 1) at("事件入口至少需要连接一条事件股票或启动连线", "edges", "out");
-      }
-      const covered = reachableNodes(g, [k]);
-      for (const edge of g.edges) {
-        if (edge.kind === "data" && covered.has(edge.target_node_id) && !covered.has(edge.source_node_id)) {
-          out.push({
-            message: `入口 ${c.name} 缺少来自 ${edge.source_node_id} 的输入`,
-            field: "edges",
-            entry_id: k,
-            node_id: edge.target_node_id,
-            edge_id: edge.edge_id,
-            port_id: edge.target_port_id,
-          });
-        }
-      }
-    } else if (
-      c.kind === "source" ||
-      c.kind === "watchlist" ||
-      c.kind === "positions" ||
-      c.kind === "open_orders" ||
-      c.kind === "securities"
-    ) {
-      if (c.kind === "source") {
-        if (!c.plugin_id.trim() || !c.strategy_id.trim()) at("须选择来源策略", "source");
-        step = { ...step, hasStrategyHitCount: true };
-      } else if (c.kind === "watchlist") {
-        if (!c.watchlist_id.trim()) at("须选择目标股票池", "watchlist_id");
-        step = { ...step, hasWatchlist: true };
-      } else if (c.kind === "positions" || c.kind === "open_orders") {
-        const ids = c.unit_ids ?? [];
-        step = { ...step, context: "position", hasHoldings: true, holdingUnitIds: new Set(ids) };
-        if (
-          !ids.length ||
-          new Set(ids).size !== ids.length ||
-          ids.some((u) => !u.trim())
-        ) {
-          at("须明确选择不同的交易单元", "unit_ids");
-        }
-      } else {
-        if (!c.securities.length) {
-          at("须至少指定一只普通 A 股", "securities");
-        }
-        const seen = new Set<string>();
-        for (const sec of c.securities) {
-          if (marketForCode(sec.code) !== sec.market) {
-            at(`证券 ${sec.market}.${sec.code} 不是受支持的普通 A 股`, "securities");
-          }
-          const key = `${sec.market}.${sec.code}`;
-          if (seen.has(key)) {
-            at(`指定股票包含重复证券 ${key}`, "securities");
-          }
-          seen.add(key);
-        }
-      }
-    } else if (c.kind === "set") {
-      if (ins.length) {
-        const inSteps = ins.map((i) => steps.get(i.source_node_id)!);
-        const inElig = ins.map((inp) => portEligibilityOf(steps.get(inp.source_node_id), inp.source_port_id));
-        let defaultEligibility: TradeEligibility = "eligible";
-        let hasHoldings = false;
-        const holdingUnitIds = new Set<string>();
-        let hasStrategyHitCount = false;
-        let hasWatchlist = false;
-        if (c.operation === "union") {
-          hasHoldings = inSteps.some((s) => s.hasHoldings);
-          for (const s of inSteps) for (const u of s.holdingUnitIds) holdingUnitIds.add(u);
-          hasStrategyHitCount = inSteps.some((s) => s.hasStrategyHitCount);
-          hasWatchlist = inSteps.some((s) => s.hasWatchlist);
-          defaultEligibility = inElig.every((e) => e === "eligible")
-            ? "eligible"
-            : inElig.every((e) => e === "restricted")
-              ? "restricted"
-              : "mixed";
-        } else if (c.operation === "intersection") {
-          hasHoldings = inSteps.some((s) => s.hasHoldings);
-          for (const s of inSteps) for (const u of s.holdingUnitIds) holdingUnitIds.add(u);
-          hasStrategyHitCount = inSteps.some((s) => s.hasStrategyHitCount);
-          hasWatchlist = inSteps.some((s) => s.hasWatchlist);
-          defaultEligibility = inElig.some((e) => e === "restricted")
-            ? "restricted"
-            : inElig.some((e) => e === "mixed")
-              ? "mixed"
-              : "eligible";
-        } else {
-          const minInp = ins.find((inp) => inp.target_port_id === "minuend");
-          const minStep = minInp ? steps.get(minInp.source_node_id) : undefined;
-          hasHoldings = Boolean(minStep?.hasHoldings);
-          if (minStep) for (const u of minStep.holdingUnitIds) holdingUnitIds.add(u);
-          hasStrategyHitCount = Boolean(minStep?.hasStrategyHitCount);
-          hasWatchlist = Boolean(minStep?.hasWatchlist);
-          defaultEligibility = minInp
-            ? portEligibilityOf(steps.get(minInp.source_node_id), minInp.source_port_id)
-            : "eligible";
-        }
-        const mergedComputed =
-          c.operation === "difference"
-            ? (() => {
-                const minInp = ins.find((inp) => inp.target_port_id === "minuend");
-                return minInp ? [...(steps.get(minInp.source_node_id)?.computedFields ?? [])] : [];
-              })()
-            : deduplicateComputedMeta(inSteps.flatMap((s) => s.computedFields));
-        step = {
-          ...step,
-          context: hasHoldings ? "position" : "candidate",
-          hasHoldings,
-          holdingUnitIds,
-          hasStrategyHitCount,
-          hasWatchlist,
-          defaultEligibility,
-          computedFields: mergedComputed,
-        };
-      }
-    } else {
-      const prevInp = ins[0];
-      const prevStep = prevInp ? steps.get(prevInp.source_node_id)! : step;
-      const prevElig = prevInp ? portEligibilityOf(prevStep, prevInp.source_port_id) : "eligible";
-      const prev: Step = {
-        ...prevStep,
-        defaultEligibility: prevElig,
-        portEligibilities: new Map(),
-      };
-      step = { ...prev, portEligibilities: new Map() };
-      configIssues(n, prev, out, byFormula);
-      if (c.kind === "compute") {
-        step = {
-          ...step,
-          computedFields: deduplicateComputedMeta([
-            ...prev.computedFields,
-            ...computeNodeEmittedFields(n),
-          ]),
-        };
-      } else if (c.kind === "route") {
-        if ((c.unit_ids?.length ?? 0) > 0) {
-          step.context = "position";
-          step.holdingUnitIds = new Set(c.unit_ids);
-        }
-        if (c.show_other === false && (outgoingByPort.get(portKey(k, ROUTE_OTHER_PORT_ID))?.length ?? 0) > 0) {
-          at("已连接的「其他」出口不可隐藏", "show_other", ROUTE_OTHER_PORT_ID);
-        }
-        if (!c.show_incomputable && (outgoingByPort.get(portKey(k, ROUTE_INCOMPUTABLE_PORT_ID))?.length ?? 0) > 0) {
-          at("已连接的「不可计算」出口不可隐藏", "show_incomputable", ROUTE_INCOMPUTABLE_PORT_ID);
-        }
-        for (const rule of c.rules) {
-          const lifts = ruleLiftsMatch(rule, prev.rankDataBacked, byFormula);
-          step.portEligibilities.set(rule.port_id, prevElig === "eligible" || lifts ? "eligible" : prevElig);
-        }
-        const liftsOther = c.rules.some((r) => ruleLiftsOther(r, prev.rankDataBacked, byFormula));
-        step.portEligibilities.set(
-          ROUTE_OTHER_PORT_ID,
-          prevElig === "eligible" || liftsOther ? "eligible" : prevElig,
-        );
-        step.portEligibilities.set(ROUTE_INCOMPUTABLE_PORT_ID, "restricted");
-      } else if (c.kind === "sort") {
-        step = {
-          ...step,
-          ranked: true,
-          scored: c.method !== "lexicographic",
-          rankDataBacked: c.terms.some((t) => {
-            if (t.weight <= 0) return false;
-            const val = sortTermValue(t);
-            return val ? operandIsReal(val, prev.rankDataBacked, byFormula) : false;
-          }),
-        };
-      } else if (c.kind === "trade" && prevInp && prevElig === "restricted") {
-        out.push({
-          message: "不可计算出口成员未经有效替代判断，不能直接连接交易节点",
-          field: "edges",
-          node_id: k,
-          edge_id: prevInp.edge_id,
-          port_id: prevInp.target_port_id,
-        });
-      }
-    }
-    steps.set(k, step);
-    for (const child of children.get(k)!) {
-      degree.set(child, degree.get(child)! - 1);
-      if (!degree.get(child)) queue.push(child);
-    }
-  }
-  for (const k of nodes.keys()) {
-    if (!steps.has(k))
-      out.push({ message: "图中不能有循环", field: "edges", node_id: k });
-  }
-  return out;
 }
 
 const LAYOUT_X0 = 248;
@@ -3131,238 +1872,3 @@ export function autoLayoutGraph(g: Graph): Graph {
   };
 }
 
-/** 按 (source_node_id, name) 同源去重，保留异源同名字段供消歧。 */
-export function deduplicateComputedMeta(items: readonly ComputedFieldMeta[]): ComputedFieldMeta[] {
-  const seen = new Set<string>();
-  const out: ComputedFieldMeta[] = [];
-  for (const item of items) {
-    const key = `${item.source_node_id}\0${item.name}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(item);
-  }
-  return out;
-}
-
-/** 计算节点发出的命名字段元数据列表；fieldIndex 非空时仅返回其前序字段。 */
-export function computeNodeEmittedFields(
-  node: Pick<DraftNode, "node_id" | "name" | "config">,
-  fieldIndex?: number | null,
-): ComputedFieldMeta[] {
-  if (node.config.kind !== "compute") return [];
-  const sourceName = (node.name ?? "").trim() || "计算";
-  const limit = fieldIndex != null ? Math.max(0, Math.min(fieldIndex, node.config.fields.length)) : node.config.fields.length;
-  const out: ComputedFieldMeta[] = [];
-  for (let i = 0; i < limit; i += 1) {
-    const item = node.config.fields[i]!;
-    if (item.kind === "field") {
-      const name = item.name.trim();
-      if (name) {
-        out.push({ source_node_id: node.node_id, source_node_name: sourceName, name, unit: item.unit });
-      }
-    } else {
-      const aliases = item.aliases ?? {};
-      const outs = item.use.outputs.length ? item.use.outputs : ["信号"];
-      for (const o of outs) {
-        const name = (aliases[o] ?? o).trim();
-        if (name) {
-          out.push({ source_node_id: node.node_id, source_node_name: sourceName, name, unit: "number" });
-        }
-      }
-    }
-  }
-  return deduplicateComputedMeta(out);
-}
-
-/**
- * 本地草稿可用字段收集器（与后端 scheduler/fields.py 口径一致），供编辑器即时展示或离线单元测试使用。
- * 同源计算字段自动去重，仅在异源同名冲突时附加来源节点标签。
- */
-export function collectAvailableFieldsLocal(
-  g: Pick<Graph, "nodes" | "edges">,
-  nodeId: string,
-  fieldIndex?: number | null,
-  query = "",
-): AvailableField[] {
-  const nodes = new Map(g.nodes.map((n) => [n.node_id, n]));
-  const incoming = new Map<string, Edge[]>();
-  for (const e of g.edges) {
-    if (e.kind !== "data") continue;
-    const list = incoming.get(e.target_node_id) ?? [];
-    list.push(e);
-    incoming.set(e.target_node_id, list);
-  }
-  type LocalState = {
-    hasHoldings: boolean;
-    hasOpenOrders: boolean;
-    hasStrategyHitCount: boolean;
-    hasWatchlist: boolean;
-    hasOrderEvent: boolean;
-    ranked: boolean;
-    scored: boolean;
-    computed: ComputedFieldMeta[];
-  };
-  const empty: LocalState = {
-    hasHoldings: false,
-    hasOpenOrders: false,
-    hasStrategyHitCount: false,
-    hasWatchlist: false,
-    hasOrderEvent: false,
-    ranked: false,
-    scored: false,
-    computed: [],
-  };
-  const memo = new Map<string, LocalState>();
-  const visiting = new Set<string>();
-
-  const outOf = (id: string): LocalState => {
-    if (memo.has(id)) return memo.get(id)!;
-    if (visiting.has(id)) return empty;
-    const node = nodes.get(id);
-    if (!node) return empty;
-    visiting.add(id);
-    const ins = incoming.get(id) ?? [];
-    let state: LocalState;
-    if (node.config.kind === "trigger") {
-      if (node.config.schedule.mode === "watchlist_event") {
-        state = { ...empty, hasWatchlist: true };
-      } else if (node.config.schedule.mode === "order_event") {
-        state = { ...empty, hasHoldings: true, hasOrderEvent: true };
-      } else {
-        state = empty;
-      }
-    } else if (node.config.kind === "source") {
-      state = { ...empty, hasStrategyHitCount: true };
-    } else if (node.config.kind === "watchlist") {
-      state = { ...empty, hasWatchlist: true };
-    } else if (node.config.kind === "positions") {
-      state = { ...empty, hasHoldings: true };
-    } else if (node.config.kind === "open_orders") {
-      state = { ...empty, hasHoldings: true, hasOpenOrders: true };
-    } else if (node.config.kind === "securities") {
-      state = empty;
-    } else if (node.config.kind === "set") {
-      if (node.config.operation === "difference") {
-        const min = ins.find((e) => e.target_port_id === "minuend");
-        const base = min ? outOf(min.source_node_id) : empty;
-        state = { ...base, ranked: false, scored: false };
-      } else {
-        const states = ins.map((e) => outOf(e.source_node_id));
-        state = {
-          hasHoldings: states.some((s) => s.hasHoldings),
-          hasOpenOrders: states.some((s) => s.hasOpenOrders),
-          hasStrategyHitCount: states.some((s) => s.hasStrategyHitCount),
-          hasWatchlist: states.some((s) => s.hasWatchlist),
-          hasOrderEvent: states.some((s) => s.hasOrderEvent),
-          ranked: false,
-          scored: false,
-          computed: deduplicateComputedMeta(states.flatMap((s) => s.computed)),
-        };
-      }
-    } else {
-      const parent = ins[0] ? outOf(ins[0].source_node_id) : empty;
-      if (node.config.kind === "compute") {
-        state = {
-          ...parent,
-          computed: deduplicateComputedMeta([...parent.computed, ...computeNodeEmittedFields(node)]),
-        };
-      } else if (node.config.kind === "route") {
-        state = { ...parent, hasHoldings: parent.hasHoldings || (node.config.unit_ids?.length ?? 0) > 0 };
-      } else if (node.config.kind === "sort") {
-        state = { ...parent, ranked: true, scored: node.config.method !== "lexicographic" };
-      } else {
-        state = parent;
-      }
-    }
-    visiting.delete(id);
-    memo.set(id, state);
-    return state;
-  };
-
-  const targetNode = nodes.get(nodeId);
-  const ins = incoming.get(nodeId) ?? [];
-  const inStates = ins.map((e) => outOf(e.source_node_id));
-  let hasHoldings = inStates.some((s) => s.hasHoldings);
-  const hasOpenOrders = inStates.some((s) => s.hasOpenOrders);
-  if (targetNode?.config.kind === "route" && (targetNode.config.unit_ids?.length ?? 0) > 0) {
-    hasHoldings = true;
-  } else if (
-    (targetNode?.config.kind === "trade" || targetNode?.config.kind === "cancel") &&
-    (targetNode.config.unit_scope ?? (targetNode.config.kind === "trade" ? "fixed" : "inherit")) === "fixed" &&
-    (targetNode.config.unit_ids?.length ?? 0) > 0
-  ) {
-    hasHoldings = true;
-  }
-  const hasStrategyHitCount = inStates.some((s) => s.hasStrategyHitCount);
-  const hasWatchlist = inStates.some((s) => s.hasWatchlist);
-  const hasOrderEvent = inStates.some((s) => s.hasOrderEvent);
-  const ranked = inStates.some((s) => s.ranked);
-  const scored = inStates.some((s) => s.scored);
-  let computed = deduplicateComputedMeta(inStates.flatMap((s) => s.computed));
-  if (targetNode && targetNode.config.kind === "compute" && fieldIndex != null) {
-    computed = deduplicateComputedMeta([
-      ...computed,
-      ...computeNodeEmittedFields(targetNode, fieldIndex),
-    ]);
-  }
-
-  const fields: AvailableField[] = [];
-  const nameCounts = new Map<string, number>();
-  for (const item of computed) {
-    nameCounts.set(item.name, (nameCounts.get(item.name) ?? 0) + 1);
-  }
-  for (const item of computed) {
-    const collide = (nameCounts.get(item.name) ?? 0) > 1;
-    fields.push({
-      namespace: "computed",
-      field: item.name,
-      label: item.name,
-      display_label: collide ? `${item.name}（${item.source_node_name}）` : item.name,
-      category: "computed",
-      unit: item.unit,
-      expression_token: item.name,
-      source_node_id: item.source_node_id,
-      source_label: collide ? item.source_node_name : null,
-      disambiguate_source: collide,
-      supports_security_override: false,
-      description: collide ? `来自「${item.source_node_name}」的命名计算字段` : "命名计算字段",
-    });
-  }
-  const staticFields = getFieldCatalog().fields;
-  const pushStatic = (specs: readonly StaticFieldItem[]) => {
-    for (const spec of specs) {
-      fields.push({ ...spec, display_label: spec.label, disambiguate_source: false });
-    }
-  };
-  pushStatic(staticFields.market);
-  if (hasStrategyHitCount) {
-    pushStatic(staticFields.source);
-  }
-  if (hasWatchlist) {
-    pushStatic(staticFields.watchlist);
-  }
-  if (hasHoldings) {
-    pushStatic(staticFields.unit);
-    pushStatic(staticFields.position);
-    pushStatic(staticFields.trade);
-    pushStatic(staticFields.open_order_summary);
-  }
-  if (hasOpenOrders) {
-    pushStatic(staticFields.open_order_detail);
-  }
-  if (ranked) {
-    pushStatic(staticFields.sort.filter((s) => s.field !== "score" || scored));
-  }
-  if (hasOrderEvent) {
-    pushStatic(staticFields.event);
-  }
-
-  const q = query.trim().toLowerCase();
-  if (!q) return fields;
-  return fields.filter((f) =>
-    [f.label, f.display_label, f.field, f.expression_token, f.source_label ?? "", f.description]
-      .join(" ")
-      .toLowerCase()
-      .includes(q),
-  );
-}

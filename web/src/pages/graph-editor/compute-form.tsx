@@ -22,11 +22,12 @@ import {
 } from "@/lib/graph";
 import {
   formatValueWithUnit,
+  getReferenceIndices,
   PROBLEM_CODE_LABEL,
-  REFERENCE_INDICES,
   TRIAL_STATUS_LABEL,
   VALUE_UNIT_LABEL,
 } from "@/lib/labels";
+import { useFieldCatalog } from "@/lib/field-catalog";
 import { operandText } from "@/lib/route-rules";
 
 import {
@@ -281,6 +282,7 @@ export function ComputeForm({
   editorContext?: EditorContext;
   onChange: (next: NodeConfig) => void;
 }) {
+  useFieldCatalog();
   const [openIndex, setOpenIndex] = useState<number | null>(0);
   const [trialMode, setTrialMode] = useState<"collection" | "security">(
     editorContext?.graph && editorContext.nodeId ? "collection" : "security",
@@ -465,7 +467,7 @@ export function ComputeForm({
               />
             </div>
             <div className="flex flex-wrap gap-1.5">
-              {REFERENCE_INDICES.map((idx) => (
+              {getReferenceIndices().map((idx) => (
                 <button
                   key={`${idx.market}.${idx.code}`}
                   type="button"

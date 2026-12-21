@@ -5,6 +5,8 @@
 
 from contracts.formulas import Definition, Output, Parameter
 
+BUILTIN_FORMULA_PREFIX = "builtin-"
+
 
 def _period(name: str, default: int) -> Parameter:
     return Parameter(name, "integer", default, 1, 10000)

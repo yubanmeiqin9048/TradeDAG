@@ -26,7 +26,28 @@ const EMPTY_FIELD_CATALOG: FieldCatalog = {
     arity: {},
     variadic_min_arity: {},
     text_functions: [],
+    series_functions: [],
+    functions: [],
+    fields: [],
+    keywords: [],
   },
+  change_topics: [],
+  security_rules: {
+    sh_stock_prefixes: [],
+    sz_stock_prefixes: [],
+    sh_index_prefixes: [],
+    sz_index_prefixes: [],
+    reference_indices: [],
+  },
+  trade_rules: {
+    buy_sizing_modes: [],
+    sell_sizing_modes: [],
+    rebalance_sizing_modes: [],
+    book_pricing_modes: [],
+    route_reserved_port_ids: [],
+    route_reserved_rule_names: [],
+  },
+  builtin_formula_prefix: "builtin-",
 };
 
 function readVitestPreloadedCatalog(): FieldCatalog | null {
@@ -100,4 +121,20 @@ export function getFieldLabelMap(): Record<string, string> {
 
 export function fieldLabel(namespace: string, field: string): string | undefined {
   return getFieldLabelMap()[`${namespace}:${field}`];
+}
+
+export function getChangeTopics(): readonly FieldCatalog["change_topics"][number][] {
+  return getFieldCatalog().change_topics;
+}
+
+export function getSecurityRules(): FieldCatalog["security_rules"] {
+  return getFieldCatalog().security_rules;
+}
+
+export function getTradeRules(): FieldCatalog["trade_rules"] {
+  return getFieldCatalog().trade_rules;
+}
+
+export function getBuiltinFormulaPrefix(): string {
+  return getFieldCatalog().builtin_formula_prefix;
 }

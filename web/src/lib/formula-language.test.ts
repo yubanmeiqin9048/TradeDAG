@@ -4,12 +4,13 @@ import {
   analyzeFormula,
   completionContext,
   completionsFor,
-  FIELDS,
   formulaInputRequirement,
-  FUNCTIONS,
   getDynainfoCodes,
+  getFields,
   getFieldSnippets,
   getFinanceCodes,
+  getFunctions,
+  getKeywords,
   lineColumnAt,
   offsetAt,
   signatureAt,
@@ -307,11 +308,13 @@ describe("与后端字段及公式语言目录实时同步", () => {
     const fieldCatalog = getFieldCatalog();
     const arity = fieldCatalog.language.arity;
     const variadic = fieldCatalog.language.variadic_min_arity;
-    expect(FUNCTIONS.map((f) => f.name).sort()).toEqual(Object.keys(arity).sort());
-    for (const fn of FUNCTIONS) {
+    const functions = getFunctions();
+    expect(functions.map((f) => f.name).sort()).toEqual(Object.keys(arity).sort());
+    for (const fn of functions) {
       expect(fn.params.length).toBe(arity[fn.name]);
       expect(fn.minParams).toBe(variadic[fn.name]);
     }
+    expect(getKeywords().map((k) => k.name)).toEqual(fieldCatalog.language.keywords.map((k) => k.name));
   });
 
   it("语言内置字段与分组与后端 language 目录严格一致", () => {
@@ -323,8 +326,9 @@ describe("与后端字段及公式语言目录实时同步", () => {
     for (const name of fieldCatalog.language.position) expectedGroups.set(name, "position");
     for (const name of fieldCatalog.language.event_fields) expectedGroups.set(name, "extension");
 
-    expect(FIELDS.map((f) => f.name).sort()).toEqual([...expectedGroups.keys()].sort());
-    for (const field of FIELDS) {
+    const fields = getFields();
+    expect(fields.map((f) => f.name).sort()).toEqual([...expectedGroups.keys()].sort());
+    for (const field of fields) {
       expect(field.group).toBe(expectedGroups.get(field.name));
     }
   });

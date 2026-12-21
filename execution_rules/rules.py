@@ -10,10 +10,9 @@ from decimal import ROUND_HALF_UP, Decimal
 from contracts.common import BEIJING, Problem, Rejected, Security, Side, market_for
 from contracts.data import Quote, SecurityFacts, Stamp, continuous_session_start
 from contracts.execution import Plan
-from contracts.workflows import PricingOffsetMode, PricingSourceKind, ShortagePolicy, TradeRule
+from contracts.workflows import BOOK_PRICING_MODES, PricingOffsetMode, PricingSourceKind, ShortagePolicy, TradeRule
 
 CENT = Decimal("0.01")
-BOOK_PRICING_MODES = frozenset({"bid", "ask", "counterparty", "same_side"})
 
 
 @dataclass(frozen=True)

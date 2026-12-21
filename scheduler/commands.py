@@ -62,7 +62,7 @@ from contracts.workflows import (
 )
 from scheduler.diagnostics import diagnose_graph
 from scheduler.fields import WatchlistFieldMeta, collect_available_fields
-from scheduler.graph import Step, analyze, entry_scopes, revision_impact, unit_ids, uses, watchlist_ids
+from scheduler.graph import Step, analyze, entry_scopes, inspect_graph, revision_impact, unit_ids, uses, watchlist_ids
 from scheduler.schedules import next_slot
 from scheduler.store import dump, identity
 from scheduler.watchlists import WatchlistService
@@ -226,6 +226,95 @@ class WorkflowCommands:
             self._require_workflow(tx, wid)
             _, signal_outputs = self._validate_with_signals(tx, wid, graph)
         return diagnose_graph(graph, signal_outputs=signal_outputs)
+
+    def inspect(self, wid: str, graph: Graph) -> tuple[tuple[Problem, ...], tuple[GraphWarning, ...]]:
+        """
+        检查工作流草稿并返回全部校验问题与非阻断规则诊断警告；草稿存在问题时仍返回条件分流警告。
+
+        :param wid: 工作流标识。
+        :param graph: 待检查的工作流草稿。
+        :return: 去重后的问题元组与非阻断诊断警告元组。
+        """
+        issues: list[Problem] = []
+        source_nodes = [
+            (n.node_id, n.config.plugin_id, n.config.strategy_id)
+            for n in graph.nodes
+            if isinstance(n.config, SourceNode) and n.config.plugin_id.strip() and n.config.strategy_id.strip()
+        ]
+        if source_nodes:
+            try:
+                catalog = {(s.plugin_id, s.strategy_id) for s in self.sources.strategies()}
+            except Rejected as exc:
+                issues.append(replace(exc.problem, workflow_id=wid))
+            else:
+                for nid, plugin_id, strategy in source_nodes:
+                    if (plugin_id, strategy) not in catalog:
+                        issues.append(Problem("invalid", "来源策略不在目录中", wid, node_id=nid, field="strategy_id"))
+
+        with self.uow.read() as tx:
+            self._require_workflow(tx, wid)
+            steps, first_pass_issues = inspect_graph(graph)
+            issues.extend(replace(p, workflow_id=wid) for p in first_pass_issues)
+            constant_uses: set[str] = set()
+            constant_outputs: dict[str, frozenset[str]] = {}
+            signal_outputs: dict[str, set[str]] = {}
+            for step in steps:
+                n = step.node
+                ids = tuple(u for u in unit_ids(n.config) if u.strip())
+                if ids and {u.unit_id for u in self.ledger.units(tx, ids) if not u.archived} != set(ids):
+                    issues.append(
+                        Problem("invalid", "交易单元不存在或已归档", wid, node_id=n.node_id, field="unit_ids")
+                    )
+                if self.watchlists is not None:
+                    issues.extend(
+                        Problem("invalid", "目标股票池不存在", wid, node_id=n.node_id, field="watchlist_id")
+                        for wl_id in watchlist_ids(n.config)
+                        if not self.watchlists.exists(tx, wl_id)
+                    )
+                for u in uses(n.config):
+                    if not u.formula_id.strip():
+                        continue
+                    try:
+                        deps = self.formulas.validate_use(tx, u, step.context)
+                    except Rejected as exc:
+                        issues.append(replace(exc.problem, workflow_id=wid, node_id=n.node_id))
+                        continue
+                    if isinstance(deps, Dependencies):
+                        if isinstance(n.config, SortNode) and deps.position_fields and len(step.holding_unit_ids) > 1:
+                            issues.append(
+                                Problem(
+                                    "invalid",
+                                    "多单元持仓排序不能直接引用未指定单元的持仓字段",
+                                    wid,
+                                    node_id=n.node_id,
+                                    field="terms",
+                                )
+                            )
+                        key = dump(u)
+                        if deps.constant_only:
+                            constant_uses.add(key)
+                        if deps.constant_outputs:
+                            constant_outputs[key] = frozenset(deps.constant_outputs)
+                        if deps.signal_outputs:
+                            signal_outputs.setdefault(u.formula_id, set()).update(deps.signal_outputs)
+            if constant_uses or constant_outputs or signal_outputs:
+                _, second_pass_issues = inspect_graph(
+                    graph,
+                    constant_uses=constant_uses,
+                    constant_outputs=constant_outputs,
+                    signal_outputs=signal_outputs,
+                )
+                issues.extend(replace(p, workflow_id=wid) for p in second_pass_issues)
+
+        deduped: list[Problem] = []
+        seen: set[tuple[str, str, str | None, str | None, str | None, str | None, str | None]] = set()
+        for prob in issues:
+            sig = (prob.code, prob.message, prob.node_id, prob.edge_id, prob.port_id, prob.field, prob.entry_id)
+            if sig not in seen:
+                seen.add(sig)
+                deduped.append(prob)
+        warnings = diagnose_graph(graph, signal_outputs=signal_outputs)
+        return tuple(deduped), warnings
 
     def available_watchlist_fields(self, graph: Graph) -> dict[str, tuple[WatchlistFieldMeta, ...]]:
         """

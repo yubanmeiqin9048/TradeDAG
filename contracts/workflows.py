@@ -278,6 +278,7 @@ __all_reexports__ = (
 ROUTE_OTHER_PORT_ID = "other"
 ROUTE_INCOMPUTABLE_PORT_ID = "incomputable"
 ROUTE_RESERVED_PORT_IDS: frozenset[str] = frozenset({"in", ROUTE_OTHER_PORT_ID, ROUTE_INCOMPUTABLE_PORT_ID})
+ROUTE_RESERVED_RULE_NAMES: tuple[str, ...] = ("其他", "不可计算")
 
 
 type ConfirmationMode = Literal["immediate", "consecutive_count", "duration_seconds"]
@@ -525,6 +526,43 @@ type TradeSizingMode = BuySizingMode | SellSizingMode | RebalanceSizingMode
 type RebalanceDirection = Literal["both", "buy_only", "sell_only"]
 type MinDeltaUnit = Literal["shares", "amount", "weight_pct"]
 type ShortagePolicy = Literal["best_effort", "skip"]
+
+BUY_SIZING_MODES: tuple[BuySizingMode, ...] = (
+    "fixed_shares",
+    "fixed_amount",
+    "available_cash_pct",
+    "total_assets_pct",
+    "equal_batch",
+    "remaining_quota",
+)
+SELL_SIZING_MODES: tuple[SellSizingMode, ...] = (
+    "all",
+    "fixed_shares",
+    "fixed_amount",
+    "position_pct",
+    "sellable_pct",
+)
+REBALANCE_SIZING_MODES: tuple[RebalanceSizingMode, ...] = (
+    "target_shares",
+    "target_value",
+    "target_weight_pct",
+    "equal_weight_batch",
+)
+BOOK_PRICING_MODES: frozenset[PricingMode] = frozenset({"bid", "ask", "counterparty", "same_side"})
+
+
+def trade_rules_catalog() -> dict[str, list[str]]:
+    """
+    导出交易数量模式白名单、盘口定价模式集合及分流保留端口/名称，供前端共享单一事实来源。
+    """
+    return {
+        "buy_sizing_modes": list(BUY_SIZING_MODES),
+        "sell_sizing_modes": list(SELL_SIZING_MODES),
+        "rebalance_sizing_modes": list(REBALANCE_SIZING_MODES),
+        "book_pricing_modes": ["counterparty", "same_side", "bid", "ask"],
+        "route_reserved_port_ids": sorted(ROUTE_RESERVED_PORT_IDS),
+        "route_reserved_rule_names": list(ROUTE_RESERVED_RULE_NAMES),
+    }
 
 
 def default_trade_pricing(action: TradeAction) -> Pricing:

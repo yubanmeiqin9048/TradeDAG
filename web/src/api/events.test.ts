@@ -1,5 +1,6 @@
 // @vitest-environment node
-import { CHANGE_TOPICS, EVENTS_PATH, parseChangeTopics } from "./events";
+import { getChangeTopics } from "@/lib/field-catalog";
+import { EVENTS_PATH, parseChangeTopics } from "./events";
 
 describe("变更事件合同", () => {
   it("事件流与工作台接口共用 /api/workbench 前缀", () => {
@@ -13,7 +14,16 @@ describe("变更事件合同", () => {
       "account",
       "status",
     ]);
-    expect([...CHANGE_TOPICS]).toEqual(["plans", "orders", "runs", "account", "workflows", "formulas", "watchlists", "status"]);
+    expect([...getChangeTopics()]).toEqual([
+      "plans",
+      "orders",
+      "runs",
+      "account",
+      "workflows",
+      "formulas",
+      "watchlists",
+      "status",
+    ]);
   });
 
   it("非法正文和非数组正文按无变更处理", () => {

@@ -13,9 +13,21 @@ from contracts.common import Problem, Rejected
 from contracts.data import InputSpec
 from contracts.formulas import ConstantValue, Definition, Dependencies, FormulaUse, ValueSpec
 
-from .language import CURRENT, EVENT_FIELDS, FACTS, HISTORY, IDENT, POSITION, RESERVED, TEXT_FUNCTIONS, Expr, _Parser
+from .language import (
+    CURRENT,
+    EVENT_FIELDS,
+    FACTS,
+    HISTORY,
+    IDENT,
+    POSITION,
+    RESERVED,
+    SERIES_FUNCTIONS,
+    TEXT_FUNCTIONS,
+    WINDOWS,
+    Expr,
+    _Parser,
+)
 
-WINDOWS = {"REF", "MA", "SUM", "COUNT", "HHV", "LLV", "EMA", "SMA", "STD"}
 INLINE_FORMULA_ID = "__inline_expression__"
 
 
@@ -103,7 +115,7 @@ def _compile(
             if "snapshot" in shapes:
                 raise Rejected(replace(where, message="当前标量不可广播为历史序列"))
             shape = "constant"
-        elif node.op in WINDOWS | {"CROSS", "LONGCROSS", "BARSCOUNT", "BARSLASTCOUNT"}:
+        elif node.op in SERIES_FUNCTIONS:
             if "snapshot" in shapes:
                 raise Rejected(replace(where, message="当前标量不可广播为历史序列"))
             shape = "series"

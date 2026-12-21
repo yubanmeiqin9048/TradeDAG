@@ -1,11 +1,13 @@
 /**
  * 枚举到界面文案与状态色的映射。状态色：live 进行中、warn 需关注、fail 失败、ok 完成、mute 中性。
  */
+import type { Problem } from "@/api/client";
 import type {
   NodeResult,
   Order,
   Plan,
   Pricing,
+  ReferenceIndexItem,
   ResultStatus,
   RouteStopReason,
   Run,
@@ -13,6 +15,7 @@ import type {
   TradeAction,
   TradingEnvironment,
 } from "@/api/resources";
+import { getSecurityRules } from "@/lib/field-catalog";
 import type { NodeKind, TradeRule } from "@/lib/graph";
 
 export type Tone = "live" | "warn" | "fail" | "ok" | "mute";
@@ -251,31 +254,33 @@ export const TRIAL_STATUS_LABEL: Record<
   not_computable: ["不可计算", "warn"],
 };
 
-export const PROBLEM_CODE_LABEL: Record<string, string> = {
-  warmup_short: "预热不足",
-  history_short: "历史不足",
+export const PROBLEM_CODE_LABEL: Record<Problem["code"], string> = {
+  invalid: "配置或输入无效",
+  not_found: "资源不存在",
+  revision_conflict: "修订版本冲突",
+  reference_conflict: "存在引用冲突",
+  busy: "入口运行中",
+  paused: "已暂停",
+  unauthorized: "未开启交易许可",
+  expired: "依据或计划已过期",
+  timeout: "执行超时",
+  read_failed: "行情或数据读取失败",
+  unsupported: "当前口径不支持",
   missing_input: "输入缺失",
-  read_failed: "行情读取失败",
-  invalid_formula: "公式或表达式错误",
-  invalid_input: "输入参数无效",
-  not_computable: "不可计算",
-  not_supported: "当前口径不支持",
+  history_short: "历史不足",
+  warmup_short: "预热不足",
+  division_by_zero: "除数为零",
+  overflow: "数值溢出",
+  insufficient_assets: "可用资金或持仓不足",
+  insufficient_evidence: "账户或成交证据不足",
+  commit_unknown: "提交结果未知",
+  format_mismatch: "数据格式不兼容",
+  blocked: "当前状态受阻",
 };
 
-export const REFERENCE_INDICES = [
-  { market: "SH" as const, code: "000300", label: "沪深300（SH.000300）" },
-  { market: "SH" as const, code: "000001", label: "上证指数（SH.000001）" },
-  { market: "SZ" as const, code: "399001", label: "深证成指（SZ.399001）" },
-  { market: "SZ" as const, code: "399006", label: "创业板指（SZ.399006）" },
-  { market: "SH" as const, code: "000688", label: "科创50（SH.000688）" },
-  { market: "SH" as const, code: "000016", label: "上证50（SH.000016）" },
-  { market: "SH" as const, code: "000510", label: "中证A500（SH.000510）" },
-  { market: "SH" as const, code: "000905", label: "中证500（SH.000905）" },
-  { market: "SH" as const, code: "000852", label: "中证1000（SH.000852）" },
-  { market: "SZ" as const, code: "399303", label: "国证2000（SZ.399303）" },
-  { market: "SH" as const, code: "000985", label: "中证全指（SH.000985）" },
-  { market: "SH" as const, code: "000922", label: "中证红利（SH.000922）" },
-] as const;
+export function getReferenceIndices(): readonly ReferenceIndexItem[] {
+  return getSecurityRules().reference_indices;
+}
 
 /**
  * 节点结果数量的一句话摘要，如「已分流 12 跳过1」；按节点类型换用对应名词，
