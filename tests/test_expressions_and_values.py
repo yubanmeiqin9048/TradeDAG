@@ -188,6 +188,7 @@ def test_builtin_formulas_use_ratios_and_remove_trivial_field_wrappers() -> None
         "builtin-min-amount",
         "builtin-position-return",
         "builtin-position-held-days",
+        "builtin-previous-volume-ratio",
     ):
         assert removed not in ids
     assert "builtin-below-ma" in ids

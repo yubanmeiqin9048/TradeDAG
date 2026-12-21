@@ -261,10 +261,10 @@ def test_every_builtin_formula_compiles_and_evaluates(definition):
         ("not-limit-up", "距涨停", -0.1),
         ("vwap-deviation", "均价", 12),
         ("turnover-range", "实时换手", 0.02),
+        ("turnover-range", "竞价换手率", 0.001),
         ("turnover-range", "末根换手", 0.004),
         ("turnover-range", "前期均值", 0.001),
         ("turnover-surge", "倍数", 4),
-        ("previous-volume-ratio", "量比", 1),
         ("n-day-change", "涨幅", 0.2),
         ("drawdown-from-n-high", "回撤", 0),
         ("ma-bull", "多头", 1),
@@ -825,20 +825,18 @@ def test_initialization_installs_builtins_and_reopen_preserves_edits_presets_and
     assert len(reopened.list_formulas()) == len(CATALOG)
 
 
-@pytest.mark.parametrize("last_volume", [1, 999999])
-@pytest.mark.parametrize("period,previous_volume,expected", [(1, 500, 5), (5, 500, 5), (5, 1000, 10)])
-def test_previous_volume_ratio_compares_previous_bar_to_earlier_bars(last_volume, period, previous_volume, expected):
-    snapshot, inputs = prepared("previous-volume-ratio", "量比")
-    volumes = (100,) * period + (previous_volume, last_volume)
-    use = replace(snapshot.use, parameters={"N": period}, inputs=replace(snapshot.use.inputs, window=period + 2))
-    snapshot = replace(snapshot, use=use)
-    bars = tuple(
-        replace(bar, volume_shares=D(volume))
-        for bar, volume in zip(inputs.history.bars[-len(volumes) :], volumes, strict=True)
-    )
-    history = replace(inputs.history, spec=use.inputs, bars=bars)
-    assert dependencies(select(snapshot.definition, use)).minimum_bars == period + 2
-    assert next(iter(evaluate(snapshot, replace(inputs, history=history)).values())) == expected
-    with pytest.raises(Rejected) as short:
-        evaluate(snapshot, replace(inputs, history=replace(history, bars=bars[1:])))
-    assert short.value.problem.code == "history_short"
+def test_turnover_auction_output_uses_auction_and_capital_without_history():
+    snapshot, inputs = prepared("turnover-range", "竞价换手率")
+    deps = dependencies(select(snapshot.definition, snapshot.use))
+    assert deps.minimum_bars == 0
+    assert set(deps.current_fields) == {"auction_amount", "auction_price"}
+    assert deps.fact_fields == ("circulating_shares",)
+    assert evaluate(snapshot, replace(inputs, history=None)) == pytest.approx({"竞价换手率": 0.001})
+
+    with pytest.raises(Rejected) as missing_amount:
+        evaluate(snapshot, replace(inputs, history=None, current=replace(inputs.current, auction_amount=None)))
+    assert missing_amount.value.problem.code == "missing_input"
+
+    with pytest.raises(Rejected) as zero_price:
+        evaluate(snapshot, replace(inputs, history=None, current=replace(inputs.current, auction_price=D(0))))
+    assert zero_price.value.problem.code == "division_by_zero"

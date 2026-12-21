@@ -114,9 +114,12 @@ BUILTIN_FORMULAS = (
     _formula(
         "builtin-turnover-range",
         "行情技术 · 换手率",
-        "{换手率为比例（0.05 表示 5%）；V 和 CAPITAL 单位手，以当前流通股本统一计算，历史均值不是当时股本口径。}\n"
-        "实时换手:DYNAINFO(8)/CAPITAL;\n末根换手:V/CAPITAL;\n前期均值:REF(MA(V,N),1)/CAPITAL;",
-        ("实时换手", "末根换手", "前期均值"),
+        "{换手率为比例（0.05 表示 5%）；V 和 CAPITAL 单位手，竞价换手率按 9:25 竞价成交额与竞价最终价折算，以当前流通股本统一计算，历史均值不是当时股本口径。}\n"
+        "实时换手:DYNAINFO(8)/CAPITAL;\n"
+        "竞价换手率:竞价成交额/(竞价最终价*CAPITAL*100);\n"
+        "末根换手:V/CAPITAL;\n"
+        "前期均值:REF(MA(V,N),1)/CAPITAL;",
+        ("实时换手", "竞价换手率", "末根换手", "前期均值"),
         parameters=(_period("N", 5),),
     ),
     _formula(
@@ -124,15 +127,6 @@ BUILTIN_FORMULAS = (
         "行情技术 · 换手放大",
         "{同一当前流通股本口径下换手倍数等于成交量倍数；末根对比此前 N 根，不含末根。}\n倍数:V/REF(MA(V,N),1);",
         ("倍数",),
-        parameters=(_period("N", 5),),
-    ),
-    _formula(
-        "builtin-previous-volume-ratio",
-        "行情技术 · 前一根成交量倍数",
-        "{量比为前一根成交量除以更早 N 根均量，不是盘中分时量比。均量不含前一根及末根，至少需要 N+2 根 K 线。}\n"
-        "{前一根相对输入窗口而言，日线盘中不含进行中 K 线时会再跳过最近一个已完成交易日。}\n"
-        "量比:REF(V,1)/REF(MA(V,N),2);",
-        ("量比",),
         parameters=(_period("N", 5),),
     ),
     _formula(
