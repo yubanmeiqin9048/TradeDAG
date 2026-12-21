@@ -725,6 +725,7 @@ export function ValueSpecEditor({
   fields,
   ariaPrefix = "",
   defaultUnit = "number",
+  lockUnit = false,
   allowSignal = true,
   showFallback = true,
   allowedKinds,
@@ -735,6 +736,7 @@ export function ValueSpecEditor({
   fields: readonly AvailableField[];
   ariaPrefix?: string;
   defaultUnit?: ValueUnit;
+  lockUnit?: boolean;
   allowSignal?: boolean;
   showFallback?: boolean;
   allowedKinds?: readonly ValueSpec["kind"][];
@@ -821,7 +823,7 @@ export function ValueSpecEditor({
       )}
 
       {value.kind === "constant" && (
-        <div className="grid grid-cols-[minmax(0,1fr)_108px] gap-2">
+        <div className={cn("grid gap-2", !lockUnit && "grid-cols-[minmax(0,1fr)_108px]")}>
           <label className="flex flex-col gap-1 text-2xs text-muted-foreground">
             <span className="inline-flex items-center gap-1">
               <span>数值</span>
@@ -844,15 +846,17 @@ export function ValueSpecEditor({
               )}
             </div>
           </label>
-          <label className="flex flex-col gap-1 text-2xs text-muted-foreground">
-            单位
-            <SimpleSelect
-              ariaLabel={`${prefix}单位`}
-              value={value.unit}
-              options={UNIT_OPTIONS}
-              onChange={(unit) => onChange({ ...value, unit })}
-            />
-          </label>
+          {!lockUnit && (
+            <label className="flex flex-col gap-1 text-2xs text-muted-foreground">
+              单位
+              <SimpleSelect
+                ariaLabel={`${prefix}单位`}
+                value={value.unit}
+                options={UNIT_OPTIONS}
+                onChange={(unit) => onChange({ ...value, unit })}
+              />
+            </label>
+          )}
         </div>
       )}
 

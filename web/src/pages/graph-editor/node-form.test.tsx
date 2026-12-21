@@ -1274,6 +1274,14 @@ it("交易节点支持切换全部数量方式、调仓方向与最小差额，�
   }
   const { unmount } = render(<Harness />);
 
+  // 固定股数默认直接输入数值，不暴露冗余值来源与单位下拉，按需点击「动态值」展开
+  expect(screen.queryByRole("combobox", { name: "交易数量 值来源" })).not.toBeInTheDocument();
+  expect(screen.getByLabelText("交易数量 数值")).toHaveValue("200");
+  fireEvent.click(screen.getByRole("button", { name: "动态值" }));
+  expect(screen.getByRole("combobox", { name: "交易数量 值来源" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "改为固定值" }));
+  expect(screen.queryByRole("combobox", { name: "交易数量 值来源" })).not.toBeInTheDocument();
+
   await selectOption(screen.getByRole("combobox", { name: "买入方式" }), "本批等额分配");
   expect(latest).toMatchObject({
     kind: "trade",
@@ -1301,6 +1309,9 @@ it("交易节点支持切换全部数量方式、调仓方向与最小差额，�
   expect(latest).toMatchObject({ kind: "trade", action: "rebalance", max_buy_count: null });
   await selectOption(screen.getByRole("combobox", { name: "调仓方式" }), "本批等权");
   fireEvent.click(screen.getByRole("radio", { name: "仅买入" }));
+  // 最小调整差额收纳在更多设置内
+  expect(screen.queryByRole("checkbox", { name: "启用最小调整差额" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /更多设置/ }));
   fireEvent.click(screen.getByRole("checkbox", { name: "启用最小调整差额" }));
   expect(latest).toMatchObject({
     kind: "trade",
@@ -1311,6 +1322,7 @@ it("交易节点支持切换全部数量方式、调仓方向与最小差额，�
     },
   });
   expect(latest.kind === "trade" && latest.sizing.min_delta).not.toBeNull();
+  expect(screen.getByRole("button", { name: /更多设置/ })).toHaveTextContent(/最小差额/);
   unmount();
 });
 
