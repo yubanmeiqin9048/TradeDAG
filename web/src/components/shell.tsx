@@ -399,7 +399,7 @@ export function Shell({
       <div className={cn("flex min-w-0 flex-1 flex-col", narrow ? "p-0" : "py-2 pr-2 pl-0")}>
         <div
           className={cn(
-            "flex min-h-0 flex-1 flex-col overflow-hidden bg-background",
+            "@container flex min-h-0 flex-1 flex-col overflow-hidden bg-background",
             mobile
               ? "border-0"
               : narrow
@@ -407,8 +407,8 @@ export function Shell({
                 : "rounded-xl border border-border-soft shadow-surface",
           )}
         >
-          <header className="flex h-12 flex-none items-center gap-2 border-b border-border-soft bg-background px-3 sm:gap-3 sm:px-5">
-            <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+          <header className="flex min-h-12 flex-none flex-wrap items-center gap-x-2 border-b border-border-soft bg-background px-3 sm:gap-x-3 sm:px-5 @[740px]:flex-nowrap">
+            <div className="order-1 flex h-12 shrink-0 items-center gap-2 sm:gap-3">
               {mobile && (
                 <Button
                   size="icon"
@@ -423,10 +423,13 @@ export function Shell({
               <h1 className="shrink-0 text-[15px] font-semibold tracking-[-0.015em] text-foreground">
                 {title}
               </h1>
-              {tabs && tabs.length > 0 && (
+            </div>
+
+            {tabs && tabs.length > 0 && (
+              <div className="order-3 -mx-3 flex basis-full items-center border-t border-border-soft/80 bg-inset/35 px-3 py-1.5 sm:-mx-5 sm:px-5 @[740px]:order-2 @[740px]:mx-0 @[740px]:basis-auto @[740px]:border-t-0 @[740px]:bg-transparent @[740px]:p-0">
                 <nav
                   aria-label={`${title}子视图`}
-                  className="inline-flex items-center gap-0.5 overflow-x-auto rounded-lg border border-border-soft/75 bg-inset p-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                  className="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-lg border border-border-soft/75 bg-inset p-0.5"
                 >
                   {tabs.flatMap((tab, i) => [
                     ...(i > 0 && tab.group !== tabs[i - 1]?.group
@@ -448,19 +451,19 @@ export function Shell({
                     </Link>,
                   ])}
                 </nav>
-              )}
-            </div>
+              </div>
+            )}
 
-            <div className="ml-auto flex flex-none items-center gap-1.5 whitespace-nowrap sm:gap-2.5">
-              <span className="inline-flex h-7 items-center gap-1.5 px-1.5 text-2xs font-medium text-muted-foreground">
+            <div className="order-2 ml-auto flex h-12 flex-none items-center gap-1.5 whitespace-nowrap sm:gap-2.5 @[740px]:order-3">
+              <span className="inline-flex h-7 items-center gap-1.5 px-1 text-2xs font-medium text-muted-foreground sm:px-1.5">
                 <StatusDot tone={sessionTone} />
                 {sessionLabel}
               </span>
-              <QuickSwitcher compact={mobile} />
-              <SystemPulse status={status} route={route} compact={mobile} />
-              <Separator orientation="vertical" className="hidden h-3.5 md:block" />
-              <span className="hidden text-2xs text-faint lg:inline">{DATE.format(now)}</span>
-              <span className="flex items-baseline gap-1.5">
+              <QuickSwitcher compact={narrow} />
+              <SystemPulse status={status} route={route} compact={narrow} />
+              <Separator orientation="vertical" className="hidden h-3.5 @[740px]:block" />
+              <span className="hidden text-2xs text-faint @[940px]:inline">{DATE.format(now)}</span>
+              <span className="hidden items-baseline gap-1.5 @[360px]:flex">
                 <b className="font-mono text-[13px] font-semibold tracking-tight text-foreground sm:text-[13.5px]">
                   {beijingTime(new Date(now).toISOString())}
                 </b>

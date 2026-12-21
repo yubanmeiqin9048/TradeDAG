@@ -256,7 +256,7 @@ export function BackupsPanel() {
               const isVerifying = verifyingId === b.backup_id && verify.pending;
               return (
                 <li key={b.backup_id} className="flex flex-col gap-1.5 py-2.5">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <CopyableId
                       value={b.backup_id}
                       prefix="BK-"
@@ -361,7 +361,7 @@ export function BackupsPanel() {
       </div>
 
       {poll.data && (
-        <div className="flex flex-none items-center justify-between border-t border-border-soft bg-inset/40 px-4 py-2 text-2xs text-faint">
+        <div className="flex flex-none flex-wrap items-center justify-between gap-2 border-t border-border-soft bg-inset/40 px-4 py-2 text-2xs text-faint">
           <span className="font-mono tabular-nums">读取于 {beijingTime(poll.data.refreshed_at)}</span>
           <span>校验结论仅在当前页面会话内保留</span>
         </div>

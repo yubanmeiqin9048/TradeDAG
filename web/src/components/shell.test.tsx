@@ -179,11 +179,41 @@ it("没有来源参数时不显示返回条", async () => {
   mockShellApis();
   render(
     <TooltipProvider>
-      <Shell route="execution">
-        <div>原单正文</div>
-      </Shell>
+      <LiveProvider source={fakeEventSource}>
+        <Shell route="execution">
+          <div>原单正文</div>
+        </Shell>
+      </LiveProvider>
     </TooltipProvider>,
   );
   await screen.findByText("原单正文");
   expect(screen.queryByRole("navigation", { name: "返回来源" })).not.toBeInTheDocument();
+});
+
+it("带多子视图切页时顶栏支持窄屏折行展示且不隐藏滚动裁切选项", async () => {
+  mockShellApis();
+  render(
+    <TooltipProvider>
+      <LiveProvider source={fakeEventSource}>
+        <Shell
+          route="units"
+          tabs={[
+            { id: "units", label: "交易单元", to: "/units", active: false },
+            { id: "unassigned", label: "未分配资产", to: "/units/unassigned", active: true },
+            { id: "fee-rule", label: "交易费率", to: "/units/fee-rule", active: false },
+          ]}
+        >
+          <div>账本正文</div>
+        </Shell>
+      </LiveProvider>
+    </TooltipProvider>,
+  );
+
+  const nav = await screen.findByRole("navigation", { name: "账户账本子视图" });
+  expect(nav.className).toContain("flex-wrap");
+  expect(nav.className).not.toContain("overflow-x-auto");
+  expect(nav.closest("header")?.className).toContain("flex-wrap");
+  expect(within(nav).getByRole("link", { name: "交易单元" })).toHaveAttribute("href", "/#/units");
+  expect(within(nav).getByRole("link", { name: "未分配资产" })).toHaveAttribute("aria-current", "page");
+  expect(within(nav).getByRole("link", { name: "交易费率" })).toHaveAttribute("href", "/#/units/fee-rule");
 });

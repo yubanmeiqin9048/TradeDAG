@@ -494,7 +494,7 @@ export function FormulasPage() {
           </div>
         </section>
 
-        <div className="flex min-w-0 flex-none flex-col bg-background p-4 lg:min-h-0 lg:flex-1 lg:overflow-hidden lg:bg-inset/40 dark:lg:bg-background">
+        <div className="flex min-w-0 flex-none flex-col bg-background p-3 sm:p-4 lg:min-h-0 lg:flex-1 lg:overflow-hidden lg:bg-inset/40 dark:lg:bg-background">
           {initialLoading && !current ? (
             <FormulaDetailSkeleton />
           ) : current ? (
@@ -700,7 +700,7 @@ function FormulaDetail({
       <div className="min-h-0 flex-1 lg:overflow-y-auto lg:pr-0.5">
         <div className="flex flex-col gap-4 pb-1">
           <Card className="overflow-hidden">
-            <div className="flex flex-wrap items-start gap-4 px-5 pt-4 pb-3.5">
+            <div className="flex flex-wrap items-start gap-3 px-3.5 pt-4 pb-3.5 sm:gap-4 sm:px-5">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   {readOnly ? (
@@ -708,7 +708,7 @@ function FormulaDetail({
                   ) : (
                     <Input
                       aria-label="公式名称"
-                      className="h-9 max-w-md text-[15px] font-semibold"
+                      className="h-9 w-full max-w-md text-[15px] font-semibold"
                       placeholder="公式名称，如 行情技术 · 放量"
                       value={effectiveDraft.name}
                       onChange={(e) => set({ name: e.target.value })}
@@ -806,7 +806,7 @@ function FormulaDetail({
 
             {archive.error && <ErrorBanner error={archive.error} className="mx-5 mb-3" />}
 
-            <div className="border-t border-border-soft px-5 py-3.5">
+            <div className="border-t border-border-soft px-3.5 py-3.5 sm:px-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <SectionLabel>公式文本</SectionLabel>
@@ -838,7 +838,7 @@ function FormulaDetail({
               />
             </div>
 
-            <div className="grid grid-cols-1 gap-6 border-t border-border-soft px-5 py-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] xl:gap-0 xl:divide-x xl:divide-border-soft">
+            <div className="grid grid-cols-1 gap-6 border-t border-border-soft px-3.5 py-4 sm:px-5 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] xl:gap-0 xl:divide-x xl:divide-border-soft">
               <div className="min-w-0 xl:pr-6">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
@@ -848,8 +848,8 @@ function FormulaDetail({
                   <span className="text-2xs text-faint">由文本自动识别</span>
                 </div>
                 {effectiveDraft.parameters.length ? (
-                  <div className="mt-2 border-t border-border-soft">
-                    <div className="grid grid-cols-[minmax(90px,1fr)_64px_68px_68px_68px] items-center gap-x-2">
+                  <div className="mt-2 overflow-x-auto border-t border-border-soft">
+                    <div className="grid min-w-[360px] grid-cols-[minmax(80px,1fr)_64px_64px_64px_64px] items-center gap-x-2">
                       <div className="col-span-full grid grid-cols-subgrid border-b border-border-soft py-1.5 text-2xs font-medium text-faint">
                         <span>名称</span>
                         <span>类型</span>
@@ -905,8 +905,8 @@ function FormulaDetail({
                     末尾未命名表达式须返回 0 或 1；为 1 时通过筛选，不能用于排序。
                   </p>
                 ) : effectiveDraft.outputs.length ? (
-                  <div className="mt-2 border-t border-border-soft">
-                    <div className="grid grid-cols-[minmax(90px,1fr)_76px_74px] items-center gap-x-2">
+                  <div className="mt-2 overflow-x-auto border-t border-border-soft">
+                    <div className="grid min-w-[260px] grid-cols-[minmax(90px,1fr)_76px_74px] items-center gap-x-2">
                       <div className="col-span-full grid grid-cols-subgrid border-b border-border-soft py-1.5 text-2xs font-medium text-faint">
                         <span>名称</span>
                         <span>类型</span>

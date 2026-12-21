@@ -61,9 +61,9 @@ import {
 const PENDING_CHANGES = { topics: ["plans", "orders", "runs", "account", "workflows"] } as const;
 const PLAN_CHANGES = { topics: ["plans"] } as const;
 const PENDING_OVERVIEW_STRIP_CLASS =
-  "grid flex-none grid-cols-2 divide-y divide-border-soft border-b border-border-soft bg-inset/75 sm:grid-cols-4 sm:divide-x sm:divide-y-0";
+  "grid flex-none grid-cols-2 border-b border-border-soft bg-inset/75 sm:grid-cols-4 [&>*:nth-child(even)]:border-l [&>*:nth-child(even)]:border-border-soft [&>*:nth-child(n+3)]:border-t [&>*:nth-child(n+3)]:border-border-soft sm:[&>*:nth-child(n+3)]:border-t-0 sm:[&>*+*]:border-l sm:[&>*+*]:border-border-soft";
 const PENDING_ADAPTIVE_FILTER_BAR_CLASS =
-  "flex flex-none flex-wrap items-center justify-between gap-2 border-b border-border-soft px-4 py-2 sm:px-5";
+  "flex flex-none flex-wrap items-center justify-between gap-2 border-b border-border-soft px-3 py-2 sm:px-5";
 
 interface FilterChipSpec {
   id: QueueFilter;
@@ -466,7 +466,7 @@ export function PendingPage() {
 
           <div
             className={cn(
-              "border-l border-border-soft px-4 py-3 sm:border-l-0 sm:px-5",
+              "px-4 py-3 sm:px-5",
               attentionTotal > 0 && "bg-inset",
             )}
           >
@@ -510,7 +510,7 @@ export function PendingPage() {
             </div>
           </div>
 
-          <div className="border-l border-border-soft px-4 py-3 sm:border-l-0 sm:px-5">
+          <div className="px-4 py-3 sm:px-5">
             <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
               <span>{envFilter === "simulated" ? "活跃模拟现金" : "活跃实盘现金"}</span>
               <Link to="/units" className="text-2xs font-medium text-muted-foreground transition-colors hover:text-foreground">
@@ -615,7 +615,7 @@ export function PendingPage() {
             })}
           </ToggleGroup>
 
-          <div className="ml-auto flex flex-none items-center gap-1.5 sm:gap-2">
+          <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-1.5 sm:flex-none sm:gap-2">
             {isFiltered && (
               <button
                 type="button"
@@ -629,7 +629,7 @@ export function PendingPage() {
               </button>
             )}
             {(items.length + closed.length > 0 || keyword !== "") && (
-              <div className="relative hidden w-44 sm:block md:w-56">
+              <div className="relative min-w-[140px] flex-1 sm:w-44 sm:flex-none md:w-56">
                 <Search
                   aria-hidden
                   className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint"

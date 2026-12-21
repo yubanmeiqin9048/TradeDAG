@@ -169,9 +169,9 @@ export function QuickSwitcher({ compact = false }: { compact?: boolean }) {
       )}
     >
       <Search aria-hidden className="size-3.5 flex-none text-faint" />
-      {!compact && <span className="hidden sm:inline">快切工作流</span>}
+      {!compact && <span className="hidden @[820px]:inline">快切工作流</span>}
       {!compact && (
-        <kbd className="hidden rounded border border-border-soft bg-card px-1 py-px font-mono text-[10px] leading-none text-faint md:inline">
+        <kbd className="hidden rounded border border-border-soft bg-card px-1 py-px font-mono text-[10px] leading-none text-faint @[900px]:inline">
           Ctrl K
         </kbd>
       )}

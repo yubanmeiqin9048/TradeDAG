@@ -169,7 +169,7 @@ export function WatchlistsPage() {
   const missingQuoteCount = active?.members.filter((m) => m.entry_price == null).length ?? 0;
 
   return (
-    <div className="mx-auto flex max-w-6xl flex-col gap-4 p-4 sm:p-6">
+    <div className="mx-auto flex max-w-6xl flex-col gap-4 p-3 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold text-foreground">股票池</h1>
@@ -303,7 +303,7 @@ export function WatchlistsPage() {
                       onKeyDown={(e) => {
                         if (e.key === "Enter") void handleManualAdd();
                       }}
-                      className="min-w-60 flex-1"
+                      className="min-w-0 basis-52 flex-1"
                     />
                     <Button size="sm" onClick={() => void handleManualAdd()} disabled={addMembersAct.pending}>
                       <Plus className="size-3.5" />
@@ -331,7 +331,7 @@ export function WatchlistsPage() {
                   <div className="overflow-x-auto rounded-lg border border-border-soft">
                     <table className="w-full border-collapse text-xs">
                       <thead>
-                        <tr className="border-b border-border-soft bg-inset/60 text-left text-muted-foreground">
+                        <tr className="border-b border-border-soft bg-inset/60 text-left whitespace-nowrap text-muted-foreground">
                           <th className="px-3 py-2 font-medium">证券</th>
                           <th className="px-3 py-2 font-medium">入池时间</th>
                           <th className="px-3 py-2 font-medium">入池价格 / 行情时点</th>
@@ -437,7 +437,7 @@ export function WatchlistsPage() {
             </div>
             <div className="space-y-1">
               <Label>有效周期</Label>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {(["trading_day", "permanent"] as const).map((lt) => (
                   <button
                     key={lt}

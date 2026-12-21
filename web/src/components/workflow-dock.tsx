@@ -393,7 +393,7 @@ export function WorkflowDock({
               <PopoverTrigger
                 aria-label={`切换工作流：${activeWf.name}`}
                 className={cn(
-                  "flex h-7 max-w-[220px] min-w-0 cursor-pointer items-center gap-2 rounded-md border border-border-soft bg-inset/60 px-2.5 text-xs font-medium text-foreground transition-colors hover:border-border hover:bg-accent/70 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                  "flex h-7 max-w-full min-w-0 cursor-pointer items-center gap-2 rounded-md border border-border-soft bg-inset/60 px-2.5 text-xs font-medium text-foreground transition-colors hover:border-border hover:bg-accent/70 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring @[760px]:max-w-[220px]",
                   open && "border-border bg-accent",
                   activeWf.archived && "opacity-70",
                 )}

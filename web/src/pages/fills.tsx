@@ -91,7 +91,7 @@ export function FillsPage() {
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3 overflow-hidden px-5 py-4">
+    <div className="flex h-full min-h-0 flex-col gap-3 overflow-hidden px-3 py-3 sm:px-5 sm:py-4">
       {fills.error && (
         <Banner
           tone="warn"
@@ -159,7 +159,7 @@ export function FillsPage() {
             )}
           </div>
 
-          <div className="relative w-56">
+          <div className="relative w-full sm:w-56">
             <Search
               aria-hidden
               className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint"
@@ -259,7 +259,7 @@ export function FillsPage() {
         </div>
 
         {fills.data && (total > 0 || offset > 0) && (
-          <div className="flex flex-none items-center justify-between border-t border-border-soft bg-overlay/[.018] px-5 py-2.5 text-2xs text-faint">
+          <div className="flex flex-none flex-wrap items-center justify-between gap-2 border-t border-border-soft bg-overlay/[.018] px-3 py-2.5 text-2xs text-faint sm:px-5">
             <span>
               第 <b className="font-mono font-medium text-body">{total === 0 ? 0 : offset + 1}</b>–
               <b className="font-mono font-medium text-body">{Math.min(offset + items.length, total)}</b> 条，共{" "}

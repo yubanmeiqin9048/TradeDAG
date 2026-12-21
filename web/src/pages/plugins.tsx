@@ -186,7 +186,7 @@ export function PluginsPage({
     <div
       className={cn(
         "flex h-full min-h-0 flex-col",
-        activeTab === "plugins" ? "overflow-hidden" : "gap-4 overflow-hidden px-5 py-4",
+        activeTab === "plugins" ? "overflow-hidden" : "gap-4 overflow-hidden px-3 py-3 sm:px-5 sm:py-4",
       )}
     >
       {!embedded && (

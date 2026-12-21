@@ -352,7 +352,7 @@ export function WorkflowsPage() {
   const handleSelectWorkflow = (w: Workflow) => leaveEditorThen(() => go(w.workflow_id));
 
   const switcher = (
-    <div className="flex min-w-0 items-center gap-2">
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
       <WorkflowDock
         variant="header"
         list={list}
@@ -458,7 +458,7 @@ export function WorkflowsPage() {
 
 function Studio({ children }: { children: ReactNode }) {
   return (
-    <div className="flex h-full min-h-0 flex-col bg-inset">
+    <div className="@container flex h-full min-h-0 flex-col bg-inset">
       {children}
     </div>
   );
@@ -815,68 +815,72 @@ function WorkflowStudio({
   );
 
   const topBar = (
-    <header className="flex h-[48px] flex-none items-center gap-3 border-b border-border bg-card px-3 sm:px-4">
-      <div className="flex min-w-0 flex-1 items-center gap-2">
+    <header className="flex min-h-[48px] flex-none flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border bg-card px-3 py-1.5 sm:px-4 @[760px]:h-[48px] @[760px]:flex-nowrap @[760px]:gap-x-3 @[760px]:py-0">
+      <div className="order-1 flex min-w-0 flex-1 items-center gap-2 @[760px]:flex-initial">
         {switcher}
-        {wf.archived ? (
-          <Badge tone="mute">已归档</Badge>
-        ) : entryList.length > 0 ? (
-          <DropdownMenu>
-            <Tip content="点击按环境批量调整全部入口提交许可">
-              <DropdownMenuTrigger
-                render={
-                  <button
-                    type="button"
-                    aria-label="提交许可"
-                    disabled={!canChangeSubmission}
-                    className="inline-flex h-7 min-w-0 cursor-pointer items-center gap-2 rounded-md border border-border-soft bg-inset/60 px-2.5 text-2xs text-body transition-colors hover:border-border hover:bg-accent/70 hover:text-foreground disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                  >
-                    {permissionSummary}
-                    <ChevronDown aria-hidden className="size-3 flex-none text-faint" />
-                  </button>
-                }
-              />
-            </Tip>
-            <DropdownMenuContent align="start">
-              {hasLiveBlocked && (
-                <DropdownMenuItem
-                  onClick={() => setConfirmState({ kind: "authorize", environment: "live" })}
-                >
-                  <ShieldCheck />
-                  全部允许实盘提交
-                </DropdownMenuItem>
-              )}
-              {hasLiveAllowed && (
-                <DropdownMenuItem onClick={() => void runAuthorize("live", false)}>
-                  <ShieldOff />
-                  全部禁止实盘提交
-                </DropdownMenuItem>
-              )}
-              <DropdownMenuSeparator />
-              {hasSimBlocked && (
-                <DropdownMenuItem
-                  onClick={() => setConfirmState({ kind: "authorize", environment: "simulated" })}
-                >
-                  <ShieldCheck />
-                  全部允许模拟提交
-                </DropdownMenuItem>
-              )}
-              {hasSimAllowed && (
-                <DropdownMenuItem onClick={() => void runAuthorize("simulated", false)}>
-                  <ShieldOff />
-                  全部禁止模拟提交
-                </DropdownMenuItem>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : (
-          <div className="hidden h-7 items-center gap-2 rounded-md border border-border-soft bg-inset/45 px-2.5 text-2xs text-muted-foreground sm:inline-flex">
-            {permissionSummary}
-          </div>
-        )}
+        {wf.archived && <Badge tone="mute">已归档</Badge>}
       </div>
 
-      <div className="ml-auto flex flex-none items-center gap-2">
+      {!wf.archived && (
+        <div className="order-3 flex basis-full items-center gap-2 border-t border-border-soft/75 pt-1.5 @[760px]:order-2 @[760px]:basis-auto @[760px]:border-t-0 @[760px]:pt-0">
+          {entryList.length > 0 ? (
+            <DropdownMenu>
+              <Tip content="点击按环境批量调整全部入口提交许可">
+                <DropdownMenuTrigger
+                  render={
+                    <button
+                      type="button"
+                      aria-label="提交许可"
+                      disabled={!canChangeSubmission}
+                      className="inline-flex h-7 max-w-full shrink-0 cursor-pointer items-center gap-2 overflow-hidden rounded-md border border-border-soft bg-inset/60 px-2.5 text-2xs text-body transition-colors hover:border-border hover:bg-accent/70 hover:text-foreground disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    >
+                      {permissionSummary}
+                      <ChevronDown aria-hidden className="size-3 flex-none text-faint" />
+                    </button>
+                  }
+                />
+              </Tip>
+              <DropdownMenuContent align="start">
+                {hasLiveBlocked && (
+                  <DropdownMenuItem
+                    onClick={() => setConfirmState({ kind: "authorize", environment: "live" })}
+                  >
+                    <ShieldCheck />
+                    全部允许实盘提交
+                  </DropdownMenuItem>
+                )}
+                {hasLiveAllowed && (
+                  <DropdownMenuItem onClick={() => void runAuthorize("live", false)}>
+                    <ShieldOff />
+                    全部禁止实盘提交
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuSeparator />
+                {hasSimBlocked && (
+                  <DropdownMenuItem
+                    onClick={() => setConfirmState({ kind: "authorize", environment: "simulated" })}
+                  >
+                    <ShieldCheck />
+                    全部允许模拟提交
+                  </DropdownMenuItem>
+                )}
+                {hasSimAllowed && (
+                  <DropdownMenuItem onClick={() => void runAuthorize("simulated", false)}>
+                    <ShieldOff />
+                    全部禁止模拟提交
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : (
+            <div className="inline-flex h-7 max-w-full shrink-0 items-center gap-2 overflow-hidden rounded-md border border-border-soft bg-inset/45 px-2.5 text-2xs text-muted-foreground">
+              {permissionSummary}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="order-2 ml-auto flex flex-none items-center gap-1.5 sm:gap-2 @[760px]:order-3">
         <div
           ref={inspectorTriggersRef}
           className="inline-flex items-center gap-0.5 rounded-lg border border-border-soft/75 bg-inset p-0.5"
@@ -912,7 +916,7 @@ function WorkflowStudio({
               )}
               <span
                 className={cn(
-                  "hidden whitespace-nowrap sm:inline",
+                  "hidden whitespace-nowrap @[920px]:inline",
                   triggerSummary.tabular && "font-mono text-[11.5px] tabular-nums",
                   triggerSummary.tone === "ok" || triggerSummary.tone === "live"
                     ? "text-foreground"
@@ -942,7 +946,7 @@ function WorkflowStudio({
               ) : (
                 <History aria-hidden className="size-3.5 flex-none text-muted-foreground" />
               )}
-              <span className="hidden md:inline">轮次记录</span>
+              <span className="hidden whitespace-nowrap @[1020px]:inline">轮次记录</span>
               {currentRun ? (
                 <span className="rounded bg-inset px-1 py-0.5 font-mono text-[10.5px] leading-none text-foreground tabular-nums">
                   {shortId(currentRun.run_id, "#")}
@@ -962,10 +966,10 @@ function WorkflowStudio({
               aria-label="恢复工作流"
               disabled={action.pending}
               onClick={() => runAction("restore")}
-              className="w-7 px-0 sm:w-auto sm:px-2.5"
+              className="w-7 px-0 @[560px]:w-auto @[560px]:px-2.5"
             >
               <RotateCcw />
-              <span className="hidden sm:inline">恢复工作流</span>
+              <span className="hidden @[560px]:inline">恢复工作流</span>
             </Button>
           </Tip>
         ) : (
@@ -975,10 +979,10 @@ function WorkflowStudio({
               variant="secondary"
               aria-label="编辑图"
               onClick={() => go(id, undefined, true)}
-              className="w-7 px-0 sm:w-auto sm:px-2.5"
+              className="w-7 px-0 @[560px]:w-auto @[560px]:px-2.5"
             >
               <Pencil />
-              <span className="hidden sm:inline">编辑图</span>
+              <span className="hidden @[560px]:inline">编辑图</span>
             </Button>
           </Tip>
         )}
@@ -2200,22 +2204,22 @@ function CurrentGraph({
         )}
         {latestRun ? (
           latestRun.revision_id !== wf.revision_id ? (
-            <span className="ml-auto flex flex-none items-center gap-2 text-2xs text-faint">
-              当前修订尚无轮次 · 最近一轮使用旧修订 {shortId(latestRun.revision_id, "r-")}
-              <button type="button" className="font-medium text-foreground hover:underline" onClick={() => go(wf.workflow_id, latestRun.run_id)}>
+            <span className="ml-auto flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs text-faint">
+              <span>当前修订尚无轮次 · 最近一轮使用旧修订 {shortId(latestRun.revision_id, "r-")}</span>
+              <button type="button" className="shrink-0 font-medium text-foreground hover:underline" onClick={() => go(wf.workflow_id, latestRun.run_id)}>
                 查看轮次 {shortId(latestRun.run_id, "#")}
               </button>
             </span>
           ) : (
-            <span className="ml-auto flex flex-none items-center gap-2 text-2xs text-faint">
-              最近一轮 {beijingTime(latestRun.started_at)}（{RUN_STATUS[latestRun.status][0]}）
-              <button type="button" className="font-medium text-foreground hover:underline" onClick={() => go(wf.workflow_id, latestRun.run_id)}>
+            <span className="ml-auto flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs text-faint">
+              <span>最近一轮 {beijingTime(latestRun.started_at)}（{RUN_STATUS[latestRun.status][0]}）</span>
+              <button type="button" className="shrink-0 font-medium text-foreground hover:underline" onClick={() => go(wf.workflow_id, latestRun.run_id)}>
                 查看轮次 {shortId(latestRun.run_id, "#")}
               </button>
             </span>
           )
         ) : !runsLoading ? (
-          <span className="ml-auto flex-none text-2xs text-faint">尚无轮次 · 运行后在这里查看每个节点的结果</span>
+          <span className="ml-auto min-w-0 text-2xs text-faint">尚无轮次 · 运行后在这里查看每个节点的结果</span>
         ) : null}
       </ContextStrip>
       {graph.nodes.length ? (
@@ -3682,8 +3686,8 @@ export function RunDetail({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <ContextStrip>
-        <h2 className="flex min-w-0 items-center gap-2 text-xs font-semibold whitespace-nowrap">
-          <span className="truncate">
+        <h2 className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs font-semibold">
+          <span className="max-w-full truncate">
             入口 {entryDisplayName} · 轮次 <span className="font-mono">{shortId(run.run_id, "#")}</span>
           </span>
           <Badge tone={tone} dot={tone === "live" || tone === "ok"}>

@@ -1271,13 +1271,13 @@ export function GraphEditor({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex h-[48px] flex-none items-center gap-x-2 overflow-x-auto border-b border-border bg-card px-4 whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <Button size="sm" variant="ghost" onClick={close} className="-ml-1.5 text-foreground">
+      <header className="flex min-h-[48px] flex-none flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border bg-card px-3 py-1.5 sm:px-4">
+        <Button size="sm" variant="ghost" onClick={close} className="-ml-1.5 shrink-0 text-foreground">
           <ArrowLeft />
           返回运行
         </Button>
         <span className="h-4 w-px flex-none bg-border-soft" aria-hidden />
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <span className="max-w-[180px] truncate text-[13px] font-semibold text-foreground">{wf.name}</span>
           <Tip content={`当前底稿修订：${revId}`}>
             <span className="hidden font-mono text-2xs text-faint xl:inline">
@@ -1343,7 +1343,7 @@ export function GraphEditor({
           </Tip>
         </div>
 
-        <div className="ml-auto flex flex-none items-center gap-1.5">
+        <div className="ml-auto flex flex-wrap items-center gap-1.5">
           {issues.length ? (
             <Badge tone="fail">{issues.length} 个问题</Badge>
           ) : problem ? (
@@ -1445,7 +1445,7 @@ export function GraphEditor({
         onReset={() => void resetDryRun()}
       />
 
-      <div className="flex min-h-[440px] flex-1 overflow-hidden">
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
           <Canvas
             ref={canvasRef}
@@ -1514,7 +1514,7 @@ export function GraphEditor({
           {selectedIds.length > 1 && (
             <div
               data-canvas-ui
-              className="absolute top-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-lg border border-border bg-card/95 px-2.5 py-1 shadow-control backdrop-blur-xs"
+              className="absolute top-13 left-1/2 z-20 flex max-w-[calc(100%-24px)] -translate-x-1/2 flex-wrap items-center justify-center gap-1 rounded-lg border border-border bg-card/95 px-2.5 py-1 shadow-control backdrop-blur-xs sm:top-3"
             >
               <span className="px-1 text-2xs font-medium text-foreground">
                 已选 {selectedIds.length} 个节点
@@ -1604,7 +1604,7 @@ export function GraphEditor({
         {node && (
           <aside
             aria-label="检查器"
-            className="flex w-[384px] flex-none flex-col overflow-hidden border-l border-border-soft bg-background"
+            className="absolute inset-y-2 right-2 z-30 flex w-[min(384px,calc(100%-16px))] flex-none flex-col overflow-hidden rounded-xl border border-border bg-background shadow-popover lg:static lg:inset-auto lg:z-auto lg:w-[384px] lg:rounded-none lg:border-0 lg:border-l lg:border-border-soft lg:shadow-none"
           >
             <div className="flex min-w-0 flex-none items-center gap-2.5 border-b border-border-soft bg-inset px-4 py-3">
               <KindIcon

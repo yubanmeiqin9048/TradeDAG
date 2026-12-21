@@ -302,15 +302,15 @@ export function DryRunToolbar({
   const effectiveManual = eventEntry && (selectedSampleId === "manual" || realSamples.length === 0);
 
   return (
-    <div className="flex flex-wrap items-center gap-2 border-b border-border-soft bg-inset/50 px-4 py-1.5 text-xs">
-      <div className="flex items-center gap-1.5">
+    <div className="flex flex-wrap items-center gap-2 border-b border-border-soft bg-inset/50 px-3 py-1.5 text-xs sm:px-4">
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         <span className="font-medium text-muted-foreground">试运行</span>
         <Badge tone={hasUnsavedChanges ? "warn" : "mute"}>{hasUnsavedChanges ? "草稿" : "正式修订"}</Badge>
         <select
           aria-label="试运行入口"
           value={selectedEntryId}
           onChange={(e) => onSelectEntryId(e.target.value)}
-          className="h-7 rounded-md border border-border bg-card px-2 text-xs text-foreground"
+          className="h-7 max-w-full min-w-0 rounded-md border border-border bg-card px-2 text-xs text-foreground"
         >
           {triggerNodes.map((n) => (
             <option key={n.node_id} value={n.node_id}>
@@ -322,12 +322,12 @@ export function DryRunToolbar({
       </div>
 
       {eventEntry && (
-        <div className="flex flex-wrap items-center gap-1.5 border-l border-border-soft pl-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:border-l sm:border-border-soft sm:pl-2">
           <select
             aria-label="事件样本"
             value={effectiveManual ? "manual" : selectedSampleId}
             onChange={(e) => onSelectSampleId(e.target.value)}
-            className="h-7 max-w-[240px] rounded-md border border-border bg-card px-2 text-xs text-foreground"
+            className="h-7 max-w-[min(240px,100%)] min-w-0 rounded-md border border-border bg-card px-2 text-xs text-foreground"
           >
             {realSamples.map((s) => (
               <option key={s.sample_id} value={s.sample_id}>
@@ -459,7 +459,7 @@ export function DryRunResultDrawer({
       aria-label="试运行结果面板"
       className="flex max-h-[260px] flex-none flex-col border-t border-border bg-card text-xs"
     >
-      <div className="flex flex-wrap items-center gap-2 border-b border-border-soft bg-inset/60 px-4 py-1.5">
+      <div className="flex flex-wrap items-center gap-2 border-b border-border-soft bg-inset/60 px-3 py-1.5 sm:px-4">
         <Badge tone={report.source_kind === "draft" ? "warn" : "mute"}>
           {report.source_kind === "draft" ? "草稿" : "正式修订"}
         </Badge>
@@ -498,7 +498,7 @@ export function DryRunResultDrawer({
           取数时间：{fmtShortTime(report.fetched_at)}
         </span>
 
-        <div className="ml-auto flex items-center gap-1">
+        <div className="ml-auto flex flex-wrap items-center gap-1">
           <button
             type="button"
             onClick={() => setTab("nodes")}

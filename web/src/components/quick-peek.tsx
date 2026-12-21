@@ -207,7 +207,7 @@ function PlanPeekContent({
     <>
       <SheetHeader>
         <div className="flex items-center justify-between gap-2 pr-7">
-          <div className="flex min-w-0 items-center gap-1.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <Badge tone={statusTone}>{statusText}</Badge>
             {plan && <EnvironmentPill environment={plan.environment} full />}
             <CopyableId value={planId} prefix="P-" label="计划编号" />
@@ -360,7 +360,7 @@ function OrderPeekContent({
     <>
       <SheetHeader>
         <div className="flex items-center justify-between gap-2 pr-7">
-          <div className="flex min-w-0 items-center gap-1.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             {order && <EnvironmentPill environment={order.environment} full />}
             {recon && <Badge tone={recon[1]}>{recon[0]}</Badge>}
             <CopyableId value={orderId} prefix="O-" label="原单编号" />
@@ -530,7 +530,7 @@ function UnitPeekContent({ unitId, onClose }: { unitId: string; onClose: () => v
     <>
       <SheetHeader>
         <div className="flex items-center justify-between gap-2 pr-7">
-          <div className="flex min-w-0 items-center gap-1.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             {unit && <EnvironmentPill environment={unit.environment} full />}
             {unit?.archived && <Badge tone="mute">已归档</Badge>}
             {unit && unit.blockers.length > 0 && <Badge tone="warn">有差异阻断</Badge>}

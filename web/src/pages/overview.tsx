@@ -154,7 +154,7 @@ export function OverviewPage() {
     summary && summary.sell_count > 0 ? Math.round((summary.loss_count / summary.sell_count) * 100) : 0;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
+    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3 py-3 sm:px-6 sm:py-5">
       {overview.error && <ErrorBanner error={overview.error} />}
 
       <section
@@ -218,7 +218,7 @@ export function OverviewPage() {
       <section aria-label="核心交易绩效">
         <Card className="overflow-hidden">
           {initialLoading ? (
-            <div className="grid grid-cols-2 divide-y divide-border-soft sm:grid-cols-3 lg:grid-cols-5 lg:divide-x lg:divide-y-0">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 [&>*:first-child]:col-span-2 sm:[&>*:first-child]:col-span-1 [&>*:nth-child(n+2)]:border-t [&>*:nth-child(n+2)]:border-border-soft [&>*:nth-child(3)]:border-l [&>*:nth-child(3)]:border-border-soft [&>*:nth-child(5)]:border-l [&>*:nth-child(5)]:border-border-soft sm:[&>*:nth-child(2)]:border-t-0 sm:[&>*:nth-child(2)]:border-l sm:[&>*:nth-child(2)]:border-border-soft sm:[&>*:nth-child(3)]:border-t-0 lg:[&>*:nth-child(n+2)]:border-t-0 lg:[&>*:nth-child(n+2)]:border-l lg:[&>*:nth-child(n+2)]:border-border-soft">
               {Array.from({ length: 5 }, (_, idx) => (
                 <div key={idx} className="space-y-2 px-4 py-3.5 sm:px-5">
                   <Skeleton className="h-3.5 w-20" />
@@ -228,7 +228,7 @@ export function OverviewPage() {
               ))}
             </div>
           ) : summary ? (
-            <div className="grid grid-cols-2 divide-y divide-border-soft sm:grid-cols-3 lg:grid-cols-5 lg:divide-x lg:divide-y-0">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 [&>*:first-child]:col-span-2 sm:[&>*:first-child]:col-span-1 [&>*:nth-child(n+2)]:border-t [&>*:nth-child(n+2)]:border-border-soft [&>*:nth-child(3)]:border-l [&>*:nth-child(3)]:border-border-soft [&>*:nth-child(5)]:border-l [&>*:nth-child(5)]:border-border-soft sm:[&>*:nth-child(2)]:border-t-0 sm:[&>*:nth-child(2)]:border-l sm:[&>*:nth-child(2)]:border-border-soft sm:[&>*:nth-child(3)]:border-t-0 lg:[&>*:nth-child(n+2)]:border-t-0 lg:[&>*:nth-child(n+2)]:border-l lg:[&>*:nth-child(n+2)]:border-border-soft">
               <div className="flex flex-col gap-1 px-4 py-3.5 sm:px-5">
                 <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
                   <span>综合净收益</span>
@@ -460,8 +460,8 @@ export function OverviewPage() {
       <section aria-label="交易收益明细分析">
         <Card className="overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border-soft px-4 py-2.5 sm:px-5">
-            <Tabs value={detailTab} onValueChange={(next) => setDetailTab(next as DetailTab)}>
-              <TabsList aria-label="分析明细视图">
+            <Tabs value={detailTab} onValueChange={(next) => setDetailTab(next as DetailTab)} className="max-w-full">
+              <TabsList aria-label="分析明细视图" className="max-w-full flex-wrap">
                 <TabsTrigger value="buys" className="gap-1.5">
                   历史买入收益
                   {data && <CountBadge value={rawBuys.length} />}

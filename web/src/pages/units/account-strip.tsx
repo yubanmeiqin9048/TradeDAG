@@ -91,7 +91,7 @@ export function AccountStrip({
     <Card className="flex-none overflow-hidden">
       <div className="grid grid-cols-1 divide-y divide-border-soft xl:grid-cols-[1.15fr_1.35fr] xl:divide-x xl:divide-y-0">
         <div className="flex flex-col">
-          <div className="flex items-center justify-between border-b border-border-soft bg-inset px-3.5 py-1.5 text-2xs">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 border-b border-border-soft bg-inset px-3.5 py-1.5 text-2xs">
             <span className="font-semibold text-body">{PROJECTION_GROUP_LABEL}</span>
             {projectionBasis ? (
               <span className="inline-flex items-center gap-1 text-faint">
@@ -102,7 +102,7 @@ export function AccountStrip({
               <span className="text-faint">等待首次完整核对基准</span>
             )}
           </div>
-          <div className="grid flex-1 grid-cols-2 sm:grid-cols-4 [&>*]:px-3.5 [&>*]:py-2.5 [&>*+*]:border-l [&>*+*]:border-border-soft">
+          <div className="grid flex-1 grid-cols-2 sm:grid-cols-4 [&>*]:px-3.5 [&>*]:py-2.5 [&>*:nth-child(even)]:border-l [&>*:nth-child(even)]:border-border-soft [&>*:nth-child(n+3)]:border-t [&>*:nth-child(n+3)]:border-border-soft sm:[&>*:nth-child(n+3)]:border-t-0 sm:[&>*+*]:border-l sm:[&>*+*]:border-border-soft">
             <Figure
               label="推算可用现金"
               value={yuan(projectedResources?.available_cash)}
@@ -213,7 +213,7 @@ export function AccountStrip({
         </div>
 
         <div className="flex flex-col">
-          <div className="flex items-center justify-between border-b border-border-soft bg-inset px-3.5 py-1.5 text-2xs">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 border-b border-border-soft bg-inset px-3.5 py-1.5 text-2xs">
             <span className="font-semibold text-body">{TERMINAL_SNAPSHOT_GROUP_LABEL}</span>
             <span className="inline-flex items-center gap-1 text-faint">
               {accountSnapshot ? (
@@ -229,7 +229,7 @@ export function AccountStrip({
             </span>
           </div>
           <div className="flex flex-1 flex-col sm:flex-row">
-            <div className="grid min-w-0 flex-1 grid-cols-3 [&>*]:px-3 [&>*]:py-2.5 sm:[&>*]:px-3.5 [&>*+*]:border-l [&>*+*]:border-border-soft">
+            <div className="grid min-w-0 flex-1 grid-cols-2 min-[420px]:grid-cols-3 [&>*]:px-3 [&>*]:py-2.5 sm:[&>*]:px-3.5 [&>*:nth-child(2)]:border-l [&>*:nth-child(2)]:border-border-soft [&>*:nth-child(3)]:col-span-2 [&>*:nth-child(3)]:border-t [&>*:nth-child(3)]:border-border-soft min-[420px]:[&>*:nth-child(3)]:col-span-1 min-[420px]:[&>*:nth-child(3)]:border-t-0 min-[420px]:[&>*:nth-child(3)]:border-l">
               <Figure
                 label="实测可用现金"
                 value={accountSnapshot ? yuan(accountSnapshot.available_cash) : "—"}

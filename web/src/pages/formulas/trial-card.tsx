@@ -215,7 +215,7 @@ export function TrialCard({
           void executeTrial();
         }}
       >
-        <div className="flex flex-col gap-3.5 px-5 py-3.5">
+        <div className="flex flex-col gap-3.5 px-3.5 py-3.5 sm:px-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="inline-flex items-center gap-1 rounded-md border border-border-soft bg-inset/60 p-0.5">
               {(
@@ -262,7 +262,7 @@ export function TrialCard({
           </div>
           <div className="flex flex-wrap items-end gap-x-3 gap-y-2.5">
             {trialMode === "collection" ? (
-              <div className="min-w-[260px] flex-1">
+              <div className="w-full min-w-0 flex-1 sm:min-w-[260px]">
                 <Field label="证券集合（逗号或空格分隔）">
                   <Input
                     aria-label="批量试算证券列表"
@@ -503,7 +503,7 @@ export function TrialCard({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 border-t border-border-soft bg-inset/35 px-5 py-3">
+        <div className="flex flex-wrap items-center gap-3 border-t border-border-soft bg-inset/35 px-3.5 py-3 sm:px-5">
           <div className="min-w-0 flex-1">
             {activeError ? (
               <FormulaErrorBanner error={activeError} />

@@ -18,12 +18,12 @@ export function CardHeader({
   className?: string;
 }) {
   return (
-    <header className={cn("flex min-h-11 flex-none items-center justify-between gap-2.5 border-b border-border-soft px-4 py-2", className)}>
-      <div className="min-w-0">
-        <h2 className="flex items-center gap-2 text-[13px] font-semibold tracking-[-0.01em] text-foreground">{title}</h2>
+    <header className={cn("flex min-h-11 flex-none flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border-soft px-4 py-2", className)}>
+      <div className="min-w-[min(100%,120px)] flex-1">
+        <h2 className="flex flex-wrap items-center gap-2 text-[13px] font-semibold tracking-[-0.01em] text-foreground">{title}</h2>
         {hint && <span className="mt-0.5 block truncate text-2xs text-faint">{hint}</span>}
       </div>
-      {aside && <div className="flex-none text-2xs text-faint">{aside}</div>}
+      {aside && <div className="max-w-full flex-none text-2xs text-faint">{aside}</div>}
     </header>
   );
 }

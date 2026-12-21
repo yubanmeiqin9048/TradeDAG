@@ -323,7 +323,7 @@ export function OrderDetail({
         )}
 
         {isSimulated ? (
-          <div className="grid grid-cols-2 border-t border-border-soft bg-overlay/[.018] sm:grid-cols-4 [&>div]:px-[18px] [&>div]:py-3 [&>div+div]:border-l [&>div+div]:border-border-soft">
+          <div className="grid grid-cols-2 border-t border-border-soft bg-overlay/[.018] sm:grid-cols-4 [&>div]:px-[18px] [&>div]:py-3 [&>div:nth-child(even)]:border-l [&>div:nth-child(even)]:border-border-soft [&>div:nth-child(n+3)]:border-t [&>div:nth-child(n+3)]:border-border-soft sm:[&>div:nth-child(n+3)]:border-t-0 sm:[&>div+div]:border-l sm:[&>div+div]:border-border-soft">
             <StageCell
               step="1"
               label="本地生效"
@@ -365,7 +365,7 @@ export function OrderDetail({
             />
           </div>
         ) : (
-          <div className="grid grid-cols-2 border-t border-border-soft bg-overlay/[.018] sm:grid-cols-4 [&>div]:px-[18px] [&>div]:py-3 [&>div+div]:border-l [&>div+div]:border-border-soft">
+          <div className="grid grid-cols-2 border-t border-border-soft bg-overlay/[.018] sm:grid-cols-4 [&>div]:px-[18px] [&>div]:py-3 [&>div:nth-child(even)]:border-l [&>div:nth-child(even)]:border-border-soft [&>div:nth-child(n+3)]:border-t [&>div:nth-child(n+3)]:border-border-soft sm:[&>div:nth-child(n+3)]:border-t-0 sm:[&>div+div]:border-l sm:[&>div+div]:border-border-soft">
             <StageCell step="1" label="发送" value={SEND_STATE[order.send_state]} tone={sendTone(order.send_state)} />
             <StageCell step="2" label="受理" value={ACCEPTANCE[order.acceptance]} tone={acceptanceTone(order.acceptance)} />
             <StageCell
@@ -680,7 +680,7 @@ function BookedFillsCard({
           }
         />
       ) : items.length > 0 ? (
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="min-h-0 flex-1 overflow-auto">
           <DataTable>
             <DataTableHeader>
               <tr>

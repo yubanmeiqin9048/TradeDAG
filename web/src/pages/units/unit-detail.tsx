@@ -178,7 +178,7 @@ function ConfigForm({
       }}
     >
       {!initial && (
-        <RadioGroup aria-label="交易类型" value={environment} onValueChange={setEnvironment} className="grid grid-cols-2 gap-3">
+        <RadioGroup aria-label="交易类型" value={environment} onValueChange={setEnvironment} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {(["live", "simulated"] as const).map((kind) => (
             <RadioGroupItem key={kind} value={kind} className="flex items-center justify-between rounded-lg border p-3 text-xs data-checked:border-info data-checked:bg-muted">
               {kind === "live" ? "实盘" : "虚拟（模拟交易）"}
@@ -192,7 +192,7 @@ function ConfigForm({
           <Input inputMode="decimal" value={cash} onChange={(e) => setCash(e.target.value)} />
         </Field>
       )}
-      <div className="grid grid-cols-[1fr_112px] gap-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_112px]">
         <Field label="单元名称">
           <Input
             value={name}
@@ -384,7 +384,7 @@ export function UnitDetail({
           )}
         </div>
 
-        <div className="grid grid-cols-2 border-t border-border-soft sm:grid-cols-4 [&>div]:px-[18px] [&>div]:py-3 [&>div+div]:border-l [&>div+div]:border-border-soft">
+        <div className="grid grid-cols-2 border-t border-border-soft sm:grid-cols-4 [&>div]:px-[18px] [&>div]:py-3 [&>div:nth-child(even)]:border-l [&>div:nth-child(even)]:border-border-soft [&>div:nth-child(n+3)]:border-t [&>div:nth-child(n+3)]:border-border-soft sm:[&>div:nth-child(n+3)]:border-t-0 sm:[&>div+div]:border-l sm:[&>div+div]:border-border-soft">
           <Figure label="单元现金" value={yuan(unit.cash)} unit="元" />
           <Figure
             label="预占现金"
@@ -463,11 +463,11 @@ export function UnitDetail({
         />
 
         {(posItems.length > 5 || posSearch !== "") && (
-          <div className="flex items-center justify-between gap-2 border-b border-border-soft bg-inset/50 px-4 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-soft bg-inset/50 px-4 py-2">
             <span className="text-2xs text-faint">
               显示 <b className="font-mono font-medium text-body">{filteredPos.length}</b> / {posItems.length} 只持仓
             </span>
-            <div className="relative w-48">
+            <div className="relative w-full sm:w-48">
               <Search
                 aria-hidden
                 className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint"
@@ -739,7 +739,7 @@ export function UnitDetail({
         title={`归档交易单元「${unit.config.name}」？`}
         description="归档后该单元将停止生成新计划，既有持仓与历史记录仍可勾选「显示已归档单元」后查阅。"
         details={
-          <dl className="grid grid-cols-2 gap-x-4 gap-y-1">
+          <dl className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2">
             <div className="flex justify-between gap-2">
               <dt className="text-faint">单元编号</dt>
               <dd className="font-mono text-body">{id}</dd>

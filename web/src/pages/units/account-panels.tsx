@@ -69,7 +69,7 @@ export function UnassignedDetail({
             }
             hint="尚未归属到任何交易单元的现金与持仓"
             aside={
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {u && (
                   <span>
                     现金 <b className="font-mono font-semibold text-foreground">{yuan(u.cash)}</b> 元
@@ -285,7 +285,7 @@ export function ExternalTrades({ units }: { units: Unit[] }) {
               ]),
             )}
           />
-          <div className="flex items-center justify-between border-t border-border-soft bg-inset/40 px-4 py-2.5 text-2xs text-faint">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-soft bg-inset/40 px-4 py-2.5 text-2xs text-faint">
             <span>
               第 <b className="font-mono font-medium text-body">{offset + 1}</b>–
               <b className="font-mono font-medium text-body">{Math.min(offset + items.length, total)}</b> 条，共{" "}

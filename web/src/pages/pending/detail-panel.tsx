@@ -119,7 +119,7 @@ export function PlanDetail({
   return (
     <>
       <div className="flex-none border-b border-border-soft px-5 pt-4 pb-4">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Badge tone={tone} dot={dot}>
             {label}
           </Badge>
@@ -590,7 +590,7 @@ export function OtherDetail({
   return (
     <>
       <div className="flex-none border-b border-border-soft px-5 pt-4 pb-3.5">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <EnvironmentPill environment={o.environment} full />
           <Badge tone={isUnknown ? "warn" : "live"}>{isUnknown ? "结果未知" : "需补证据"}</Badge>
           <PeekLink

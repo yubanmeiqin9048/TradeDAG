@@ -3209,3 +3209,18 @@ it("顶栏触发入口胶囊展示同批下次触发时间，画布触发节点�
   expect(buySection).toHaveAttribute("data-focused", "true");
   expect(sellSection).not.toHaveAttribute("data-focused", "true");
 });
+
+it("工作流工作室顶栏在窄容器下支持折行，提交许可胶囊不溢出挤压相邻控件", async () => {
+  historyPage();
+  vi.mocked(api.entries).mockResolvedValue({
+    items: [entryControl("早盘入口")],
+    total: 1,
+    refreshed_at: NOW,
+  });
+  renderPage(<WorkflowsPage />);
+
+  const batchBtn = await screen.findByRole("button", { name: "提交许可" });
+  expect(batchBtn.className).toContain("shrink-0");
+  expect(batchBtn.className).toContain("overflow-hidden");
+  expect(batchBtn.closest("header")?.className).toContain("flex-wrap");
+});
