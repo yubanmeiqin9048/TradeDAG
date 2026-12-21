@@ -667,7 +667,7 @@ function CapabilitySelectionRow({
                   <Label
                     key={plugin.plugin_id}
                     htmlFor={checkboxId}
-                    className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-xs font-normal transition-colors hover:bg-inset/75"
+                    className="flex shrink-0 cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-xs font-normal transition-colors hover:bg-inset/75"
                   >
                     <Checkbox id={checkboxId} aria-label={plugin.name} value={plugin.plugin_id} />
                     <span className="min-w-0 flex-1 truncate font-medium text-foreground">{plugin.name}</span>
@@ -683,7 +683,7 @@ function CapabilitySelectionRow({
                   <Label
                     key={id}
                     htmlFor={checkboxId}
-                    className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-xs font-normal text-body transition-colors hover:bg-inset/75"
+                    className="flex shrink-0 cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-xs font-normal text-body transition-colors hover:bg-inset/75"
                   >
                     <Checkbox id={checkboxId} aria-label={pluginNames.get(id) ?? id} value={id} />
                     <span className="min-w-0 flex-1 truncate font-medium">{pluginNames.get(id) ?? id}</span>

@@ -318,7 +318,7 @@ export function UnitDetail({
     ]).then((results) => results.every(Boolean));
 
   return (
-    <div className="flex min-w-0 flex-col gap-4">
+    <div className="flex min-w-0 flex-none flex-col gap-4">
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-start gap-3 px-[18px] pt-4 pb-3.5">
           <div className="min-w-[180px] flex-1">

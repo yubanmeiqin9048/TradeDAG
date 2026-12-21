@@ -606,7 +606,8 @@ it("顶部账户概览展示待核对差异、快照详情浮层并支持刷新�
   await waitFor(() => expect(refreshedCount).toBe(1));
 
   fireEvent.click(screen.getByRole("button", { name: "查看未分配资产" }));
-  expect(await screen.findByRole("heading", { name: /人工成交归属/ })).toBeInTheDocument();
+  const extHeading = await screen.findByRole("heading", { name: /人工成交归属/ });
+  expect(extHeading.closest("section")).toHaveClass("flex-none", "overflow-hidden");
 });
 
 it("部分账户核对显示失败范围和实测时间，不提示完整成功", async () => {

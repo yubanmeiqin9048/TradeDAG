@@ -6,7 +6,13 @@ import { Collapsible as CollapsiblePrimitive } from "@base-ui/react/collapsible"
 
 import { cnState } from "@/lib/utils";
 
-export const Collapsible = CollapsiblePrimitive.Root;
+export function Collapsible({
+  className,
+  ...props
+}: CollapsiblePrimitive.Root.Props) {
+  return <CollapsiblePrimitive.Root className={cnState(className, "shrink-0")} {...props} />;
+}
+
 export const CollapsibleTrigger = CollapsiblePrimitive.Trigger;
 
 export function CollapsibleContent({

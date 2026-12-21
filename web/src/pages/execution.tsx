@@ -463,7 +463,7 @@ export function ExecutionPage() {
           </div>
         </section>
 
-        <div className="flex min-h-0 min-w-0 flex-col bg-background p-4 lg:h-full lg:overflow-y-auto lg:bg-inset/40 dark:lg:bg-background">
+        <div className="flex min-w-0 flex-none flex-col bg-background p-4 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:bg-inset/40 dark:lg:bg-background">
           {current ? (
             <OrderDetail
               key={current.order_id}

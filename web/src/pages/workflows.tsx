@@ -2674,7 +2674,7 @@ function MemberTracePanel({
         )}
         {trace && (
           <>
-            <div className="flex flex-wrap items-center gap-1 border-b border-border-soft bg-inset/25 px-3 py-2 text-2xs sm:px-5">
+            <div className="flex flex-none flex-wrap items-center gap-1 border-b border-border-soft bg-inset/25 px-3 py-2 text-2xs sm:px-5">
               {trace.hops.length === 0 ? (
                 <span className="text-muted-foreground">该成员在本轮未留下节点轨迹</span>
               ) : (
@@ -2699,7 +2699,7 @@ function MemberTracePanel({
                 ))
               )}
             </div>
-            <div className="divide-y divide-border-soft">
+            <div className="flex-none divide-y divide-border-soft">
               {hopGroups.map((group) => {
                 const hop = group[0]!;
                 const node = nodeById.get(hop.node_id);
@@ -5267,7 +5267,7 @@ function Members({
         </div>
       )}
       {!traceExpanded && result.problem && node?.config.kind === "watchlist_write" && (
-        <div data-testid="watchlist-write-failure" className="border-b border-border-soft px-3 py-2 sm:px-5">
+        <div data-testid="watchlist-write-failure" className="flex-none border-b border-border-soft px-3 py-2 sm:px-5">
           <Banner tone="warn" variant="inline">
             <span className="font-medium">股票池写入未生效：</span>
             {result.problem.message}

@@ -159,34 +159,36 @@ export function UnitsPage({
       />
 
       {viewingUnassigned ? (
-        <section className="flex flex-none flex-col gap-4 lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:pr-0.5">
-          <UnassignedDetail
-            account={account}
-            unassigned={unassigned}
-            canAllocate={activeUnits.length > 0}
-            onAllocateAll={() => openAllocate({ unitId: activeUnits[0]?.unit_id })}
-            onAllocateHolding={(h) =>
-              openAllocate({
-                unitId: activeUnits[0]?.unit_id,
-                initialLots: [
-                  {
-                    ...NEW_LOT,
-                    market: h.security.market as "SH" | "SZ",
-                    code: h.security.code,
-                    shares: String(h.shares),
-                  },
-                ],
-              })
-            }
-          />
-          <ExternalTrades units={live} />
+        <section className="flex-none lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:pr-0.5">
+          <div className="flex flex-col gap-4">
+            <UnassignedDetail
+              account={account}
+              unassigned={unassigned}
+              canAllocate={activeUnits.length > 0}
+              onAllocateAll={() => openAllocate({ unitId: activeUnits[0]?.unit_id })}
+              onAllocateHolding={(h) =>
+                openAllocate({
+                  unitId: activeUnits[0]?.unit_id,
+                  initialLots: [
+                    {
+                      ...NEW_LOT,
+                      market: h.security.market as "SH" | "SZ",
+                      code: h.security.code,
+                      shares: String(h.shares),
+                    },
+                  ],
+                })
+              }
+            />
+            <ExternalTrades units={live} />
+          </div>
         </section>
       ) : viewingFee ? (
-        <section className="flex flex-none flex-col lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:pr-0.5">
+        <section className="flex-none lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:pr-0.5">
           {fee.data || feeMissing ? (
             <FeeCard key={JSON.stringify(fee.data ?? null)} rule={fee.data} onSaved={() => void fee.refresh()} />
           ) : fee.loading ? (
-            <Card className="mx-auto w-full max-w-4xl overflow-hidden">
+            <Card className="mx-auto w-full max-w-4xl shrink-0 overflow-hidden">
               <CardHeader title="A 股交易费用" hint="实盘统一费率与虚拟单元初始费率" />
               <div className="grid grid-cols-2 gap-4 p-4">
                 <Skeleton className="h-24 w-full rounded-lg" />
@@ -413,7 +415,7 @@ export function UnitsPage({
                 onOpenAllocate={() => openAllocate({ unitId: current.unit_id })}
               />
             ) : units.loading && !units.data ? (
-              <Card className="flex flex-col gap-4 p-5">
+              <Card className="flex flex-none flex-col gap-4 p-5">
                 <Skeleton className="h-8 w-52" />
                 <div className="grid grid-cols-4 gap-3">
                   <Skeleton className="h-16 w-full rounded-lg" />

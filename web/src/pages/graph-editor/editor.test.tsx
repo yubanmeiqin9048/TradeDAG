@@ -1920,7 +1920,12 @@ it("按触发、获取、处理、执行组织四类菜单，支持出口加号�
   // 3. 编辑自定义名称 + 展开更多设置修改优先级与开盘竞价，验证画布展示自定义名称与非默认摘要
   const nameInput = screen.getByRole("textbox", { name: "节点名称" });
   fireEvent.change(nameInput, { target: { value: "早盘主仓买入" } });
-  await user.click(screen.getByRole("button", { name: /更多设置/ }));
+  const moreBtn = screen.getByRole("button", { name: /更多设置/ });
+  expect(moreBtn.parentElement).toHaveClass("shrink-0");
+  const inspectorScroll = screen.getByLabelText("检查器").querySelector(".overflow-y-auto");
+  expect(inspectorScroll).not.toBeNull();
+  expect(inspectorScroll).not.toHaveClass("flex-col");
+  await user.click(moreBtn);
   fireEvent.change(screen.getByRole("textbox", { name: "优先级" }), { target: { value: "3" } });
   await user.click(screen.getByRole("checkbox", { name: "开盘集合竞价" }));
   await user.click(screen.getByRole("button", { name: /更多设置/ }));

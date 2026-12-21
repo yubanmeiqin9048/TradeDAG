@@ -204,7 +204,7 @@ export function ExternalTrades({ units }: { units: Unit[] }) {
   const total = trades.data?.total ?? 0;
 
   return (
-    <Card ref={ref} className="overflow-hidden">
+    <Card ref={ref} className="flex-none overflow-hidden">
       <CardHeader
         title={
           <>
@@ -338,7 +338,7 @@ export function FeeCard({ rule, onSaved, unitId }: { rule: FeeRule | undefined; 
 
   return (
     <div className="mx-auto flex w-full max-w-4xl min-w-0 flex-col gap-4">
-      <Card className="overflow-hidden">
+      <Card className="shrink-0 overflow-hidden">
         <CardHeader
           title="A 股交易费用"
           hint={unitId ? "仅用于本虚拟单元后续计划，按原单累计成交金额计费" : "对本账户所有实盘交易单元生效，也是新建虚拟单元的默认费用。各项按原单累计成交金额分别四舍五入到分。"}
@@ -426,7 +426,7 @@ export function FeeCard({ rule, onSaved, unitId }: { rule: FeeRule | undefined; 
         </form>
       </Card>
 
-      <Card className="overflow-hidden">
+      <Card className="shrink-0 overflow-hidden">
         <CardHeader
           title={
             <>

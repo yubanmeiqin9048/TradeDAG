@@ -103,7 +103,7 @@ function ComputeItemEditor({
     : undefined;
 
   return (
-    <div className="overflow-hidden rounded-xl border border-border-soft bg-card">
+    <div className="shrink-0 overflow-hidden rounded-xl border border-border-soft bg-card">
       <div className="flex items-center gap-1.5 px-2.5 py-2">
         <button
           type="button"

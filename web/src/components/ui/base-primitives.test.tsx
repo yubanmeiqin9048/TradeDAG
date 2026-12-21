@@ -102,7 +102,7 @@ it("RadioGroup、Tabs、ToggleGroup、Collapsible、Progress、Separator 与 But
           <ToggleGroupItem value="y">输出 Y</ToggleGroupItem>
         </ToggleGroup>
 
-        <Collapsible open={open} onOpenChange={setOpen}>
+        <Collapsible open={open} onOpenChange={setOpen} className="overflow-hidden" data-testid="demo-collapsible">
           <CollapsibleTrigger render={<Button size="sm" />}>
             展开明细
           </CollapsibleTrigger>
@@ -125,11 +125,14 @@ it("RadioGroup、Tabs、ToggleGroup、Collapsible、Progress、Separator 与 But
   fireEvent.click(screen.getByRole("button", { name: "输出 Y" }));
   expect(screen.getByTestId("summary")).toHaveTextContent("b|second|x,y");
 
+  expect(screen.getByTestId("demo-collapsible")).toHaveClass("shrink-0", "overflow-hidden");
   expect(screen.queryByText("折叠正文")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "展开明细" }));
   expect(screen.getByText("折叠正文")).toBeInTheDocument();
 
-  expect(screen.getByRole("progressbar", { name: "成交进度" })).toHaveAttribute("aria-valuenow", "60");
+  const progress = screen.getByRole("progressbar", { name: "成交进度" });
+  expect(progress).toHaveAttribute("aria-valuenow", "60");
+  expect(progress).toHaveClass("shrink-0");
   expect(screen.getByRole("separator")).toHaveAttribute("aria-orientation", "vertical");
   expect(screen.getByRole("link", { name: "前往系统" })).toHaveAttribute("href", "/#/plugins");
 });

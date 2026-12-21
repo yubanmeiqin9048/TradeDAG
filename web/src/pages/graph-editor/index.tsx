@@ -1577,7 +1577,7 @@ export function GraphEditor({
               className="flex max-h-[min(420px,var(--available-height))] w-48 flex-col gap-2 rounded-xl p-1.5"
             >
               {groups.map(({ group, types }) => (
-                <DropdownMenuGroup key={group} className="flex flex-col gap-0.5">
+                <DropdownMenuGroup key={group} className="flex shrink-0 flex-col gap-0.5">
                   <DropdownMenuLabel>{group}</DropdownMenuLabel>
                   {types.map((t) => (
                     <DropdownMenuItem
@@ -1589,7 +1589,7 @@ export function GraphEditor({
                       }}
                       onDragEnd={() => setMenu(null)}
                       onClick={() => addNode(t.kind as NodeKind, t.preset)}
-                      className="h-8 rounded-lg px-2"
+                      className="h-8 shrink-0 rounded-lg px-2"
                     >
                       <KindIcon kind={t.kind} action={t.preset} className="size-5" />
                       <span className="min-w-0 flex-1 truncate">{t.name}</span>
@@ -1672,7 +1672,8 @@ export function GraphEditor({
                 </button>
               </Tip>
             </div>
-            <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-3.5">
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3.5">
+              <div className="flex flex-col gap-3">
               {!node.enabled && (
                 <Banner tone="mute" variant="inline">
                   当前节点已停用，轮次执行时不会参与计算。
@@ -1770,6 +1771,7 @@ export function GraphEditor({
                     : undefined
                 }
               />
+              </div>
             </div>
           </aside>
         )}
