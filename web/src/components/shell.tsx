@@ -60,16 +60,19 @@ export interface NavItem {
 
 export interface NavGroup {
   id: string;
-  label: string;
+  label?: string;
   items: NavItem[];
 }
 
 export const NAV_GROUPS: NavGroup[] = [
   {
+    id: "home",
+    items: [{ id: "overview", route: "overview", to: "/", label: "总览", icon: LayoutDashboard }],
+  },
+  {
     id: "execution",
     label: "执行",
     items: [
-      { id: "overview", route: "overview", to: "/", label: "总览", icon: LayoutDashboard },
       { id: "desk", route: "pending", to: "/pending", label: "盘中执行", icon: Inbox },
       { id: "orders", route: "execution", to: "/execution", label: "委托与成交", icon: Receipt },
     ],
@@ -325,9 +328,11 @@ export function Shell({
                 {collapsed ? (
                   index > 0 && <span aria-hidden className="mb-1 h-px w-5 bg-border/70" />
                 ) : (
-                  <span className="px-2.5 pb-0.5 text-[11px] font-medium tracking-[0.02em] text-faint">
-                    {group.label}
-                  </span>
+                  group.label && (
+                    <span className="px-2.5 pb-0.5 text-[11px] font-medium tracking-[0.02em] text-faint">
+                      {group.label}
+                    </span>
+                  )
                 )}
                 {group.items.map((item) =>
                   renderNavItem(item, item.id === "desk" ? pending.data?.total : undefined),
@@ -383,9 +388,11 @@ export function Shell({
               <div className="flex flex-col gap-3.5">
                 {NAV_GROUPS.map((group) => (
                   <div key={group.id} className="flex flex-col gap-1">
-                    <span className="px-2.5 pb-0.5 text-[11px] font-medium tracking-[0.02em] text-faint">
-                      {group.label}
-                    </span>
+                    {group.label && (
+                      <span className="px-2.5 pb-0.5 text-[11px] font-medium tracking-[0.02em] text-faint">
+                        {group.label}
+                      </span>
+                    )}
                     {group.items.map((item) =>
                       renderNavItem(item, item.id === "desk" ? pending.data?.total : undefined, true),
                     )}

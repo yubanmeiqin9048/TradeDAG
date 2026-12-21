@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/api/client";
 import { api, type ServiceStatus } from "@/api/resources";
-import { NAV, Shell } from "@/components/shell";
+import { NAV, NAV_GROUPS, Shell } from "@/components/shell";
 import { toast } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { LiveProvider } from "@/hooks/use-live";
@@ -79,7 +79,14 @@ it("导航包含分组扁平 6 个一级入口及底部设置，顶栏以单一�
 
   expect(NAV).toHaveLength(7);
   expect(NAV[0]).toMatchObject({ id: "overview", route: "overview", to: "/", label: "总览" });
-  expect(screen.getByRole("link", { name: "总览" })).toHaveAttribute("href", "/#/");
+  expect(NAV_GROUPS[0]?.id).toBe("home");
+  expect(NAV_GROUPS[0]?.label).toBeUndefined();
+  expect(NAV_GROUPS[0]?.items.map((i) => i.id)).toEqual(["overview"]);
+  expect(NAV_GROUPS[1]).toMatchObject({ id: "execution", label: "执行" });
+  expect(NAV_GROUPS[1]?.items.map((i) => i.id)).toEqual(["desk", "orders"]);
+  const overviewLink = screen.getByRole("link", { name: "总览" });
+  expect(overviewLink).toHaveAttribute("href", "/#/");
+  expect(within(overviewLink.parentElement!).queryByText("执行")).not.toBeInTheDocument();
   expect(screen.getByRole("link", { name: "委托与成交" })).toHaveAttribute("href", "/#/execution");
   expect(screen.getByRole("link", { name: "工作流" })).toHaveAttribute("href", "/#/workflows");
   expect(screen.getByRole("link", { name: "股票池" })).toHaveAttribute("href", "/#/watchlists");
