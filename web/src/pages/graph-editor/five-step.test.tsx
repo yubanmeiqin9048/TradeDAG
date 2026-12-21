@@ -10,11 +10,11 @@ import { GraphEditor } from "./index";
 const NOW = "2026-12-05T01:00:00Z";
 
 const ALL_TYPES: NodeType[] = [
-  { kind: "trigger", name: "定时触发", category: "trigger", input_types: [], ports: [], preset: "daily" },
+  { kind: "trigger", name: "触发入口", category: "trigger", input_types: [], ports: [] },
   { kind: "source", name: "选股来源", category: "fetch", input_types: ["start"], ports: [] },
   { kind: "route", name: "筛选", category: "process", input_types: ["stocks"], ports: [] },
   { kind: "sort", name: "排序", category: "process", input_types: ["stocks"], ports: [] },
-  { kind: "trade", name: "买入", category: "action", input_types: ["stocks"], ports: [], preset: "buy" },
+  { kind: "trade", name: "交易", category: "action", input_types: ["stocks"], ports: [] },
 ];
 
 const WF: Workflow = {
@@ -125,9 +125,9 @@ it("五步最短选股流程可在画布中按出口加号依次搭建，单路�
     </TooltipProvider>,
   );
 
-  // Step 1: Add 定时触发 from toolbar menu
+  // Step 1: Add 触发入口 from toolbar menu
   fireEvent.click(screen.getByRole("button", { name: "添加节点" }));
-  fireEvent.click(await screen.findByText("定时触发"));
+  fireEvent.click(await screen.findByText("触发入口"));
   await waitFor(() => expect(screen.getByText(/1 节点 · 0 连线/)).toBeInTheDocument());
 
   // Step 2: Click + on trigger start port -> 选股来源
@@ -159,7 +159,7 @@ it("五步最短选股流程可在画布中按出口加号依次搭建，单路�
   fireEvent.click(sortItems[sortItems.length - 1]!);
   await waitFor(() => expect(screen.getByText(/4 节点 · 3 连线/)).toBeInTheDocument());
 
-  // Step 5: Click + on sort out port -> 买入
-  await clickAddOnLatest("out", "买入");
+  // Step 5: Click + on sort out port -> 交易
+  await clickAddOnLatest("out", "交易");
   await waitFor(() => expect(screen.getByText(/5 节点 · 4 连线/)).toBeInTheDocument());
 });

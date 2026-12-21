@@ -146,7 +146,7 @@ class Trigger(Form):
 
 class NodeType(Form):
     """
-    节点目录；声明节点类型、所属四类菜单、创建预设及默认端口契约，具体字段和取值见 Graph 中同 kind 的配置模式。
+    节点目录；声明节点类型、所属四类菜单及默认端口契约，具体字段和取值见 Graph 中同 kind 的配置模式。
     """
 
     kind: str = Field(description="节点类型，对应 Node.config.kind")
@@ -156,10 +156,6 @@ class NodeType(Form):
     )
     input_types: tuple[str, ...] = Field(description="允许的集合类型")
     ports: tuple[PortDescriptor, ...] = Field(description="节点默认声明的输入与输出端口契约")
-    preset: str | None = Field(
-        default=None,
-        description="同一节点类型的创建预设标识；例如交易节点（trade）提供 buy、sell、rebalance 三个创建入口",
-    )
 
 
 class Validation(Form):

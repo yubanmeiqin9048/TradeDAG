@@ -15,7 +15,7 @@ const NOW = "2026-12-05T01:00:00Z";
 const NODE_TYPES: NodeType[] = [
   { kind: "trigger", name: "触发入口", category: "trigger", input_types: [], ports: [] },
   { kind: "source", name: "选股来源", category: "fetch", input_types: ["start"], ports: [] },
-  { kind: "trade", name: "买入", category: "action", input_types: ["stocks"], ports: [], preset: "buy" },
+  { kind: "trade", name: "交易", category: "action", input_types: ["stocks"], ports: [] },
 ];
 
 const WF: Workflow = {
@@ -116,7 +116,7 @@ it("事件入口的事件股票和启动加号分别接通处理与获取节点"
   await user.click(screen.getByRole("button", { name: "在「事件股票」出口右侧追加下游节点" }));
   const dataMenu = within(await screen.findByRole("menu", { name: "快捷添加节点" }));
   expect(dataMenu.queryByRole("menuitem", { name: "选股来源" })).not.toBeInTheDocument();
-  expect(dataMenu.getByRole("menuitem", { name: "买入" })).toBeInTheDocument();
+  expect(dataMenu.getByRole("menuitem", { name: "交易" })).toBeInTheDocument();
   expect(dataMenu.getByRole("menuitem", { name: "集合运算" })).toBeInTheDocument();
   await user.click(dataMenu.getByRole("menuitem", { name: "截取" }));
   expect(container.querySelector('[data-source-node="n-trg"][data-source-port="out"][data-target-port="in"]')).not.toBeNull();
@@ -421,7 +421,6 @@ it("编辑器按端口接线、即时拒绝非法方向/类型/循环，并支�
   const types: NodeType[] = [
     ...NODE_TYPES,
     { kind: "set", name: "集合运算", category: "process", input_types: ["stocks"], ports: [] },
-    { kind: "trade", name: "卖出", category: "action", input_types: ["stocks"], ports: [], preset: "sell" },
   ];
   const rev: Revision = {
     workflow_id: "wf-1",
@@ -929,7 +928,6 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
     { kind: "positions", name: "读取持仓", category: "fetch", input_types: ["start"], ports: [] },
     { kind: "route", name: "条件分流", category: "process", input_types: ["candidate", "position"], ports: [] },
     { kind: "sort", name: "排序", category: "process", input_types: ["candidate", "position"], ports: [] },
-    { kind: "trade", name: "卖出", category: "action", input_types: ["stocks"], ports: [], preset: "sell" },
   ];
 
   const baseRev: Revision = {
@@ -1091,7 +1089,7 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
   fireEvent.pointerMove(viewport, { clientX: 700, clientY: 380 });
   fireEvent.pointerUp(viewport, { button: 0, clientX: 700, clientY: 380 });
   const quickMenu = screen.getByRole("menu", { name: "快捷添加节点" });
-  fireEvent.click(within(quickMenu).getByRole("menuitem", { name: "卖出" }));
+  fireEvent.click(within(quickMenu).getByRole("menuitem", { name: "交易" }));
   expect(screen.getByText(/6 节点 · 2 连线/)).toBeInTheDocument();
 
   const sellIn = container.querySelector("[data-port-node='n-sell'][data-port-id='in']") as HTMLElement;
@@ -1815,20 +1813,14 @@ it("按触发、获取、处理、执行组织四类菜单，支持出口加号�
   });
 
   const types: NodeType[] = [
-    { kind: "trigger", name: "手动", category: "trigger", input_types: [], ports: [], preset: "manual" },
-    { kind: "trigger", name: "定时", category: "trigger", input_types: [], ports: [], preset: "daily" },
-    { kind: "trigger", name: "间隔", category: "trigger", input_types: [], ports: [], preset: "interval" },
-    { kind: "trigger", name: "股票池变化", category: "trigger", input_types: [], ports: [], preset: "watchlist_event" },
-    { kind: "trigger", name: "委托事件", category: "trigger", input_types: [], ports: [], preset: "order_event" },
+    { kind: "trigger", name: "触发入口", category: "trigger", input_types: [], ports: [] },
     { kind: "source", name: "选股来源", category: "fetch", input_types: [], ports: [] },
     { kind: "positions", name: "读取持仓", category: "fetch", input_types: [], ports: [] },
     { kind: "route", name: "条件分流", category: "process", input_types: ["candidate", "position"], ports: [] },
     { kind: "set", name: "集合运算", category: "process", input_types: ["candidate", "position"], ports: [] },
     { kind: "sort", name: "排序", category: "process", input_types: ["candidate", "position"], ports: [] },
     { kind: "take", name: "截取", category: "process", input_types: ["candidate", "position"], ports: [] },
-    { kind: "trade", name: "买入", category: "action", input_types: ["stocks"], ports: [], preset: "buy" },
-    { kind: "trade", name: "卖出", category: "action", input_types: ["stocks"], ports: [], preset: "sell" },
-    { kind: "trade", name: "调仓", category: "action", input_types: ["stocks"], ports: [], preset: "rebalance" },
+    { kind: "trade", name: "交易", category: "action", input_types: ["stocks"], ports: [] },
   ];
 
   const rev: Revision = {
@@ -1887,29 +1879,25 @@ it("按触发、获取、处理、执行组织四类菜单，支持出口加号�
     </TooltipProvider>,
   );
 
-  // 1. 四类菜单：触发（5 种触发预设）、获取、处理、执行（含买入、卖出、调仓三个交易入口）
+  // 1. 四类菜单：仅提供原生节点（触发入口、获取、处理、执行含统一交易节点）
   await user.click(screen.getByRole("button", { name: "添加节点" }));
   const addMenu = await screen.findByRole("menu", { name: "添加节点" });
   expect(within(addMenu).getByText("触发")).toBeInTheDocument();
   expect(within(addMenu).getByText("获取")).toBeInTheDocument();
   expect(within(addMenu).getByText("处理")).toBeInTheDocument();
   expect(within(addMenu).getByText("执行")).toBeInTheDocument();
-  expect(within(addMenu).getByRole("menuitem", { name: "手动" })).toBeInTheDocument();
-  expect(within(addMenu).getByRole("menuitem", { name: "定时" })).toBeInTheDocument();
-  expect(within(addMenu).getByRole("menuitem", { name: "间隔" })).toBeInTheDocument();
-  expect(within(addMenu).getByRole("menuitem", { name: "股票池变化" })).toBeInTheDocument();
-  expect(within(addMenu).getByRole("menuitem", { name: "委托事件" })).toBeInTheDocument();
-  expect(within(addMenu).getByRole("menuitem", { name: "买入" })).toBeInTheDocument();
-  expect(within(addMenu).getByRole("menuitem", { name: "卖出" })).toBeInTheDocument();
-  expect(within(addMenu).getByRole("menuitem", { name: "调仓" })).toBeInTheDocument();
+  expect(within(addMenu).getByRole("menuitem", { name: "触发入口" })).toBeInTheDocument();
+  expect(within(addMenu).getByRole("menuitem", { name: "交易" })).toBeInTheDocument();
+  expect(within(addMenu).queryByRole("menuitem", { name: "定时" })).not.toBeInTheDocument();
+  expect(within(addMenu).queryByRole("menuitem", { name: "买入" })).not.toBeInTheDocument();
   await user.keyboard("{Escape}");
 
-  // 2. 从来源出口点击「＋」添加买入节点：自动连接并打开配置面板，原地切换调仓/卖出保留节点身份与连线
+  // 2. 从来源出口点击「＋」添加交易节点：自动连接并打开配置面板，原地切换调仓/买入保留节点身份与连线
   const srcCard = container.querySelector("[data-canvas-node='n-src']") as HTMLElement;
   const srcPlus = within(srcCard).getByRole("button", { name: "在「选股来源」右侧追加下游节点" });
   await user.click(srcPlus);
   const quickMenu = await screen.findByRole("menu", { name: "快捷添加节点" });
-  await user.click(within(quickMenu).getByRole("menuitem", { name: "买入" }));
+  await user.click(within(quickMenu).getByRole("menuitem", { name: "交易" }));
   expect(screen.getByLabelText("检查器")).toBeInTheDocument();
   expect(screen.getByText(/4 节点 · 2 连线/)).toBeInTheDocument();
   const initialEdge = [...container.querySelectorAll("[data-edge-id]")].find(
@@ -2045,7 +2033,7 @@ it("未完成草稿自动暂存不产生正式修订，重开恢复未保存草�
   const types: NodeType[] = [
     { kind: "trigger", name: "触发入口", category: "trigger", input_types: [], ports: [] },
     { kind: "source", name: "选股来源", category: "fetch", input_types: [], ports: [] },
-    { kind: "trade", name: "买入", category: "action", input_types: ["stocks"], ports: [], preset: "buy" },
+    { kind: "trade", name: "交易", category: "action", input_types: ["stocks"], ports: [] },
   ];
 
   const { container, unmount } = render(
@@ -2056,10 +2044,10 @@ it("未完成草稿自动暂存不产生正式修订，重开恢复未保存草�
 
   await waitFor(() => expect(getDraft).toHaveBeenCalledTimes(1));
 
-  // 添加一个未配置单元的买入节点（未完成草稿），自动暂存不产生正式修订
+  // 添加一个未配置单元的交易节点（未完成草稿），自动暂存不产生正式修订
   const srcCard = container.querySelector("[data-canvas-node='n-src']") as HTMLElement;
   await user.click(within(srcCard).getByRole("button", { name: "在「选股来源」右侧追加下游节点" }));
-  await user.click(within(await screen.findByRole("menu", { name: "快捷添加节点" })).getByRole("menuitem", { name: "买入" }));
+  await user.click(within(await screen.findByRole("menu", { name: "快捷添加节点" })).getByRole("menuitem", { name: "交易" }));
   fireEvent.change(screen.getByRole("textbox", { name: "节点名称" }), { target: { value: "未完成买入草稿" } });
 
   await waitFor(() => expect(saveDraft).toHaveBeenCalled(), { timeout: 2000 });
@@ -2095,7 +2083,7 @@ it("未完成草稿自动暂存不产生正式修订，重开恢复未保存草�
   expect(saveRev.mock.calls[0]![1].draft_version).toBeGreaterThan(1);
 });
 
-it("添加节点菜单中的五种触发预设会按对应调度模式新建触发节点", async () => {
+it("添加节点菜单提供原生触发入口与交易节点，并可在检查器中直接切换调度模式与操作类型", async () => {
   const user = userEvent.setup();
   vi.spyOn(api, "strategies").mockResolvedValue([]);
   vi.spyOn(api, "units").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
@@ -2110,30 +2098,28 @@ it("添加节点菜单中的五种触发预设会按对应调度模式新建触�
     graph: structuredClone(body.graph) as Revision["graph"],
   }));
 
-  const triggerTypes: NodeType[] = [
-    { kind: "trigger", name: "手动", category: "trigger", input_types: [], ports: [], preset: "manual" },
-    { kind: "trigger", name: "定时", category: "trigger", input_types: [], ports: [], preset: "daily" },
-    { kind: "trigger", name: "间隔", category: "trigger", input_types: [], ports: [], preset: "interval" },
-    { kind: "trigger", name: "股票池变化", category: "trigger", input_types: [], ports: [], preset: "watchlist_event" },
-    { kind: "trigger", name: "委托事件", category: "trigger", input_types: [], ports: [], preset: "order_event" },
-    { kind: "source", name: "选股来源", category: "fetch", input_types: [], ports: [] },
-  ];
-
   render(
     <TooltipProvider>
-      <GraphEditor wf={WF} revision={REV} nodeTypes={triggerTypes} onSaved={() => {}} onClose={() => {}} />
+      <GraphEditor wf={WF} revision={REV} nodeTypes={NODE_TYPES} onSaved={() => {}} onClose={() => {}} />
     </TooltipProvider>,
   );
 
   await user.click(screen.getByRole("button", { name: "添加节点" }));
   const menu1 = await screen.findByRole("menu", { name: "添加节点" });
-  await user.click(within(menu1).getByRole("menuitem", { name: "股票池变化" }));
-  expect(screen.getByDisplayValue("股票池变化入口")).toBeInTheDocument();
-  expect(screen.getByRole("combobox", { name: "调度模式" })).toHaveTextContent("股票池变化事件");
+  await user.click(within(menu1).getByRole("menuitem", { name: "触发入口" }));
+  expect(screen.getByDisplayValue("触发入口")).toBeInTheDocument();
+  expect(screen.getByRole("combobox", { name: "调度模式" })).toHaveTextContent("仅手动");
 
   await user.click(screen.getByRole("button", { name: "添加节点" }));
   const menu2 = await screen.findByRole("menu", { name: "添加节点" });
-  await user.click(within(menu2).getByRole("menuitem", { name: "定时" }));
-  expect(screen.getByDisplayValue("定时入口")).toBeInTheDocument();
-  expect(screen.getByRole("combobox", { name: "调度模式" })).toHaveTextContent("交易日指定时刻");
+  await user.click(within(menu2).getByRole("menuitem", { name: "交易" }));
+  expect(within(screen.getByLabelText("检查器")).getByRole("radio", { name: "买入" })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await user.click(within(screen.getByLabelText("检查器")).getByRole("radio", { name: "卖出" }));
+  expect(within(screen.getByLabelText("检查器")).getByRole("radio", { name: "卖出" })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
 });

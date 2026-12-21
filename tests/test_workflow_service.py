@@ -348,7 +348,9 @@ def test_management_routes_use_contract(workflow_setup):
     data = client.post(url, json={"name": "测试图"}).json()
     assert data["paused"] and not data["live_authorized"] and not data["simulated_authorized"]
     assert client.get(url).json()["items"] == [data]
-    assert len(client.get("/api/workbench/node-types").json()) == 20
+    palette = client.get("/api/workbench/node-types").json()
+    assert len(palette) == 14
+    assert len({item["kind"] for item in palette}) == 14
 
 
 @pytest.mark.parametrize("command", ["validate", "save"])

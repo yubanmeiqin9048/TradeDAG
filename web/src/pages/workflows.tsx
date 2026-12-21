@@ -702,11 +702,8 @@ function WorkflowStudio({
     };
   }, [inspectorTab, confirmState, form]);
   const kindName = (kind: string) =>
-    kind === "trigger"
-      ? "触发入口"
-      : kind === "trade"
-        ? "交易"
-        : (nodeTypes.data?.find((t) => t.kind === kind)?.name ?? kind);
+    nodeTypes.data?.find((t) => t.kind === kind)?.name ??
+    (kind === "trigger" ? "触发入口" : kind === "trade" ? "交易" : kind);
   const catalog: NodeCatalog = {
     strategies: strategies.data ?? [],
     units: units.data?.items ?? [],

@@ -355,6 +355,9 @@ def test_http_node_types_categories_and_draft_lifecycle_across_reopen(tmp_path: 
         types_resp = http.get("node-types")
         assert types_resp.status_code == 200
         items = types_resp.json()
+        assert len(items) == 14
+        assert len({item["kind"] for item in items}) == 14
+        assert all("preset" not in item for item in items)
         by_kind = {item["kind"]: item["category"] for item in items}
         assert by_kind["trigger"] == "trigger"
         assert by_kind["source"] == "fetch"
@@ -365,25 +368,13 @@ def test_http_node_types_categories_and_draft_lifecycle_across_reopen(tmp_path: 
         assert by_kind["set"] == "process"
         assert by_kind["sort"] == "process"
         assert by_kind["take"] == "process"
-        trigger_entries = [
-            (item["kind"], item["name"], item["preset"]) for item in items if item["category"] == "trigger"
-        ]
-        assert trigger_entries == [
-            ("trigger", "手动", "manual"),
-            ("trigger", "定时", "daily"),
-            ("trigger", "间隔", "interval"),
-            ("trigger", "股票池变化", "watchlist_event"),
-            ("trigger", "委托事件", "order_event"),
-        ]
-        action_entries = [
-            (item["kind"], item["name"], item["preset"]) for item in items if item["category"] == "action"
-        ]
+        trigger_entries = [(item["kind"], item["name"]) for item in items if item["category"] == "trigger"]
+        assert trigger_entries == [("trigger", "触发入口")]
+        action_entries = [(item["kind"], item["name"]) for item in items if item["category"] == "action"]
         assert action_entries == [
-            ("watchlist_write", "写入股票池", None),
-            ("trade", "买入", "buy"),
-            ("trade", "卖出", "sell"),
-            ("trade", "调仓", "rebalance"),
-            ("cancel", "撤单", None),
+            ("watchlist_write", "写入股票池"),
+            ("trade", "交易"),
+            ("cancel", "撤单"),
         ]
 
         wf = http.post("workflows", json={"name": "草稿工坊"}).json()

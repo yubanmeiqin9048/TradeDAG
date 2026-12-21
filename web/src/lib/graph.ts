@@ -509,80 +509,22 @@ export const ENTRY_DURATIONS = [
   { key: "plan_seconds", label: "计划有效期", hint: "从计划生成起算，输入或轮次较早到期时提前截止" },
 ] as const;
 
-export type TriggerPreset = Extract<NodeConfig, { kind: "trigger" }>["schedule"]["mode"];
-
 export function defaultConfig(
   ...[kind, mode]:
-    | [Exclude<NodeKind, "trigger" | "route" | "trade">]
-    | ["trigger", TriggerPreset?]
+    | [NodeKind]
     | ["route", S["RouteNode-Input"]["match_mode"]?]
     | ["trade", TradeAction?]
 ): NodeConfig {
   switch (kind) {
-    case "trigger": {
-      const preset: TriggerPreset = mode ?? "manual";
-      switch (preset) {
-        case "daily":
-          return {
-            kind,
-            name: "定时入口",
-            schedule: { mode: "daily", times: ["09:30:00"] },
-            run_seconds: 300,
-            result_seconds: 60,
-            plan_seconds: 60,
-          };
-        case "interval":
-          return {
-            kind,
-            name: "间隔入口",
-            schedule: {
-              mode: "interval",
-              seconds: 30,
-              windows: [
-                { start: "09:30:00", end: "11:30:00" },
-                { start: "13:00:00", end: "15:00:00" },
-              ],
-            },
-            run_seconds: 300,
-            result_seconds: 60,
-            plan_seconds: 60,
-          };
-        case "watchlist_event":
-          return {
-            kind,
-            name: "股票池变化入口",
-            schedule: { mode: "watchlist_event", watchlist_id: "", change: "joined" },
-            run_seconds: 300,
-            result_seconds: 60,
-            plan_seconds: 60,
-          };
-        case "order_event":
-          return {
-            kind,
-            name: "委托事件入口",
-            schedule: {
-              mode: "order_event",
-              event_kind: "each_fill",
-              scope: "current_workflow",
-              node_ids: [],
-              unit_ids: [],
-              side: null,
-            },
-            run_seconds: 300,
-            result_seconds: 60,
-            plan_seconds: 60,
-          };
-        default:
-          return {
-            kind,
-            name: "手动入口",
-            schedule: { mode: "manual" },
-            run_seconds: 300,
-            result_seconds: 60,
-            plan_seconds: 60,
-          };
-      }
-    }
+    case "trigger":
+      return {
+        kind,
+        name: "触发入口",
+        schedule: { mode: "manual" },
+        run_seconds: 300,
+        result_seconds: 60,
+        plan_seconds: 60,
+      };
     case "source":
       return { kind, plugin_id: "", strategy_id: "" };
     case "watchlist":

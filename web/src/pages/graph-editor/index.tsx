@@ -94,9 +94,7 @@ import {
   type Graph,
   type NodeConfig,
   type NodeKind,
-  type TriggerPreset,
   type PortDescriptor,
-  type TradeAction,
 } from "@/lib/graph";
 import { TRADE_ACTION_LABEL } from "@/lib/labels";
 import { nodeDisplayTitle, nodeSummary } from "@/lib/node-summary";
@@ -411,11 +409,8 @@ export function GraphEditor({
     watchlists: watchlists.data ?? [],
   };
   const kindName = (kind: string) =>
-    kind === "trigger"
-      ? "触发入口"
-      : kind === "trade"
-        ? "交易"
-        : (nodeTypes.find((t) => t.kind === kind)?.name ?? kind);
+    nodeTypes.find((t) => t.kind === kind)?.name ??
+    (kind === "trigger" ? "触发入口" : kind === "trade" ? "交易" : kind);
   const issues = useMemo(
     () => validate(structuralSnapshot.graph, formulaDefinitions),
     [structuralSnapshot, formulaDefinitions],
@@ -596,34 +591,7 @@ export function GraphEditor({
     kind: NodeKind,
     pos: { x: number; y: number },
     opts?: InsertNodeOpts,
-    preset?: string | null,
   ) => {
-    if (kind === "trigger") {
-      const triggerMode: TriggerPreset =
-        preset === "daily" ||
-        preset === "interval" ||
-        preset === "watchlist_event" ||
-        preset === "order_event" ||
-        preset === "manual"
-          ? preset
-          : "manual";
-      insertNode(defaultConfig("trigger", triggerMode), pos, opts);
-      return;
-    }
-    if (kind === "trade") {
-      const action: TradeAction =
-        preset === "sell" || preset === "rebalance" || preset === "buy" ? preset : "buy";
-      let config = defaultConfig("trade", action);
-      if (action === "sell" && opts?.connectFrom && config.kind === "trade") {
-        const src = graphRef.current.nodes.find((n) => n.node_id === opts.connectFrom);
-        const srcHasHoldings = src?.config.kind === "positions";
-        if (!srcHasHoldings) {
-          config = { ...config, unit_scope: "fixed", unit_ids: [] };
-        }
-      }
-      insertNode(config, pos, opts);
-      return;
-    }
     insertNode(defaultConfig(kind), pos, opts);
   };
 
@@ -726,17 +694,17 @@ export function GraphEditor({
   };
 
   /** 面板点击添加：若当前单选节点与新类型兼容，放在其右侧并自动连线；否则落在当前视口中心并避让重叠。 */
-  const addNode = (kind: NodeKind, preset?: string | null) => {
+  const addNode = (kind: NodeKind) => {
     const current = graphRef.current;
     const activeId = sel && "node" in sel ? sel.node : undefined;
     const activeNode = activeId ? current.nodes.find((n) => n.node_id === activeId) : undefined;
     if (activeNode && connectionKind(activeNode.config.kind, kind)) {
       const pos = placeBranchChild(current, activeNode.node_id);
-      createNodeAt(kind, pos, { connectFrom: activeNode.node_id, avoidOverlap: false }, preset);
+      createNodeAt(kind, pos, { connectFrom: activeNode.node_id, avoidOverlap: false });
       return;
     }
     const center = canvasRef.current?.getViewportCenter() ?? { x: 248, y: 48 };
-    createNodeAt(kind, center, undefined, preset);
+    createNodeAt(kind, center);
   };
 
   const copyEntry = (node: DraftNode) => {
@@ -1504,9 +1472,9 @@ export function GraphEditor({
                 clientY: screenPos.y,
               });
             }}
-            onDropNodeKind={(kind, worldPos, preset) => {
+            onDropNodeKind={(kind, worldPos) => {
               setMenu(null);
-              createNodeAt(kind, worldPos, { avoidOverlap: false }, preset);
+              createNodeAt(kind, worldPos, { avoidOverlap: false });
             }}
             onContextMenu={setMenu}
           />
@@ -1581,17 +1549,17 @@ export function GraphEditor({
                   <DropdownMenuLabel>{group}</DropdownMenuLabel>
                   {types.map((t) => (
                     <DropdownMenuItem
-                      key={t.preset ? `${t.kind}:${t.preset}` : t.kind}
+                      key={t.kind}
                       draggable
                       onDragStart={(e) => {
-                        e.dataTransfer.setData(NODE_DRAG_MIME, t.preset ? `${t.kind}:${t.preset}` : t.kind);
+                        e.dataTransfer.setData(NODE_DRAG_MIME, t.kind);
                         e.dataTransfer.effectAllowed = "copy";
                       }}
                       onDragEnd={() => setMenu(null)}
-                      onClick={() => addNode(t.kind as NodeKind, t.preset)}
+                      onClick={() => addNode(t.kind as NodeKind)}
                       className="h-8 shrink-0 rounded-lg px-2"
                     >
-                      <KindIcon kind={t.kind} action={t.preset} className="size-5" />
+                      <KindIcon kind={t.kind} className="size-5" />
                       <span className="min-w-0 flex-1 truncate">{t.name}</span>
                     </DropdownMenuItem>
                   ))}
@@ -1914,29 +1882,24 @@ export function GraphEditor({
           <div className="flex flex-col gap-0.5 overflow-y-auto p-1.5">
             {quickAddTypes.map((t) => (
               <DropdownMenuItem
-                key={t.preset ? `${t.kind}:${t.preset}` : t.kind}
+                key={t.kind}
                 className="h-8 shrink-0 rounded-lg px-2"
                 onClick={() => {
                   const kind = t.kind as NodeKind;
                   if (quickAdd.sourceId) {
                     const pos = quickAdd.worldPos ?? placeBranchChild(graphRef.current, quickAdd.sourceId);
-                    createNodeAt(
-                      kind,
-                      pos,
-                      {
-                        connectFrom: quickAdd.sourceId,
-                        sourcePortId: quickAdd.sourcePortId,
-                        avoidOverlap: false,
-                      },
-                      t.preset,
-                    );
+                    createNodeAt(kind, pos, {
+                      connectFrom: quickAdd.sourceId,
+                      sourcePortId: quickAdd.sourcePortId,
+                      avoidOverlap: false,
+                    });
                   } else {
                     const pos = quickAdd.worldPos ?? canvasRef.current?.getViewportCenter() ?? { x: 248, y: 48 };
-                    createNodeAt(kind, pos, { avoidOverlap: false }, t.preset);
+                    createNodeAt(kind, pos, { avoidOverlap: false });
                   }
                 }}
               >
-                <KindIcon kind={t.kind} action={t.preset} className="size-5" />
+                <KindIcon kind={t.kind} className="size-5" />
                 <span className="truncate">{t.name}</span>
               </DropdownMenuItem>
             ))}

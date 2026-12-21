@@ -31,14 +31,12 @@ from contracts.workflows import (
     CancelNode,
     ComputeNode,
     ConditionGroup,
-    DailySchedule,
     Entry,
     EntryEvent,
     EntryEventKind,
     EntryEventStatus,
     EntryOverview,
     Graph,
-    IntervalSchedule,
     ManualSchedule,
     Member,
     MemberTrace,
@@ -46,7 +44,6 @@ from contracts.workflows import (
     NodeResult,
     OpenOrdersNode,
     OrderEventKind,
-    OrderEventSchedule,
     OrderEventScope,
     PortResult,
     PositionsNode,
@@ -58,7 +55,6 @@ from contracts.workflows import (
     Run,
     SavedRevision,
     ScheduleSkip,
-    ScheduleWindow,
     SecuritiesNode,
     SetNode,
     SortNode,
@@ -69,13 +65,11 @@ from contracts.workflows import (
     TradeSizing,
     TriggerNode,
     WatchlistEventChange,
-    WatchlistEventSchedule,
     WatchlistNode,
     WatchlistWriteNode,
     Workflow,
     WorkflowDraft,
     WorkflowDraftState,
-    default_trade_pricing,
     node_ports,
 )
 from factors.language import language_catalog
@@ -106,112 +100,40 @@ def node_types() -> tuple[NodeType, ...]:
     stocks = ("stocks",)
     rule = TradeRule(0, Pricing("previous_close"))
     samples: tuple[
-        tuple[str, str, Literal["trigger", "fetch", "process", "action"], tuple[str, ...], NodeConfig, str | None], ...
+        tuple[str, str, Literal["trigger", "fetch", "process", "action"], tuple[str, ...], NodeConfig], ...
     ] = (
-        ("trigger", "手动", "trigger", (), TriggerNode("trigger", "手动入口", ManualSchedule("manual")), "manual"),
-        (
-            "trigger",
-            "定时",
-            "trigger",
-            (),
-            TriggerNode("trigger", "定时入口", DailySchedule("daily", ("09:30:00",))),
-            "daily",
-        ),
-        (
-            "trigger",
-            "间隔",
-            "trigger",
-            (),
-            TriggerNode(
-                "trigger",
-                "间隔入口",
-                IntervalSchedule(
-                    "interval",
-                    30,
-                    (ScheduleWindow("09:30:00", "11:30:00"), ScheduleWindow("13:00:00", "15:00:00")),
-                ),
-            ),
-            "interval",
-        ),
-        (
-            "trigger",
-            "股票池变化",
-            "trigger",
-            (),
-            TriggerNode("trigger", "股票池变化入口", WatchlistEventSchedule("watchlist_event", "", "joined")),
-            "watchlist_event",
-        ),
-        (
-            "trigger",
-            "委托事件",
-            "trigger",
-            (),
-            TriggerNode("trigger", "委托事件入口", OrderEventSchedule("order_event", "each_fill")),
-            "order_event",
-        ),
-        ("source", "选股来源", "fetch", (), SourceNode("source", "", ""), None),
-        ("watchlist", "股票池", "fetch", (), WatchlistNode("watchlist", ""), None),
-        ("positions", "读取持仓", "fetch", (), PositionsNode("positions", ()), None),
-        ("open_orders", "在途委托", "fetch", (), OpenOrdersNode("open_orders", (), None, "current_workflow"), None),
-        ("securities", "指定股票", "fetch", (), SecuritiesNode("securities", ()), None),
+        ("trigger", "触发入口", "trigger", (), TriggerNode("trigger", "触发入口", ManualSchedule("manual"))),
+        ("source", "选股来源", "fetch", (), SourceNode("source", "", "")),
+        ("watchlist", "股票池", "fetch", (), WatchlistNode("watchlist", "")),
+        ("positions", "读取持仓", "fetch", (), PositionsNode("positions", ())),
+        ("open_orders", "在途委托", "fetch", (), OpenOrdersNode("open_orders", (), None, "current_workflow")),
+        ("securities", "指定股票", "fetch", (), SecuritiesNode("securities", ())),
         (
             "route",
             "条件分流",
             "process",
             stocks,
             RouteNode("route", (RouteRule("rule-1", "满足", ConditionGroup("all", ())),), match_mode="exclusive"),
-            None,
         ),
-        ("compute", "计算", "process", stocks, ComputeNode("compute", ()), None),
-        ("set", "集合运算", "process", stocks, SetNode("set", "union"), None),
-        ("sort", "排序", "process", stocks, SortNode("sort", "single", ()), None),
-        ("take", "截取", "process", stocks, TakeNode("take", 5), None),
-        ("watchlist_write", "写入股票池", "action", stocks, WatchlistWriteNode("watchlist_write", "", "add"), None),
+        ("compute", "计算", "process", stocks, ComputeNode("compute", ())),
+        ("set", "集合运算", "process", stocks, SetNode("set", "union")),
+        ("sort", "排序", "process", stocks, SortNode("sort", "single", ())),
+        ("take", "截取", "process", stocks, TakeNode("take", 5)),
+        ("watchlist_write", "写入股票池", "action", stocks, WatchlistWriteNode("watchlist_write", "", "add")),
         (
             "trade",
-            "买入",
+            "交易",
             "action",
             stocks,
             TradeNode(
                 "trade", "buy", "fixed", (), TradeSizing("fixed_shares", value=ConstantValue(100.0, "shares")), rule
             ),
-            "buy",
         ),
-        (
-            "trade",
-            "卖出",
-            "action",
-            stocks,
-            TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), rule),
-            "sell",
-        ),
-        (
-            "trade",
-            "调仓",
-            "action",
-            stocks,
-            TradeNode(
-                "trade",
-                "rebalance",
-                "fixed",
-                (),
-                TradeSizing("target_shares", value=ConstantValue(100.0, "shares")),
-                TradeRule(0, default_trade_pricing("rebalance")),
-            ),
-            "rebalance",
-        ),
-        (
-            "cancel",
-            "撤单",
-            "action",
-            stocks,
-            CancelNode("cancel", "inherit", (), None, "current_workflow"),
-            None,
-        ),
+        ("cancel", "撤单", "action", stocks, CancelNode("cancel", "inherit", (), None, "current_workflow")),
     )
     return tuple(
-        NodeType(kind=k, name=n, category=cat, input_types=ins, ports=node_ports(cfg), preset=preset)
-        for k, n, cat, ins, cfg, preset in samples
+        NodeType(kind=k, name=n, category=cat, input_types=ins, ports=node_ports(cfg))
+        for k, n, cat, ins, cfg in samples
     )
 
 

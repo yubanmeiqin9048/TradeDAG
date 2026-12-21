@@ -21,7 +21,7 @@ const NODE_TYPES: NodeType[] = [
   { kind: "securities", name: "指定股票", category: "fetch", input_types: ["start"], ports: [] },
   { kind: "watchlist", name: "股票池", category: "fetch", input_types: ["start"], ports: [] },
   { kind: "watchlist_write", name: "写入股票池", category: "action", input_types: ["stocks"], ports: [] },
-  { kind: "trade", name: "买入", category: "action", input_types: ["stocks"], ports: [], preset: "buy" },
+  { kind: "trade", name: "交易", category: "action", input_types: ["stocks"], ports: [] },
   { kind: "cancel", name: "撤单", category: "action", input_types: ["stocks"], ports: [] },
 ];
 

@@ -562,7 +562,7 @@ export interface CanvasProps {
   /** 空白处双击，在指针处就地弹出快捷添加浮层。 */
   onQuickAddAt?: (worldPos: { x: number; y: number }, screenPos: { x: number; y: number }) => void;
   /** 从左侧节点面板拖入画布并松手。 */
-  onDropNodeKind?: (kind: NodeKind, worldPos: { x: number; y: number }, preset?: string) => void;
+  onDropNodeKind?: (kind: NodeKind, worldPos: { x: number; y: number }) => void;
   /** 右键节点或画布空白处。 */
   onContextMenu?: (event: CanvasContextMenuEvent) => void;
   /** 公式定义目录，用于在画布条件分流卡片中实时展示每路条件摘要。 */
@@ -1045,12 +1045,11 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
     if (!onDropNodeKind) return;
     const raw = e.dataTransfer.getData(NODE_DRAG_MIME);
     if (!raw) return;
-    const [kindPart, preset] = raw.split(":");
-    const kind = kindPart as NodeKind;
+    const kind = raw as NodeKind;
     if (!kind) return;
     e.preventDefault();
     const world = clientToWorld(e.clientX, e.clientY);
-    onDropNodeKind(kind, { x: snap(world.x - NODE_W / 2), y: snap(world.y - NODE_H / 2) }, preset);
+    onDropNodeKind(kind, { x: snap(world.x - NODE_W / 2), y: snap(world.y - NODE_H / 2) });
   };
 
   const handleBlankDoubleClick = (e: ReactMouseEvent) => {
