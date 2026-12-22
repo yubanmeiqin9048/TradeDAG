@@ -12,11 +12,7 @@ DAY = "20261120"
 
 
 def _node_members(scene: Scene, run_id: str, node_id: str, port_id: str | None = None) -> list[dict]:
-    if port_id is not None:
-        return scene.call("GET", f"runs/{run_id}/nodes/{node_id}/ports/{port_id}/members")["items"]
-    results = scene.call("GET", f"runs/{run_id}/results")["items"]
-    res = next(item for item in results if item["node_id"] == node_id)
-    return scene.call("GET", f"results/{res['result_id']}/members")["items"]
+    return scene.call("GET", f"runs/{run_id}/nodes/{node_id}/ports/{port_id or 'out'}/members")["items"]
 
 
 def _setup_live_and_sim_units(scene: Scene) -> tuple[str, str]:
@@ -73,7 +69,7 @@ def test_trading_facts_split_fill_distinct_count_missing_vs_zero_and_reopen_day_
                     "action": "sell",
                     "unit_scope": "fixed",
                     "unit_ids": [live_unit],
-                    "sizing": {"mode": "fixed_shares", "shares": 300},
+                    "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 300, "unit": "shares"}},
                     "rule": {
                         "priority": 0,
                         "pricing": {"mode": "fixed", "price": "10.50"},
@@ -86,7 +82,7 @@ def test_trading_facts_split_fill_distinct_count_missing_vs_zero_and_reopen_day_
                     "action": "buy",
                     "unit_scope": "fixed",
                     "unit_ids": [live_unit],
-                    "sizing": {"mode": "fixed_shares", "shares": 200},
+                    "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 200, "unit": "shares"}},
                     "rule": {
                         "priority": 0,
                         "pricing": {"mode": "fixed", "price": "10.00"},
@@ -452,7 +448,10 @@ def test_open_orders_node_cancel_scope_permission_preview_and_cancel_pending_blo
                         "action": "buy",
                         "unit_scope": "fixed",
                         "unit_ids": [live_unit],
-                        "sizing": {"mode": "fixed_shares", "shares": 200},
+                        "sizing": {
+                            "mode": "fixed_shares",
+                            "value": {"kind": "constant", "value": 200, "unit": "shares"},
+                        },
                         "rule": {
                             "priority": 0,
                             "pricing": {"mode": "fixed", "price": "10.00"},
@@ -642,7 +641,7 @@ def test_open_orders_node_cancel_scope_permission_preview_and_cancel_pending_blo
                     "action": "sell",
                     "unit_scope": "fixed",
                     "unit_ids": [live_unit],
-                    "sizing": {"mode": "fixed_shares", "shares": 100},
+                    "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 100, "unit": "shares"}},
                     "rule": {
                         "priority": 0,
                         "pricing": {"mode": "fixed", "price": "10.50"},
@@ -890,7 +889,10 @@ def test_simulated_cancel_preview_vs_confirm_and_route_sort_using_trading_facts(
                         "kind": "trade",
                         "action": "buy",
                         "unit_scope": "inherit",
-                        "sizing": {"mode": "fixed_shares", "shares": 100},
+                        "sizing": {
+                            "mode": "fixed_shares",
+                            "value": {"kind": "constant", "value": 100, "unit": "shares"},
+                        },
                         "rule": {
                             "priority": 0,
                             "pricing": {"mode": "fixed", "price": "9.50"},

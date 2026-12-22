@@ -24,7 +24,7 @@ from contracts.workbench import Preset
 from storage.formulas import FormulaStore
 
 from .engine import evaluate, matches
-from .validation import dependencies, select, validate_definition, validate_parameters
+from .validation import dependencies, enrich_definition, select, validate_parameters
 
 
 def _affected_entries(refs: tuple[Reference, ...]) -> tuple[EntryImpact, ...]:
@@ -83,9 +83,7 @@ class FormulaService:
             return None
         static_params: list[tuple[str, float]] = []
         for name, value in sorted(use.parameters.items()):
-            if isinstance(value, (int, float)) and not isinstance(value, bool):
-                static_params.append((name, float(value)))
-            elif isinstance(value, ConstantValue):
+            if isinstance(value, ConstantValue):
                 static_params.append((name, float(value.value)))
             else:
                 return None
@@ -216,26 +214,31 @@ class FormulaService:
         :return: 已保存定义及受影响的入口列表。
         :raises Rejected: 语法校验失败或与现有工作流引用冲突时抛出。
         """
-        validate_definition(definition)
+        enriched = enrich_definition(replace(definition, builtin=False))
         with self.uow.write() as tx:
-            refs = self.references_view.references(tx, definition.formula_id)
+            existing = self.store.get_definition(tx, enriched.formula_id)
+            if existing is not None and existing.builtin:
+                raise Rejected(
+                    Problem("blocked", "内置公式模板不可修改，请复制为自定义公式", formula_id=enriched.formula_id)
+                )
+            refs = self.references_view.references(tx, enriched.formula_id)
             affected = ()
             if refs:
-                old = self._require_definition(tx, definition.formula_id)
-                if old != definition:
+                old = existing if existing is not None else self._require_definition(tx, enriched.formula_id)
+                if old != enriched:
                     affected = _affected_entries(refs)
                 old_types = {o.name: o.kind for o in old.outputs}
-                new_types = {o.name: o.kind for o in definition.outputs}
+                new_types = {o.name: o.kind for o in enriched.outputs}
                 for ref in refs:
                     try:
-                        _validate(definition, ref.use, ref.context)
-                        for output in select(definition, ref.use):
+                        _validate(enriched, ref.use, ref.context)
+                        for output in select(enriched, ref.use):
                             if output is not None and old_types.get(output) != new_types[output]:
                                 raise Rejected(
                                     Problem(
                                         "invalid",
                                         "被引用输出的类型变更",
-                                        formula_id=definition.formula_id,
+                                        formula_id=enriched.formula_id,
                                         output=output,
                                     )
                                 )
@@ -249,8 +252,8 @@ class FormulaService:
                                 node_id=ref.node_id,
                             )
                         ) from exc
-            self.store.save_definition(tx, definition)
-            return SavedFormula(definition, affected)
+            self.store.save_definition(tx, enriched)
+            return SavedFormula(enriched, affected)
 
     def presets(self, formula_id: str) -> tuple[Preset, ...]:
         """
@@ -322,7 +325,10 @@ class FormulaService:
         :raises Rejected: 公式不存在时抛出。
         """
         with self.uow.write() as tx:
-            updated = replace(self._require_definition(tx, formula_id), archived=True)
+            current = self._require_definition(tx, formula_id)
+            if current.builtin:
+                raise Rejected(Problem("blocked", "内置公式模板不可归档", formula_id=formula_id))
+            updated = replace(current, archived=True)
             self.store.save_definition(tx, updated)
             return updated
 

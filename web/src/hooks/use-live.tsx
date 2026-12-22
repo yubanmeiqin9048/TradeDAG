@@ -9,24 +9,15 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { EVENTS_PATH, parseChangeTopics, type ChangeTopic } from "@/api/events";
 import { getLiveQueryCoordinator } from "@/lib/query";
 
-/** 变更通知：调用方应发起一次重读，重复通知由调用方自行合并。 */
-export type LiveListener = () => void;
-
 export interface LiveContextValue {
   /** 事件流当前是否可用；连接变化会触发消费者重新渲染。 */
   connected: boolean;
-  /** 同步读取连接状态，供异步刷新调度判断是否还需要兜底轮询。 */
-  isConnected: () => boolean;
-  /** 注册主题变更回调，返回取消函数。 */
-  subscribe: (topics: readonly ChangeTopic[], listener: LiveListener) => () => void;
   /** 用户主动请求立即重连事件流并触发订阅重读。 */
   reconnect: () => void;
 }
 
 const OFFLINE: LiveContextValue = {
   connected: false,
-  isConnected: () => false,
-  subscribe: () => () => {},
   reconnect: () => {},
 };
 
@@ -59,11 +50,6 @@ const defaultSource: EventSourceFactory = (url) => new EventSource(url);
 
 const CHANNEL_NAME = "tradedag-live";
 const LEADER_LOCK_NAME = "tradedag-sse-leader";
-
-interface Registration {
-  topics: readonly ChangeTopic[];
-  listener: LiveListener;
-}
 
 type LiveMessage =
   | { type: "hello" }
@@ -121,7 +107,6 @@ export function LiveProvider({
   const queryClient = useContext(QueryClientContext);
   const [connected, setConnected] = useState(false);
   const connectedRef = useRef(false);
-  const registrations = useRef(new Set<Registration>());
   const reconnectRef = useRef<() => void>(() => {});
   const create = source ?? defaultSource;
 
@@ -129,24 +114,6 @@ export function LiveProvider({
     if (connectedRef.current === next) return;
     connectedRef.current = next;
     setConnected(next);
-  }, []);
-
-  const isConnected = useCallback(() => connectedRef.current, []);
-
-  const subscribe = useCallback((topics: readonly ChangeTopic[], listener: LiveListener) => {
-    const registration = { topics, listener };
-    registrations.current.add(registration);
-    return () => {
-      registrations.current.delete(registration);
-    };
-  }, []);
-
-  const notify = useCallback((topics: readonly ChangeTopic[] | "all") => {
-    for (const registration of [...registrations.current]) {
-      if (topics === "all" || registration.topics.some((topic) => topics.includes(topic))) {
-        registration.listener();
-      }
-    }
   }, []);
 
   const reconnect = useCallback(() => reconnectRef.current(), []);
@@ -184,7 +151,6 @@ export function LiveProvider({
       updateConnected(true);
       coordinator?.onConnected(reconnected);
       if (reconnected) {
-        notify("all");
         broadcast({ type: "reconnect" });
       } else {
         broadcast({ type: "state", connected: true });
@@ -195,7 +161,6 @@ export function LiveProvider({
       if (disposed) return;
       const topics = parseChangeTopics((event as MessageEvent<string>).data);
       if (!topics.length) return;
-      notify(topics);
       coordinator?.onChange(topics);
       broadcast({ type: "change", topics });
     }
@@ -229,7 +194,6 @@ export function LiveProvider({
 
     function retryNow() {
       if (disposed) return;
-      notify("all");
       coordinator?.onChange("all");
       if (isLeader) {
         if (!connectedRef.current) {
@@ -273,10 +237,8 @@ export function LiveProvider({
         } else if (msg.type === "reconnect") {
           hasConnectedOnce = true;
           updateConnected(true);
-          notify("all");
           coordinator?.onConnected(true);
         } else if (msg.type === "change") {
-          notify(msg.topics);
           coordinator?.onChange(msg.topics);
         }
       };
@@ -316,11 +278,11 @@ export function LiveProvider({
       bus?.close();
       coordinator?.detach();
     };
-  }, [channel, create, locks, notify, queryClient, source, updateConnected]);
+  }, [channel, create, locks, queryClient, source, updateConnected]);
 
   const value = useMemo<LiveContextValue>(
-    () => ({ connected, isConnected, subscribe, reconnect }),
-    [connected, isConnected, subscribe, reconnect],
+    () => ({ connected, reconnect }),
+    [connected, reconnect],
   );
 
   return <LiveContext.Provider value={value}>{children}</LiveContext.Provider>;

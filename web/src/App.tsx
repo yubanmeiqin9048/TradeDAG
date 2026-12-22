@@ -92,7 +92,7 @@ declare module "@tanstack/react-router" {
 }
 
 function Workbench() {
-  useQuery(fieldCatalogQueryOptions());
+  const catalogQuery = useQuery(fieldCatalogQueryOptions());
   const page = useMatches({ select: matches => matches[1]?.staticData.page ?? "overview" });
   const active = useMatches({ select: matches => matches.at(-1)?.staticData.tab }) ?? page;
   const workspace = workspaces[page];
@@ -106,9 +106,13 @@ function Workbench() {
         <UnsavedGuardProvider>
           <QuickPeekProvider>
             <Shell route={page} tabs={workspaceTabs} from={from}>
-              <Suspense fallback={<div role="status" className="p-6">正在加载页面…</div>}>
-                <Outlet />
-              </Suspense>
+              {catalogQuery.isPending ? (
+                <div role="status" className="p-6">正在加载工作台目录…</div>
+              ) : (
+                <Suspense fallback={<div role="status" className="p-6">正在加载页面…</div>}>
+                  <Outlet />
+                </Suspense>
+              )}
             </Shell>
           </QuickPeekProvider>
         </UnsavedGuardProvider>

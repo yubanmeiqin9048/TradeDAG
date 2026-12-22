@@ -28,7 +28,6 @@ from contracts.workflows import (
     TradeAction,
     TradeRule,
     WorkflowGate,
-    trade_sizing_value,
 )
 from storage.execution import ExecutionStore, PlanningDecision
 
@@ -95,7 +94,7 @@ def _valuation_price(quote: Quote | None) -> Decimal | None:
 def _resolve_sizing_decimal(intent: Intent) -> Decimal | None:
     if intent.sizing_value is not None:
         return intent.sizing_value if intent.sizing_value.is_finite() else None
-    spec = trade_sizing_value(intent.sizing)
+    spec = intent.sizing.value
     if isinstance(spec, ConstantValue) and not isinstance(spec.value, bool) and isfinite(spec.value):
         return Decimal(str(spec.value))
     return None

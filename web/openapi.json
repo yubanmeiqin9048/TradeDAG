@@ -544,98 +544,6 @@
         }
       }
     },
-    "/api/workbench/terminal": {
-      "get": {
-        "tags": [
-          "P08"
-        ],
-        "summary": "Get Terminal",
-        "description": "读取当前终端运行态会话与核验结果；插件选择与配置在通用插件接口中管理。",
-        "operationId": "get_terminal",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TerminalRuntimeView"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "正文无法解析",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "仅允许本机同源请求",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "身份不存在",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "405": {
-            "description": "请求方法不支持",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "状态或修订冲突",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "输入或证据不合法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "读取失败或提交结果未知",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/workbench/terminal/connect": {
       "post": {
         "tags": [
@@ -650,7 +558,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TerminalRuntimeView"
+                  "$ref": "#/components/schemas/CapabilitySummaryView"
                 }
               }
             }
@@ -746,101 +654,6 @@
                   },
                   "type": "array",
                   "title": "Response Get Status"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "正文无法解析",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "仅允许本机同源请求",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "身份不存在",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "405": {
-            "description": "请求方法不支持",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "状态或修订冲突",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "输入或证据不合法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "读取失败或提交结果未知",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/workbench/status/refresh": {
-      "post": {
-        "tags": [
-          "P08"
-        ],
-        "summary": "Refresh Status",
-        "operationId": "refresh_status",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/ServiceStatus"
-                  },
-                  "type": "array",
-                  "title": "Response Refresh Status"
                 }
               }
             }
@@ -3000,108 +2813,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Validation"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "正文无法解析",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "仅允许本机同源请求",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "身份不存在",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "405": {
-            "description": "请求方法不支持",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "状态或修订冲突",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "输入或证据不合法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "读取失败或提交结果未知",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/workbench/formulas/trial": {
-      "post": {
-        "tags": [
-          "P03"
-        ],
-        "summary": "Trial",
-        "operationId": "trial_formula",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Trial"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TrialValue"
+                  "$ref": "#/components/schemas/FormulaValidation"
                 }
               }
             }
@@ -6073,118 +5785,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Workflow"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "正文无法解析",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "仅允许本机同源请求",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "身份不存在",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "405": {
-            "description": "请求方法不支持",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "状态或修订冲突",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "输入或证据不合法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "读取失败或提交结果未知",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/workbench/workflows/{workflow_id}/validate": {
-      "post": {
-        "tags": [
-          "P04"
-        ],
-        "summary": "Validate Graph",
-        "operationId": "validate_graph",
-        "parameters": [
-          {
-            "name": "workflow_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Workflow Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Graph-Input"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Validation"
                 }
               }
             }
@@ -9854,286 +9454,6 @@
         }
       }
     },
-    "/api/workbench/results/{result_id}/members": {
-      "get": {
-        "tags": [
-          "P04"
-        ],
-        "summary": "Result Members",
-        "operationId": "result_members",
-        "parameters": [
-          {
-            "name": "result_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Result Id"
-            }
-          },
-          {
-            "name": "offset",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 0,
-              "default": 0,
-              "title": "Offset"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "default": 50,
-              "title": "Limit"
-            }
-          },
-          {
-            "name": "port_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Port Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Page_Member_"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "正文无法解析",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "仅允许本机同源请求",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "身份不存在",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "405": {
-            "description": "请求方法不支持",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "状态或修订冲突",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "输入或证据不合法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "读取失败或提交结果未知",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/workbench/results/{result_id}/skipped-members": {
-      "get": {
-        "tags": [
-          "P04"
-        ],
-        "summary": "Skipped Members",
-        "operationId": "skipped_members",
-        "parameters": [
-          {
-            "name": "result_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Result Id"
-            }
-          },
-          {
-            "name": "offset",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 0,
-              "default": 0,
-              "title": "Offset"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "default": 50,
-              "title": "Limit"
-            }
-          },
-          {
-            "name": "port_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Port Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Page_Member_"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "正文无法解析",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "仅允许本机同源请求",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "身份不存在",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "405": {
-            "description": "请求方法不支持",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "状态或修订冲突",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "输入或证据不合法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "读取失败或提交结果未知",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/workbench/units": {
       "get": {
         "tags": [
@@ -13384,7 +12704,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "$ref": "#/components/schemas/PlanStatus"
                 },
                 {
                   "type": "null"
@@ -13998,7 +13318,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "$ref": "#/components/schemas/OrderReconciliation"
                 },
                 {
                   "type": "null"
@@ -17375,13 +16695,9 @@
                 "$ref": "#/components/schemas/ValueSpec-Input"
               },
               {
-                "type": "number"
-              },
-              {
                 "type": "null"
               }
             ],
-            "title": "Fallback",
             "description": "单股输入缺失时的显式替代值；不得掩盖公共行情故障"
           },
           "kind": {
@@ -17420,13 +16736,9 @@
                 "$ref": "#/components/schemas/ValueSpec-Output"
               },
               {
-                "type": "number"
-              },
-              {
                 "type": "null"
               }
             ],
-            "title": "Fallback",
             "description": "单股输入缺失时的显式替代值；不得掩盖公共行情故障"
           },
           "kind": {
@@ -17531,7 +16843,6 @@
             "type": "string",
             "enum": [
               "group",
-              "formula",
               "compare"
             ],
             "title": "Kind",
@@ -17555,7 +16866,7 @@
               }
             ],
             "title": "Combine",
-            "description": "条件组或多输出公式的组合方式"
+            "description": "条件组的组合方式"
           },
           "items": {
             "items": {
@@ -17565,14 +16876,6 @@
             "title": "Items",
             "description": "条件组各子项的求值结果，与配置顺序一一对应；被短路项标记为 not_evaluated",
             "default": []
-          },
-          "outputs": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/ConditionStatus"
-            },
-            "type": "object",
-            "title": "Outputs",
-            "description": "多输出公式各选定输出的求值状态；被短路输出标记为 not_evaluated"
           },
           "problem": {
             "anyOf": [
@@ -17595,22 +16898,6 @@
               }
             ],
             "description": "数值比较条件的两侧实测值快照；未求值或非 compare 节点为空"
-          },
-          "output_measurements": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/ComparisonMeasurement"
-            },
-            "type": "object",
-            "title": "Output Measurements",
-            "description": "多输出公式各已求值输出的两侧实测值快照；被短路输出不记录"
-          },
-          "output_problems": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/Problem-Output"
-            },
-            "type": "object",
-            "title": "Output Problems",
-            "description": "按输出名保留各不可计算原因，即使其他输出已决定组合结果"
           }
         },
         "additionalProperties": false,
@@ -17620,7 +16907,7 @@
           "status"
         ],
         "title": "ConditionEvaluation",
-        "description": "单个条件组或叶子条件的三值求值快照，明确区分满足、明确不满足、不可计算与未求值（短路）。"
+        "description": "单个条件组或比较条件的三值求值快照，明确区分满足、明确不满足、不可计算与未求值（短路）。"
       },
       "ConditionGroup-Input": {
         "properties": {
@@ -17693,9 +16980,6 @@
       "ConditionNode-Input": {
         "anyOf": [
           {
-            "$ref": "#/components/schemas/FormulaCondition-Input"
-          },
-          {
             "$ref": "#/components/schemas/CompareCondition-Input"
           },
           {
@@ -17705,9 +16989,6 @@
       },
       "ConditionNode-Output": {
         "anyOf": [
-          {
-            "$ref": "#/components/schemas/FormulaCondition-Output"
-          },
           {
             "$ref": "#/components/schemas/CompareCondition-Output"
           },
@@ -17985,6 +17266,16 @@
             "type": "boolean",
             "title": "Archived",
             "default": false
+          },
+          "builtin": {
+            "type": "boolean",
+            "title": "Builtin",
+            "description": "是否为工作台内置只读公式模板",
+            "default": false
+          },
+          "input_requirement": {
+            "$ref": "#/components/schemas/FormulaInputRequirement",
+            "description": "后端按公式全部输出推导的行情输入需求"
           }
         },
         "additionalProperties": false,
@@ -19226,13 +18517,9 @@
                 "$ref": "#/components/schemas/ValueSpec-Input"
               },
               {
-                "type": "number"
-              },
-              {
                 "type": "null"
               }
             ],
-            "title": "Fallback",
             "description": "单股输入缺失时的显式替代值；不得掩盖公共行情故障"
           },
           "kind": {
@@ -19287,13 +18574,9 @@
                 "$ref": "#/components/schemas/ValueSpec-Output"
               },
               {
-                "type": "number"
-              },
-              {
                 "type": "null"
               }
             ],
-            "title": "Fallback",
             "description": "单股输入缺失时的显式替代值；不得掩盖公共行情故障"
           },
           "kind": {
@@ -19630,10 +18913,17 @@
             "$ref": "#/components/schemas/TradeRulesCatalog",
             "description": "交易数量、盘口定价与分流保留规则"
           },
-          "builtin_formula_prefix": {
-            "type": "string",
-            "title": "Builtin Formula Prefix",
-            "description": "内置公式只读模板标识前缀"
+          "node_types": {
+            "items": {
+              "$ref": "#/components/schemas/NodeType"
+            },
+            "type": "array",
+            "title": "Node Types",
+            "description": "14 类原生工作流节点目录（含端口契约与默认配置）"
+          },
+          "node_templates": {
+            "$ref": "#/components/schemas/NodeTemplatesCatalog",
+            "description": "节点模式切换模板与动态端口变体"
           }
         },
         "additionalProperties": false,
@@ -19644,10 +18934,11 @@
           "change_topics",
           "security_rules",
           "trade_rules",
-          "builtin_formula_prefix"
+          "node_types",
+          "node_templates"
         ],
         "title": "FieldCatalogResponse",
-        "description": "运行时下发的静态业务字段、公式语言、事件主题与基础交易规则目录，避免前端硬编码或二次生成。"
+        "description": "运行时下发的静态业务字段、公式语言、事件主题、基础交易规则及节点目录/模板，避免前端硬编码或二次生成。"
       },
       "FieldNamespace": {
         "type": "string",
@@ -19738,13 +19029,9 @@
                 "$ref": "#/components/schemas/ValueSpec-Input"
               },
               {
-                "type": "number"
-              },
-              {
                 "type": "null"
               }
             ],
-            "title": "Fallback",
             "description": "单股该字段缺失时的显式替代值；不得掩盖公共行情故障"
           },
           "kind": {
@@ -19837,13 +19124,9 @@
                 "$ref": "#/components/schemas/ValueSpec-Output"
               },
               {
-                "type": "number"
-              },
-              {
                 "type": "null"
               }
             ],
-            "title": "Fallback",
             "description": "单股该字段缺失时的显式替代值；不得掩盖公共行情故障"
           },
           "kind": {
@@ -20110,88 +19393,6 @@
         "title": "FillRecord",
         "description": "面向全局成交记录与总览最近成交的已入账成交视图；合并成交明细、原单、计划、批次与账本费用，不混入实盘外部人工成交。"
       },
-      "FormulaCondition-Input": {
-        "properties": {
-          "use": {
-            "$ref": "#/components/schemas/FormulaUse-Input",
-            "description": "共用参数与输入的公式引用"
-          },
-          "comparisons": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/Comparison-Input"
-            },
-            "type": "object",
-            "title": "Comparisons",
-            "description": "输出名到比较规则；仅筛选公式为空"
-          },
-          "combine": {
-            "type": "string",
-            "enum": [
-              "all",
-              "any"
-            ],
-            "title": "Combine",
-            "description": "所选输出全部或任一满足；仅筛选公式固定为 all"
-          },
-          "kind": {
-            "type": "string",
-            "const": "formula",
-            "title": "Kind",
-            "description": "公式条件类型标记",
-            "default": "formula"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "use",
-          "comparisons",
-          "combine"
-        ],
-        "title": "FormulaCondition",
-        "description": "命名输出分别比较后合并；仅筛选公式直接取末尾条件。不可计算不视为条件不满足。"
-      },
-      "FormulaCondition-Output": {
-        "properties": {
-          "use": {
-            "$ref": "#/components/schemas/FormulaUse-Output",
-            "description": "共用参数与输入的公式引用"
-          },
-          "comparisons": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/Comparison-Output"
-            },
-            "type": "object",
-            "title": "Comparisons",
-            "description": "输出名到比较规则；仅筛选公式为空"
-          },
-          "combine": {
-            "type": "string",
-            "enum": [
-              "all",
-              "any"
-            ],
-            "title": "Combine",
-            "description": "所选输出全部或任一满足；仅筛选公式固定为 all"
-          },
-          "kind": {
-            "type": "string",
-            "const": "formula",
-            "title": "Kind",
-            "description": "公式条件类型标记",
-            "default": "formula"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "use",
-          "comparisons",
-          "combine"
-        ],
-        "title": "FormulaCondition",
-        "description": "命名输出分别比较后合并；仅筛选公式直接取末尾条件。不可计算不视为条件不满足。"
-      },
       "FormulaFieldItem": {
         "properties": {
           "name": {
@@ -20277,6 +19478,58 @@
         ],
         "title": "FormulaFunctionItem",
         "description": "公式语言内置函数元数据。"
+      },
+      "FormulaInputMode": {
+        "type": "string",
+        "enum": [
+          "none",
+          "closed_day",
+          "kline"
+        ]
+      },
+      "FormulaInputRequirement": {
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/FormulaInputMode",
+            "description": "所需行情输入模式：none 无需 K 线、closed_day 仅已收盘日线、kline 需 K 线参数",
+            "default": "none"
+          },
+          "uses_history": {
+            "type": "boolean",
+            "title": "Uses History",
+            "description": "是否依赖历史 K 线序列或窗口函数",
+            "default": false
+          },
+          "uses_event_fields": {
+            "type": "boolean",
+            "title": "Uses Event Fields",
+            "description": "是否依赖逐日涨停/封单/龙虎榜事件字段",
+            "default": false
+          },
+          "uses_dragon_board": {
+            "type": "boolean",
+            "title": "Uses Dragon Board",
+            "description": "是否依赖龙虎榜上榜事件（最多回看 60 日）",
+            "default": false
+          },
+          "uses_position_fields": {
+            "type": "boolean",
+            "title": "Uses Position Fields",
+            "description": "是否依赖持仓字段",
+            "default": false
+          },
+          "minimum_bars": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Minimum Bars",
+            "description": "默认参数下所需的最低 K 线或事件回看根数",
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "FormulaInputRequirement",
+        "description": "后端按公式 AST 推导的行情输入口径需求，替代前端离线词法数据流猜测。"
       },
       "FormulaKeywordItem": {
         "properties": {
@@ -20440,7 +19693,7 @@
         "properties": {
           "use": {
             "$ref": "#/components/schemas/FormulaUse-Input",
-            "description": "包含所选输出、参数绑定与行情口径的公式引用"
+            "description": "包含所选输出、参数绑定、行情口径与可选基准证券的公式引用"
           },
           "output": {
             "anyOf": [
@@ -20453,17 +19706,6 @@
             ],
             "title": "Output",
             "description": "所选命名输出名称；为空时使用末尾未命名信号"
-          },
-          "security": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Security-Input"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "可选的基准证券或指数（优先于 use.security）；为空表示当前股票"
           },
           "fallback": {
             "anyOf": [
@@ -20471,13 +19713,9 @@
                 "$ref": "#/components/schemas/ValueSpec-Input"
               },
               {
-                "type": "number"
-              },
-              {
                 "type": "null"
               }
             ],
-            "title": "Fallback",
             "description": "单股输入缺失时的显式替代值；不得掩盖公共行情故障"
           },
           "kind": {
@@ -20494,13 +19732,13 @@
           "use"
         ],
         "title": "FormulaOutputValue",
-        "description": "引用公式库的指定命名输出或末尾未命名信号；可覆盖基准证券并指定单股缺失回退。"
+        "description": "引用公式库的指定命名输出或末尾未命名信号；基准证券由 use.security 指定，可配置单股缺失回退。"
       },
       "FormulaOutputValue-Output": {
         "properties": {
           "use": {
             "$ref": "#/components/schemas/FormulaUse-Output",
-            "description": "包含所选输出、参数绑定与行情口径的公式引用"
+            "description": "包含所选输出、参数绑定、行情口径与可选基准证券的公式引用"
           },
           "output": {
             "anyOf": [
@@ -20514,30 +19752,15 @@
             "title": "Output",
             "description": "所选命名输出名称；为空时使用末尾未命名信号"
           },
-          "security": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Security-Output"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "可选的基准证券或指数（优先于 use.security）；为空表示当前股票"
-          },
           "fallback": {
             "anyOf": [
               {
                 "$ref": "#/components/schemas/ValueSpec-Output"
               },
               {
-                "type": "number"
-              },
-              {
                 "type": "null"
               }
             ],
-            "title": "Fallback",
             "description": "单股输入缺失时的显式替代值；不得掩盖公共行情故障"
           },
           "kind": {
@@ -20554,7 +19777,7 @@
           "use"
         ],
         "title": "FormulaOutputValue",
-        "description": "引用公式库的指定命名输出或末尾未命名信号；可覆盖基准证券并指定单股缺失回退。"
+        "description": "引用公式库的指定命名输出或末尾未命名信号；基准证券由 use.security 指定，可配置单股缺失回退。"
       },
       "FormulaSnapshot": {
         "properties": {
@@ -20600,18 +19823,11 @@
           },
           "parameters": {
             "additionalProperties": {
-              "anyOf": [
-                {
-                  "type": "number"
-                },
-                {
-                  "$ref": "#/components/schemas/ValueSpec-Input"
-                }
-              ]
+              "$ref": "#/components/schemas/ValueSpec-Input"
             },
             "type": "object",
             "title": "Parameters",
-            "description": "所有输出共用的显式实际参数；支持常量数值或统一 ValueSpec"
+            "description": "所有输出共用的显式实际参数，统一以 ValueSpec 表达"
           },
           "inputs": {
             "$ref": "#/components/schemas/InputSpec",
@@ -20657,18 +19873,11 @@
           },
           "parameters": {
             "additionalProperties": {
-              "anyOf": [
-                {
-                  "type": "number"
-                },
-                {
-                  "$ref": "#/components/schemas/ValueSpec-Output"
-                }
-              ]
+              "$ref": "#/components/schemas/ValueSpec-Output"
             },
             "type": "object",
             "title": "Parameters",
-            "description": "所有输出共用的显式实际参数；支持常量数值或统一 ValueSpec"
+            "description": "所有输出共用的显式实际参数，统一以 ValueSpec 表达"
           },
           "inputs": {
             "$ref": "#/components/schemas/InputSpec",
@@ -20696,6 +19905,28 @@
         ],
         "title": "FormulaUse",
         "description": "一次公式引用共用实际参数、输入规范和可选基准证券；outputs 为空时使用末尾未命名信号。"
+      },
+      "FormulaValidation": {
+        "properties": {
+          "valid": {
+            "type": "boolean",
+            "const": true,
+            "title": "Valid",
+            "description": "整份公式定义合法，尚未保存"
+          },
+          "input_requirement": {
+            "$ref": "#/components/schemas/FormulaInputRequirement",
+            "description": "后端按公式 AST 推导的行情输入需求"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "valid",
+          "input_requirement"
+        ],
+        "title": "FormulaValidation",
+        "description": "公式语法与参数校验通过结果；附带后端 AST 推导的行情输入需求，不通过返回带定位的 Problem。"
       },
       "Graph-Input": {
         "properties": {
@@ -22419,6 +21650,143 @@
         "title": "NodeResult",
         "description": "节点单轮计算结果与全部输出端口的原子交付汇总；每轮每个节点至多计算一次。\nsucceeded/partial 可消费有效成员；partial 另保留不可计算成员供下游判断未知归属。\n输出端口结果由 `(run_id, node_id, port_id)` 唯一定位，成员按出口分页；全部不可计算时不得作为合法空集消费。"
       },
+      "NodeTemplatesCatalog": {
+        "properties": {
+          "default_inputs": {
+            "$ref": "#/components/schemas/InputSpec",
+            "description": "公式引用与内联表达式默认 K 线输入口径"
+          },
+          "default_confirmation": {
+            "$ref": "#/components/schemas/ConfirmationRule",
+            "description": "条件分流规则默认确认设置"
+          },
+          "trigger_defaults": {
+            "$ref": "#/components/schemas/TriggerDefaultsCatalog",
+            "description": "触发节点默认轮次/结果/计划秒数"
+          },
+          "schedules": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/EntrySchedule"
+            },
+            "propertyNames": {
+              "enum": [
+                "manual",
+                "daily",
+                "interval",
+                "watchlist_event",
+                "order_event"
+              ]
+            },
+            "type": "object",
+            "title": "Schedules",
+            "description": "各触发调度模式的默认模板"
+          },
+          "trade_sizings": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TradeSizing-Output"
+            },
+            "propertyNames": {
+              "$ref": "#/components/schemas/TradeSizingMode"
+            },
+            "type": "object",
+            "title": "Trade Sizings",
+            "description": "各交易数量方式的默认模板"
+          },
+          "action_default_sizings": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TradeSizing-Output"
+            },
+            "propertyNames": {
+              "$ref": "#/components/schemas/TradeAction"
+            },
+            "type": "object",
+            "title": "Action Default Sizings",
+            "description": "买入/卖出/调仓默认数量模板"
+          },
+          "pricings": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Pricing-Output"
+            },
+            "propertyNames": {
+              "$ref": "#/components/schemas/PricingMode"
+            },
+            "type": "object",
+            "title": "Pricings",
+            "description": "各定价方式的默认模板"
+          },
+          "action_default_pricings": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Pricing-Output"
+            },
+            "propertyNames": {
+              "$ref": "#/components/schemas/TradeAction"
+            },
+            "type": "object",
+            "title": "Action Default Pricings",
+            "description": "买入/卖出/调仓默认定价模板"
+          },
+          "set_ports": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/PortDescriptor"
+              },
+              "type": "array"
+            },
+            "propertyNames": {
+              "enum": [
+                "union",
+                "intersection",
+                "difference"
+              ]
+            },
+            "type": "object",
+            "title": "Set Ports",
+            "description": "集合运算节点按运算类型声明的端口列表"
+          },
+          "trigger_ports": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/PortDescriptor"
+              },
+              "type": "array"
+            },
+            "propertyNames": {
+              "enum": [
+                "timed",
+                "event"
+              ]
+            },
+            "type": "object",
+            "title": "Trigger Ports",
+            "description": "触发节点按定时/事件调度声明的端口列表"
+          },
+          "route_fixed_ports": {
+            "items": {
+              "$ref": "#/components/schemas/PortDescriptor"
+            },
+            "type": "array",
+            "title": "Route Fixed Ports",
+            "description": "条件分流节点固定的输入与兜底/不可计算端口声明"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "default_inputs",
+          "default_confirmation",
+          "trigger_defaults",
+          "schedules",
+          "trade_sizings",
+          "action_default_sizings",
+          "pricings",
+          "action_default_pricings",
+          "set_ports",
+          "trigger_ports",
+          "route_fixed_ports"
+        ],
+        "title": "NodeTemplatesCatalog",
+        "description": "后端下发的节点模式切换模板、动态端口变体及默认输入口径，消除前端镜像默认配置与端口表。"
+      },
       "NodeType": {
         "properties": {
           "kind": {
@@ -22457,6 +21825,10 @@
             "type": "array",
             "title": "Ports",
             "description": "节点默认声明的输入与输出端口契约"
+          },
+          "default_config": {
+            "$ref": "#/components/schemas/NodeConfig-Output",
+            "description": "新建该类型节点时的默认配置模板"
           }
         },
         "additionalProperties": false,
@@ -22466,10 +21838,11 @@
           "name",
           "category",
           "input_types",
-          "ports"
+          "ports",
+          "default_config"
         ],
         "title": "NodeType",
-        "description": "节点目录；声明节点类型、所属四类菜单及默认端口契约，具体字段和取值见 Graph 中同 kind 的配置模式。"
+        "description": "节点目录；声明节点类型、所属四类菜单、默认端口契约及新建节点默认配置。"
       },
       "OpenOrdersNode": {
         "properties": {
@@ -22588,13 +21961,7 @@
             "title": "Calculated Fee"
           },
           "reconciliation": {
-            "type": "string",
-            "enum": [
-              "tracking",
-              "needs_evidence",
-              "reconciled"
-            ],
-            "title": "Reconciliation"
+            "$ref": "#/components/schemas/OrderReconciliation"
           },
           "environment": {
             "$ref": "#/components/schemas/TradingEnvironment",
@@ -22624,7 +21991,7 @@
               }
             ],
             "title": "Remaining Shares",
-            "description": "模拟委托剩余未成交股数；已终结为零，实盘为空"
+            "description": "原单剩余未成交股数；已终结为零，终结状态未知时为空"
           },
           "waiting_reason": {
             "anyOf": [
@@ -22637,6 +22004,10 @@
             ],
             "title": "Waiting Reason",
             "description": "模拟委托尚未终结时的等待或未成交原因；已终结或实盘为空"
+          },
+          "actions": {
+            "$ref": "#/components/schemas/OrderActions",
+            "description": "当前原单可执行的操作资格（不含瞬时分钟级禁撤窗）"
           }
         },
         "additionalProperties": false,
@@ -22656,6 +22027,50 @@
         ],
         "title": "Order",
         "description": "本地原单身份在发送前固定；发送认知、受理、终结和撤单分别表达。"
+      },
+      "OrderActions": {
+        "properties": {
+          "can_cancel": {
+            "type": "boolean",
+            "title": "Can Cancel",
+            "description": "委托自身状态与当日有效资格是否允许申请撤单",
+            "default": false
+          },
+          "cancel_blocked_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancel Blocked Reason",
+            "description": "不可撤单时的中文原因说明"
+          },
+          "can_query": {
+            "type": "boolean",
+            "title": "Can Query",
+            "description": "是否支持向实盘终端主动查询原单状态",
+            "default": false
+          },
+          "can_add_evidence": {
+            "type": "boolean",
+            "title": "Can Add Evidence",
+            "description": "是否支持人工补录实盘核对证据",
+            "default": false
+          },
+          "is_unknown": {
+            "type": "boolean",
+            "title": "Is Unknown",
+            "description": "是否处于发送结果未知（跟踪中且 possibly_sent）状态",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "OrderActions",
+        "description": "委托当前允许的用户操作资格（不含瞬时分钟级禁撤窗）；前后端共用单一判定来源。"
       },
       "OrderEventFacts-Input": {
         "properties": {
@@ -23316,6 +22731,14 @@
         "title": "OrderEvidence",
         "description": "一次可追查的原单证据。只有已证实的状态/成交可用于释放或记账，不接受费用补证。"
       },
+      "OrderReconciliation": {
+        "type": "string",
+        "enum": [
+          "tracking",
+          "needs_evidence",
+          "reconciled"
+        ]
+      },
       "OrderScope": {
         "type": "string",
         "enum": [
@@ -23383,6 +22806,10 @@
             ],
             "title": "Kind",
             "description": "输出类型：数值或 0/1 信号"
+          },
+          "input_requirement": {
+            "$ref": "#/components/schemas/FormulaInputRequirement",
+            "description": "后端按该命名输出 AST 推导的行情输入需求"
           }
         },
         "additionalProperties": false,
@@ -26545,7 +25972,7 @@
             },
             "type": "array",
             "title": "Failed Runs",
-            "description": "最近失败轮次，最近接纳在前，最多 50 条"
+            "description": "北京时间当日失败轮次，最近接纳在前，最多 50 条"
           },
           "timed_out_runs": {
             "items": {
@@ -26553,15 +25980,7 @@
             },
             "type": "array",
             "title": "Timed Out Runs",
-            "description": "最近超时轮次，最近接纳在前，最多 50 条"
-          },
-          "recent_runs": {
-            "items": {
-              "$ref": "#/components/schemas/Run"
-            },
-            "type": "array",
-            "title": "Recent Runs",
-            "description": "最近接纳的轮次，最多 6 条"
+            "description": "北京时间当日超时轮次，最近接纳在前，最多 50 条"
           },
           "units": {
             "items": {
@@ -26611,7 +26030,6 @@
           "evidence_orders",
           "failed_runs",
           "timed_out_runs",
-          "recent_runs",
           "units",
           "workflows",
           "counts",
@@ -26705,15 +26123,7 @@
             "title": "Deadline"
           },
           "status": {
-            "type": "string",
-            "enum": [
-              "preview",
-              "pending",
-              "authorized",
-              "invalid",
-              "submitted"
-            ],
-            "title": "Status"
+            "$ref": "#/components/schemas/PlanStatus"
           },
           "reason": {
             "anyOf": [
@@ -27225,6 +26635,16 @@
         ],
         "title": "PlanResources",
         "description": "同一查询时点的计划金额与可用资源，账户数据标明证据时间。"
+      },
+      "PlanStatus": {
+        "type": "string",
+        "enum": [
+          "preview",
+          "pending",
+          "authorized",
+          "invalid",
+          "submitted"
+        ]
       },
       "PlanningSkip": {
         "properties": {
@@ -30283,13 +29703,9 @@
                 "$ref": "#/components/schemas/ValueSpec-Input"
               },
               {
-                "type": "number"
-              },
-              {
                 "type": "null"
               }
             ],
-            "title": "Fallback",
             "description": "统计结果不可计算时的显式替代值；不得掩盖公共读取故障"
           },
           "kind": {
@@ -30342,13 +29758,9 @@
                 "$ref": "#/components/schemas/ValueSpec-Output"
               },
               {
-                "type": "number"
-              },
-              {
                 "type": "null"
               }
             ],
-            "title": "Fallback",
             "description": "统计结果不可计算时的显式替代值；不得掩盖公共读取故障"
           },
           "kind": {
@@ -30872,15 +30284,9 @@
       },
       "SortTerm-Input": {
         "properties": {
-          "use": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/FormulaUse-Input"
-              },
-              {
-                "type": "null"
-              }
-            ]
+          "value": {
+            "$ref": "#/components/schemas/ValueSpec-Input",
+            "description": "排序依据（字段、内联表达式、计算结果或公式输出）"
           },
           "direction": {
             "type": "string",
@@ -30895,35 +30301,21 @@
             "type": "number",
             "title": "Weight",
             "default": 1.0
-          },
-          "value": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ValueSpec-Input"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "排序依据（字段、内联表达式、计算结果或公式输出）"
           }
         },
         "additionalProperties": false,
         "type": "object",
+        "required": [
+          "value"
+        ],
         "title": "SortTerm",
-        "description": "排序依据（统一 ValueSpec 或兼容公式引用）、方向和非负权重；权重为零不触发计算。"
+        "description": "排序依据（统一 ValueSpec）、方向和非负权重；权重为零不触发计算。"
       },
       "SortTerm-Output": {
         "properties": {
-          "use": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/FormulaUse-Output"
-              },
-              {
-                "type": "null"
-              }
-            ]
+          "value": {
+            "$ref": "#/components/schemas/ValueSpec-Output",
+            "description": "排序依据（字段、内联表达式、计算结果或公式输出）"
           },
           "direction": {
             "type": "string",
@@ -30938,23 +30330,15 @@
             "type": "number",
             "title": "Weight",
             "default": 1.0
-          },
-          "value": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ValueSpec-Output"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "排序依据（字段、内联表达式、计算结果或公式输出）"
           }
         },
         "additionalProperties": false,
         "type": "object",
+        "required": [
+          "value"
+        ],
         "title": "SortTerm",
-        "description": "排序依据（统一 ValueSpec 或兼容公式引用）、方向和非负权重；权重为零不触发计算。"
+        "description": "排序依据（统一 ValueSpec）、方向和非负权重；权重为零不触发计算。"
       },
       "SourceNode": {
         "properties": {
@@ -31316,106 +30700,6 @@
         "title": "TakeNode",
         "description": "按当前顺序取前 count 项。"
       },
-      "TerminalRuntimeView": {
-        "properties": {
-          "plugin_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Plugin Id",
-            "description": "本次启动生效的终端插件标识；未选用时为空"
-          },
-          "plugin_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Plugin Name",
-            "description": "本次启动生效的终端插件展示名称；未选用或未发现时为空"
-          },
-          "plugin_version": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Plugin Version",
-            "description": "本次启动生效的终端插件版本号；未加载时为空"
-          },
-          "session_ready": {
-            "type": "boolean",
-            "title": "Session Ready",
-            "description": "本次启动是否已建立可用终端会话，可发起连接或重连"
-          },
-          "state": {
-            "type": "string",
-            "enum": [
-              "available",
-              "limited",
-              "failed",
-              "unknown"
-            ],
-            "title": "State",
-            "description": "最近连接核验结果"
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reason",
-            "description": "受限原因或操作说明"
-          },
-          "checked_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Checked At",
-            "description": "最近账户核验时间"
-          },
-          "restart_required": {
-            "type": "boolean",
-            "title": "Restart Required",
-            "description": "已保存的终端插件选择或配置与本次启动配置是否不同"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "plugin_id",
-          "plugin_name",
-          "plugin_version",
-          "session_ready",
-          "state",
-          "reason",
-          "checked_at",
-          "restart_required"
-        ],
-        "title": "TerminalRuntimeView",
-        "description": "终端运行区所需的精简会话状态；终端插件选择与配置统一由通用插件接口管理。"
-      },
       "TraceDetailState": {
         "type": "string",
         "enum": [
@@ -31662,7 +30946,11 @@
             "description": "交易数量设置",
             "default": {
               "mode": "fixed_shares",
-              "shares": 100,
+              "value": {
+                "kind": "constant",
+                "unit": "shares",
+                "value": 100.0
+              },
               "direction": "both",
               "min_delta_unit": "amount"
             }
@@ -31737,7 +31025,11 @@
             "description": "交易数量设置",
             "default": {
               "mode": "fixed_shares",
-              "shares": 100,
+              "value": {
+                "kind": "constant",
+                "unit": "shares",
+                "value": 100.0
+              },
               "direction": "both",
               "min_delta_unit": "amount"
             }
@@ -31953,18 +31245,6 @@
             "$ref": "#/components/schemas/TradeSizingMode",
             "description": "数量方式：买入支持 fixed_shares/fixed_amount/available_cash_pct/total_assets_pct/equal_batch/remaining_quota；卖出支持 all/fixed_shares/fixed_amount/position_pct/sellable_pct；调仓支持 target_shares/target_value/target_weight_pct/equal_weight_batch"
           },
-          "shares": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Shares",
-            "description": "兼容固定股数或目标股数整型简写；同时存在 value 时优先使用 value"
-          },
           "value": {
             "anyOf": [
               {
@@ -32011,18 +31291,6 @@
           "mode": {
             "$ref": "#/components/schemas/TradeSizingMode",
             "description": "数量方式：买入支持 fixed_shares/fixed_amount/available_cash_pct/total_assets_pct/equal_batch/remaining_quota；卖出支持 all/fixed_shares/fixed_amount/position_pct/sellable_pct；调仓支持 target_shares/target_value/target_weight_pct/equal_weight_batch"
-          },
-          "shares": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Shares",
-            "description": "兼容固定股数或目标股数整型简写；同时存在 value 时优先使用 value"
           },
           "value": {
             "anyOf": [
@@ -32092,76 +31360,6 @@
           "simulated"
         ]
       },
-      "Trial": {
-        "properties": {
-          "definition": {
-            "$ref": "#/components/schemas/Definition",
-            "description": "整份待试算的公式文本、参数和输出定义"
-          },
-          "use": {
-            "$ref": "#/components/schemas/FormulaUse-Input",
-            "description": "选定输出、参数、周期及窗口"
-          },
-          "subject": {
-            "$ref": "#/components/schemas/Subject-Input",
-            "description": "一只证券或指定单元的一份持仓"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "definition",
-          "use",
-          "subject"
-        ],
-        "title": "Trial",
-        "description": "当前编辑定义的单对象试算，不产生轮次或计划。"
-      },
-      "TrialValue": {
-        "properties": {
-          "outputs": {
-            "additionalProperties": {
-              "type": "number"
-            },
-            "type": "object",
-            "title": "Outputs",
-            "description": "选定输出名到双精度计算值；信号只能为零或一"
-          },
-          "use": {
-            "$ref": "#/components/schemas/FormulaUse-Output",
-            "description": "本次实际输入规范及参数"
-          },
-          "inputs": {
-            "items": {
-              "$ref": "#/components/schemas/Stamp"
-            },
-            "type": "array",
-            "title": "Inputs",
-            "description": "已固定输入的采集依据"
-          },
-          "matched": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Matched",
-            "description": "仅筛选公式是否通过；命名输出试算不适用"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "outputs",
-          "use",
-          "inputs"
-        ],
-        "title": "TrialValue",
-        "description": "试算使用的实际口径和采集依据。"
-      },
       "Trigger": {
         "properties": {
           "revision_id": {
@@ -32177,6 +31375,34 @@
         ],
         "title": "Trigger",
         "description": "手动运行明确显示的保存修订；修订已变更则拒绝。"
+      },
+      "TriggerDefaultsCatalog": {
+        "properties": {
+          "run_seconds": {
+            "type": "integer",
+            "title": "Run Seconds",
+            "description": "默认最长轮次秒数"
+          },
+          "result_seconds": {
+            "type": "integer",
+            "title": "Result Seconds",
+            "description": "默认实时结果有效秒数"
+          },
+          "plan_seconds": {
+            "type": "integer",
+            "title": "Plan Seconds",
+            "description": "默认固定计划有效秒数"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "run_seconds",
+          "result_seconds",
+          "plan_seconds"
+        ],
+        "title": "TriggerDefaultsCatalog",
+        "description": "触发节点默认超时与有效期秒数。"
       },
       "TriggerNode": {
         "properties": {
@@ -32537,32 +31763,6 @@
         ],
         "title": "UpdateWatchlistRequest",
         "description": "重命名具名股票池的请求体。"
-      },
-      "Validation": {
-        "properties": {
-          "valid": {
-            "type": "boolean",
-            "const": true,
-            "title": "Valid",
-            "description": "整份输入合法，尚未保存或提交"
-          },
-          "warnings": {
-            "items": {
-              "$ref": "#/components/schemas/GraphWarning"
-            },
-            "type": "array",
-            "title": "Warnings",
-            "description": "非阻断的规则诊断警告（重复规则、简单区间矛盾、同参数同因子确定遮蔽）；不阻止保存",
-            "default": []
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "valid"
-        ],
-        "title": "Validation",
-        "description": "校验通过的结果；不通过返回带定位的 Problem。"
       },
       "ValueSpec-Input": {
         "oneOf": [

@@ -237,7 +237,7 @@ describe("WatchlistsPage", () => {
     vi.spyOn(api, "runResults").mockResolvedValue({ items: [writeResult], total: 1, refreshed_at: "2026-11-20T09:35:02+08:00" });
     vi.spyOn(api, "batches").mockResolvedValue({ items: [], total: 0, refreshed_at: "2026-11-20T09:35:02+08:00" });
     vi.spyOn(api, "plans").mockResolvedValue({ items: [], total: 0, refreshed_at: "2026-11-20T09:35:02+08:00" });
-    vi.spyOn(api, "members").mockResolvedValue({ items: [], total: 0, refreshed_at: "2026-11-20T09:35:02+08:00" });
+    vi.spyOn(api, "portMembers").mockResolvedValue({ items: [], total: 0, refreshed_at: "2026-11-20T09:35:02+08:00" });
 
     renderWithRouter(
       <TooltipProvider>

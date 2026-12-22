@@ -363,9 +363,9 @@ def test_quote_rejects_expired_stamp_or_book_stamp_from_slow_reader() -> None:
 
 @pytest.mark.parametrize("failure", ["limits", "depth"])
 def test_dynainfo_trial_preserves_quote_failures_after_cache_reuse(failure: str) -> None:
-    from api.factors import trial_formula
-    from api.forms import Trial
     from factors.engine import evaluate
+    from factors.validation import dependencies, select
+    from scheduler.trial import run_batch_trial
     from tests.test_formula_engine import expression
 
     clock = Clock()
@@ -391,13 +391,22 @@ def test_dynainfo_trial_preserves_quote_failures_after_cache_reuse(failure: str)
 
     def trial(code: int) -> float:
         snapshot, _ = expression(f"结果:DYNAINFO({code});")
-        return trial_formula(
-            Mock(evaluate=evaluate),
+        formulas = Mock(evaluate=evaluate, dependencies=lambda d, u: dependencies(select(d, u)))
+        outcome = run_batch_trial(
+            formulas,
+            None,
             service,
             Mock(),
             clock,
-            Trial(definition=snapshot.definition, use=snapshot.use, subject=STOCK),
-        ).outputs["结果"]
+            mode="security",
+            security=STOCK,
+            definition=snapshot.definition,
+            use=snapshot.use,
+        )
+        (item,) = outcome.items
+        if item.problem is not None:
+            raise Rejected(item.problem)
+        return item.outputs["结果"]
 
     assert trial(7) == 8.4
     if failure == "depth":
@@ -812,9 +821,9 @@ def test_quote_many_and_facts_many_cache_checks_field_coverage() -> None:
 
 
 def test_fixed_previous_close_recomputes_change_pct_and_dynainfo_14() -> None:
-    from api.factors import trial_formula
-    from api.forms import Trial
     from factors.engine import evaluate
+    from factors.validation import dependencies, select
+    from scheduler.trial import run_batch_trial
     from tests.test_formula_engine import expression
 
     clock = Clock()
@@ -834,14 +843,19 @@ def test_fixed_previous_close_recomputes_change_pct_and_dynainfo_14() -> None:
     assert second.change_pct == Decimal(5)
 
     snapshot, _ = expression("结果:DYNAINFO(14);")
-    pct_val = trial_formula(
-        Mock(evaluate=evaluate),
+    formulas = Mock(evaluate=evaluate, dependencies=lambda d, u: dependencies(select(d, u)))
+    outcome = run_batch_trial(
+        formulas,
+        None,
         service,
         Mock(),
         clock,
-        Trial(definition=snapshot.definition, use=snapshot.use, subject=STOCK),
-    ).outputs["结果"]
-    assert pct_val == 0.05
+        mode="security",
+        security=STOCK,
+        definition=snapshot.definition,
+        use=snapshot.use,
+    )
+    assert outcome.items[0].outputs["结果"] == 0.05
 
 
 def test_facts_does_not_backfill_previous_trading_day_finance_when_today_missing() -> None:

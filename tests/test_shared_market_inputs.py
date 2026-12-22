@@ -8,7 +8,7 @@ import pytest
 
 from contracts.common import Problem, Rejected
 from contracts.data import InputSpec
-from contracts.formulas import Definition, Output, Parameter
+from contracts.formulas import ConstantValue, Definition, Output, Parameter
 from factors import service as formulas
 from factors.service import FormulaService
 from market.service import MarketService
@@ -86,7 +86,7 @@ def test_history_factor_reuse_requires_same_definition_parameters_and_evidence()
         service.evaluate(snapshot, inputs)["X"] = 0
         assert service.evaluate(next_run, inputs) == {"X": 13}
         assert compute.call_count == 1
-        changed = replace(snapshot, use=replace(snapshot.use, parameters={"N": 2}))
+        changed = replace(snapshot, use=replace(snapshot.use, parameters={"N": ConstantValue(2)}))
         assert service.evaluate(changed, inputs) == {"X": 14}
         edited = replace(snapshot, definition=replace(definition, text="X:C-N;"))
         assert service.evaluate(edited, inputs) == {"X": 11}

@@ -216,9 +216,16 @@ def test_missing_holding_valuation_blocks_total_asset_planning_instead_of_using_
         "600002",
         "threshold",
         action="rebalance",
-        sizing=TradeSizing("target_shares", 100, min_delta=ConstantValue(0.01, "percent"), min_delta_unit="weight_pct"),
+        sizing=TradeSizing(
+            "target_shares",
+            ConstantValue(float(100), "shares"),
+            min_delta=ConstantValue(0.01, "percent"),
+            min_delta_unit="weight_pct",
+        ),
     )
-    independent = _intent(scene, "600003", "fixed", sizing=TradeSizing("fixed_shares", 100))
+    independent = _intent(
+        scene, "600003", "fixed", sizing=TradeSizing("fixed_shares", ConstantValue(float(100), "shares"))
+    )
     plans = scene.execution.plan_batch(Batch("b-no-valuation", "w", "r1", (intent, threshold, independent)))
 
     assert [(plan.position, plan.shares) for plan in plans] == [(independent.position, 100)]
@@ -238,9 +245,15 @@ def test_missing_valuation_blocks_capped_increases_but_not_independent_sales() -
         Position(PositionKey("u", Security("SH", code)), 500, 500, 0, D(10)) for code in ("600002", "600009")
     )
     scene.missing_quote_codes.add("600009")
-    buy = _intent(scene, "600001", "buy", sizing=TradeSizing("fixed_shares", 100))
+    buy = _intent(scene, "600001", "buy", sizing=TradeSizing("fixed_shares", ConstantValue(float(100), "shares")))
     sell = _intent(scene, "600002", "sell", action="sell", sizing=TradeSizing("all"))
-    increase = _intent(scene, "600003", "rebalance", action="rebalance", sizing=TradeSizing("target_shares", 100))
+    increase = _intent(
+        scene,
+        "600003",
+        "rebalance",
+        action="rebalance",
+        sizing=TradeSizing("target_shares", ConstantValue(float(100), "shares")),
+    )
     plans = scene.execution.plan_batch(Batch("capped", "w", "r", (buy, sell, increase)))
 
     assert [(plan.side, plan.shares) for plan in plans] == [("sell", 500)]

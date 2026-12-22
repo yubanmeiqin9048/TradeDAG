@@ -79,6 +79,14 @@ const ORIGINAL: Order = {
   calculated_fee: "0",
   reconciliation: "tracking",
   environment: "live",
+  remaining_shares: 100,
+  actions: {
+    can_cancel: false,
+    cancel_blocked_reason: "撤单请求在途中，暂不可重复发起",
+    can_query: true,
+    can_add_evidence: true,
+    is_unknown: false,
+  },
 };
 
 const UNKNOWN_ORDER: Order = {
@@ -94,6 +102,14 @@ const UNKNOWN_ORDER: Order = {
   calculated_fee: "0",
   reconciliation: "tracking",
   environment: "live",
+  remaining_shares: 100,
+  actions: {
+    can_cancel: false,
+    cancel_blocked_reason: "尚未确认终端已受理，请先查询或补录证据",
+    can_query: true,
+    can_add_evidence: true,
+    is_unknown: true,
+  },
 };
 
 startAt("/pending");
@@ -158,7 +174,6 @@ function mockQueue(
       evidence_orders: evidenceOrders,
       failed_runs: failedRuns,
       timed_out_runs: timedOutRuns,
-      recent_runs: allRuns.slice(0, 6),
       units: scopedUnits,
       workflows: [],
       environment: env ?? null,

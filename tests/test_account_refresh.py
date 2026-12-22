@@ -58,7 +58,7 @@ def test_refresh_persists_resource_basis_and_plain_reads_use_it(tmp_path: Path) 
     assert len(terminal_reads) == reads_after_refresh
     with scene.open():
         reopened = scene.call("POST", "terminal/connect")
-        assert reopened["state"] == "available"
+        assert reopened["service_state"] == "available"
         saved = scene.call("GET", "account/resources")
         assert saved["baseline"] == projected["baseline"] and saved["available_cash"] is None
         assert Decimal(scene.call("GET", f"units/{unit}")["cash"]) == 50000
@@ -352,7 +352,10 @@ def test_unknown_sell_keeps_its_reservation_and_identity_in_restored_projection(
 
     for directory in (scene.path, restored):
         with scene.open(directory, plugin_available=False):
-            assert scene.call("GET", "terminal")["state"] == "limited"
+            terminal_cap = next(
+                c for c in scene.call("GET", "plugins")["capabilities"] if c["capability_id"] == "terminal"
+            )
+            assert terminal_cap["service_state"] == "limited"
             assert scene.call("GET", f"orders/{order['order_id']}")["external_order_id"] is None
             (held,) = scene.call("GET", f"reservations?order_id={order['order_id']}")["items"]
             assert held["status"] == "active" and held["shares"] == 200
@@ -360,7 +363,7 @@ def test_unknown_sell_keeps_its_reservation_and_identity_in_restored_projection(
             for path in ("positions", "lots", "plans"):
                 assert scene.call("GET", path)["items"][0]["position"]["security"]["name"] == "平安银行"
         with scene.open(directory):
-            assert scene.call("POST", "terminal/connect")["state"] == "available"
+            assert scene.call("POST", "terminal/connect")["service_state"] == "available"
             assert scene.call("POST", "account/refresh")["complete"]
             recovered = scene.call("GET", "account/resources")
             assert recovered["baseline"]["covered_through"] == projected["baseline"]["covered_through"]

@@ -14,8 +14,6 @@ import { isNonZeroDecimal, signedYuan } from "@/lib/decimal";
 import { UNKNOWN, beijingTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-export const ACCOUNT_TOPICS = ["account"] as const;
-
 export type Reconciliation = Awaited<ReturnType<typeof api.refreshAccount>>;
 export type Account = Awaited<ReturnType<typeof api.account>>;
 export type AccountResources = Awaited<ReturnType<typeof api.accountResources>>;

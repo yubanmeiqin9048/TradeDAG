@@ -579,9 +579,11 @@ def test_http_multi_unit_sort_validation_requires_fixed_unit_or_computed_aggrega
             ],
             "edges": [_edge("entry", "pos", "start"), _edge("pos", "sort_bad")],
         }
-        bad_resp = s.http.post(f"workflows/{wid}/validate", json=bad_graph)
-        assert bad_resp.status_code == 422
-        assert bad_resp.json()["node_id"] == "sort_bad"
+        bad_resp = s.http.post(f"workflows/{wid}/inspect", json=bad_graph)
+        assert bad_resp.status_code == 200
+        bad_body = bad_resp.json()
+        assert bad_body["valid"] is False
+        assert any(issue["node_id"] == "sort_bad" for issue in bad_body["issues"])
 
         ok_fixed_graph = {
             "nodes": [
@@ -610,5 +612,5 @@ def test_http_multi_unit_sort_validation_requires_fixed_unit_or_computed_aggrega
             ],
             "edges": [_edge("entry", "pos", "start"), _edge("pos", "sort_fixed")],
         }
-        ok_resp = s.call("POST", f"workflows/{wid}/validate", ok_fixed_graph)
+        ok_resp = s.call("POST", f"workflows/{wid}/inspect", ok_fixed_graph)
         assert ok_resp["valid"]

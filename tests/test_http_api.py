@@ -52,8 +52,7 @@ def test_confirmation_returns_an_identifiable_original_order_not_a_fill(api: dic
 def test_legacy_connections_and_terminal_config_routes_are_removed(api: dict[str, Any]) -> None:
     paths = api["paths"]
     assert all(not path.startswith("/api/workbench/connections") for path in paths)
-    terminal_path = paths["/api/workbench/terminal"]
-    assert "get" in terminal_path and "put" not in terminal_path
+    assert "/api/workbench/terminal" not in paths
     assert "post" in paths["/api/workbench/terminal/connect"]
     models = api["components"]["schemas"]
     for legacy_schema in (
@@ -63,22 +62,26 @@ def test_legacy_connections_and_terminal_config_routes_are_removed(api: dict[str
         "TerminalConfiguration",
         "TerminalField",
         "TerminalPluginView",
+        "TerminalRuntimeView",
         "TerminalView",
     ):
         assert legacy_schema not in models
-    runtime_props = set(models["TerminalRuntimeView"]["properties"])
+    cap_props = set(models["CapabilitySummaryView"]["properties"])
     assert {
-        "plugin_id",
-        "plugin_name",
-        "plugin_version",
-        "session_ready",
-        "state",
-        "reason",
-        "checked_at",
+        "capability_id",
+        "name",
+        "api_version",
+        "selection",
+        "active_selection",
+        "configured_selection",
         "restart_required",
-    } <= runtime_props
-    assert "configuration" not in runtime_props
-    assert "plugins" not in runtime_props
+        "plugin_state",
+        "service_state",
+        "checked_at",
+        "reason",
+    } <= cap_props
+    assert "configuration" not in cap_props
+    assert "plugins" not in cap_props
 
 
 def test_create_app_isolates_state_across_instances_while_reusing_routes() -> None:

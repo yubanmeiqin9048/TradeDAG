@@ -982,20 +982,9 @@ it("在插件页验证终端连接并启用插件能力，无需切换页面", a
           ...terminalCap,
           service_state: "available",
           checked_at: "2026-12-05T02:20:00Z",
-          reason: null,
+          reason: "已连接",
         };
-        return new Response(
-          JSON.stringify({
-            plugin_id: "xiadan",
-            plugin_name: "同花顺终端",
-            plugin_version: "8.0.0",
-            session_ready: true,
-            state: "available",
-            reason: "已连接",
-            checked_at: "2026-12-05T02:20:00Z",
-            restart_required: false,
-          }),
-        );
+        return new Response(JSON.stringify(terminalCap));
       }
       if (path.endsWith("/plugins/capabilities/sources") && options?.method === "PUT") {
         const body = JSON.parse(String(options.body)) as { plugin_ids: string[] };

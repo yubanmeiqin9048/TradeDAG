@@ -20,9 +20,13 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
-import { queryKeys } from "@/api/queries";
+import { OVERVIEW_DETAIL_TOPICS, OVERVIEW_TOPICS, queryKeys } from "@/api/queries";
 import {
   api,
+  type AttributionSortKey,
+  type BuySortKey,
+  type BuyStatusFilter,
+  type ClosedSortKey,
   type OverviewAttributionDimension,
   type OverviewAttributionRow,
   type OverviewBuyPerformance,
@@ -30,6 +34,7 @@ import {
   type OverviewOpenPosition,
   type OverviewRange,
   type Page,
+  type PositionSortKey,
 } from "@/api/resources";
 import { EnvironmentFilterControl } from "@/components/environment-filter";
 import { EnvironmentPill } from "@/components/environment-pill";
@@ -63,9 +68,6 @@ import { refetchAll, workbenchQueryOptions } from "@/lib/query";
 import { useOrigin } from "@/lib/return-link";
 import { cn } from "@/lib/utils";
 
-const OVERVIEW_TOPICS = ["account", "plans", "orders", "workflows", "runs"] as const;
-const DETAIL_TOPICS = ["account", "orders"] as const;
-
 const RANGE_OPTIONS: { value: OverviewRange; label: string }[] = [
   { value: "7d", label: "近 7 天" },
   { value: "30d", label: "近 30 天" },
@@ -83,11 +85,6 @@ type DetailPollResult =
   | { tab: "closed"; page: Page<OverviewClosedTrade> }
   | { tab: "attribution"; page: Page<OverviewAttributionRow> }
   | { tab: "funnel"; page: null };
-type PositionSortKey = "market_value" | "unrealized_pnl" | "unrealized_pct" | "today_pnl" | "holding_days";
-type BuyStatusFilter = "all" | "open" | "closed";
-type BuySortKey = "date" | "pnl" | "pct";
-type ClosedSortKey = "date" | "best" | "worst" | "return_pct";
-type AttributionSortKey = "total_pnl" | "realized_pnl" | "win_rate" | "trade_count";
 
 const ATTRIBUTION_DIMENSIONS: { value: OverviewAttributionDimension; label: string }[] = [
   { value: "unit", label: "交易单元" },
@@ -297,7 +294,7 @@ export function OverviewPage() {
           ),
         };
       },
-      topics: DETAIL_TOPICS,
+      topics: OVERVIEW_DETAIL_TOPICS,
       enabled: detailTab !== "funnel",
     }),
     placeholderData: keepPreviousData,

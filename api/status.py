@@ -56,10 +56,3 @@ def _collect_status(admin: AdminState) -> tuple[ServiceStatus, ...]:
 @router.get("/status", operation_id="get_status")
 def status(admin: AdminDep) -> tuple[ServiceStatus, ...]:
     return _collect_status(admin)
-
-
-@router.post("/status/refresh", operation_id="refresh_status")
-def refresh_status(admin: AdminDep) -> tuple[ServiceStatus, ...]:
-    result = _collect_status(admin)
-    admin.on_status_change()
-    return result

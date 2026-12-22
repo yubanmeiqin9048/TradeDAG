@@ -80,7 +80,13 @@ def test_planning_and_reading_use_local_positions_cash_and_market(tmp_path: Path
                 "sort": {
                     "kind": "sort",
                     "method": "single",
-                    "terms": [{"use": use, "direction": "ascending", "weight": 1}],
+                    "terms": [
+                        {
+                            "value": {"kind": "formula", "use": use, "output": "值"},
+                            "direction": "ascending",
+                            "weight": 1,
+                        }
+                    ],
                 },
                 "buy": trade(unit),
                 "sell": trade(),
@@ -93,8 +99,7 @@ def test_planning_and_reading_use_local_positions_cash_and_market(tmp_path: Path
         scene.window.available_cash = Decimal(0)
 
         rid = scene.run(*graph)
-        result = next(item for item in scene.call("GET", f"runs/{rid}/results")["items"] if item["node_id"] == "sort")
-        (member,) = scene.call("GET", f"results/{result['result_id']}/members")["items"]
+        (member,) = scene.call("GET", f"runs/{rid}/nodes/sort/ports/out/members")["items"]
         assert [h["unit_id"] for h in member["holdings"]] == [unit] and member["score"] == 8
         plans = {plan["side"]: plan for plan in scene.call("GET", "plans")["items"]}
         assert {side: (plan["shares"], plan["limit_price"]) for side, plan in plans.items()} == {

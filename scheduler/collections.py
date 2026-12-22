@@ -9,20 +9,17 @@ from math import fsum
 from typing import Literal
 
 from contracts.common import PositionKey, Security, Subject
-from contracts.formulas import FormulaSnapshot
 from contracts.workflows import (
     ComputedValue,
     ConditionEvaluation,
     ConditionGroup,
     ConditionNode,
-    FormulaCondition,
     Member,
     MemberHolding,
     MemberOpenOrder,
     SetNode,
     SortNode,
 )
-from scheduler.store import dump
 
 
 def order_key(subject: Subject) -> tuple[str, str, str]:
@@ -291,13 +288,6 @@ def not_evaluated_tree(node: ConditionNode) -> ConditionEvaluation:
             combine=node.combine,
             items=tuple(not_evaluated_tree(item) for item in node.items),
         )
-    if isinstance(node, FormulaCondition):
-        return ConditionEvaluation(
-            kind="formula",
-            status="not_evaluated",
-            combine=node.combine,
-            outputs={name: "not_evaluated" for name in node.use.outputs},
-        )
     return ConditionEvaluation(kind=node.kind, status="not_evaluated")
 
 
@@ -317,9 +307,8 @@ def rank(
     node_id: str,
     c: SortNode,
     rows: tuple[Member, ...],
-    snapshots: dict[str, FormulaSnapshot],
     *,
-    term_values: Mapping[Subject, Sequence[float]] | None = None,
+    term_values: Mapping[Subject, Sequence[float]],
 ) -> tuple[Member, ...]:
     """
     全部成员共同决定归一化范围；单值项取中性值，逐条件排序没有综合分。
@@ -327,11 +316,7 @@ def rank(
     if not rows:
         return ()
     terms = [t for t in c.terms if t.weight]
-    if term_values is None:
-        keys = [(snapshots[dump(t.use)].snapshot_id, t.use.outputs[0]) for t in terms if t.use is not None]
-        values_by_subject: dict[Subject, list[float]] = {m.subject: [m.outputs[k[0]][k[1]] for k in keys] for m in rows}
-    else:
-        values_by_subject = {m.subject: list(term_values[m.subject]) for m in rows}
+    values_by_subject: dict[Subject, list[float]] = {m.subject: list(term_values[m.subject]) for m in rows}
     ranges = (
         [
             (min(values_by_subject[m.subject][i] for m in rows), max(values_by_subject[m.subject][i] for m in rows))

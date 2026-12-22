@@ -5,7 +5,7 @@
 
 from contracts.formulas import Definition, Output, Parameter
 
-BUILTIN_FORMULA_PREFIX = "builtin-"
+from .validation import enrich_definition
 
 
 def _period(name: str, default: int) -> Parameter:
@@ -20,12 +20,15 @@ def _formula(
     signals: tuple[str, ...] = (),
     parameters: tuple[Parameter, ...] = (),
 ) -> Definition:
-    return Definition(
-        formula_id,
-        name,
-        text,
-        parameters,
-        tuple(Output(name, "number") for name in numbers) + tuple(Output(name, "signal") for name in signals),
+    return enrich_definition(
+        Definition(
+            formula_id,
+            name,
+            text,
+            parameters,
+            tuple(Output(name, "number") for name in numbers) + tuple(Output(name, "signal") for name in signals),
+            builtin=True,
+        )
     )
 
 

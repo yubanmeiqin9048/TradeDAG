@@ -17,6 +17,7 @@ from .data import DragonBoard, History, InputSpec, LimitEvents, Quote, SecurityF
 from .runtime import ReadTx, WriteTx
 
 type ValueUnit = Literal["number", "percent", "yuan", "shares", "days", "seconds"]
+type FormulaInputMode = Literal["none", "closed_day", "kline"]
 type SetStatKind = Literal["count", "match_count", "match_ratio", "sum", "avg", "max", "min", "share_of_sum"]
 type FieldNamespace = Literal[
     "market",
@@ -46,6 +47,24 @@ class Parameter:
     maximum: float
 
 
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class FormulaInputRequirement:
+    """
+    后端按公式 AST 推导的行情输入口径需求，替代前端离线词法数据流猜测。
+    """
+
+    mode: Annotated[
+        FormulaInputMode,
+        Field(description="所需行情输入模式：none 无需 K 线、closed_day 仅已收盘日线、kline 需 K 线参数"),
+    ] = "none"
+    uses_history: Annotated[bool, Field(description="是否依赖历史 K 线序列或窗口函数")] = False
+    uses_event_fields: Annotated[bool, Field(description="是否依赖逐日涨停/封单/龙虎榜事件字段")] = False
+    uses_dragon_board: Annotated[bool, Field(description="是否依赖龙虎榜上榜事件（最多回看 60 日）")] = False
+    uses_position_fields: Annotated[bool, Field(description="是否依赖持仓字段")] = False
+    minimum_bars: Annotated[int, Field(ge=0, description="默认参数下所需的最低 K 线或事件回看根数")] = 0
+
+
 @dataclass(frozen=True)
 class Output:
     """
@@ -54,6 +73,10 @@ class Output:
 
     name: str
     kind: Annotated[Literal["number", "signal"], Field(description="输出类型：数值或 0/1 信号")]
+    input_requirement: Annotated[
+        FormulaInputRequirement,
+        Field(description="后端按该命名输出 AST 推导的行情输入需求"),
+    ] = field(default_factory=FormulaInputRequirement)
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -69,6 +92,11 @@ class Definition:
     parameters: tuple[Parameter, ...]
     outputs: Annotated[tuple[Output, ...], Field(description="命名输出；为空时以末尾未命名表达式直接作筛选条件")]
     archived: bool = False
+    builtin: Annotated[bool, Field(description="是否为工作台内置只读公式模板")] = False
+    input_requirement: Annotated[
+        FormulaInputRequirement,
+        Field(description="后端按公式全部输出推导的行情输入需求"),
+    ] = field(default_factory=FormulaInputRequirement)
 
 
 @dataclass(frozen=True)
@@ -114,7 +142,7 @@ class FieldRefValue:
     security: Annotated[Security | None, Field(description="可选的基准证券或指数；为空表示当前股票")] = None
     input_spec: Annotated[InputSpec | None, Field(description="历史行情字段使用的 K 线口径")] = None
     fallback: Annotated[
-        ValueSpec | float | None,
+        ValueSpec | None,
         Field(description="单股该字段缺失时的显式替代值；不得掩盖公共行情故障"),
     ] = None
     kind: Annotated[Literal["field"], Field(description="字段引用类型标记")] = "field"
@@ -134,7 +162,7 @@ class ExpressionValue:
     ] = None
     security: Annotated[Security | None, Field(description="可选的基准证券或指数；为空表示当前股票")] = None
     fallback: Annotated[
-        ValueSpec | float | None,
+        ValueSpec | None,
         Field(description="单股输入缺失时的显式替代值；不得掩盖公共行情故障"),
     ] = None
     kind: Annotated[Literal["expression"], Field(description="内联表达式类型标记")] = "expression"
@@ -150,8 +178,8 @@ class FormulaUse:
     formula_id: Annotated[str, Field(description="公式身份")]
     outputs: Annotated[tuple[str, ...], Field(description="不重复的选定输出名称；为空时使用末尾未命名信号")]
     parameters: Annotated[
-        dict[str, float | ValueSpec],
-        Field(description="所有输出共用的显式实际参数；支持常量数值或统一 ValueSpec"),
+        dict[str, ValueSpec],
+        Field(description="所有输出共用的显式实际参数，统一以 ValueSpec 表达"),
     ]
     inputs: Annotated[InputSpec, Field(description="所有输出共用的行情输入规范")]
     security: Annotated[Security | None, Field(description="可选的基准证券或指数；为空表示针对当前股票")] = None
@@ -161,17 +189,13 @@ class FormulaUse:
 @dataclass(frozen=True)
 class FormulaOutputValue:
     """
-    引用公式库的指定命名输出或末尾未命名信号；可覆盖基准证券并指定单股缺失回退。
+    引用公式库的指定命名输出或末尾未命名信号；基准证券由 use.security 指定，可配置单股缺失回退。
     """
 
-    use: Annotated[FormulaUse, Field(description="包含所选输出、参数绑定与行情口径的公式引用")]
+    use: Annotated[FormulaUse, Field(description="包含所选输出、参数绑定、行情口径与可选基准证券的公式引用")]
     output: Annotated[str | None, Field(description="所选命名输出名称；为空时使用末尾未命名信号")] = None
-    security: Annotated[
-        Security | None,
-        Field(description="可选的基准证券或指数（优先于 use.security）；为空表示当前股票"),
-    ] = None
     fallback: Annotated[
-        ValueSpec | float | None,
+        ValueSpec | None,
         Field(description="单股输入缺失时的显式替代值；不得掩盖公共行情故障"),
     ] = None
     kind: Annotated[Literal["formula"], Field(description="公式输出值类型标记")] = "formula"
@@ -197,19 +221,6 @@ class Comparison:
 
 @with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
-class FormulaCondition:
-    """
-    命名输出分别比较后合并；仅筛选公式直接取末尾条件。不可计算不视为条件不满足。
-    """
-
-    use: Annotated[FormulaUse, Field(description="共用参数与输入的公式引用")]
-    comparisons: Annotated[dict[str, Comparison], Field(description="输出名到比较规则；仅筛选公式为空")]
-    combine: Annotated[Literal["all", "any"], Field(description="所选输出全部或任一满足；仅筛选公式固定为 all")]
-    kind: Annotated[Literal["formula"], Field(description="公式条件类型标记")] = "formula"
-
-
-@with_config(ConfigDict(extra="forbid"))
-@dataclass(frozen=True)
 class CompareCondition:
     """
     统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、字段、内联表达式、公式输出或集合统计。
@@ -220,9 +231,9 @@ class CompareCondition:
     kind: Annotated[Literal["compare"], Field(description="比较条件类型标记")] = "compare"
 
 
-type Condition = Annotated[FormulaCondition | CompareCondition, Field(discriminator="kind")]
+type Condition = CompareCondition
 type ConditionNode = Annotated[
-    FormulaCondition | CompareCondition | ConditionGroup,
+    CompareCondition | ConditionGroup,
     Field(discriminator="kind"),
 ]
 
@@ -276,7 +287,7 @@ class SetStatValue:
         Field(description="条件计数与条件占比使用的条件组"),
     ] = None
     fallback: Annotated[
-        ValueSpec | float | None,
+        ValueSpec | None,
         Field(description="统计结果不可计算时的显式替代值；不得掩盖公共读取故障"),
     ] = None
     kind: Annotated[Literal["set_stat"], Field(description="集合统计值类型标记")] = "set_stat"
@@ -304,6 +315,31 @@ type ValueSpec = Annotated[
     ConstantValue | FieldRefValue | ExpressionValue | FormulaOutputValue | SetStatValue,
     Field(discriminator="kind"),
 ]
+
+
+def iter_value_spec_uses(spec: ValueSpec) -> Iterator[FormulaUse]:
+    """
+    深度遍历统一 ValueSpec 中引用的全部 FormulaUse（含动态参数、集合统计与回退值）。
+    """
+    if isinstance(spec, FormulaOutputValue):
+        yield spec.use
+        for param in spec.use.parameters.values():
+            yield from iter_value_spec_uses(param)
+        if spec.fallback is not None:
+            yield from iter_value_spec_uses(spec.fallback)
+    elif isinstance(spec, SetStatValue):
+        if spec.target is not None:
+            yield from iter_value_spec_uses(spec.target)
+        if spec.condition is not None:
+            for cond in iter_conditions(spec.condition):
+                yield from iter_value_spec_uses(cond.left)
+                yield from iter_value_spec_uses(cond.comparison.threshold)
+                if cond.comparison.upper is not None:
+                    yield from iter_value_spec_uses(cond.comparison.upper)
+        if spec.fallback is not None:
+            yield from iter_value_spec_uses(spec.fallback)
+    elif isinstance(spec, (FieldRefValue, ExpressionValue)) and spec.fallback is not None:
+        yield from iter_value_spec_uses(spec.fallback)
 
 
 @dataclass(frozen=True)

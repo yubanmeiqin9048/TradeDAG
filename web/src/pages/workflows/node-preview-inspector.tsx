@@ -49,10 +49,11 @@ import {
   type FormulaUse,
   type InputSpec,
   type NumericOperand,
-  type TradeSizing,
 } from "@/lib/graph";
 import {
   ENVIRONMENT_LABEL,
+  INPUT_ADJUSTMENT_LABEL,
+  INPUT_PERIOD_LABEL,
   ORDER_SCOPE_LABEL,
   RESULT_STATUS,
   RUN_STATUS,
@@ -92,25 +93,10 @@ export interface NodePreviewCatalog {
   formulas: Definition[];
 }
 
-const PERIOD_LABEL: Record<InputSpec["period"], string> = {
-  day: "日线",
-  "1m": "1 分钟",
-  "5m": "5 分钟",
-  "15m": "15 分钟",
-  "30m": "30 分钟",
-  "60m": "60 分钟",
-};
-
-const ADJUSTMENT_LABEL: Record<InputSpec["adjustment"], string> = {
-  none: "不复权",
-  forward: "前复权",
-  backward: "后复权",
-};
-
 function formatInputSpec(inputs: InputSpec): string {
   const parts = [
-    PERIOD_LABEL[inputs.period] ?? inputs.period,
-    ADJUSTMENT_LABEL[inputs.adjustment] ?? inputs.adjustment,
+    INPUT_PERIOD_LABEL[inputs.period] ?? inputs.period,
+    INPUT_ADJUSTMENT_LABEL[inputs.adjustment] ?? inputs.adjustment,
     `窗口 ${inputs.window}`,
   ];
   if (inputs.include_in_progress) parts.push("含进行中 K 线");
@@ -690,11 +676,7 @@ export function NodePreviewInspector({
             {c.terms.length > 0 ? (
               <ol className="divide-y divide-border-soft rounded-lg border border-border-soft bg-inset/35 text-2xs">
                 {c.terms.map((term, idx) => {
-                  const metric = term.value
-                    ? operandText(term.value as NumericOperand, catalog.formulas)
-                    : term.use
-                      ? formulaText(term.use as FormulaUse, catalog.formulas)
-                      : "未配置";
+                  const metric = operandText(term.value as NumericOperand, catalog.formulas);
                   return (
                     <li key={idx} className="flex items-start justify-between gap-2 px-2.5 py-2">
                       <span className="min-w-0 text-foreground">
@@ -753,7 +735,7 @@ export function NodePreviewInspector({
       case "trade": {
         const sizingLines = formatTradeSizingDetail(
           c.action,
-          c.sizing as TradeSizing | undefined,
+          c.sizing,
           c.max_buy_count,
           catalog.formulas,
         );

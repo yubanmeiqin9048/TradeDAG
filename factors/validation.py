@@ -11,7 +11,15 @@ from functools import lru_cache
 
 from contracts.common import Problem, Rejected
 from contracts.data import InputSpec
-from contracts.formulas import ConstantValue, Definition, Dependencies, FormulaUse, ValueSpec
+from contracts.formulas import (
+    ConstantValue,
+    Definition,
+    Dependencies,
+    FormulaInputMode,
+    FormulaInputRequirement,
+    FormulaUse,
+    ValueSpec,
+)
 
 from .language import (
     CURRENT,
@@ -31,15 +39,11 @@ from .language import (
 INLINE_FORMULA_ID = "__inline_expression__"
 
 
-def _compile_parameter_map(parameters: Mapping[str, float | ValueSpec]) -> tuple[tuple[str, float | None], ...]:
+def _compile_parameter_map(parameters: Mapping[str, ValueSpec]) -> tuple[tuple[str, float | None], ...]:
     items: list[tuple[str, float | None]] = []
     for name, raw in sorted(parameters.items()):
-        if isinstance(raw, bool):
-            items.append((name, float("nan")))
-        elif isinstance(raw, (int, float)):
-            items.append((name, float(raw)))
-        elif isinstance(raw, ConstantValue):
-            items.append((name, float(raw.value)))
+        if isinstance(raw, ConstantValue):
+            items.append((name, float("nan") if isinstance(raw.value, bool) else float(raw.value)))
         else:
             items.append((name, None))
     return tuple(items)
@@ -166,11 +170,65 @@ def _compile(
     return outputs, info
 
 
-def validate_definition(definition: Definition) -> None:
+def _requirement_for_root(root: Expr, info: dict[Expr, tuple[str, int, bool]]) -> FormulaInputRequirement:
+    ops: set[str] = set()
+    seen: set[Expr] = set()
+    todo = [root]
+    while todo:
+        node = todo.pop()
+        if node not in seen:
+            seen.add(node)
+            ops.add(node.op)
+            todo.extend(node.args)
+    uses_history = any(op in HISTORY or op in SERIES_FUNCTIONS for op in ops)
+    event_fields = {EVENT_FIELDS[op] for op in ops if op in EVENT_FIELDS}
+    uses_event_fields = bool(event_fields)
+    uses_dragon_board = "dragon_board" in event_fields
+    uses_position_fields = any(op in POSITION for op in ops)
+    mode: FormulaInputMode = "closed_day" if uses_event_fields else "kline" if uses_history else "none"
+    _, bars, _ = info[root]
+    return FormulaInputRequirement(
+        mode=mode,
+        uses_history=uses_history,
+        uses_event_fields=uses_event_fields,
+        uses_dragon_board=uses_dragon_board,
+        uses_position_fields=uses_position_fields,
+        minimum_bars=bars,
+    )
+
+
+def enrich_definition(definition: Definition) -> Definition:
     """
-    用默认参数校验全部语句，包括未被任何输出引用的中间变量。
+    校验全部语句并按 AST 为公式定义及各命名输出填充后端权威行情输入需求。
     """
-    _compile(definition, {p.name: p.default for p in definition.parameters})
+    outputs, info = _compile(definition, {p.name: p.default for p in definition.parameters})
+    per_output = {name: _requirement_for_root(root, info) for name, root in outputs.items() if name is not None}
+    all_reqs = [_requirement_for_root(root, info) for root in outputs.values()]
+    uses_history = any(r.uses_history for r in all_reqs)
+    uses_event_fields = any(r.uses_event_fields for r in all_reqs)
+    uses_dragon_board = any(r.uses_dragon_board for r in all_reqs)
+    uses_position_fields = any(r.uses_position_fields for r in all_reqs)
+    mode: FormulaInputMode = "closed_day" if uses_event_fields else "kline" if uses_history else "none"
+    overall = FormulaInputRequirement(
+        mode=mode,
+        uses_history=uses_history,
+        uses_event_fields=uses_event_fields,
+        uses_dragon_board=uses_dragon_board,
+        uses_position_fields=uses_position_fields,
+        minimum_bars=max((r.minimum_bars for r in all_reqs), default=0),
+    )
+    enriched_outputs = tuple(
+        replace(out, input_requirement=per_output.get(out.name, FormulaInputRequirement()))
+        for out in definition.outputs
+    )
+    return replace(definition, outputs=enriched_outputs, input_requirement=overall)
+
+
+def validate_definition(definition: Definition) -> FormulaInputRequirement:
+    """
+    用默认参数校验全部语句（含未被输出引用的中间变量），并返回整份公式的行情输入需求。
+    """
+    return enrich_definition(definition).input_requirement
 
 
 def select(definition: Definition, use: FormulaUse) -> dict[str | None, Selection]:

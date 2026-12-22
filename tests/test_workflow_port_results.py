@@ -11,14 +11,13 @@ import pytest
 
 from contracts.common import Problem, Rejected, Security
 from contracts.data import Quote, Stamp
-from contracts.formulas import Dependencies
+from contracts.formulas import CompareCondition, Dependencies, FormulaOutputValue
 from contracts.sources import SourceResult
 from contracts.workflows import (
     Comparison,
     ConditionGroup,
     ConstantOperand,
     Edge,
-    FormulaCondition,
     Graph,
     ManualSchedule,
     Member,
@@ -519,7 +518,12 @@ def test_multiple_downstream_consumers_of_same_port_do_not_increase_external_req
                             "rule-1",
                             "满足",
                             ConditionGroup(
-                                "all", (FormulaCondition(USE, {"out": Comparison("ge", ConstantOperand(8))}, "all"),)
+                                "all",
+                                (
+                                    CompareCondition(
+                                        FormulaOutputValue(USE, "out"), Comparison("ge", ConstantOperand(8))
+                                    ),
+                                ),
                             ),
                         ),
                     ),
@@ -598,12 +602,15 @@ def test_http_port_endpoints_address_multi_port_results_and_unconnected_ports(wo
     assert unconn_members.status_code == 200
     assert [item["subject"]["code"] for item in unconn_members.json()["items"]] == [SEC_B.code]
 
-    by_query = client.get(f"/api/workbench/results/{router_res['result_id']}/members?port_id=high")
-    assert by_query.status_code == 200
-    assert [item["subject"]["code"] for item in by_query.json()["items"]] == [SEC.code]
+    high_members = client.get(f"/api/workbench/runs/{run.run_id}/nodes/router/ports/high/members")
+    assert high_members.status_code == 200
+    assert [item["subject"]["code"] for item in high_members.json()["items"]] == [SEC.code]
 
-    missing_param = client.get(f"/api/workbench/results/{router_res['result_id']}/members")
-    assert missing_param.status_code == 422 and missing_param.json()["code"] == "invalid"
+    high_skipped = client.get(f"/api/workbench/runs/{run.run_id}/nodes/router/ports/high/skipped-members")
+    assert high_skipped.status_code == 200 and high_skipped.json()["items"] == []
+
+    legacy_removed = client.get(f"/api/workbench/results/{router_res['result_id']}/members")
+    assert legacy_removed.status_code == 404
 
     unknown_port = client.get(f"/api/workbench/runs/{run.run_id}/nodes/router/ports/nope/members")
     assert unknown_port.status_code == 404 and unknown_port.json()["code"] == "not_found"

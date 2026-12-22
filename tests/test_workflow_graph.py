@@ -7,14 +7,13 @@ import contracts.workflows as wf_contracts
 from api.workflows import node_types
 from contracts.common import Rejected
 from contracts.data import InputSpec
-from contracts.formulas import FieldRefValue, FormulaUse
+from contracts.formulas import ConstantValue, FieldRefValue, FormulaOutputValue, FormulaUse
 from contracts.workflows import (
     CompareCondition,
     Comparison,
     ConditionGroup,
     ConstantOperand,
     Edge,
-    FormulaCondition,
     FormulaOperand,
     Graph,
     ManualSchedule,
@@ -43,7 +42,7 @@ SRC = SourceNode("source", "niulai", "s")
 POS = PositionsNode("positions", ("unit",))
 RULE = TradeRule(1, Pricing("ask", rank=1))
 VALUE = FormulaUse("f", ("out",), {}, InputSpec("day", "none", False, 1))
-SORT = SortNode("sort", "single", (SortTerm(VALUE, "descending", 1),))
+SORT = SortNode("sort", "single", (SortTerm(FormulaOutputValue(VALUE, "out"), "descending", 1),))
 JOIN = SetNode("set", "union")
 DIFF = SetNode("set", "difference")
 KEEP = TakeNode("take", 1)
@@ -89,9 +88,11 @@ def test_node_ports_declares_unified_port_contract_for_all_node_kinds():
     route_type = next(item for item in palette if item.kind == "route")
     assert route_type.name == "条件分流"
     assert [port.port_id for port in route_type.ports] == ["in", "rule-1", "other", "incomputable"]
-    assert node_ports(TradeNode("trade", "buy", "fixed", ("unit",), TradeSizing("fixed_shares", 100), RULE)) == (
-        PortDescriptor("in", "in", "data", "股票输入", ("stocks",), min_edges=1, max_edges=1),
-    )
+    assert node_ports(
+        TradeNode(
+            "trade", "buy", "fixed", ("unit",), TradeSizing("fixed_shares", ConstantValue(float(100), "shares")), RULE
+        )
+    ) == (PortDescriptor("in", "in", "data", "股票输入", ("stocks",), min_edges=1, max_edges=1),)
     assert node_ports(TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), RULE)) == (
         PortDescriptor("in", "in", "data", "股票输入", ("stocks",), min_edges=1, max_edges=1),
     )
@@ -102,7 +103,18 @@ def test_node_ports_declares_unified_port_contract_for_all_node_kinds():
     [
         ((SRC, TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), RULE)), ((0, "out", 1, "in"),), "1", "e0"),
         (
-            (SRC, TradeNode("trade", "buy", "fixed", ("unit",), TradeSizing("fixed_shares", 100), RULE), KEEP),
+            (
+                SRC,
+                TradeNode(
+                    "trade",
+                    "buy",
+                    "fixed",
+                    ("unit",),
+                    TradeSizing("fixed_shares", ConstantValue(float(100), "shares")),
+                    RULE,
+                ),
+                KEEP,
+            ),
             ((0, "out", 1, "in"), (1, "out", 2, "in")),
             "1",
             "e1",
@@ -143,8 +155,18 @@ def test_node_ports_declares_unified_port_contract_for_all_node_kinds():
             "4",
             None,
         ),
-        ((SRC, SortNode("sort", "weighted", (SortTerm(VALUE, "ascending", 0),))), ((0, "out", 1, "in"),), "1", None),
-        ((SRC, SortNode("sort", "weighted", (SortTerm(VALUE, "ascending", -1),))), ((0, "out", 1, "in"),), "1", None),
+        (
+            (SRC, SortNode("sort", "weighted", (SortTerm(FormulaOutputValue(VALUE, "out"), "ascending", 0),))),
+            ((0, "out", 1, "in"),),
+            "1",
+            None,
+        ),
+        (
+            (SRC, SortNode("sort", "weighted", (SortTerm(FormulaOutputValue(VALUE, "out"), "ascending", -1),))),
+            ((0, "out", 1, "in"),),
+            "1",
+            None,
+        ),
         ((SRC, TakeNode("take", -1)), ((0, "out", 1, "in"),), "1", None),
     ],
 )
@@ -274,43 +296,9 @@ def test_take_zero_is_a_valid_empty_selection():
     analyze(g)
 
 
-@pytest.mark.parametrize(
-    "comparisons",
-    [
-        {},
-        {"甲": Comparison("gt", ConstantOperand(0))},
-        {
-            "甲": Comparison("gt", ConstantOperand(0)),
-            "乙": Comparison("le", ConstantOperand(1)),
-            "未选": Comparison("eq", ConstantOperand(1)),
-        },
-        {
-            "甲": Comparison("gt", ConstantOperand(0)),
-            "乙": Comparison("between", ConstantOperand(2), ConstantOperand(1)),
-        },
-        {"甲": Comparison("gt", ConstantOperand(0)), "乙": Comparison("le", ConstantOperand(float("nan")))},
-        {"甲": Comparison("gt", ConstantOperand(0)), "乙": Comparison("gt", ConstantOperand(1), ConstantOperand(2))},
-    ],
-)
-def test_each_selected_output_requires_its_own_valid_comparison(comparisons):
-    use = replace(VALUE, outputs=("甲", "乙"))
-    config = RouteNode(
-        "route",
-        (RouteRule("rule-1", "满足", ConditionGroup("all", (FormulaCondition(use, comparisons, "all"),))),),
-        match_mode="exclusive",
-    )
-    graph = Graph(
-        (Node("src", 0, 0, True, SRC), Node("route", 0, 0, True, config)),
-        (Edge("e", "src", "out", "route", "in", "data"),),
-    )
-    with pytest.raises(Rejected) as caught:
-        analyze(graph)
-    assert (caught.value.problem.node_id, caught.value.problem.field) == ("route", "comparisons")
-
-
-def test_filter_only_formula_uses_no_comparisons():
+def test_filter_only_formula_uses_signal_equality():
     use = replace(VALUE, outputs=())
-    condition = FormulaCondition(use, {}, "all")
+    condition = CompareCondition(FormulaOutputValue(use, None), Comparison("eq", ConstantValue(1.0)))
     rule = RouteRule("rule-1", "满足", ConditionGroup("all", (condition,)))
     config = RouteNode("route", (rule,), match_mode="exclusive")
     graph = Graph(
@@ -321,8 +309,8 @@ def test_filter_only_formula_uses_no_comparisons():
     route_step = next(s for s in steps if s.node.node_id == "route")
     assert [p.port.port_id for p in route_step.output_ports] == ["rule-1", "other", "incomputable"]
     for bad in (
-        replace(condition, comparisons={"允许": Comparison("eq", ConstantOperand(1))}),
-        replace(condition, combine="any"),
+        CompareCondition(FormulaOutputValue(use, "允许"), Comparison("eq", ConstantValue(1.0))),
+        CompareCondition(FormulaOutputValue(use, None), Comparison("gt", ConstantValue(0.0))),
     ):
         node = replace(
             graph.nodes[1],
@@ -344,7 +332,15 @@ def test_filter_only_formula_uses_no_comparisons():
                 RouteRule(
                     "rule-1",
                     "不可计算",
-                    ConditionGroup("all", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),)),
+                    ConditionGroup(
+                        "all",
+                        (
+                            CompareCondition(
+                                FormulaOutputValue(replace(VALUE, outputs=()), None),
+                                Comparison("eq", ConstantValue(1.0)),
+                            ),
+                        ),
+                    ),
                 ),
             ),
             "rules",
@@ -352,7 +348,17 @@ def test_filter_only_formula_uses_no_comparisons():
         (
             (
                 RouteRule(
-                    "other", "冲突", ConditionGroup("all", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),))
+                    "other",
+                    "冲突",
+                    ConditionGroup(
+                        "all",
+                        (
+                            CompareCondition(
+                                FormulaOutputValue(replace(VALUE, outputs=()), None),
+                                Comparison("eq", ConstantValue(1.0)),
+                            ),
+                        ),
+                    ),
                 ),
             ),
             "ports",
@@ -362,7 +368,15 @@ def test_filter_only_formula_uses_no_comparisons():
                 RouteRule(
                     "incomputable",
                     "保留",
-                    ConditionGroup("all", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),)),
+                    ConditionGroup(
+                        "all",
+                        (
+                            CompareCondition(
+                                FormulaOutputValue(replace(VALUE, outputs=()), None),
+                                Comparison("eq", ConstantValue(1.0)),
+                            ),
+                        ),
+                    ),
                 ),
             ),
             "ports",
@@ -370,7 +384,17 @@ def test_filter_only_formula_uses_no_comparisons():
         (
             (
                 RouteRule(
-                    "", "空端口", ConditionGroup("all", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),))
+                    "",
+                    "空端口",
+                    ConditionGroup(
+                        "all",
+                        (
+                            CompareCondition(
+                                FormulaOutputValue(replace(VALUE, outputs=()), None),
+                                Comparison("eq", ConstantValue(1.0)),
+                            ),
+                        ),
+                    ),
                 ),
             ),
             "ports",
@@ -380,7 +404,15 @@ def test_filter_only_formula_uses_no_comparisons():
                 RouteRule(
                     "rule-1",
                     "   ",
-                    ConditionGroup("all", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),)),
+                    ConditionGroup(
+                        "all",
+                        (
+                            CompareCondition(
+                                FormulaOutputValue(replace(VALUE, outputs=()), None),
+                                Comparison("eq", ConstantValue(1.0)),
+                            ),
+                        ),
+                    ),
                 ),
             ),
             "rules",
@@ -390,7 +422,15 @@ def test_filter_only_formula_uses_no_comparisons():
                 RouteRule(
                     "rule-1",
                     "其他",
-                    ConditionGroup("all", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),)),
+                    ConditionGroup(
+                        "all",
+                        (
+                            CompareCondition(
+                                FormulaOutputValue(replace(VALUE, outputs=()), None),
+                                Comparison("eq", ConstantValue(1.0)),
+                            ),
+                        ),
+                    ),
                 ),
             ),
             "rules",
@@ -398,10 +438,30 @@ def test_filter_only_formula_uses_no_comparisons():
         (
             (
                 RouteRule(
-                    "rule-1", "同档", ConditionGroup("all", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),))
+                    "rule-1",
+                    "同档",
+                    ConditionGroup(
+                        "all",
+                        (
+                            CompareCondition(
+                                FormulaOutputValue(replace(VALUE, outputs=()), None),
+                                Comparison("eq", ConstantValue(1.0)),
+                            ),
+                        ),
+                    ),
                 ),
                 RouteRule(
-                    "rule-2", "同档", ConditionGroup("all", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),))
+                    "rule-2",
+                    "同档",
+                    ConditionGroup(
+                        "all",
+                        (
+                            CompareCondition(
+                                FormulaOutputValue(replace(VALUE, outputs=()), None),
+                                Comparison("eq", ConstantValue(1.0)),
+                            ),
+                        ),
+                    ),
                 ),
             ),
             "rules",
@@ -409,10 +469,30 @@ def test_filter_only_formula_uses_no_comparisons():
         (
             (
                 RouteRule(
-                    "rule-1", "一档", ConditionGroup("all", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),))
+                    "rule-1",
+                    "一档",
+                    ConditionGroup(
+                        "all",
+                        (
+                            CompareCondition(
+                                FormulaOutputValue(replace(VALUE, outputs=()), None),
+                                Comparison("eq", ConstantValue(1.0)),
+                            ),
+                        ),
+                    ),
                 ),
                 RouteRule(
-                    "rule-1", "二档", ConditionGroup("all", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),))
+                    "rule-1",
+                    "二档",
+                    ConditionGroup(
+                        "all",
+                        (
+                            CompareCondition(
+                                FormulaOutputValue(replace(VALUE, outputs=()), None),
+                                Comparison("eq", ConstantValue(1.0)),
+                            ),
+                        ),
+                    ),
                 ),
             ),
             "ports",
@@ -426,7 +506,10 @@ def test_filter_only_formula_uses_no_comparisons():
                     ConditionGroup(
                         "all",
                         (
-                            FormulaCondition(replace(VALUE, outputs=()), {}, "all"),
+                            CompareCondition(
+                                FormulaOutputValue(replace(VALUE, outputs=()), None),
+                                Comparison("eq", ConstantValue(1.0)),
+                            ),
                             ConditionGroup("any", ()),
                         ),
                     ),
@@ -453,13 +536,14 @@ def test_nested_condition_group_validates_recursively_and_extracts_uses_in_order
     nested = ConditionGroup(
         "all",
         (
-            FormulaCondition(use_a, {"out": Comparison("gt", ConstantOperand(0))}, "all"),
+            CompareCondition(FormulaOutputValue(use_a, "out"), Comparison("gt", ConstantOperand(0))),
             ConditionGroup(
                 "any",
                 (
-                    FormulaCondition(use_b, {"out": Comparison("ge", ConstantOperand(1))}, "all"),
+                    CompareCondition(FormulaOutputValue(use_b, "out"), Comparison("ge", ConstantOperand(1))),
                     ConditionGroup(
-                        "all", (FormulaCondition(use_c, {"out": Comparison("le", ConstantOperand(5))}, "all"),)
+                        "all",
+                        (CompareCondition(FormulaOutputValue(use_c, "out"), Comparison("le", ConstantOperand(5))),),
                     ),
                 ),
             ),
@@ -505,8 +589,8 @@ def test_nested_condition_group_validates_recursively_and_extracts_uses_in_order
             ConditionGroup(
                 "any",
                 (
-                    FormulaCondition(
-                        use_a, {"out": Comparison("between", ConstantOperand(10), ConstantOperand(5))}, "all"
+                    CompareCondition(
+                        FormulaOutputValue(use_a, "out"), Comparison("between", ConstantOperand(10), ConstantOperand(5))
                     ),
                 ),
             ),
@@ -531,9 +615,13 @@ def test_nested_condition_group_validates_recursively_and_extracts_uses_in_order
     assert (caught_range.value.problem.node_id, caught_range.value.problem.field) == ("route", "comparisons")
 
 
-@pytest.mark.parametrize("outputs", [(), ("甲", "乙")])
-def test_sort_term_requires_exactly_one_output(outputs):
-    config = SortNode("sort", "single", (SortTerm(replace(VALUE, outputs=outputs), "descending", 1),))
+@pytest.mark.parametrize(("outputs", "output"), [((), "甲"), (("甲", "乙"), "甲"), (("甲",), None)])
+def test_sort_term_requires_single_matching_output(outputs, output):
+    config = SortNode(
+        "sort",
+        "single",
+        (SortTerm(FormulaOutputValue(replace(VALUE, outputs=outputs), output), "descending", 1),),
+    )
     graph = Graph(
         (Node("src", 0, 0, True, SRC), Node("sort", 0, 0, True, config)),
         (Edge("e", "src", "out", "sort", "in", "data"),),
@@ -547,7 +635,9 @@ def test_connected_incomputable_port_cannot_be_hidden():
     real_rule = RouteRule(
         "rule-1",
         "满足",
-        ConditionGroup("all", (FormulaCondition(VALUE, {"out": Comparison("gt", ConstantOperand(0))}, "all"),)),
+        ConditionGroup(
+            "all", (CompareCondition(FormulaOutputValue(VALUE, "out"), Comparison("gt", ConstantOperand(0))),)
+        ),
     )
     graph = Graph(
         (
@@ -576,8 +666,8 @@ def test_incomputable_trade_gate_rejects_definitely_illegal_paths():
 
     real_use = VALUE
     const_use = FormulaUse("const-f", ("out",), {}, VALUE.inputs)
-    real_cond = FormulaCondition(real_use, {"out": Comparison("gt", ConstantOperand(0))}, "all")
-    const_cond = FormulaCondition(const_use, {"out": Comparison("gt", ConstantOperand(0))}, "all")
+    real_cond = CompareCondition(FormulaOutputValue(real_use, "out"), Comparison("gt", ConstantOperand(0)))
+    const_cond = CompareCondition(FormulaOutputValue(const_use, "out"), Comparison("gt", ConstantOperand(0)))
     route_open = RouteNode(
         "route",
         (RouteRule("rule-1", "满足", ConditionGroup("all", (real_cond,))),),
@@ -591,8 +681,10 @@ def test_incomputable_trade_gate_rejects_definitely_illegal_paths():
         show_other=True,
     )
     sell = TradeNode("trade", "sell", "inherit", (), TradeSizing("all"), RULE)
-    buy = TradeNode("trade", "buy", "fixed", ("unit",), TradeSizing("fixed_shares", 100), RULE)
-    const_sort = SortNode("sort", "single", (SortTerm(const_use, "descending", 1),))
+    buy = TradeNode(
+        "trade", "buy", "fixed", ("unit",), TradeSizing("fixed_shares", ConstantValue(float(100), "shares")), RULE
+    )
+    const_sort = SortNode("sort", "single", (SortTerm(FormulaOutputValue(const_use, "out"), "descending", 1),))
 
     for start_node, trade_node in ((POS, sell), (SRC, buy)):
         g = Graph(
@@ -718,16 +810,19 @@ def test_incomputable_trade_gate_rejects_definitely_illegal_paths():
     assert (caught.value.problem.node_id, caught.value.problem.edge_id) == ("t", "e3")
 
     mixed_use = FormulaUse("mixed", ("A", "B"), {}, InputSpec("day", "none", False, 1))
-    const_outs = {dump(mixed_use): frozenset({"B"})}
+    const_use_b = {dump(replace(mixed_use, outputs=("B",)))}
 
     def _mixed_graph(combine: Literal["all", "any"], port_id: str, b_threshold: NumericOperand) -> Graph:
-        cond = FormulaCondition(
-            mixed_use,
-            {
-                "A": Comparison("gt", ConstantOperand(0)),
-                "B": Comparison("eq", b_threshold),
-            },
+        cond = ConditionGroup(
             combine,
+            (
+                CompareCondition(
+                    FormulaOutputValue(replace(mixed_use, outputs=("A",)), "A"), Comparison("gt", ConstantOperand(0))
+                ),
+                CompareCondition(
+                    FormulaOutputValue(replace(mixed_use, outputs=("B",)), "B"), Comparison("eq", b_threshold)
+                ),
+            ),
         )
         r2 = RouteNode(
             "route",
@@ -750,22 +845,22 @@ def test_incomputable_trade_gate_rejects_definitely_illegal_paths():
         )
 
     with pytest.raises(Rejected) as caught:
-        analyze(_mixed_graph("any", "rule-1", ConstantOperand(1)), constant_outputs=const_outs)
+        analyze(_mixed_graph("any", "rule-1", ConstantOperand(1)), constant_uses=const_use_b)
     assert (caught.value.problem.node_id, caught.value.problem.edge_id) == ("t", "e2")
-    analyze(_mixed_graph("any", "other", ConstantOperand(1)), constant_outputs=const_outs)
+    analyze(_mixed_graph("any", "other", ConstantOperand(1)), constant_uses=const_use_b)
 
     with pytest.raises(Rejected) as caught:
-        analyze(_mixed_graph("all", "other", ConstantOperand(2)), constant_outputs=const_outs)
+        analyze(_mixed_graph("all", "other", ConstantOperand(2)), constant_uses=const_use_b)
     assert (caught.value.problem.node_id, caught.value.problem.edge_id) == ("t", "e2")
-    analyze(_mixed_graph("all", "rule-1", ConstantOperand(2)), constant_outputs=const_outs)
+    analyze(_mixed_graph("all", "rule-1", ConstantOperand(2)), constant_uses=const_use_b)
 
     real_rhs = FormulaOperand(VALUE, "out")
-    analyze(_mixed_graph("any", "rule-1", real_rhs), constant_outputs=const_outs)
-    analyze(_mixed_graph("all", "other", real_rhs), constant_outputs=const_outs)
+    analyze(_mixed_graph("any", "rule-1", real_rhs), constant_uses=const_use_b)
+    analyze(_mixed_graph("all", "other", real_rhs), constant_uses=const_use_b)
 
 
 def test_incomputable_trade_gate_allows_valid_alternative_judgments_and_mixed_union():
-    real_cond = FormulaCondition(VALUE, {"out": Comparison("gt", ConstantOperand(0))}, "all")
+    real_cond = CompareCondition(FormulaOutputValue(VALUE, "out"), Comparison("gt", ConstantOperand(0)))
     route_open = RouteNode(
         "route",
         (RouteRule("rule-1", "满足", ConditionGroup("all", (real_cond,))),),
@@ -850,7 +945,16 @@ def test_incomputable_trade_gate_allows_valid_alternative_judgments_and_mixed_un
 
 def test_route_show_other_allowed_when_unconnected_but_rejected_when_connected():
     rule = RouteRule(
-        "tier-1", "高收益", ConditionGroup("all", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),))
+        "tier-1",
+        "高收益",
+        ConditionGroup(
+            "all",
+            (
+                CompareCondition(
+                    FormulaOutputValue(replace(VALUE, outputs=()), None), Comparison("eq", ConstantValue(1.0))
+                ),
+            ),
+        ),
     )
     hidden_unconnected = Graph(
         (
@@ -885,10 +989,28 @@ def test_route_show_other_allowed_when_unconnected_but_rejected_when_connected()
 
 def test_route_revision_impact_ignores_show_other_but_detects_rule_reorder():
     r1 = RouteRule(
-        "tier-20", "收益率 >= 20%", ConditionGroup("all", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),))
+        "tier-20",
+        "收益率 >= 20%",
+        ConditionGroup(
+            "all",
+            (
+                CompareCondition(
+                    FormulaOutputValue(replace(VALUE, outputs=()), None), Comparison("eq", ConstantValue(1.0))
+                ),
+            ),
+        ),
     )
     r2 = RouteRule(
-        "tier-10", "收益率 >= 10%", ConditionGroup("all", (FormulaCondition(replace(VALUE, outputs=()), {}, "all"),))
+        "tier-10",
+        "收益率 >= 10%",
+        ConditionGroup(
+            "all",
+            (
+                CompareCondition(
+                    FormulaOutputValue(replace(VALUE, outputs=()), None), Comparison("eq", ConstantValue(1.0))
+                ),
+            ),
+        ),
     )
     base_nodes = (
         Node("trg", 0, 0, True, TRG),
@@ -929,9 +1051,9 @@ def test_route_revision_impact_ignores_show_other_but_detects_rule_reorder():
 
 
 def test_unified_numeric_operands_extract_all_uses_validate_and_enforce_trade_gate():
-    ma5 = FormulaUse("ma", ("MA",), {"N": 5}, VALUE.inputs)
-    ma20 = FormulaUse("ma", ("MA",), {"N": 20}, VALUE.inputs)
-    ma60 = FormulaUse("ma", ("MA",), {"N": 60}, VALUE.inputs)
+    ma5 = FormulaUse("ma", ("MA",), {"N": ConstantValue(5)}, VALUE.inputs)
+    ma20 = FormulaUse("ma", ("MA",), {"N": ConstantValue(20)}, VALUE.inputs)
+    ma60 = FormulaUse("ma", ("MA",), {"N": ConstantValue(60)}, VALUE.inputs)
     close_use = FormulaUse("close", ("收盘",), {}, VALUE.inputs)
 
     cross_cond = CompareCondition(FormulaOperand(ma5, "MA"), Comparison("gt", FormulaOperand(ma20, "MA")))
@@ -939,10 +1061,8 @@ def test_unified_numeric_operands_extract_all_uses_validate_and_enforce_trade_ga
         FormulaOperand(close_use, "收盘"),
         Comparison("between", FormulaOperand(ma20, "MA"), FormulaOperand(ma60, "MA")),
     )
-    formula_vs_factor = FormulaCondition(
-        close_use,
-        {"收盘": Comparison("ge", FormulaOperand(ma20, "MA"))},
-        "all",
+    formula_vs_factor = CompareCondition(
+        FormulaOutputValue(close_use, "收盘"), Comparison("ge", FormulaOperand(ma20, "MA"))
     )
     route_cfg = RouteNode(
         "route",
@@ -1078,7 +1198,7 @@ def test_unified_numeric_operands_extract_all_uses_validate_and_enforce_trade_ga
 
 
 def test_rank_and_score_capability_propagation_and_illegal_reference_rejection() -> None:
-    term = SortTerm(VALUE, "descending", 1)
+    term = SortTerm(FormulaOutputValue(VALUE, "out"), "descending", 1)
     rank_rule = RouteRule(
         "r_rank",
         "按名次",
@@ -1144,10 +1264,9 @@ def test_rank_and_score_capability_propagation_and_illegal_reference_rejection()
             ConditionGroup(
                 "any",
                 (
-                    FormulaCondition(
-                        VALUE,
-                        {VALUE.outputs[0]: Comparison("between", ConstantOperand(0), FieldRefValue("sort", "score"))},
-                        "all",
+                    CompareCondition(
+                        FormulaOutputValue(VALUE, VALUE.outputs[0]),
+                        Comparison("between", ConstantOperand(0), FieldRefValue("sort", "score")),
                     ),
                 ),
             ),
@@ -1226,7 +1345,9 @@ def test_rank_and_score_capability_propagation_and_illegal_reference_rejection()
 
 
 def test_route_diagnostics_detects_shadowing_duplicate_and_contradiction_without_blocking():
-    ret_use = FormulaUse("builtin-position-return", ("return_pct",), {"scale": 1.0}, InputSpec("day", "none", False, 1))
+    ret_use = FormulaUse(
+        "builtin-position-return", ("return_pct",), {"scale": ConstantValue(1.0)}, InputSpec("day", "none", False, 1)
+    )
     held_use = FormulaUse("builtin-position-held-days", ("held_days",), {}, InputSpec("day", "none", False, 1))
 
     def ge_rule(port_id: str, name: str, threshold: float) -> RouteRule:
@@ -1234,7 +1355,12 @@ def test_route_diagnostics_detects_shadowing_duplicate_and_contradiction_without
             port_id,
             name,
             ConditionGroup(
-                "all", (FormulaCondition(ret_use, {"return_pct": Comparison("ge", ConstantOperand(threshold))}, "all"),)
+                "all",
+                (
+                    CompareCondition(
+                        FormulaOutputValue(ret_use, "return_pct"), Comparison("ge", ConstantOperand(threshold))
+                    ),
+                ),
             ),
         )
 
@@ -1385,11 +1511,11 @@ def test_route_diagnostics_detects_shadowing_duplicate_and_contradiction_without
 
 
 def test_route_diagnostics_does_not_false_positive_on_different_params_inputs_outputs_or_complex_formulas():
-    ma5 = FormulaUse("ma", ("MA",), {"period": 5.0}, InputSpec("day", "none", False, 30))
-    ma20 = FormulaUse("ma", ("MA",), {"period": 20.0}, InputSpec("day", "none", False, 30))
-    ma20_week = FormulaUse("ma", ("MA",), {"period": 20.0}, InputSpec("60m", "none", False, 30))
-    macd_dif = FormulaUse("macd", ("dif",), {"fast": 12.0}, InputSpec("day", "none", False, 60))
-    macd_dea = FormulaUse("macd", ("dea",), {"fast": 12.0}, InputSpec("day", "none", False, 60))
+    ma5 = FormulaUse("ma", ("MA",), {"period": ConstantValue(5.0)}, InputSpec("day", "none", False, 30))
+    ma20 = FormulaUse("ma", ("MA",), {"period": ConstantValue(20.0)}, InputSpec("day", "none", False, 30))
+    ma20_week = FormulaUse("ma", ("MA",), {"period": ConstantValue(20.0)}, InputSpec("60m", "none", False, 30))
+    macd_dif = FormulaUse("macd", ("dif",), {"fast": ConstantValue(12.0)}, InputSpec("day", "none", False, 60))
+    macd_dea = FormulaUse("macd", ("dea",), {"fast": ConstantValue(12.0)}, InputSpec("day", "none", False, 60))
     held = FormulaUse("held", ("held_days",), {}, InputSpec("day", "none", False, 1))
 
     diff_param_shadow = RouteNode(
@@ -1554,7 +1680,7 @@ def test_signal_output_validation_only_allows_boolean_eq_and_forbids_numeric_rhs
     num_use = FormulaUse("price", ("现价",), {}, InputSpec("day", "none", False, 5))
     signals = {"limit-status": frozenset({"收盘涨停"})}
 
-    def graph_with_condition(cond: FormulaCondition | CompareCondition) -> Graph:
+    def graph_with_condition(cond: CompareCondition) -> Graph:
         return Graph(
             (
                 Node("t", 0, 0, True, TRG),
@@ -1580,7 +1706,7 @@ def test_signal_output_validation_only_allows_boolean_eq_and_forbids_numeric_rhs
     for expected in (0.0, 1.0):
         analyze(
             graph_with_condition(
-                FormulaCondition(sig_use, {"收盘涨停": Comparison("eq", ConstantOperand(expected))}, "all")
+                CompareCondition(FormulaOutputValue(sig_use, "收盘涨停"), Comparison("eq", ConstantOperand(expected)))
             ),
             signal_outputs=signals,
         )
@@ -1601,7 +1727,10 @@ def test_signal_output_validation_only_allows_boolean_eq_and_forbids_numeric_rhs
     )
     for bad in invalid_signal_comparisons:
         with pytest.raises(Rejected) as exc_f:
-            analyze(graph_with_condition(FormulaCondition(sig_use, {"收盘涨停": bad}, "all")), signal_outputs=signals)
+            analyze(
+                graph_with_condition(CompareCondition(FormulaOutputValue(sig_use, "收盘涨停"), bad)),
+                signal_outputs=signals,
+            )
         assert exc_f.value.problem.field == "comparisons"
         with pytest.raises(Rejected) as exc_c:
             analyze(
@@ -1625,8 +1754,8 @@ def test_signal_output_validation_only_allows_boolean_eq_and_forbids_numeric_rhs
 def test_signal_route_diagnostics_projects_to_discrete_boolean_domain():
     sig_use = FormulaUse("limit-status", ("收盘涨停",), {}, InputSpec("day", "none", False, 5))
     signals = {"limit-status": frozenset({"收盘涨停"})}
-    sig_yes = FormulaCondition(sig_use, {"收盘涨停": Comparison("eq", ConstantOperand(1.0))}, "all")
-    sig_no = FormulaCondition(sig_use, {"收盘涨停": Comparison("eq", ConstantOperand(0.0))}, "all")
+    sig_yes = CompareCondition(FormulaOutputValue(sig_use, "收盘涨停"), Comparison("eq", ConstantOperand(1.0)))
+    sig_no = CompareCondition(FormulaOutputValue(sig_use, "收盘涨停"), Comparison("eq", ConstantOperand(0.0)))
 
     contradictory = RouteNode(
         "route",
@@ -1655,7 +1784,12 @@ def test_signal_route_diagnostics_projects_to_discrete_boolean_domain():
                 "r2",
                 "大于0",
                 ConditionGroup(
-                    "all", (FormulaCondition(sig_use, {"收盘涨停": Comparison("gt", ConstantOperand(0.0))}, "all"),)
+                    "all",
+                    (
+                        CompareCondition(
+                            FormulaOutputValue(sig_use, "收盘涨停"), Comparison("gt", ConstantOperand(0.0))
+                        ),
+                    ),
                 ),
             ),
         ),
@@ -1727,7 +1861,15 @@ def test_mixed_source_positions_and_securities_set_operations_and_field_validati
             match_mode="exclusive",
         ),
     )
-    buy = Node("b", 640, 80, True, TradeNode("trade", "buy", "fixed", ("u1",), TradeSizing("fixed_shares", 100), RULE))
+    buy = Node(
+        "b",
+        640,
+        80,
+        True,
+        TradeNode(
+            "trade", "buy", "fixed", ("u1",), TradeSizing("fixed_shares", ConstantValue(float(100), "shares")), RULE
+        ),
+    )
 
     valid_graph = Graph(
         (Node("t", -160, 80, True, TRG), sec_node, src1, src2, pos, union, diff, hits_route, buy),
@@ -1911,7 +2053,13 @@ def test_route_defaults_confirmation_field_operands_and_unit_scope_validation():
         ),
     )
     buy_node = Node(
-        "buy", 480, 0, True, TradeNode("trade", "buy", "fixed", ("u1",), TradeSizing("fixed_shares", 100), RULE)
+        "buy",
+        480,
+        0,
+        True,
+        TradeNode(
+            "trade", "buy", "fixed", ("u1",), TradeSizing("fixed_shares", ConstantValue(float(100), "shares")), RULE
+        ),
     )
 
     with pytest.raises(Rejected) as const_exc:
@@ -1966,18 +2114,22 @@ def test_unit_ids_collects_fixed_unit_from_formula_condition_parameters() -> Non
         ),
         "v",
     )
-    fc = wf_contracts.FormulaCondition(
-        FormulaUse(
-            "outer",
-            ("score",),
-            {
-                "direct_pos": wf_contracts.FieldOperand("position", "shares", unit_scope="fixed", unit_id="u_direct"),
-                "nested": nested_param,
-            },
-            inp,
+    fc = CompareCondition(
+        FormulaOutputValue(
+            FormulaUse(
+                "outer",
+                ("score",),
+                {
+                    "direct_pos": wf_contracts.FieldOperand(
+                        "position", "shares", unit_scope="fixed", unit_id="u_direct"
+                    ),
+                    "nested": nested_param,
+                },
+                inp,
+            ),
+            "score",
         ),
-        {"score": Comparison("gt", ConstantOperand(0))},
-        "all",
+        Comparison("gt", ConstantOperand(0)),
     )
     route = RouteNode("route", (RouteRule("p", "动态参数固定单元", ConditionGroup("all", (fc,))),))
     assert set(unit_ids(route)) == {"u_direct", "u_nested"}
@@ -2004,7 +2156,13 @@ def test_expression_referencing_constant_computed_field_cannot_lift_incomputable
         ConditionGroup("all", (CompareCondition(ExpressionValue("k + 1"), Comparison("gt", ConstantOperand(0))),)),
     )
     buy_node = Node(
-        "buy", 640, 0, True, TradeNode("trade", "buy", "fixed", ("u1",), TradeSizing("fixed_shares", 100), RULE)
+        "buy",
+        640,
+        0,
+        True,
+        TradeNode(
+            "trade", "buy", "fixed", ("u1",), TradeSizing("fixed_shares", ConstantValue(float(100), "shares")), RULE
+        ),
     )
 
     const_compute = Node("c1", 320, 0, True, ComputeNode("compute", (ComputedField("k", ConstantOperand(42)),)))

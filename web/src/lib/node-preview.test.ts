@@ -11,14 +11,25 @@ import {
   formatTradeSizingDetail,
 } from "@/lib/node-preview";
 
+const KLINE_REQ = {
+  mode: "kline" as const,
+  uses_history: true,
+  uses_event_fields: false,
+  uses_dragon_board: false,
+  uses_position_fields: false,
+  minimum_bars: 1,
+};
+
 const FORMULAS: Definition[] = [
   {
     formula_id: "f-mom",
     name: "竞价动量评分",
     text: "SCORE: 1;",
     archived: false,
+    builtin: false,
+    input_requirement: KLINE_REQ,
     parameters: [],
-    outputs: [{ name: "SCORE", kind: "number" }],
+    outputs: [{ name: "SCORE", kind: "number", input_requirement: KLINE_REQ }],
   },
 ];
 

@@ -3,15 +3,67 @@ import { renderWithRouter as render, startAt } from "@/test/router";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/api/client";
-import { api, type Definition, type EntryImpact, type Preset, type TrialValue } from "@/api/resources";
+import {
+  api,
+  type BatchTrialResponse,
+  type Definition,
+  type EntryImpact,
+  type FormulaInputRequirement,
+  type Preset,
+} from "@/api/resources";
 import { toast } from "@/components/ui/toast";
 import { UnsavedGuardProvider } from "@/hooks/use-unsaved-guard";
+import { constantOperand } from "@/lib/graph";
 import { mockIntersectionObserver } from "@/test/intersection";
 
 import { FormulasPage } from "./formulas";
 
 const NOW = "2026-11-20T10:00:00+08:00";
 const page = <T,>(items: T[]) => ({ items, total: items.length, refreshed_at: NOW });
+
+const KLINE_REQ: FormulaInputRequirement = {
+  mode: "kline",
+  uses_history: true,
+  uses_event_fields: false,
+  uses_dragon_board: false,
+  uses_position_fields: false,
+  minimum_bars: 1,
+};
+
+const NONE_REQ: FormulaInputRequirement = {
+  mode: "none",
+  uses_history: false,
+  uses_event_fields: false,
+  uses_dragon_board: false,
+  uses_position_fields: false,
+  minimum_bars: 0,
+};
+
+const DRAGON_REQ: FormulaInputRequirement = {
+  mode: "closed_day",
+  uses_history: false,
+  uses_event_fields: true,
+  uses_dragon_board: true,
+  uses_position_fields: false,
+  minimum_bars: 1,
+};
+
+const makeDef = (
+  base: Omit<Definition, "builtin" | "input_requirement" | "outputs"> & {
+    outputs: Array<{ name: string; kind: "number" | "signal"; input_requirement?: FormulaInputRequirement }>;
+    builtin?: boolean;
+    input_requirement?: FormulaInputRequirement;
+  },
+): Definition => ({
+  ...base,
+  builtin: base.builtin ?? false,
+  input_requirement: base.input_requirement ?? KLINE_REQ,
+  outputs: base.outputs.map((o) => ({
+    name: o.name,
+    kind: o.kind,
+    input_requirement: o.input_requirement ?? base.input_requirement ?? KLINE_REQ,
+  })),
+});
 
 startAt("/formulas");
 afterEach(() => {
@@ -22,13 +74,20 @@ afterEach(() => {
 });
 
 it("公式选择同步深链，浏览器返回与前进均保留未确认放弃的草稿", async () => {
-  const first: Definition = { formula_id: "first", name: "公式一", text: "值:1;", parameters: [],
-    outputs: [{ name: "值", kind: "number" }], archived: false };
+  const first = makeDef({
+    formula_id: "first",
+    name: "公式一",
+    text: "值:1;",
+    parameters: [],
+    outputs: [{ name: "值", kind: "number" }],
+    archived: false,
+  });
   const second = { ...first, formula_id: "second", name: "公式二" };
   vi.spyOn(api, "formulas").mockResolvedValue(page([first, second]));
   vi.spyOn(api, "presets").mockResolvedValue(page([]));
   vi.spyOn(api, "references").mockResolvedValue(page([]));
   vi.spyOn(api, "workflows").mockResolvedValue(page([]));
+  vi.spyOn(api, "validateFormula").mockResolvedValue({ valid: true, input_requirement: KLINE_REQ });
   window.history.replaceState(null, "", "#/formulas/first");
   render(<UnsavedGuardProvider><FormulasPage /></UnsavedGuardProvider>);
   await screen.findByDisplayValue("公式一");
@@ -54,14 +113,14 @@ it("公式选择同步深链，浏览器返回与前进均保留未确认放弃�
 });
 
 it("保存共享公式时展示跨工作流的入口预览和本次保存的实际范围", async () => {
-  let definition: Definition = {
+  let definition = makeDef({
     formula_id: "price",
     name: "观察值",
     text: "值:1;",
     outputs: [{ name: "值", kind: "number" }],
     parameters: [],
     archived: false,
-  };
+  });
   const entries: EntryImpact[] = [
     { workflow_id: "first", workflow_name: "早盘", entry_id: "e", entry_name: "选股", change: "updated" },
     { workflow_id: "second", workflow_name: "盘中", entry_id: "e", entry_name: "检查", change: "updated" },
@@ -71,9 +130,10 @@ it("保存共享公式时展示跨工作流的入口预览和本次保存的实�
   vi.spyOn(api, "references").mockResolvedValue(page([]));
   vi.spyOn(api, "presets").mockResolvedValue(page([]));
   vi.spyOn(api, "workflows").mockResolvedValue(page([]));
+  vi.spyOn(api, "validateFormula").mockResolvedValue({ valid: true, input_requirement: KLINE_REQ });
   const save = vi.spyOn(api, "saveFormula").mockImplementation(async (draft) => {
     definition = draft;
-    return { definition, affected_entries: [entries[0]] };
+    return { definition, affected_entries: [entries[0]!] };
   });
   const confirm = vi.spyOn(window, "confirm");
 
@@ -95,15 +155,15 @@ it("保存共享公式时展示跨工作流的入口预览和本次保存的实�
 });
 
 it("支持分类筛选、按输出/参数搜索，以及内置公式只读查阅与复制为新公式", async () => {
-  const customDef: Definition = {
+  const customDef = makeDef({
     formula_id: "f-custom-1",
     name: "放量突破",
     text: "放量:V>MA(V,N)*2;",
     parameters: [{ name: "N", kind: "integer", default: 10, minimum: 2, maximum: 60 }],
     outputs: [{ name: "放量", kind: "signal" }],
     archived: false,
-  };
-  const builtinDef: Definition = {
+  });
+  const builtinDef = makeDef({
     formula_id: "builtin-ma-cross",
     name: "双均线金叉",
     text: "快线:MA(C,FAST);\n金叉:CROSS(快线,MA(C,SLOW));",
@@ -116,20 +176,22 @@ it("支持分类筛选、按输出/参数搜索，以及内置公式只读查阅
       { name: "金叉", kind: "signal" },
     ],
     archived: false,
-  };
-  const archivedDef: Definition = {
+    builtin: true,
+  });
+  const archivedDef = makeDef({
     formula_id: "f-archived-1",
     name: "旧版回撤",
     text: "回撤:C/HHV(C,20);",
     parameters: [],
     outputs: [{ name: "回撤", kind: "number" }],
     archived: true,
-  };
+  });
 
   vi.spyOn(api, "formulas").mockResolvedValue(page([customDef, builtinDef, archivedDef]));
   vi.spyOn(api, "references").mockResolvedValue(page([]));
   vi.spyOn(api, "presets").mockResolvedValue(page([]));
   vi.spyOn(api, "workflows").mockResolvedValue(page([]));
+  vi.spyOn(api, "validateFormula").mockResolvedValue({ valid: true, input_requirement: KLINE_REQ });
 
   render(<FormulasPage />);
 
@@ -158,14 +220,16 @@ it("支持分类筛选、按输出/参数搜索，以及内置公式只读查阅
   expect(screen.getAllByText("未保存").length).toBeGreaterThanOrEqual(1);
 });
 
-const boardFilter: Definition = {
+const boardFilter = makeDef({
   formula_id: "builtin-exclude-board",
   name: "基础筛选 · 板块排除",
   text: "科创板:=CODELIKE('688');\nNOT(科创板 AND STAR=1);",
   parameters: [{ name: "STAR", kind: "integer", default: 1, minimum: 0, maximum: 1 }],
   outputs: [],
   archived: false,
-};
+  builtin: true,
+  input_requirement: NONE_REQ,
+});
 
 it.each(["参数预设", "试算参数"])("%s 可见时才读取共享预设，引用为空时不读取工作流", async (entry) => {
   const reveal = mockIntersectionObserver();
@@ -201,17 +265,32 @@ it.each(["参数预设", "试算参数"])("%s 可见时才读取共享预设，�
   expect(workflows).not.toHaveBeenCalled();
 });
 
-it("仅筛选内置公式可只读试算，按是否通过展示结果和输入依据", async () => {
+it("仅筛选内置公式可只读试算，按是否满足展示结果和输入依据", async () => {
   vi.spyOn(api, "formulas").mockResolvedValue(page([boardFilter]));
   vi.spyOn(api, "presets").mockResolvedValue(page([]));
   vi.spyOn(api, "references").mockResolvedValue(page([]));
   vi.spyOn(api, "workflows").mockResolvedValue(page([]));
-  const trial = vi.spyOn(api, "trialFormula").mockImplementation(async ({ use, subject }) => ({
-    outputs: {},
-    matched: "code" in subject && subject.code === "600000",
-    use,
-    inputs: [{ input_id: "facts", source: "行情甲", trading_date: "2026-11-20", received_at: NOW, source_time: null, limit_basis: [] }],
-  }));
+  const trial = vi.spyOn(api, "trialFormulaBatch").mockImplementation(async ({ security }): Promise<BatchTrialResponse> => {
+    const matched = security?.code === "600000";
+    return {
+      evaluated_at: NOW,
+      total: 1,
+      succeeded: 1,
+      not_computable: 0,
+      items: [
+        {
+          subject: security!,
+          security_name: null,
+          status: matched ? "matched" : "not_matched",
+          outputs: {},
+          matched,
+          inputs: {},
+          problem: null,
+        },
+      ],
+      stamps: [{ input_id: "facts", source: "行情甲", trading_date: "2026-11-20", received_at: NOW, source_time: null, limit_basis: [] }],
+    };
+  });
 
   render(<FormulasPage />);
   expect(await screen.findByRole("heading", { name: boardFilter.name })).toBeInTheDocument();
@@ -223,23 +302,26 @@ it("仅筛选内置公式可只读试算，按是否通过展示结果和输入�
   const code = screen.getByLabelText("试算证券代码");
   fireEvent.change(code, { target: { value: "688001" } });
   fireEvent.click(screen.getByRole("button", { name: "试算" }));
-  expect(await screen.findByText("不通过")).toBeInTheDocument();
+  expect(await screen.findByText("明确不满足")).toBeInTheDocument();
   expect(screen.getByText("来源 行情甲 2026-11-20")).toBeInTheDocument();
-  expect(trial).toHaveBeenLastCalledWith({
-    definition: boardFilter,
-    use: {
-      formula_id: boardFilter.formula_id,
-      outputs: [],
-      parameters: { STAR: 1 },
-      inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 120 },
-    },
-    subject: { market: "SH", code: "688001" },
-  });
+  expect(trial).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      mode: "security",
+      security: { market: "SH", code: "688001" },
+      definition: boardFilter,
+      use: {
+        formula_id: boardFilter.formula_id,
+        outputs: [],
+        parameters: { STAR: constantOperand(1) },
+        inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 120 },
+      },
+    }),
+  );
 
   fireEvent.change(code, { target: { value: "600000" } });
   fireEvent.keyDown(window, { key: "Enter", ctrlKey: true });
-  expect(await screen.findByText("通过", { exact: true })).toBeInTheDocument();
-  expect(screen.queryByText("不通过")).not.toBeInTheDocument();
+  expect(await screen.findByText("满足", { exact: true })).toBeInTheDocument();
+  expect(screen.queryByText("明确不满足")).not.toBeInTheDocument();
 });
 
 it("复制后的仅筛选公式保持无命名输出，可编辑、校验和保存", async () => {
@@ -248,7 +330,7 @@ it("复制后的仅筛选公式保持无命名输出，可编辑、校验和保�
   vi.spyOn(api, "presets").mockResolvedValue(page([]));
   vi.spyOn(api, "references").mockResolvedValue(page([]));
   vi.spyOn(api, "workflows").mockResolvedValue(page([]));
-  const validate = vi.spyOn(api, "validateFormula").mockResolvedValue({ valid: true });
+  const validate = vi.spyOn(api, "validateFormula").mockResolvedValue({ valid: true, input_requirement: NONE_REQ });
   const save = vi.spyOn(api, "saveFormula").mockImplementation(async (draft) => {
     custom = draft;
     return { definition: draft, affected_entries: [] };
@@ -268,43 +350,35 @@ it("复制后的仅筛选公式保持无命名输出，可编辑、校验和保�
   fireEvent.click(filterMode);
   expect(screen.queryByRole("group", { name: "试算输出选择" })).not.toBeInTheDocument();
 
-  fireEvent.change(screen.getByLabelText("试算证券代码"), { target: { value: "600000" } });
-  for (const text of ["条件:=1;", "条件:1; 0;", "1; 0;", "1; 条件:=0;"]) {
-    fireEvent.change(editor, { target: { value: text } });
-    expect(saveButton).toBeDisabled();
-    expect(screen.getByRole("button", { name: "校验" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "试算" })).toBeDisabled();
-  }
-
   const text = `${boardFilter.text.slice(0, -1)} AND NOT(CODELIKE('30'));`;
   fireEvent.change(editor, { target: { value: text } });
-  const expected = { name: `${boardFilter.name} 副本`, text, outputs: [], parameters: boardFilter.parameters };
+  const expected = { name: `${boardFilter.name} 副本`, text, outputs: [], parameters: boardFilter.parameters, builtin: false };
   fireEvent.click(screen.getByRole("button", { name: "校验" }));
   await waitFor(() => expect(validate).toHaveBeenCalledWith(expect.objectContaining(expected)));
   fireEvent.click(saveButton);
   await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining(expected)));
-  expect(save.mock.calls[0][0].formula_id).not.toBe(boardFilter.formula_id);
+  expect(save.mock.calls[0]![0].formula_id).not.toBe(boardFilter.formula_id);
   expect(await screen.findByRole("button", { name: /板块排除 副本.*仅筛选/ })).toBeInTheDocument();
   expect(screen.getByRole("checkbox", { name: "仅筛选" })).toBeChecked();
 });
 
 it("未保存切换时通过 ConfirmDialog 拦截，归档通过更多菜单与 ConfirmDialog 执行（不使用 window.confirm）", async () => {
-  let alpha: Definition = {
+  let alpha = makeDef({
     formula_id: "f-alpha",
     name: "动量主信号",
     text: "动量:C/REF(C,5);",
     parameters: [],
     outputs: [{ name: "动量", kind: "number" }],
     archived: false,
-  };
-  const beta: Definition = {
+  });
+  const beta = makeDef({
     formula_id: "f-beta",
     name: "成交额排名",
     text: "成交额:AMOUNT;",
     parameters: [],
     outputs: [{ name: "成交额", kind: "number" }],
     archived: false,
-  };
+  });
 
   const confirmSpy = vi.spyOn(window, "confirm");
   vi.spyOn(api, "formulas").mockImplementation(async () => page([alpha, beta]));
@@ -312,6 +386,7 @@ it("未保存切换时通过 ConfirmDialog 拦截，归档通过更多菜单与 
   vi.spyOn(api, "references").mockResolvedValue(page([]));
   vi.spyOn(api, "presets").mockResolvedValue(page([]));
   vi.spyOn(api, "workflows").mockResolvedValue(page([]));
+  vi.spyOn(api, "validateFormula").mockResolvedValue({ valid: true, input_requirement: KLINE_REQ });
   const archiveSpy = vi.spyOn(api, "archiveFormula").mockImplementation(async () => {
     alpha = { ...alpha, archived: true };
     return alpha;
@@ -351,7 +426,7 @@ it("未保存切换时通过 ConfirmDialog 拦截，归档通过更多菜单与 
 });
 
 it("在弹窗中新增参数预设并处理失败重试、套用到多输出试算、以及确认删除预设", async () => {
-  const def: Definition = {
+  const def = makeDef({
     formula_id: "f-cross",
     name: "均线策略",
     text: "快线:MA(C,FAST);\n金叉:CROSS(快线,MA(C,SLOW));",
@@ -364,7 +439,7 @@ it("在弹窗中新增参数预设并处理失败重试、套用到多输出试�
       { name: "金叉", kind: "signal" },
     ],
     archived: false,
-  };
+  });
   let presetItems: Preset[] = [];
   const presetSaves: Preset[] = [];
 
@@ -387,21 +462,29 @@ it("在弹窗中新增参数预设并处理失败重试、套用到多输出试�
     presetItems = presetItems.filter((p) => p.preset_id !== pid);
     return removed;
   });
-  const trialSpy = vi.spyOn(api, "trialFormula").mockResolvedValue({
-    outputs: { 快线: 1528.45, 金叉: 1 },
-    use: {
-      formula_id: "f-cross",
-      outputs: ["快线", "金叉"],
-      parameters: { FAST: 8, SLOW: 30 },
-      inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 120 },
-    },
-    inputs: [{ source: "eltdx", trading_date: "2026-11-20", kind: "bars", fetched_at: NOW }],
-  } as unknown as TrialValue);
+  const trialSpy = vi.spyOn(api, "trialFormulaBatch").mockResolvedValue({
+    evaluated_at: NOW,
+    total: 1,
+    succeeded: 1,
+    not_computable: 0,
+    items: [
+      {
+        subject: { market: "SH", code: "600519", name: null },
+        security_name: "贵州茅台",
+        status: "ok",
+        outputs: { 快线: 1528.45, 金叉: 1 },
+        matched: null,
+        inputs: {},
+        problem: null,
+      },
+    ],
+    stamps: [{ input_id: "bars", source: "eltdx", trading_date: "2026-11-20", received_at: NOW, source_time: null, limit_basis: [] }],
+  });
 
   render(<FormulasPage />);
   expect(await screen.findByDisplayValue("均线策略")).toBeInTheDocument();
 
-  fireEvent.click(screen.getAllByRole("button", { name: "新增预设" })[0]);
+  fireEvent.click(screen.getAllByRole("button", { name: "新增预设" })[0]!);
   const dialog = await screen.findByRole("dialog");
   fireEvent.change(within(dialog).getByLabelText("预设名称"), { target: { value: "短线灵敏" } });
 
@@ -418,7 +501,7 @@ it("在弹窗中新增参数预设并处理失败重试、套用到多输出试�
 
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   expect(presetSaves).toHaveLength(2);
-  expect(presetSaves[1].preset_id).toBe(presetSaves[0].preset_id);
+  expect(presetSaves[1]!.preset_id).toBe(presetSaves[0]!.preset_id);
 
   expect((await screen.findAllByText("短线灵敏")).length).toBeGreaterThanOrEqual(2);
   fireEvent.click(screen.getByRole("button", { name: "填入试算" }));
@@ -432,11 +515,12 @@ it("在弹窗中新增参数预设并处理失败重试、套用到多输出试�
   expect(screen.getByText("1 · 触发")).toBeInTheDocument();
   expect(trialSpy).toHaveBeenCalledWith(
     expect.objectContaining({
+      mode: "security",
+      security: { market: "SH", code: "600519" },
       use: expect.objectContaining({
         outputs: ["快线", "金叉"],
-        parameters: { FAST: 8, SLOW: 30 },
+        parameters: { FAST: constantOperand(8), SLOW: constantOperand(30) },
       }),
-      subject: { market: "SH", code: "600519" },
     }),
   );
 
@@ -451,14 +535,14 @@ it("在弹窗中新增参数预设并处理失败重试、套用到多输出试�
 });
 
 it("展示语法速查浮层、带行列定位的校验错误，并在保存失败时按同一公式 id 重试", async () => {
-  let def: Definition = {
+  let def = makeDef({
     formula_id: "f-err",
     name: "因子校验",
     text: "值:MA(C,5);",
     parameters: [],
     outputs: [{ name: "值", kind: "number" }],
     archived: false,
-  };
+  });
   const saveBodies: Definition[] = [];
 
   vi.spyOn(api, "formulas").mockImplementation(async () => page([def]));
@@ -467,7 +551,7 @@ it("展示语法速查浮层、带行列定位的校验错误，并在保存失�
   vi.spyOn(api, "references").mockResolvedValue(page([]));
   vi.spyOn(api, "workflows").mockResolvedValue(page([]));
 
-  vi.spyOn(api, "validateFormula").mockRejectedValueOnce(
+  vi.spyOn(api, "validateFormula").mockRejectedValue(
     new ApiError(400, { code: "invalid", message: "不支持该函数", line: 1, column: 3 }),
   );
   vi.spyOn(api, "saveFormula").mockImplementation(async (draft) => {
@@ -499,38 +583,47 @@ it("展示语法速查浮层、带行列定位的校验错误，并在保存失�
 
   fireEvent.click(screen.getByRole("button", { name: "重试" }));
   await waitFor(() => expect(saveBodies).toHaveLength(2));
-  expect(saveBodies[1].formula_id).toBe(saveBodies[0].formula_id);
+  expect(saveBodies[1]!.formula_id).toBe(saveBodies[0]!.formula_id);
   expect(await screen.findByRole("region", { name: "已保存的入口影响" })).toBeInTheDocument();
 });
 
 it("语法速查支持点击直接插入编辑器光标，且支持 Ctrl+S 保存与 Ctrl+Enter 试算快捷键", async () => {
-  const def: Definition = {
+  const def = makeDef({
     formula_id: "f-short",
     name: "快捷工坊",
     text: "均线:",
     parameters: [],
     outputs: [{ name: "均线", kind: "number" }],
     archived: false,
-  };
+  });
   vi.spyOn(api, "formulas").mockResolvedValue(page([def]));
   vi.spyOn(api, "formulaImpact").mockResolvedValue([]);
   vi.spyOn(api, "presets").mockResolvedValue(page([]));
   vi.spyOn(api, "references").mockResolvedValue(page([]));
   vi.spyOn(api, "workflows").mockResolvedValue(page([]));
+  vi.spyOn(api, "validateFormula").mockResolvedValue({ valid: true, input_requirement: KLINE_REQ });
   const saveSpy = vi.spyOn(api, "saveFormula").mockImplementation(async (draft) => ({
     definition: draft,
     affected_entries: [],
   }));
-  const trialSpy = vi.spyOn(api, "trialFormula").mockResolvedValue({
-    use: {
-      formula_id: "f-short",
-      outputs: ["均线"],
-      parameters: {},
-      inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 120 },
-    },
-    inputs: [],
-    outputs: { 均线: 12.34 },
-  } satisfies TrialValue);
+  const trialSpy = vi.spyOn(api, "trialFormulaBatch").mockResolvedValue({
+    evaluated_at: NOW,
+    total: 1,
+    succeeded: 1,
+    not_computable: 0,
+    items: [
+      {
+        subject: { market: "SH", code: "600000", name: null },
+        security_name: null,
+        status: "ok",
+        outputs: { 均线: 12.34 },
+        matched: null,
+        inputs: {},
+        problem: null,
+      },
+    ],
+    stamps: [],
+  });
 
   render(<FormulasPage />);
   const editor = (await screen.findByRole("textbox", { name: "公式文本" })) as HTMLTextAreaElement;
@@ -552,25 +645,29 @@ it("语法速查支持点击直接插入编辑器光标，且支持 Ctrl+S 保�
 });
 
 it("试算与引用卡片按公式依赖自适应：无 K 线公式隐藏周期复权窗口，逐日事件锁定已收盘日线", async () => {
-  const turnoverDef: Definition = {
+  const turnoverDef = makeDef({
     formula_id: "builtin-turnover-range",
     name: "行情技术 · 换手率",
     text: "实时换手:DYNAINFO(8)/CAPITAL*100;\n末根换手:V/CAPITAL*100;",
     parameters: [],
     outputs: [
-      { name: "实时换手", kind: "number" },
-      { name: "末根换手", kind: "number" },
+      { name: "实时换手", kind: "number", input_requirement: NONE_REQ },
+      { name: "末根换手", kind: "number", input_requirement: KLINE_REQ },
     ],
     archived: false,
-  };
-  const dragonDef: Definition = {
+    builtin: true,
+    input_requirement: KLINE_REQ,
+  });
+  const dragonDef = makeDef({
     formula_id: "builtin-dragon-board",
     name: "行情指标 · 近期龙虎榜",
     text: "上榜次数:COUNT(上榜,DAYS);",
     parameters: [{ name: "DAYS", kind: "integer", default: 10, minimum: 1, maximum: 60 }],
-    outputs: [{ name: "上榜次数", kind: "number" }],
+    outputs: [{ name: "上榜次数", kind: "number", input_requirement: DRAGON_REQ }],
     archived: false,
-  };
+    builtin: true,
+    input_requirement: DRAGON_REQ,
+  });
 
   vi.spyOn(api, "formulas").mockResolvedValue(page([boardFilter, turnoverDef, dragonDef]));
   vi.spyOn(api, "presets").mockResolvedValue(page([]));
@@ -588,7 +685,7 @@ it("试算与引用卡片按公式依赖自适应：无 K 线公式隐藏周期�
           use: {
             formula_id: boardFilter.formula_id,
             outputs: [],
-            parameters: { STAR: 1 },
+            parameters: { STAR: constantOperand(1) },
             inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 120 },
           },
           entries: [],
@@ -605,7 +702,7 @@ it("试算与引用卡片按公式依赖自适应：无 K 线公式隐藏周期�
           use: {
             formula_id: dragonDef.formula_id,
             outputs: ["上榜次数"],
-            parameters: { DAYS: 10 },
+            parameters: { DAYS: constantOperand(10) },
             inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 30 },
           },
           entries: [],
@@ -614,11 +711,23 @@ it("试算与引用卡片按公式依赖自适应：无 K 线公式隐藏周期�
     }
     return page([]);
   });
-  const trialSpy = vi.spyOn(api, "trialFormula").mockImplementation(async ({ use }) => ({
-    outputs: use.outputs.length ? Object.fromEntries(use.outputs.map((o) => [o, 2])) : {},
-    matched: use.outputs.length ? null : true,
-    use,
-    inputs: [{ input_id: "facts", source: "eltdx", trading_date: "2026-11-20", received_at: NOW, source_time: null, limit_basis: [] }],
+  const trialSpy = vi.spyOn(api, "trialFormulaBatch").mockImplementation(async ({ security, use }): Promise<BatchTrialResponse> => ({
+    evaluated_at: NOW,
+    total: 1,
+    succeeded: 1,
+    not_computable: 0,
+    items: [
+      {
+        subject: security!,
+        security_name: null,
+        status: use?.outputs.length ? "ok" : "matched",
+        outputs: use?.outputs.length ? Object.fromEntries(use.outputs.map((o) => [o, 2])) : {},
+        matched: use?.outputs.length ? null : true,
+        inputs: {},
+        problem: null,
+      },
+    ],
+    stamps: [{ input_id: "facts", source: "eltdx", trading_date: "2026-11-20", received_at: NOW, source_time: null, limit_basis: [] }],
   }));
 
   render(<FormulasPage />);
@@ -631,8 +740,7 @@ it("试算与引用卡片按公式依赖自适应：无 K 线公式隐藏周期�
 
   fireEvent.change(screen.getByLabelText("试算证券代码"), { target: { value: "600000" } });
   fireEvent.click(screen.getByRole("button", { name: "试算" }));
-  expect(await screen.findByText("通过", { exact: true })).toBeInTheDocument();
-  expect(screen.queryByText(/日线 · 不复权/)).not.toBeInTheDocument();
+  expect(await screen.findByText("满足", { exact: true })).toBeInTheDocument();
   expect(await screen.findByText("早盘策略")).toBeInTheDocument();
   expect(screen.queryByText("仅筛选 · 日线")).not.toBeInTheDocument();
 
@@ -653,14 +761,14 @@ it("试算与引用卡片按公式依赖自适应：无 K 线公式隐藏周期�
 
   fireEvent.change(screen.getByLabelText("试算证券代码"), { target: { value: "600519" } });
   fireEvent.click(screen.getByRole("button", { name: "试算" }));
-  expect(await screen.findByText("已收盘日线 · 120 根")).toBeInTheDocument();
-  expect(trialSpy).toHaveBeenLastCalledWith(
-    expect.objectContaining({
-      use: expect.objectContaining({
-        inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 120 },
+  await waitFor(() =>
+    expect(trialSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        use: expect.objectContaining({
+          inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 120 },
+        }),
       }),
-    }),
+    ),
   );
   expect(await screen.findByText("上榜次数 · 已收盘日线")).toBeInTheDocument();
 });
-

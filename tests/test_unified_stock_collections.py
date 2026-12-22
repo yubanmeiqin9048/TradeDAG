@@ -168,7 +168,13 @@ def test_merge_three_sources_exclude_holdings_and_reuse_snapshot_across_reopen(t
                     {
                         "kind": "sort",
                         "method": "single",
-                        "terms": [{"use": price_use, "direction": "descending", "weight": 1}],
+                        "terms": [
+                            {
+                                "value": {"kind": "formula", "use": price_use, "output": "价"},
+                                "direction": "descending",
+                                "weight": 1,
+                            }
+                        ],
                     },
                 ),
                 _node(
@@ -180,7 +186,13 @@ def test_merge_three_sources_exclude_holdings_and_reuse_snapshot_across_reopen(t
                     {
                         "kind": "sort",
                         "method": "single",
-                        "terms": [{"use": price_use, "direction": "descending", "weight": 1}],
+                        "terms": [
+                            {
+                                "value": {"kind": "formula", "use": price_use, "output": "价"},
+                                "direction": "descending",
+                                "weight": 1,
+                            }
+                        ],
                     },
                 ),
             ],
@@ -214,7 +226,7 @@ def test_merge_three_sources_exclude_holdings_and_reuse_snapshot_across_reopen(t
 
         assert "idle_sec" not in res1 and "idle_sort" not in res1
         union_members = {
-            m["subject"]["code"]: m for m in s.call("GET", f"results/{res1['union']['result_id']}/members")["items"]
+            m["subject"]["code"]: m for m in s.call("GET", f"runs/{run1_id}/nodes/union/ports/out/members")["items"]
         }
         assert {code: m["strategy_hit_count"] for code, m in union_members.items()} == {
             "000001": 2,
@@ -224,7 +236,7 @@ def test_merge_three_sources_exclude_holdings_and_reuse_snapshot_across_reopen(t
             "600002": 1,
         }
 
-        (inter_m,) = s.call("GET", f"results/{res1['inter']['result_id']}/members")["items"]
+        (inter_m,) = s.call("GET", f"runs/{run1_id}/nodes/inter/ports/out/members")["items"]
         assert inter_m["subject"]["code"] == "000002"
         assert inter_m["strategy_hit_count"] == 3
         assert sorted(inter_m["source_ids"]) == [
@@ -241,7 +253,7 @@ def test_merge_three_sources_exclude_holdings_and_reuse_snapshot_across_reopen(t
         assert holdings_by_unit[unit_sim["unit_id"]]["sellable_shares"] == 400
 
         diff_codes = [
-            m["subject"]["code"] for m in s.call("GET", f"results/{res1['diff']['result_id']}/members")["items"]
+            m["subject"]["code"] for m in s.call("GET", f"runs/{run1_id}/nodes/diff/ports/out/members")["items"]
         ]
         assert diff_codes == ["600000", "600001", "600002", "000001"]
 
@@ -252,7 +264,7 @@ def test_merge_three_sources_exclude_holdings_and_reuse_snapshot_across_reopen(t
             ("600001", 1),
             ("600002", 1),
         ]
-        sorted_members = s.call("GET", f"results/{res1['sort']['result_id']}/members")["items"]
+        sorted_members = s.call("GET", f"runs/{run1_id}/nodes/sort/ports/out/members")["items"]
         assert [(m["subject"]["code"], m["rank"]) for m in sorted_members] == [("000001", 1), ("600000", 2)]
 
         trace = s.call("GET", f"runs/{run1_id}/member-trace?market=SZ&code=000002")
@@ -326,7 +338,7 @@ def test_securities_multi_branch_holdings_dedup_and_upstream_public_failure_isol
                         "action": "sell",
                         "unit_scope": "inherit",
                         "unit_ids": [],
-                        "sizing": {"mode": "all", "shares": None},
+                        "sizing": {"mode": "all", "value": None},
                         "rule": {
                             "priority": 1,
                             "pricing": {"mode": "fixed", "price": "10"},
@@ -343,8 +355,10 @@ def test_securities_multi_branch_holdings_dedup_and_upstream_public_failure_isol
                 _edge("d0", "sec", "out", "sell", "in"),
             ],
         }
-        resp = s.http.post(f"workflows/{wid}/validate", json=bad_sell)
-        assert resp.status_code == 422 and resp.json()["node_id"] == "sell"
+        resp = s.http.post(f"workflows/{wid}/inspect", json=bad_sell)
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["valid"] is False and any(issue["node_id"] == "sell" for issue in body["issues"])
 
         graph = {
             "nodes": [
@@ -370,7 +384,13 @@ def test_securities_multi_branch_holdings_dedup_and_upstream_public_failure_isol
                     {
                         "kind": "sort",
                         "method": "single",
-                        "terms": [{"use": price_use, "direction": "descending", "weight": 1}],
+                        "terms": [
+                            {
+                                "value": {"kind": "formula", "use": price_use, "output": "价"},
+                                "direction": "descending",
+                                "weight": 1,
+                            }
+                        ],
                     },
                 ),
             ],
@@ -401,7 +421,7 @@ def test_securities_multi_branch_holdings_dedup_and_upstream_public_failure_isol
         assert res["dep_union"]["status"] == "blocked"
         assert res["src_empty"]["status"] == "succeeded" and res["src_empty"]["total"] == 0
         assert res["ok_sort"]["status"] == "succeeded"
-        sorted_items = s.call("GET", f"results/{res['ok_sort']['result_id']}/members")["items"]
+        sorted_items = s.call("GET", f"runs/{run['run_id']}/nodes/ok_sort/ports/out/members")["items"]
         assert [(m["subject"]["code"], m["rank"]) for m in sorted_items] == [("000001", 1), ("600000", 2)]
         h_000001 = {h["unit_id"]: h for h in sorted_items[0]["holdings"]}
         assert len(sorted_items[0]["holdings"]) == 2
@@ -518,8 +538,7 @@ def test_batched_source_timeout_and_independent_consumer_continuation(tmp_path: 
         s.scheduler_wake.set()
         assert poll_events[4].wait(5)
         s.wait_run(long_run["run_id"], expected_status="succeeded", advance_clock=False)
-        res_long = {item["node_id"]: item for item in s.call("GET", f"runs/{long_run['run_id']}/results")["items"]}
-        members = s.call("GET", f"results/{res_long['src']['result_id']}/members")["items"]
+        members = s.call("GET", f"runs/{long_run['run_id']}/nodes/src/ports/out/members")["items"]
         assert [(m["subject"]["code"], m["subject"]["name"]) for m in members] == [
             ("600000", "浦发银行"),
             ("000001", "平安银行"),

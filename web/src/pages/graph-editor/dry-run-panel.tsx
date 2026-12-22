@@ -7,6 +7,7 @@ import {
   type DryRunEventSample,
   type DryRunEventSampleInput,
   type DryRunResponse,
+  type EventSamplesQuery,
   type Unit,
   type Watchlist,
 } from "@/api/resources";
@@ -278,7 +279,7 @@ export function DryRunToolbar({
     if (sched.mode !== "watchlist_event" && sched.mode !== "order_event") return;
 
     const controller = new AbortController();
-    const query: Record<string, string | number | undefined> =
+    const query: EventSamplesQuery =
       sched.mode === "watchlist_event"
         ? { event_type: "watchlist_event", watchlist_id: sched.watchlist_id, change: sched.change }
         : {
@@ -286,6 +287,8 @@ export function DryRunToolbar({
             event_kind: sched.event_kind,
             scope: sched.scope,
             side: sched.side ?? undefined,
+            unit_ids: sched.unit_ids,
+            node_ids: sched.node_ids,
           };
 
     api

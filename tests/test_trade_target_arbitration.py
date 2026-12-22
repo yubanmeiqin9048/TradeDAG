@@ -6,6 +6,7 @@ import pytest
 
 from contracts.common import PositionKey, Rejected, Security
 from contracts.execution import Batch, Intent
+from contracts.formulas import ConstantValue
 from contracts.ledger import AccountHolding, Position, UnitConfig
 from contracts.workflows import Pricing, TradeAction, TradeRule, TradeSizing
 from tests.test_execution import Scene
@@ -26,11 +27,11 @@ def _intent(
 ) -> Intent:
     if sizing is None:
         if action == "buy":
-            sizing = TradeSizing("fixed_shares", 200)
+            sizing = TradeSizing("fixed_shares", ConstantValue(float(200), "shares"))
         elif action == "sell":
             sizing = TradeSizing("all")
         else:
-            sizing = TradeSizing("target_shares", 200)
+            sizing = TradeSizing("target_shares", ConstantValue(float(200), "shares"))
     resolved_rule = rule if rule is not None else TradeRule(priority, Pricing("ask", 1))
     return Intent(
         f"{node}-{unit_id}-{code}",
@@ -77,7 +78,15 @@ def test_buy_increment_vs_rebalance_target_across_two_rounds() -> None:
             "b-buy-1",
             "w",
             "r1",
-            (_intent(scene, "600001", "n_buy", action="buy", sizing=TradeSizing("fixed_shares", 200)),),
+            (
+                _intent(
+                    scene,
+                    "600001",
+                    "n_buy",
+                    action="buy",
+                    sizing=TradeSizing("fixed_shares", ConstantValue(float(200), "shares")),
+                ),
+            ),
         )
     )[0]
     assert (
@@ -102,7 +111,15 @@ def test_buy_increment_vs_rebalance_target_across_two_rounds() -> None:
             "b-reb-1",
             "w",
             "r2",
-            (_intent(scene, "600001", "n_reb", action="rebalance", sizing=TradeSizing("target_shares", 1200)),),
+            (
+                _intent(
+                    scene,
+                    "600001",
+                    "n_reb",
+                    action="rebalance",
+                    sizing=TradeSizing("target_shares", ConstantValue(float(1200), "shares")),
+                ),
+            ),
         )
     )[0]
     assert (
@@ -128,7 +145,15 @@ def test_buy_increment_vs_rebalance_target_across_two_rounds() -> None:
             "b-buy-2",
             "w",
             "r3",
-            (_intent(scene, "600001", "n_buy", action="buy", sizing=TradeSizing("fixed_shares", 200)),),
+            (
+                _intent(
+                    scene,
+                    "600001",
+                    "n_buy",
+                    action="buy",
+                    sizing=TradeSizing("fixed_shares", ConstantValue(float(200), "shares")),
+                ),
+            ),
         )
     )[0]
     assert (buy_round2.current_shares, buy_round2.target_shares, buy_round2.delta_shares, buy_round2.shares) == (
@@ -144,7 +169,15 @@ def test_buy_increment_vs_rebalance_target_across_two_rounds() -> None:
             "b-reb-2",
             "w",
             "r4",
-            (_intent(scene, "600001", "n_reb", action="rebalance", sizing=TradeSizing("target_shares", 1200)),),
+            (
+                _intent(
+                    scene,
+                    "600001",
+                    "n_reb",
+                    action="rebalance",
+                    sizing=TradeSizing("target_shares", ConstantValue(float(1200), "shares")),
+                ),
+            ),
         )
     )
     assert reb_round2 == ()
@@ -159,8 +192,22 @@ def test_addon_buy_allowed_when_max_holdings_full_and_new_stock_blocked() -> Non
     held = PositionKey("u", Security("SH", "600001"))
     scene.books.holdings = (Position(held, 500, 500, 0, D(10)),)
 
-    addon = _intent(scene, "600001", "n_buy", action="buy", sizing=TradeSizing("fixed_shares", 200), sequence=1)
-    fresh = _intent(scene, "600002", "n_buy", action="buy", sizing=TradeSizing("fixed_shares", 200), sequence=2)
+    addon = _intent(
+        scene,
+        "600001",
+        "n_buy",
+        action="buy",
+        sizing=TradeSizing("fixed_shares", ConstantValue(float(200), "shares")),
+        sequence=1,
+    )
+    fresh = _intent(
+        scene,
+        "600002",
+        "n_buy",
+        action="buy",
+        sizing=TradeSizing("fixed_shares", ConstantValue(float(200), "shares")),
+        sequence=2,
+    )
     (plan,) = scene.execution.plan_batch(Batch("b-addon", "w", "r1", (addon, fresh)))
     assert (plan.position.security.code, plan.current_shares, plan.target_shares, plan.shares) == (
         "600001",
@@ -183,7 +230,7 @@ def test_partial_sell_t_plus_1_and_shortage_policy() -> None:
         "600001",
         "n_sell",
         action="sell",
-        sizing=TradeSizing("fixed_shares", 300),
+        sizing=TradeSizing("fixed_shares", ConstantValue(float(300), "shares")),
         rule=TradeRule(0, Pricing("bid", 1), shortage_policy="best_effort"),
     )
     (plan,) = scene.execution.plan_batch(Batch("b-sell-be", "w", "r1", (best_effort,)))
@@ -202,7 +249,7 @@ def test_partial_sell_t_plus_1_and_shortage_policy() -> None:
         "600001",
         "n_sell",
         action="sell",
-        sizing=TradeSizing("fixed_shares", 300),
+        sizing=TradeSizing("fixed_shares", ConstantValue(float(300), "shares")),
         rule=TradeRule(0, Pricing("bid", 1), shortage_policy="skip"),
     )
     assert scene.execution.plan_batch(Batch("b-sell-skip", "w", "r2", (skip_intent,))) == ()
@@ -216,9 +263,21 @@ def test_same_unit_merge_identical_target_across_buy_and_rebalance() -> None:
     pos = PositionKey("u", Security("SH", "600001"))
     scene.books.holdings = (Position(pos, 1000, 1000, 0, D(10)),)
     rule = TradeRule(0, Pricing("ask", 1), "manual")
-    buy_i = _intent(scene, "600001", "node_buy", action="buy", sizing=TradeSizing("fixed_shares", 200), rule=rule)
+    buy_i = _intent(
+        scene,
+        "600001",
+        "node_buy",
+        action="buy",
+        sizing=TradeSizing("fixed_shares", ConstantValue(float(200), "shares")),
+        rule=rule,
+    )
     reb_i = _intent(
-        scene, "600001", "node_reb", action="rebalance", sizing=TradeSizing("target_shares", 1200), rule=rule
+        scene,
+        "600001",
+        "node_reb",
+        action="rebalance",
+        sizing=TradeSizing("target_shares", ConstantValue(float(1200), "shares")),
+        rule=rule,
     )
     (plan,) = scene.execution.plan_batch(Batch("b-merge", "w", "r1", (buy_i, reb_i)))
     assert set(plan.intent_ids) == {buy_i.intent_id, reb_i.intent_id}
@@ -232,8 +291,22 @@ def test_same_unit_priority_wins_and_tie_skips_with_sources() -> None:
     pos = PositionKey("u", Security("SH", "600001"))
     scene.books.holdings = (Position(pos, 1000, 1000, 0, D(10)),)
 
-    hi = _intent(scene, "600001", "node_hi", action="buy", sizing=TradeSizing("fixed_shares", 200), priority=0)
-    lo = _intent(scene, "600001", "node_lo", action="buy", sizing=TradeSizing("fixed_shares", 400), priority=1)
+    hi = _intent(
+        scene,
+        "600001",
+        "node_hi",
+        action="buy",
+        sizing=TradeSizing("fixed_shares", ConstantValue(float(200), "shares")),
+        priority=0,
+    )
+    lo = _intent(
+        scene,
+        "600001",
+        "node_lo",
+        action="buy",
+        sizing=TradeSizing("fixed_shares", ConstantValue(float(400), "shares")),
+        priority=1,
+    )
     (plan,) = scene.execution.plan_batch(Batch("b-prio", "w", "r1", (lo, hi)))
     assert (plan.main_node_id, plan.intent_ids, plan.target_shares, plan.shares) == (
         "node_hi",
@@ -246,8 +319,22 @@ def test_same_unit_priority_wins_and_tie_skips_with_sources() -> None:
     assert skip.intent_id == lo.intent_id and "node_hi" in skip.conflicting_node_ids
     scene.execution.cancel_plan(plan.plan_id)
 
-    tie_a = _intent(scene, "600001", "node_a", action="buy", sizing=TradeSizing("fixed_shares", 200), priority=0)
-    tie_b = _intent(scene, "600001", "node_b", action="buy", sizing=TradeSizing("fixed_shares", 400), priority=0)
+    tie_a = _intent(
+        scene,
+        "600001",
+        "node_a",
+        action="buy",
+        sizing=TradeSizing("fixed_shares", ConstantValue(float(200), "shares")),
+        priority=0,
+    )
+    tie_b = _intent(
+        scene,
+        "600001",
+        "node_b",
+        action="buy",
+        sizing=TradeSizing("fixed_shares", ConstantValue(float(400), "shares")),
+        priority=0,
+    )
     assert scene.execution.plan_batch(Batch("b-tie", "w", "r2", (tie_a, tie_b))) == ()
     with scene.db.read() as tx:
         skips = scene.execution.batch_skips_in_tx(tx, "b-tie")
@@ -319,7 +406,14 @@ def test_single_position_pct_caps_proactive_buy(monkeypatch: pytest.MonkeyPatch)
     pos = PositionKey("u", Security("SH", "600001"))
     scene.books.holdings = (Position(pos, 500, 500, 0, D(10)),)
 
-    buy_i = _intent(scene, "600001", "n_buy", unit_id="u", action="buy", sizing=TradeSizing("fixed_shares", 1000))
+    buy_i = _intent(
+        scene,
+        "600001",
+        "n_buy",
+        unit_id="u",
+        action="buy",
+        sizing=TradeSizing("fixed_shares", ConstantValue(float(1000), "shares")),
+    )
     (plan,) = scene.execution.plan_batch(Batch("b-cap", "w", "r1", (buy_i,)))
     assert plan.shares == 500
 
@@ -380,7 +474,7 @@ def test_http_addon_buy_rebalance_two_rounds_and_partial_sell_via_memory_termina
             "action": "buy",
             "unit_scope": "fixed",
             "unit_ids": [live],
-            "sizing": {"mode": "fixed_shares", "shares": 200},
+            "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 200, "unit": "shares"}},
             "rule": rule,
         }
         reb_cfg = {
@@ -388,7 +482,7 @@ def test_http_addon_buy_rebalance_two_rounds_and_partial_sell_via_memory_termina
             "action": "rebalance",
             "unit_scope": "fixed",
             "unit_ids": [live],
-            "sizing": {"mode": "target_shares", "shares": 1200},
+            "sizing": {"mode": "target_shares", "value": {"kind": "constant", "value": 1200, "unit": "shares"}},
             "rule": rule,
         }
         wid_merge, rev_merge = s.graph(
@@ -473,7 +567,7 @@ def test_http_addon_buy_rebalance_two_rounds_and_partial_sell_via_memory_termina
             "action": "sell",
             "unit_scope": "fixed",
             "unit_ids": [live],
-            "sizing": {"mode": "fixed_shares", "shares": 300},
+            "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 300, "unit": "shares"}},
             "rule": rule,
         }
         wid_sell, rev_sell = s.graph(
@@ -574,7 +668,7 @@ def test_http_mixed_live_sim_conflict_and_unexecutable_exclusion(tmp_path) -> No
             "action": "buy",
             "unit_scope": "fixed",
             "unit_ids": [live_buyer, sim_buyer],
-            "sizing": {"mode": "fixed_shares", "shares": 200},
+            "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 200, "unit": "shares"}},
             "rule": eq_rule,
         }
         sell_live = {
@@ -582,7 +676,7 @@ def test_http_mixed_live_sim_conflict_and_unexecutable_exclusion(tmp_path) -> No
             "action": "sell",
             "unit_scope": "fixed",
             "unit_ids": [live_seller],
-            "sizing": {"mode": "fixed_shares", "shares": 200},
+            "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 200, "unit": "shares"}},
             "rule": eq_rule,
         }
         wid, rev = s.graph(

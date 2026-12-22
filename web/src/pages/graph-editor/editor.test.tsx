@@ -6,16 +6,27 @@ import { afterEach, expect, it, vi } from "vitest";
 import { api, type NodeType, type Revision, type Workflow } from "@/api/resources";
 import { toast } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { constantOperand, fieldRefOperand } from "@/lib/graph";
+import { getNodeTypes } from "@/lib/field-catalog";
+import { constantOperand, fieldRefOperand, formulaOperand, type NodeKind } from "@/lib/graph";
 
 import { GraphEditor } from "./index";
 
 const NOW = "2026-12-05T01:00:00Z";
 
+const nt = (
+  kind: NodeKind,
+  name: string,
+  category: NodeType["category"],
+  input_types: string[] = [],
+): NodeType => {
+  const base = getNodeTypes().find((t) => t.kind === kind)!;
+  return { ...base, kind, name, category, input_types, ports: [] };
+};
+
 const NODE_TYPES: NodeType[] = [
-  { kind: "trigger", name: "触发入口", category: "trigger", input_types: [], ports: [] },
-  { kind: "source", name: "选股来源", category: "fetch", input_types: ["start"], ports: [] },
-  { kind: "trade", name: "交易", category: "action", input_types: ["stocks"], ports: [] },
+  nt("trigger", "触发入口", "trigger", []),
+  nt("source", "选股来源", "fetch", ["start"]),
+  nt("trade", "交易", "action", ["stocks"]),
 ];
 
 const WF: Workflow = {
@@ -105,8 +116,8 @@ it("事件入口的事件股票和启动加号分别接通处理与获取节点"
   };
   const types: NodeType[] = [
     ...NODE_TYPES,
-    { kind: "take", name: "截取", category: "process", input_types: ["stocks"], ports: [] },
-    { kind: "set", name: "集合运算", category: "process", input_types: ["stocks"], ports: [] },
+    nt("take", "截取", "process", ["stocks"]),
+    nt("set", "集合运算", "process", ["stocks"]),
   ];
   const { container } = render(
     <TooltipProvider>
@@ -228,7 +239,7 @@ it("Ctrl+C/V 保存的草稿使用副本内部连线和计算字段来源", asyn
   const saveDraft = vi.spyOn(api, "saveWorkflowDraft").mockResolvedValue({
     workflow_id: "wf-1", base_revision_id: "rev-1", draft_version: 1, updated_at: NOW, graph: revision.graph,
   });
-  const types: NodeType[] = [{ kind: "compute", name: "计算", category: "process", input_types: ["stocks"], ports: [] }];
+  const types: NodeType[] = [nt("compute", "计算", "process", ["stocks"])];
   render(
     <TooltipProvider>
       <GraphEditor wf={WF} revision={revision} nodeTypes={types} onSaved={() => {}} onClose={() => {}} />
@@ -256,8 +267,8 @@ it("支持智能落位连线、右键一键克隆下游分支及 Ctrl+D 批量�
 
   const types: NodeType[] = [
     ...NODE_TYPES,
-    { kind: "route", name: "条件分流", category: "process", input_types: ["candidate", "position"], ports: [] },
-    { kind: "take", name: "截取", category: "process", input_types: ["candidate"], ports: [] },
+    nt("route", "条件分流", "process", ["candidate", "position"]),
+    nt("take", "截取", "process", ["candidate"]),
   ];
 
   const branchRev: Revision = {
@@ -332,20 +343,22 @@ it("自动排版保留重复分支及其连线", async () => {
 
   const types: NodeType[] = [
     ...NODE_TYPES,
-    { kind: "route", name: "条件分流", category: "process", input_types: ["candidate", "position"], ports: [] },
-    { kind: "take", name: "截取", category: "process", input_types: ["candidate"], ports: [] },
+    nt("route", "条件分流", "process", ["candidate", "position"]),
+    nt("take", "截取", "process", ["candidate"]),
   ];
 
   const cond = (threshold: number) => ({
-    kind: "formula" as const,
-    combine: "all" as const,
-    use: {
-      formula_id: "builtin-n-day-change",
-      outputs: ["涨幅"],
-      parameters: { N: 10 },
-      inputs: { period: "day" as const, adjustment: "none" as const, include_in_progress: false, window: 60 },
-    },
-    comparisons: { 涨幅: { operator: "ge" as const, threshold: { kind: "constant" as const, value: threshold , unit: "number" as const}, upper: null } },
+    kind: "compare" as const,
+    left: formulaOperand(
+      {
+        formula_id: "builtin-n-day-change",
+        outputs: ["涨幅"],
+        parameters: { N: constantOperand(10) },
+        inputs: { period: "day" as const, adjustment: "none" as const, include_in_progress: false, window: 60 },
+      },
+      "涨幅",
+    ),
+    comparison: { operator: "ge" as const, threshold: constantOperand(threshold), upper: null },
   });
 
   const dupRev: Revision = {
@@ -420,7 +433,7 @@ it("编辑器按端口接线、即时拒绝非法方向/类型/循环，并支�
 
   const types: NodeType[] = [
     ...NODE_TYPES,
-    { kind: "set", name: "集合运算", category: "process", input_types: ["stocks"], ports: [] },
+    nt("set", "集合运算", "process", ["stocks"]),
   ];
   const rev: Revision = {
     workflow_id: "wf-1",
@@ -456,7 +469,7 @@ it("编辑器按端口接线、即时拒绝非法方向/类型/循环，并支�
             action: "sell",
             unit_scope: "inherit",
             unit_ids: [],
-            sizing: { mode: "all", shares: null, direction: "both", min_delta_unit: "amount" },
+            sizing: { mode: "all", value: null, direction: "both", min_delta_unit: "amount" },
             rule: {
               priority: 0,
               pricing: { mode: "previous_close", rank: null, price: null, value: null, offset_mode: "none", offset_value: "0" },
@@ -498,9 +511,11 @@ it("编辑器按端口接线、即时拒绝非法方向/类型/循环，并支�
     </TooltipProvider>,
   );
 
+  const trgStart = container.querySelector("[data-port-node='n-trg'][data-port-id='start']") as HTMLElement;
   const src1Out = container.querySelector("[data-port-node='n-src1'][data-port-id='out']") as HTMLElement;
   const sellIn = container.querySelector("[data-port-node='n-sell'][data-port-id='in']") as HTMLElement;
-  fireEvent.pointerDown(src1Out, { button: 0, clientX: 370, clientY: 28 });
+  // 启动端口不能直接连数据输入端口（结构连线类型不匹配）
+  fireEvent.pointerDown(trgStart, { button: 0, clientX: 160, clientY: 28 });
   fireEvent.pointerUp(sellIn, { button: 0, clientX: 680, clientY: 68 });
   expect(screen.getByText(/5 节点 · 2 连线/)).toBeInTheDocument();
 
@@ -549,6 +564,7 @@ it("节点库仅提供条件分流而不提供独立筛选，并支持创建、�
         parameters: [],
         outputs: [{ name: "涨幅", kind: "number" }],
         archived: false,
+        builtin: false,
       },
     ],
     total: 1,
@@ -567,8 +583,8 @@ it("节点库仅提供条件分流而不提供独立筛选，并支持创建、�
 
   const types: NodeType[] = [
     ...NODE_TYPES,
-    { kind: "route", name: "条件分流", category: "process", input_types: ["candidate", "position"], ports: [] },
-    { kind: "take", name: "截取", category: "process", input_types: ["candidate"], ports: [] },
+    nt("route", "条件分流", "process", ["candidate", "position"]),
+    nt("take", "截取", "process", ["candidate"]),
   ];
 
   const baseRev: Revision = {
@@ -636,7 +652,7 @@ it("节点库仅提供条件分流而不提供独立筛选，并支持创建、�
   fireEvent.click(screen.getByRole("button", { name: /更多设置/ }));
   expect(screen.getByRole("switch", { name: "在画布显示「其他」出口" })).toHaveAttribute("aria-disabled", "true");
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
-  const combo = screen.getByRole("combobox", { name: "公式" });
+  const combo = screen.getByRole("combobox", { name: "左侧 选择公式" });
   fireEvent.mouseDown(combo);
   fireEvent.click(combo);
   const opt = await screen.findByRole("option", { name: "涨幅指标" });
@@ -655,7 +671,7 @@ it("节点库仅提供条件分流而不提供独立筛选，并支持创建、�
 
   // Configure rule 2 condition so graph validates cleanly, then test switching mode preserves edges & port_ids
   fireEvent.click(within(inspector).getByRole("button", { name: /条件 1/ }));
-  const combo2 = within(inspector).getByRole("combobox", { name: "公式" });
+  const combo2 = within(inspector).getByRole("combobox", { name: "左侧 选择公式" });
   fireEvent.mouseDown(combo2);
   fireEvent.click(combo2);
   const opt2 = await screen.findByRole("option", { name: "涨幅指标" });
@@ -703,6 +719,7 @@ it("多路互斥规则：画布点击定位、双击改名、拖动调序保接�
         parameters: [{ name: "N", kind: "integer", default: 10, minimum: 1, maximum: 100 }],
         outputs: [{ name: "收益率", kind: "number" }],
         archived: false,
+        builtin: false,
       },
     ],
     total: 1,
@@ -721,8 +738,8 @@ it("多路互斥规则：画布点击定位、双击改名、拖动调序保接�
 
   const types: NodeType[] = [
     ...NODE_TYPES,
-    { kind: "route", name: "条件分流", category: "process", input_types: ["candidate", "position"], ports: [] },
-    { kind: "take", name: "截取", category: "process", input_types: ["candidate"], ports: [] },
+    nt("route", "条件分流", "process", ["candidate", "position"]),
+    nt("take", "截取", "process", ["candidate"]),
   ];
 
   const multiRev: Revision = {
@@ -753,15 +770,17 @@ it("多路互斥规则：画布点击定位、双击改名、拖动调序保接�
                   combine: "all",
                   items: [
                     {
-                      kind: "formula",
-                      use: {
-                        formula_id: "f-ret",
-                        outputs: ["收益率"],
-                        parameters: { N: 10 },
-                        inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 30 },
-                      },
-                      comparisons: { 收益率: { operator: "ge", threshold: { kind: "constant", value: 20 , unit: "number"}, upper: null } },
-                      combine: "all",
+                      kind: "compare",
+                      left: formulaOperand(
+                        {
+                          formula_id: "f-ret",
+                          outputs: ["收益率"],
+                          parameters: { N: constantOperand(10) },
+                          inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 30 },
+                        },
+                        "收益率",
+                      ),
+                      comparison: { operator: "ge", threshold: constantOperand(20), upper: null },
                     },
                   ],
                 },
@@ -775,15 +794,17 @@ it("多路互斥规则：画布点击定位、双击改名、拖动调序保接�
                   combine: "all",
                   items: [
                     {
-                      kind: "formula",
-                      use: {
-                        formula_id: "f-ret",
-                        outputs: ["收益率"],
-                        parameters: { N: 10 },
-                        inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 30 },
-                      },
-                      comparisons: { 收益率: { operator: "ge", threshold: { kind: "constant", value: 10 , unit: "number"}, upper: null } },
-                      combine: "all",
+                      kind: "compare",
+                      left: formulaOperand(
+                        {
+                          formula_id: "f-ret",
+                          outputs: ["收益率"],
+                          parameters: { N: constantOperand(10) },
+                          inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 30 },
+                        },
+                        "收益率",
+                      ),
+                      comparison: { operator: "ge", threshold: constantOperand(10), upper: null },
                     },
                   ],
                 },
@@ -917,6 +938,7 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
         parameters: [],
         outputs: [{ name: "均线", kind: "number" }],
         archived: false,
+        builtin: false,
       },
       {
         formula_id: "f-held",
@@ -925,6 +947,7 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
         parameters: [],
         outputs: [{ name: "天数", kind: "number" }],
         archived: false,
+        builtin: false,
       },
     ],
     total: 2,
@@ -943,9 +966,9 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
 
   const types: NodeType[] = [
     ...NODE_TYPES,
-    { kind: "positions", name: "读取持仓", category: "fetch", input_types: ["start"], ports: [] },
-    { kind: "route", name: "条件分流", category: "process", input_types: ["candidate", "position"], ports: [] },
-    { kind: "sort", name: "排序", category: "process", input_types: ["candidate", "position"], ports: [] },
+    nt("positions", "读取持仓", "fetch", ["start"]),
+    nt("route", "条件分流", "process", ["candidate", "position"]),
+    nt("sort", "排序", "process", ["candidate", "position"]),
   ];
 
   const baseRev: Revision = {
@@ -976,15 +999,17 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
                   combine: "all",
                   items: [
                     {
-                      kind: "formula",
-                      combine: "all",
-                      use: {
-                        formula_id: "f-ma60",
-                        outputs: ["均线"],
-                        parameters: {},
-                        inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 60 },
-                      },
-                      comparisons: { 均线: { operator: "gt", threshold: { kind: "constant", value: 0 , unit: "number"}, upper: null } },
+                      kind: "compare",
+                      left: formulaOperand(
+                        {
+                          formula_id: "f-ma60",
+                          outputs: ["均线"],
+                          parameters: {},
+                          inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 60 },
+                        },
+                        "均线",
+                      ),
+                      comparison: { operator: "gt", threshold: constantOperand(0), upper: null },
                     },
                   ],
                 },
@@ -1005,12 +1030,15 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
               {
                 direction: "descending",
                 weight: 1,
-                use: {
-                  formula_id: "f-held",
-                  outputs: ["天数"],
-                  parameters: {},
-                  inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 1 },
-                },
+                value: formulaOperand(
+                  {
+                    formula_id: "f-held",
+                    outputs: ["天数"],
+                    parameters: {},
+                    inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 1 },
+                  },
+                  "天数",
+                ),
               },
             ],
           },
@@ -1036,15 +1064,17 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
                   combine: "all",
                   items: [
                     {
-                      kind: "formula",
-                      combine: "all",
-                      use: {
-                        formula_id: "f-held",
-                        outputs: ["天数"],
-                        parameters: {},
-                        inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 1 },
-                      },
-                      comparisons: { 天数: { operator: "ge", threshold: { kind: "constant", value: 5 , unit: "number"}, upper: null } },
+                      kind: "compare",
+                      left: formulaOperand(
+                        {
+                          formula_id: "f-held",
+                          outputs: ["天数"],
+                          parameters: {},
+                          inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 1 },
+                        },
+                        "天数",
+                      ),
+                      comparison: { operator: "ge", threshold: constantOperand(5), upper: null },
                     },
                   ],
                 },
@@ -1063,7 +1093,7 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
             action: "sell",
             unit_scope: "inherit",
             unit_ids: [],
-            sizing: { mode: "all", shares: null, direction: "both", min_delta_unit: "amount" },
+            sizing: { mode: "all", value: null, direction: "both", min_delta_unit: "amount" },
             rule: {
               priority: 0,
               pricing: { mode: "previous_close", rank: null, price: null, value: null, offset_mode: "none", offset_value: "0" },
@@ -1082,6 +1112,19 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
       ],
     },
   };
+
+  vi.spyOn(api, "inspectGraph").mockImplementation(async (_wid, g) => {
+    const illegalDirect = g.edges.some(
+      (e) => e.source_node_id === "n-r1" && e.source_port_id === "incomputable" && e.target_node_id === "n-sell",
+    );
+    const illegalViaSort =
+      g.edges.some((e) => e.source_node_id === "n-r1" && e.source_port_id === "incomputable" && e.target_node_id === "n-sort") &&
+      g.edges.some((e) => e.source_node_id === "n-sort" && e.target_node_id === "n-sell");
+    const issues = illegalDirect || illegalViaSort
+      ? [{ code: "invalid" as const, message: "不可计算出口须经替代判断后方可进入交易节点", field: "edges", node_id: "n-sell" }]
+      : [];
+    return { valid: issues.length === 0, issues, warnings: [] };
+  });
 
   const { container, unmount } = render(
     <TooltipProvider>
@@ -1102,19 +1145,8 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
   const incPort = container.querySelector("[data-port-node='n-r1'][data-port-id='incomputable']") as HTMLElement;
   expect(incPort).not.toBeNull();
 
-  const viewport = container.querySelector("[data-canvas-viewport]") as HTMLElement;
-  fireEvent.pointerDown(incPort, { button: 0, clientX: 590, clientY: 140 });
-  fireEvent.pointerMove(viewport, { clientX: 700, clientY: 380 });
-  fireEvent.pointerUp(viewport, { button: 0, clientX: 700, clientY: 380 });
-  const quickMenu = screen.getByRole("menu", { name: "快捷添加节点" });
-  fireEvent.click(within(quickMenu).getByRole("menuitem", { name: "交易" }));
-  expect(screen.getByText(/6 节点 · 2 连线/)).toBeInTheDocument();
-
+  // 经排序接入交易节点时，由后端 /inspect 报告阻断校验问题并禁止保存
   const sellIn = container.querySelector("[data-port-node='n-sell'][data-port-id='in']") as HTMLElement;
-  fireEvent.pointerDown(incPort, { button: 0, clientX: 590, clientY: 140 });
-  fireEvent.pointerUp(sellIn, { button: 0, clientX: 860, clientY: 148 });
-  expect(screen.getByText(/6 节点 · 2 连线/)).toBeInTheDocument();
-
   const sortIn = container.querySelector("[data-port-node='n-sort'][data-port-id='in']") as HTMLElement;
   fireEvent.pointerDown(incPort, { button: 0, clientX: 590, clientY: 140 });
   fireEvent.pointerUp(sortIn, { button: 0, clientX: 640, clientY: 68 });
@@ -1129,7 +1161,14 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
   const sortOut = container.querySelector("[data-port-node='n-sort'][data-port-id='out']") as HTMLElement;
   fireEvent.pointerDown(sortOut, { button: 0, clientX: 812, clientY: 68 });
   fireEvent.pointerUp(sellIn, { button: 0, clientX: 860, clientY: 148 });
+  expect(screen.getByText(/6 节点 · 4 连线/)).toBeInTheDocument();
+  expect(await screen.findByText(/不可计算出口须经替代判断后方可进入交易节点/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "保存为新修订" })).toBeDisabled();
+
+  // 撤销绕行连线并改接替代判断节点 n-alt -> n-sell，校验通过后可保存重开
+  fireEvent.keyDown(window, { key: "z", ctrlKey: true });
   expect(screen.getByText(/6 节点 · 3 连线/)).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByText(/不可计算出口须经替代判断后方可进入交易节点/)).not.toBeInTheDocument());
 
   const altIn = container.querySelector("[data-port-node='n-alt'][data-port-id='in']") as HTMLElement;
   fireEvent.pointerDown(incPort, { button: 0, clientX: 590, clientY: 140 });
@@ -1172,6 +1211,7 @@ it("页面可将同一条件分流的两个出口连到同一并集与差集并�
         parameters: [],
         outputs: [{ name: "值", kind: "number" }],
         archived: false,
+        builtin: false,
       },
     ],
     total: 1,
@@ -1215,8 +1255,8 @@ it("页面可将同一条件分流的两个出口连到同一并集与差集并�
 
   const types: NodeType[] = [
     ...NODE_TYPES,
-    { kind: "route", name: "条件分流", category: "process", input_types: ["candidate", "position"], ports: [] },
-    { kind: "set", name: "集合运算", category: "process", input_types: ["candidate", "position"], ports: [] },
+    nt("route", "条件分流", "process", ["candidate", "position"]),
+    nt("set", "集合运算", "process", ["candidate", "position"]),
   ];
 
   const makeRule = (port_id: string, name: string, threshold: number) => ({
@@ -1228,15 +1268,17 @@ it("页面可将同一条件分流的两个出口连到同一并集与差集并�
       combine: "all" as const,
       items: [
         {
-          kind: "formula" as const,
-          use: {
-            formula_id: "f-ma",
-            outputs: ["值"],
-            parameters: {},
-            inputs: { period: "day" as const, adjustment: "none" as const, include_in_progress: false, window: 5 },
-          },
-          comparisons: { 值: { operator: "ge" as const, threshold: { kind: "constant" as const, value: threshold , unit: "number" as const}, upper: null } },
-          combine: "all" as const,
+          kind: "compare" as const,
+          left: formulaOperand(
+            {
+              formula_id: "f-ma",
+              outputs: ["值"],
+              parameters: {},
+              inputs: { period: "day" as const, adjustment: "none" as const, include_in_progress: false, window: 5 },
+            },
+            "值",
+          ),
+          comparison: { operator: "ge" as const, threshold: constantOperand(threshold), upper: null },
         },
       ],
     },
@@ -1360,9 +1402,9 @@ it("页面可将同一条件分流的两个出口连到同一并集与差集并�
 it("页面配置排序名次与得分分流及截取，保存重开后保留；切逐条件或改线丢失能力时即时告警并阻止保存", async () => {
   const types: NodeType[] = [
     ...NODE_TYPES,
-    { kind: "sort", name: "排序", category: "process", input_types: ["candidate", "position"], ports: [] },
-    { kind: "route", name: "条件分流", category: "process", input_types: ["candidate", "position"], ports: [] },
-    { kind: "take", name: "截取", category: "process", input_types: ["candidate", "position"], ports: [] },
+    nt("sort", "排序", "process", ["candidate", "position"]),
+    nt("route", "条件分流", "process", ["candidate", "position"]),
+    nt("take", "截取", "process", ["candidate", "position"]),
   ];
   vi.spyOn(api, "strategies").mockResolvedValue([
     {
@@ -1382,6 +1424,7 @@ it("页面配置排序名次与得分分流及截取，保存重开后保留；�
         parameters: [],
         outputs: [{ name: "分", kind: "number" }],
         archived: false,
+        builtin: false,
       },
     ],
     total: 1,
@@ -1430,12 +1473,15 @@ it("页面配置排序名次与得分分流及截取，保存重开后保留；�
               {
                 direction: "descending",
                 weight: 1,
-                use: {
-                  formula_id: "f-score",
-                  outputs: ["分"],
-                  parameters: {},
-                  inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 1 },
-                },
+                value: formulaOperand(
+                  {
+                    formula_id: "f-score",
+                    outputs: ["分"],
+                    parameters: {},
+                    inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 1 },
+                  },
+                  "分",
+                ),
               },
             ],
           },
@@ -1562,7 +1608,7 @@ it("页面配置排序名次与得分分流及截取，保存重开后保留；�
   expect(reopened.getByRole("button", { name: "保存为新修订" })).toBeDisabled();
 
   fireEvent.click(within(issueRegion).getByRole("button", { name: /须有本路径可用的排序依据/ }));
-  expect(await reopened.findByText(/上游路径未提供所需排序依据/)).toHaveTextContent(/高评分档.*排序得分/);
+  expect(reopened.container.querySelector("[data-panel-rule='rule-score'][data-rule-focused='true']")).toBeTruthy();
 
   const e2 = reopened.container.querySelector("[data-edge-id='e-2']") as HTMLElement;
   fireEvent.pointerDown(e2, { button: 0, clientX: 560, clientY: 140 });
@@ -1579,13 +1625,6 @@ it("页面配置排序名次与得分分流及截取，保存重开后保留；�
     expect(afterRewire).toHaveTextContent(/高评分档.*须有本路径可用的排序依据/);
   });
   expect(reopened.getByRole("button", { name: "保存为新修订" })).toBeDisabled();
-
-  const routeNode = reopened.container.querySelector("[data-canvas-node='n-route']") as HTMLElement;
-  fireEvent.pointerDown(routeNode, { button: 0, clientX: 680, clientY: 130 });
-  fireEvent.pointerUp(routeNode, { button: 0, clientX: 680, clientY: 130 });
-  const routeAlert = await reopened.findByText(/上游路径未提供所需排序依据/);
-  expect(routeAlert).toHaveTextContent(/原名次前二.*排序名次/);
-  expect(routeAlert).toHaveTextContent(/高评分档.*排序得分/);
 
   const directEdge = [...reopened.container.querySelectorAll("[data-edge-id]")].find(
     (el) => el.getAttribute("data-source-node") === "n-src" && el.getAttribute("data-target-node") === "n-route",
@@ -1624,6 +1663,7 @@ test("编辑器展示规则遮蔽非阻断警告且允许保存，调序后警�
         parameters: [],
         outputs: [{ name: "out", kind: "number" }],
         archived: false,
+        builtin: false,
       },
     ],
     total: 1,
@@ -1637,7 +1677,7 @@ test("编辑器展示规则遮蔽非阻断警告且允许保存，调序后警�
   }));
   const types: NodeType[] = [
     ...NODE_TYPES,
-    { kind: "route", name: "条件分流", category: "process", input_types: ["candidate", "position"], ports: [] },
+    nt("route", "条件分流", "process", ["candidate", "position"]),
   ];
   const makeRule = (port_id: string, name: string, threshold: number) => ({
     port_id,
@@ -1648,15 +1688,17 @@ test("编辑器展示规则遮蔽非阻断警告且允许保存，调序后警�
       combine: "all" as const,
       items: [
         {
-          kind: "formula" as const,
-          use: {
-            formula_id: "f",
-            outputs: ["out"],
-            parameters: {},
-            inputs: { period: "day" as const, adjustment: "none" as const, include_in_progress: false, window: 10 },
-          },
-          comparisons: { out: { operator: "ge" as const, threshold: { kind: "constant" as const, value: threshold , unit: "number" as const}, upper: null } },
-          combine: "all" as const,
+          kind: "compare" as const,
+          left: formulaOperand(
+            {
+              formula_id: "f",
+              outputs: ["out"],
+              parameters: {},
+              inputs: { period: "day" as const, adjustment: "none" as const, include_in_progress: false, window: 10 },
+            },
+            "out",
+          ),
+          comparison: { operator: "ge" as const, threshold: constantOperand(threshold), upper: null },
         },
       ],
     },
@@ -1763,7 +1805,7 @@ it("点击连线不再打开侧栏，并支持画布快捷删除、右键删除�
 
   const types: NodeType[] = [
     ...NODE_TYPES,
-    { kind: "take", name: "截取", category: "process", input_types: ["candidate"], ports: [] },
+    nt("take", "截取", "process", ["candidate"]),
   ];
 
   const rev: Revision = {
@@ -1874,14 +1916,14 @@ it("按触发、获取、处理、执行组织四类菜单，支持出口加号�
   });
 
   const types: NodeType[] = [
-    { kind: "trigger", name: "触发入口", category: "trigger", input_types: [], ports: [] },
-    { kind: "source", name: "选股来源", category: "fetch", input_types: [], ports: [] },
-    { kind: "positions", name: "读取持仓", category: "fetch", input_types: [], ports: [] },
-    { kind: "route", name: "条件分流", category: "process", input_types: ["candidate", "position"], ports: [] },
-    { kind: "set", name: "集合运算", category: "process", input_types: ["candidate", "position"], ports: [] },
-    { kind: "sort", name: "排序", category: "process", input_types: ["candidate", "position"], ports: [] },
-    { kind: "take", name: "截取", category: "process", input_types: ["candidate", "position"], ports: [] },
-    { kind: "trade", name: "交易", category: "action", input_types: ["stocks"], ports: [] },
+    nt("trigger", "触发入口", "trigger", []),
+    nt("source", "选股来源", "fetch", []),
+    nt("positions", "读取持仓", "fetch", []),
+    nt("route", "条件分流", "process", ["candidate", "position"]),
+    nt("set", "集合运算", "process", ["candidate", "position"]),
+    nt("sort", "排序", "process", ["candidate", "position"]),
+    nt("take", "截取", "process", ["candidate", "position"]),
+    nt("trade", "交易", "action", ["stocks"]),
   ];
 
   const rev: Revision = {
@@ -2092,9 +2134,9 @@ it("未完成草稿自动暂存不产生正式修订，重开恢复未保存草�
   }));
 
   const types: NodeType[] = [
-    { kind: "trigger", name: "触发入口", category: "trigger", input_types: [], ports: [] },
-    { kind: "source", name: "选股来源", category: "fetch", input_types: [], ports: [] },
-    { kind: "trade", name: "交易", category: "action", input_types: ["stocks"], ports: [] },
+    nt("trigger", "触发入口", "trigger", []),
+    nt("source", "选股来源", "fetch", []),
+    nt("trade", "交易", "action", ["stocks"]),
   ];
 
   const { container, unmount } = render(

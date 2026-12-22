@@ -7,7 +7,17 @@ import pytest
 
 from contracts.common import PositionKey, Problem, Rejected, Security
 from contracts.data import Bar, History, InputSpec, Quote, Stamp
-from contracts.formulas import Definition, Dependencies, FormulaSnapshot, FormulaUse, Output, PositionContext
+from contracts.formulas import (
+    CompareCondition,
+    ConstantValue,
+    Definition,
+    Dependencies,
+    FormulaOutputValue,
+    FormulaSnapshot,
+    FormulaUse,
+    Output,
+    PositionContext,
+)
 from contracts.ledger import Position, Unit, UnitConfig
 from contracts.sources import SourceResult
 from contracts.workflows import (
@@ -15,7 +25,6 @@ from contracts.workflows import (
     ConditionGroup,
     ConstantOperand,
     Edge,
-    FormulaCondition,
     Graph,
     Member,
     PositionsNode,
@@ -174,11 +183,11 @@ def test_difference_does_not_reintroduce_skipped_member_and_api_keeps_reason(wor
     app.state.workflows = svc
     app.include_router(router)
     client = TestClient(app)
-    url = f"/api/workbench/results/{states['first'].result_id}"
-    assert client.get(url + "/members", params={"port_id": "rule-1"}).json()["items"] == []
-    assert client.get(url + "/members", params={"port_id": "other"}).json()["total"] == 1
-    assert client.get(url + "/rejected-members").status_code == 404
-    skipped = client.get(url + "/skipped-members", params={"port_id": "rule-1"}).json()
+    base = f"/api/workbench/runs/{run.run_id}/nodes/first/ports"
+    assert client.get(f"{base}/rule-1/members").json()["items"] == []
+    assert client.get(f"{base}/other/members").json()["total"] == 1
+    assert client.get(f"/api/workbench/results/{states['first'].result_id}/rejected-members").status_code == 404
+    skipped = client.get(f"{base}/rule-1/skipped-members").json()
     assert skipped["total"] == 1
     assert skipped["items"][0]["problem"]["message"] == "缺少现价"
     assert skipped["items"][0]["problem"]["node_id"] == "first"
@@ -330,10 +339,9 @@ def test_skipped_quote_deadline_does_not_expire_valid_members(missing_first: boo
                 ConditionGroup(
                     "all",
                     (
-                        FormulaCondition(
-                            snapshot.use,
-                            {name: Comparison("ge", ConstantOperand(0), None) for name in snapshot.use.outputs},
-                            "all",
+                        CompareCondition(
+                            FormulaOutputValue(snapshot.use, snapshot.use.outputs[0]),
+                            Comparison("ge", ConstantOperand(0), None),
                         ),
                     ),
                 ),
@@ -411,12 +419,16 @@ def test_independent_rule_order_and_unknown_rule_do_not_change_quote_reads_or_va
     price_rule = RouteRule(
         "price",
         "现价",
-        ConditionGroup("all", (FormulaCondition(price.use, {"结果": Comparison("ge", ConstantOperand(1))}, "all"),)),
+        ConditionGroup(
+            "all", (CompareCondition(FormulaOutputValue(price.use, "结果"), Comparison("ge", ConstantOperand(1))),)
+        ),
     )
     high_rule = RouteRule(
         "high",
         "最高价",
-        ConditionGroup("all", (FormulaCondition(high.use, {"结果": Comparison("ge", ConstantOperand(1))}, "all"),)),
+        ConditionGroup(
+            "all", (CompareCondition(FormulaOutputValue(high.use, "结果"), Comparison("ge", ConstantOperand(1))),)
+        ),
     )
     members = (_member(SEC),)
     evidence = Evidence(NOW + timedelta(seconds=180))
@@ -503,7 +515,8 @@ def test_all_ten_positions_missing_ma60_publish_incomputable_and_rejudge_by_held
                 "rule-1",
                 "高于均线",
                 ConditionGroup(
-                    "all", (FormulaCondition(ma60_use, {"均线": Comparison("gt", ConstantOperand(0))}, "all"),)
+                    "all",
+                    (CompareCondition(FormulaOutputValue(ma60_use, "均线"), Comparison("gt", ConstantOperand(0))),),
                 ),
             ),
         ),
@@ -517,7 +530,8 @@ def test_all_ten_positions_missing_ma60_publish_incomputable_and_rejudge_by_held
                 "rule-1",
                 "持有满5日",
                 ConditionGroup(
-                    "all", (FormulaCondition(held_use, {"持有天数": Comparison("ge", ConstantOperand(5))}, "all"),)
+                    "all",
+                    (CompareCondition(FormulaOutputValue(held_use, "持有天数"), Comparison("ge", ConstantOperand(5))),),
                 ),
             ),
         ),
@@ -525,7 +539,7 @@ def test_all_ten_positions_missing_ma60_publish_incomputable_and_rejudge_by_held
         show_other=True,
         show_incomputable=False,
     )
-    sort_ma60 = SortNode("sort", "single", (SortTerm(ma60_use, "descending", 1),))
+    sort_ma60 = SortNode("sort", "single", (SortTerm(FormulaOutputValue(ma60_use, "均线"), "descending", 1),))
     graph = Graph(
         (
             _n("pos", PositionsNode("positions", ("u1",))),
@@ -618,7 +632,8 @@ def test_mixed_union_and_pure_constant_rejudge_enforce_runtime_trade_eligibility
                 "rule-1",
                 "均线",
                 ConditionGroup(
-                    "all", (FormulaCondition(ma60_use, {"均线": Comparison("gt", ConstantOperand(0))}, "all"),)
+                    "all",
+                    (CompareCondition(FormulaOutputValue(ma60_use, "均线"), Comparison("gt", ConstantOperand(0))),),
                 ),
             ),
         ),
@@ -632,7 +647,8 @@ def test_mixed_union_and_pure_constant_rejudge_enforce_runtime_trade_eligibility
                 "rule-1",
                 "正常路径",
                 ConditionGroup(
-                    "all", (FormulaCondition(held_use, {"持有天数": Comparison("ge", ConstantOperand(5))}, "all"),)
+                    "all",
+                    (CompareCondition(FormulaOutputValue(held_use, "持有天数"), Comparison("ge", ConstantOperand(5))),),
                 ),
             ),
         ),
@@ -645,7 +661,8 @@ def test_mixed_union_and_pure_constant_rejudge_enforce_runtime_trade_eligibility
                 "rule-1",
                 "纯常量",
                 ConditionGroup(
-                    "all", (FormulaCondition(const_use, {"常量": Comparison("gt", ConstantOperand(0))}, "all"),)
+                    "all",
+                    (CompareCondition(FormulaOutputValue(const_use, "常量"), Comparison("gt", ConstantOperand(0))),),
                 ),
             ),
         ),
@@ -708,7 +725,8 @@ def test_public_failures_abort_route_without_publishing_incomputable_port(workfl
                     "rule-1",
                     "主条件",
                     ConditionGroup(
-                        "all", (FormulaCondition(ma_use, {"均线": Comparison("gt", ConstantOperand(0))}, "all"),)
+                        "all",
+                        (CompareCondition(FormulaOutputValue(ma_use, "均线"), Comparison("gt", ConstantOperand(0))),),
                     ),
                 ),
             ),
@@ -722,7 +740,8 @@ def test_public_failures_abort_route_without_publishing_incomputable_port(workfl
                     "rule-1",
                     "替代",
                     ConditionGroup(
-                        "all", (FormulaCondition(ma_use, {"均线": Comparison("gt", ConstantOperand(1))}, "all"),)
+                        "all",
+                        (CompareCondition(FormulaOutputValue(ma_use, "均线"), Comparison("gt", ConstantOperand(1))),),
                     ),
                 ),
             ),
@@ -795,7 +814,7 @@ def test_public_failures_abort_route_without_publishing_incomputable_port(workfl
                 "rule-1",
                 "主条件",
                 ConditionGroup(
-                    "all", (FormulaCondition(use, {out_name: Comparison("gt", ConstantOperand(0))}, "all"),)
+                    "all", (CompareCondition(FormulaOutputValue(use, out_name), Comparison("gt", ConstantOperand(0))),)
                 ),
             ),
         ),
@@ -809,7 +828,8 @@ def test_public_failures_abort_route_without_publishing_incomputable_port(workfl
                 "rule-1",
                 "替代",
                 ConditionGroup(
-                    "all", (FormulaCondition(held_use, {"持有天数": Comparison("ge", ConstantOperand(1))}, "all"),)
+                    "all",
+                    (CompareCondition(FormulaOutputValue(held_use, "持有天数"), Comparison("ge", ConstantOperand(1))),),
                 ),
             ),
         ),
@@ -893,7 +913,8 @@ def test_nested_route_incomputable_port_does_not_leak_upstream_unknown_members(w
                 "rule-1",
                 "均线达标",
                 ConditionGroup(
-                    "all", (FormulaCondition(ma60_use, {"均线": Comparison("gt", ConstantOperand(0))}, "all"),)
+                    "all",
+                    (CompareCondition(FormulaOutputValue(ma60_use, "均线"), Comparison("gt", ConstantOperand(0))),),
                 ),
             ),
         ),
@@ -906,7 +927,8 @@ def test_nested_route_incomputable_port_does_not_leak_upstream_unknown_members(w
                 "rule-1",
                 "量比达标",
                 ConditionGroup(
-                    "all", (FormulaCondition(vol_use, {"量比": Comparison("gt", ConstantOperand(0))}, "all"),)
+                    "all",
+                    (CompareCondition(FormulaOutputValue(vol_use, "量比"), Comparison("gt", ConstantOperand(0))),),
                 ),
             ),
         ),
@@ -920,7 +942,8 @@ def test_nested_route_incomputable_port_does_not_leak_upstream_unknown_members(w
                 "rule-1",
                 "持有重判",
                 ConditionGroup(
-                    "all", (FormulaCondition(held_use, {"持有天数": Comparison("ge", ConstantOperand(5))}, "all"),)
+                    "all",
+                    (CompareCondition(FormulaOutputValue(held_use, "持有天数"), Comparison("ge", ConstantOperand(5))),),
                 ),
             ),
         ),
@@ -991,7 +1014,9 @@ def test_all_unknown_take_and_set_stay_partial_for_downstream_union_and_intersec
             RouteRule(
                 "rule-1",
                 "满足",
-                ConditionGroup("all", (FormulaCondition(use, {"out": Comparison("ge", ConstantOperand(0))}, "all"),)),
+                ConditionGroup(
+                    "all", (CompareCondition(FormulaOutputValue(use, "out"), Comparison("ge", ConstantOperand(0))),)
+                ),
             ),
         ),
         match_mode="exclusive",
@@ -1008,7 +1033,17 @@ def test_all_unknown_take_and_set_stay_partial_for_downstream_union_and_intersec
             _n("i_definitive_exclude", SetNode("set", "intersection")),
             _n("diff_all_unknown", SetNode("set", "difference")),
             _n("u_after_diff", SetNode("set", "union")),
-            _n("buy_union", TradeNode("trade", "buy", "fixed", ("u1",), TradeSizing("fixed_shares", 100), buy_rule)),
+            _n(
+                "buy_union",
+                TradeNode(
+                    "trade",
+                    "buy",
+                    "fixed",
+                    ("u1",),
+                    TradeSizing("fixed_shares", ConstantValue(float(100), "shares")),
+                    buy_rule,
+                ),
+            ),
         ),
         (
             Edge("e0", "s1", "out", "r1", "in", "data"),
@@ -1068,7 +1103,9 @@ def test_difference_subtrahend_unknown_keeps_minuend_metadata_and_never_emits_tr
             RouteRule(
                 "rule-1",
                 "满足",
-                ConditionGroup("all", (FormulaCondition(use, {"out": Comparison("ge", ConstantOperand(0))}, "all"),)),
+                ConditionGroup(
+                    "all", (CompareCondition(FormulaOutputValue(use, "out"), Comparison("ge", ConstantOperand(0))),)
+                ),
             ),
         ),
         match_mode="exclusive",
@@ -1171,12 +1208,16 @@ def test_same_route_multi_ports_into_same_set_fanout_nested_and_empty_merges(wor
             RouteRule(
                 "tier-20",
                 "高档",
-                ConditionGroup("all", (FormulaCondition(use, {"out": Comparison("ge", ConstantOperand(20))}, "all"),)),
+                ConditionGroup(
+                    "all", (CompareCondition(FormulaOutputValue(use, "out"), Comparison("ge", ConstantOperand(20))),)
+                ),
             ),
             RouteRule(
                 "tier-10",
                 "中档",
-                ConditionGroup("all", (FormulaCondition(use, {"out": Comparison("ge", ConstantOperand(10))}, "all"),)),
+                ConditionGroup(
+                    "all", (CompareCondition(FormulaOutputValue(use, "out"), Comparison("ge", ConstantOperand(10))),)
+                ),
             ),
         ),
         match_mode="exclusive",
@@ -1189,7 +1230,9 @@ def test_same_route_multi_ports_into_same_set_fanout_nested_and_empty_merges(wor
             RouteRule(
                 "ultra",
                 "超高档",
-                ConditionGroup("all", (FormulaCondition(use, {"out": Comparison("ge", ConstantOperand(50))}, "all"),)),
+                ConditionGroup(
+                    "all", (CompareCondition(FormulaOutputValue(use, "out"), Comparison("ge", ConstantOperand(50))),)
+                ),
             ),
         ),
         match_mode="exclusive",
@@ -1200,7 +1243,9 @@ def test_same_route_multi_ports_into_same_set_fanout_nested_and_empty_merges(wor
             RouteRule(
                 "hit",
                 "命中",
-                ConditionGroup("all", (FormulaCondition(use, {"out": Comparison("ge", ConstantOperand(0))}, "all"),)),
+                ConditionGroup(
+                    "all", (CompareCondition(FormulaOutputValue(use, "out"), Comparison("ge", ConstantOperand(0))),)
+                ),
             ),
         ),
         match_mode="exclusive",
@@ -1217,7 +1262,17 @@ def test_same_route_multi_ports_into_same_set_fanout_nested_and_empty_merges(wor
             _n("i_same", SetNode("set", "intersection")),
             _n("d_same", SetNode("set", "difference")),
             _n("u_with_empties", SetNode("set", "union")),
-            _n("buy", TradeNode("trade", "buy", "fixed", ("u1",), TradeSizing("fixed_shares", 100), buy_rule)),
+            _n(
+                "buy",
+                TradeNode(
+                    "trade",
+                    "buy",
+                    "fixed",
+                    ("u1",),
+                    TradeSizing("fixed_shares", ConstantValue(float(100), "shares")),
+                    buy_rule,
+                ),
+            ),
         ),
         (
             Edge("e0", "src_main", "out", "r1", "in", "data"),
@@ -1297,7 +1352,8 @@ def test_position_multipath_merge_no_share_inflation_and_distinct_units_preserve
                 "r-long",
                 "持有>=5日",
                 ConditionGroup(
-                    "all", (FormulaCondition(held_use, {"持有天数": Comparison("ge", ConstantOperand(5))}, "all"),)
+                    "all",
+                    (CompareCondition(FormulaOutputValue(held_use, "持有天数"), Comparison("ge", ConstantOperand(5))),),
                 ),
             ),
         ),
@@ -1310,7 +1366,8 @@ def test_position_multipath_merge_no_share_inflation_and_distinct_units_preserve
                 "r-mid",
                 "持有>=3日",
                 ConditionGroup(
-                    "all", (FormulaCondition(held_use, {"持有天数": Comparison("ge", ConstantOperand(3))}, "all"),)
+                    "all",
+                    (CompareCondition(FormulaOutputValue(held_use, "持有天数"), Comparison("ge", ConstantOperand(3))),),
                 ),
             ),
         ),
@@ -1405,7 +1462,7 @@ def test_unknown_members_do_not_consume_take_slots_and_intersection_preserves_re
                 "rule-1",
                 "均线",
                 ConditionGroup(
-                    "all", (FormulaCondition(ma_use, {"均线": Comparison("gt", ConstantOperand(0))}, "all"),)
+                    "all", (CompareCondition(FormulaOutputValue(ma_use, "均线"), Comparison("gt", ConstantOperand(0))),)
                 ),
             ),
         ),
@@ -1419,7 +1476,8 @@ def test_unknown_members_do_not_consume_take_slots_and_intersection_preserves_re
                 "rule-1",
                 "持有",
                 ConditionGroup(
-                    "all", (FormulaCondition(held_use, {"持有天数": Comparison("ge", ConstantOperand(5))}, "all"),)
+                    "all",
+                    (CompareCondition(FormulaOutputValue(held_use, "持有天数"), Comparison("ge", ConstantOperand(5))),),
                 ),
             ),
         ),
@@ -1432,7 +1490,8 @@ def test_unknown_members_do_not_consume_take_slots_and_intersection_preserves_re
                 "rule-1",
                 "纯常量",
                 ConditionGroup(
-                    "all", (FormulaCondition(const_use, {"常量": Comparison("gt", ConstantOperand(0))}, "all"),)
+                    "all",
+                    (CompareCondition(FormulaOutputValue(const_use, "常量"), Comparison("gt", ConstantOperand(0))),),
                 ),
             ),
         ),

@@ -96,6 +96,14 @@ it("先显示原单要点，各明细进入视口后才读取", async () => {
     filled_amount: "10000.00",
     calculated_fee: "5.00",
     environment: "live",
+    remaining_shares: 200,
+    actions: {
+      can_cancel: true,
+      cancel_blocked_reason: null,
+      can_query: true,
+      can_add_evidence: true,
+      is_unknown: false,
+    },
   };
   vi.spyOn(api, "orders").mockResolvedValue({ ...EMPTY_PAGE, items: [order], total: 1 });
   vi.spyOn(api, "orderSummary").mockResolvedValue({
@@ -140,6 +148,14 @@ it("阻挡链接能打开已核对且已离开队列的原单", async () => {
     filled_amount: "1000",
     calculated_fee: "5",
     environment: "live",
+    remaining_shares: 0,
+    actions: {
+      can_cancel: false,
+      cancel_blocked_reason: "当前终态为「已全部成交」，无需撤单",
+      can_query: false,
+      can_add_evidence: false,
+      is_unknown: false,
+    },
   };
   vi.spyOn(api, "orders").mockResolvedValue(EMPTY_PAGE);
   vi.spyOn(api, "order").mockResolvedValue(order);
@@ -152,7 +168,7 @@ it("阻挡链接能打开已核对且已离开队列的原单", async () => {
 
   expect(await screen.findByText(/券商编号 00572/)).toBeInTheDocument();
   expect(screen.getByText(/当前不在左侧筛选队列中/)).toBeInTheDocument();
-  expect(screen.getByText(/撤单不可用：当前终态为「全部成交」/)).toBeInTheDocument();
+  expect(screen.getByText(/当前终态为「已全部成交」/)).toBeInTheDocument();
 });
 
 it("支持左栏状态导航与搜索筛选、展示执行进度与成交汇总及证据时间线", async () => {
@@ -169,6 +185,14 @@ it("支持左栏状态导航与搜索筛选、展示执行进度与成交汇总�
     filled_amount: "0",
     calculated_fee: "0",
     environment: "live",
+    remaining_shares: 300,
+    actions: {
+      can_cancel: false,
+      cancel_blocked_reason: "尚未确认终端已受理，请先查询或补录证据",
+      can_query: true,
+      can_add_evidence: true,
+      is_unknown: true,
+    },
   };
   const reconciledOrder: Order = {
     order_id: "ord-done-02",
@@ -183,6 +207,14 @@ it("支持左栏状态导航与搜索筛选、展示执行进度与成交汇总�
     filled_amount: "30015.00",
     calculated_fee: "12.80",
     environment: "live",
+    remaining_shares: 0,
+    actions: {
+      can_cancel: false,
+      cancel_blocked_reason: "当前终态为「已全部成交」，无需撤单",
+      can_query: false,
+      can_add_evidence: false,
+      is_unknown: false,
+    },
   };
   const fills: BookedFill[] = [
     {
@@ -283,6 +315,14 @@ it("按原身份查询与通过 ConfirmDialog 确认撤单（不使用 window.co
     filled_amount: "10000.00",
     calculated_fee: "5.00",
     environment: "live",
+    remaining_shares: 200,
+    actions: {
+      can_cancel: true,
+      cancel_blocked_reason: null,
+      can_query: true,
+      can_add_evidence: true,
+      is_unknown: false,
+    },
   };
   let currentOrder = openOrder;
 
@@ -301,7 +341,15 @@ it("按原身份查询与通过 ConfirmDialog 确认撤单（不使用 window.co
 
   const querySpy = vi.spyOn(api, "queryOrder").mockImplementation(async () => currentOrder);
   const cancelSpy = vi.spyOn(api, "cancelOrder").mockImplementation(async () => {
-    currentOrder = { ...currentOrder, cancel_state: "requested" };
+    currentOrder = {
+      ...currentOrder,
+      cancel_state: "requested",
+      actions: {
+        ...currentOrder.actions!,
+        can_cancel: false,
+        cancel_blocked_reason: "撤单请求在途中，暂不可重复发起",
+      },
+    };
     return currentOrder;
   });
 
@@ -338,6 +386,14 @@ it("在右侧 Sheet 抽屉中补录券商证据，并在 commit_unknown 后沿�
     filled_amount: "0",
     calculated_fee: "0",
     environment: "live",
+    remaining_shares: 300,
+    actions: {
+      can_cancel: false,
+      cancel_blocked_reason: "尚未确认终端已受理，请先查询或补录证据",
+      can_query: true,
+      can_add_evidence: true,
+      is_unknown: true,
+    },
   };
   let currentOrder = needsOrder;
   const submitted: { key: string; body: EvidenceInput }[] = [];
@@ -512,6 +568,13 @@ it("模拟原单详情展示撮合依据、竞价跳过与不可用行情时间�
     effective_at: "2026-11-20T01:18:00+00:00",
     remaining_shares: 1200,
     waiting_reason: "对手盘不足，余量 1,200 股继续挂单等待",
+    actions: {
+      can_cancel: true,
+      cancel_blocked_reason: null,
+      can_query: false,
+      can_add_evidence: false,
+      is_unknown: false,
+    },
   };
   const matches: SimulatedMatch[] = [
     {
@@ -641,6 +704,13 @@ it("模拟原单详情展示撮合依据、竞价跳过与不可用行情时间�
     reconciliation: "reconciled",
     remaining_shares: 0,
     waiting_reason: null,
+    actions: {
+      can_cancel: false,
+      cancel_blocked_reason: "当前终态为「已撤余量」，无需撤单",
+      can_query: false,
+      can_add_evidence: false,
+      is_unknown: false,
+    },
   });
 
   render(<ExecutionPage />);

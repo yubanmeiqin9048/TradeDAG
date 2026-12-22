@@ -21,6 +21,7 @@ from contracts.formulas import (
     FormulaUse,
     SetStatValue,
     ValueSpec,
+    iter_value_spec_uses,
 )
 from contracts.workflows import (
     ROUTE_INCOMPUTABLE_PORT_ID,
@@ -32,7 +33,6 @@ from contracts.workflows import (
     ComputeNode,
     Condition,
     ConditionHistoryRecord,
-    FormulaCondition,
     Member,
     RouteNode,
     RouteRule,
@@ -71,46 +71,11 @@ def has_stateful_rules(config: RouteNode) -> bool:
     return any(rule_is_stateful(rule) for rule in config.rules)
 
 
-def _iter_value_spec_formula_uses(spec: ValueSpec) -> Iterator[FormulaUse]:
-    if isinstance(spec, FormulaOutputValue):
-        yield spec.use
-        for param in spec.use.parameters.values():
-            if not isinstance(param, (int, float)):
-                yield from _iter_value_spec_formula_uses(param)
-        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
-            yield from _iter_value_spec_formula_uses(spec.fallback)
-    elif isinstance(spec, SetStatValue):
-        if spec.target is not None:
-            yield from _iter_value_spec_formula_uses(spec.target)
-        if spec.condition is not None:
-            for cond in iter_conditions(spec.condition):
-                yield from _iter_condition_formula_uses(cond)
-        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
-            yield from _iter_value_spec_formula_uses(spec.fallback)
-    elif (
-        isinstance(spec, (FieldRefValue, ExpressionValue))
-        and spec.fallback is not None
-        and not isinstance(spec.fallback, (int, float))
-    ):
-        yield from _iter_value_spec_formula_uses(spec.fallback)
-
-
 def _iter_condition_formula_uses(cond: Condition) -> Iterator[FormulaUse]:
-    if isinstance(cond, FormulaCondition):
-        yield cond.use
-        for param in cond.use.parameters.values():
-            if not isinstance(param, (int, float)):
-                yield from _iter_value_spec_formula_uses(param)
-        for comp in cond.comparisons.values():
-            yield from _iter_value_spec_formula_uses(comp.threshold)
-            if comp.upper is not None:
-                yield from _iter_value_spec_formula_uses(comp.upper)
-        return
-    if isinstance(cond, CompareCondition):
-        yield from _iter_value_spec_formula_uses(cond.left)
-        yield from _iter_value_spec_formula_uses(cond.comparison.threshold)
-        if cond.comparison.upper is not None:
-            yield from _iter_value_spec_formula_uses(cond.comparison.upper)
+    yield from iter_value_spec_uses(cond.left)
+    yield from iter_value_spec_uses(cond.comparison.threshold)
+    if cond.comparison.upper is not None:
+        yield from iter_value_spec_uses(cond.comparison.upper)
 
 
 def _iter_value_spec_computed_refs(
@@ -119,7 +84,7 @@ def _iter_value_spec_computed_refs(
     if isinstance(spec, FieldRefValue):
         if spec.namespace == "computed":
             yield (spec.source_node_id, spec.field)
-        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+        if spec.fallback is not None:
             yield from _iter_value_spec_computed_refs(spec.fallback, known_computed_names)
     elif isinstance(spec, ExpressionValue):
         if known_computed_names:
@@ -136,13 +101,12 @@ def _iter_value_spec_computed_refs(
                 for var in sel.deps.variable_fields:
                     if var in known_computed_names:
                         yield (None, var)
-        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+        if spec.fallback is not None:
             yield from _iter_value_spec_computed_refs(spec.fallback, known_computed_names)
     elif isinstance(spec, FormulaOutputValue):
         for param in spec.use.parameters.values():
-            if not isinstance(param, (int, float)):
-                yield from _iter_value_spec_computed_refs(param, known_computed_names)
-        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+            yield from _iter_value_spec_computed_refs(param, known_computed_names)
+        if spec.fallback is not None:
             yield from _iter_value_spec_computed_refs(spec.fallback, known_computed_names)
     elif isinstance(spec, SetStatValue):
         if spec.target is not None:
@@ -150,27 +114,18 @@ def _iter_value_spec_computed_refs(
         if spec.condition is not None:
             for cond in iter_conditions(spec.condition):
                 yield from _iter_condition_computed_refs(cond, known_computed_names)
-        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+        if spec.fallback is not None:
             yield from _iter_value_spec_computed_refs(spec.fallback, known_computed_names)
 
 
 def _iter_condition_computed_refs(
     cond: Condition, known_computed_names: AbstractSet[str]
 ) -> Iterator[tuple[str | None, str]]:
-    if isinstance(cond, FormulaCondition):
-        for param in cond.use.parameters.values():
-            if not isinstance(param, (int, float)):
-                yield from _iter_value_spec_computed_refs(param, known_computed_names)
-        for comp in cond.comparisons.values():
-            yield from _iter_value_spec_computed_refs(comp.threshold, known_computed_names)
-            if comp.upper is not None:
-                yield from _iter_value_spec_computed_refs(comp.upper, known_computed_names)
-        return
-    if isinstance(cond, CompareCondition):
-        yield from _iter_value_spec_computed_refs(cond.left, known_computed_names)
-        yield from _iter_value_spec_computed_refs(cond.comparison.threshold, known_computed_names)
-        if cond.comparison.upper is not None:
-            yield from _iter_value_spec_computed_refs(cond.comparison.upper, known_computed_names)
+    assert isinstance(cond, CompareCondition)
+    yield from _iter_value_spec_computed_refs(cond.left, known_computed_names)
+    yield from _iter_value_spec_computed_refs(cond.comparison.threshold, known_computed_names)
+    if cond.comparison.upper is not None:
+        yield from _iter_value_spec_computed_refs(cond.comparison.upper, known_computed_names)
 
 
 def _rule_formula_uses(rule: RouteRule) -> tuple[str, ...]:
@@ -243,16 +198,15 @@ def _collect_upstream_compute_basis(
             item = defs_by_key[key]
             compute_defs[f"{cid}:{resolved_name}"] = to_jsonable_python(item)
             if isinstance(item, ComputedField):
-                extra_use_keys.extend(dump(u) for u in _iter_value_spec_formula_uses(item.value))
+                extra_use_keys.extend(dump(u) for u in iter_value_spec_uses(item.value))
                 pending.extend(_iter_value_spec_computed_refs(item.value, known_names))
             elif isinstance(item, ComputedFormulaOutputs):
                 extra_use_keys.append(dump(item.use))
                 for param in item.use.parameters.values():
-                    if not isinstance(param, (int, float)):
-                        extra_use_keys.extend(dump(u) for u in _iter_value_spec_formula_uses(param))
-                        pending.extend(_iter_value_spec_computed_refs(param, known_names))
-                if item.fallback is not None and not isinstance(item.fallback, (int, float)):
-                    extra_use_keys.extend(dump(u) for u in _iter_value_spec_formula_uses(item.fallback))
+                    extra_use_keys.extend(dump(u) for u in iter_value_spec_uses(param))
+                    pending.extend(_iter_value_spec_computed_refs(param, known_names))
+                if item.fallback is not None:
+                    extra_use_keys.extend(dump(u) for u in iter_value_spec_uses(item.fallback))
                     pending.extend(_iter_value_spec_computed_refs(item.fallback, known_names))
     return compute_defs, tuple(dict.fromkeys(extra_use_keys))
 

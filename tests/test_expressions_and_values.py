@@ -135,13 +135,13 @@ def test_trailing_unnamed_condition_works_alongside_named_outputs() -> None:
     hist = _bars([10, 10, 10, 10, 10, 10, 10, 10, 10, 10])
     inputs = FormulaInputs(SEC, hist, _quote(10.5), None)
 
-    use_num = FormulaUse("f-dual", ("均线", "偏离"), {"N": 5}, SPEC)
+    use_num = FormulaUse("f-dual", ("均线", "偏离"), {"N": ConstantValue(5)}, SPEC)
     snap_num = FormulaSnapshot("s1", "r1", definition, use_num)
     out = evaluate(snap_num, inputs)
     assert out["均线"] == pytest.approx(10.0)
     assert out["偏离"] == pytest.approx(0.05)
 
-    use_sig = FormulaUse("f-dual", (), {"N": 5}, SPEC)
+    use_sig = FormulaUse("f-dual", (), {"N": ConstantValue(5)}, SPEC)
     snap_sig = FormulaSnapshot("s2", "r1", definition, use_sig)
     assert matches(snap_sig, inputs) is True
     assert matches(snap_sig, replace(inputs, current=_quote(9.5))) is False

@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { planQueryOptions, queryKeys, statusQueryOptions } from "@/api/queries";
+import { PENDING_TOPICS, PLAN_TOPICS, planQueryOptions, queryKeys, statusQueryOptions } from "@/api/queries";
 import { api, type Plan, type Unit, type Workflow } from "@/api/resources";
 import { EnvironmentFilterControl } from "@/components/environment-filter";
 import { SecurityLabel, securityText } from "@/components/security-label";
@@ -35,7 +35,6 @@ import { Tip } from "@/components/ui/tooltip";
 import { useEnvironmentFilter } from "@/hooks/use-environment-filter";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useNow } from "@/hooks/use-now";
-import { sumDecimal } from "@/lib/decimal";
 import { beijingTime, decimal, secondsLeft, shares, shortId, yuan } from "@/lib/format";
 import { ENVIRONMENT_LABEL, RUN_STATUS, SEND_STATE, SERVICE, SIDE, type Tone } from "@/lib/labels";
 import { workbenchQueryOptions } from "@/lib/query";
@@ -43,7 +42,6 @@ import { cn } from "@/lib/utils";
 
 import { OtherDetail, PlanDetail, PlanDetailSkeleton } from "./pending/detail-panel";
 import {
-  beijingDay,
   countdown,
   deadlineText,
   EnvironmentPill,
@@ -59,8 +57,6 @@ import {
   type QueueFilter,
 } from "./pending/helpers";
 
-const PENDING_CHANGES = { topics: ["plans", "orders", "runs", "account", "workflows"] } as const;
-const PLAN_CHANGES = { topics: ["plans"] } as const;
 const PENDING_OVERVIEW_STRIP_CLASS =
   "grid flex-none grid-cols-2 border-b border-border-soft bg-inset/75 sm:grid-cols-4 [&>*:nth-child(even)]:border-l [&>*:nth-child(even)]:border-border-soft [&>*:nth-child(n+3)]:border-t [&>*:nth-child(n+3)]:border-border-soft sm:[&>*:nth-child(n+3)]:border-t-0 sm:[&>*+*]:border-l sm:[&>*+*]:border-border-soft";
 const PENDING_ADAPTIVE_FILTER_BAR_CLASS =
@@ -126,7 +122,7 @@ export function PendingPage() {
     ...workbenchQueryOptions({
       queryKey: queryKeys.pending.overview(environment),
       queryFn: (s) => api.pending(environment ? { environment } : undefined, s),
-      topics: PENDING_CHANGES.topics,
+      topics: PENDING_TOPICS,
     }),
     placeholderData: keepPreviousData,
   });
@@ -162,9 +158,7 @@ export function PendingPage() {
   const expired = data?.invalid_plans ?? [];
   const unknown = data?.unknown_orders ?? [];
   const evidence = data?.evidence_orders ?? [];
-  const runs = [...(data?.failed_runs ?? []), ...(data?.timed_out_runs ?? [])].filter(
-    (r) => beijingDay(r.started_at) === beijingDay(new Date(now).toISOString()),
-  );
+  const runs = [...(data?.failed_runs ?? []), ...(data?.timed_out_runs ?? [])];
 
   const listedPlans = [...plans, ...waiting, ...expired];
   const selectedPlanListed = selection
@@ -176,7 +170,7 @@ export function PendingPage() {
   const tracked = useQuery(
     planQueryOptions(selection?.id ?? "", {
       enabled: Boolean(shouldFetchSelectedPlanDetail && selection),
-      topics: PLAN_CHANGES.topics,
+      topics: PLAN_TOPICS,
     }),
   );
 
@@ -209,19 +203,13 @@ export function PendingPage() {
   const closed = planItems.filter((item) => item.kind === "invalid");
 
   const apiCounts = data?.counts;
-  const localPendingCount = items.filter((i) => i.kind === "pending").length;
-  const localAuthorizedCount = items.filter((i) => i.kind === "authorized").length;
-  const localUnknownCount = items.filter((i) => i.kind === "unknown").length;
-  const localEvidenceCount = items.filter((i) => i.kind === "evidence").length;
-  const localRunCount = items.filter((i) => i.kind === "run").length;
-
   const counts = {
-    pending: apiCounts ? Math.max(localPendingCount, apiCounts.pending_plans) : localPendingCount,
-    authorized: apiCounts ? Math.max(localAuthorizedCount, apiCounts.authorized_plans) : localAuthorizedCount,
-    unknown: apiCounts ? Math.max(localUnknownCount, apiCounts.unknown_orders) : localUnknownCount,
-    evidence: apiCounts ? Math.max(localEvidenceCount, apiCounts.evidence_orders) : localEvidenceCount,
-    run: apiCounts ? Math.max(localRunCount, apiCounts.failed_runs + apiCounts.timed_out_runs) : localRunCount,
-    invalid: apiCounts ? Math.max(closed.length, apiCounts.invalid_plans) : closed.length,
+    pending: apiCounts?.pending_plans ?? 0,
+    authorized: apiCounts?.authorized_plans ?? 0,
+    unknown: apiCounts?.unknown_orders ?? 0,
+    evidence: apiCounts?.evidence_orders ?? 0,
+    run: apiCounts ? apiCounts.failed_runs + apiCounts.timed_out_runs : 0,
+    invalid: apiCounts?.invalid_plans ?? 0,
   };
   const activeQueueTotal = counts.pending + counts.authorized + counts.unknown + counts.evidence + counts.run;
 
@@ -423,22 +411,10 @@ export function PendingPage() {
       )
     ) : null;
 
-  const fallbackCashUnits = useMemo(() => {
-    const active = unitList.filter((u) => !u.archived);
-    return envFilter === "simulated" ? active : active.filter((u) => u.environment === "live");
-  }, [unitList, envFilter]);
-  const totalUnitCash = apiCounts
-    ? apiCounts.active_unit_cash
-    : unitList.length > 0
-      ? sumDecimal(fallbackCashUnits.map((u) => u.cash))
-      : undefined;
-  const activeCashUnitCount = apiCounts ? apiCounts.active_cash_units : fallbackCashUnits.length;
-  const activeWorkflowsCount = apiCounts
-    ? apiCounts.active_workflows
-    : workflowList.filter((w) => !w.archived).length;
-  const runningWorkflowsCount = apiCounts
-    ? apiCounts.running_workflows
-    : workflowList.filter((w) => !w.archived && !w.paused).length;
+  const totalUnitCash = apiCounts?.active_unit_cash;
+  const activeCashUnitCount = apiCounts?.active_cash_units ?? 0;
+  const activeWorkflowsCount = apiCounts?.active_workflows ?? 0;
+  const runningWorkflowsCount = apiCounts?.running_workflows ?? 0;
   const attentionTotal = counts.unknown + counts.evidence + counts.run;
   const showDockedDetailPane = !compact && showDetailPane;
   const showCompactDetailSheet = compact && showDetailPane;
@@ -918,7 +894,7 @@ function QueueRow({
           )}
         </td>
         <td>
-          {isInvalid || item.kind === "submitted" ? (
+          {isInvalid || item.kind === "submitted" || item.kind === "preview" ? (
             <span className="text-2xs text-faint">{isInvalid && left <= 0 ? "已到期" : "—"}</span>
           ) : (
             <span

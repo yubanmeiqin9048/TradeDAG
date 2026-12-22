@@ -525,7 +525,7 @@ def test_http_morning_write_permission_off_intraday_read_fields_and_delete_guard
                                     "kind": "field",
                                     "namespace": "market",
                                     "field": "last",
-                                    "fallback": 5.0,
+                                    "fallback": {"kind": "constant", "value": 5.0},
                                 },
                                 "unit": "number",
                             }
@@ -803,12 +803,10 @@ def test_http_morning_write_permission_off_intraday_read_fields_and_delete_guard
         intraday_done = _wait_run_done(client, intraday_run["run_id"])
         assert intraday_done["status"] in ("succeeded", "partial")
 
-        results = _request(client, "GET", f"/runs/{intraday_run['run_id']}/results")["items"]
-        by_node = {r["node_id"]: r for r in results}
         calc_members = _request(
             client,
             "GET",
-            f"/results/{by_node['calc']['result_id']}/members?port_id=out",
+            f"/runs/{intraday_run['run_id']}/nodes/calc/ports/out/members",
         )["items"]
         calc_by_code = {m["subject"]["code"]: m for m in calc_members}
         a_fields = {f["name"]: f["value"] for f in calc_by_code["600519"]["computed_fields"]}
@@ -821,19 +819,19 @@ def test_http_morning_write_permission_off_intraday_read_fields_and_delete_guard
         up_members = _request(
             client,
             "GET",
-            f"/results/{by_node['flt']['result_id']}/members?port_id=up",
+            f"/runs/{intraday_run['run_id']}/nodes/flt/ports/up/members",
         )["items"]
         assert [m["subject"]["code"] for m in up_members] == ["600519"]
         other_members = _request(
             client,
             "GET",
-            f"/results/{by_node['flt']['result_id']}/members?port_id=other",
+            f"/runs/{intraday_run['run_id']}/nodes/flt/ports/other/members",
         )["items"]
         assert [m["subject"]["code"] for m in other_members] == ["000001"]
         incomp_members = _request(
             client,
             "GET",
-            f"/results/{by_node['flt']['result_id']}/members?port_id=incomputable",
+            f"/runs/{intraday_run['run_id']}/nodes/flt/ports/incomputable/members",
         )["items"]
         assert [m["subject"]["code"] for m in incomp_members] == ["000002"]
 
@@ -938,7 +936,12 @@ def test_http_watchlist_write_semantics_add_remove_replace_integrity(tmp_path) -
                                 {
                                     "kind": "field",
                                     "name": "f1",
-                                    "value": {"kind": "field", "namespace": "market", "field": "last", "fallback": 1.0},
+                                    "value": {
+                                        "kind": "field",
+                                        "namespace": "market",
+                                        "field": "last",
+                                        "fallback": {"kind": "constant", "value": 1.0},
+                                    },
                                 },
                                 {
                                     "kind": "field",

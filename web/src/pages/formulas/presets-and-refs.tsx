@@ -8,7 +8,7 @@ import { useEffect, useState, type ReactNode, type Ref } from "react";
 
 import { newCommandKey, type ApiError } from "@/api/client";
 import { queryKeys, workflowsPageQueryOptions } from "@/api/queries";
-import { api, type Definition, type InputSpec, type Page, type Preset, type Reference } from "@/api/resources";
+import { api, type Definition, type Page, type Preset, type Reference } from "@/api/resources";
 import { CountBadge } from "@/components/ui/count-badge";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -33,24 +33,12 @@ import { Tip } from "@/components/ui/tooltip";
 import { useAction } from "@/hooks/use-command";
 import { useVisibleOnce } from "@/hooks/use-visible-once";
 import { shortId } from "@/lib/format";
-import { formulaInputRequirement } from "@/lib/formula-language";
+import { resolveDefinitionInputRequirement } from "@/lib/graph";
+import { INPUT_PERIOD_LABEL } from "@/lib/labels";
 import { workbenchQueryOptions } from "@/lib/query";
 import { cn } from "@/lib/utils";
 
-export const PERIOD: Record<InputSpec["period"], string> = {
-  day: "日线",
-  "1m": "1 分钟",
-  "5m": "5 分钟",
-  "15m": "15 分钟",
-  "30m": "30 分钟",
-  "60m": "60 分钟",
-};
-
-export const ADJUST: Record<InputSpec["adjustment"], string> = {
-  none: "不复权",
-  forward: "前复权",
-  backward: "后复权",
-};
+export { resolveDefinitionInputRequirement };
 
 
 export function Field({ label, children }: { label: ReactNode; children: ReactNode }) {
@@ -376,7 +364,7 @@ function AddPresetDialog({
   );
 }
 
-export function ReferencesCard({ formulaId, formulaText }: { formulaId: string; formulaText?: string }) {
+export function ReferencesCard({ formulaId, definition }: { formulaId: string; definition?: Definition }) {
   const { ref, visible } = useVisibleOnce<HTMLElement>();
   const refs = useQuery(
     workbenchQueryOptions({
@@ -423,15 +411,15 @@ export function ReferencesCard({ formulaId, formulaText }: { formulaId: string; 
         ) : list.length > 0 ? (
           <ul>
             {list.map((r, i) => {
-              const req = formulaText
-                ? formulaInputRequirement(formulaText, r.use.outputs.length > 0 ? r.use.outputs : undefined)
+              const req = definition
+                ? resolveDefinitionInputRequirement(definition, r.use.outputs.length > 0 ? r.use.outputs : undefined)
                 : undefined;
               const periodLabel =
                 req?.mode === "none"
                   ? null
                   : req?.mode === "closed_day" && r.use.inputs.period === "day" && !r.use.inputs.include_in_progress
                     ? "已收盘日线"
-                    : PERIOD[r.use.inputs.period];
+                    : INPUT_PERIOD_LABEL[r.use.inputs.period];
               return (
                 <li
                   key={`${r.workflow_id}-${r.revision_id}-${r.node_id}-${i}`}

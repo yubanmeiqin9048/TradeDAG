@@ -9,8 +9,30 @@ from app.plugin_api import History, InputSpec, Problem, Quote, Security
 from app.plugin_api.sources import SourceObservation
 from contracts.common import Rejected
 from tests.terminal_fake import position_fact
-from tests.test_trading_journeys import Scene, source, trade
+from tests.test_trading_journeys import Scene, source
 from tests.test_workflow_entry_journeys import edge, node
+
+
+def trade(unit=None, priority=0, confirmation="manual", *, shares=200):
+    rule = {"priority": priority, "confirmation": confirmation, "pricing": {"mode": "fixed", "price": "10"}}
+    if not unit:
+        return {
+            "kind": "trade",
+            "action": "sell",
+            "unit_scope": "inherit",
+            "unit_ids": [],
+            "sizing": {"mode": "all"},
+            "rule": rule,
+        }
+    unit_ids = [unit] if isinstance(unit, str) else list(unit)
+    return {
+        "kind": "trade",
+        "action": "buy",
+        "unit_scope": "fixed",
+        "unit_ids": unit_ids,
+        "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": shares, "unit": "shares"}},
+        "rule": rule,
+    }
 
 
 def _formula_use(
@@ -23,7 +45,7 @@ def _formula_use(
     return {
         "formula_id": formula_id,
         "outputs": outputs,
-        "parameters": parameters or {},
+        "parameters": {k: {"kind": "constant", "value": v} for k, v in (parameters or {}).items()},
         "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": window},
     }
 
@@ -484,13 +506,20 @@ def test_short_circuit_high_priority_unknown_and_public_market_failure_isolation
                         "高优多输出未知",
                         [
                             {
-                                "kind": "formula",
-                                "use": multi_use,
+                                "kind": "group",
                                 "combine": "all",
-                                "comparisons": {
-                                    "短均": {"operator": "ge", "threshold": _const(0), "upper": None},
-                                    "现": {"operator": "ge", "threshold": _const(10), "upper": None},
-                                },
+                                "items": [
+                                    _compare_item(
+                                        _formula_op({**multi_use, "outputs": ["短均"]}, "短均"),
+                                        "ge",
+                                        _const(0),
+                                    ),
+                                    _compare_item(
+                                        _formula_op({**multi_use, "outputs": ["现"]}, "现"),
+                                        "ge",
+                                        _const(10),
+                                    ),
+                                ],
                             }
                         ],
                     ),
@@ -564,10 +593,10 @@ def test_short_circuit_high_priority_unknown_and_public_market_failure_isolation
         sh2 = next(h for h in tr2["hops"] if h["node_id"] == "rt_stop")
         assert (sh2["port_id"], sh2["stop_reason"]) == ("incomputable", "incomputable")
         assert [ev["status"] for ev in sh2["evaluations"]] == ["not_computable", "not_evaluated"]
-        assert sh2["evaluations"][0]["condition"]["items"][0]["outputs"] == {
-            "短均": "not_computable",
-            "现": "matched",
-        }
+        assert [it["status"] for it in sh2["evaluations"][0]["condition"]["items"][0]["items"]] == [
+            "not_computable",
+            "matched",
+        ]
 
         graph_pub_fail = {
             "nodes": [
@@ -669,7 +698,7 @@ def test_incomputable_rejudge_four_outcomes_mixed_union_difference_fanout_and_no
         rank_rule = _route_rule(
             "r_rank",
             "非法名次",
-            [_compare_item({"kind": "scalar", "value": "rank"}, "le", _const(2))],
+            [_compare_item({"kind": "field", "namespace": "sort", "field": "rank"}, "le", _const(2))],
         )
         illegal_payloads = [
             {
@@ -732,7 +761,7 @@ def test_incomputable_rejudge_four_outcomes_mixed_union_difference_fanout_and_no
                         {
                             "kind": "sort",
                             "method": "single",
-                            "terms": [{"use": last_use, "direction": "descending", "weight": 1}],
+                            "terms": [{"value": _formula_op(last_use, "值"), "direction": "descending", "weight": 1}],
                         },
                     ),
                     node("b", trade(unit)),
@@ -853,6 +882,8 @@ def test_incomputable_rejudge_four_outcomes_mixed_union_difference_fanout_and_no
         results = {r["node_id"]: r for r in s.call("GET", f"runs/{run_id}/results")["items"]}
 
         assert s.http.get(f"results/{results['rt_main']['result_id']}/rejected-members").status_code == 404
+        assert s.http.get(f"results/{results['rt_main']['result_id']}/members").status_code == 404
+        assert s.http.get(f"results/{results['rt_main']['result_id']}/skipped-members").status_code == 404
 
         assert results["src_empty"]["status"] == "succeeded" and results["src_empty"]["total"] == 0
         assert s.call("GET", f"runs/{run_id}/nodes/rt_main/ports/r_zero")["total"] == 0
@@ -864,22 +895,28 @@ def test_incomputable_rejudge_four_outcomes_mixed_union_difference_fanout_and_no
         ]
         assert len(ma60_000001_calls) == 1
 
-        buy_mixed_members = s.call("GET", f"results/{results['buy_mixed']['result_id']}/members")["items"]
-        assert [m["subject"]["code"] for m in buy_mixed_members] == ["000001", "000002"]
-        buy_mixed_skipped = s.call("GET", f"results/{results['buy_mixed']['result_id']}/skipped-members")["items"]
-        assert sorted(m["subject"]["code"] for m in buy_mixed_skipped) == ["000003", "000004"]
+        (batch,) = s.call("GET", f"batches?run_id={run_id}")["items"]
+        intents_by_node: dict[str, list[str]] = {}
+        for intent in batch["intents"]:
+            intents_by_node.setdefault(intent["node_id"], []).append(intent["position"]["security"]["code"])
 
-        buy_diff_members = s.call("GET", f"results/{results['buy_diff']['result_id']}/members")["items"]
-        assert buy_diff_members == []
+        assert results["buy_mixed"]["total"] == 2 and results["buy_mixed"]["skipped_total"] == 2
+        assert intents_by_node["buy_mixed"] == ["000001", "000002"]
+        for skipped_code in ("000003", "000004"):
+            tr = s.call("GET", f"runs/{run_id}/member-trace?market=SZ&code={skipped_code}")
+            assert any(h["node_id"] == "buy_mixed" and h["member_kind"] == "skipped" for h in tr["hops"])
+
+        assert results["buy_diff"]["total"] == 0
+        assert s.call("GET", f"runs/{run_id}/nodes/diff_unk/ports/out/members")["items"] == []
 
         assert [
-            m["subject"]["code"]
-            for m in s.call("GET", f"results/{results['buy_alt_hit']['result_id']}/members")["items"]
+            m["subject"]["code"] for m in s.call("GET", f"runs/{run_id}/nodes/rt_alt/ports/alt_hit/members")["items"]
         ] == ["000003"]
+        assert intents_by_node["buy_alt_hit"] == ["000003"]
         assert [
-            m["subject"]["code"]
-            for m in s.call("GET", f"results/{results['buy_alt_other']['result_id']}/members")["items"]
+            m["subject"]["code"] for m in s.call("GET", f"runs/{run_id}/nodes/rt_alt/ports/other/members")["items"]
         ] == ["000002"]
+        assert intents_by_node["buy_alt_other"] == ["000002"]
         alt_inc = s.call("GET", f"runs/{run_id}/nodes/rt_alt/ports/incomputable/members")["items"]
         assert [m["subject"]["code"] for m in alt_inc] == ["000004"]
 
@@ -1201,9 +1238,11 @@ def test_http_per_unit_flat_filtering_and_incomputable_trading_guard(tmp_path: P
                 edge("r_const", "buy", "data", source_port="c1"),
             ],
         }
-        resp = s.http.post(f"{wf_path}/validate", json=illegal_graph)
-        assert resp.status_code == 422
-        assert resp.json()["node_id"] == "buy"
+        resp = s.http.post(f"{wf_path}/inspect", json=illegal_graph)
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["valid"] is False
+        assert any(issue["node_id"] == "buy" for issue in body["issues"])
 
         legal_graph = {
             **illegal_graph,
@@ -1230,4 +1269,5 @@ def test_http_per_unit_flat_filtering_and_incomputable_trading_guard(tmp_path: P
                 node("buy", trade(unit_a, priority=1)),
             ],
         }
-        assert s.http.post(f"{wf_path}/validate", json=legal_graph).status_code == 200
+        ok_resp = s.http.post(f"{wf_path}/inspect", json=legal_graph)
+        assert ok_resp.status_code == 200 and ok_resp.json()["valid"] is True

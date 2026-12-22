@@ -13,8 +13,8 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 
-import { queryKeys } from "@/api/queries";
-import { api, type Unit, type UnitConfig, type UnitConfigInput } from "@/api/resources";
+import { ACCOUNT_TOPICS, RESOURCE_TOPICS, queryKeys } from "@/api/queries";
+import { api, type ReservationStatus, type Unit, type UnitConfig, type UnitConfigInput } from "@/api/resources";
 import { EnvironmentPill } from "@/components/environment-pill";
 import { SecurityLabel, securityText } from "@/components/security-label";
 import { CountBadge } from "@/components/ui/count-badge";
@@ -52,12 +52,12 @@ import { useAction } from "@/hooks/use-command";
 import { useVisibleOnce } from "@/hooks/use-visible-once";
 import { CENT_DEC, compareDecimal, isPositiveDecimal, subtractDecimal, sumDecimal } from "@/lib/decimal";
 import { decimal, shares, yuan } from "@/lib/format";
+import type { Tone } from "@/lib/labels";
 import { refetchAll, workbenchQueryOptions } from "@/lib/query";
 import { cn } from "@/lib/utils";
 
 import { SimulationPanel } from "./simulation-panel";
 import {
-  ACCOUNT_TOPICS,
   Field,
   Figure,
   Table,
@@ -67,7 +67,7 @@ import {
   type Unassigned,
 } from "./shared";
 
-const RESERVATION: Record<"active" | "released" | "consumed", [string, "live" | "mute" | "ok"]> = {
+const RESERVATION: Record<ReservationStatus, [string, Tone]> = {
   active: ["占用中", "live"],
   released: ["已释放", "mute"],
   consumed: ["已消耗", "ok"],
@@ -287,7 +287,7 @@ export function UnitDetail({
     workbenchQueryOptions({
       queryKey: queryKeys.units.reservations(id, 200),
       queryFn: (s) => api.reservations({ unit_id: id, limit: 200 }, s),
-      topics: ACCOUNT_TOPICS,
+      topics: RESOURCE_TOPICS,
       enabled: reservationsView.visible,
     }),
   );

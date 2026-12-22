@@ -19,9 +19,8 @@ export interface SubmissionSummary {
 
 export function workflowScheduleState(w: Workflow): [string, Tone] {
   if (w.archived) return ["已归档", "mute"];
-  const state = w.run_state ?? (w.paused ? "paused" : "running");
-  if (state === "running") return ["运行中", "ok"];
-  if (state === "partial") return ["部分运行", "warn"];
+  if (w.run_state === "running") return ["运行中", "ok"];
+  if (w.run_state === "partial") return ["部分运行", "warn"];
   return ["已暂停", "warn"];
 }
 
@@ -29,24 +28,13 @@ export function workflowSubmissionSummary(
   w: Workflow,
   environment: TradingEnvironment,
 ): SubmissionSummary {
-  const total = w.entry_count ?? 0;
-  const fallbackAllowed =
-    environment === "live"
-      ? w.live_authorized
-        ? Math.max(total, 1)
-        : 0
-      : w.simulated_authorized
-        ? Math.max(total, 1)
-        : 0;
+  const total = w.entry_count;
   const allowed =
     environment === "live"
-      ? (w.live_authorized_entries ?? fallbackAllowed)
-      : (w.simulated_authorized_entries ?? fallbackAllowed);
+      ? w.live_authorized_entries
+      : w.simulated_authorized_entries;
 
   if (total === 0) {
-    if (allowed > 0) {
-      return { level: "all", allowed, total: allowed, label: "全允许", shortLabel: "全", tone: "ok" };
-    }
     return { level: "empty", allowed: 0, total: 0, label: "无入口", shortLabel: "无", tone: "mute" };
   }
   if (allowed <= 0) {

@@ -3,7 +3,7 @@ P06 管理路由。路径已包含工作台前缀，业务拒绝由 P08 统一�
 """
 
 from datetime import datetime
-from typing import Annotated, Literal, Protocol
+from typing import Annotated, Protocol
 
 from fastapi import APIRouter, Depends, Query, Request
 
@@ -16,11 +16,13 @@ from contracts.execution import (
     FillRecord,
     Order,
     OrderEvidence,
+    OrderReconciliation,
     OrderSummary,
     Plan,
     PlanCancellationConflict,
     PlanningSkip,
     PlanResources,
+    PlanStatus,
     SimulatedMatch,
 )
 from contracts.ledger import TradingEnvironment
@@ -101,16 +103,12 @@ def list_plans(
     batch_id: str | None = None,
     unit_id: str | None = None,
     cycle_id: str | None = None,
-    status: str | None = None,
+    status: PlanStatus | None = None,
     expired: bool = False,
     environment: TradingEnvironment | None = None,
 ) -> Page[Plan]:
     execution.expire_due_plans(execution.clock.now())
-    plan_status: Literal["preview", "pending", "authorized", "invalid", "submitted"] | None = None
-    if not expired and status is not None:
-        if status not in ("preview", "pending", "authorized", "invalid", "submitted"):
-            return _page(execution, (), offset, limit)
-        plan_status = status
+    plan_status: PlanStatus | None = None if expired else status
     with execution.uow.read() as tx:
         plans, total = execution.plans_page_in_tx(
             tx,
@@ -141,8 +139,8 @@ def plan_resources(execution: ExecutionDep, account: AccountDep, plan_id: str) -
 
 
 @router.post("/plans/{plan_id}/confirm", operation_id="confirm_plan")
-def confirm_plan(commands: ExecutionCommandsDep, plan_id: str) -> Order:
-    return commands.confirm_plan(plan_id)
+def confirm_plan(execution: ExecutionDep, commands: ExecutionCommandsDep, plan_id: str) -> Order:
+    return execution.project_order(commands.confirm_plan(plan_id))
 
 
 @router.post(
@@ -160,12 +158,10 @@ def list_orders(
     plan_id: str | None = None,
     unit_id: str | None = None,
     cycle_id: str | None = None,
-    reconciliation: str | None = None,
+    reconciliation: OrderReconciliation | None = None,
     environment: TradingEnvironment | None = None,
     open_only: bool = False,
 ) -> Page[Order]:
-    if reconciliation is not None and reconciliation not in ("tracking", "needs_evidence", "reconciled"):
-        return _page(execution, (), offset, limit)
     with execution.uow.read() as tx:
         orders, total = execution.orders_page_in_tx(
             tx,
@@ -178,7 +174,7 @@ def list_orders(
             offset=offset,
             limit=limit,
         )
-        return Page(orders, total, execution.clock.now())
+        return Page(execution.project_orders_in_tx(tx, orders), total, execution.clock.now())
 
 
 @router.get("/orders/summary", operation_id="order_summary")
@@ -197,17 +193,18 @@ def order_summary(
 
 @router.get("/orders/{order_id}", operation_id="get_order")
 def get_order(execution: ExecutionDep, order_id: str) -> Order:
-    return execution.get_order(order_id)
+    with execution.uow.read() as tx:
+        return execution.project_order_in_tx(tx, execution.store.get_order(tx, order_id))
 
 
 @router.post("/orders/{order_id}/query", operation_id="query_order")
-def query_order(commands: ExecutionCommandsDep, order_id: str, key: Key) -> Order:
-    return commands.query_order(order_id, key)
+def query_order(execution: ExecutionDep, commands: ExecutionCommandsDep, order_id: str, key: Key) -> Order:
+    return execution.project_order(commands.query_order(order_id, key))
 
 
 @router.post("/orders/{order_id}/cancel", operation_id="cancel_order")
-def cancel_order(commands: ExecutionCommandsDep, order_id: str, key: Key) -> Order:
-    return commands.cancel_order(order_id, key)
+def cancel_order(execution: ExecutionDep, commands: ExecutionCommandsDep, order_id: str, key: Key) -> Order:
+    return execution.project_order(commands.cancel_order(order_id, key))
 
 
 @router.get("/fills", operation_id="list_fills")
@@ -264,5 +261,7 @@ def order_evidence(
 
 
 @router.post("/orders/{order_id}/evidence", operation_id="reconcile_order")
-def reconcile_order(commands: ExecutionCommandsDep, order_id: str, key: Key, evidence: OrderEvidence) -> Order:
-    return commands.reconcile_order(order_id, evidence, key)
+def reconcile_order(
+    execution: ExecutionDep, commands: ExecutionCommandsDep, order_id: str, key: Key, evidence: OrderEvidence
+) -> Order:
+    return execution.project_order(commands.reconcile_order(order_id, evidence, key))

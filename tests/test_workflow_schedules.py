@@ -189,7 +189,7 @@ def test_persistent_permissions_across_four_combinations_edits_day_cross_pause_a
             "action": "buy",
             "unit_scope": "fixed",
             "unit_ids": unit_ids,
-            "sizing": {"mode": "fixed_shares", "shares": shares},
+            "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": shares, "unit": "shares"}},
             "rule": {
                 "priority": 1,
                 "pricing": {"mode": "fixed", "price": price},
@@ -261,16 +261,17 @@ def test_persistent_permissions_across_four_combinations_edits_day_cross_pause_a
                                         "combine": "all",
                                         "items": [
                                             {
-                                                "kind": "formula",
-                                                "use": formula_use,
-                                                "comparisons": {
-                                                    "信号": {
-                                                        "operator": "gt",
-                                                        "threshold": {"kind": "constant", "value": 0},
-                                                        "upper": None,
-                                                    }
+                                                "kind": "compare",
+                                                "left": {
+                                                    "kind": "formula",
+                                                    "use": formula_use,
+                                                    "output": "信号",
                                                 },
-                                                "combine": "all",
+                                                "comparison": {
+                                                    "operator": "gt",
+                                                    "threshold": {"kind": "constant", "value": 0},
+                                                    "upper": None,
+                                                },
                                             }
                                         ],
                                     },
@@ -400,7 +401,7 @@ def test_persistent_permissions_across_four_combinations_edits_day_cross_pause_a
 def test_effective_deadline_reason_and_window_end_does_not_truncate_admitted_run(tmp_path) -> None:
     from time import monotonic, sleep
 
-    from tests.test_trading_journeys import Scene, source, trade
+    from tests.test_trading_journeys import Scene, source
 
     scene = Scene(tmp_path / "deadlines")
     start = scene.clock.at.replace(hour=9, minute=29, second=40, microsecond=0)
@@ -412,8 +413,19 @@ def test_effective_deadline_reason_and_window_end_does_not_truncate_admitted_run
         wf = s.call("POST", "workflows", {"name": "期限与窗口"})
         wid = wf["workflow_id"]
         path = f"workflows/{wid}"
-        buy_cfg = trade(unit)
-        buy_cfg["rule"]["pre_submit"] = True
+        buy_cfg: dict[str, Any] = {
+            "kind": "trade",
+            "action": "buy",
+            "unit_scope": "fixed",
+            "unit_ids": [unit],
+            "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 200, "unit": "shares"}},
+            "rule": {
+                "priority": 0,
+                "confirmation": "manual",
+                "pricing": {"mode": "fixed", "price": "10"},
+                "pre_submit": True,
+            },
+        }
         graph: dict[str, Any] = {
             "nodes": [
                 {

@@ -188,8 +188,30 @@ it("按代码或简称追踪股票高亮全部多分支路径，并清晰区分�
           name: "原始冻结指标V1",
           text: "价:DYNAINFO(7);",
           parameters: [],
-          outputs: [{ name: "价", kind: "number" }],
+          outputs: [
+            {
+              name: "价",
+              kind: "number",
+              input_requirement: {
+                mode: "none",
+                uses_history: false,
+                uses_event_fields: false,
+                uses_dragon_board: false,
+                uses_position_fields: false,
+                minimum_bars: 0,
+              },
+            },
+          ],
           archived: false,
+          builtin: false,
+          input_requirement: {
+            mode: "none",
+            uses_history: false,
+            uses_event_fields: false,
+            uses_dragon_board: false,
+            uses_position_fields: false,
+            minimum_bars: 0,
+          },
         },
         use: {
           formula_id: "f1",
@@ -307,6 +329,13 @@ it("按代码或简称追踪股票高亮全部多分支路径，并清晰区分�
                 effective_at: NOW,
                 remaining_shares: 0,
                 waiting_reason: null,
+                actions: {
+                  can_cancel: false,
+                  cancel_blocked_reason: "委托已终结，无法撤单",
+                  can_query: false,
+                  can_add_evidence: false,
+                  is_unknown: false,
+                },
               },
             ],
             fills: [

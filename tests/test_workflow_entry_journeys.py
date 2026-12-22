@@ -9,7 +9,29 @@ import pytest
 from app.plugin_api import Problem
 from app.plugin_api.sources import SourceObservation
 from tests.terminal_fake import position_fact
-from tests.test_trading_journeys import Scene, source, trade
+from tests.test_trading_journeys import Scene, source
+
+
+def trade(unit=None, priority=0, confirmation="manual", *, shares=200):
+    rule = {"priority": priority, "confirmation": confirmation, "pricing": {"mode": "fixed", "price": "10"}}
+    if not unit:
+        return {
+            "kind": "trade",
+            "action": "sell",
+            "unit_scope": "inherit",
+            "unit_ids": [],
+            "sizing": {"mode": "all"},
+            "rule": rule,
+        }
+    unit_ids = [unit] if isinstance(unit, str) else list(unit)
+    return {
+        "kind": "trade",
+        "action": "buy",
+        "unit_scope": "fixed",
+        "unit_ids": unit_ids,
+        "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": shares, "unit": "shares"}},
+        "rule": rule,
+    }
 
 
 def node(node_id, config):
@@ -237,7 +259,13 @@ def test_formula_save_fixes_all_current_entries_and_preserves_old_run_and_plan(t
     with Scene(tmp_path / "live").open() as s:
         unit = s.setup_unit("交易", 6000)
         use = s.formula("1")
-        sort = {"kind": "sort", "method": "single", "terms": [{"use": use, "direction": "descending", "weight": 1}]}
+        sort = {
+            "kind": "sort",
+            "method": "single",
+            "terms": [
+                {"value": {"kind": "formula", "use": use, "output": "值"}, "direction": "descending", "weight": 1}
+            ],
+        }
         nodes = {
             "source": source("auction_long"),
             "sort": sort,
@@ -706,8 +734,10 @@ def test_schedule_validation_and_calendar_coverage(tmp_path: Path):
             ],
             "edges": [edge("entry", "src", "start")],
         }
-        invalid = s.http.post(path + "/validate", json=graph)
-        assert invalid.status_code == 422 and invalid.json()["node_id"] == "entry"
+        invalid = s.http.post(path + "/inspect", json=graph)
+        assert invalid.status_code == 200
+        inspected = invalid.json()
+        assert inspected["valid"] is False and any(item["node_id"] == "entry" for item in inspected["issues"])
         schedule["windows"] = [{"start": "11:29:30", "end": "13:00:30"}]
         s.call("POST", path + "/revisions", {"expected_revision_id": w["revision_id"], "graph": graph})
         s.call("POST", path + "/resume")
@@ -771,7 +801,13 @@ def test_port_wired_workflow_saves_reopens_triggers_and_rejects_invalid_wiring(t
                     {
                         "kind": "sort",
                         "method": "single",
-                        "terms": [{"use": use, "direction": "descending", "weight": 1}],
+                        "terms": [
+                            {
+                                "value": {"kind": "formula", "use": use, "output": "值"},
+                                "direction": "descending",
+                                "weight": 1,
+                            }
+                        ],
                     },
                 ),
                 node("buy", trade(unit)),
@@ -833,16 +869,20 @@ def test_port_wired_workflow_saves_reopens_triggers_and_rejects_invalid_wiring(t
         buy_run = s.call("POST", f"{path}/entries/entry-buy/runs", {"revision_id": rev_id})
         s.wait_run(buy_run["run_id"])
         buy_results = {r["node_id"]: r for r in s.call("GET", f"runs/{buy_run['run_id']}/results")["items"]}
-        diff_members = s.call("GET", f"results/{buy_results['diff']['result_id']}/members")["items"]
+        diff_members = s.call("GET", f"runs/{buy_run['run_id']}/nodes/diff/ports/out/members")["items"]
         assert [m["subject"]["code"] for m in diff_members] == ["600000"]
-        buy_members = s.call("GET", f"results/{buy_results['buy']['result_id']}/members")["items"]
-        assert [m["subject"]["code"] for m in buy_members] == ["600000"]
+        assert buy_results["buy"]["total"] == 1
+        (buy_batch,) = s.call("GET", f"batches?run_id={buy_run['run_id']}")["items"]
+        assert [i["position"]["security"]["code"] for i in buy_batch["intents"] if i["node_id"] == "buy"] == ["600000"]
 
         sell_run = s.call("POST", f"{path}/entries/entry-sell/runs", {"revision_id": rev_id})
         s.wait_run(sell_run["run_id"])
         sell_results = {r["node_id"]: r for r in s.call("GET", f"runs/{sell_run['run_id']}/results")["items"]}
-        sell_members = s.call("GET", f"results/{sell_results['sell']['result_id']}/members")["items"]
-        assert [m["subject"]["code"] for m in sell_members] == ["000001"]
+        assert sell_results["sell"]["total"] == 1
+        (sell_batch,) = s.call("GET", f"batches?run_id={sell_run['run_id']}")["items"]
+        assert [i["position"]["security"]["code"] for i in sell_batch["intents"] if i["node_id"] == "sell"] == [
+            "000001"
+        ]
 
 
 def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -952,16 +992,13 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path, monkeypatch:
                             "combine": "all",
                             "items": [
                                 {
-                                    "kind": "formula",
-                                    "use": use,
-                                    "comparisons": {
-                                        "值": {
-                                            "operator": op,
-                                            "threshold": {"kind": "constant", "value": threshold},
-                                            "upper": None,
-                                        }
+                                    "kind": "compare",
+                                    "left": {"kind": "formula", "use": use, "output": "值"},
+                                    "comparison": {
+                                        "operator": op,
+                                        "threshold": {"kind": "constant", "value": threshold},
+                                        "upper": None,
                                     },
-                                    "combine": "all",
                                 }
                             ],
                         },
@@ -999,7 +1036,13 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path, monkeypatch:
                         {
                             "kind": "sort",
                             "method": "single",
-                            "terms": [{"use": held_use, "direction": "descending", "weight": 1}],
+                            "terms": [
+                                {
+                                    "value": {"kind": "formula", "use": held_use, "output": "值"},
+                                    "direction": "descending",
+                                    "weight": 1,
+                                }
+                            ],
                         },
                     ),
                     node("sell", trade()),
@@ -1058,21 +1101,36 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path, monkeypatch:
                                         "combine": "all",
                                         "items": [
                                             {
-                                                "kind": "formula",
-                                                "use": mixed_multi_use,
-                                                "comparisons": {
-                                                    "A": {
-                                                        "operator": "gt",
-                                                        "threshold": {"kind": "constant", "value": 0},
-                                                        "upper": None,
-                                                    },
-                                                    "B": {
-                                                        "operator": "eq",
-                                                        "threshold": {"kind": "constant", "value": 1},
-                                                        "upper": None,
-                                                    },
-                                                },
+                                                "kind": "group",
                                                 "combine": "any",
+                                                "items": [
+                                                    {
+                                                        "kind": "compare",
+                                                        "left": {
+                                                            "kind": "formula",
+                                                            "use": {**mixed_multi_use, "outputs": ["A"]},
+                                                            "output": "A",
+                                                        },
+                                                        "comparison": {
+                                                            "operator": "gt",
+                                                            "threshold": {"kind": "constant", "value": 0},
+                                                            "upper": None,
+                                                        },
+                                                    },
+                                                    {
+                                                        "kind": "compare",
+                                                        "left": {
+                                                            "kind": "formula",
+                                                            "use": {**mixed_multi_use, "outputs": ["B"]},
+                                                            "output": "B",
+                                                        },
+                                                        "comparison": {
+                                                            "operator": "eq",
+                                                            "threshold": {"kind": "constant", "value": 1},
+                                                            "upper": None,
+                                                        },
+                                                    },
+                                                ],
                                             }
                                         ],
                                     },
@@ -1110,21 +1168,36 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path, monkeypatch:
                                         "combine": "all",
                                         "items": [
                                             {
-                                                "kind": "formula",
-                                                "use": mixed_multi_use,
-                                                "comparisons": {
-                                                    "A": {
-                                                        "operator": "gt",
-                                                        "threshold": {"kind": "constant", "value": 0},
-                                                        "upper": None,
-                                                    },
-                                                    "B": {
-                                                        "operator": "eq",
-                                                        "threshold": {"kind": "constant", "value": 2},
-                                                        "upper": None,
-                                                    },
-                                                },
+                                                "kind": "group",
                                                 "combine": "all",
+                                                "items": [
+                                                    {
+                                                        "kind": "compare",
+                                                        "left": {
+                                                            "kind": "formula",
+                                                            "use": {**mixed_multi_use, "outputs": ["A"]},
+                                                            "output": "A",
+                                                        },
+                                                        "comparison": {
+                                                            "operator": "gt",
+                                                            "threshold": {"kind": "constant", "value": 0},
+                                                            "upper": None,
+                                                        },
+                                                    },
+                                                    {
+                                                        "kind": "compare",
+                                                        "left": {
+                                                            "kind": "formula",
+                                                            "use": {**mixed_multi_use, "outputs": ["B"]},
+                                                            "output": "B",
+                                                        },
+                                                        "comparison": {
+                                                            "operator": "eq",
+                                                            "threshold": {"kind": "constant", "value": 2},
+                                                            "upper": None,
+                                                        },
+                                                    },
+                                                ],
                                             }
                                         ],
                                     },
@@ -1182,10 +1255,17 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path, monkeypatch:
         assert len(inc_items) == 10
         assert all(item["problem"]["code"] == "history_short" for item in inc_items)
 
-        match_members = s.call("GET", f"results/{results['sell_match']['result_id']}/members")["items"]
-        other_members = s.call("GET", f"results/{results['sell_other']['result_id']}/members")["items"]
+        match_members = s.call("GET", f"runs/{run['run_id']}/nodes/r_held/ports/rule-1/members")["items"]
+        other_members = s.call("GET", f"runs/{run['run_id']}/nodes/r_held/ports/other/members")["items"]
         assert [m["subject"]["code"] for m in match_members] == codes[:6]
         assert [m["subject"]["code"] for m in other_members] == codes[6:]
+        (batch,) = s.call("GET", f"batches?run_id={run['run_id']}")["items"]
+        assert [i["position"]["security"]["code"] for i in batch["intents"] if i["node_id"] == "sell_match"] == codes[
+            :6
+        ]
+        assert [i["position"]["security"]["code"] for i in batch["intents"] if i["node_id"] == "sell_other"] == codes[
+            6:
+        ]
 
         plans = s.call("GET", "plans")["items"]
         planned_codes = sorted(p["position"]["security"]["code"] for p in plans)
@@ -1286,12 +1366,9 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(
 
         def cond(use, op: str, threshold: float):
             return {
-                "kind": "formula",
-                "use": use,
-                "comparisons": {
-                    "值": {"operator": op, "threshold": {"kind": "constant", "value": threshold}, "upper": None}
-                },
-                "combine": "all",
+                "kind": "compare",
+                "left": {"kind": "formula", "use": use, "output": "值"},
+                "comparison": {"operator": op, "threshold": {"kind": "constant", "value": threshold}, "upper": None},
             }
 
         wf = s.call("POST", "workflows", {"name": "嵌套分流与显式汇合"})
@@ -1440,32 +1517,32 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(
         assert results["src_empty"]["status"] == "succeeded" and results["src_empty"]["total"] == 0
         assert results["r_empty"]["status"] == "succeeded" and results["r_empty"]["total"] == 0
         assert [
-            m["subject"]["code"] for m in s.call("GET", f"results/{results['u_same']['result_id']}/members")["items"]
+            m["subject"]["code"] for m in s.call("GET", f"runs/{run['run_id']}/nodes/u_same/ports/out/members")["items"]
         ] == [
             "600000",
             "000001",
             "000002",
         ]
         assert [
-            m["subject"]["code"] for m in s.call("GET", f"results/{results['d_same']['result_id']}/members")["items"]
+            m["subject"]["code"] for m in s.call("GET", f"runs/{run['run_id']}/nodes/d_same/ports/out/members")["items"]
         ] == [
             "600000",
             "000001",
             "000002",
         ]
         assert results["d_sub_unknown"]["status"] == "partial"
-        assert s.call("GET", f"results/{results['d_sub_unknown']['result_id']}/members")["items"] == []
+        assert s.call("GET", f"runs/{run['run_id']}/nodes/d_sub_unknown/ports/out/members")["items"] == []
         assert [
             m["subject"]["code"]
-            for m in s.call("GET", f"results/{results['d_sub_unknown']['result_id']}/skipped-members")["items"]
+            for m in s.call("GET", f"runs/{run['run_id']}/nodes/d_sub_unknown/ports/out/skipped-members")["items"]
         ] == ["600003"]
         assert results["buy_diff_unknown"]["status"] == "not_computable"
 
-        assert [
-            m["subject"]["code"] for m in s.call("GET", f"results/{results['buy_mixed']['result_id']}/members")["items"]
-        ] == ["600000", "000001", "000002"]
-
         (batch,) = s.call("GET", f"batches?run_id={run['run_id']}")["items"]
+        assert results["buy_mixed"]["total"] == 3
+        assert [
+            intent["position"]["security"]["code"] for intent in batch["intents"] if intent["node_id"] == "buy_mixed"
+        ] == ["600000", "000001", "000002"]
         assert all(intent["position"]["security"]["code"] != "600003" for intent in batch["intents"])
         intents_by_id = {intent["intent_id"]: intent for intent in batch["intents"]}
         buy_000002_nodes = {
@@ -1621,7 +1698,13 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
                         {
                             "kind": "sort",
                             "method": "lexicographic",
-                            "terms": [{"use": last_use, "direction": "descending", "weight": 1}],
+                            "terms": [
+                                {
+                                    "value": {"kind": "formula", "use": last_use, "output": "值"},
+                                    "direction": "descending",
+                                    "weight": 1,
+                                }
+                            ],
                         },
                     ),
                     node(
@@ -1655,7 +1738,13 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
                         {
                             "kind": "sort",
                             "method": "single",
-                            "terms": [{"use": last_use, "direction": "descending", "weight": 1}],
+                            "terms": [
+                                {
+                                    "value": {"kind": "formula", "use": last_use, "output": "值"},
+                                    "direction": "descending",
+                                    "weight": 1,
+                                }
+                            ],
                         },
                     ),
                     node(
@@ -1710,7 +1799,13 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
                     {
                         "kind": "sort",
                         "method": "single",
-                        "terms": [{"use": sort_use, "direction": "descending", "weight": 1}],
+                        "terms": [
+                            {
+                                "value": {"kind": "formula", "use": sort_use, "output": "值"},
+                                "direction": "descending",
+                                "weight": 1,
+                            }
+                        ],
                     },
                 ),
                 node(
@@ -1759,7 +1854,13 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
                         {
                             "kind": "sort",
                             "method": "single",
-                            "terms": [{"use": sort_use, "direction": "descending", "weight": 1}],
+                            "terms": [
+                                {
+                                    "value": {"kind": "formula", "use": sort_use, "output": "值"},
+                                    "direction": "descending",
+                                    "weight": 1,
+                                }
+                            ],
                         },
                     )
                 )
@@ -1784,15 +1885,14 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
         s.call("PUT", f"{path}/entries/entry/authorization", {"environment": "live", "authorized": True})
         run1 = s.call("POST", f"{path}/entries/entry/runs", {"revision_id": rev1})
         s.wait_run(run1["run_id"], expected_status="succeeded")
-        res1 = {r["node_id"]: r for r in s.call("GET", f"runs/{run1['run_id']}/results")["items"]}
 
-        take2_items = s.call("GET", f"results/{res1['take2']['result_id']}/members")["items"]
+        take2_items = s.call("GET", f"runs/{run1['run_id']}/nodes/take2/ports/out/members")["items"]
         assert [(m["subject"]["code"], m["rank"], m["score"], m["sort_node_id"]) for m in take2_items] == [
             ("000005", 1, 14.0, "sort1"),
             ("000003", 3, 12.0, "sort1"),
         ]
-        rank2_top = s.call("GET", f"results/{res1['r_rank2']['result_id']}/members?port_id=top2")["items"]
-        rank2_other = s.call("GET", f"results/{res1['r_rank2']['result_id']}/members?port_id=other")["items"]
+        rank2_top = s.call("GET", f"runs/{run1['run_id']}/nodes/r_rank2/ports/top2/members")["items"]
+        rank2_other = s.call("GET", f"runs/{run1['run_id']}/nodes/r_rank2/ports/other/members")["items"]
         assert [(m["subject"]["code"], m["rank"], m["score"]) for m in rank2_top] == [("000005", 1, 14.0)]
         assert [(m["subject"]["code"], m["rank"], m["score"]) for m in rank2_other] == [
             ("000003", 3, 12.0),
@@ -1810,8 +1910,7 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
         s.call("PUT", f"{path}/entries/entry/authorization", {"environment": "live", "authorized": True})
         run2 = s.call("POST", f"{path}/entries/entry/runs", {"revision_id": rev2})
         s.wait_run(run2["run_id"], expected_status="succeeded")
-        res2 = {r["node_id"]: r for r in s.call("GET", f"runs/{run2['run_id']}/results")["items"]}
-        sort2_items = s.call("GET", f"results/{res2['sort2']['result_id']}/members")["items"]
+        sort2_items = s.call("GET", f"runs/{run2['run_id']}/nodes/sort2/ports/out/members")["items"]
         assert [(m["subject"]["code"], m["rank"], m["sort_node_id"]) for m in sort2_items[:2]] == [
             ("000005", 1, "sort2"),
             ("000004", 2, "sort2"),
@@ -1838,7 +1937,7 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
         assert s.call("GET", f"batches?run_id={run3['run_id']}")["items"] == []
 
 
-def test_validate_returns_non_blocking_rule_warnings_and_allows_saving(tmp_path: Path) -> None:
+def test_inspect_returns_non_blocking_rule_warnings_and_allows_saving(tmp_path: Path) -> None:
     with Scene(tmp_path / "live").open() as s:
         s.call(
             "PUT",
@@ -1858,7 +1957,7 @@ def test_validate_returns_non_blocking_rule_warnings_and_allows_saving(tmp_path:
             return {
                 "formula_id": "ma_param",
                 "outputs": ["val"],
-                "parameters": {"N": n},
+                "parameters": {"N": {"kind": "constant", "value": n}},
                 "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": 30},
             }
 
@@ -1896,17 +1995,18 @@ def test_validate_returns_non_blocking_rule_warnings_and_allows_saving(tmp_path:
             }
 
         shadowed_graph = make_graph([make_rule("r10", "至少10", 5, 10), make_rule("r20", "至少20", 5, 20)])
-        validated = s.call("POST", f"{path}/validate", shadowed_graph)
-        assert validated["valid"] is True
-        assert len(validated["warnings"]) == 1
-        w0 = validated["warnings"][0]
+        inspected = s.call("POST", f"{path}/inspect", shadowed_graph)
+        assert inspected["valid"] is True
+        assert inspected["issues"] == []
+        assert len(inspected["warnings"]) == 1
+        w0 = inspected["warnings"][0]
         assert (w0["kind"], w0["node_id"], w0["port_id"], w0["related_port_id"]) == ("shadowed", "rt", "r20", "r10")
         saved = s.call("POST", f"{path}/revisions", {"expected_revision_id": w["revision_id"], "graph": shadowed_graph})
         assert saved["revision_id"] != w["revision_id"]
 
         reordered_graph = make_graph([make_rule("r20", "至少20", 5, 20), make_rule("r10", "至少10", 5, 10)])
-        validated_ok = s.call("POST", f"{path}/validate", reordered_graph)
-        assert validated_ok == {"valid": True, "warnings": []}
+        inspected_ok = s.call("POST", f"{path}/inspect", reordered_graph)
+        assert inspected_ok == {"valid": True, "issues": [], "warnings": []}
 
         diff_param_graph = make_graph([make_rule("r5", "5日线", 5, 10), make_rule("r20", "20日线", 20, 20)])
-        assert s.call("POST", f"{path}/validate", diff_param_graph) == {"valid": True, "warnings": []}
+        assert s.call("POST", f"{path}/inspect", diff_param_graph) == {"valid": True, "issues": [], "warnings": []}

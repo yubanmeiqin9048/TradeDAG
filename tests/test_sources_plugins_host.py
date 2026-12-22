@@ -281,7 +281,7 @@ def test_multiple_source_plugins_distinguish_same_strategy_and_record_plugin_id(
         assert results["src_b"]["inputs"][0]["source"] == "beta_src"
         assert results["src_a"]["inputs"][0]["input_id"] != results["src_b"]["inputs"][0]["input_id"]
 
-        join_members = _call(http, "GET", f"results/{results['join']['result_id']}/members")["items"]
+        join_members = _call(http, "GET", f"runs/{run['run_id']}/nodes/join/ports/out/members")["items"]
         assert {member["subject"]["code"]: member["subject"]["name"] for member in join_members} == {
             "000001": "平安银行",
             "000002": "万科A",

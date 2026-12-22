@@ -45,7 +45,7 @@ def _buy_node(
         "action": "buy",
         "unit_scope": "fixed",
         "unit_ids": unit_ids,
-        "sizing": {"mode": "fixed_shares", "shares": shares},
+        "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": shares, "unit": "shares"}},
         "rule": {
             "priority": priority,
             "pricing": {"mode": "fixed", "price": price},
@@ -71,7 +71,7 @@ def _sell_node(
         "action": "sell",
         "unit_scope": "inherit",
         "unit_ids": [],
-        "sizing": {"mode": "all", "shares": None},
+        "sizing": {"mode": "all", "value": None},
         "rule": {
             "priority": priority,
             "pricing": {"mode": "fixed", "price": price},

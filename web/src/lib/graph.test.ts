@@ -8,22 +8,19 @@ import {
   constantOperand,
   defaultConfig,
   defaultOutputPort,
-  emptyUse,
   entryHasTradePath,
   extractRunBranches,
   fieldRefOperand,
+  formulaOperand,
   insertNodeOnEdge,
   insertableKindsForEdge,
   nodePorts,
   reachableNodes,
-  routeInputCapabilities,
-  scalarOperand,
   type DraftNode,
   type Edge,
   type Graph,
   type NodeConfig,
 } from "./graph";
-import { unavailableScalarsInCondition, unavailableScalarsLabel } from "./route-rules";
 
 const node = (node_id: string, config: NodeConfig, name = ""): DraftNode => ({
   node_id,
@@ -48,21 +45,6 @@ const edge = (
   target_port_id,
 });
 
-const route = (
-  items: Extract<NodeConfig, { kind: "route" }>["rules"][number]["condition"]["items"],
-  combine: "all" | "any" = "all",
-  port_id = "rule-1",
-  name = "满足",
-  show_incomputable = false,
-): NodeConfig => ({
-  kind: "route",
-  match_mode: "exclusive",
-  show_other: true,
-  show_incomputable,
-  unit_ids: [],
-  rules: [{ port_id, name, condition: { kind: "group", combine, items }, custom_name: false, pass_mode: "every_match" as const }],
-});
-
 describe("工作流图端口、连线与布局纯逻辑", () => {
   it("条件分流声明规则、兜底与不可计算出口", () => {
     const def = defaultConfig("route", "exclusive");
@@ -74,35 +56,7 @@ describe("工作流图端口、连线与布局纯逻辑", () => {
     ]);
   });
 
-  it("不可计算出口阻止直接或经排序绕行连接交易节点", () => {
-    const cond = (fid: string) => ({
-      kind: "formula" as const,
-      use: { ...emptyUse(), formula_id: fid, outputs: ["值"] },
-      comparisons: { 值: { operator: "gt" as const, threshold: constantOperand(0), upper: null } },
-      combine: "all" as const,
-    });
-    const pos = node("pos", { kind: "positions", unit_ids: ["u1"] });
-    const sell = node("sell", defaultConfig("trade", "sell"));
-    const sortNode = node("sort", {
-      kind: "sort",
-      method: "single",
-      terms: [{ use: { ...emptyUse(), formula_id: "held", outputs: ["值"] }, direction: "descending", weight: 1 }],
-    });
-
-    const baseOpen: Graph = {
-      nodes: [pos, node("r1", route([cond("ma60")], "all", "rule-1", "满足", true)), sell],
-      edges: [edge("pos", "r1")],
-    };
-    expect(canConnectPorts(baseOpen, "r1", "incomputable", "sell", "in")).toMatchObject({ ok: false });
-
-    const viaSortBase: Graph = {
-      nodes: [pos, node("r1", route([cond("ma60")], "all", "rule-1", "满足", true)), sortNode, sell],
-      edges: [edge("pos", "r1"), edge("r1", "sort", "data", "incomputable", "in")],
-    };
-    expect(canConnectPorts(viaSortBase, "sort", "out", "sell", "in")).toMatchObject({ ok: false });
-  });
-
-  it("即时连线校验拒不存在端口、方向或类型不符、循环与超限，并允许同对节点不同端口多连", () => {
+  it("即时结构连线校验拒不存在端口、方向或类型不符、循环与超限，并允许同对节点不同端口多连", () => {
     const g: Graph = {
       ...blankGraph(),
       nodes: [
@@ -121,9 +75,6 @@ describe("工作流图端口、连线与布局纯逻辑", () => {
     expect(canConnectPorts(g, "src", "out", "diff", "missing").ok).toBe(false);
     expect(canConnectPorts(g, "take", "in", "diff", "subtrahend").ok).toBe(false);
     expect(canConnectPorts(g, "src", "out", "take", "out").ok).toBe(false);
-    const sellCheck = canConnectPorts(g, "src", "out", "sell", "in");
-    expect(sellCheck.ok).toBe(false);
-    if (!sellCheck.ok) expect(sellCheck.reason).toContain("单元归属");
     expect(canConnectPorts(g, "pos", "out", "diff", "subtrahend")).toEqual({ ok: true, kind: "data" });
     expect(canConnectPorts(g, "take", "out", "diff", "subtrahend").ok).toBe(false);
     expect(canConnectPorts(g, "src", "out", "diff", "minuend").ok).toBe(false);
@@ -290,15 +241,17 @@ describe("工作流图端口、连线与布局纯逻辑", () => {
         combine: "all" as const,
         items: [
           {
-            kind: "formula" as const,
-            use: {
-              formula_id: "ma",
-              outputs: ["值"],
-              parameters: {},
-              inputs: { period: "day" as const, adjustment: "none" as const, include_in_progress: false, window: 5 },
-            },
-            comparisons: { 值: { operator: "ge" as const, threshold: constantOperand(threshold), upper: null } },
-            combine: "all" as const,
+            kind: "compare" as const,
+            left: formulaOperand(
+              {
+                formula_id: "ma",
+                outputs: ["值"],
+                parameters: {},
+                inputs: { period: "day" as const, adjustment: "none" as const, include_in_progress: false, window: 5 },
+              },
+              "值",
+            ),
+            comparison: { operator: "ge" as const, threshold: constantOperand(threshold), upper: null },
           },
         ],
       },
@@ -345,114 +298,6 @@ describe("工作流图端口、连线与布局纯逻辑", () => {
     expect(byId.get("u")!.x).toBeGreaterThan(byId.get("r1")!.x);
     expect(byId.get("diff")!.x).toBeGreaterThan(byId.get("r1")!.x);
     expect(byId.get("buy")!.x).toBeGreaterThan(byId.get("u_mixed")!.x);
-  });
-
-  it("按上游能力传递推导名次、得分与来源策略命中数，并识别失效标量引用", () => {
-    const scoreUse = { ...emptyUse(), formula_id: "f_score", outputs: ["分"] };
-    const sortNode = (id: string, method: "single" | "weighted" | "lexicographic") =>
-      node(id, {
-        kind: "sort",
-        method,
-        terms: [{ use: scoreUse, direction: "descending", weight: 1 }],
-      });
-    const rankCond = {
-      kind: "compare" as const,
-      left: scalarOperand("rank"),
-      comparison: { operator: "le" as const, threshold: constantOperand(2), upper: null },
-    };
-    const scoreCond = {
-      kind: "compare" as const,
-      left: scalarOperand("score"),
-      comparison: { operator: "ge" as const, threshold: constantOperand(60), upper: null },
-    };
-
-    const lexGraph: Graph = {
-      ...blankGraph(),
-      nodes: [
-        node("src", { kind: "source", plugin_id: "niulai", strategy_id: "s1" }),
-        sortNode("sort_lex", "lexicographic"),
-        node("take1", { kind: "take", count: 3 }),
-        node("rt_rank", route([rankCond])),
-        node("rt_score", route([scoreCond])),
-      ],
-      edges: [
-        edge("src", "sort_lex"),
-        edge("sort_lex", "take1"),
-        edge("take1", "rt_rank"),
-        edge("take1", "rt_score"),
-      ],
-    };
-    expect(routeInputCapabilities(lexGraph, "rt_rank")).toEqual({ ranked: true, scored: false, hasStrategyHitCount: true });
-    expect(routeInputCapabilities(lexGraph, "rt_score")).toEqual({ ranked: true, scored: false, hasStrategyHitCount: true });
-
-    const pipeline: Graph = {
-      ...blankGraph(),
-      nodes: [
-        node("src", { kind: "source", plugin_id: "niulai", strategy_id: "s1" }),
-        sortNode("sort1", "weighted"),
-        node("rt1", route([rankCond])),
-        node("take1", { kind: "take", count: 2 }),
-        node("rt2", route([rankCond, scoreCond])),
-        node("set1", { kind: "set", operation: "union" }),
-        node("rt_after_set", route([rankCond])),
-        sortNode("sort2", "single"),
-        node("rt_resorted", route([rankCond, scoreCond])),
-      ],
-      edges: [
-        edge("src", "sort1"),
-        edge("sort1", "rt1"),
-        edge("rt1", "take1", "data", "rule-1", "in"),
-        edge("take1", "rt2"),
-        edge("rt1", "set1", "data", "rule-1", "in"),
-        edge("rt1", "set1", "data", "other", "in"),
-        edge("set1", "rt_after_set"),
-        edge("set1", "sort2"),
-        edge("sort2", "rt_resorted"),
-      ],
-    };
-    expect(routeInputCapabilities(pipeline, "rt1")).toEqual({ ranked: true, scored: true, hasStrategyHitCount: true });
-    expect(routeInputCapabilities(pipeline, "rt2")).toEqual({ ranked: true, scored: true, hasStrategyHitCount: true });
-    expect(routeInputCapabilities(pipeline, "rt_after_set")).toEqual({ ranked: false, scored: false, hasStrategyHitCount: true });
-    expect(routeInputCapabilities(pipeline, "rt_resorted")).toEqual({ ranked: true, scored: true, hasStrategyHitCount: true });
-
-    const noSourceHit: Graph = {
-      ...blankGraph(),
-      nodes: [
-        node("sec", { kind: "securities", securities: [{ market: "SH", code: "600519" }] }),
-        node("rt_hit", route([rankCond])),
-      ],
-      edges: [edge("sec", "rt_hit")],
-    };
-    expect(routeInputCapabilities(noSourceHit, "rt_hit").hasStrategyHitCount).toBe(false);
-
-    const nested = {
-      kind: "group" as const,
-      combine: "all" as const,
-      items: [
-        rankCond,
-        {
-          kind: "group" as const,
-          combine: "any" as const,
-          items: [
-            {
-              kind: "formula" as const,
-              use: scoreUse,
-              comparisons: {
-                分: { operator: "between" as const, threshold: constantOperand(10), upper: scalarOperand("score") },
-              },
-              combine: "all" as const,
-            },
-          ],
-        },
-      ],
-    };
-    expect(unavailableScalarsInCondition(nested, true, true)).toEqual([]);
-    expect(unavailableScalarsInCondition(nested, true, false)).toEqual(["score"]);
-    expect(unavailableScalarsInCondition(nested, false, true)).toEqual(["rank"]);
-    expect(unavailableScalarsInCondition(nested, false, false)).toEqual(["rank", "score"]);
-    expect(unavailableScalarsLabel(["rank"])).toBe("排序名次");
-    expect(unavailableScalarsLabel(["score"])).toBe("排序得分");
-    expect(unavailableScalarsLabel(["rank", "score"])).toBe("排序名次、排序得分");
   });
 
   it("仅在存在多个可用输入角色时判定接线有歧义", () => {

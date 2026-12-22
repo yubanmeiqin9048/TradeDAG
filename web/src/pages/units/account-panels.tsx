@@ -9,7 +9,7 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 
-import { queryKeys } from "@/api/queries";
+import { ACCOUNT_TOPICS, queryKeys } from "@/api/queries";
 import { api, type FeeRule, type Unit } from "@/api/resources";
 import { SecurityLabel } from "@/components/security-label";
 import { CountBadge } from "@/components/ui/count-badge";
@@ -33,7 +33,6 @@ import { refetchAll, workbenchQueryOptions } from "@/lib/query";
 import { cn } from "@/lib/utils";
 
 import {
-  ACCOUNT_TOPICS,
   Table,
   TableSkeleton,
   type Account,

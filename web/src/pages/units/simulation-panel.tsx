@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { ArrowLeftRight, ArrowUpRight, ChevronRight, RotateCcw } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
-import { queryKeys } from "@/api/queries";
+import { ACCOUNT_TOPICS, queryKeys } from "@/api/queries";
 import { api, type FeeRule, type Unit } from "@/api/resources";
 import { PeekLink } from "@/components/quick-peek";
 import { SecurityLabel } from "@/components/security-label";
@@ -49,7 +49,7 @@ import { useOrigin } from "@/lib/return-link";
 import { cn } from "@/lib/utils";
 
 import { FeeCard } from "./account-panels";
-import { ACCOUNT_TOPICS, Field } from "./shared";
+import { Field } from "./shared";
 
 type SimulationCycle = Awaited<ReturnType<typeof api.cycles>>["items"][number];
 

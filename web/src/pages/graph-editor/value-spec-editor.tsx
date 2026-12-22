@@ -1,19 +1,26 @@
-import { ChevronRight, Search, SlidersHorizontal, X } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { ArrowUpRight, ChevronRight, Plus, Search, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { formulaPresetsQueryOptions } from "@/api/queries";
 import {
   api,
   type AvailableField,
   type Definition,
   type FieldNamespace,
+  type FormulaInputRequirement,
   type InputSpec,
+  type Preset,
   type ValueUnit,
 } from "@/api/resources";
 import { FormulaEditor, type FormulaEditorHandle } from "@/components/formula-editor";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox, CheckboxGroup } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { NumberInput } from "@/components/ui/number-input";
 import { fieldLabel, useFieldCatalog } from "@/lib/field-catalog";
 import type { ExternalFieldSpec } from "@/lib/formula-language";
@@ -23,6 +30,7 @@ import {
   expressionOperand,
   fieldRefOperand,
   formulaOperand,
+  resolveDefinitionInputRequirement,
   SET_STAT_LABELS,
   setStatOperand,
   type CompareCondition,
@@ -37,8 +45,13 @@ import {
   type ValueSpec,
 } from "@/lib/graph";
 import {
+  COMPARISON_OP_SIGN,
   fromUnitDisplayValue,
   getReferenceIndices,
+  INPUT_ADJUSTMENT_LABEL,
+  INPUT_ADJUSTMENT_OPTIONS,
+  INPUT_PERIOD_LABEL,
+  INPUT_PERIOD_OPTIONS,
   toUnitDisplayValue,
   VALUE_UNIT_LABEL,
   VALUE_UNIT_SUFFIX,
@@ -63,20 +76,9 @@ export interface EditorContext {
   availableFields?: readonly AvailableField[];
 }
 
-const PERIOD_OPTIONS: [InputSpec["period"], string][] = [
-  ["day", "日线"],
-  ["60m", "60 分钟"],
-  ["30m", "30 分钟"],
-  ["15m", "15 分钟"],
-  ["5m", "5 分钟"],
-  ["1m", "1 分钟"],
-];
+const PERIOD_OPTIONS: [InputSpec["period"], string][] = INPUT_PERIOD_OPTIONS.map((o) => [o.value, o.label]);
 
-const ADJUST_OPTIONS: [InputSpec["adjustment"], string][] = [
-  ["none", "不复权"],
-  ["forward", "前复权"],
-  ["backward", "后复权"],
-];
+const ADJUST_OPTIONS: [InputSpec["adjustment"], string][] = INPUT_ADJUSTMENT_OPTIONS.map((o) => [o.value, o.label]);
 
 const CATEGORY_LABEL: Record<AvailableField["category"], string> = {
   computed: "计算",
@@ -449,41 +451,78 @@ export function ReferenceSecurityPicker({
   );
 }
 
-/** 轻量 K 线输入口径面板（周期、复权、进行中 K 线、窗口根数）。 */
+/** 轻量 K 线输入口径面板（周期、复权、进行中 K 线、窗口根数）；依据后端 input_requirement 自动隐藏或锁定已收盘日线。 */
 export function KlineInputSpecEditor({
   spec,
+  inputRequirement,
   ariaPrefix = "",
   onChange,
 }: {
   spec: InputSpec;
+  inputRequirement?: FormulaInputRequirement;
   ariaPrefix?: string;
   onChange: (next: InputSpec) => void;
 }) {
+  const mode = inputRequirement?.mode ?? "kline";
+  if (mode === "none") return null;
+
   const prefix = ariaPrefix ? `${ariaPrefix} ` : "";
-  const periodLabel = PERIOD_OPTIONS.find(([v]) => v === spec.period)?.[1] ?? spec.period;
-  const adjustLabel = ADJUST_OPTIONS.find(([v]) => v === spec.adjustment)?.[1] ?? spec.adjustment;
+  const periodLabel = INPUT_PERIOD_LABEL[spec.period];
+  const adjustLabel = INPUT_ADJUSTMENT_LABEL[spec.adjustment];
+  const closedDay = mode === "closed_day";
+  const closedDayMismatch = closedDay && (spec.period !== "day" || spec.include_in_progress);
+
   return (
     <Collapsible className="group overflow-hidden rounded-lg border border-border-soft bg-inset/35">
       <CollapsibleTrigger className="flex w-full cursor-pointer items-center gap-1.5 px-2.5 py-2 text-left text-2xs text-muted-foreground transition-colors select-none hover:bg-overlay/[.03] hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none">
         <ChevronRight className="size-3 shrink-0 transition-transform group-data-open:rotate-90" />
         <SlidersHorizontal aria-hidden className="size-3 shrink-0 text-faint" />
-        <span className="font-medium">K 线输入</span>
+        <span className="font-medium">{closedDay ? "已收盘日线输入" : "K 线输入"}</span>
         <span className="ml-auto flex min-w-0 items-center gap-1 truncate font-mono text-2xs text-faint">
-          <span className="rounded bg-card px-1 py-0.5">{periodLabel}</span>
-          <span className="rounded bg-card px-1 py-0.5">{adjustLabel}</span>
-          <span className="rounded bg-card px-1 py-0.5">
-            {spec.window} 根{spec.include_in_progress ? " · 含当前" : ""}
-          </span>
+          {closedDay ? (
+            <>
+              <span className={cn("rounded px-1 py-0.5", closedDayMismatch ? "bg-muted text-body" : "bg-card")}>
+                {closedDayMismatch ? `${periodLabel}${spec.include_in_progress ? " · 含当前" : ""}` : "已收盘日线"}
+              </span>
+              {inputRequirement?.uses_history && <span className="rounded bg-card px-1 py-0.5">{adjustLabel}</span>}
+              <span className="rounded bg-card px-1 py-0.5">{spec.window} 根</span>
+            </>
+          ) : (
+            <>
+              <span className="rounded bg-card px-1 py-0.5">{periodLabel}</span>
+              <span className="rounded bg-card px-1 py-0.5">{adjustLabel}</span>
+              <span className="rounded bg-card px-1 py-0.5">
+                {spec.window} 根{spec.include_in_progress ? " · 含当前" : ""}
+              </span>
+            </>
+          )}
         </span>
       </CollapsibleTrigger>
       <CollapsibleContent className="flex flex-col gap-2.5 border-t border-border-soft bg-card p-2.5">
+        {closedDayMismatch && (
+          <div className="flex items-center justify-between gap-2 rounded-md border border-border-soft bg-muted px-2.5 py-1.5 text-2xs text-body">
+            <span>逐日事件仅支持已收盘日线，当前配置保存时会被拒绝。</span>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              className="h-6 flex-none px-2 text-2xs"
+              onClick={() => onChange({ ...spec, period: "day", include_in_progress: false })}
+            >
+              改为已收盘日线
+            </Button>
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-2">
           <Field label="周期">
             <Select
               ariaLabel={`${prefix}K 线周期`}
               value={spec.period}
-              options={PERIOD_OPTIONS}
-              onChange={(period) => onChange({ ...spec, period })}
+              options={closedDay ? [["day", "日线"]] : PERIOD_OPTIONS}
+              disabled={closedDay && !closedDayMismatch}
+              onChange={(period) =>
+                onChange(closedDay ? { ...spec, period, include_in_progress: false } : { ...spec, period })
+              }
             />
           </Field>
           <Field label="窗口根数">
@@ -495,20 +534,29 @@ export function KlineInputSpecEditor({
             />
           </Field>
         </div>
-        <Field label="复权">
-          <Segmented
-            label={`${prefix}复权方式`}
-            value={spec.adjustment}
-            options={ADJUST_OPTIONS}
-            onChange={(adjustment) => onChange({ ...spec, adjustment })}
+        {(!closedDay || inputRequirement?.uses_history) && (
+          <Field label="复权">
+            <Segmented
+              label={`${prefix}复权方式`}
+              value={spec.adjustment}
+              options={ADJUST_OPTIONS}
+              onChange={(adjustment) => onChange({ ...spec, adjustment })}
+            />
+          </Field>
+        )}
+        {closedDay ? (
+          <p className="text-2xs text-faint">
+            逐日事件仅支持已收盘日线，不含未完成的当前 K 线
+            {inputRequirement?.uses_dragon_board ? "；龙虎榜最多回看 60 个交易日" : ""}。
+          </p>
+        ) : (
+          <Check
+            label="包含未完成的当前 K 线"
+            ariaLabel={`${prefix}含进行中 K 线`}
+            checked={spec.include_in_progress}
+            onChange={(checked) => onChange({ ...spec, include_in_progress: checked })}
           />
-        </Field>
-        <Check
-          label="包含未完成的当前 K 线"
-          ariaLabel={`${prefix}含进行中 K 线`}
-          checked={spec.include_in_progress}
-          onChange={(checked) => onChange({ ...spec, include_in_progress: checked })}
-        />
+        )}
       </CollapsibleContent>
     </Collapsible>
   );
@@ -522,36 +570,28 @@ export function MissingFallbackEditor({
   fields,
   onChange,
 }: {
-  fallback: ValueSpec | number | null | undefined;
+  fallback: ValueSpec | null | undefined;
   unit?: ValueUnit;
   ariaPrefix?: string;
   fields: readonly AvailableField[];
-  onChange: (next: ValueSpec | number | null) => void;
+  onChange: (next: ValueSpec | null) => void;
 }) {
   const prefix = ariaPrefix ? `${ariaPrefix} ` : "";
   const mode: "none" | "constant" | "field" =
     fallback == null
       ? "none"
-      : typeof fallback === "number" || fallback.kind === "constant"
+      : fallback.kind === "constant"
         ? "constant"
         : "field";
-  const constVal =
-    typeof fallback === "number"
-      ? fallback
-      : fallback && fallback.kind === "constant"
-        ? fallback.value
-        : 0;
-  const constUnit =
-    fallback && typeof fallback !== "number" && fallback.kind === "constant"
-      ? fallback.unit
-      : unit;
+  const constVal = fallback?.kind === "constant" ? fallback.value : 0;
+  const constUnit = fallback?.kind === "constant" ? fallback.unit : unit;
 
   const fallbackSummary =
     mode === "none"
       ? "不可计算"
       : mode === "constant"
         ? `固定值 ${toUnitDisplayValue(constVal, constUnit)}${VALUE_UNIT_SUFFIX[constUnit]}`
-        : fallback && typeof fallback !== "number" && fallback.kind === "field"
+        : fallback?.kind === "field"
           ? `替代 ${fieldLabel(fallback.namespace, fallback.field) ?? fallback.field}`
           : "替代字段";
 
@@ -603,7 +643,7 @@ export function MissingFallbackEditor({
             )}
           </div>
         )}
-        {mode === "field" && fallback && typeof fallback !== "number" && fallback.kind === "field" && (
+        {mode === "field" && fallback?.kind === "field" && (
           <SearchableFieldPicker
             fields={fields}
             mode="select"
@@ -623,7 +663,7 @@ export function MissingFallbackEditor({
   );
 }
 
-/** 公式参数绑定编辑器：支持每个参数在「固定数值」与「动态字段/内联表达式」间切换。 */
+/** 公式参数绑定编辑器：支持参数预设套用，以及每个参数在「固定数值」与「动态字段/内联表达式」间切换。 */
 export function FormulaParameterBindings({
   def,
   use,
@@ -638,23 +678,53 @@ export function FormulaParameterBindings({
   onChange: (nextUse: FormulaUse) => void;
 }) {
   const prefix = ariaPrefix ? `${ariaPrefix} ` : "";
+  const presetsQuery = useQuery(
+    formulaPresetsQueryOptions(
+      def.formula_id,
+      { offset: 0, limit: 100 },
+      { enabled: def.parameters.length > 0 },
+    ),
+  );
+  const presets: Preset[] =
+    def.parameters.length > 0 && Array.isArray(presetsQuery.data?.items)
+      ? presetsQuery.data.items
+      : [];
+
   if (def.parameters.length === 0) return null;
 
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-border-soft bg-inset/45 p-2.5">
       <span className="text-2xs font-medium text-muted-foreground">公式参数绑定</span>
+      {presets.length > 0 && (
+        <Field label="参数预设">
+          <Select
+            ariaLabel={`${prefix}参数预设`}
+            value=""
+            placeholder="套用参数预设"
+            options={presets.map((p) => [p.preset_id, p.name])}
+            onChange={(presetId) => {
+              const preset = presets.find((p) => p.preset_id === presetId);
+              if (!preset) return;
+              const nextParams: Record<string, ValueSpec> = Object.fromEntries(
+                def.parameters.map((p) => [p.name, constantOperand(p.default)]),
+              );
+              for (const [k, v] of Object.entries(preset.parameters as Record<string, unknown>)) {
+                if (typeof v === "number") nextParams[k] = constantOperand(v);
+              }
+              onChange({ ...use, parameters: nextParams });
+            }}
+          />
+        </Field>
+      )}
       {def.parameters.map((p) => {
-        const raw = use.parameters[p.name] ?? p.default;
+        const raw = use.parameters[p.name];
         const bindingMode: "number" | "field" | "expression" =
-          typeof raw === "number"
-            ? "number"
-            : raw.kind === "field"
-              ? "field"
-              : raw.kind === "expression"
-                ? "expression"
-                : "number";
-        const numericVal =
-          typeof raw === "number" ? raw : raw.kind === "constant" ? raw.value : p.default;
+          raw?.kind === "field"
+            ? "field"
+            : raw?.kind === "expression"
+              ? "expression"
+              : "number";
+        const numericVal = raw?.kind === "constant" ? raw.value : p.default;
         return (
           <div
             key={`${def.formula_id}:${p.name}`}
@@ -681,7 +751,7 @@ export function FormulaParameterBindings({
                     if (nextMode === "number") {
                       onChange({
                         ...use,
-                        parameters: { ...use.parameters, [p.name]: p.default },
+                        parameters: { ...use.parameters, [p.name]: constantOperand(p.default) },
                       });
                     } else if (nextMode === "field") {
                       const first = fields[0];
@@ -718,12 +788,12 @@ export function FormulaParameterBindings({
                 onChange={(v) =>
                   onChange({
                     ...use,
-                    parameters: { ...use.parameters, [p.name]: v },
+                    parameters: { ...use.parameters, [p.name]: constantOperand(v) },
                   })
                 }
               />
             )}
-            {bindingMode === "field" && typeof raw !== "number" && raw.kind === "field" && (
+            {bindingMode === "field" && raw?.kind === "field" && (
               <SearchableFieldPicker
                 fields={fields}
                 mode="select"
@@ -743,7 +813,7 @@ export function FormulaParameterBindings({
                 }
               />
             )}
-            {bindingMode === "expression" && typeof raw !== "number" && raw.kind === "expression" && (
+            {bindingMode === "expression" && raw?.kind === "expression" && (
               <InlineExpressionEditor
                 value={raw.text}
                 fields={fields}
@@ -784,6 +854,8 @@ export function ValueSpecEditor({
   allowSignal = true,
   showFallback = true,
   allowedKinds,
+  onAddFormulaOutputs,
+  addFormulaOutputsLabel,
   onChange,
 }: {
   value: ValueSpec;
@@ -795,6 +867,8 @@ export function ValueSpecEditor({
   allowSignal?: boolean;
   showFallback?: boolean;
   allowedKinds?: readonly ValueSpec["kind"][];
+  onAddFormulaOutputs?: (outputs: string[]) => void;
+  addFormulaOutputsLabel?: string;
   onChange: (next: ValueSpec) => void;
 }) {
   const prefix = ariaPrefix ? `${ariaPrefix} ` : "";
@@ -819,14 +893,16 @@ export function ValueSpecEditor({
     } else {
       const firstDef = formulas.find((f) => !f.archived && (allowSignal || f.outputs.some((o) => o.kind === "number")));
       if (firstDef) {
-        const out = firstDef.outputs[0]?.name ?? "";
+        const out = firstDef.outputs.find((o) => allowSignal || o.kind === "number")?.name ?? "";
+        const req = resolveDefinitionInputRequirement(firstDef, out ? [out] : undefined);
+        const baseInputs = defaultInputs();
         onChange(
           formulaOperand(
             {
               formula_id: firstDef.formula_id,
               outputs: out ? [out] : [],
-              parameters: Object.fromEntries(firstDef.parameters.map((p) => [p.name, p.default])),
-              inputs: defaultInputs(),
+              parameters: Object.fromEntries(firstDef.parameters.map((p) => [p.name, constantOperand(p.default)])),
+              inputs: req.mode === "closed_day" ? { ...baseInputs, period: "day", include_in_progress: false } : baseInputs,
             },
             out || null,
           ),
@@ -944,6 +1020,8 @@ export function ValueSpecEditor({
           allowSignal={allowSignal}
           showFallback={showFallback}
           defaultUnit={defaultUnit}
+          onAddOutputs={onAddFormulaOutputs}
+          addLabel={addFormulaOutputsLabel}
           onChange={onChange}
         />
       )}
@@ -985,15 +1063,9 @@ const SET_STAT_HINT: Record<SetStatKind, string> = {
   share_of_sum: "当前输入集合内各股占有效总和比例；在计算节点固定后不受下游过滤影响",
 };
 
-const COMPARE_OPS: [Comparison["operator"], string][] = [
-  ["gt", ">"],
-  ["ge", "≥"],
-  ["lt", "<"],
-  ["le", "≤"],
-  ["eq", "="],
-  ["ne", "≠"],
-  ["between", "区间"],
-];
+const COMPARE_OPS: [Comparison["operator"], string][] = (
+  ["gt", "ge", "lt", "le", "eq", "ne", "between"] as const
+).map((op) => [op, op === "between" ? "区间" : COMPARISON_OP_SIGN[op]]);
 
 export function SetStatSubEditor({
   value,
@@ -1244,6 +1316,8 @@ function FormulaOutputSubEditor({
   allowSignal,
   showFallback,
   defaultUnit,
+  onAddOutputs,
+  addLabel,
   onChange,
 }: {
   value: FormulaOutputValue;
@@ -1253,9 +1327,12 @@ function FormulaOutputSubEditor({
   allowSignal: boolean;
   showFallback: boolean;
   defaultUnit: ValueUnit;
+  onAddOutputs?: (outputs: string[]) => void;
+  addLabel?: string;
   onChange: (next: FormulaOutputValue) => void;
 }) {
   const prefix = ariaPrefix ? `${ariaPrefix} ` : "";
+  const [pickedOther, setPickedOther] = useState<string[]>([]);
   const selectable = formulas.filter(
     (f) =>
       (!f.archived || f.formula_id === value.use.formula_id) &&
@@ -1269,14 +1346,51 @@ function FormulaOutputSubEditor({
         o.name,
         o.kind === "signal" ? `${o.name}（信号）` : o.name,
       ]),
-    ...(allowSignal ? ([["__signal__", "末尾信号（布尔条件）"]] as [string, string][]) : []),
+    ...(allowSignal && (!def || def.outputs.length === 0)
+      ? ([["__signal__", "末尾信号（布尔条件）"]] as [string, string][])
+      : []),
   ];
   const selectedOutput = value.output ? value.output : "__signal__";
+  const inputReq = useMemo(
+    () =>
+      def
+        ? resolveDefinitionInputRequirement(
+            def,
+            def.outputs.length > 0 && value.use.outputs.length > 0 ? value.use.outputs : undefined,
+          )
+        : undefined,
+    [def, value.use.outputs],
+  );
+  const inputsFor = (d: Definition | undefined, outputs: readonly string[]): InputSpec => {
+    if (!d) return value.use.inputs;
+    const req = resolveDefinitionInputRequirement(d, d.outputs.length > 0 && outputs.length > 0 ? outputs : undefined);
+    if (req.mode === "closed_day") {
+      return { ...value.use.inputs, period: "day", include_in_progress: false };
+    }
+    return value.use.inputs;
+  };
+  const otherOutputs = (def?.outputs ?? []).filter(
+    (o) => (allowSignal || o.kind === "number") && !value.use.outputs.includes(o.name),
+  );
 
   return (
     <div className="flex flex-col gap-2.5">
       <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,0.8fr)] gap-2">
-        <Field label="公式">
+        <Field
+          label="公式"
+          aside={
+            def && (
+              <Link
+                to="/formulas/$formulaId"
+                params={{ formulaId: def.formula_id }}
+                className="inline-flex items-center gap-0.5 font-normal text-foreground hover:underline"
+              >
+                打开公式
+                <ArrowUpRight className="size-3" />
+              </Link>
+            )
+          }
+        >
           <FormulaCombobox
             ariaLabel={`${prefix}选择公式`}
             value={value.use.formula_id}
@@ -1286,13 +1400,16 @@ function FormulaOutputSubEditor({
               const picked = selectable.find((f) => f.formula_id === formulaId);
               if (!picked) return;
               const firstOut = picked.outputs.find((o) => allowSignal || o.kind === "number")?.name ?? "";
+              const nextOutputs = firstOut ? [firstOut] : [];
+              setPickedOther([]);
               onChange({
                 ...value,
                 use: {
                   ...value.use,
                   formula_id: formulaId,
-                  outputs: firstOut ? [firstOut] : [],
-                  parameters: Object.fromEntries(picked.parameters.map((p) => [p.name, p.default])),
+                  outputs: nextOutputs,
+                  parameters: Object.fromEntries(picked.parameters.map((p) => [p.name, constantOperand(p.default)])),
+                  inputs: inputsFor(picked, nextOutputs),
                 },
                 output: firstOut || null,
               });
@@ -1309,13 +1426,13 @@ function FormulaOutputSubEditor({
               if (out === "__signal__") {
                 onChange({
                   ...value,
-                  use: { ...value.use, outputs: [] },
+                  use: { ...value.use, outputs: [], inputs: inputsFor(def, []) },
                   output: null,
                 });
               } else {
                 onChange({
                   ...value,
-                  use: { ...value.use, outputs: [out] },
+                  use: { ...value.use, outputs: [out], inputs: inputsFor(def, [out]) },
                   output: out,
                 });
               }
@@ -1323,6 +1440,43 @@ function FormulaOutputSubEditor({
           />
         </Field>
       </div>
+      {onAddOutputs && (def?.outputs.length ?? 0) > 1 && otherOutputs.length > 0 && (
+        <div className="flex flex-col gap-2 rounded-lg border border-dashed border-border-soft bg-inset/45 p-2.5">
+          <span className="text-2xs text-muted-foreground">
+            同一公式的其他输出，勾选后一次性追加为新{addLabel ?? "项"}
+          </span>
+          <CheckboxGroup
+            aria-label="追加输出"
+            className="flex flex-wrap gap-1.5"
+            value={pickedOther}
+            onValueChange={setPickedOther}
+          >
+            {otherOutputs.map((o) => (
+              <Label
+                key={o.name}
+                className="flex cursor-pointer items-center gap-1.5 rounded-md border border-border-soft bg-card px-2 py-1 text-2xs font-normal"
+              >
+                <Checkbox value={o.name} className="size-3.5" />
+                <span className="font-mono text-foreground">{o.name}</span>
+              </Label>
+            ))}
+          </CheckboxGroup>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="w-full border-dashed border-input bg-card hover:border-foreground/35 hover:bg-accent/55 hover:text-foreground"
+            disabled={!pickedOther.length}
+            onClick={() => {
+              onAddOutputs(pickedOther);
+              setPickedOther([]);
+            }}
+          >
+            <Plus />
+            追加为新{addLabel ?? "项"}
+            {pickedOther.length > 0 ? `（${pickedOther.length}）` : ""}
+          </Button>
+        </div>
+      )}
       {def && (
         <FormulaParameterBindings
           def={def}
@@ -1333,18 +1487,18 @@ function FormulaOutputSubEditor({
         />
       )}
       <ReferenceSecurityPicker
-        security={value.security ?? value.use.security}
+        security={value.use.security}
         ariaPrefix={ariaPrefix}
         onChange={(security) =>
           onChange({
             ...value,
-            security,
             use: { ...value.use, security },
           })
         }
       />
       <KlineInputSpecEditor
         spec={value.use.inputs}
+        inputRequirement={inputReq}
         ariaPrefix={ariaPrefix}
         onChange={(inputs) => onChange({ ...value, use: { ...value.use, inputs } })}
       />

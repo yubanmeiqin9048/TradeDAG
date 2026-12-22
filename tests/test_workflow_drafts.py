@@ -11,6 +11,7 @@ from uuid import uuid4
 import pytest
 
 from contracts.common import Rejected
+from contracts.formulas import ConstantValue
 from contracts.runtime import UnitOfWork
 from contracts.workflows import (
     Edge,
@@ -59,7 +60,7 @@ def _incomplete_graph(*, node_name: str = "草稿买入") -> Graph:
                     "buy",
                     "fixed",
                     (),
-                    TradeSizing("fixed_shares", 100),
+                    TradeSizing("fixed_shares", ConstantValue(float(100), "shares")),
                     TradeRule(1, Pricing("previous_close")),
                 ),
                 name=node_name,
@@ -77,16 +78,16 @@ def _snapshot_files(directory: Path) -> dict[str, bytes]:
     }
 
 
-def test_schema_version_is_20_and_v19_database_is_refused_untouched(tmp_path: Path) -> None:
-    assert SCHEMA_VERSION == 20
+def test_schema_version_is_21_and_v20_database_is_refused_untouched(tmp_path: Path) -> None:
+    assert SCHEMA_VERSION == 21
     db_dir = tmp_path / "wb"
     WorkbenchDatabase.initialize(db_dir)
 
     with sqlite3.connect(db_dir / DATABASE_NAME) as conn:
-        conn.execute("PRAGMA user_version=19")
+        conn.execute("PRAGMA user_version=20")
 
     before = _snapshot_files(db_dir)
-    with pytest.raises(FormatError, match="版本 19"):
+    with pytest.raises(FormatError, match="版本 20"):
         WorkbenchDatabase.open(db_dir)
     assert _snapshot_files(db_dir) == before
 
@@ -242,25 +243,26 @@ def _formula_route_graph(
                                 "combine": "all",
                                 "items": [
                                     {
-                                        "kind": "formula",
-                                        "use": {
-                                            "formula_id": formula_id,
-                                            "outputs": ["PASS"],
-                                            "parameters": {"P": param_p},
-                                            "inputs": {
-                                                "period": "day",
-                                                "adjustment": "forward",
-                                                "include_in_progress": True,
-                                                "window": 60,
+                                        "kind": "compare",
+                                        "left": {
+                                            "kind": "formula",
+                                            "use": {
+                                                "formula_id": formula_id,
+                                                "outputs": ["PASS"],
+                                                "parameters": {"P": {"kind": "constant", "value": param_p}},
+                                                "inputs": {
+                                                    "period": "day",
+                                                    "adjustment": "forward",
+                                                    "include_in_progress": True,
+                                                    "window": 60,
+                                                },
                                             },
+                                            "output": "PASS",
                                         },
-                                        "comparisons": {
-                                            "PASS": {
-                                                "operator": "eq",
-                                                "threshold": {"kind": "constant", "value": 1},
-                                            }
+                                        "comparison": {
+                                            "operator": "eq",
+                                            "threshold": {"kind": "constant", "value": 1},
                                         },
-                                        "combine": "all",
                                     }
                                 ],
                             },
@@ -319,7 +321,7 @@ def _incomplete_graph_payload(node_name: str) -> dict[str, object]:
                     "action": "buy",
                     "unit_scope": "fixed",
                     "unit_ids": [],
-                    "sizing": {"mode": "fixed_shares", "shares": 100},
+                    "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 100, "unit": "shares"}},
                     "rule": {
                         "priority": 1,
                         "pricing": {"mode": "previous_close"},
@@ -617,7 +619,7 @@ def test_http_hot_save_formula_revalidation_immediate_run_and_concurrent_revisio
         snap1_id = route1["snapshot_ids"][0]
         snap1 = http.get(f"snapshots/{snap1_id}").json()
         assert "GAIN >= P;" in snap1["definition"]["text"]
-        assert snap1["use"]["parameters"]["P"] == 0.0
+        assert snap1["use"]["parameters"]["P"]["value"] == 0.0
 
         run2_resp = http.post(
             f"workflows/{wid}/entries/n-entry/runs",
@@ -638,7 +640,7 @@ def test_http_hot_save_formula_revalidation_immediate_run_and_concurrent_revisio
         snap2_id = route2["snapshot_ids"][0]
         snap2 = http.get(f"snapshots/{snap2_id}").json()
         assert "P + 50" in snap2["definition"]["text"]
-        assert snap2["use"]["parameters"]["P"] == 5.0
+        assert snap2["use"]["parameters"]["P"]["value"] == 5.0
 
     with scene.open():
         http = scene.http

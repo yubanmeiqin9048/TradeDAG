@@ -9,10 +9,18 @@ from typing import Literal
 from pydantic import Field, StrictBool, StrictInt, StrictStr
 
 from contracts.common import ChangeTopic, PositionKey, Problem, Security, Subject
-from contracts.data import Stamp
+from contracts.data import InputSpec, Stamp
 from contracts.dry_run import DryRunSourceKind
 from contracts.execution import Order, Plan
-from contracts.formulas import Definition, ExpressionValue, FieldNamespace, FormulaUse, ValueSpec, ValueUnit
+from contracts.formulas import (
+    Definition,
+    ExpressionValue,
+    FieldNamespace,
+    FormulaInputRequirement,
+    FormulaUse,
+    ValueSpec,
+    ValueUnit,
+)
 from contracts.ledger import TradingEnvironment, Unit
 from contracts.workbench import (
     Form,
@@ -26,14 +34,21 @@ from contracts.workbench import (
 )
 from contracts.workflows import (
     BuySizingMode,
+    ConfirmationRule,
+    EntrySchedule,
     Graph,
     GraphWarning,
+    NodeConfig,
     OrderEventFacts,
     PortDescriptor,
+    Pricing,
     PricingMode,
     RebalanceSizingMode,
     Run,
     SellSizingMode,
+    TradeAction,
+    TradeSizing,
+    TradeSizingMode,
     WatchlistEventFacts,
     Workflow,
 )
@@ -150,7 +165,7 @@ class Trigger(Form):
 
 class NodeType(Form):
     """
-    节点目录；声明节点类型、所属四类菜单及默认端口契约，具体字段和取值见 Graph 中同 kind 的配置模式。
+    节点目录；声明节点类型、所属四类菜单、默认端口契约及新建节点默认配置。
     """
 
     kind: str = Field(description="节点类型，对应 Node.config.kind")
@@ -160,39 +175,16 @@ class NodeType(Form):
     )
     input_types: tuple[str, ...] = Field(description="允许的集合类型")
     ports: tuple[PortDescriptor, ...] = Field(description="节点默认声明的输入与输出端口契约")
+    default_config: NodeConfig = Field(description="新建该类型节点时的默认配置模板")
 
 
-class Validation(Form):
+class FormulaValidation(Form):
     """
-    校验通过的结果；不通过返回带定位的 Problem。
-    """
-
-    valid: Literal[True] = Field(description="整份输入合法，尚未保存或提交")
-    warnings: tuple[GraphWarning, ...] = Field(
-        default=(),
-        description="非阻断的规则诊断警告（重复规则、简单区间矛盾、同参数同因子确定遮蔽）；不阻止保存",
-    )
-
-
-class Trial(Form):
-    """
-    当前编辑定义的单对象试算，不产生轮次或计划。
+    公式语法与参数校验通过结果；附带后端 AST 推导的行情输入需求，不通过返回带定位的 Problem。
     """
 
-    definition: Definition = Field(description="整份待试算的公式文本、参数和输出定义")
-    use: FormulaUse = Field(description="选定输出、参数、周期及窗口")
-    subject: Subject = Field(description="一只证券或指定单元的一份持仓")
-
-
-class TrialValue(Form):
-    """
-    试算使用的实际口径和采集依据。
-    """
-
-    outputs: dict[str, float] = Field(description="选定输出名到双精度计算值；信号只能为零或一")
-    use: FormulaUse = Field(description="本次实际输入规范及参数")
-    inputs: tuple[Stamp, ...] = Field(description="已固定输入的采集依据")
-    matched: bool | None = Field(default=None, description="仅筛选公式是否通过；命名输出试算不适用")
+    valid: Literal[True] = Field(description="整份公式定义合法，尚未保存")
+    input_requirement: FormulaInputRequirement = Field(description="后端按公式 AST 推导的行情输入需求")
 
 
 class AvailableFieldsRequest(Form):
@@ -363,9 +355,43 @@ class TradeRulesCatalog(Form):
     route_reserved_rule_names: tuple[str, ...] = Field(description="条件分流节点保留固定出口名称列表")
 
 
+class TriggerDefaultsCatalog(Form):
+    """
+    触发节点默认超时与有效期秒数。
+    """
+
+    run_seconds: int = Field(description="默认最长轮次秒数")
+    result_seconds: int = Field(description="默认实时结果有效秒数")
+    plan_seconds: int = Field(description="默认固定计划有效秒数")
+
+
+class NodeTemplatesCatalog(Form):
+    """
+    后端下发的节点模式切换模板、动态端口变体及默认输入口径，消除前端镜像默认配置与端口表。
+    """
+
+    default_inputs: InputSpec = Field(description="公式引用与内联表达式默认 K 线输入口径")
+    default_confirmation: ConfirmationRule = Field(description="条件分流规则默认确认设置")
+    trigger_defaults: TriggerDefaultsCatalog = Field(description="触发节点默认轮次/结果/计划秒数")
+    schedules: dict[Literal["manual", "daily", "interval", "watchlist_event", "order_event"], EntrySchedule] = Field(
+        description="各触发调度模式的默认模板"
+    )
+    trade_sizings: dict[TradeSizingMode, TradeSizing] = Field(description="各交易数量方式的默认模板")
+    action_default_sizings: dict[TradeAction, TradeSizing] = Field(description="买入/卖出/调仓默认数量模板")
+    pricings: dict[PricingMode, Pricing] = Field(description="各定价方式的默认模板")
+    action_default_pricings: dict[TradeAction, Pricing] = Field(description="买入/卖出/调仓默认定价模板")
+    set_ports: dict[Literal["union", "intersection", "difference"], tuple[PortDescriptor, ...]] = Field(
+        description="集合运算节点按运算类型声明的端口列表"
+    )
+    trigger_ports: dict[Literal["timed", "event"], tuple[PortDescriptor, ...]] = Field(
+        description="触发节点按定时/事件调度声明的端口列表"
+    )
+    route_fixed_ports: tuple[PortDescriptor, ...] = Field(description="条件分流节点固定的输入与兜底/不可计算端口声明")
+
+
 class FieldCatalogResponse(Form):
     """
-    运行时下发的静态业务字段、公式语言、事件主题与基础交易规则目录，避免前端硬编码或二次生成。
+    运行时下发的静态业务字段、公式语言、事件主题、基础交易规则及节点目录/模板，避免前端硬编码或二次生成。
     """
 
     fields: FieldCatalogGroups = Field(description="按上下文分组的静态业务字段")
@@ -373,7 +399,8 @@ class FieldCatalogResponse(Form):
     change_topics: tuple[ChangeTopic, ...] = Field(description="SSE 变更事件流支持的全部主题")
     security_rules: SecurityRulesCatalog = Field(description="普通 A 股与参考指数代码识别规则")
     trade_rules: TradeRulesCatalog = Field(description="交易数量、盘口定价与分流保留规则")
-    builtin_formula_prefix: str = Field(description="内置公式只读模板标识前缀")
+    node_types: tuple[NodeType, ...] = Field(description="14 类原生工作流节点目录（含端口契约与默认配置）")
+    node_templates: NodeTemplatesCatalog = Field(description="节点模式切换模板与动态端口变体")
 
 
 class GraphInspection(Form):
@@ -506,21 +533,6 @@ class PluginConfigUpdate(Form):
     )
 
 
-class TerminalRuntimeView(Form):
-    """
-    终端运行区所需的精简会话状态；终端插件选择与配置统一由通用插件接口管理。
-    """
-
-    plugin_id: str | None = Field(description="本次启动生效的终端插件标识；未选用时为空")
-    plugin_name: str | None = Field(description="本次启动生效的终端插件展示名称；未选用或未发现时为空")
-    plugin_version: str | None = Field(description="本次启动生效的终端插件版本号；未加载时为空")
-    session_ready: bool = Field(description="本次启动是否已建立可用终端会话，可发起连接或重连")
-    state: Literal["available", "limited", "failed", "unknown"] = Field(description="最近连接核验结果")
-    reason: str | None = Field(description="受限原因或操作说明")
-    checked_at: datetime | None = Field(description="最近账户核验时间")
-    restart_required: bool = Field(description="已保存的终端插件选择或配置与本次启动配置是否不同")
-
-
 class PendingCounts(Form):
     """
     待处理视图在当前筛选条件下的完整范围统计计数，不受单次快照列表条数上限截断。
@@ -553,9 +565,8 @@ class PendingOverview(Form):
     invalid_plans: tuple[Plan, ...] = Field(description="最近失效固定计划，按原截止时间倒序，最多 6 条")
     unknown_orders: tuple[Order, ...] = Field(description="发送结果未知的在途原单，最多 200 条")
     evidence_orders: tuple[Order, ...] = Field(description="需补充证据的原单，最多 200 条")
-    failed_runs: tuple[Run, ...] = Field(description="最近失败轮次，最近接纳在前，最多 50 条")
-    timed_out_runs: tuple[Run, ...] = Field(description="最近超时轮次，最近接纳在前，最多 50 条")
-    recent_runs: tuple[Run, ...] = Field(description="最近接纳的轮次，最多 6 条")
+    failed_runs: tuple[Run, ...] = Field(description="北京时间当日失败轮次，最近接纳在前，最多 50 条")
+    timed_out_runs: tuple[Run, ...] = Field(description="北京时间当日超时轮次，最近接纳在前，最多 50 条")
     units: tuple[Unit, ...] = Field(description="单元目录，供首屏展示名称与活跃单元资金，最多 200 条")
     workflows: tuple[Workflow, ...] = Field(description="工作流目录，供首屏展示名称，最多 200 条")
     counts: PendingCounts = Field(description="当前筛选条件下的完整范围计数，不受快照切片上限截断")

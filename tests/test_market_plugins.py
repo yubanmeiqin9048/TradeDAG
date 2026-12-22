@@ -266,7 +266,11 @@ def _call(http: TestClient, method: str, path: str, body: dict[str, Any] | None 
 
 
 def _trial_payload(expression: str, subject: dict[str, Any], *, output_name: str = "结果") -> dict[str, Any]:
+    target: dict[str, Any] = (
+        {"mode": "holding", "position": subject} if "unit_id" in subject else {"mode": "security", "security": subject}
+    )
     return {
+        **target,
         "definition": {
             "formula_id": "trial_tmp",
             "name": "试算",
@@ -280,7 +284,6 @@ def _trial_payload(expression: str, subject: dict[str, Any], *, output_name: str
             "parameters": {},
             "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": 1},
         },
-        "subject": subject,
     }
 
 
@@ -376,7 +379,7 @@ def _create_workflow(http: TestClient, unit_id: str, *, with_sort: bool = True) 
                 "action": "buy",
                 "unit_scope": "fixed",
                 "unit_ids": [unit_id],
-                "sizing": {"mode": "fixed_shares", "shares": 1000},
+                "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 1000, "unit": "shares"}},
                 "rule": {"priority": 0, "confirmation": "manual", "pricing": {"mode": "ask", "rank": 1}},
             },
         },
@@ -401,7 +404,13 @@ def _create_workflow(http: TestClient, unit_id: str, *, with_sort: bool = True) 
                 "config": {
                     "kind": "sort",
                     "method": "single",
-                    "terms": [{"use": use, "direction": "descending", "weight": 1}],
+                    "terms": [
+                        {
+                            "value": {"kind": "formula", "use": use, "output": "值"},
+                            "direction": "descending",
+                            "weight": 1,
+                        }
+                    ],
                 },
             }
         )
@@ -482,14 +491,14 @@ def test_missing_or_failed_market_plugin_starts_workbench_and_rejects_reads_with
 
         stock_subject = {"market": "SZ", "code": "000001"}
         for expr in ("DYNAINFO(7)", "CLOSE"):
-            reply = http.post("formulas/trial", json=_trial_payload(expr, stock_subject))
+            reply = http.post("formulas/trial-batch", json=_trial_payload(expr, stock_subject))
             assert reply.status_code == 503
             assert reply.json()["code"] == "read_failed"
 
         unit_id = _setup_unit_and_position(http, cash="5000", with_holding=True)
         pos_subject = {"unit_id": unit_id, "security": stock_subject}
-        held_trial = _call(http, "POST", "formulas/trial", _trial_payload("持有交易日数", pos_subject))
-        assert held_trial["outputs"]["结果"] == 2.0
+        held_trial = _call(http, "POST", "formulas/trial-batch", _trial_payload("持有交易日数", pos_subject))
+        assert held_trial["items"][0]["outputs"]["结果"] == 2.0
 
         wid, rev = _create_workflow(http, unit_id, with_sort=False)
         rid = _call(http, "POST", f"workflows/{wid}/entries/entry/runs", {"revision_id": rev})["run_id"]
@@ -518,7 +527,9 @@ def test_missing_or_failed_market_plugin_starts_workbench_and_rejects_reads_with
         statuses = {row["service"]: row for row in _call(http, "GET", "status")}
         assert statuses["market"]["state"] == "limited"
         assert "SECRET_MARKET_KEY" not in (statuses["market"]["reason"] or "")
-        reply = http.post("formulas/trial", json=_trial_payload("DYNAINFO(7)", {"market": "SZ", "code": "000001"}))
+        reply = http.post(
+            "formulas/trial-batch", json=_trial_payload("DYNAINFO(7)", {"market": "SZ", "code": "000001"})
+        )
         assert reply.status_code == 503 and reply.json()["code"] == "read_failed"
 
 
@@ -556,9 +567,9 @@ def test_switching_market_plugin_updates_stamp_source_preserves_history_and_keep
         ) as app,
         _http_client(app) as http,
     ):
-        trial_alpha = _call(http, "POST", "formulas/trial", _trial_payload("DYNAINFO(7)", stock_subject))
-        assert trial_alpha["outputs"]["结果"] == 10.5
-        assert [stamp["source"] for stamp in trial_alpha["inputs"]] == ["market_alpha"]
+        trial_alpha = _call(http, "POST", "formulas/trial-batch", _trial_payload("DYNAINFO(7)", stock_subject))
+        assert trial_alpha["items"][0]["outputs"]["结果"] == 10.5
+        assert [stamp["source"] for stamp in trial_alpha["stamps"]] == ["market_alpha"]
 
         statuses = {row["service"]: row for row in _call(http, "GET", "status")}
         assert statuses["market"]["state"] == "available" and statuses["market"]["checked_at"] is not None
@@ -566,9 +577,9 @@ def test_switching_market_plugin_updates_stamp_source_preserves_history_and_keep
 
         unit_id = _setup_unit_and_position(http, cash="5000", with_holding=True)
         pos_subject = {"unit_id": unit_id, "security": stock_subject}
-        held_alpha = _call(http, "POST", "formulas/trial", _trial_payload("持有交易日数", pos_subject))["outputs"][
-            "结果"
-        ]
+        held_alpha = _call(http, "POST", "formulas/trial-batch", _trial_payload("持有交易日数", pos_subject))["items"][
+            0
+        ]["outputs"]["结果"]
 
         wid, rev = _create_workflow(http, unit_id, with_sort=True)
         run_alpha = _call(http, "POST", f"workflows/{wid}/entries/entry/runs", {"revision_id": rev})["run_id"]
@@ -608,9 +619,9 @@ def test_switching_market_plugin_updates_stamp_source_preserves_history_and_keep
         assert Decimal(historical_plan["limit_price"]) == Decimal("10.50")
         assert historical_plan["input_ids"] == alpha_plan_input_ids
 
-        trial_beta = _call(http, "POST", "formulas/trial", _trial_payload("DYNAINFO(7)", stock_subject))
-        assert trial_beta["outputs"]["结果"] == 12.25
-        assert [stamp["source"] for stamp in trial_beta["inputs"]] == ["market_beta"]
+        trial_beta = _call(http, "POST", "formulas/trial-batch", _trial_payload("DYNAINFO(7)", stock_subject))
+        assert trial_beta["items"][0]["outputs"]["结果"] == 12.25
+        assert [stamp["source"] for stamp in trial_beta["stamps"]] == ["market_beta"]
 
         run_beta = _call(http, "POST", f"workflows/{wid}/entries/entry/runs", {"revision_id": rev})["run_id"]
         _wait_run(http, clock, scheduler_wake, run_beta)
@@ -619,9 +630,9 @@ def test_switching_market_plugin_updates_stamp_source_preserves_history_and_keep
         after_beta_old = {row["node_id"]: row for row in _call(http, "GET", f"runs/{run_alpha}/results")["items"]}
         assert [stamp["source"] for stamp in after_beta_old["sort"]["inputs"]] == alpha_sort_sources
 
-        held_beta = _call(http, "POST", "formulas/trial", _trial_payload("持有交易日数", pos_subject))["outputs"][
-            "结果"
-        ]
+        held_beta = _call(http, "POST", "formulas/trial-batch", _trial_payload("持有交易日数", pos_subject))["items"][
+            0
+        ]["outputs"]["结果"]
         assert held_beta == held_alpha
         statuses_beta = {row["service"]: row for row in _call(http, "GET", "status")}
         assert statuses_beta["calendar"]["state"] == "open"
@@ -691,12 +702,12 @@ def test_multi_capability_plugin_constructs_once_and_drains_in_flight_market_bef
         assert events == ["init", "start"]
         with _http_client(app) as http:
             connected = _call(http, "POST", "terminal/connect")
-            assert connected["state"] == "available"
+            assert connected["service_state"] == "available"
             trial = _call(
-                http, "POST", "formulas/trial", _trial_payload("DYNAINFO(7)", {"market": "SZ", "code": "000001"})
+                http, "POST", "formulas/trial-batch", _trial_payload("DYNAINFO(7)", {"market": "SZ", "code": "000001"})
             )
-            assert trial["outputs"]["结果"] == 11.0
-            assert [stamp["source"] for stamp in trial["inputs"]] == ["combo_tm"]
+            assert trial["items"][0]["outputs"]["结果"] == 11.0
+            assert [stamp["source"] for stamp in trial["stamps"]] == ["combo_tm"]
 
         with pytest.raises(Rejected) as timed_out:
             app.state.market.quote(Security("SZ", "000002"), clock.now() + timedelta(milliseconds=80))

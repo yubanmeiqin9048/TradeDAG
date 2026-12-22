@@ -23,6 +23,7 @@ from contracts.execution import (
     Intent,
     OpenOrderSnapshot,
     Order,
+    OrderActions,
     OrderEvidence,
     OrderLifecycleNotification,
     OrderSummary,
@@ -1033,7 +1034,8 @@ class WorkbenchExecution(Planner):
             plan = self.store.get_plan(tx, plan_id)
             order = self.store.find_order_by_plan(tx, plan_id)
             if order is not None:
-                raise Rejected(PlanCancellationConflict("blocked", "已生成原单，请继续核对或申请撤单", order=order))
+                projected = self.project_order_in_tx(tx, order)
+                raise Rejected(PlanCancellationConflict("blocked", "已生成原单，请继续核对或申请撤单", order=projected))
             if plan.status == "preview":
                 raise Rejected(PlanCancellationConflict("blocked", "预览计划未获提交授权，无需取消"))
             if plan.status in ("pending", "authorized"):
@@ -1042,6 +1044,71 @@ class WorkbenchExecution(Planner):
         if plan.status == "invalid" and plan.reason == CANCELLED_REASON:
             return plan
         raise Rejected(PlanCancellationConflict("expired", plan.reason or "固定计划已失效"))
+
+    def project_order_in_tx(self, tx: ReadTx, order: Order) -> Order:
+        """
+        为原单填充后端权威操作资格（OrderActions）及精确剩余股数，供全部 HTTP 读/写端点共用。
+        """
+        today = self.clock.now().astimezone(BEIJING).date()
+        origin = self.store.get_order_origin(tx, order.order_id)
+        plan = self.store.get_plan(tx, order.plan_id)
+        is_unknown = order.reconciliation == "tracking" and order.send_state == "possibly_sent"
+        can_query = order.environment == "live" and order.reconciliation != "reconciled"
+        can_add_evidence = order.environment == "live" and order.reconciliation != "reconciled"
+        can_cancel = False
+        cancel_reason: str | None = None
+        if order.reconciliation == "reconciled":
+            cancel_reason = (
+                "模拟原单已终结，不支持撤单" if order.environment == "simulated" else "原单已终结，不支持撤单"
+            )
+        elif origin.trading_date != today:
+            cancel_reason = "非原委托交易日，不支持撤单"
+        elif order.environment == "simulated":
+            if order.termination != "open":
+                cancel_reason = "模拟原单已终结，不支持撤单"
+            else:
+                can_cancel = True
+        else:
+            if not order.external_order_id:
+                cancel_reason = "缺少券商委托号，请先查询状态或补录证据"
+            elif order.cancel_state in ("requested", "confirmed", "unknown"):
+                cancel_reason = "撤单请求已提交或结果待核对"
+            elif order.termination != "open":
+                cancel_reason = "当前原单状态不支持撤单"
+            else:
+                can_cancel = True
+
+        remaining = order.remaining_shares
+        if remaining is None:
+            if order.termination in ("filled", "remainder_cancelled", "rejected", "not_sent"):
+                remaining = 0
+            elif order.termination == "open":
+                remaining = max(0, plan.shares - order.filled_shares)
+
+        return replace(
+            order,
+            remaining_shares=remaining,
+            actions=OrderActions(
+                can_cancel=can_cancel,
+                cancel_blocked_reason=cancel_reason,
+                can_query=can_query,
+                can_add_evidence=can_add_evidence,
+                is_unknown=is_unknown,
+            ),
+        )
+
+    def project_orders_in_tx(self, tx: ReadTx, orders: Sequence[Order]) -> tuple[Order, ...]:
+        """
+        在当前事务内批量填充原单操作资格与精确剩余股数。
+        """
+        return tuple(self.project_order_in_tx(tx, order) for order in orders)
+
+    def project_order(self, order: Order) -> Order:
+        """
+        在短只读事务内为单笔原单填充操作资格与精确剩余股数。
+        """
+        with self.uow.read() as tx:
+            return self.project_order_in_tx(tx, order)
 
     def get_order(self, order_id: str) -> Order:
         """

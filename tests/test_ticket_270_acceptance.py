@@ -513,7 +513,7 @@ def test_http_node_types_fields_search_compute_run_and_batch_trial(tmp_path) -> 
                                     },
                                 },
                                 "aliases": {"偏离率": "均线偏离"},
-                                "fallback": 0.0,
+                                "fallback": {"kind": "constant", "value": 0.0},
                             },
                             {
                                 "kind": "field",
@@ -649,8 +649,7 @@ def test_http_node_types_fields_search_compute_run_and_batch_trial(tmp_path) -> 
         by_node = {r["node_id"]: r for r in results}
         assert by_node["c1"]["status"] == "succeeded"
         c1_members = client.get(
-            f"/api/workbench/results/{by_node['c1']['result_id']}/members",
-            params={"port_id": "out", "kind": "delivered"},
+            f"/api/workbench/runs/{run_id}/nodes/c1/ports/out/members",
         ).json()["items"]
         assert len(c1_members) == 3
         d_member = next(m for m in c1_members if m["subject"]["code"] == "600036")

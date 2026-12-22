@@ -337,7 +337,7 @@ def _sec_dict(sec: Security) -> dict[str, Any]:
 
 
 def test_event_schema_dual_ports_and_event_fields_catalog(tmp_path) -> None:
-    assert SCHEMA_VERSION == 20
+    assert SCHEMA_VERSION == 21
     assert "wf_event_queue" in WORKFLOWS_SCHEMA.tables
     assert "wf_event_queue_status" in WORKFLOWS_SCHEMA.indexes
 
@@ -428,8 +428,8 @@ def test_event_schema_dual_ports_and_event_fields_catalog(tmp_path) -> None:
             "cumulative_filled_amount",
         }
 
-        val_res = client.post(f"/api/workbench/workflows/{wid}/validate", json=graph_order)
-        assert val_res.status_code == 200, val_res.text
+        val_res = client.post(f"/api/workbench/workflows/{wid}/inspect", json=graph_order)
+        assert val_res.status_code == 200 and val_res.json()["valid"] is True, val_res.text
 
         bad_graph = replace_graph = {
             "nodes": [
@@ -447,8 +447,9 @@ def test_event_schema_dual_ports_and_event_fields_catalog(tmp_path) -> None:
             ],
             "edges": [],
         }
-        bad_res = client.post(f"/api/workbench/workflows/{wid}/validate", json=replace_graph)
-        assert bad_res.status_code == 422
+        bad_res = client.post(f"/api/workbench/workflows/{wid}/inspect", json=replace_graph)
+        assert bad_res.status_code == 200
+        assert bad_res.json()["valid"] is False and bad_res.json()["issues"]
 
         dual_graph = {
             "nodes": [
@@ -495,8 +496,8 @@ def test_event_schema_dual_ports_and_event_fields_catalog(tmp_path) -> None:
                 },
             ],
         }
-        dual_val = client.post(f"/api/workbench/workflows/{wid}/validate", json=dual_graph)
-        assert dual_val.status_code == 200, dual_val.text
+        dual_val = client.post(f"/api/workbench/workflows/{wid}/inspect", json=dual_graph)
+        assert dual_val.status_code == 200 and dual_val.json()["valid"] is True, dual_val.text
 
 
 def test_watchlist_replace_abc_to_bcd_manual_and_snapshot_only_events(tmp_path) -> None:

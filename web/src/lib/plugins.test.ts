@@ -10,7 +10,6 @@ import type {
 } from "@/api/resources";
 import {
   buildCapabilitySelectionBody,
-  buildClearSecretAction,
   buildPluginConfigUpdate,
   CAPABILITY_PLUGIN_STATE,
   createPluginConfigDraft,
@@ -91,22 +90,12 @@ describe("插件配置草稿与提交组装", () => {
     expect(buildPluginConfigUpdate(ALL_FIELDS_CONFIG.fields, updated).values.token).toBe("new-secret-value");
   });
 
-  it("可选文本字段清空为空串时显式提交空串，但敏感项清空须通过显式清空操作", () => {
+  it("可选文本字段清空为空串时显式提交空串，敏感项未输入时省略该字段", () => {
     const draft = createPluginConfigDraft(ALL_FIELDS_CONFIG);
     draft.values.binary = "";
     const payload = buildPluginConfigUpdate(ALL_FIELDS_CONFIG.fields, draft);
     expect(payload.values.binary).toBe("");
     expect("token" in payload.values).toBe(false);
-
-    const tokenField = ALL_FIELDS_CONFIG.fields.find((f) => f.key === "token")!;
-    expect(buildClearSecretAction("combo", tokenField, true)).toEqual({
-      method: "DELETE",
-      path: "/plugins/combo/secrets/token",
-      pluginId: "combo",
-      fieldKey: "token",
-    });
-    expect(buildClearSecretAction("combo", tokenField, false)).toBeNull();
-    expect(buildClearSecretAction("combo", ALL_FIELDS_CONFIG.fields[0], true)).toBeNull();
   });
 });
 
@@ -172,7 +161,7 @@ describe("能力插件选择状态与提交组装", () => {
     };
     expect(hasPendingRestart(overviewClean)).toBe(false);
     expect(hasPendingRestart({ ...overviewClean, restart_required: true })).toBe(true);
-    expect(hasPendingRestart({ ...overviewClean, capabilities: [{ ...capClean, restart_required: true }] })).toBe(true);
+    expect(hasPendingRestart(undefined)).toBe(false);
   });
 
   it("仅忽略全空白 ID，保留带前导空格的已选插件", () => {

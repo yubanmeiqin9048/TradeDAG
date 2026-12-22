@@ -491,7 +491,7 @@ def trade(unit=None, priority=0, confirmation="manual", *, shares=200):
             "action": "sell",
             "unit_scope": "inherit",
             "unit_ids": [],
-            "sizing": {"mode": "all", "shares": None},
+            "sizing": {"mode": "all", "value": None},
             "rule": rule,
         }
     unit_ids = [unit] if isinstance(unit, str) else list(unit)
@@ -500,7 +500,7 @@ def trade(unit=None, priority=0, confirmation="manual", *, shares=200):
         "action": "buy",
         "unit_scope": "fixed",
         "unit_ids": unit_ids,
-        "sizing": {"mode": "fixed_shares", "shares": shares},
+        "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": shares, "unit": "shares"}},
         "rule": rule,
     }
 
@@ -692,7 +692,7 @@ def test_unauthorized_trade_round_previews_plans_without_allowing_submission(tmp
         result = next(r for r in s.call("GET", f"runs/{rid}/results")["items"] if r["node_id"] == "buy")
         assert (result["status"], result["total"], result["problem"]) == ("succeeded", 2, None)
         assert result["submission_problem"] is None
-        assert s.call("GET", f"results/{result['result_id']}/members")["total"] == 2
+        assert s.call("GET", f"runs/{rid}/nodes/buy/ports/out/members")["total"] == 2
         (batch,) = s.call("GET", f"batches?run_id={rid}")["items"]
         plans = s.call("GET", f"plans?batch_id={batch['batch_id']}")["items"]
         assert len(plans) == 2 and all(p["status"] == "preview" for p in plans)
@@ -954,12 +954,9 @@ def test_buy_waits_while_sell_hands_off_successful_paths_before_observer(tmp_pat
                                 "combine": "all",
                                 "items": [
                                     {
-                                        "kind": "formula",
-                                        "use": invalid,
-                                        "comparisons": {
-                                            "值": {"operator": "gt", "threshold": {"kind": "constant", "value": 0}}
-                                        },
-                                        "combine": "all",
+                                        "kind": "compare",
+                                        "left": {"kind": "formula", "use": invalid, "output": "值"},
+                                        "comparison": {"operator": "gt", "threshold": {"kind": "constant", "value": 0}},
                                     }
                                 ],
                             },
@@ -1124,12 +1121,9 @@ def test_two_sources_to_ranked_fixed_plan_and_original(tmp_path: Path):
                             "combine": "all",
                             "items": [
                                 {
-                                    "kind": "formula",
-                                    "use": use,
-                                    "comparisons": {
-                                        "值": {"operator": "ge", "threshold": {"kind": "constant", "value": 10}}
-                                    },
-                                    "combine": "all",
+                                    "kind": "compare",
+                                    "left": {"kind": "formula", "use": use, "output": "值"},
+                                    "comparison": {"operator": "ge", "threshold": {"kind": "constant", "value": 10}},
                                 }
                             ],
                         },
@@ -1139,7 +1133,9 @@ def test_two_sources_to_ranked_fixed_plan_and_original(tmp_path: Path):
             "sort": {
                 "kind": "sort",
                 "method": "single",
-                "terms": [{"use": use, "direction": "descending", "weight": 1}],
+                "terms": [
+                    {"value": {"kind": "formula", "use": use, "output": "值"}, "direction": "descending", "weight": 1}
+                ],
             },
             "take": {"kind": "take", "count": 1},
             "manual": trade(unit, shares=500),
@@ -1158,8 +1154,7 @@ def test_two_sources_to_ranked_fixed_plan_and_original(tmp_path: Path):
             ],
         )
         rid = s.run(wid, rev)
-        states = {v["node_id"]: v for v in s.call("GET", f"runs/{rid}/results")["items"]}
-        ranked = s.call("GET", "results/" + states["sort"]["result_id"] + "/members")["items"]
+        ranked = s.call("GET", f"runs/{rid}/nodes/sort/ports/out/members")["items"]
         assert [(v["subject"]["code"], v["rank"], v["score"]) for v in ranked] == [("000002", 1, 11), ("000001", 2, 10)]
         assert set(ranked[0]["source_ids"]) == {"niulai/auction_long", "niulai/morning_star"}
         (batch,) = s.call("GET", f"batches?run_id={rid}")["items"]
@@ -1173,7 +1168,7 @@ def test_two_sources_to_ranked_fixed_plan_and_original(tmp_path: Path):
             500,
             5,
         )
-        observed = s.call("POST", "status/refresh")
+        observed = s.call("GET", "status")
         by_service = {v["service"]: v for v in observed}
         assert all(
             by_service[name]["state"] == "available" and by_service[name]["checked_at"]
@@ -1203,15 +1198,20 @@ def test_two_units_sell_partial_duplicate_and_late_fill(tmp_path: Path):
                 "sort": {
                     "kind": "sort",
                     "method": "single",
-                    "terms": [{"use": use, "direction": "ascending", "weight": 1}],
+                    "terms": [
+                        {
+                            "value": {"kind": "formula", "use": use, "output": "值"},
+                            "direction": "ascending",
+                            "weight": 1,
+                        }
+                    ],
                 },
                 "sell": trade(),
             },
             [("positions", "sort"), ("sort", "sell")],
         )
         rid = s.run(wid, rev)
-        state = next(v for v in s.call("GET", f"runs/{rid}/results")["items"] if v["node_id"] == "sort")
-        (member,) = s.call("GET", "results/" + state["result_id"] + "/members")["items"]
+        (member,) = s.call("GET", f"runs/{rid}/nodes/sort/ports/out/members")["items"]
         assert member["rank"] == 1 and member["subject"]["code"] == "000001"
         assert [(h["unit_id"], h["shares"]) for h in member["holdings"]] == sorted([(a, 300), (b, 200)])
         plans = {v["position"]["unit_id"]: v for v in s.call("GET", "plans")["items"]}
@@ -1461,7 +1461,8 @@ def test_pending_overview_returns_single_snapshot_and_status_changes_notify_sse(
         assert overview["evidence_orders"] == []
         assert overview["failed_runs"] == []
         assert overview["timed_out_runs"] == []
-        assert [r["run_id"] for r in overview["recent_runs"]] == [run_id]
+        assert "recent_runs" not in overview
+        assert [r["run_id"] for r in s.call("GET", "runs")["items"]] == [run_id]
         assert [u["unit_id"] for u in overview["units"]] == [unit]
         assert [w["workflow_id"] for w in overview["workflows"]] == [wid]
 
@@ -1475,7 +1476,7 @@ def test_pending_overview_returns_single_snapshot_and_status_changes_notify_sse(
             stream = event_stream(feed)
             try:
                 assert await anext(stream) == ": connected\n\n"
-                s.call("POST", "status/refresh")
+                s.call("POST", "terminal/connect")
                 await _wait_sse_topics(stream, {"status"})
             finally:
                 await stream.aclose()

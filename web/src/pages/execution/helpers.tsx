@@ -8,27 +8,15 @@ import type { EvidenceInput, Order, SimulatedMatch } from "@/api/resources";
 import { Card } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { Tone } from "@/lib/labels";
+import { orderTerminationLabel as formatOrderTerminationLabel, type Tone } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
 export type FilterKey = Order["reconciliation"] | "open" | "all";
-
-export const PLAN_CHANGES = { topics: ["plans"] } as const;
-export const ORDER_CHANGES = { topics: ["orders"] } as const;
 
 export const RECON: Record<Order["reconciliation"], [string, Tone]> = {
   tracking: ["跟踪中", "live"],
   needs_evidence: ["需补证据", "warn"],
   reconciled: ["已核对", "ok"],
-};
-
-export const TERMINATION: Record<Order["termination"], string> = {
-  unknown: "未知",
-  open: "未终结",
-  filled: "全部成交",
-  remainder_cancelled: "余量已撤",
-  rejected: "已拒绝",
-  not_sent: "未发送",
 };
 
 export const CANCEL: Record<Order["cancel_state"], string> = {
@@ -77,7 +65,7 @@ export function orderTerminationLabel(order: Order): string {
   if (order.environment === "simulated" && order.termination === "remainder_cancelled") {
     return order.cancel_state === "confirmed" ? "已手动撤余" : "日终释放余量";
   }
-  return TERMINATION[order.termination];
+  return formatOrderTerminationLabel(order.termination, order.filled_shares);
 }
 
 export const SOURCE_PRESETS = ["交割单", "券商成交回报", "终端委托截图"] as const;
@@ -119,17 +107,6 @@ export function cancelTone(c: Order["cancel_state"]): Tone {
   if (c === "unknown") return "warn";
   if (c === "rejected") return "fail";
   return "mute";
-}
-
-/** 不可撤单时直接说明原因，避免原因只藏在悬浮提示里。 */
-export function nonCancellableReason(order: Order): string | null {
-  if (order.termination !== "open") {
-    return `当前终态为「${orderTerminationLabel(order)}」，仅未终结原单支持撤单`;
-  }
-  if (order.cancel_state === "requested") return "撤单请求在途中，等待终端或券商回报";
-  if (order.cancel_state === "unknown") return "上次撤单结果未知，请先按原身份查询或补录证据";
-  if (order.cancel_state === "confirmed") return "余量撤单已确认，无需重复撤单";
-  return null;
 }
 
 export function Field({ label, className, children }: { label: string; className?: string; children: ReactNode }) {

@@ -3,18 +3,33 @@
  * 保证「运行」与「编辑图」两种模式下同一节点显示相同的文字。
  * 目录未读到时回退为插件/策略身份与缺失提示；未选择时如实写「未选…」，不把空值当成名称。
  */
-import type { GraphNode, StrategyGroup, Unit, Watchlist } from "@/api/resources";
+import type {
+  GraphNode,
+  Pricing,
+  StrategyGroup,
+  TradeSizing as TradeSizingOutput,
+  Unit,
+  ValueSpecOutput,
+  Watchlist,
+} from "@/api/resources";
+import { getNodeTemplates } from "@/lib/field-catalog";
 import { shortId } from "@/lib/format";
 import {
   SET_STAT_LABELS,
-  tradeSizingValue,
   type DraftNode,
   type NodeConfig,
   type TradeRule,
   type TradeSizing,
   type ValueSpec,
 } from "@/lib/graph";
-import { ENVIRONMENT_LABEL, TRADE_ACTION_LABEL, WATCHLIST_OPERATION_LABEL } from "@/lib/labels";
+import {
+  ENVIRONMENT_LABEL,
+  ORDER_EVENT_KIND_SHORT,
+  PRICING_MODE_LABEL,
+  TRADE_ACTION_LABEL,
+  WATCHLIST_OPERATION_LABEL,
+  pricingOffsetLabel,
+} from "@/lib/labels";
 import { confirmationSummary } from "@/lib/route-rules";
 import { formatSourceIdLabel, formatSourceRefLabel, type SourceRef } from "@/lib/source-catalog";
 
@@ -85,52 +100,31 @@ function countConditionLeaves(
   return { leaves, nested };
 }
 
-const PRICE_MODE_SHORT: Record<string, string> = {
-  counterparty: "对手",
-  same_side: "同侧",
-  bid: "买",
-  ask: "卖",
-  last: "最新",
-  previous_close: "昨收",
-  open: "开盘",
-  upper_limit: "涨停",
-  lower_limit: "跌停",
-  fixed: "固定",
-  field: "字段",
-  formula: "公式",
-};
+type AnyTradeRule = TradeRule | Extract<GraphNode["config"], { kind: "trade" }>["rule"];
 
-function pricingOffsetShort(p: TradeRule["pricing"]): string | null {
-  const mode = p.offset_mode ?? "none";
-  if (mode === "none") return null;
-  const raw = String(p.offset_value ?? "0").trim();
-  const num = Number(raw);
-  if (!raw || !Number.isFinite(num) || num === 0) return null;
-  if (mode === "amount") return `${num > 0 ? "+" : ""}${raw} 元`;
-  const pct = Number((num * 100).toPrecision(10));
-  return `${pct > 0 ? "+" : ""}${pct}%`;
-}
-
-function pricingShortLabel(p: TradeRule["pricing"]): string {
-  const mode = PRICE_MODE_SHORT[p.mode] ?? p.mode;
+function pricingShortLabel(p: TradeRule["pricing"] | Pricing): string {
   let base: string;
-  if (p.mode === "counterparty" || p.mode === "same_side" || p.mode === "bid" || p.mode === "ask") {
-    base = `${mode} ${p.rank ?? 1} 档`;
+  if (p.mode === "counterparty") {
+    base = `对手 ${p.rank ?? 1} 档`;
+  } else if (p.mode === "same_side") {
+    base = `同侧 ${p.rank ?? 1} 档`;
+  } else if (p.mode === "bid" || p.mode === "ask") {
+    base = `${PRICING_MODE_LABEL[p.mode].slice(0, 1)} ${p.rank ?? 1} 档`;
   } else if (p.mode === "fixed") {
     base = p.price ? `固定 ${p.price} 元` : "固定未填";
   } else if (p.mode === "field") {
-    base = p.value?.kind === "field" ? `字段 ${p.value.field}` : "字段定价";
+    base = p.value?.kind === "field" ? `字段 ${p.value.field}` : PRICING_MODE_LABEL.field;
   } else if (p.mode === "formula") {
     base =
       p.value?.kind === "formula"
         ? `公式 ${p.value.output ?? p.value.use.formula_id}`
         : p.value?.kind === "expression"
           ? `表达式 ${p.value.text || "未填"}`
-          : "公式定价";
+          : PRICING_MODE_LABEL.formula;
   } else {
-    base = `${mode}价`;
+    base = PRICING_MODE_LABEL[p.mode] ?? p.mode;
   }
-  const offset = pricingOffsetShort(p);
+  const offset = pricingOffsetLabel(p);
   return offset ? `${base} ${offset}` : base;
 }
 
@@ -139,7 +133,10 @@ function formatPctRatio(ratio: number): string {
   return `${pct}%`;
 }
 
-function shortValueSpecLabel(spec: ValueSpec | null, kind: "shares" | "yuan" | "percent"): string {
+function shortValueSpecLabel(
+  spec: ValueSpec | ValueSpecOutput | null | undefined,
+  kind: "shares" | "yuan" | "percent",
+): string {
   if (!spec) return "未填";
   if (spec.kind === "constant") {
     if (kind === "percent") return formatPctRatio(spec.value);
@@ -154,12 +151,12 @@ function shortValueSpecLabel(spec: ValueSpec | null, kind: "shares" | "yuan" | "
 
 function tradeSizingSummaryParts(
   action: "buy" | "sell" | "rebalance",
-  sizing: TradeSizing | undefined,
+  sizing: TradeSizing | TradeSizingOutput | undefined,
   maxBuyCount?: number | null,
 ): string[] {
   const parts: string[] = [];
   const mode = sizing?.mode;
-  const val = tradeSizingValue(sizing);
+  const val = sizing?.value ?? null;
   if (action === "buy") {
     if (mode === "fixed_amount") parts.push(`买入 ${shortValueSpecLabel(val, "yuan")}`);
     else if (mode === "available_cash_pct") parts.push(`可用资金 ${shortValueSpecLabel(val, "percent")}`);
@@ -190,7 +187,7 @@ function tradeSizingSummaryParts(
   return parts;
 }
 
-function tradeRuleSummaryParts(rule: TradeRule): string[] {
+function tradeRuleSummaryParts(rule: AnyTradeRule): string[] {
   const parts: string[] = [
     pricingShortLabel(
       rule.pricing ?? {
@@ -212,15 +209,6 @@ function tradeRuleSummaryParts(rule: TradeRule): string[] {
   return parts;
 }
 
-const ORDER_EVENT_SHORT: Record<string, string> = {
-  each_fill: "每笔成交",
-  first_fill: "首次成交",
-  all_filled: "全部成交",
-  cancelled_remainder: "已撤余量",
-  rejected_or_unsent: "拒单/未发",
-  any_terminal: "任意终结",
-};
-
 function scheduleShortLabel(
   schedule: Extract<NodeConfig | GraphNode["config"], { kind: "trigger" }>["schedule"],
   catalog?: SummaryCatalog,
@@ -238,7 +226,7 @@ function scheduleShortLabel(
     return `${wlName} ${schedule.change === "joined" ? "加入" : "移出"}`;
   }
   if (schedule.mode === "order_event") {
-    const kind = ORDER_EVENT_SHORT[schedule.event_kind] ?? schedule.event_kind;
+    const kind = ORDER_EVENT_KIND_SHORT[schedule.event_kind] ?? schedule.event_kind;
     const side = schedule.side === "buy" ? "买入" : schedule.side === "sell" ? "卖出" : "";
     return `委托${side}${kind}`;
   }
@@ -273,7 +261,12 @@ export function nodeSummary(config: NodeConfig | GraphNode["config"], catalog: S
   switch (c.kind) {
     case "trigger": {
       const parts = [scheduleShortLabel(c.schedule, catalog)];
-      if (c.run_seconds !== 300 || c.result_seconds !== 60 || c.plan_seconds !== 60) {
+      const defaults = getNodeTemplates().trigger_defaults;
+      if (
+        c.run_seconds !== defaults.run_seconds ||
+        c.result_seconds !== defaults.result_seconds ||
+        c.plan_seconds !== defaults.plan_seconds
+      ) {
         parts.push(`期限 ${c.run_seconds}/${c.result_seconds}/${c.plan_seconds}s`);
       }
       return parts.join(" · ");

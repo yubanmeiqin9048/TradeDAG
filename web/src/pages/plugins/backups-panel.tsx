@@ -70,18 +70,13 @@ export function BackupsPanel() {
   const [permanentRetention, setPermanentRetention] = useState(false);
   const [retentionDaysInput, setRetentionDaysInput] = useState("30");
 
-  const loadedRetention =
-    retentionQuery.data &&
-    typeof retentionQuery.data === "object" &&
-    "detail_retention_days" in retentionQuery.data
-      ? retentionQuery.data.detail_retention_days
-      : undefined;
+  const loadedRetention = retentionQuery.data?.detail_retention_days;
 
   useEffect(() => {
     if (loadedRetention === undefined) return;
     if (loadedRetention === null) {
       setPermanentRetention(true);
-    } else if (typeof loadedRetention === "number") {
+    } else {
       setPermanentRetention(false);
       setRetentionDaysInput(String(loadedRetention));
     }

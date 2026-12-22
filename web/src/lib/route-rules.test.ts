@@ -25,14 +25,25 @@ import {
   visibleOutputPorts,
 } from "./route-rules";
 
+const KLINE_REQ = {
+  mode: "kline" as const,
+  uses_history: true,
+  uses_event_fields: false,
+  uses_dragon_board: false,
+  uses_position_fields: false,
+  minimum_bars: 1,
+};
+
 const FORMULAS: Definition[] = [
   {
     formula_id: "ret",
     name: "持仓收益率",
     text: "收益率:1;",
     parameters: [{ name: "N", kind: "integer", default: 10, minimum: 1, maximum: 100 }],
-    outputs: [{ name: "收益率", kind: "number" }],
+    outputs: [{ name: "收益率", kind: "number", input_requirement: KLINE_REQ }],
     archived: false,
+    builtin: false,
+    input_requirement: KLINE_REQ,
   },
 ];
 
@@ -43,21 +54,25 @@ function tierConfig(): RouteConfig {
     kind: "route",
     match_mode: "exclusive",
     show_other: true,
-    show_incomputable: false, unit_ids: [],
+    show_incomputable: false,
+    unit_ids: [],
     rules: [
       {
         port_id: "tier-20",
-        name: "持仓收益率(10) · 收益率 ≥ 20",
-        custom_name: false, pass_mode: "every_match" as const,
+        name: "持仓收益率(10) ≥ 20",
+        custom_name: false,
+        pass_mode: "every_match" as const,
         condition: {
           kind: "group",
           combine: "all",
           items: [
             {
-              kind: "formula",
-              use: { ...emptyUse(), formula_id: "ret", outputs: ["收益率"], parameters: { N: 10 } },
-              comparisons: { 收益率: { operator: "ge", threshold: constantOperand(20), upper: null } },
-              combine: "all",
+              kind: "compare",
+              left: formulaOperand(
+                { ...emptyUse(), formula_id: "ret", outputs: ["收益率"], parameters: { N: constantOperand(10) } },
+                "收益率",
+              ),
+              comparison: { operator: "ge", threshold: constantOperand(20), upper: null },
             },
           ],
         },
@@ -65,16 +80,19 @@ function tierConfig(): RouteConfig {
       {
         port_id: "tier-10",
         name: "次级档",
-        custom_name: true, pass_mode: "every_match" as const,
+        custom_name: true,
+        pass_mode: "every_match" as const,
         condition: {
           kind: "group",
           combine: "all",
           items: [
             {
-              kind: "formula",
-              use: { ...emptyUse(), formula_id: "ret", outputs: ["收益率"], parameters: { N: 10 } },
-              comparisons: { 收益率: { operator: "ge", threshold: constantOperand(10), upper: null } },
-              combine: "all",
+              kind: "compare",
+              left: formulaOperand(
+                { ...emptyUse(), formula_id: "ret", outputs: ["收益率"], parameters: { N: constantOperand(10) } },
+                "收益率",
+              ),
+              comparison: { operator: "ge", threshold: constantOperand(10), upper: null },
             },
           ],
         },
@@ -86,7 +104,7 @@ function tierConfig(): RouteConfig {
 describe("route-rules 多路互斥规则编排与安全操作", () => {
   it("自动根据条件生成规则名且保证同节点唯一，自定义名称不被条件修改覆盖", () => {
     const cfg = tierConfig();
-    expect(ruleSummary(cfg.rules[0]!, FORMULAS)).toBe("持仓收益率(10) · 收益率 ≥ 20");
+    expect(ruleSummary(cfg.rules[0]!, FORMULAS)).toBe("持仓收益率(10) ≥ 20");
 
     const edited0 = {
       ...cfg.rules[0]!,
@@ -95,26 +113,28 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
         combine: "all" as const,
         items: [
           {
-            kind: "formula" as const,
-            use: { ...emptyUse(), formula_id: "ret", outputs: ["收益率"], parameters: { N: 10 } },
-            comparisons: { 收益率: { operator: "ge" as const, threshold: constantOperand(30), upper: null } },
-            combine: "all" as const,
+            kind: "compare" as const,
+            left: formulaOperand(
+              { ...emptyUse(), formula_id: "ret", outputs: ["收益率"], parameters: { N: constantOperand(10) } },
+              "收益率",
+            ),
+            comparison: { operator: "ge" as const, threshold: constantOperand(30), upper: null },
           },
         ],
       },
     };
     const synced0 = syncRuleAutoName([edited0, cfg.rules[1]!], 0, FORMULAS);
-    expect(synced0[0]!.name).toBe("持仓收益率(10) · 收益率 ≥ 30");
+    expect(synced0[0]!.name).toBe("持仓收益率(10) ≥ 30");
 
     const sameAsCustom = syncRuleAutoName(
       [
         edited0,
-        { ...cfg.rules[1]!, name: "持仓收益率(10) · 收益率 ≥ 30", custom_name: true, pass_mode: "every_match" as const },
+        { ...cfg.rules[1]!, name: "持仓收益率(10) ≥ 30", custom_name: true, pass_mode: "every_match" as const },
       ],
       0,
       FORMULAS,
     );
-    expect(sameAsCustom[0]!.name).toBe("持仓收益率(10) · 收益率 ≥ 30 (2)");
+    expect(sameAsCustom[0]!.name).toBe("持仓收益率(10) ≥ 30 (2)");
 
     const edited1 = {
       ...cfg.rules[1]!,
@@ -123,10 +143,12 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
         combine: "all" as const,
         items: [
           {
-            kind: "formula" as const,
-            use: { ...emptyUse(), formula_id: "ret", outputs: ["收益率"], parameters: { N: 20 } },
-            comparisons: { 收益率: { operator: "ge" as const, threshold: constantOperand(5), upper: null } },
-            combine: "all" as const,
+            kind: "compare" as const,
+            left: formulaOperand(
+              { ...emptyUse(), formula_id: "ret", outputs: ["收益率"], parameters: { N: constantOperand(20) } },
+              "收益率",
+            ),
+            comparison: { operator: "ge" as const, threshold: constantOperand(5), upper: null },
           },
         ],
       },
@@ -160,14 +182,14 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
     expect(next.rules[1]!.condition).toEqual(next.rules[0]!.condition);
 
     const copyCond = next.rules[1]!.condition.items[0]!;
-    if (copyCond.kind === "formula") {
-      copyCond.use.parameters.N = 99;
-      copyCond.comparisons["收益率"]!.threshold = constantOperand(50);
+    if (copyCond.kind === "compare" && copyCond.left.kind === "formula") {
+      copyCond.left.use.parameters.N = constantOperand(99);
+      copyCond.comparison.threshold = constantOperand(50);
     }
     const origCond = next.rules[0]!.condition.items[0]!;
-    if (origCond.kind === "formula") {
-      expect(origCond.use.parameters.N).toBe(10);
-      expect(origCond.comparisons["收益率"]!.threshold).toEqual(constantOperand(20));
+    if (origCond.kind === "compare" && origCond.left.kind === "formula") {
+      expect(origCond.left.use.parameters.N).toEqual(constantOperand(10));
+      expect(origCond.comparison.threshold).toEqual(constantOperand(20));
     }
   });
 
@@ -244,21 +266,25 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
         name: "技术 · 均线",
         text: "均线:MA(C,N);",
         parameters: [{ name: "N", kind: "integer", default: 5, minimum: 1, maximum: 120 }],
-        outputs: [{ name: "均线", kind: "number" }],
+        outputs: [{ name: "均线", kind: "number", input_requirement: KLINE_REQ }],
         archived: false,
+        builtin: false,
+        input_requirement: KLINE_REQ,
       },
       {
         formula_id: "close",
         name: "行情 · 最新价",
         text: "最新价:C;",
         parameters: [],
-        outputs: [{ name: "最新价", kind: "number" }],
+        outputs: [{ name: "最新价", kind: "number", input_requirement: KLINE_REQ }],
         archived: false,
+        builtin: false,
+        input_requirement: KLINE_REQ,
       },
     ];
-    const ma5 = { ...emptyUse(), formula_id: "ma", outputs: ["均线"], parameters: { N: 5 } };
-    const ma20 = { ...emptyUse(), formula_id: "ma", outputs: ["均线"], parameters: { N: 20 } };
-    const ma60 = { ...emptyUse(), formula_id: "ma", outputs: ["均线"], parameters: { N: 60 } };
+    const ma5 = { ...emptyUse(), formula_id: "ma", outputs: ["均线"], parameters: { N: constantOperand(5) } };
+    const ma20 = { ...emptyUse(), formula_id: "ma", outputs: ["均线"], parameters: { N: constantOperand(20) } };
+    const ma60 = { ...emptyUse(), formula_id: "ma", outputs: ["均线"], parameters: { N: constantOperand(60) } };
     const closeUse = { ...emptyUse(), formula_id: "close", outputs: ["最新价"] };
 
     expect(
@@ -311,27 +337,24 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
       text: "收盘涨停:收盘封板;开盘涨停:DYNAINFO(4)=DYNAINFO(26);",
       parameters: [],
       outputs: [
-        { name: "收盘涨停", kind: "signal" },
-        { name: "开盘涨停", kind: "signal" },
+        { name: "收盘涨停", kind: "signal", input_requirement: KLINE_REQ },
+        { name: "开盘涨停", kind: "signal", input_requirement: KLINE_REQ },
       ],
       archived: false,
+      builtin: false,
+      input_requirement: KLINE_REQ,
     };
     const sigUse = { ...emptyUse(), formula_id: "limit-status", outputs: ["收盘涨停"] };
-    const yesCond = {
-      kind: "formula" as const,
-      use: sigUse,
-      comparisons: { 收盘涨停: { operator: "eq" as const, threshold: constantOperand(1), upper: null } },
-      combine: "all" as const,
-    };
-    const noCond = {
-      kind: "formula" as const,
-      use: sigUse,
-      comparisons: { 收盘涨停: { operator: "eq" as const, threshold: constantOperand(0), upper: null } },
-      combine: "all" as const,
-    };
-
-    expect(conditionSummary(yesCond, [limitStatus])).toBe("涨停状态.收盘涨停 · 收盘涨停 = 是");
-    expect(conditionSummary(noCond, [limitStatus])).toBe("涨停状态.收盘涨停 · 收盘涨停 = 否");
+    expect(
+      conditionSummary(
+        {
+          kind: "compare",
+          left: formulaOperand(sigUse, "收盘涨停"),
+          comparison: { operator: "eq", threshold: constantOperand(1), upper: null },
+        },
+        [limitStatus],
+      ),
+    ).toBe("涨停状态.收盘涨停 = 是");
     expect(
       conditionSummary(
         {

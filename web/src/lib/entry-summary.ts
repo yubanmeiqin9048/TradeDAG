@@ -5,7 +5,7 @@
  * - 严格按精确到秒的触发时刻判断同批并发数量（×N），不与总入口数混淆。
  */
 import type { EntryOverview, ScheduleSkip } from "@/api/resources";
-import type { Tone } from "@/lib/labels";
+import { ORDER_EVENT_KIND_LABEL, ORDER_EVENT_KIND_SHORT, type Tone } from "@/lib/labels";
 
 const BEIJING_PARTS = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Shanghai",
@@ -53,18 +53,6 @@ export function uniqueSortedDailyTimes(times: readonly string[]): string[] {
   return [...new Set(times.map((t) => t.trim()).filter(Boolean))].sort();
 }
 
-const ORDER_EVENT_KIND_LABEL: Record<
-  Extract<EntryOverview["schedule"], { mode: "order_event" }>["event_kind"],
-  string
-> = {
-  each_fill: "每笔成交",
-  first_fill: "首次成交",
-  all_filled: "全部成交",
-  cancelled_remainder: "已撤余量",
-  rejected_or_unsent: "拒单或未发",
-  any_terminal: "任意终结",
-};
-
 /** 紧凑调度规则文案，供画布触发节点与悬停速览使用。 */
 export function formatScheduleCompact(schedule: EntryOverview["schedule"]): string {
   switch (schedule.mode) {
@@ -83,7 +71,7 @@ export function formatScheduleCompact(schedule: EntryOverview["schedule"]): stri
     case "watchlist_event":
       return `股票池${schedule.change === "joined" ? "加入" : "移出"}事件`;
     case "order_event":
-      return `委托${ORDER_EVENT_KIND_LABEL[schedule.event_kind]}`;
+      return `委托${ORDER_EVENT_KIND_SHORT[schedule.event_kind]}`;
   }
 }
 

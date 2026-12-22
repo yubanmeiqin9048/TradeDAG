@@ -96,9 +96,9 @@ def test_pending_orders_share_one_collection_with_formula_and_valuation_and_stop
         assert update["stamp"]["source"] == "demo"
         assert update["asks"] == [{"rank": 1, "price": "10.00", "shares": "1000"}]
         payload = _trial_payload("DYNAINFO(7)", {"market": "SZ", "code": "000001"})
-        trial = _call(feed.http, "POST", "formulas/trial", payload)
+        trial = _call(feed.http, "POST", "formulas/trial-batch", payload)
         quote = feed.market.quote(STOCK, feed.clock.now() + timedelta(seconds=2))
-        assert trial["inputs"][0]["input_id"] == quote.stamp.input_id == update["stamp"]["input_id"]
+        assert trial["stamps"][0]["input_id"] == quote.stamp.input_id == update["stamp"]["input_id"]
         feed.demand.clear()
         feed.clock.at += timedelta(seconds=8)
         assert feed.tick() == update

@@ -257,7 +257,7 @@ it("差集节点渲染保留名单与排除名单独立输入端口，并按具�
   expect(onConnect).toHaveBeenLastCalledWith("src-a", "out", "diff", "minuend");
 });
 
-it("拖线连接时在不可接端口展示字段缺失与容量提示，且允许持仓接入差集排除名单", () => {
+it("拖线连接时在不可接端口展示重复连线与容量提示，且允许持仓接入差集排除名单", () => {
   vi.stubGlobal("PointerEvent", MouseEvent);
   vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => (cb(0), 0));
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
@@ -300,9 +300,10 @@ it("拖线连接时在不可接端口展示字段缺失与容量提示，且允�
   const sellIn = container.querySelector("[data-port-node='sell'][data-port-id='in']") as HTMLElement;
 
   fireEvent.pointerDown(srcOut, { button: 0, clientX: 160, clientY: 60 });
-  expect(sellIn.getAttribute("data-port-hint")).toContain("当前输入缺少交易单元归属");
-  expect(sellIn.getAttribute("title")).toContain("当前输入缺少交易单元归属");
+  // 前端连线校验只做结构检查，语义归属由后端 /inspect 裁决
+  expect(sellIn.getAttribute("data-port-hint")).toBeNull();
   expect(minuendIn.getAttribute("data-port-hint")).toContain("同一对端口不能重复连线");
+  expect(minuendIn.getAttribute("title")).toContain("同一对端口不能重复连线");
   expect(subtrahendIn.getAttribute("data-port-hint")).toBeNull();
   fireEvent.pointerUp(window, { button: 0, clientX: 480, clientY: 100 });
   expect(onConnect).not.toHaveBeenCalled();

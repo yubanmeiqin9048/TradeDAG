@@ -21,7 +21,7 @@ def buy_node(
         "action": "buy",
         "unit_scope": "fixed",
         "unit_ids": unit_ids,
-        "sizing": {"mode": "fixed_shares", "shares": shares},
+        "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": shares, "unit": "shares"}},
         "rule": {
             "priority": priority,
             "pricing": {"mode": "fixed", "price": price},
@@ -39,7 +39,7 @@ def sell_node(*, confirmation: str = "manual", priority: int = 1, price: str = "
         "action": "sell",
         "unit_scope": "inherit",
         "unit_ids": [],
-        "sizing": {"mode": "all", "shares": None},
+        "sizing": {"mode": "all", "value": None},
         "rule": {
             "priority": priority,
             "pricing": {"mode": "fixed", "price": price},
@@ -115,7 +115,7 @@ def test_multi_unit_buy_validation_and_dual_authorization_save_copy_lifecycle(tm
 
         for bad_ids in ([], [live, live], [""], [live, archived]):
             resp = s.http.post(
-                f"workflows/{wid}/validate",
+                f"workflows/{wid}/inspect",
                 json={
                     "nodes": [
                         {
@@ -148,7 +148,7 @@ def test_multi_unit_buy_validation_and_dual_authorization_save_copy_lifecycle(tm
                     ],
                 },
             )
-            assert resp.status_code == 422 or resp.status_code == 400 or resp.json().get("code") == "invalid", (
+            assert resp.status_code == 200 and resp.json()["valid"] is False and resp.json()["issues"], (
                 bad_ids,
                 resp.text,
             )
@@ -469,12 +469,12 @@ def test_mixed_positions_preserve_unit_identity_and_opposite_side_scopes(tmp_pat
                                     "combine": "all",
                                     "items": [
                                         {
-                                            "kind": "formula",
-                                            "use": pnl_formula,
-                                            "comparisons": {
-                                                "值": {"operator": "gt", "threshold": {"kind": "constant", "value": 0}}
+                                            "kind": "compare",
+                                            "left": {"kind": "formula", "use": pnl_formula, "output": "值"},
+                                            "comparison": {
+                                                "operator": "gt",
+                                                "threshold": {"kind": "constant", "value": 0},
                                             },
-                                            "combine": "all",
                                         }
                                     ],
                                 },
@@ -487,12 +487,12 @@ def test_mixed_positions_preserve_unit_identity_and_opposite_side_scopes(tmp_pat
                                     "combine": "all",
                                     "items": [
                                         {
-                                            "kind": "formula",
-                                            "use": pnl_formula,
-                                            "comparisons": {
-                                                "值": {"operator": "gt", "threshold": {"kind": "constant", "value": 5}}
+                                            "kind": "compare",
+                                            "left": {"kind": "formula", "use": pnl_formula, "output": "值"},
+                                            "comparison": {
+                                                "operator": "gt",
+                                                "threshold": {"kind": "constant", "value": 5},
                                             },
-                                            "combine": "all",
                                         }
                                     ],
                                 },
@@ -509,7 +509,13 @@ def test_mixed_positions_preserve_unit_identity_and_opposite_side_scopes(tmp_pat
                     "config": {
                         "kind": "sort",
                         "method": "single",
-                        "terms": [{"use": price_formula, "direction": "descending", "weight": 1}],
+                        "terms": [
+                            {
+                                "value": {"kind": "formula", "use": price_formula, "output": "值"},
+                                "direction": "descending",
+                                "weight": 1,
+                            }
+                        ],
                     },
                 },
                 {"node_id": "take", "x": 0, "y": 0, "enabled": True, "config": {"kind": "take", "count": 3}},

@@ -4,6 +4,7 @@ from unittest.mock import ANY, Mock
 import pytest
 
 from contracts.common import Rejected
+from contracts.formulas import ConstantValue, FormulaOutputValue
 from contracts.workflows import (
     DailySchedule,
     Edge,
@@ -266,7 +267,14 @@ def test_observe_trade_and_historical_original_rank(workflow_setup):
         SourceNode("source", "niulai", "a"),
         SourceNode("source", "niulai", "b"),
         SetNode("set", "union"),
-        SortNode("sort", "weighted", (SortTerm(use, "ascending", 1), SortTerm(const, "descending", 1))),
+        SortNode(
+            "sort",
+            "weighted",
+            (
+                SortTerm(FormulaOutputValue(use, "n"), "ascending", 1),
+                SortTerm(FormulaOutputValue(const, "n"), "descending", 1),
+            ),
+        ),
         TakeNode("take", 2),
         RouteNode(
             "route",
@@ -283,7 +291,12 @@ def test_observe_trade_and_historical_original_rank(workflow_setup):
             match_mode="exclusive",
         ),
         TradeNode(
-            "trade", "buy", "fixed", ("unit",), TradeSizing("fixed_shares", 100), TradeRule(0, Pricing("ask", rank=1))
+            "trade",
+            "buy",
+            "fixed",
+            ("unit",),
+            TradeSizing("fixed_shares", ConstantValue(float(100), "shares")),
+            TradeRule(0, Pricing("ask", rank=1)),
         ),
     ]
     graph = Graph(
@@ -353,31 +366,29 @@ def test_management_routes_use_contract(workflow_setup):
     assert len({item["kind"] for item in palette}) == 14
 
 
-@pytest.mark.parametrize("command", ["validate", "save"])
+@pytest.mark.parametrize("command", ["inspect", "save"])
 def test_source_requires_known_catalog_entry_without_writer_lock(workflow_setup, command):
 
     service, db, sources, *_ = workflow_setup
     workflow = service.create("目录")
     graph = Graph((Node("n", 0, 0, True, SourceNode("source", "niulai", "unknown")),), ())
 
-    def run():
-        if command == "validate":
-            service.validate(workflow.workflow_id, graph)
-        else:
-            service.save(workflow.workflow_id, workflow.revision_id, graph)
-
     def empty():
         with db.write():
             return ()
 
     sources.strategies.side_effect = empty
-    with pytest.raises(Rejected) as err:
-        run()
-    assert (err.value.problem.code, err.value.problem.node_id, err.value.problem.field) == (
-        "invalid",
-        "n",
-        "strategy_id",
-    )
+    if command == "inspect":
+        issues, _warnings = service.inspect(workflow.workflow_id, graph)
+        assert any((p.code, p.node_id, p.field) == ("invalid", "n", "strategy_id") for p in issues)
+    else:
+        with pytest.raises(Rejected) as err:
+            service.save(workflow.workflow_id, workflow.revision_id, graph)
+        assert (err.value.problem.code, err.value.problem.node_id, err.value.problem.field) == (
+            "invalid",
+            "n",
+            "strategy_id",
+        )
     assert service.get_workflow(workflow.workflow_id).revision_id == workflow.revision_id
 
 
@@ -409,10 +420,10 @@ def test_trigger_revalidates_port_wiring_before_starting_run(workflow_setup):
     )
 
 
-def test_validate_enforces_signal_comparisons_and_discrete_diagnostics(workflow_setup):
+def test_inspect_enforces_signal_comparisons_and_discrete_diagnostics(workflow_setup):
     from contracts.data import InputSpec
     from contracts.formulas import Definition, FormulaUse, Output
-    from contracts.workflows import Comparison, ConditionGroup, ConstantOperand, FormulaCondition, RouteNode, RouteRule
+    from contracts.workflows import CompareCondition, Comparison, ConditionGroup, ConstantOperand, RouteNode, RouteRule
     from factors.validation import dependencies, select
 
     service, *_ = workflow_setup
@@ -440,28 +451,24 @@ def test_validate_enforces_signal_comparisons_and_discrete_diagnostics(workflow_
                 "r1",
                 "涨停",
                 ConditionGroup(
-                    "all", (FormulaCondition(use, {"涨停": Comparison("gt", ConstantOperand(0.0))}, "all"),)
+                    "all", (CompareCondition(FormulaOutputValue(use, "涨停"), Comparison("gt", ConstantOperand(0.0))),)
                 ),
             ),
         )
     )
-    with pytest.raises(Rejected) as err:
-        service.validate(workflow.workflow_id, bad_graph)
-    assert (err.value.problem.code, err.value.problem.node_id, err.value.problem.field) == (
-        "invalid",
-        "rt",
-        "comparisons",
-    )
+    issues, _ = service.inspect(workflow.workflow_id, bad_graph)
+    assert any((p.code, p.node_id, p.field) == ("invalid", "rt", "comparisons") for p in issues)
 
-    yes_cond = FormulaCondition(use, {"涨停": Comparison("eq", ConstantOperand(1.0))}, "all")
-    no_cond = FormulaCondition(use, {"涨停": Comparison("eq", ConstantOperand(0.0))}, "all")
+    yes_cond = CompareCondition(FormulaOutputValue(use, "涨停"), Comparison("eq", ConstantOperand(1.0)))
+    no_cond = CompareCondition(FormulaOutputValue(use, "涨停"), Comparison("eq", ConstantOperand(0.0)))
     shadow_graph = build(
         (
             RouteRule("r1", "全部", ConditionGroup("any", (yes_cond, no_cond))),
             RouteRule("r2", "涨停", ConditionGroup("all", (yes_cond,))),
         )
     )
-    warnings = service.validate(workflow.workflow_id, shadow_graph)
+    shadow_issues, warnings = service.inspect(workflow.workflow_id, shadow_graph)
+    assert shadow_issues == ()
     assert len(warnings) == 1
     assert (warnings[0].kind, warnings[0].node_id, warnings[0].port_id, warnings[0].related_port_id) == (
         "shadowed",

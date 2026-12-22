@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 import { queryKeys } from "@/api/queries";
-import { api, type FieldCatalog } from "@/api/resources";
+import { api, type FieldCatalog, type NodeTemplatesCatalog, type NodeType } from "@/api/resources";
 import { workbenchQueryOptions } from "@/lib/query";
 
 const EMPTY_FIELD_CATALOG: FieldCatalog = {
@@ -49,7 +49,20 @@ const EMPTY_FIELD_CATALOG: FieldCatalog = {
     route_reserved_port_ids: [],
     route_reserved_rule_names: [],
   },
-  builtin_formula_prefix: "builtin-",
+  node_types: [],
+  node_templates: {
+    default_inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 120 },
+    default_confirmation: { mode: "immediate", count: 1, seconds: 0 },
+    trigger_defaults: { run_seconds: 300, result_seconds: 60, plan_seconds: 60 },
+    schedules: {} as NodeTemplatesCatalog["schedules"],
+    trade_sizings: {} as NodeTemplatesCatalog["trade_sizings"],
+    action_default_sizings: {} as NodeTemplatesCatalog["action_default_sizings"],
+    pricings: {} as NodeTemplatesCatalog["pricings"],
+    action_default_pricings: {} as NodeTemplatesCatalog["action_default_pricings"],
+    set_ports: {} as NodeTemplatesCatalog["set_ports"],
+    trigger_ports: {} as NodeTemplatesCatalog["trigger_ports"],
+    route_fixed_ports: [],
+  },
 };
 
 function readVitestPreloadedCatalog(): FieldCatalog | null {
@@ -60,6 +73,7 @@ function readVitestPreloadedCatalog(): FieldCatalog | null {
 
 const preloaded = readVitestPreloadedCatalog();
 let currentCatalog: FieldCatalog = preloaded ?? EMPTY_FIELD_CATALOG;
+let catalogLoaded = preloaded !== null;
 const listeners = new Set<() => void>();
 
 let cachedLabelCatalog: FieldCatalog | null = null;
@@ -73,8 +87,13 @@ export function getFieldCatalog(): FieldCatalog {
   return currentCatalog;
 }
 
+export function isFieldCatalogLoaded(): boolean {
+  return catalogLoaded;
+}
+
 export function setFieldCatalog(catalog: FieldCatalog): void {
   currentCatalog = catalog;
+  catalogLoaded = true;
   notify();
 }
 
@@ -89,7 +108,7 @@ export function useFieldCatalog(): FieldCatalog {
   return useSyncExternalStore(subscribeFieldCatalog, getFieldCatalog, getFieldCatalog);
 }
 
-/** 工作台字段与语言目录的 TanStack Query 定义：拉取成功后同步写入模块镜像供纯逻辑函数同步读取。 */
+/** 工作台字段、语言与节点目录的 TanStack Query 定义：拉取成功后同步写入模块镜像供纯逻辑函数同步读取。 */
 export function fieldCatalogQueryOptions() {
   return workbenchQueryOptions<FieldCatalog>({
     queryKey: queryKeys.fieldCatalog,
@@ -132,6 +151,10 @@ export function getTradeRules(): FieldCatalog["trade_rules"] {
   return getFieldCatalog().trade_rules;
 }
 
-export function getBuiltinFormulaPrefix(): string {
-  return getFieldCatalog().builtin_formula_prefix;
+export function getNodeTypes(): readonly NodeType[] {
+  return getFieldCatalog().node_types;
+}
+
+export function getNodeTemplates(): NodeTemplatesCatalog {
+  return getFieldCatalog().node_templates;
 }

@@ -30,6 +30,7 @@ from contracts.execution import (
     PlanCancellationConflict,
     PlanningSkip,
 )
+from contracts.formulas import ConstantValue
 from contracts.ledger import FeeRule, UnitConfig
 from contracts.runtime import TransactionError, UnitOfWork, WriteTx
 from contracts.workflows import (
@@ -106,7 +107,7 @@ def _sample_batch(batch_id: str = "batch-1", run_id: str = "run-1") -> Batch:
         0,
         PositionKey("unit-1", STOCK_A),
         "buy",
-        TradeSizing("fixed_shares", 500),
+        TradeSizing("fixed_shares", ConstantValue(float(500), "shares")),
         RULE,
         NOW + timedelta(minutes=3),
     )
@@ -117,7 +118,7 @@ def _sample_batch(batch_id: str = "batch-1", run_id: str = "run-1") -> Batch:
         1,
         PositionKey("unit-1", STOCK_B),
         "buy",
-        TradeSizing("fixed_shares", 500),
+        TradeSizing("fixed_shares", ConstantValue(float(500), "shares")),
         RULE,
         NOW + timedelta(minutes=3),
     )
@@ -390,7 +391,7 @@ def test_plan_admission_shares_gate_and_ledger_without_early_reservations_and_su
             0,
             PositionKey(unit.unit_id, STOCK_A),
             "buy",
-            TradeSizing("fixed_shares", 500),
+            TradeSizing("fixed_shares", ConstantValue(float(500), "shares")),
             RULE,
             NOW + timedelta(minutes=3),
         )
@@ -411,7 +412,7 @@ def test_plan_admission_shares_gate_and_ledger_without_early_reservations_and_su
             0,
             PositionKey(unit.unit_id, STOCK_A),
             "buy",
-            TradeSizing("fixed_shares", 500),
+            TradeSizing("fixed_shares", ConstantValue(float(500), "shares")),
             RULE,
             NOW + timedelta(minutes=3),
         )
@@ -429,7 +430,7 @@ def test_plan_admission_shares_gate_and_ledger_without_early_reservations_and_su
             0,
             PositionKey(unit.unit_id, STOCK_A),
             "buy",
-            TradeSizing("fixed_shares", 500),
+            TradeSizing("fixed_shares", ConstantValue(float(500), "shares")),
             RULE,
             NOW + timedelta(minutes=3),
         )
@@ -440,7 +441,7 @@ def test_plan_admission_shares_gate_and_ledger_without_early_reservations_and_su
             1,
             PositionKey(unit.unit_id, STOCK_B),
             "buy",
-            TradeSizing("fixed_shares", 500),
+            TradeSizing("fixed_shares", ConstantValue(float(500), "shares")),
             RULE,
             NOW + timedelta(minutes=3),
         )
@@ -549,7 +550,7 @@ def test_confirm_stage_rollback_and_commit_unknown_never_call_terminal(monkeypat
             0,
             PositionKey(unit.unit_id, STOCK_A),
             "buy",
-            TradeSizing("fixed_shares", 500),
+            TradeSizing("fixed_shares", ConstantValue(float(500), "shares")),
             RULE,
             NOW + timedelta(minutes=3),
         )
@@ -633,7 +634,7 @@ def test_permit_send_exits_read_tx_before_dispatch_and_blocks_on_concurrent_revo
             0,
             PositionKey(unit.unit_id, STOCK_A),
             "buy",
-            TradeSizing("fixed_shares", 500),
+            TradeSizing("fixed_shares", ConstantValue(float(500), "shares")),
             RULE,
             NOW + timedelta(minutes=3),
         )
@@ -673,7 +674,7 @@ def test_permit_send_exits_read_tx_before_dispatch_and_blocks_on_concurrent_revo
             0,
             PositionKey(unit2.unit_id, STOCK_B),
             "buy",
-            TradeSizing("fixed_shares", 500),
+            TradeSizing("fixed_shares", ConstantValue(float(500), "shares")),
             RULE,
             NOW + timedelta(minutes=3),
         )
@@ -713,7 +714,7 @@ def test_send_unknown_preserves_order_and_reservation_and_fixed_plan_invariants(
             0,
             PositionKey(unit.unit_id, STOCK_A),
             "buy",
-            TradeSizing("fixed_shares", 500),
+            TradeSizing("fixed_shares", ConstantValue(float(500), "shares")),
             RULE,
             NOW + timedelta(minutes=3),
         )
@@ -738,7 +739,7 @@ def test_send_unknown_preserves_order_and_reservation_and_fixed_plan_invariants(
             with pytest.raises(Rejected) as conflict:
                 execution.cancel_plan(plan1.plan_id)
             assert isinstance(conflict.value.problem, PlanCancellationConflict)
-            assert conflict.value.problem.order == order1
+            assert conflict.value.problem.order == execution.project_order(order1)
 
         _seed_authorized_run(uow, wf_store, workflow_id="wf-2", run_id="run-2")
         intent2 = Intent(
@@ -748,7 +749,7 @@ def test_send_unknown_preserves_order_and_reservation_and_fixed_plan_invariants(
             0,
             PositionKey(unit.unit_id, STOCK_B),
             "buy",
-            TradeSizing("fixed_shares", 500),
+            TradeSizing("fixed_shares", ConstantValue(float(500), "shares")),
             RULE,
             NOW + timedelta(minutes=3),
         )
@@ -775,7 +776,7 @@ def test_send_unknown_preserves_order_and_reservation_and_fixed_plan_invariants(
             0,
             PositionKey(unit.unit_id, STOCK_B),
             "buy",
-            TradeSizing("fixed_shares", 500),
+            TradeSizing("fixed_shares", ConstantValue(float(500), "shares")),
             RULE,
             NOW + timedelta(minutes=3),
         )
@@ -805,7 +806,7 @@ def test_terminal_account_binding_and_disk_reopen_persistence(tmp_path: Path) ->
         0,
         PositionKey(unit.unit_id, STOCK_A),
         "buy",
-        TradeSizing("fixed_shares", 500),
+        TradeSizing("fixed_shares", ConstantValue(float(500), "shares")),
         RULE,
         NOW + timedelta(minutes=3),
     )
@@ -828,7 +829,7 @@ def test_terminal_account_binding_and_disk_reopen_persistence(tmp_path: Path) ->
         0,
         PositionKey(unit.unit_id, STOCK_A),
         "buy",
-        TradeSizing("fixed_shares", 500),
+        TradeSizing("fixed_shares", ConstantValue(float(500), "shares")),
         RULE,
         NOW + timedelta(minutes=3),
     )
@@ -1023,7 +1024,7 @@ def test_evidence_atomic_fill_rollback_dedup_late_fills_non_finality_and_notific
             0,
             PositionKey(unit.unit_id, STOCK_A),
             "buy",
-            TradeSizing("fixed_shares", 500),
+            TradeSizing("fixed_shares", ConstantValue(float(500), "shares")),
             RULE,
             NOW + timedelta(minutes=3),
         )
@@ -1126,7 +1127,7 @@ def test_observe_collection_savepoint_rollback_and_callback_free_rejection_deman
             0,
             PositionKey(unit.unit_id, STOCK_A),
             "buy",
-            TradeSizing("fixed_shares", 500),
+            TradeSizing("fixed_shares", ConstantValue(float(500), "shares")),
             RULE,
             NOW + timedelta(minutes=3),
         )
@@ -1206,7 +1207,7 @@ def test_cancel_order_runs_terminal_outside_tx_and_preserves_remainder_on_unknow
             0,
             PositionKey(unit.unit_id, STOCK_A),
             "buy",
-            TradeSizing("fixed_shares", 500),
+            TradeSizing("fixed_shares", ConstantValue(float(500), "shares")),
             RULE,
             NOW + timedelta(minutes=3),
         )
@@ -1255,7 +1256,7 @@ def test_execution_read_tx_pending_overview_queries_and_collection_handles_rejec
             0,
             PositionKey(unit.unit_id, STOCK_A),
             "buy",
-            TradeSizing("fixed_shares", 500),
+            TradeSizing("fixed_shares", ConstantValue(float(500), "shares")),
             RULE,
             NOW + timedelta(minutes=3),
         )
@@ -1266,7 +1267,7 @@ def test_execution_read_tx_pending_overview_queries_and_collection_handles_rejec
             1,
             PositionKey(unit.unit_id, STOCK_B),
             "buy",
-            TradeSizing("fixed_shares", 500),
+            TradeSizing("fixed_shares", ConstantValue(float(500), "shares")),
             TradeRule(1, Pricing("ask", 1), "auto"),
             NOW + timedelta(minutes=2),
         )
@@ -1285,7 +1286,7 @@ def test_execution_read_tx_pending_overview_queries_and_collection_handles_rejec
                         0,
                         PositionKey(unit.unit_id, Security("SH", "600003")),
                         "buy",
-                        TradeSizing("fixed_shares", 500),
+                        TradeSizing("fixed_shares", ConstantValue(float(500), "shares")),
                         RULE,
                         NOW + timedelta(minutes=3),
                     ),
@@ -1308,7 +1309,7 @@ def test_execution_read_tx_pending_overview_queries_and_collection_handles_rejec
                         0,
                         PositionKey(unit.unit_id, Security("SH", "600004")),
                         "buy",
-                        TradeSizing("fixed_shares", 500),
+                        TradeSizing("fixed_shares", ConstantValue(float(500), "shares")),
                         RULE,
                         NOW + timedelta(minutes=3),
                     ),
@@ -1375,7 +1376,7 @@ def test_collection_handles_resource_rejection_demand_after_releasing_lock(
                         0,
                         PositionKey(unit.unit_id, Security("SH", "600005")),
                         "buy",
-                        TradeSizing("fixed_shares", 500),
+                        TradeSizing("fixed_shares", ConstantValue(float(500), "shares")),
                         RULE,
                         NOW + timedelta(minutes=3),
                     ),

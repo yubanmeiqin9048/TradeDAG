@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { ArrowUpRight, ChevronDown, Info, RefreshCw } from "lucide-react";
 
-import { queryKeys } from "@/api/queries";
-import { api } from "@/api/resources";
+import { ACCOUNT_TOPICS, RESOURCE_TOPICS, queryKeys } from "@/api/queries";
+import { api, type AccountResourceIssueScope } from "@/api/resources";
 import { SecurityLabel, securityText } from "@/components/security-label";
 import { CountBadge } from "@/components/ui/count-badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";
@@ -19,7 +19,6 @@ import { workbenchQueryOptions } from "@/lib/query";
 import { cn } from "@/lib/utils";
 
 import {
-  ACCOUNT_TOPICS,
   Figure,
   reconciliationIssues,
   reportReconciliation,
@@ -33,12 +32,12 @@ import {
 const PROJECTION_GROUP_LABEL = "交易决策口径（本地推算）";
 const TERMINAL_SNAPSHOT_GROUP_LABEL = "终端实测快照";
 
-const RESOURCE_ISSUE_SCOPES = {
+const RESOURCE_ISSUE_SCOPES: Record<AccountResourceIssueScope, string> = {
   all: "全部资源",
   cash: "现金",
   holdings: "持仓",
   security: "证券",
-} as const;
+};
 
 function formatResourceIssue(issue: AccountResources["issues"][number]): string {
   const scope = issue.security ? securityText(issue.security) : RESOURCE_ISSUE_SCOPES[issue.scope];
@@ -70,7 +69,7 @@ export function AccountStrip({
     workbenchQueryOptions({
       queryKey: queryKeys.account.resources,
       queryFn: (signal) => api.accountResources(signal),
-      topics: ACCOUNT_TOPICS,
+      topics: RESOURCE_TOPICS,
     }),
   );
   const latestCheck = reconciliation.data;

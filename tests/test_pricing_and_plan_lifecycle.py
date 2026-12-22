@@ -7,7 +7,7 @@ import pytest
 from contracts.common import BEIJING, PositionKey, Rejected, Security, Side
 from contracts.data import BookLevel, Quote, SecurityFacts, Stamp
 from contracts.execution import Plan
-from contracts.formulas import FieldRefValue
+from contracts.formulas import ConstantValue, FieldRefValue
 from contracts.ledger import FeeRule
 from contracts.workflows import Pricing, PricingOffsetMode, TradeRule
 from execution_rules.rules import price_at, verify_plan_submission_price
@@ -211,7 +211,7 @@ def test_graph_validates_all_pricing_modes_offsets_and_collects_formula_uses() -
         "rebalance",
         "fixed",
         ("u-1",),
-        TradeSizing("target_shares", 200),
+        TradeSizing("target_shares", ConstantValue(float(200), "shares")),
         TradeRule(
             0,
             Pricing(
@@ -245,7 +245,7 @@ def test_graph_validates_all_pricing_modes_offsets_and_collects_formula_uses() -
                     "buy",
                     "fixed",
                     ("u-1",),
-                    TradeSizing("fixed_shares", 100),
+                    TradeSizing("fixed_shares", ConstantValue(float(100), "shares")),
                     TradeRule(
                         0,
                         Pricing(
@@ -282,7 +282,7 @@ def test_graph_validates_all_pricing_modes_offsets_and_collects_formula_uses() -
                     "rebalance",
                     "fixed",
                     ("u-1",),
-                    TradeSizing("target_shares", 100),
+                    TradeSizing("target_shares", ConstantValue(float(100), "shares")),
                     TradeRule(0, Pricing("counterparty", rank=1), opening_auction=True),
                 ),
             ),
@@ -306,7 +306,7 @@ def test_graph_validates_all_pricing_modes_offsets_and_collects_formula_uses() -
                     "buy",
                     "fixed",
                     ("u-1",),
-                    TradeSizing("fixed_shares", 100),
+                    TradeSizing("fixed_shares", ConstantValue(float(100), "shares")),
                     TradeRule(0, Pricing("last", offset_mode="pct", offset_value=D(-1))),
                 ),
             ),
@@ -350,7 +350,13 @@ def test_same_source_quote_only_preserves_plan_and_target_change_replaces_atomic
         )
 
     (p1,) = scene.execution.plan_batch(
-        Batch("b1", "wf-1", "r1", (make_intent("i1", "node-a", "buy", TradeSizing("fixed_shares", 200)),), 60)
+        Batch(
+            "b1",
+            "wf-1",
+            "r1",
+            (make_intent("i1", "node-a", "buy", TradeSizing("fixed_shares", ConstantValue(float(200), "shares"))),),
+            60,
+        )
     )
     assert (p1.limit_price, p1.shares, p1.deadline) == (D(10), 200, scene.clock.at + timedelta(seconds=60))
 
@@ -368,7 +374,13 @@ def test_same_source_quote_only_preserves_plan_and_target_change_replaces_atomic
     scene.market.quote = shifted_quote
 
     same_target_plans = scene.execution.plan_batch(
-        Batch("b2", "wf-1", "r2", (make_intent("i2", "node-a", "buy", TradeSizing("fixed_shares", 200)),), 60)
+        Batch(
+            "b2",
+            "wf-1",
+            "r2",
+            (make_intent("i2", "node-a", "buy", TradeSizing("fixed_shares", ConstantValue(float(200), "shares"))),),
+            60,
+        )
     )
     assert same_target_plans == ()
     still_p1 = scene.execution.get_plan(p1.plan_id)
@@ -380,7 +392,13 @@ def test_same_source_quote_only_preserves_plan_and_target_change_replaces_atomic
     assert len(skips) == 1 and skips[0].blocking_plan_id == p1.plan_id
 
     diff_node_plans = scene.execution.plan_batch(
-        Batch("b3", "wf-1", "r3", (make_intent("i3", "node-other", "buy", TradeSizing("fixed_shares", 400)),), 60)
+        Batch(
+            "b3",
+            "wf-1",
+            "r3",
+            (make_intent("i3", "node-other", "buy", TradeSizing("fixed_shares", ConstantValue(float(400), "shares"))),),
+            60,
+        )
     )
     assert diff_node_plans == ()
     assert scene.execution.get_plan(p1.plan_id).status == "pending"
@@ -389,13 +407,25 @@ def test_same_source_quote_only_preserves_plan_and_target_change_replaces_atomic
     assert len(diff_skips) == 1 and diff_skips[0].blocking_plan_id == p1.plan_id
 
     diff_wf_plans = scene.execution.plan_batch(
-        Batch("b4", "wf-other", "r4", (make_intent("i4", "node-a", "buy", TradeSizing("fixed_shares", 400)),), 60)
+        Batch(
+            "b4",
+            "wf-other",
+            "r4",
+            (make_intent("i4", "node-a", "buy", TradeSizing("fixed_shares", ConstantValue(float(400), "shares"))),),
+            60,
+        )
     )
     assert diff_wf_plans == ()
     assert scene.execution.get_plan(p1.plan_id).status == "pending"
 
     (p2,) = scene.execution.plan_batch(
-        Batch("b5", "wf-1", "r5", (make_intent("i5", "node-a", "buy", TradeSizing("fixed_shares", 400)),), 60)
+        Batch(
+            "b5",
+            "wf-1",
+            "r5",
+            (make_intent("i5", "node-a", "buy", TradeSizing("fixed_shares", ConstantValue(float(400), "shares"))),),
+            60,
+        )
     )
     assert p2.shares == 400
     assert p2.limit_price == D("10.50")
@@ -409,13 +439,29 @@ def test_same_source_quote_only_preserves_plan_and_target_change_replaces_atomic
     assert not scene.terminal.sent
 
     (p3,) = scene.execution.plan_batch(
-        Batch("b6", "wf-1", "r6", (make_intent("i6", "node-a", "sell", TradeSizing("fixed_shares", 300)),), 60)
+        Batch(
+            "b6",
+            "wf-1",
+            "r6",
+            (make_intent("i6", "node-a", "sell", TradeSizing("fixed_shares", ConstantValue(float(300), "shares"))),),
+            60,
+        )
     )
     assert p3.side == "sell" and p3.shares == 300 and p3.replaces_plan_id == p2.plan_id
     assert scene.execution.get_plan(p2.plan_id).replaced_by_plan_id == p3.plan_id
 
     no_trade_plans = scene.execution.plan_batch(
-        Batch("b7", "wf-1", "r7", (make_intent("i7", "node-a", "rebalance", TradeSizing("target_shares", 1000)),), 60)
+        Batch(
+            "b7",
+            "wf-1",
+            "r7",
+            (
+                make_intent(
+                    "i7", "node-a", "rebalance", TradeSizing("target_shares", ConstantValue(float(1000), "shares"))
+                ),
+            ),
+            60,
+        )
     )
     assert no_trade_plans == ()
     invalidated_p3 = scene.execution.get_plan(p3.plan_id)
@@ -483,7 +529,7 @@ def test_http_pricing_modes_offsets_and_frozen_vs_realtime_freshness(tmp_path) -
             "action": "buy",
             "unit_scope": "fixed",
             "unit_ids": [u1],
-            "sizing": {"mode": "fixed_shares", "shares": 100},
+            "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 100, "unit": "shares"}},
             "rule": {
                 "priority": 0,
                 "pricing": {
@@ -500,7 +546,7 @@ def test_http_pricing_modes_offsets_and_frozen_vs_realtime_freshness(tmp_path) -
             "action": "buy",
             "unit_scope": "fixed",
             "unit_ids": [u2],
-            "sizing": {"mode": "fixed_shares", "shares": 100},
+            "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 100, "unit": "shares"}},
             "rule": {
                 "priority": 0,
                 "pricing": {
@@ -531,7 +577,7 @@ def test_http_pricing_modes_offsets_and_frozen_vs_realtime_freshness(tmp_path) -
             "action": "buy",
             "unit_scope": "fixed",
             "unit_ids": [u3],
-            "sizing": {"mode": "fixed_shares", "shares": 100},
+            "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 100, "unit": "shares"}},
             "rule": {
                 "priority": 0,
                 "pricing": {
@@ -547,7 +593,7 @@ def test_http_pricing_modes_offsets_and_frozen_vs_realtime_freshness(tmp_path) -
             "action": "rebalance",
             "unit_scope": "fixed",
             "unit_ids": [u4],
-            "sizing": {"mode": "target_shares", "shares": 100},
+            "sizing": {"mode": "target_shares", "value": {"kind": "constant", "value": 100, "unit": "shares"}},
             "rule": {
                 "priority": 0,
                 "pricing": {"mode": "counterparty", "rank": 1},
@@ -636,7 +682,7 @@ def test_http_pricing_modes_offsets_and_frozen_vs_realtime_freshness(tmp_path) -
                     "action": "buy",
                     "unit_scope": "fixed",
                     "unit_ids": [u_rt],
-                    "sizing": {"mode": "fixed_shares", "shares": 100},
+                    "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 100, "unit": "shares"}},
                     "rule": {"priority": 0, "pricing": {"mode": "counterparty", "rank": 1}, "confirmation": "auto"},
                 },
                 "auto_frz": {
@@ -644,7 +690,7 @@ def test_http_pricing_modes_offsets_and_frozen_vs_realtime_freshness(tmp_path) -
                     "action": "buy",
                     "unit_scope": "fixed",
                     "unit_ids": [u_frz],
-                    "sizing": {"mode": "fixed_shares", "shares": 100},
+                    "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 100, "unit": "shares"}},
                     "rule": {
                         "priority": 0,
                         "pricing": {
@@ -736,7 +782,10 @@ def test_http_same_source_replace_stale_confirm_and_concurrent_contention(tmp_pa
                             "action": "buy",
                             "unit_scope": "fixed",
                             "unit_ids": [uid],
-                            "sizing": {"mode": "fixed_shares", "shares": shares},
+                            "sizing": {
+                                "mode": "fixed_shares",
+                                "value": {"kind": "constant", "value": shares, "unit": "shares"},
+                            },
                             "rule": {
                                 "priority": 0,
                                 "pricing": {"mode": "counterparty", "rank": 1},
@@ -812,7 +861,7 @@ def test_http_same_source_replace_stale_confirm_and_concurrent_contention(tmp_pa
                     "action": "buy",
                     "unit_scope": "fixed",
                     "unit_ids": [uid],
-                    "sizing": {"mode": "fixed_shares", "shares": 1000},
+                    "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 1000, "unit": "shares"}},
                     "rule": {"priority": 0, "pricing": {"mode": "counterparty", "rank": 1}, "confirmation": "manual"},
                 },
             },
@@ -827,7 +876,7 @@ def test_http_same_source_replace_stale_confirm_and_concurrent_contention(tmp_pa
                     "action": "buy",
                     "unit_scope": "fixed",
                     "unit_ids": [uid],
-                    "sizing": {"mode": "fixed_shares", "shares": 1000},
+                    "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 1000, "unit": "shares"}},
                     "rule": {"priority": 0, "pricing": {"mode": "counterparty", "rank": 1}, "confirmation": "manual"},
                 },
             },
@@ -918,7 +967,7 @@ def test_http_unknown_send_partial_fill_reopen_reconcile_and_inflight_serial(tmp
                     "action": "buy",
                     "unit_scope": "fixed",
                     "unit_ids": [uid],
-                    "sizing": {"mode": "fixed_shares", "shares": 300},
+                    "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 300, "unit": "shares"}},
                     "rule": {"priority": 0, "pricing": {"mode": "counterparty", "rank": 1}, "confirmation": "manual"},
                 },
             },
@@ -1069,7 +1118,7 @@ def test_concurrent_replace_confirm_and_cancel_atomic_winner(tmp_path, monkeypat
             0,
             pos,
             "buy",
-            TradeSizing("fixed_shares", shares),
+            TradeSizing("fixed_shares", ConstantValue(float(shares), "shares")),
             TradeRule(0, Pricing("counterparty"), "manual"),
             scene.clock.at + timedelta(minutes=3),
         )

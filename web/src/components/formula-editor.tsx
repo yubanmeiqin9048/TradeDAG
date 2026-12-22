@@ -19,19 +19,20 @@ import {
 } from "react";
 
 import { Popover, PopoverContent } from "@/components/ui/popover";
+import { useFieldCatalog } from "@/lib/field-catalog";
 import {
-  analyzeFormula,
   completionContext,
   completionsFor,
   lineColumnAt,
   offsetAt,
   signatureAt,
-  type AnalyzeFormulaOptions,
+  tokenizeFormula,
   type Completion,
   type CompletionKind,
   type ExternalFieldSpec,
   type Token,
   type TokenKind,
+  type TokenizeFormulaOptions,
 } from "@/lib/formula-language";
 import { cn } from "@/lib/utils";
 
@@ -77,7 +78,6 @@ const COLOR: Record<TokenKind, string> = {
   unknown: "text-foreground",
 };
 
-const WAVY = "underline decoration-wavy decoration-warn underline-offset-[3px]";
 const ERROR = "rounded-[2px] bg-destructive/15 underline decoration-wavy decoration-destructive underline-offset-[3px]";
 
 const BADGE: Record<CompletionKind, [text: string, color: string]> = {
@@ -231,34 +231,28 @@ export function FormulaEditor({
   const [completionPopupPos, setCompletionPopupPos] = useState<{ top: number; left: number } | null>(null);
   const [problemAnchor, setProblemAnchor] = useState<{ problem: FormulaProblem; text: string } | null>(null);
 
-  const analysisOptions = useMemo<AnalyzeFormulaOptions>(
+  const catalog = useFieldCatalog();
+  const lexOptions = useMemo<TokenizeFormulaOptions>(
     () => ({ mode, externalFields }),
     [mode, externalFields],
   );
-  const analysis = useMemo(() => analyzeFormula(value, analysisOptions), [value, analysisOptions]);
-  const { diagnostics } = analysis;
-  const context = completionPopup && !readOnly ? completionContext(analysis, value, caret) : null;
+  const lex = useMemo(() => tokenizeFormula(value, lexOptions), [value, lexOptions, catalog]);
+  const context = completionPopup && !readOnly ? completionContext(lex, value, caret) : null;
   const items: Completion[] =
-    context && completionPopup ? completionsFor(analysis, context, completionPopup.forced, 60, analysisOptions) : [];
+    context && completionPopup ? completionsFor(lex, context, completionPopup.forced, 60, lexOptions) : [];
   const showing = focused && items.length > 0;
   const activeIndex = Math.min(active, Math.max(items.length - 1, 0));
   const activeItem = showing ? items[activeIndex] : undefined;
-  const signature = focused ? signatureAt(analysis, caret) : null;
+  const signature = focused ? signatureAt(lex, caret) : null;
   const position = lineColumnAt(value, caret);
   const lineCount = value.split("\n").length;
-  const warnLines = useMemo(
-    () => new Set(analysis.diagnostics.map((d) => lineColumnAt(value, d.start).line)),
-    [analysis, value],
-  );
 
   const activeProblem = currentProblemForText(problem, problemAnchor, value);
   const errorOffset = activeProblem?.line ? offsetAt(value, activeProblem.line, activeProblem.column ?? 1) : null;
   const errorToken =
     errorOffset === null
       ? undefined
-      : analysis.tokens.find((t) => t.kind !== "space" && t.kind !== "comment" && t.start <= errorOffset && errorOffset < t.end);
-  const here = focused ? diagnostics.find((d) => d.start <= caret && caret <= d.end) : undefined;
-  const first = diagnostics[0];
+      : lex.tokens.find((t) => t.kind !== "space" && t.kind !== "comment" && t.start <= errorOffset && errorOffset < t.end);
 
   const markers: Marker[] = [];
   if (showing && context) {
@@ -270,8 +264,7 @@ export function FormulaEditor({
       node: (key) => <span key={key} className="-mr-0.5 inline-block h-5 w-0.5 bg-destructive align-top" />,
     });
   }
-  const decorate = (token: Token) =>
-    token === errorToken ? ERROR : diagnostics.some((d) => d.start < token.end && token.start < d.end) ? WAVY : undefined;
+  const decorate = (token: Token) => (token === errorToken ? ERROR : undefined);
 
   const syncScroll = () => {
     const el = areaRef.current;
@@ -480,7 +473,6 @@ export function FormulaEditor({
                 key={index}
                 className={cn(
                   "h-5 tabular-nums",
-                  warnLines.has(index + 1) && "text-body",
                   activeProblem?.line === index + 1 && "font-bold text-fail-fg",
                 )}
               >
@@ -492,7 +484,7 @@ export function FormulaEditor({
       )}
       <div className="relative min-w-0" style={{ height }}>
         <pre ref={preRef} aria-hidden className={cn(layerClass, "pointer-events-none overflow-hidden text-foreground")}>
-          {renderTokens(analysis.tokens, markers, decorate)}
+          {renderTokens(lex.tokens, markers, decorate)}
         </pre>
         <textarea
           ref={areaRef}
@@ -587,8 +579,6 @@ export function FormulaEditor({
           <span role="status" className="truncate font-medium text-fail-fg">
             第 {activeProblem.line} 行第 {activeProblem.column ?? 1} 列 · {activeProblem.message}
           </span>
-        ) : here ? (
-          <span className="truncate text-body">{here.message}</span>
         ) : signature ? (
           <span className="truncate font-mono text-body">
             <span className="font-semibold text-syntax-function">{signature.spec.name}</span>(
@@ -602,13 +592,6 @@ export function FormulaEditor({
             {signature.argument >= signature.spec.params.length && (
               <span className="ml-2 font-sans text-body">参数超过 {signature.spec.params.length} 个</span>
             )}
-          </span>
-        ) : first ? (
-          <span className="truncate text-body">
-            {lineCount > 1 ? `第 ${lineColumnAt(value, first.start).line} 行 · ` : ""}
-            {first.message}
-            {diagnostics.length > 1 && ` 等 ${diagnostics.length} 处`}
-            {compact ? "" : "（提示，以服务端校验为准）"}
           </span>
         ) : (
           <span className="truncate">

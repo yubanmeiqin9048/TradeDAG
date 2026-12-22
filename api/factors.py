@@ -6,7 +6,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from api.forms import BatchTrialItem, BatchTrialRequest, BatchTrialResponse, Trial, TrialValue, Validation
+from api.forms import BatchTrialItem, BatchTrialRequest, BatchTrialResponse, FormulaValidation
 from contracts.common import Clock, EntryImpact, Page, Problem, Rejected
 from contracts.data import MarketData
 from contracts.formulas import Definition, FormulaSnapshot, Reference, SavedFormula
@@ -15,33 +15,10 @@ from contracts.workbench import Preset
 from factors.service import FormulaService
 from factors.validation import validate_definition
 from scheduler.service import WorkflowService
-from scheduler.trial import run_batch_trial, run_formula_trial
+from scheduler.trial import run_batch_trial
 
 Offset = Annotated[int, Query(ge=0)]
 Limit = Annotated[int, Query(ge=1)]
-
-
-def trial_formula(
-    service: FormulaService, market: MarketData, ledger: Ledger, clock: Clock, trial: Trial
-) -> TrialValue:
-    """
-    使用未保存的编辑内容独立试算；采集行情时不持数据库事务，不建立轮次或计划。
-    """
-    outcome = run_formula_trial(
-        service,
-        market,
-        ledger,
-        clock,
-        definition=trial.definition,
-        use=trial.use,
-        subject=trial.subject,
-    )
-    return TrialValue(
-        outputs=outcome.outputs,
-        matched=outcome.matched,
-        use=outcome.use,
-        inputs=outcome.inputs,
-    )
 
 
 async def _formulas(request: Request) -> FormulaService:
@@ -88,14 +65,9 @@ def listing(service: FormulasDep, clock: ClockDep, offset: Offset = 0, limit: Li
 
 
 @router.post("/formulas/validate", operation_id="validate_formula")
-def validate(body: Definition) -> Validation:
-    validate_definition(body)
-    return Validation(valid=True)
-
-
-@router.post("/formulas/trial", operation_id="trial_formula")
-def trial(service: FormulasDep, market: MarketDep, ledger: LedgerDep, clock: ClockDep, body: Trial) -> TrialValue:
-    return trial_formula(service, market, ledger, clock, body)
+def validate(body: Definition) -> FormulaValidation:
+    req = validate_definition(body)
+    return FormulaValidation(valid=True, input_requirement=req)
 
 
 @router.post("/formulas/trial-batch", operation_id="trial_formula_batch")

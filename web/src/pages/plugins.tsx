@@ -18,7 +18,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { ApiError } from "@/api/client";
-import { queryKeys, statusQueryOptions } from "@/api/queries";
+import { pluginConfigQueryOptions, pluginsOverviewQueryOptions, queryKeys, statusQueryOptions } from "@/api/queries";
 import {
   api,
   type CapabilitySummaryView,
@@ -52,7 +52,7 @@ import type { PluginsTab } from "@/lib/workspaces";
 import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 import { beijingDateTime, beijingTime } from "@/lib/format";
 import { SERVICE, SERVICE_STATE } from "@/lib/labels";
-import { cancelInFlightQuery, commitQueryData, workbenchQueryOptions } from "@/lib/query";
+import { apiQueryFn, cancelInFlightQuery, commitQueryData } from "@/lib/query";
 import {
   buildCapabilitySelectionBody,
   buildPluginConfigUpdate,
@@ -105,21 +105,18 @@ export function PluginsPage({
   const overviewEpochRef = useRef(0);
   const [checkingCapabilities, setCheckingCapabilities] = useState<ReadonlySet<string>>();
   const [configWrites, setConfigWrites] = useState<ReadonlyMap<string, ConfigWriteState>>(() => new Map());
-  const overview = useQuery(
-    workbenchQueryOptions<PluginsOverview>({
-      queryKey: queryKeys.plugins.overview,
-      queryFn: async (signal) => {
-        const token = ++overviewEpochRef.current;
-        const result = await api.listPlugins(signal);
-        if (!signal.aborted && token === overviewEpochRef.current) {
-          setCheckingCapabilities(undefined);
-        }
-        return result;
-      },
-      enabled: activeTab === "plugins",
-      topics: ["status"],
+  const overviewBase = pluginsOverviewQueryOptions({ enabled: activeTab === "plugins" });
+  const overview = useQuery({
+    ...overviewBase,
+    queryFn: apiQueryFn(async (signal) => {
+      const token = ++overviewEpochRef.current;
+      const result = await api.listPlugins(signal);
+      if (!signal.aborted && token === overviewEpochRef.current) {
+        setCheckingCapabilities(undefined);
+      }
+      return result;
     }),
-  );
+  });
   const status = useQuery(statusQueryOptions());
 
   const data = overview.data;
@@ -1138,20 +1135,18 @@ function PluginConfigPanel({
   const queryClient = useQueryClient();
   const configEpochRef = useRef(0);
   const configKey = queryKeys.plugins.config(plugin.plugin_id);
-  const configQuery = useQuery(
-    workbenchQueryOptions<PluginConfigView>({
-      queryKey: configKey,
-      queryFn: async (signal) => {
-        const token = ++configEpochRef.current;
-        const result = await api.getPluginConfig(plugin.plugin_id, signal);
-        if (!signal.aborted && token === configEpochRef.current) {
-          setWriteState(undefined, "checking");
-        }
-        return result;
-      },
-      topics: ["status"],
+  const configBase = pluginConfigQueryOptions(plugin.plugin_id);
+  const configQuery = useQuery({
+    ...configBase,
+    queryFn: apiQueryFn(async (signal) => {
+      const token = ++configEpochRef.current;
+      const result = await api.getPluginConfig(plugin.plugin_id, signal);
+      if (!signal.aborted && token === configEpochRef.current) {
+        setWriteState(undefined, "checking");
+      }
+      return result;
     }),
-  );
+  });
   const view = configQuery.data;
 
   if (configQuery.isPending && !view) {

@@ -46,7 +46,6 @@ from contracts.workflows import (
     TriggerNode,
     WatchlistNode,
     WatchlistWriteNode,
-    sort_term_value,
 )
 from diagnostics import logger
 from market.calendar import closed_session_cutoff
@@ -209,7 +208,7 @@ class NodeExecution:
 
 
 def _has_problem(condition: ConditionEvaluation) -> bool:
-    return bool(condition.problem or condition.output_problems) or any(_has_problem(item) for item in condition.items)
+    return bool(condition.problem) or any(_has_problem(item) for item in condition.items)
 
 
 @dataclass(frozen=True)
@@ -903,8 +902,8 @@ class Round:
             for term in c.terms:
                 if term.weight <= 0:
                     continue
-                val = sort_term_value(term)
-                if val is None or isinstance(val, ConstantValue):
+                val = term.value
+                if isinstance(val, ConstantValue):
                     continue
                 if isinstance(val, FormulaOutputValue):
                     snap = self.snapshots[dump(val.use)]

@@ -52,9 +52,9 @@ def test_factor_quote_does_not_satisfy_execution_book_and_limit_dependencies() -
 
 @pytest.mark.parametrize("failure", ["limits_error", "depth", "missing_limit"])
 def test_dynainfo_trial_preserves_required_quote_failure_after_cache_reuse(failure: str) -> None:
-    from api.factors import trial_formula
-    from api.forms import Trial
     from factors.engine import evaluate
+    from factors.validation import dependencies, select
+    from scheduler.trial import run_batch_trial
     from tests.test_formula_engine import expression
 
     clock = Clock()
@@ -89,13 +89,22 @@ def test_dynainfo_trial_preserves_required_quote_failure_after_cache_reuse(failu
 
     def trial(code: int) -> float:
         snapshot, _ = expression(f"结果:DYNAINFO({code});")
-        return trial_formula(
-            Mock(evaluate=evaluate),
+        formulas = Mock(evaluate=evaluate, dependencies=lambda d, u: dependencies(select(d, u)))
+        outcome = run_batch_trial(
+            formulas,
+            None,
             market,
             Mock(),
             clock,
-            Trial(definition=snapshot.definition, use=snapshot.use, subject=STOCK),
-        ).outputs["结果"]
+            mode="security",
+            security=STOCK,
+            definition=snapshot.definition,
+            use=snapshot.use,
+        )
+        (item,) = outcome.items
+        if item.problem is not None:
+            raise Rejected(item.problem)
+        return item.outputs["结果"]
 
     assert trial(7) == 8.4
     if failure == "depth":

@@ -24,6 +24,7 @@ from contracts.formulas import (
     FormulaUse,
     SetStatValue,
     ValueSpec,
+    iter_value_spec_uses,
 )
 from contracts.workflows import (
     BUY_SIZING_MODES,
@@ -43,7 +44,6 @@ from contracts.workflows import (
     ConditionGroup,
     ConditionNode,
     Edge,
-    FormulaCondition,
     Graph,
     Node,
     NodeConfig,
@@ -67,8 +67,6 @@ from contracts.workflows import (
     is_event_schedule,
     iter_conditions,
     node_ports,
-    sort_term_value,
-    trade_sizing_value,
 )
 from factors.language import IDENT, RESERVED
 from factors.validation import Selection, compile_expression
@@ -78,6 +76,7 @@ from scheduler.fields import (
     EVENT_FIELDS_BY_NAME,
     MARKET_FIELDS_BY_NAME,
     OPEN_ORDER_FIELDS_BY_NAME,
+    POSITION_EXPRESSION_TOKENS,
     POSITION_FIELDS_BY_NAME,
     SORT_FIELDS_BY_NAME,
     SOURCE_FIELDS_BY_NAME,
@@ -86,7 +85,11 @@ from scheduler.fields import (
     UNIT_SCOPED_NAMESPACES,
     WATCHLIST_FIELDS_BY_NAME,
     ComputedFieldMeta,
+    GraphCapabilities,
+    builtin_expression_tokens,
     deduplicate_computed_meta,
+    merge_upstream_capabilities,
+    node_output_capabilities,
 )
 from scheduler.schedules import schedule_error
 
@@ -176,7 +179,6 @@ def _operand_is_real(
         return any(
             _operand_is_real(param, rank_data_backed, constant_uses, computed_fields)
             for param in op.use.parameters.values()
-            if not isinstance(param, (int, float))
         )
     if isinstance(op, ExpressionValue):
         try:
@@ -241,26 +243,10 @@ def _condition_lifts(
     *,
     for_other: bool,
 ) -> bool:
-    if isinstance(cond, CompareCondition):
-        return _operand_is_real(
-            cond.left, rank_data_backed, constant_uses, computed_fields
-        ) or _comparison_has_real_operand(cond.comparison, rank_data_backed, constant_uses, computed_fields)
-    use_key = dump(cond.use)
-    all_constant = use_key in constant_uses
-    if not cond.use.outputs:
-        return not all_constant
-    const_outs = constant_outputs.get(use_key, ())
-    flags = tuple(
-        (not all_constant and name not in const_outs)
-        or _comparison_has_real_operand(cond.comparisons[name], rank_data_backed, constant_uses, computed_fields)
-        for name in cond.use.outputs
-        if name in cond.comparisons
-    )
-    if not flags:
-        return not all_constant
-    if for_other:
-        return all(flags) if cond.combine == "all" else any(flags)
-    return any(flags) if cond.combine == "all" else all(flags)
+    del constant_outputs, for_other
+    return _operand_is_real(
+        cond.left, rank_data_backed, constant_uses, computed_fields
+    ) or _comparison_has_real_operand(cond.comparison, rank_data_backed, constant_uses, computed_fields)
 
 
 def _node_lifts_match(
@@ -396,45 +382,10 @@ class Step:
         raise KeyError(port_id)
 
 
-def _iter_value_spec_uses(spec: ValueSpec) -> Iterator[FormulaUse]:
-    if isinstance(spec, FormulaOutputValue):
-        yield spec.use
-        for param in spec.use.parameters.values():
-            if not isinstance(param, (int, float)):
-                yield from _iter_value_spec_uses(param)
-        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
-            yield from _iter_value_spec_uses(spec.fallback)
-    elif isinstance(spec, SetStatValue):
-        if spec.target is not None:
-            yield from _iter_value_spec_uses(spec.target)
-        if spec.condition is not None:
-            for cond in iter_conditions(spec.condition):
-                yield from _iter_condition_uses(cond)
-        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
-            yield from _iter_value_spec_uses(spec.fallback)
-    elif (
-        isinstance(spec, (FieldRefValue, ExpressionValue))
-        and spec.fallback is not None
-        and not isinstance(spec.fallback, (int, float))
-    ):
-        yield from _iter_value_spec_uses(spec.fallback)
-
-
 def _iter_condition_uses(cond: Condition) -> Iterator[FormulaUse]:
-    if isinstance(cond, FormulaCondition):
-        yield cond.use
-        for param in cond.use.parameters.values():
-            if not isinstance(param, (int, float)):
-                yield from _iter_value_spec_uses(param)
-        for name in cond.use.outputs:
-            comparison = cond.comparisons.get(name)
-            if comparison is not None:
-                for op in _comparison_operands(comparison):
-                    yield from _iter_value_spec_uses(op)
-        return
-    yield from _iter_value_spec_uses(cond.left)
+    yield from iter_value_spec_uses(cond.left)
     for op in _comparison_operands(cond.comparison):
-        yield from _iter_value_spec_uses(op)
+        yield from iter_value_spec_uses(op)
 
 
 def uses(config: NodeConfig) -> tuple[FormulaUse, ...]:
@@ -452,63 +403,51 @@ def uses(config: NodeConfig) -> tuple[FormulaUse, ...]:
         found: list[FormulaUse] = []
         for item in config.fields:
             if isinstance(item, ComputedField):
-                found.extend(_iter_value_spec_uses(item.value))
+                found.extend(iter_value_spec_uses(item.value))
             elif isinstance(item, ComputedFormulaOutputs):
                 found.append(item.use)
                 for param in item.use.parameters.values():
-                    if not isinstance(param, (int, float)):
-                        found.extend(_iter_value_spec_uses(param))
-                if item.fallback is not None and not isinstance(item.fallback, (int, float)):
-                    found.extend(_iter_value_spec_uses(item.fallback))
+                    found.extend(iter_value_spec_uses(param))
+                if item.fallback is not None:
+                    found.extend(iter_value_spec_uses(item.fallback))
         return tuple(found)
     if isinstance(config, SortNode):
         found = []
         for term in config.terms:
-            val = sort_term_value(term)
-            if val is not None:
-                found.extend(_iter_value_spec_uses(val))
+            found.extend(iter_value_spec_uses(term.value))
         return tuple(found)
     if isinstance(config, TradeNode):
         found = []
-        val = trade_sizing_value(config.sizing)
-        if val is not None:
-            found.extend(_iter_value_spec_uses(val))
+        if config.sizing.value is not None:
+            found.extend(iter_value_spec_uses(config.sizing.value))
         if config.sizing.min_delta is not None:
-            found.extend(_iter_value_spec_uses(config.sizing.min_delta))
+            found.extend(iter_value_spec_uses(config.sizing.min_delta))
         if config.rule.pricing.value is not None:
-            found.extend(_iter_value_spec_uses(config.rule.pricing.value))
+            found.extend(iter_value_spec_uses(config.rule.pricing.value))
         return tuple(found)
     return ()
 
 
 def _iter_condition_operands(cond: Condition) -> Iterator[ValueSpec]:
-    if isinstance(cond, CompareCondition):
-        yield cond.left
-        yield from _comparison_operands(cond.comparison)
-        return
-    for param in cond.use.parameters.values():
-        if not isinstance(param, (int, float)):
-            yield param
-    for comparison in cond.comparisons.values():
-        yield from _comparison_operands(comparison)
+    yield cond.left
+    yield from _comparison_operands(cond.comparison)
 
 
 def _iter_value_spec_unit_ids(spec: ValueSpec) -> Iterator[str]:
     if isinstance(spec, FieldRefValue):
         if spec.unit_scope == "fixed" and spec.unit_id:
             yield spec.unit_id
-        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+        if spec.fallback is not None:
             yield from _iter_value_spec_unit_ids(spec.fallback)
         return
     if isinstance(spec, ExpressionValue):
-        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+        if spec.fallback is not None:
             yield from _iter_value_spec_unit_ids(spec.fallback)
         return
     if isinstance(spec, FormulaOutputValue):
         for param in spec.use.parameters.values():
-            if not isinstance(param, (int, float)):
-                yield from _iter_value_spec_unit_ids(param)
-        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+            yield from _iter_value_spec_unit_ids(param)
+        if spec.fallback is not None:
             yield from _iter_value_spec_unit_ids(spec.fallback)
         return
     if isinstance(spec, SetStatValue):
@@ -518,7 +457,7 @@ def _iter_value_spec_unit_ids(spec: ValueSpec) -> Iterator[str]:
             for cond in iter_conditions(spec.condition):
                 for op in _iter_condition_operands(cond):
                     yield from _iter_value_spec_unit_ids(op)
-        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+        if spec.fallback is not None:
             yield from _iter_value_spec_unit_ids(spec.fallback)
 
 
@@ -538,7 +477,7 @@ def unit_ids(config: NodeConfig) -> tuple[str, ...]:
         found: list[str] = list(config.unit_ids) if config.unit_scope == "fixed" else []
         if config.rule.pricing.value is not None:
             found.extend(_iter_value_spec_unit_ids(config.rule.pricing.value))
-        for spec in (trade_sizing_value(config.sizing), config.sizing.min_delta):
+        for spec in (config.sizing.value, config.sizing.min_delta):
             if spec is not None:
                 found.extend(_iter_value_spec_unit_ids(spec))
         return tuple(dict.fromkeys(found))
@@ -556,17 +495,14 @@ def unit_ids(config: NodeConfig) -> tuple[str, ...]:
                 found.extend(_iter_value_spec_unit_ids(item.value))
             else:
                 for param in item.use.parameters.values():
-                    if not isinstance(param, (int, float)):
-                        found.extend(_iter_value_spec_unit_ids(param))
-                if item.fallback is not None and not isinstance(item.fallback, (int, float)):
+                    found.extend(_iter_value_spec_unit_ids(param))
+                if item.fallback is not None:
                     found.extend(_iter_value_spec_unit_ids(item.fallback))
         return tuple(dict.fromkeys(found))
     if isinstance(config, SortNode):
         found = []
         for term in config.terms:
-            val = sort_term_value(term)
-            if val is not None:
-                found.extend(_iter_value_spec_unit_ids(val))
+            found.extend(_iter_value_spec_unit_ids(term.value))
         return tuple(dict.fromkeys(found))
     return ()
 
@@ -607,7 +543,7 @@ def _validate_signal_comparison(comparison: Comparison, node_id: str, port_id: s
 
 
 def _validate_fallback(
-    fallback: ValueSpec | float | None,
+    fallback: ValueSpec | None,
     node_id: str,
     port_id: str | None,
     *,
@@ -625,26 +561,23 @@ def _validate_fallback(
 ) -> None:
     if fallback is None:
         return
-    if isinstance(fallback, bool) or (isinstance(fallback, (int, float)) and not isfinite(float(fallback))):
-        invalid("缺失回退值须为有限数值", "fallback", node_id, port=port_id)
-    if not isinstance(fallback, (int, float)):
-        _validate_operand(
-            fallback,
-            node_id,
-            port_id,
-            ranked=ranked,
-            scored=scored,
-            has_holdings=has_holdings,
-            has_strategy_hit_count=has_strategy_hit_count,
-            has_watchlist=has_watchlist,
-            has_order_event=has_order_event,
-            computed_fields=computed_fields,
-            local_node_id=local_node_id,
-            has_unit_scope=has_unit_scope,
-            signal_outputs=signal_outputs,
-            allow_signal=False,
-            reject_unscoped_position=reject_unscoped_position,
-        )
+    _validate_operand(
+        fallback,
+        node_id,
+        port_id,
+        ranked=ranked,
+        scored=scored,
+        has_holdings=has_holdings,
+        has_strategy_hit_count=has_strategy_hit_count,
+        has_watchlist=has_watchlist,
+        has_order_event=has_order_event,
+        computed_fields=computed_fields,
+        local_node_id=local_node_id,
+        has_unit_scope=has_unit_scope,
+        signal_outputs=signal_outputs,
+        allow_signal=False,
+        reject_unscoped_position=reject_unscoped_position,
+    )
 
 
 def _validate_operand(
@@ -867,21 +800,14 @@ def _validate_operand(
             m.name for m in computed_fields if local_node_id is not None and m.source_node_id == local_node_id
         }
         unambiguous_computed = {name for name, count in name_counts.items() if count == 1} | local_names
-        available_builtin_vars: set[str] = set()
-        if has_strategy_hit_count:
-            available_builtin_vars.add("来源策略命中数")
-        if has_watchlist:
-            available_builtin_vars.update({"入池价格", "入池名次", "入池评分", "入池天数", "入池经过秒数"})
-        if has_order_event:
-            available_builtin_vars.update({"本笔成交价", "本笔成交股数", "累计成交股数", "累计成交金额"})
-        if ranked:
-            available_builtin_vars.add("排序名次")
-        if scored:
-            available_builtin_vars.add("排序得分")
-        if has_holdings or has_unit_scope:
-            for token, (ns, _field) in BUILTIN_EXPRESSION_FIELD_MAP.items():
-                if ns in UNIT_SCOPED_NAMESPACES:
-                    available_builtin_vars.add(token)
+        available_builtin_vars = builtin_expression_tokens(
+            has_strategy_hit_count=has_strategy_hit_count,
+            has_watchlist=has_watchlist,
+            has_order_event=has_order_event,
+            ranked=ranked,
+            scored=scored,
+            has_unit_scope=has_holdings or has_unit_scope,
+        )
         try:
             sel = compile_expression(
                 op.text,
@@ -893,7 +819,7 @@ def _validate_operand(
         if sel.deps.position_fields and not (has_holdings or has_unit_scope):
             invalid("当前路径缺少持仓归属，表达式不能引用持仓字段", "text", node_id, port=port_id)
         if reject_unscoped_position and (
-            sel.deps.position_fields or any(v in {"持仓股数", "可卖股数"} for v in sel.deps.variable_fields)
+            sel.deps.position_fields or any(v in POSITION_EXPRESSION_TOKENS for v in sel.deps.variable_fields)
         ):
             invalid(
                 "多单元持仓排序不能直接引用未指定单元的持仓字段，请指定固定单元或先用计算节点生成综合值",
@@ -916,10 +842,9 @@ def _validate_operand(
             signal_outputs=signal_outputs,
         )
         return
-    effective_security = op.security or op.use.security
-    if effective_security is not None and not is_market_reference(effective_security):
+    if op.use.security is not None and not is_market_reference(op.use.security):
         invalid(
-            f"参考证券 {effective_security.market}.{effective_security.code} 不在受支持的行情或指数范围内",
+            f"参考证券 {op.use.security.market}.{op.use.security.code} 不在受支持的行情或指数范围内",
             "security",
             node_id,
             port=port_id,
@@ -937,22 +862,21 @@ def _validate_operand(
         if not allow_signal and _is_signal_output(op.use.formula_id, op.output, signal_outputs):
             invalid("信号输出不能作为数值比较的右操作数或区间端点", "comparisons", node_id, port=port_id)
     for param_val in op.use.parameters.values():
-        if not isinstance(param_val, (int, float)):
-            _validate_operand(
-                param_val,
-                node_id,
-                port_id,
-                ranked=ranked,
-                scored=scored,
-                has_holdings=has_holdings,
-                has_strategy_hit_count=has_strategy_hit_count,
-                has_watchlist=has_watchlist,
-                has_order_event=has_order_event,
-                computed_fields=computed_fields,
-                local_node_id=local_node_id,
-                signal_outputs=signal_outputs,
-                allow_signal=False,
-            )
+        _validate_operand(
+            param_val,
+            node_id,
+            port_id,
+            ranked=ranked,
+            scored=scored,
+            has_holdings=has_holdings,
+            has_strategy_hit_count=has_strategy_hit_count,
+            has_watchlist=has_watchlist,
+            has_order_event=has_order_event,
+            computed_fields=computed_fields,
+            local_node_id=local_node_id,
+            signal_outputs=signal_outputs,
+            allow_signal=False,
+        )
     _validate_fallback(
         op.fallback,
         node_id,
@@ -1069,62 +993,31 @@ def _validate_condition_group(
                 reject_unscoped_position=reject_unscoped_position,
             )
             continue
-        if isinstance(cond, FormulaCondition):
-            if cond.use.security is not None and not is_market_reference(cond.use.security):
-                invalid(
-                    f"参考证券 {cond.use.security.market}.{cond.use.security.code} 不在受支持的行情或指数范围内",
-                    "security",
-                    node_id,
-                    port=port_id,
-                )
-            if len(set(cond.use.outputs)) != len(cond.use.outputs):
-                invalid("所选输出不能重复", "outputs", node_id, port=port_id)
-            if set(cond.comparisons) != set(cond.use.outputs):
-                invalid("每个选定输出必须且只能配置一条比较规则", "comparisons", node_id, port=port_id)
-            if not cond.use.outputs and cond.combine != "all":
-                invalid("仅筛选公式无需组合输出", "combine", node_id, port=port_id)
-            for param_val in cond.use.parameters.values():
-                if not isinstance(param_val, (int, float)):
-                    _validate_operand(
-                        param_val,
-                        node_id,
-                        port_id,
-                        ranked=ranked,
-                        scored=scored,
-                        has_holdings=has_holdings,
-                        has_strategy_hit_count=has_strategy_hit_count,
-                        has_watchlist=has_watchlist,
-                        has_order_event=has_order_event,
-                        computed_fields=computed_fields,
-                        local_node_id=local_node_id,
-                        has_unit_scope=has_unit_scope,
-                        signal_outputs=signal_outputs,
-                        allow_signal=False,
-                        reject_unscoped_position=reject_unscoped_position,
-                    )
-            for out_name, comparison in cond.comparisons.items():
-                if _is_signal_output(cond.use.formula_id, out_name, signal_outputs):
-                    _validate_signal_comparison(comparison, node_id, port_id)
-                else:
-                    _validate_comparison(
-                        comparison,
-                        node_id,
-                        port_id,
-                        ranked=ranked,
-                        scored=scored,
-                        has_holdings=has_holdings,
-                        has_strategy_hit_count=has_strategy_hit_count,
-                        has_watchlist=has_watchlist,
-                        has_order_event=has_order_event,
-                        computed_fields=computed_fields,
-                        local_node_id=local_node_id,
-                        has_unit_scope=has_unit_scope,
-                        signal_outputs=signal_outputs,
-                        reject_unscoped_position=reject_unscoped_position,
-                    )
-        elif isinstance(cond, CompareCondition):
-            _validate_operand(
-                cond.left,
+        assert isinstance(cond, CompareCondition)
+        _validate_operand(
+            cond.left,
+            node_id,
+            port_id,
+            ranked=ranked,
+            scored=scored,
+            has_holdings=has_holdings,
+            has_strategy_hit_count=has_strategy_hit_count,
+            has_watchlist=has_watchlist,
+            has_order_event=has_order_event,
+            computed_fields=computed_fields,
+            local_node_id=local_node_id,
+            has_unit_scope=has_unit_scope,
+            signal_outputs=signal_outputs,
+            allow_signal=True,
+            reject_unscoped_position=reject_unscoped_position,
+        )
+        if isinstance(cond.left, FormulaOutputValue) and (
+            cond.left.output is None or _is_signal_output(cond.left.use.formula_id, cond.left.output, signal_outputs)
+        ):
+            _validate_signal_comparison(cond.comparison, node_id, port_id)
+        else:
+            _validate_comparison(
+                cond.comparison,
                 node_id,
                 port_id,
                 ranked=ranked,
@@ -1137,31 +1030,8 @@ def _validate_condition_group(
                 local_node_id=local_node_id,
                 has_unit_scope=has_unit_scope,
                 signal_outputs=signal_outputs,
-                allow_signal=True,
                 reject_unscoped_position=reject_unscoped_position,
             )
-            if isinstance(cond.left, FormulaOutputValue) and (
-                cond.left.output is None
-                or _is_signal_output(cond.left.use.formula_id, cond.left.output, signal_outputs)
-            ):
-                _validate_signal_comparison(cond.comparison, node_id, port_id)
-            else:
-                _validate_comparison(
-                    cond.comparison,
-                    node_id,
-                    port_id,
-                    ranked=ranked,
-                    scored=scored,
-                    has_holdings=has_holdings,
-                    has_strategy_hit_count=has_strategy_hit_count,
-                    has_watchlist=has_watchlist,
-                    has_order_event=has_order_event,
-                    computed_fields=computed_fields,
-                    local_node_id=local_node_id,
-                    has_unit_scope=has_unit_scope,
-                    signal_outputs=signal_outputs,
-                    reject_unscoped_position=reject_unscoped_position,
-                )
 
 
 def _ports_by_id(node: Node) -> dict[str, PortDescriptor]:
@@ -1229,6 +1099,20 @@ def inspect_graph(
         collect=issues,
     )
     return ordered, tuple(issues)
+
+
+def _port_capabilities(state: PortState) -> GraphCapabilities:
+    return GraphCapabilities(
+        has_source=state.has_strategy_hit_count,
+        has_units=state.has_holdings,
+        has_watchlist=state.has_watchlist,
+        ranked=state.ranked,
+        scored=state.scored,
+        has_order_event=state.has_order_event,
+        computed_fields=state.computed_fields,
+        holding_unit_ids=state.holding_unit_ids,
+        source_strategies=state.source_strategies,
+    )
 
 
 def _analyze_impl(
@@ -1386,26 +1270,45 @@ def _analyze_impl(
                     )
                 )
 
-        has_holdings = False
-        holding_unit_ids: frozenset[str] = frozenset()
-        source_strategies: frozenset[str] = frozenset()
-        has_strategy_hit_count = False
-        has_watchlist = False
-        has_order_event = False
-        computed_fields: tuple[ComputedFieldMeta, ...] = ()
-        ranked = scored = False
+        if isinstance(c, SetNode):
+            in_states = [steps[inp.source_node_id].output_port(inp.source_port_id) for inp in ins]
+            if c.operation == "difference":
+                minuend_binding = next((inp for inp in ins if inp.target_port_id == "minuend"), None)
+                active_states = (
+                    [steps[minuend_binding.source_node_id].output_port(minuend_binding.source_port_id)]
+                    if minuend_binding is not None
+                    else []
+                )
+            else:
+                active_states = in_states
+            upstream = merge_upstream_capabilities(
+                tuple(_port_capabilities(st) for st in active_states),
+                preserve_order_stats=False,
+            )
+            out_caps = node_output_capabilities(n, upstream)
+        else:
+            prev_binding = ins[0] if ins else None
+            if prev_binding is not None:
+                prev_port = steps[prev_binding.source_node_id].output_port(prev_binding.source_port_id)
+                upstream = _port_capabilities(prev_port)
+            else:
+                prev_port = None
+                upstream = GraphCapabilities()
+            out_caps = node_output_capabilities(n, upstream)
+
+        has_holdings = out_caps.has_units
+        holding_unit_ids = out_caps.holding_unit_ids
+        source_strategies = out_caps.source_strategies
+        has_strategy_hit_count = out_caps.has_source
+        has_watchlist = out_caps.has_watchlist
+        has_order_event = out_caps.has_order_event
+        computed_fields = out_caps.computed_fields
+        ranked, scored = out_caps.ranked, out_caps.scored
         trade_eligibility: TradeEligibility = "eligible"
         rank_data_backed = False
         port_eligibilities: dict[str, TradeEligibility] = {}
         try:
             if isinstance(c, TriggerNode):
-                if isinstance(c.schedule, WatchlistEventSchedule):
-                    has_watchlist = True
-                elif isinstance(c.schedule, OrderEventSchedule):
-                    has_order_event = True
-                    has_holdings = True
-                    if c.schedule.unit_ids:
-                        holding_unit_ids = frozenset(c.schedule.unit_ids)
                 if not c.name.strip():
                     invalid("须填写入口名称", "name", k)
                 if error := schedule_error(c.schedule):
@@ -1422,17 +1325,12 @@ def _analyze_impl(
                         if target_node is None or not isinstance(target_node.config, TradeNode):
                             invalid(f"监听的交易节点 {target_nid} 不存在或不是交易节点", "schedule", k)
             elif isinstance(c, SourceNode):
-                has_strategy_hit_count = True
                 if not c.plugin_id.strip() or not c.strategy_id.strip():
                     invalid("须选择来源策略", "source", k)
-                source_strategies = frozenset({f"{c.plugin_id}/{c.strategy_id}"})
             elif isinstance(c, WatchlistNode):
-                has_watchlist = True
                 if not c.watchlist_id.strip():
                     invalid("须选择目标股票池", "watchlist_id", k)
             elif isinstance(c, (PositionsNode, OpenOrdersNode)):
-                has_holdings = True
-                holding_unit_ids = frozenset(u for u in c.unit_ids if u.strip())
                 if not c.unit_ids or len(c.unit_ids) != len(set(c.unit_ids)) or any(not u.strip() for u in c.unit_ids):
                     invalid("须明确选择不同的交易单元", "unit_ids", k)
             elif isinstance(c, SecuritiesNode):
@@ -1447,20 +1345,8 @@ def _analyze_impl(
                         invalid(f"指定股票包含重复证券 {sec.market}.{sec.code}", "securities", k)
                     seen_securities.add(sec_key)
             elif isinstance(c, SetNode):
-                in_states = [steps[inp.source_node_id].output_port(inp.source_port_id) for inp in ins]
                 in_elig = [st.trade_eligibility for st in in_states]
                 if c.operation == "union" and in_states:
-                    has_holdings = any(st.has_holdings for st in in_states)
-                    holding_unit_ids = frozenset().union(*(st.holding_unit_ids for st in in_states))
-                    source_strategies = frozenset().union(*(st.source_strategies for st in in_states))
-                    has_strategy_hit_count = bool(source_strategies) or any(
-                        st.has_strategy_hit_count for st in in_states
-                    )
-                    has_watchlist = any(st.has_watchlist for st in in_states)
-                    has_order_event = any(st.has_order_event for st in in_states)
-                    computed_fields = deduplicate_computed_meta(
-                        tuple(meta for st in in_states for meta in st.computed_fields)
-                    )
                     if all(e == "eligible" for e in in_elig):
                         trade_eligibility = "eligible"
                     elif all(e == "restricted" for e in in_elig):
@@ -1468,49 +1354,16 @@ def _analyze_impl(
                     else:
                         trade_eligibility = "mixed"
                 elif c.operation == "intersection" and in_states:
-                    has_holdings = any(st.has_holdings for st in in_states)
-                    holding_unit_ids = frozenset().union(*(st.holding_unit_ids for st in in_states))
-                    source_strategies = frozenset().union(*(st.source_strategies for st in in_states))
-                    has_strategy_hit_count = bool(source_strategies) or any(
-                        st.has_strategy_hit_count for st in in_states
-                    )
-                    has_watchlist = any(st.has_watchlist for st in in_states)
-                    has_order_event = any(st.has_order_event for st in in_states)
-                    computed_fields = deduplicate_computed_meta(
-                        tuple(meta for st in in_states for meta in st.computed_fields)
-                    )
                     if any(e == "restricted" for e in in_elig):
                         trade_eligibility = "restricted"
                     elif any(e == "mixed" for e in in_elig):
                         trade_eligibility = "mixed"
                     else:
                         trade_eligibility = "eligible"
-                elif c.operation == "difference":
-                    minuend_binding = next((inp for inp in ins if inp.target_port_id == "minuend"), None)
-                    if minuend_binding is not None:
-                        minuend_state = steps[minuend_binding.source_node_id].output_port(
-                            minuend_binding.source_port_id
-                        )
-                        has_holdings = minuend_state.has_holdings
-                        holding_unit_ids = minuend_state.holding_unit_ids
-                        source_strategies = minuend_state.source_strategies
-                        has_strategy_hit_count = minuend_state.has_strategy_hit_count
-                        has_watchlist = minuend_state.has_watchlist
-                        has_order_event = minuend_state.has_order_event
-                        computed_fields = minuend_state.computed_fields
-                        trade_eligibility = minuend_state.trade_eligibility
+                elif c.operation == "difference" and active_states:
+                    trade_eligibility = active_states[0].trade_eligibility
             else:
-                prev_binding = ins[0] if ins else None
-                if prev_binding is not None:
-                    prev_port = steps[prev_binding.source_node_id].output_port(prev_binding.source_port_id)
-                    has_holdings = prev_port.has_holdings
-                    holding_unit_ids = prev_port.holding_unit_ids
-                    source_strategies = prev_port.source_strategies
-                    has_strategy_hit_count = prev_port.has_strategy_hit_count
-                    has_watchlist = prev_port.has_watchlist
-                    has_order_event = prev_port.has_order_event
-                    computed_fields = prev_port.computed_fields
-                    ranked, scored = prev_port.ranked, prev_port.scored
+                if prev_binding is not None and prev_port is not None:
                     trade_eligibility = prev_port.trade_eligibility
                     rank_data_backed = prev_port.rank_data_backed
                     target_port = declared[prev_binding.target_port_id]
@@ -1521,7 +1374,7 @@ def _analyze_impl(
                         invalid("计算节点至少需要定义一个命名字段或公式输出", "fields", k)
                     node_display = n.name.strip() or f"计算 {k[:6]}"
                     emitted_names: set[str] = set()
-                    progressive_fields: list[ComputedFieldMeta] = list(computed_fields)
+                    progressive_fields: list[ComputedFieldMeta] = list(upstream.computed_fields)
                     for item in c.fields:
                         if isinstance(item, ComputedField):
                             field_name = item.name.strip()
@@ -1563,22 +1416,21 @@ def _analyze_impl(
                             if not item.use.outputs or len(set(item.use.outputs)) != len(item.use.outputs):
                                 invalid("多输出公式绑定须选择至少一个且不重复的命名输出", "fields", k)
                             for param_val in item.use.parameters.values():
-                                if not isinstance(param_val, (int, float)):
-                                    _validate_operand(
-                                        param_val,
-                                        k,
-                                        None,
-                                        ranked=ranked,
-                                        scored=scored,
-                                        has_holdings=has_holdings,
-                                        has_strategy_hit_count=has_strategy_hit_count,
-                                        has_watchlist=has_watchlist,
-                                        has_order_event=has_order_event,
-                                        computed_fields=tuple(progressive_fields),
-                                        local_node_id=k,
-                                        signal_outputs=signal_outputs,
-                                        allow_signal=False,
-                                    )
+                                _validate_operand(
+                                    param_val,
+                                    k,
+                                    None,
+                                    ranked=ranked,
+                                    scored=scored,
+                                    has_holdings=has_holdings,
+                                    has_strategy_hit_count=has_strategy_hit_count,
+                                    has_watchlist=has_watchlist,
+                                    has_order_event=has_order_event,
+                                    computed_fields=tuple(progressive_fields),
+                                    local_node_id=k,
+                                    signal_outputs=signal_outputs,
+                                    allow_signal=False,
+                                )
                             _validate_fallback(
                                 item.fallback,
                                 k,
@@ -1669,9 +1521,7 @@ def _analyze_impl(
                     )
                     port_eligibilities[ROUTE_INCOMPUTABLE_PORT_ID] = "restricted"
                 elif isinstance(c, SortNode):
-                    prev_ranked, prev_scored = ranked, scored
-                    ranked = True
-                    scored = c.method != "lexicographic"
+                    prev_ranked, prev_scored = upstream.ranked, upstream.scored
                     if c.top_n is not None and (isinstance(c.top_n, bool) or c.top_n < 0):
                         invalid("截取数量不能为负", "top_n", k)
                     if not c.terms or (c.method == "single" and len(c.terms) != 1):
@@ -1680,13 +1530,8 @@ def _analyze_impl(
                     for t in c.terms:
                         if not isfinite(t.weight) or t.weight < 0:
                             invalid("排序项、方向或权重无效", "terms", k)
-                        term_val = sort_term_value(t)
-                        if term_val is None:
-                            invalid("排序项缺少排序依据", "terms", k)
-                        if t.use is not None and t.value is None and len(t.use.outputs) != 1:
-                            invalid("排序项、方向或权重无效", "terms", k)
                         _validate_operand(
-                            term_val,
+                            t.value,
                             k,
                             None,
                             ranked=prev_ranked,
@@ -1703,9 +1548,7 @@ def _analyze_impl(
                     if not any(t.weight > 0 for t in c.terms):
                         invalid("排序项、方向或权重无效", "terms", k)
                     rank_data_backed = any(
-                        t.weight > 0
-                        and (val := sort_term_value(t)) is not None
-                        and _operand_is_real(val, rank_data_backed, constant_uses, computed_fields)
+                        t.weight > 0 and _operand_is_real(t.value, rank_data_backed, constant_uses, computed_fields)
                         for t in c.terms
                     )
                 elif isinstance(c, TakeNode):
@@ -1761,9 +1604,9 @@ def _analyze_impl(
                     elif c.action == "rebalance" and s.mode not in REBALANCE_SIZING_MODES:
                         invalid("调仓节点不支持当前数量方式", "sizing", k)
 
-                    val_spec = trade_sizing_value(s)
+                    val_spec = s.value
                     if s.mode in ("all", "remaining_quota"):
-                        if s.shares is not None or s.value is not None:
+                        if val_spec is not None:
                             invalid("全部卖出与按剩余名额分配无需填写数值", "sizing", k)
                     else:
                         if val_spec is None:

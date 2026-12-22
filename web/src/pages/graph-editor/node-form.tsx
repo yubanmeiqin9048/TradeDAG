@@ -4,31 +4,25 @@
  * 版式约定：按语义分组为卡片区块，顶栏展示实时规则摘要；
  * 两三个互斥选项用分段切换，多选项用统一样式下拉框；不常改的 K 线输入折叠为一行摘要胶囊。
  */
-import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
-  ArrowUpRight,
-  ChevronRight,
   Clock,
   Copy,
   GripVertical,
   Plus,
   RotateCcw,
-  SlidersHorizontal,
   Trash2,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { formulaPresetsQueryOptions } from "@/api/queries";
-import { type AvailableField, type Definition, type Preset, type StrategyGroup, type Unit, type Watchlist } from "@/api/resources";
+import { type AvailableField, type Definition, type StrategyGroup, type Unit, type Watchlist } from "@/api/resources";
 import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Checkbox, CheckboxGroup } from "@/components/ui/checkbox";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -46,7 +40,6 @@ import { Switch } from "@/components/ui/switch";
 import { Tip } from "@/components/ui/tooltip";
 import { getTradeRules, useFieldCatalog } from "@/lib/field-catalog";
 import { yuan } from "@/lib/format";
-import { formulaInputRequirement } from "@/lib/formula-language";
 import {
   ENTRY_DURATIONS,
   ROUTE_INCOMPUTABLE_PORT_ID,
@@ -55,34 +48,25 @@ import {
   defaultComparison,
   defaultConfirmation,
   defaultPricing,
+  defaultPricingForMode,
   defaultRule,
+  defaultSchedule,
   defaultSizingForMode,
   defaultTradeSizing,
   emptyCompareCondition,
-  emptyCondition,
   emptyConditionGroup,
   emptyUse,
   expressionOperand,
-  fieldOperand,
   fieldRefOperand,
   formulaOperand,
-  isScalarFieldRef,
   isSignalOperand,
-  isSignalOutput,
   marketForCode,
-  scalarOperand,
-  setStatOperand,
   signalComparison,
   signalComparisonValue,
-  sortTermValue,
-  tradeSizingValue,
   type Comparison,
   type ConfirmationRule,
-  type FormulaUse,
   type GraphWarning,
-  type InputSpec,
   type NodeConfig,
-  type NumericOperand,
   type PassMode,
   type TradeRule,
   type TradeSizing,
@@ -90,29 +74,27 @@ import {
   type ValueUnit,
 } from "@/lib/graph";
 import {
+  COMPARISON_OP_OPTIONS,
   fromUnitDisplayValue,
+  ORDER_EVENT_KIND_LABEL,
+  PRICING_MODE_LABEL,
   pricingOffsetLabel,
   TRADING_SESSIONS,
   sessionsText,
   toUnitDisplayValue,
-  VALUE_UNIT_LABEL,
   VALUE_UNIT_SUFFIX,
 } from "@/lib/labels";
 import {
   addRouteRule,
-  comparisonText,
   conditionSummary,
   confirmationSummary,
   ROUTE_MODES,
   duplicateRouteRule,
-  formulaText,
   operandText,
   renameRouteRule,
   reorderRouteRules,
   ruleSummary,
   syncRuleAutoName,
-  unavailableScalarsInCondition,
-  unavailableScalarsLabel,
   type RouteRuleDiagnostic,
 } from "@/lib/route-rules";
 import {
@@ -130,7 +112,6 @@ import {
   CollapsibleSection,
   Empty,
   Field,
-  FormulaCombobox,
   HelpTip,
   Item,
   Section,
@@ -138,11 +119,6 @@ import {
   Select,
 } from "./inspector-primitives";
 import {
-  FormulaParameterBindings,
-  InlineExpressionEditor,
-  ReferenceSecurityPicker,
-  SearchableFieldPicker,
-  SetStatSubEditor,
   useAvailableFields,
   ValueSpecEditor,
   type EditorContext,
@@ -165,57 +141,9 @@ type CondNode = GroupCfg["items"][number];
 type Pricing = TradeRule["pricing"];
 type Mode = Pricing["mode"];
 
-const OPS: [Comparison["operator"], string][] = [
-  ["gt", "大于 (>)"],
-  ["ge", "大于等于 (≥)"],
-  ["lt", "小于 (<)"],
-  ["le", "小于等于 (≤)"],
-  ["eq", "等于 (=)"],
-  ["ne", "不等于 (≠)"],
-  ["between", "介于 [下限, 上限]"],
-];
+const OPS: [Comparison["operator"], string][] = [...COMPARISON_OP_OPTIONS];
 
-const MODES: [Mode, string][] = [
-  ["counterparty", "对手盘口"],
-  ["same_side", "同侧盘口"],
-  ["bid", "买盘档位"],
-  ["ask", "卖盘档位"],
-  ["last", "最新价"],
-  ["previous_close", "昨收价"],
-  ["open", "开盘价"],
-  ["upper_limit", "涨停价"],
-  ["lower_limit", "跌停价"],
-  ["fixed", "固定价格"],
-  ["field", "引用字段"],
-  ["formula", "公式定价"],
-];
-
-const PERIODS: [InputSpec["period"], string][] = [
-  ["day", "日线"],
-  ["1m", "1 分钟"],
-  ["5m", "5 分钟"],
-  ["15m", "15 分钟"],
-  ["30m", "30 分钟"],
-  ["60m", "60 分钟"],
-];
-
-const ADJUST: [InputSpec["adjustment"], string][] = [
-  ["none", "不复权"],
-  ["forward", "前复权"],
-  ["backward", "后复权"],
-];
-
-const nameOf = <T extends string>(list: [T, string][], v: T) =>
-  list.find(([k]) => k === v)?.[1] ?? v;
-
-function uniqueSignalOutput(def: Definition | undefined) {
-  const signals = def?.outputs.filter((output) => output.kind === "signal");
-  return signals?.length === 1 ? signals[0] : undefined;
-}
-
-function defaultComparisonFor(def: Definition | undefined, outputName: string): Comparison {
-  return isSignalOutput(def, outputName) ? signalComparison(true) : defaultComparison();
-}
+const MODES: [Mode, string][] = Object.entries(PRICING_MODE_LABEL) as [Mode, string][];
 
 /** 删除第 i 项后，展开项下标的去向。 */
 const shiftOpen = (open: number | null, i: number) =>
@@ -355,18 +283,6 @@ function CompactSizingValue({
   );
 }
 
-function OutputOptions({ outputs }: { outputs: Definition["outputs"] }) {
-  return outputs.map(({ name, kind }) => (
-    <Label
-      key={name}
-      className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border-soft bg-card px-2.5 py-1 text-xs font-normal text-body transition-colors hover:border-input has-data-checked:border-primary/40 has-data-checked:bg-primary/10 has-data-checked:font-medium has-data-checked:text-foreground"
-    >
-      <Checkbox className="size-3.5" value={name} />
-      {kind === "signal" ? `${name} · 信号` : name}
-    </Label>
-  ));
-}
-
 function ClockField({
   label,
   value,
@@ -394,14 +310,10 @@ function ClockField({
 const ORDER_EVENT_KIND_OPTIONS: [
   Extract<Of<"trigger">["schedule"], { mode: "order_event" }>["event_kind"],
   string,
-][] = [
-  ["each_fill", "每笔成交"],
-  ["first_fill", "首次成交"],
-  ["all_filled", "全部成交"],
-  ["cancelled_remainder", "已撤余量"],
-  ["rejected_or_unsent", "拒单或确认未发送"],
-  ["any_terminal", "任意终结"],
-];
+][] = Object.entries(ORDER_EVENT_KIND_LABEL) as [
+  Extract<Of<"trigger">["schedule"], { mode: "order_event" }>["event_kind"],
+  string,
+][];
 
 function scheduleSummary(schedule: Of<"trigger">["schedule"]): string {
   switch (schedule.mode) {
@@ -417,10 +329,8 @@ function scheduleSummary(schedule: Of<"trigger">["schedule"]): string {
       return `每 ${schedule.seconds || "?"}s · ${schedule.windows.length} 个窗口`;
     case "watchlist_event":
       return `股票池${schedule.change === "joined" ? "加入" : "移出"}`;
-    case "order_event": {
-      const label = ORDER_EVENT_KIND_OPTIONS.find(([k]) => k === schedule.event_kind)?.[1] ?? schedule.event_kind;
-      return `委托·${label}`;
-    }
+    case "order_event":
+      return `委托·${ORDER_EVENT_KIND_LABEL[schedule.event_kind]}`;
   }
 }
 
@@ -452,40 +362,11 @@ function ScheduleForm({
             ["order_event", "委托事件"],
           ]}
           onChange={(mode) => {
-            switch (mode) {
-              case "manual":
-                change({ mode: "manual" });
-                break;
-              case "daily":
-                change({ mode: "daily", times: ["09:30:00"] });
-                break;
-              case "interval":
-                change({
-                  mode: "interval",
-                  seconds: 30,
-                  windows: [
-                    { start: "09:30:00", end: "11:30:00" },
-                    { start: "13:00:00", end: "15:00:00" },
-                  ],
-                });
-                break;
-              case "watchlist_event":
-                change({
-                  mode: "watchlist_event",
-                  watchlist_id: watchlists[0]?.watchlist_id ?? "",
-                  change: "joined",
-                });
-                break;
-              case "order_event":
-                change({
-                  mode: "order_event",
-                  event_kind: "each_fill",
-                  scope: "current_workflow",
-                  node_ids: [],
-                  unit_ids: [],
-                  side: null,
-                });
-                break;
+            const next = defaultSchedule(mode);
+            if (next.mode === "watchlist_event" && !next.watchlist_id) {
+              change({ ...next, watchlist_id: watchlists[0]?.watchlist_id ?? "" });
+            } else {
+              change(next);
             }
           }}
         />
@@ -783,12 +664,6 @@ export interface RouteEditorContext {
   outgoingCountByPort?: ReadonlyMap<string, number>;
   /** 请求删除普通规则（已连接时由编辑器弹确认框；未连接时直接删除并入撤销栈）。 */
   onDeleteRule?: (portId: string) => void;
-  /** 本路径上游是否提供可用排序名次。 */
-  ranked?: boolean;
-  /** 本路径上游是否提供可用排序得分。 */
-  scored?: boolean;
-  /** 本路径上游是否提供可用来源策略命中数。 */
-  hasStrategyHitCount?: boolean;
   /** 后端图检查返回给当前条件分流节点的非阻断规则警告。 */
   warnings?: readonly GraphWarning[];
 }
@@ -1629,7 +1504,7 @@ function TradeForm({
   const modeLabel = c.action === "buy" ? "买入方式" : c.action === "sell" ? "卖出方式" : "调仓方式";
   const needsValue = sizing.mode !== "all" && sizing.mode !== "remaining_quota";
   const sizingUnit = sizingDefaultUnit(sizing.mode);
-  const currentValue = tradeSizingValue(sizing) ?? constantOperand(0, sizingUnit);
+  const currentValue = sizing.value ?? constantOperand(0, sizingUnit);
   const valueMeta =
     c.action === "sell" && sizing.mode === "fixed_shares"
       ? { label: "卖出股数", hint: "在当前持仓基础上减持，受 T+1 可卖量与申报步长约束。" }
@@ -1638,15 +1513,10 @@ function TradeForm({
         : sizingValueMeta(sizing.mode);
 
   const updateSizingValue = (nextVal: ValueSpec) => {
-    const syncShares =
-      (sizing.mode === "fixed_shares" || sizing.mode === "target_shares") && nextVal.kind === "constant"
-        ? Math.trunc(nextVal.value)
-        : null;
     onChange({
       ...c,
       sizing: {
         ...sizing,
-        shares: syncShares,
         value: nextVal,
       },
     });
@@ -1656,38 +1526,35 @@ function TradeForm({
 
   const setPricingMode = (mode: Mode) => {
     const toBook = isBookPricingMode(mode);
-    const keepOffset = {
+    const base = defaultPricingForMode(mode);
+    const pricing: Pricing = {
+      ...base,
       offset_mode: offsetMode,
-      offset_value: p.offset_value ?? "0",
+      offset_value: p.offset_value ?? base.offset_value,
     };
-    let pricing: Pricing;
-    if (toBook) {
-      pricing = { mode, rank: p.rank ?? 1, price: null, value: null, ...keepOffset };
-    } else if (mode === "fixed") {
-      pricing = { mode, rank: null, price: p.price ?? "", value: null, ...keepOffset };
-    } else if (mode === "field") {
-      const nextVal: ValueSpec =
-        p.value?.kind === "field" ? p.value : fieldRefOperand("market", "last");
-      pricing = { mode, rank: null, price: null, value: nextVal, ...keepOffset };
+    if (toBook && p.rank != null) pricing.rank = p.rank;
+    else if (mode === "fixed" && p.price) pricing.price = p.price;
+    else if (mode === "field") {
+      pricing.value = p.value?.kind === "field" ? p.value : base.value ?? fieldRefOperand("market", "last");
     } else if (mode === "formula") {
-      const firstDef = catalog.formulas.find((f) => !f.archived && f.outputs.some((o) => o.kind === "number"));
-      const firstNumOut = firstDef?.outputs.find((o) => o.kind === "number");
-      const defaultFormulaVal: ValueSpec =
-        p.value?.kind === "formula" || p.value?.kind === "expression"
-          ? p.value
-          : firstDef && firstNumOut
+      if (p.value?.kind === "formula" || p.value?.kind === "expression") {
+        pricing.value = p.value;
+      } else {
+        const firstDef = catalog.formulas.find((f) => !f.archived && f.outputs.some((o) => o.kind === "number"));
+        const firstNumOut = firstDef?.outputs.find((o) => o.kind === "number");
+        pricing.value =
+          firstDef && firstNumOut
             ? formulaOperand(
                 {
                   ...emptyUse(),
                   formula_id: firstDef.formula_id,
                   outputs: [firstNumOut.name],
+                  parameters: Object.fromEntries(firstDef.parameters.map((param) => [param.name, constantOperand(param.default)])),
                 },
                 firstNumOut.name,
               )
-            : expressionOperand("DYNAINFO(3)");
-      pricing = { mode, rank: null, price: null, value: defaultFormulaVal, ...keepOffset };
-    } else {
-      pricing = { mode, rank: null, price: null, value: null, ...keepOffset };
+            : base.value ?? expressionOperand("DYNAINFO(3)");
+      }
     }
     setRule({
       ...rule,
@@ -2319,9 +2186,6 @@ function ConditionGroupEditor({
   group,
   onChange,
   formulas,
-  ranked = true,
-  scored = true,
-  hasStrategyHitCount = false,
   editorContext,
   depth = 0,
   pathLabel = "",
@@ -2331,15 +2195,13 @@ function ConditionGroupEditor({
   group: GroupCfg;
   onChange: (next: GroupCfg) => void;
   formulas: Definition[];
-  ranked?: boolean;
-  scored?: boolean;
-  hasStrategyHitCount?: boolean;
   editorContext?: EditorContext;
   depth?: number;
   pathLabel?: string;
   actionsStickyAtPanelBottom?: boolean;
   onRemove?: () => void;
 }) {
+  const fields = useAvailableFields(editorContext);
   const [open, setOpen] = useState<number | null>(null);
   const putItem = (idx: number, nextItem: CondNode) =>
     onChange({
@@ -2357,7 +2219,7 @@ function ConditionGroupEditor({
     setOpen(group.items.length);
     onChange({
       ...group,
-      items: [...group.items, emptyCondition()],
+      items: [...group.items, emptyCompareCondition()],
     });
   };
   const addSubGroup = () => {
@@ -2404,201 +2266,62 @@ function ConditionGroupEditor({
                 group={item}
                 onChange={(nextChild) => putItem(i, nextChild)}
                 formulas={formulas}
-                ranked={ranked}
-                scored={scored}
-                hasStrategyHitCount={hasStrategyHitCount}
+                editorContext={editorContext}
                 depth={depth + 1}
                 pathLabel={itemPath}
                 onRemove={() => removeItem(i)}
               />
             );
           }
-          const mode = item.kind;
-          const missingScalars = unavailableScalarsInCondition(item, ranked, scored, hasStrategyHitCount);
-          const itemWarning = missingScalars.length
-            ? `缺少${unavailableScalarsLabel(missingScalars)}`
-            : undefined;
+          const leftIsSignal = isSignalOperand(item.left, formulas);
           return (
             <Item
               key={`cond-${i}`}
               index={i}
               title={`条件 ${itemPath}`}
               summary={conditionSummary(item, formulas)}
-              warning={itemWarning}
               open={open === i}
               onToggle={() => setOpen(open === i ? null : i)}
               removeLabel="删除条件"
               onRemove={() => removeItem(i)}
             >
-              <Field label="条件形式">
-                <Segmented
-                  label="条件形式"
-                  value={mode}
-                  options={[
-                    ["formula", "公式条件"],
-                    ["compare", "数值比较"],
-                  ]}
-                  onChange={(v) => {
-                    if (v === mode) return;
-                    if (v === "formula") {
-                      if (item.kind === "compare" && item.left.kind === "formula" && item.left.output) {
-                        putItem(i, {
-                          kind: "formula",
-                          use: { ...item.left.use, outputs: [item.left.output] },
-                          comparisons: { [item.left.output]: item.comparison },
-                          combine: "all",
-                        });
-                      } else {
-                        putItem(i, emptyCondition());
-                      }
-                    } else if (item.kind === "formula" && item.use.outputs.length > 0) {
-                      const outName = item.use.outputs[0]!;
-                      const def = formulas.find((f) => f.formula_id === item.use.formula_id);
-                      putItem(i, {
-                        kind: "compare",
-                        left: formulaOperand({ ...item.use, outputs: [outName] }, outName),
-                        comparison: item.comparisons[outName] ?? defaultComparisonFor(def, outName),
-                      });
-                    } else {
-                      putItem(i, emptyCompareCondition());
-                    }
-                  }}
-                />
-              </Field>
-              {item.kind === "formula" ? (
-                <>
-                  <FormulaPicker
-                    use={item.use}
-                    forFilter
+              <div className="flex flex-col gap-2.5">
+                <div className="rounded-lg border border-border bg-inset/60 p-2.5">
+                  <ValueSpecEditor
+                    ariaPrefix="左侧"
+                    value={item.left}
                     formulas={formulas}
-                    editorContext={editorContext}
-                    onChange={(use) => {
-                      const def = formulas.find((f) => f.formula_id === use.formula_id);
-                      const sameFormula = use.formula_id === item.use.formula_id;
-                      putItem(i, {
-                        ...item,
-                        use,
-                        combine: def?.outputs.length === 0 ? "all" : item.combine,
-                        comparisons: Object.fromEntries(
-                          use.outputs.map((name): [string, Comparison] => [
-                            name,
-                            (sameFormula ? item.comparisons[name] : undefined) ?? defaultComparisonFor(def, name),
-                          ]),
-                        ),
-                      });
+                    fields={fields}
+                    onChange={(left) => {
+                      const nextLeftIsSignal = isSignalOperand(left, formulas);
+                      let nextComparison = item.comparison;
+                      if (nextLeftIsSignal && (!leftIsSignal || signalComparisonValue(item.comparison) === null)) {
+                        nextComparison = signalComparison(true);
+                      } else if (!nextLeftIsSignal && leftIsSignal) {
+                        nextComparison = defaultComparison();
+                      }
+                      putItem(i, { ...item, left, comparison: nextComparison });
                     }}
                   />
-                  {item.use.outputs.length > 1 && (
-                    <Field
-                      label="所选输出之间"
-                      tip="各输出按配置顺序三值求值，独立于所属条件组组合。"
-                    >
-                      <Segmented
-                        label="输出组合"
-                        value={item.combine}
-                        options={[
-                          ["all", "全部满足"],
-                          ["any", "任一满足"],
-                        ]}
-                        onChange={(combine) => putItem(i, { ...item, combine })}
-                      />
-                    </Field>
+                </div>
+                <div className="rounded-lg border border-border bg-inset/60 p-2.5">
+                  {leftIsSignal ? (
+                    <SignalComparisonForm
+                      label="比较"
+                      comparison={item.comparison}
+                      onChange={(comparison) => putItem(i, { ...item, comparison })}
+                    />
+                  ) : (
+                    <ComparisonForm
+                      label="比较"
+                      comparison={item.comparison}
+                      formulas={formulas}
+                      fields={fields}
+                      onChange={(comparison) => putItem(i, { ...item, comparison })}
+                    />
                   )}
-                  {item.use.outputs.map((name) => {
-                    const def = formulas.find((f) => f.formula_id === item.use.formula_id);
-                    const isSignal = isSignalOutput(def, name);
-                    return (
-                      <div
-                        key={`${item.use.formula_id}:${name}`}
-                        className="flex flex-col gap-2 rounded-lg border border-border bg-inset/60 p-2.5"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono text-xs font-semibold text-foreground">{name}</span>
-                          <span className="rounded bg-card px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
-                            {comparisonText(item.comparisons[name]!, formulas, isSignal)}
-                          </span>
-                        </div>
-                        {isSignal ? (
-                          <SignalComparisonForm
-                            label={name}
-                            comparison={item.comparisons[name]!}
-                            onChange={(comparison) =>
-                              putItem(i, {
-                                ...item,
-                                comparisons: { ...item.comparisons, [name]: comparison },
-                              })
-                            }
-                          />
-                        ) : (
-                          <ComparisonForm
-                            label={name}
-                            comparison={item.comparisons[name]!}
-                            formulas={formulas}
-                            ranked={ranked}
-                            scored={scored}
-                            hasStrategyHitCount={hasStrategyHitCount}
-                            editorContext={editorContext}
-                            onChange={(comparison) =>
-                              putItem(i, {
-                                ...item,
-                                comparisons: { ...item.comparisons, [name]: comparison },
-                              })
-                            }
-                          />
-                        )}
-                      </div>
-                    );
-                  })}
-                </>
-              ) : (() => {
-                const leftIsSignal = isSignalOperand(item.left, formulas);
-                return (
-                  <div className="flex flex-col gap-2.5">
-                    <div className="rounded-lg border border-border bg-inset/60 p-2.5">
-                      <OperandEditor
-                        label="左侧"
-                        valueLabel="左侧数值"
-                        operand={item.left}
-                        formulas={formulas}
-                        ranked={ranked}
-                        scored={scored}
-                        hasStrategyHitCount={hasStrategyHitCount}
-                        editorContext={editorContext}
-                        onChange={(left) => {
-                          const nextLeftIsSignal = isSignalOperand(left, formulas);
-                          let nextComparison = item.comparison;
-                          if (nextLeftIsSignal && (!leftIsSignal || signalComparisonValue(item.comparison) === null)) {
-                            nextComparison = signalComparison(true);
-                          } else if (!nextLeftIsSignal && leftIsSignal) {
-                            nextComparison = defaultComparison();
-                          }
-                          putItem(i, { ...item, left, comparison: nextComparison });
-                        }}
-                      />
-                    </div>
-                    <div className="rounded-lg border border-border bg-inset/60 p-2.5">
-                      {leftIsSignal ? (
-                        <SignalComparisonForm
-                          label="比较"
-                          comparison={item.comparison}
-                          onChange={(comparison) => putItem(i, { ...item, comparison })}
-                        />
-                      ) : (
-                        <ComparisonForm
-                          label="比较"
-                          comparison={item.comparison}
-                          formulas={formulas}
-                          ranked={ranked}
-                          scored={scored}
-                          hasStrategyHitCount={hasStrategyHitCount}
-                          editorContext={editorContext}
-                          onChange={(comparison) => putItem(i, { ...item, comparison })}
-                        />
-                      )}
-                    </div>
-                  </div>
-                );
-              })()}
+                </div>
+              </div>
             </Item>
           );
         })}
@@ -2796,33 +2519,8 @@ function RouteForm({
     return <Empty>尚无分流规则</Empty>;
   }
 
-  const ranked = routeContext?.ranked ?? true;
-  const scored = routeContext?.scored ?? true;
-  const hasStrategyHitCount = routeContext?.hasStrategyHitCount ?? false;
-  const missingByRule = new Map(
-    c.rules.map(
-      (r) => [r.port_id, unavailableScalarsInCondition(r.condition, ranked, scored, hasStrategyHitCount)] as const,
-    ),
-  );
-  const affectedRules = c.rules
-    .map((r) => ({ rule: r, missing: missingByRule.get(r.port_id) ?? [] }))
-    .filter((entry) => entry.missing.length > 0);
   return (
     <>
-      {affectedRules.length > 0 && (
-        <div
-          role="alert"
-          className="flex items-start gap-2 rounded-xl border border-destructive/40 bg-inset px-3 py-2 text-2xs text-fail-fg"
-        >
-          <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-          <div className="min-w-0 leading-relaxed">
-            上游路径未提供所需排序依据，请改选操作数或先接入对应排序节点：
-            {affectedRules
-              .map(({ rule, missing }) => `「${rule.name}」（缺少${unavailableScalarsLabel(missing)}）`)
-              .join("；")}
-          </div>
-        </div>
-      )}
       <Section
         title="分流规则"
         aside={`${c.rules.length} 路`}
@@ -2848,7 +2546,6 @@ function RouteForm({
             const summaryText = ruleSummary(rule, formulas);
             const isRenaming = inlineRename?.portId === rule.port_id;
             const ruleWarnings = diagnosticsByPort.get(rule.port_id) ?? [];
-            const missingScalars = missingByRule.get(rule.port_id) ?? [];
             return (
               <div
                 key={rule.port_id}
@@ -2873,11 +2570,9 @@ function RouteForm({
                 }}
                 className={cn(
                   "rounded-lg border bg-card transition-colors",
-                  missingScalars.length > 0
-                    ? "border-destructive/60 ring-1 ring-destructive/15"
-                    : isFocused
-                      ? "border-primary/65 ring-1 ring-primary/20"
-                      : "border-border-soft hover:border-border",
+                  isFocused
+                    ? "border-primary/65 ring-1 ring-primary/20"
+                    : "border-border-soft hover:border-border",
                   dropIdx === idx && "border-t-2 border-t-primary",
                 )}
               >
@@ -2943,11 +2638,6 @@ function RouteForm({
                         </span>
                       </button>
                     </Tip>
-                  )}
-                  {missingScalars.length > 0 && (
-                    <Badge tone="fail" className="h-4 flex-none px-1 text-[10px]">
-                      缺少{unavailableScalarsLabel(missingScalars)}
-                    </Badge>
                   )}
                   {ruleWarnings.length > 0 && (
                     <Badge tone="warn" className="h-4 flex-none px-1 text-[10px]">
@@ -3063,9 +2753,6 @@ function RouteForm({
         group={activeRule.condition}
         onChange={(condition) => updateRule(activeIdx, { ...activeRule, condition }, true)}
         formulas={formulas}
-        ranked={routeContext?.ranked ?? true}
-        scored={routeContext?.scored ?? true}
-        hasStrategyHitCount={routeContext?.hasStrategyHitCount ?? false}
         editorContext={editorContext}
         actionsStickyAtPanelBottom={false}
       />
@@ -3300,192 +2987,6 @@ function RouteForm({
   );
 }
 
-type OperandChoice = "constant" | "field" | "expression" | "formula" | "set_stat" | "rank" | "score" | "strategy_hit_count";
-
-function operandChoiceOf(op: NumericOperand): OperandChoice {
-  const scalar = isScalarFieldRef(op);
-  if (scalar) return scalar;
-  return op.kind;
-}
-
-function OperandEditor({
-  label,
-  valueLabel,
-  operand,
-  formulas,
-  ranked,
-  scored,
-  hasStrategyHitCount = false,
-  numericOnly = false,
-  editorContext,
-  onChange,
-}: {
-  label: string;
-  valueLabel: string;
-  operand: NumericOperand;
-  formulas: Definition[];
-  ranked: boolean;
-  scored: boolean;
-  hasStrategyHitCount?: boolean;
-  numericOnly?: boolean;
-  editorContext?: EditorContext;
-  onChange: (next: NumericOperand) => void;
-}) {
-  const fields = useAvailableFields(editorContext);
-  const choice = operandChoiceOf(operand);
-  const options: [OperandChoice, string][] = [
-    ["constant", "常量"],
-    ["field", "引用字段"],
-    ["expression", "内联表达式"],
-    ["formula", "公式输出"],
-    ["set_stat", "集合统计"],
-    ...(hasStrategyHitCount || choice === "strategy_hit_count"
-      ? ([["strategy_hit_count", "来源策略命中数"]] as [OperandChoice, string][])
-      : []),
-    ...(ranked || choice === "rank" ? ([["rank", "排序名次"]] as [OperandChoice, string][]) : []),
-    ...(scored || choice === "score" ? ([["score", "排序得分"]] as [OperandChoice, string][]) : []),
-  ];
-  const scalarUnavailable =
-    (choice === "rank" && !ranked) ||
-    (choice === "score" && !scored) ||
-    (choice === "strategy_hit_count" && !hasStrategyHitCount);
-
-  const switchKind = (nextKind: OperandChoice) => {
-    if (nextKind === choice) return;
-    if (nextKind === "constant") {
-      onChange(constantOperand(0));
-    } else if (nextKind === "field") {
-      const first = fields[0];
-      onChange(
-        first
-          ? fieldRefOperand(first.namespace, first.field, {
-              source_node_id: first.namespace === "computed" ? first.source_node_id ?? null : null,
-            })
-          : fieldOperand("market", "last"),
-      );
-    } else if (nextKind === "expression") {
-      onChange(expressionOperand(""));
-    } else if (nextKind === "formula") {
-      onChange(formulaOperand());
-    } else if (nextKind === "set_stat") {
-      onChange(setStatOperand("match_ratio"));
-    } else {
-      onChange(scalarOperand(nextKind));
-    }
-  };
-
-  return (
-    <div className="flex flex-col gap-2">
-      <Field label={`${label}类型`}>
-        <Select
-          ariaLabel={`${label}类型`}
-          value={choice}
-          options={options}
-          onChange={switchKind}
-        />
-      </Field>
-      {operand.kind === "constant" && (
-        <div className="grid grid-cols-[minmax(0,1fr)_96px] gap-2">
-          <Field label={valueLabel}>
-            <div className="flex items-center gap-1.5">
-              <NumberInput
-                aria-label={valueLabel}
-                value={toUnitDisplayValue(operand.value, operand.unit)}
-                onChange={(display) =>
-                  onChange(constantOperand(fromUnitDisplayValue(display, operand.unit), operand.unit))
-                }
-              />
-              {VALUE_UNIT_SUFFIX[operand.unit] && (
-                <span className="shrink-0 font-mono text-xs text-muted-foreground">
-                  {VALUE_UNIT_SUFFIX[operand.unit]}
-                </span>
-              )}
-            </div>
-          </Field>
-          <Field label="单位">
-            <Select<ValueUnit>
-              ariaLabel={`${valueLabel} 单位`}
-              value={operand.unit}
-              options={Object.entries(VALUE_UNIT_LABEL) as [ValueUnit, string][]}
-              onChange={(unit) => onChange({ ...operand, unit })}
-            />
-          </Field>
-        </div>
-      )}
-      {operand.kind === "field" && choice === "field" && (
-        <div className="flex flex-col gap-2">
-          <SearchableFieldPicker
-            fields={fields}
-            mode="select"
-            ariaLabel={`${label} 搜索可用字段`}
-            selectedKey={`${operand.namespace}:${operand.field}:${operand.source_node_id ?? ""}`}
-            onPick={(picked) =>
-              onChange(
-                fieldRefOperand(picked.namespace, picked.field, {
-                  source_node_id: picked.namespace === "computed" ? picked.source_node_id ?? null : null,
-                  security: picked.supports_security_override ? operand.security ?? null : null,
-                }),
-              )
-            }
-          />
-          {operand.namespace === "market" && (
-            <ReferenceSecurityPicker
-              security={operand.security}
-              ariaPrefix={label}
-              onChange={(security) => onChange({ ...operand, security })}
-            />
-          )}
-        </div>
-      )}
-      {operand.kind === "expression" && (
-        <div className="flex flex-col gap-2">
-          <InlineExpressionEditor
-            value={operand.text}
-            fields={fields}
-            ariaLabel={`${label} 表达式`}
-            searchAriaLabel={`${label} 搜索待插入字段`}
-            placeholder="如 涨跌幅 >= 5% 或 最新价 / 五日均线 - 1"
-            onChange={(text) => onChange({ ...operand, text })}
-          />
-          <ReferenceSecurityPicker
-            security={operand.security}
-            ariaPrefix={label}
-            onChange={(security) => onChange({ ...operand, security })}
-          />
-        </div>
-      )}
-      {operand.kind === "formula" && (
-        <FormulaPicker
-          ariaPrefix={label}
-          use={operand.use}
-          formulas={formulas}
-          numericOnly={numericOnly}
-          editorContext={editorContext}
-          onChange={(use) =>
-            onChange(formulaOperand(use, use.outputs[0] ?? null))
-          }
-        />
-      )}
-      {operand.kind === "set_stat" && (
-        <SetStatSubEditor
-          value={operand}
-          formulas={formulas}
-          fields={fields}
-          ariaPrefix={label}
-          onChange={onChange}
-        />
-      )}
-      {scalarUnavailable && (
-        <p className="text-2xs text-fail-fg">
-          {choice === "strategy_hit_count"
-            ? "上游未提供来源策略命中数，请先接入选股来源。"
-            : `上游未提供可用${choice === "rank" ? "排序名次" : "排序得分"}，请改选其他操作数或先接入排序节点。`}
-        </p>
-      )}
-    </div>
-  );
-}
-
 function SignalComparisonForm({
   comparison,
   label,
@@ -3523,24 +3024,17 @@ function ComparisonForm({
   comparison,
   label,
   formulas,
-  ranked,
-  scored,
-  hasStrategyHitCount = false,
-  editorContext,
+  fields,
   onChange,
 }: {
   comparison: Comparison;
   label: string;
   formulas: Definition[];
-  ranked: boolean;
-  scored: boolean;
-  hasStrategyHitCount?: boolean;
-  editorContext?: EditorContext;
+  fields: readonly AvailableField[];
   onChange: (value: Comparison) => void;
 }) {
   const between = comparison.operator === "between";
   const rightLabel = between ? `${label} 下限` : `${label} 右侧`;
-  const rightValueLabel = `${label} ${between ? "下限" : "阈值"}`;
   const upperOp = comparison.upper ?? comparison.threshold;
   return (
     <div className="flex flex-col gap-2.5">
@@ -3561,30 +3055,22 @@ function ComparisonForm({
           }
         />
       </Field>
-      <OperandEditor
-        label={rightLabel}
-        valueLabel={rightValueLabel}
-        operand={comparison.threshold}
+      <ValueSpecEditor
+        ariaPrefix={rightLabel}
+        value={comparison.threshold}
         formulas={formulas}
-        ranked={ranked}
-        scored={scored}
-        hasStrategyHitCount={hasStrategyHitCount}
-        editorContext={editorContext}
-        numericOnly
+        fields={fields}
+        allowSignal={false}
         onChange={(threshold) => onChange({ ...comparison, threshold })}
       />
       {between && (
         <div className="border-t border-border-soft pt-2">
-          <OperandEditor
-            label={`${label} 上限`}
-            valueLabel={`${label} 上限`}
-            operand={upperOp}
+          <ValueSpecEditor
+            ariaPrefix={`${label} 上限`}
+            value={upperOp}
             formulas={formulas}
-            ranked={ranked}
-            scored={scored}
-            hasStrategyHitCount={hasStrategyHitCount}
-            editorContext={editorContext}
-            numericOnly
+            fields={fields}
+            allowSignal={false}
             onChange={(upper) => onChange({ ...comparison, upper })}
           />
         </div>
@@ -3603,8 +3089,8 @@ function sortTermForFormulaOutput(
   baseTerm: Of<"sort">["terms"][number],
   output: string,
 ): Of<"sort">["terms"][number] {
-  const baseUse = baseTerm.use ?? emptyUse();
-  return { ...baseTerm, value: null, use: { ...baseUse, outputs: [output] } };
+  const baseUse = baseTerm.value.kind === "formula" ? baseTerm.value.use : emptyUse();
+  return { ...baseTerm, value: formulaOperand({ ...baseUse, outputs: [output] }, output) };
 }
 
 function SortForm({
@@ -3626,7 +3112,7 @@ function SortForm({
     if (to < 0 || to >= c.terms.length) return;
     const next = [...c.terms];
     const [picked] = next.splice(from, 1);
-    next.splice(to, 0, picked);
+    next.splice(to, 0, picked!);
     onChange({ ...c, terms: next });
     if (open === from) setOpen(to);
     else if (open === to) setOpen(from);
@@ -3643,9 +3129,7 @@ function SortForm({
   const weighted = c.method === "weighted";
   const single = c.method === "single" && c.terms.length <= 1;
   const showMethodSelector = c.terms.length >= 2 || c.method !== "single";
-  const [open, setOpen] = useState<number | null>(
-    c.terms.length === 1 ? 0 : null,
-  );
+  const [open, setOpen] = useState<number | null>(c.terms.length === 1 ? 0 : null);
   const dirSign = (d: Term["direction"]) => (d === "descending" ? "↓" : "↑");
   return (
     <>
@@ -3676,26 +3160,13 @@ function SortForm({
 
       <div className="flex flex-col gap-2">
         {c.terms.map((t, i) => {
-          const val = sortTermValue(t);
-          const sourceKind: "formula" | "field" | "expression" =
-            t.value && t.value.kind !== "formula"
-              ? t.value.kind === "field"
-                ? "field"
-                : "expression"
-              : "formula";
-          const summaryLabel = val
-            ? operandText(val, formulas)
-            : t.use
-              ? formulaText(t.use, formulas)
-              : "未配置排序依据";
+          const summaryLabel = operandText(t.value, formulas);
           return (
             <Item
               key={i}
               index={i}
               title={single ? "排序依据" : `排序项 ${i + 1}`}
-              summary={`${dirSign(t.direction)} ${summaryLabel}${
-                weighted ? ` × ${t.weight}` : ""
-              }`}
+              summary={`${dirSign(t.direction)} ${summaryLabel}${weighted ? ` × ${t.weight}` : ""}`}
               open={single || open === i}
               onToggle={() => !single && setOpen(open === i ? null : i)}
               removeLabel="删除排序项"
@@ -3715,67 +3186,18 @@ function SortForm({
                   : undefined
               }
             >
-              <Field label="排序依据类型">
-                <Segmented<"formula" | "field" | "expression">
-                  label="排序依据类型"
-                  value={sourceKind}
-                  options={[
-                    ["formula", "公式输出"],
-                    ["field", "引用字段"],
-                    ["expression", "内联表达式"],
-                  ]}
-                  onChange={(nextKind) => {
-                    if (nextKind === sourceKind) return;
-                    if (nextKind === "formula") {
-                      put(i, { ...t, value: null, use: t.use ?? emptyUse() });
-                    } else if (nextKind === "field") {
-                      const first = fields[0];
-                      put(i, {
-                        ...t,
-                        use: null,
-                        value: first
-                          ? fieldRefOperand(first.namespace, first.field, {
-                              source_node_id: first.namespace === "computed" ? first.source_node_id ?? null : null,
-                            })
-                          : fieldRefOperand("market", "change_pct"),
-                      });
-                    } else {
-                      put(i, { ...t, use: null, value: expressionOperand("") });
-                    }
-                  }}
-                />
-              </Field>
-              {sourceKind === "formula" ? (
-                <FormulaPicker
-                  use={t.use ?? (t.value?.kind === "formula" ? t.value.use : emptyUse())}
-                  formulas={formulas}
-                  editorContext={editorContext}
-                  onChange={(use) => put(i, { ...t, value: null, use })}
-                  onAddOutputs={
-                    c.method !== "single"
-                      ? (outputs) => addForOutputs(i, outputs)
-                      : undefined
-                  }
-                  addLabel="排序项"
-                />
-              ) : (
-                <ValueSpecEditor
-                  value={t.value ?? fieldRefOperand("market", "change_pct")}
-                  formulas={formulas}
-                  fields={fields}
-                  ariaPrefix={single ? "排序依据" : `排序项 ${i + 1}`}
-                  onChange={(nextVal: ValueSpec) => {
-                    if (nextVal.kind === "formula") {
-                      put(i, { ...t, value: null, use: nextVal.use });
-                    } else {
-                      put(i, { ...t, use: null, value: nextVal });
-                    }
-                  }}
-                />
-              )}
-              <div
-                className={cn("grid gap-2", weighted && "grid-cols-[minmax(0,1fr)_84px]")}
-              >
+              <ValueSpecEditor
+                value={t.value}
+                formulas={formulas}
+                fields={fields}
+                allowSignal={false}
+                allowedKinds={["formula", "field", "expression"]}
+                ariaPrefix={single ? "排序依据" : `排序项 ${i + 1}`}
+                onAddFormulaOutputs={c.method !== "single" ? (outputs) => addForOutputs(i, outputs) : undefined}
+                addFormulaOutputsLabel="排序项"
+                onChange={(nextVal) => put(i, { ...t, value: nextVal })}
+              />
+              <div className={cn("grid gap-2", weighted && "grid-cols-[minmax(0,1fr)_84px]")}>
                 <Field label="方向">
                   <Segmented
                     label="方向"
@@ -3810,10 +3232,7 @@ function SortForm({
             onChange({
               ...c,
               method: nextMethod,
-              terms: [
-                ...c.terms,
-                { use: emptyUse(), direction: "descending", weight: 1 },
-              ],
+              terms: [...c.terms, { value: formulaOperand(), direction: "descending", weight: 1 }],
             });
           }}
         >
@@ -3855,380 +3274,6 @@ function SortForm({
   );
 }
 
-/** 筛选可直接用条件或勾选多个命名输出；排序只能用命名输出。参数与 K 线输入由引用共用。 */
-function FormulaPicker({
-  use,
-  onChange,
-  formulas,
-  onAddOutputs,
-  addLabel,
-  forFilter = false,
-  numericOnly = false,
-  ariaPrefix = "",
-  editorContext,
-}: {
-  use: FormulaUse;
-  onChange: (u: FormulaUse) => void;
-  formulas: Definition[];
-  forFilter?: boolean;
-  numericOnly?: boolean;
-  onAddOutputs?: (outputs: string[]) => void;
-  addLabel?: string;
-  ariaPrefix?: string;
-  editorContext?: EditorContext;
-}) {
-  const fields = useAvailableFields(editorContext);
-  const [dynamicParamsOpen, setDynamicParamsOpen] = useState(
-    () => Object.values(use.parameters).some((v) => typeof v !== "number"),
-  );
-  const def = formulas.find((f) => f.formula_id === use.formula_id);
-  const filterOnly = def?.outputs.length === 0;
-  const selectable = formulas.filter((f) => {
-    const allowedByKind = numericOnly
-      ? f.outputs.some((o) => o.kind === "number") || f.formula_id === use.formula_id
-      : forFilter || f.outputs.length > 0;
-    return allowedByKind && (!f.archived || f.formula_id === use.formula_id);
-  });
-  const [picked, setPicked] = useState<string[]>([]);
-  const labelWith = (name: string) => (ariaPrefix ? `${ariaPrefix} ${name}` : name);
-
-  const presetsQuery = useQuery(
-    formulaPresetsQueryOptions(
-      def?.formula_id ?? "",
-      { offset: 0, limit: 100 },
-      { enabled: Boolean(def && def.parameters.length > 0) },
-    ),
-  );
-  const presets: Preset[] =
-    def && def.parameters.length > 0 && Array.isArray(presetsQuery.data?.items)
-      ? presetsQuery.data.items
-      : [];
-  const inputReq = useMemo(
-    () =>
-      def
-        ? formulaInputRequirement(
-            def.text,
-            def.outputs.length > 0 && use.outputs.length > 0 ? use.outputs : undefined,
-          )
-        : { mode: "kline" as const, usesHistory: true, usesDragonBoard: false },
-    [def, use.outputs],
-  );
-  const inputsFor = (d: Definition | undefined, outputs: readonly string[]): InputSpec => {
-    if (!d) return use.inputs;
-    const req = formulaInputRequirement(d.text, d.outputs.length > 0 && outputs.length > 0 ? outputs : undefined);
-    if (req.mode === "closed_day") {
-      return { ...use.inputs, period: "day", include_in_progress: false };
-    }
-    return use.inputs;
-  };
-  const pick = (id: string) => {
-    const d = selectable.find((f) => f.formula_id === id);
-    if (!d) return;
-    const output = numericOnly
-      ? d.outputs.find((o) => o.kind === "number")
-      : (forFilter ? uniqueSignalOutput(d) : undefined) ?? d.outputs[0];
-    const nextOutputs = output ? [output.name] : [];
-    setPicked([]);
-    onChange({
-      ...use,
-      formula_id: id,
-      outputs: nextOutputs,
-      parameters: Object.fromEntries(d.parameters.map((p) => [p.name, p.default])),
-      inputs: inputsFor(d, nextOutputs),
-    });
-  };
-  const inputs = use.inputs;
-  const setInputs = (patch: Partial<InputSpec>) =>
-    onChange({ ...use, inputs: { ...inputs, ...patch } });
-  const closedDayMismatch =
-    inputReq.mode === "closed_day" && (inputs.period !== "day" || inputs.include_in_progress);
-  const multiOut = (def?.outputs.length ?? 0) > 1;
-  const otherOutputs = (def?.outputs ?? []).filter(
-    (o) => !use.outputs.includes(o.name),
-  );
-  return (
-    <div className="flex flex-col gap-2.5">
-      <div
-        className={cn(
-          "grid gap-2",
-          multiOut && !forFilter && "grid-cols-[minmax(0,1fr)_minmax(0,0.75fr)]",
-        )}
-      >
-        <Field
-          label="公式"
-          hint={!forFilter && filterOnly ? "仅筛选公式不能用于排序，请选择有命名输出的公式。" : undefined}
-          aside={
-            def && (
-              <Link
-                to="/formulas/$formulaId" params={{ formulaId: def.formula_id }}
-                className="inline-flex items-center gap-0.5 font-normal text-foreground hover:underline"
-              >
-                打开公式
-                <ArrowUpRight className="size-3" />
-              </Link>
-            )
-          }
-        >
-          <FormulaCombobox
-            ariaLabel={labelWith("公式")}
-            value={!forFilter && filterOnly ? "" : use.formula_id}
-            placeholder="选择公式"
-            formulas={selectable}
-            onChange={pick}
-          />
-        </Field>
-        {multiOut && !forFilter && (
-          <Field label="输出">
-            <Select
-              ariaLabel={labelWith("输出")}
-              value={use.outputs[0] ?? ""}
-              placeholder="输出"
-              options={(def?.outputs ?? [])
-                .filter((o) => !numericOnly || o.kind === "number" || o.name === use.outputs[0])
-                .map((o) => [
-                  o.name,
-                  o.kind === "signal" ? `${o.name} · 信号` : o.name,
-                ])}
-              onChange={(output) =>
-                onChange({ ...use, outputs: [output], inputs: inputsFor(def, [output]) })
-              }
-            />
-          </Field>
-        )}
-      </div>
-
-      {forFilter && filterOnly && (
-        <p className="text-2xs text-muted-foreground">末尾表达式为真时通过，无需设置比较规则。</p>
-      )}
-      {forFilter && def && !filterOnly && (
-        <Field label="选择输出">
-          <CheckboxGroup
-            aria-label="公式输出"
-            className="flex flex-wrap gap-1.5"
-            value={use.outputs}
-            onValueChange={(selected) => {
-              const outputs = def.outputs.map((item) => item.name).filter((name) => selected.includes(name));
-              onChange({ ...use, outputs, inputs: inputsFor(def, outputs) });
-            }}
-          >
-            <OutputOptions outputs={def.outputs} />
-          </CheckboxGroup>
-        </Field>
-      )}
-
-      {onAddOutputs && multiOut && otherOutputs.length > 0 && (
-        <div className="flex flex-col gap-2 rounded-lg border border-dashed border-border-soft bg-inset/45 p-2.5">
-          <span className="text-2xs text-muted-foreground">
-            同一公式的其他输出，勾选后一次性追加为新{addLabel ?? "项"}
-          </span>
-          <CheckboxGroup aria-label="追加输出" className="flex flex-wrap gap-1.5" value={picked} onValueChange={setPicked}>
-            <OutputOptions outputs={otherOutputs} />
-          </CheckboxGroup>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="w-full border-dashed border-input bg-card hover:border-foreground/35 hover:bg-accent/55 hover:text-foreground"
-            disabled={!picked.length}
-            onClick={() => {
-              onAddOutputs(picked);
-              setPicked([]);
-            }}
-          >
-            <Plus />
-            追加为新{addLabel ?? "项"}
-            {picked.length > 0 ? `（${picked.length}）` : ""}
-          </Button>
-        </div>
-      )}
-
-      {def && def.parameters.length > 0 && (
-        <div className="rounded-lg border border-border-soft bg-inset/50 p-2.5">
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <span className="text-2xs font-medium text-muted-foreground">
-              公式参数
-            </span>
-            <button
-              type="button"
-              onClick={() => setDynamicParamsOpen((v) => !v)}
-              className="cursor-pointer text-2xs text-faint hover:text-foreground"
-            >
-              {dynamicParamsOpen ? "切换为固定数值输入" : "绑定字段/表达式参数"}
-            </button>
-          </div>
-          {presets.length > 0 && (
-            <div className="mb-2">
-              <Field label="参数预设">
-                <Select
-                  ariaLabel={labelWith("参数预设")}
-                  value=""
-                  placeholder="套用参数预设"
-                  options={presets.map((p) => [p.preset_id, p.name])}
-                  onChange={(presetId) => {
-                    const preset = presets.find((p) => p.preset_id === presetId);
-                    if (!preset) return;
-                    onChange({
-                      ...use,
-                      parameters: {
-                        ...Object.fromEntries(def.parameters.map((p) => [p.name, p.default])),
-                        ...preset.parameters,
-                      },
-                    });
-                  }}
-                />
-              </Field>
-            </div>
-          )}
-          {dynamicParamsOpen || Object.values(use.parameters).some((v) => typeof v !== "number") ? (
-            <FormulaParameterBindings
-              def={def}
-              use={use}
-              fields={fields}
-              ariaPrefix={ariaPrefix}
-              onChange={onChange}
-            />
-          ) : (
-            <div className="grid grid-cols-2 gap-2">
-              {def.parameters.map((p) => {
-                const raw = use.parameters[p.name] ?? p.default;
-                return (
-                  <Field
-                    key={`${use.formula_id}:${p.name}`}
-                    label={p.name}
-                    aside={`${p.minimum}–${p.maximum}`}
-                  >
-                    <NumberInput
-                      aria-label={labelWith(p.name)}
-                      integer={p.kind === "integer"}
-                      value={typeof raw === "number" ? raw : p.default}
-                      onChange={(v) =>
-                        onChange({
-                          ...use,
-                          parameters: { ...use.parameters, [p.name]: v },
-                        })
-                      }
-                    />
-                  </Field>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
-
-      {def && (
-        <ReferenceSecurityPicker
-          security={use.security}
-          ariaPrefix={ariaPrefix}
-          onChange={(security) => onChange({ ...use, security })}
-        />
-      )}
-
-      {inputReq.mode !== "none" && (
-        <Collapsible className="group overflow-hidden rounded-lg border border-border-soft bg-inset/35">
-          <CollapsibleTrigger className="flex w-full cursor-pointer items-center gap-1.5 px-2.5 py-2 text-left text-2xs text-muted-foreground transition-colors select-none hover:bg-overlay/[.03] hover:text-foreground">
-            <ChevronRight className="size-3 shrink-0 transition-transform group-data-open:rotate-90" />
-            <SlidersHorizontal aria-hidden className="size-3 shrink-0 text-faint" />
-            <span className="font-medium">
-              {inputReq.mode === "closed_day" ? "已收盘日线输入" : "K 线输入"}
-            </span>
-            <span className="ml-auto flex min-w-0 items-center gap-1 truncate font-mono text-2xs text-faint">
-                {inputReq.mode === "closed_day" ? (
-                  <>
-                    <span
-                      className={cn(
-                        "rounded px-1 py-0.5",
-                        closedDayMismatch ? "bg-muted text-body" : "bg-card",
-                      )}
-                    >
-                      {closedDayMismatch
-                        ? `${nameOf(PERIODS, inputs.period)}${inputs.include_in_progress ? " · 含当前" : ""}`
-                        : "已收盘日线"}
-                    </span>
-                    {inputReq.usesHistory && (
-                      <span className="rounded bg-card px-1 py-0.5">{nameOf(ADJUST, inputs.adjustment)}</span>
-                    )}
-                    <span className="rounded bg-card px-1 py-0.5">{inputs.window} 根</span>
-                  </>
-                ) : (
-                  <>
-                    <span className="rounded bg-card px-1 py-0.5">{nameOf(PERIODS, inputs.period)}</span>
-                    <span className="rounded bg-card px-1 py-0.5">{nameOf(ADJUST, inputs.adjustment)}</span>
-                    <span className="rounded bg-card px-1 py-0.5">
-                      {inputs.window} 根{inputs.include_in_progress ? " · 含当前" : ""}
-                    </span>
-                  </>
-                )}
-              </span>
-          </CollapsibleTrigger>
-          <CollapsibleContent className="flex flex-col gap-2.5 border-t border-border-soft bg-card p-2.5">
-            {closedDayMismatch && (
-              <div className="flex items-center justify-between gap-2 rounded-md border border-border-soft bg-muted px-2.5 py-1.5 text-2xs text-body">
-                <span>逐日事件仅支持已收盘日线，当前配置保存时会被拒绝。</span>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  className="h-6 flex-none px-2 text-2xs"
-                  onClick={() => setInputs({ period: "day", include_in_progress: false })}
-                >
-                  改为已收盘日线
-                </Button>
-              </div>
-            )}
-            <div className="grid grid-cols-2 gap-2">
-              <Field label="周期">
-                <Select
-                  ariaLabel="周期"
-                  value={inputs.period}
-                  options={inputReq.mode === "closed_day" ? [["day", "日线"]] : PERIODS}
-                  disabled={inputReq.mode === "closed_day" && !closedDayMismatch}
-                  onChange={(period) =>
-                    setInputs(
-                      inputReq.mode === "closed_day"
-                        ? { period, include_in_progress: false }
-                        : { period },
-                    )
-                  }
-                />
-              </Field>
-              <Field label="窗口根数">
-                <NumberInput
-                  aria-label="窗口根数"
-                  integer
-                  value={inputs.window}
-                  onChange={(window) => setInputs({ window })}
-                />
-              </Field>
-            </div>
-            {(inputReq.mode === "kline" || inputReq.usesHistory) && (
-              <Field label="复权">
-                <Segmented
-                  label="复权"
-                  value={inputs.adjustment}
-                  options={ADJUST}
-                  onChange={(adjustment) => setInputs({ adjustment })}
-                />
-              </Field>
-            )}
-            {inputReq.mode === "kline" ? (
-              <Check
-                label="包含未完成的当前 K 线"
-                checked={inputs.include_in_progress}
-                onChange={(include_in_progress) => setInputs({ include_in_progress })}
-              />
-            ) : (
-              <p className="text-2xs text-faint">
-                逐日事件仅支持已收盘日线，不含未完成的当前 K 线
-                {inputReq.usesDragonBoard ? "；龙虎榜最多回看 60 个交易日" : ""}。
-              </p>
-            )}
-          </CollapsibleContent>
-        </Collapsible>
-      )}
-    </div>
-  );
-}
-
 const isBookPricingMode = (mode: Mode) => getTradeRules().book_pricing_modes.includes(mode);
 const BOOK_PRICING_DISABLED_SESSIONS = {
   opening_auction: false,
@@ -4237,7 +3282,7 @@ const BOOK_PRICING_DISABLED_SESSIONS = {
 } as const;
 
 function priceSummary(p: Pricing): string {
-  const name = nameOf(MODES, p.mode);
+  const name = PRICING_MODE_LABEL[p.mode];
   let base: string;
   if (isBookPricingMode(p.mode)) base = `${name} 第 ${p.rank ?? 1} 档`;
   else if (p.mode === "fixed") base = p.price ? `${p.price} 元` : "未填价格";

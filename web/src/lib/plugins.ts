@@ -20,13 +20,6 @@ export interface PluginConfigDraft {
   secrets: Record<string, string>;
 }
 
-export interface ClearSecretAction {
-  method: "DELETE";
-  path: string;
-  pluginId: string;
-  fieldKey: string;
-}
-
 /**
  * 从后端配置视图初始化表单草稿：补全非敏感字段默认值，敏感项输入始终为空串且绝不进入 values。
  */
@@ -100,23 +93,6 @@ export function isPluginConfigDirty(view: PluginConfigView, draft: PluginConfigD
   return false;
 }
 
-/**
- * 生成显式清空敏感项的请求描述；仅对已配置的 secret 字段生效。
- */
-export function buildClearSecretAction(
-  pluginId: string,
-  field: PluginConfigFieldView,
-  configured: boolean,
-): ClearSecretAction | null {
-  if (field.kind !== "secret" || !configured) return null;
-  return {
-    method: "DELETE",
-    path: `/plugins/${encodeURIComponent(pluginId)}/secrets/${encodeURIComponent(field.key)}`,
-    pluginId,
-    fieldKey: field.key,
-  };
-}
-
 function uniqueIds(ids: readonly string[]): string[] {
   const result: string[] = [];
   const seen = new Set<string>();
@@ -183,13 +159,10 @@ export function isCapabilitySelectionDirty(
 }
 
 /**
- * 判断是否存在需要重启工作台后才生效的插件配置或能力选择变更。
+ * 判断是否存在需要重启工作台后才生效的插件配置或能力选择变更（直接消费后端汇总字段）。
  */
 export function hasPendingRestart(overview: PluginsOverview | undefined): boolean {
-  return Boolean(
-    overview?.restart_required ||
-      overview?.capabilities.some((capability) => capability.restart_required),
-  );
+  return Boolean(overview?.restart_required);
 }
 
 /**
@@ -235,8 +208,6 @@ export const CAPABILITY_PLUGIN_STATE: Record<CapabilitySummaryView["plugin_state
   available: ["插件已启动", "ok"],
 };
 
-const PLUGIN_CAPABILITY_SERVICES = new Set<ServiceStatus["service"]>(["sources", "market", "terminal"]);
-
 /**
  * 将能力已选插件标识列表格式化为展示摘要；空列表显式返回“未选择”。
  */
@@ -249,14 +220,15 @@ export function formatSelectionSummary(
 }
 
 /**
- * 将能力或内置服务的 ServiceStatus 拆分为“插件启动状态”与“外部可达/运行状态”两层语义。
+ * 将能力或内置服务的 ServiceStatus 拆分为“插件启动状态”与“外部可达/运行状态”两层语义；
+ * 是否属于插件能力直接以后端是否返回 plugin_state 为准，不硬编码能力名集合。
  */
 export function describeCapabilityService(service: ServiceStatus): {
   isPluginCapability: boolean;
   pluginBadge: [string, Tone] | null;
   externalBadge: [string, Tone];
 } {
-  const isPluginCapability = PLUGIN_CAPABILITY_SERVICES.has(service.service);
+  const isPluginCapability = service.plugin_state != null;
   const pluginBadge = service.plugin_state ? CAPABILITY_PLUGIN_STATE[service.plugin_state] : null;
   const externalBadge = SERVICE_STATE[service.state];
   return { isPluginCapability, pluginBadge, externalBadge };

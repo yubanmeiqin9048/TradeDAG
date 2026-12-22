@@ -432,7 +432,8 @@ def test_notification_feed_post_commit_visibility_across_topics(tmp_path: Path) 
                 run_id = s.run(wid, rev)
                 await _wait_sse_topics(stream, {"runs", "plans"})
                 pending = s.call("GET", "pending")
-                assert any(r["run_id"] == run_id for r in pending["recent_runs"])
+                assert "recent_runs" not in pending
+                assert any(r["run_id"] == run_id for r in s.call("GET", "runs")["items"])
                 assert len(pending["pending_plans"]) == 1
                 plan_id = pending["pending_plans"][0]["plan_id"]
 
@@ -442,7 +443,7 @@ def test_notification_feed_post_commit_visibility_across_topics(tmp_path: Path) 
                 assert s.call("GET", f"plans/{plan_id}")["status"] == "submitted"
                 assert Decimal(s.call("GET", "account/resources")["available_cash"]) < Decimal(60000)
 
-                s.call("POST", "status/refresh")
+                s.call("POST", "terminal/connect")
                 await _wait_sse_topics(stream, {"status"})
                 assert s.call("GET", "status")
             finally:

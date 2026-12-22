@@ -4,7 +4,7 @@ import pytest
 
 from contracts.common import Rejected
 from contracts.data import InputSpec
-from contracts.formulas import FormulaUse, Output, Reference
+from contracts.formulas import ConstantValue, FormulaOutputValue, FormulaUse, Output, Reference
 from contracts.runtime import ReadTx
 from factors import FormulaService
 from factors.builtin_formulas import BUILTIN_FORMULAS
@@ -41,8 +41,13 @@ def disk_library(tmp_path):
 
 def test_current_definition_cannot_break_saved_graph_or_change_old_run(disk_library):
     library = disk_library
-    current = BREAKOUT
-    use = FormulaUse(current.formula_id, ("放量突破",), {"N": 20, "MULT": 2}, InputSpec("day", "none", False, 21))
+    current = library.save_formula(replace(BREAKOUT, formula_id="custom-breakout", builtin=False)).definition
+    use = FormulaUse(
+        current.formula_id,
+        ("放量突破",),
+        {"N": ConstantValue(20), "MULT": ConstantValue(2)},
+        InputSpec("day", "none", False, 21),
+    )
     library.references_view.saved = (Reference("graph", "revision", "node", "candidate", use),)
     with library.uow.write() as tx:
         library.validate_use(tx, use, "candidate")
@@ -57,10 +62,9 @@ def test_current_definition_cannot_break_saved_graph_or_change_old_run(disk_libr
         "node",
     )
     assert library.get_formula(use.formula_id) == current
-    changed = replace(
-        current, text=current.text.replace("V>REF(MA(V,N),1)*MULT AND C>REF(HHV(H,N),1)", "C>REF(HHV(H,N),1)")
-    )
-    library.save_formula(changed)
+    changed = library.save_formula(
+        replace(current, text=current.text.replace("V>REF(MA(V,N),1)*MULT AND C>REF(HHV(H,N),1)", "C>REF(HHV(H,N),1)"))
+    ).definition
     with library.uow.write() as tx:
         new = library.snapshot(tx, "second", use)
     reopened = FormulaService(WorkbenchDatabase.open(library.uow.directory), ReferencesView())
@@ -70,13 +74,17 @@ def test_current_definition_cannot_break_saved_graph_or_change_old_run(disk_libr
 
 
 def test_referenced_filter_only_formula_cannot_change_to_named_output(library):
-    original = library.get_formula("builtin-exclude-board")
+    builtin_board = library.get_formula("builtin-exclude-board")
+    original = library.save_formula(replace(builtin_board, formula_id="custom-exclude-board", builtin=False)).definition
     use = FormulaUse(
-        original.formula_id, (), {p.name: p.default for p in original.parameters}, InputSpec("day", "none", False, 1)
+        original.formula_id,
+        (),
+        {p.name: ConstantValue(p.default) for p in original.parameters},
+        InputSpec("day", "none", False, 1),
     )
     library.references_view.saved = (Reference("graph", "revision", "node", "candidate", use),)
-    updated = replace(original, name="更新标题")
-    assert library.save_formula(updated).definition == updated
+    updated = library.save_formula(replace(original, name="更新标题")).definition
+    assert updated.name == "更新标题"
     with pytest.raises(Rejected) as caught:
         library.save_formula(replace(updated, text="指标:1;", outputs=(Output("指标", "number"),)))
     assert caught.value.problem.code == "reference_conflict"
@@ -123,40 +131,54 @@ def test_formula_routes_trial_draft_and_archive_keep_saved_use(library):
 
     app = FastAPI()
     app.state.formulas = library
+    app.state.workflows = Mock()
     app.state.market = Mock(spec_set=MarketData)
+    app.state.market.cached_name.return_value = None
     app.state.ledger = Mock(spec_set=Ledger)
     app.state.clock = Clock()
     app.include_router(router)
     client = TestClient(app)
     prefix = "/api/workbench/formulas"
     assert client.get(prefix, params={"limit": 1}).json()["total"] == len(BUILTIN_FORMULAS)
-    draft = replace(BREAKOUT, text="放量突破:1;")
+    custom = library.save_formula(replace(BREAKOUT, formula_id="custom-volume-breakout", builtin=False)).definition
+    draft = replace(custom, text="放量突破:1;")
     body = TypeAdapter(Definition).dump_python(draft, mode="json")
-    use = FormulaUse(draft.formula_id, ("放量突破",), {"N": 20, "MULT": 2}, InputSpec("day", "none", False, 21))
+    use = FormulaUse(
+        draft.formula_id,
+        ("放量突破",),
+        {"N": ConstantValue(20), "MULT": ConstantValue(2)},
+        InputSpec("day", "none", False, 21),
+    )
     trial = {
+        "mode": "security",
+        "security": {"market": "SH", "code": "600000"},
         "definition": body,
         "use": TypeAdapter(FormulaUse).dump_python(use, mode="json"),
-        "subject": {"market": "SH", "code": "600000"},
     }
-    reply = client.post(prefix + "/trial", json=trial)
+    reply = client.post(prefix + "/trial-batch", json=trial)
     assert reply.status_code == 200, reply.text
-    assert (reply.json()["outputs"]["放量突破"], reply.json()["inputs"]) == (1, [])
-    assert reply.json()["matched"] is None
+    (item,) = reply.json()["items"]
+    assert (item["outputs"]["放量突破"], reply.json()["stamps"]) == (1, [])
+    assert item["matched"] is None
     board = library.get_formula("builtin-exclude-board")
-    condition_use = FormulaUse(board.formula_id, (), {p.name: p.default for p in board.parameters}, use.inputs)
+    condition_use = FormulaUse(
+        board.formula_id, (), {p.name: ConstantValue(p.default) for p in board.parameters}, use.inputs
+    )
     for code, matched in (("600000", True), ("688001", False)):
         reply = client.post(
-            prefix + "/trial",
+            prefix + "/trial-batch",
             json={
+                "mode": "security",
+                "security": {"market": "SH", "code": code},
                 "definition": TypeAdapter(Definition).dump_python(board, mode="json"),
                 "use": TypeAdapter(FormulaUse).dump_python(condition_use, mode="json"),
-                "subject": {"market": "SH", "code": code},
             },
         )
         assert reply.status_code == 200, reply.text
-        assert (reply.json()["matched"], reply.json()["outputs"], reply.json()["inputs"]) == (matched, {}, [])
-    assert client.get(prefix + "/builtin-volume-breakout").json()["text"] == BREAKOUT.text
-    assert client.post(prefix + "/builtin-volume-breakout/archive").json()["archived"] is True
+        (item,) = reply.json()["items"]
+        assert (item["matched"], item["outputs"], reply.json()["stamps"]) == (matched, {}, [])
+    assert client.get(prefix + "/custom-volume-breakout").json()["text"] == custom.text
+    assert client.post(prefix + "/custom-volume-breakout/archive").json()["archived"] is True
     with library.uow.read() as tx:
         library.validate_use(tx, use, "candidate")
 
@@ -178,12 +200,11 @@ def test_trial_collects_selected_evidence_and_locates_read_errors(library, age, 
     from decimal import Decimal
     from unittest.mock import Mock
 
-    from api.factors import trial_formula
-    from api.forms import Trial
     from contracts.common import Clock, PositionKey, Problem, Security
     from contracts.data import MarketData, Quote, Stamp
     from contracts.formulas import Definition, Output, PositionContext
     from contracts.ledger import Ledger
+    from scheduler.trial import run_batch_trial
 
     now = datetime(2026, 11, 20, 6, tzinfo=UTC)
     sec = Security("SZ", "000001")
@@ -211,6 +232,7 @@ def test_trial_collects_selected_evidence_and_locates_read_errors(library, age, 
         problems=(),
     )
     market.history.side_effect = Rejected(Problem("read_failed", "来源读取失败"))
+    ledger.positions.return_value = ()
     ledger.context.return_value = PositionContext(key, Decimal(9), now.date(), 5, Decimal(25))
     definition = Definition(
         "trial",
@@ -221,20 +243,47 @@ def test_trial_collects_selected_evidence_and_locates_read_errors(library, age, 
     )
     use = FormulaUse("trial", (output,), {}, InputSpec("day", "none", False, 1))
     subject = key if output == "持仓值" else sec
-    trial = Trial(definition=definition, use=use, subject=subject)
-    if isinstance(expected, str):
+    if expected == "read_failed":
         with pytest.raises(Rejected) as caught:
-            trial_formula(library, market, ledger, clock, trial)
-        assert (caught.value.problem.code, caught.value.problem.subject, caught.value.problem.output) == (
-            expected,
-            subject,
-            output,
-        )
-        if expected == "read_failed":
-            assert caught.value.problem.line == 4
+            run_batch_trial(
+                library,
+                None,
+                market,
+                ledger,
+                clock,
+                mode="holding" if output == "持仓值" else "security",
+                security=None if output == "持仓值" else sec,
+                position=key if output == "持仓值" else None,
+                definition=definition,
+                use=use,
+            )
+        assert caught.value.problem.code == "read_failed"
     else:
-        value = trial_formula(library, market, ledger, clock, trial)
-        assert (value.outputs[output], value.inputs, value.use) == (expected, (stamp,), use)
+        outcome = run_batch_trial(
+            library,
+            None,
+            market,
+            ledger,
+            clock,
+            mode="holding" if output == "持仓值" else "security",
+            security=None if output == "持仓值" else sec,
+            position=key if output == "持仓值" else None,
+            definition=definition,
+            use=use,
+        )
+        (item,) = outcome.items
+        if isinstance(expected, str):
+            assert item.status == "not_computable"
+            assert item.problem is not None
+            assert (item.problem.code, item.problem.subject, item.problem.output) == (
+                expected,
+                subject,
+                output,
+            )
+        else:
+            assert item.status == "ok"
+            assert item.outputs[output] == expected
+            assert stamp in outcome.stamps
 
 
 def test_multiple_output_references_protect_all_names_and_restore_snapshot(disk_library):
@@ -388,9 +437,9 @@ def test_draft_trial_shares_snapshot_only_within_one_trial(draft_trial):
 def test_trial_returns_named_outputs_with_one_dependency_collection(library):
     from unittest.mock import Mock
 
-    from api.factors import trial_formula
-    from api.forms import Trial
+    from contracts.common import Security
     from contracts.formulas import Definition, Output
+    from scheduler.trial import run_batch_trial
     from tests.test_formula_engine import NOW, fixture
 
     definition = Definition(
@@ -399,17 +448,23 @@ def test_trial_returns_named_outputs_with_one_dependency_collection(library):
     snapshot, inputs = fixture(definition, "甲", 3)
     use = replace(snapshot.use, outputs=("甲", "乙"))
     market = Mock(history=Mock(return_value=inputs.history))
-    result = trial_formula(
+    assert isinstance(inputs.subject, Security)
+    outcome = run_batch_trial(
         library,
+        None,
         market,
         Mock(),
         Mock(now=Mock(return_value=NOW)),
-        Trial(definition=definition, use=use, subject=inputs.subject),
+        mode="security",
+        security=inputs.subject,
+        definition=definition,
+        use=use,
     )
-    assert result.outputs == pytest.approx({"甲": 12, "乙": 32 / 3})
+    (item,) = outcome.items
+    assert item.status == "ok"
+    assert item.outputs == pytest.approx({"甲": 12, "乙": 32 / 3})
     market.history.assert_called_once()
     market.quote.assert_not_called()
-    assert result.use.outputs == ("甲", "乙")
 
 
 @pytest.mark.parametrize("kind", ["memory", "disk"])
@@ -440,7 +495,7 @@ def test_formula_store_typed_crud_and_tx_boundary(kind: str, tmp_path) -> None:
     updated_definition = replace(definition, name="自定义因子修订", archived=True)
     preset_b = Preset(preset_id="p-b", formula_id="custom-alpha", name="激进", parameters={"K": 3.0})
     preset_a = Preset(preset_id="p-a", formula_id="custom-alpha", name="稳健", parameters={"K": 1.0})
-    use = FormulaUse("custom-alpha", ("得分",), {"K": 1.0}, InputSpec("day", "none", False, 5))
+    use = FormulaUse("custom-alpha", ("得分",), {"K": ConstantValue(1.0)}, InputSpec("day", "none", False, 5))
     snap = FormulaSnapshot("snap-1", "run-1", definition, use)
 
     try:
@@ -565,7 +620,8 @@ def test_formula_save_preset_and_snapshot_rollback_and_post_commit_notifications
 
     try:
         saved = formulas.save_formula(initial)
-        assert saved.definition == initial
+        initial = saved.definition
+        assert initial.input_requirement.mode == "kline"
         assert saved.affected_entries == ()
         assert len(observed) == 1
         assert observed[-1] == (("formulas",), initial, ())
@@ -582,7 +638,12 @@ def test_formula_save_preset_and_snapshot_rollback_and_post_commit_notifications
         assert len(observed) == 2
         assert formulas.presets("alpha") == (preset,)
 
-        copied_use = FormulaUse("alpha", ("分数",), dict(preset.parameters), InputSpec("day", "none", False, 5))
+        copied_use = FormulaUse(
+            "alpha",
+            ("分数",),
+            {k: ConstantValue(v) for k, v in preset.parameters.items()},
+            InputSpec("day", "none", False, 5),
+        )
         wf = workflows.create("实盘策略")
         graph = Graph(
             nodes=(
@@ -593,7 +654,7 @@ def test_formula_save_preset_and_snapshot_rollback_and_post_commit_notifications
                     20.0,
                     0.0,
                     True,
-                    SortNode("sort", "single", (SortTerm(copied_use, "descending", 1.0),)),
+                    SortNode("sort", "single", (SortTerm(FormulaOutputValue(copied_use, "分数"), "descending", 1.0),)),
                 ),
             ),
             edges=(
@@ -624,8 +685,9 @@ def test_formula_save_preset_and_snapshot_rollback_and_post_commit_notifications
             n for n in workflows.get_revision(wf.workflow_id, rev.revision_id).graph.nodes if n.node_id == "sort1"
         )
         assert isinstance(sort_node.config, SortNode)
-        assert sort_node.config.terms[0].use is not None
-        assert sort_node.config.terms[0].use.parameters == {"K": 2.0}
+        term_val = sort_node.config.terms[0].value
+        assert isinstance(term_val, FormulaOutputValue)
+        assert term_val.use.parameters == {"K": ConstantValue(2.0)}
 
         refs = formulas.references("alpha")
         assert len(refs) == 1

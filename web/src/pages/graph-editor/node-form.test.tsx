@@ -4,16 +4,24 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { vi } from "vitest";
 
-import { api, type Definition } from "@/api/resources";
-import { constantOperand, emptyUse, type NodeConfig } from "@/lib/graph";
+import { api, type AvailableField, type Definition } from "@/api/resources";
+import {
+  constantOperand,
+  defaultComparison,
+  emptyCompareCondition,
+  emptyUse,
+  fieldRefOperand,
+  formulaOperand,
+  type NodeConfig,
+} from "@/lib/graph";
 import { selectOption } from "@/test/ui";
 import { NodeForm, type Catalog } from "./node-form";
 
 const catalog: Catalog = {
   strategies: [], units: [], formulas: [{
-    formula_id: "macd", name: "MACD", text: "DIF:1;DEA:2;柱值:3;", archived: false,
+    formula_id: "macd", name: "MACD", text: "DIF:1;DEA:2;柱值:3;", archived: false, builtin: false,
     parameters: [{ name: "N", kind: "integer", default: 12, minimum: 1, maximum: 100 }],
-    outputs: ["DIF", "DEA", "柱值"].map((name) => ({ name, kind: "number" })),
+    outputs: ["DIF", "DEA", "柱值"].map((name) => ({ name, kind: "number" as const })),
   }],
 };
 
@@ -30,47 +38,66 @@ const routeCfg = (
   rules: [{ port_id: "rule-1", name, condition: { kind: "group", combine, items }, custom_name: false, pass_mode: "every_match" as const }],
 });
 
-it("一个条件内各输出分别设置阈值和范围，保留参数及组合方式", async () => {
+it("同一条件组内多个公式输出分别设置区间与比较阈值，保留参数及组合方式", async () => {
   let saved: NodeConfig;
+  const difUse = { ...emptyUse(), formula_id: "macd", outputs: ["DIF"], parameters: { N: constantOperand(15) } };
+  const deaUse = { ...emptyUse(), formula_id: "macd", outputs: ["DEA"], parameters: { N: constantOperand(15) } };
   function Editor() {
     const [config, setConfig] = useState<NodeConfig>(
-      routeCfg([{
-        kind: "formula", use: { ...emptyUse(), formula_id: "macd", outputs: ["DIF"], parameters: { N: 15 } },
-        comparisons: { DIF: { operator: "between", threshold: constantOperand(-2), upper: constantOperand(2) } }, combine: "all",
-      }], "any"),
+      routeCfg(
+        [
+          {
+            kind: "compare",
+            left: formulaOperand(difUse, "DIF"),
+            comparison: { operator: "between", threshold: constantOperand(-2), upper: constantOperand(2) },
+          },
+          {
+            kind: "compare",
+            left: formulaOperand(deaUse, "DEA"),
+            comparison: defaultComparison(),
+          },
+        ],
+        "all",
+      ),
     );
     saved = config;
     return <NodeForm config={config} catalog={catalog} inputs={[]} onChange={setConfig} />;
   }
   render(<Editor />);
-  fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
-  fireEvent.click(screen.getByRole("checkbox", { name: "DEA" }));
-  fireEvent.click(screen.getByRole("checkbox", { name: "柱值" }));
-  fireEvent.click(within(screen.getByRole("radiogroup", { name: "输出组合" })).getByRole("radio", { name: "任一满足" }));
-  await selectOption(screen.getByRole("combobox", { name: "DEA 比较符" }), /小于等于/);
-  fireEvent.change(screen.getByLabelText("DEA 阈值"), { target: { value: "5" } });
+  fireEvent.click(within(screen.getByRole("radiogroup", { name: "条件组合" })).getByRole("radio", { name: "任一满足（或）" }));
+  fireEvent.click(screen.getByRole("button", { name: /条件 2/ }));
+  await selectOption(screen.getByRole("combobox", { name: "比较 比较符" }), /小于等于/);
+  fireEvent.change(screen.getByLabelText("比较 右侧 数值"), { target: { value: "5" } });
   expect(saved!).toMatchObject({
     kind: "route",
     match_mode: "exclusive",
     rules: [{
       port_id: "rule-1", custom_name: false, pass_mode: "every_match" as const, condition: {
-        kind: "group", combine: "any", items: [{
-          kind: "formula", use: { formula_id: "macd", outputs: ["DIF", "DEA", "柱值"], parameters: { N: 15 } },
-          comparisons: { DIF: { operator: "between", threshold: constantOperand(-2), upper: constantOperand(2) }, DEA: { operator: "le", threshold: constantOperand(5), upper: null }, 柱值: { operator: "gt", threshold: constantOperand(0), upper: null } }, combine: "any",
-        }],
+        kind: "group", combine: "any", items: [
+          {
+            kind: "compare",
+            left: { kind: "formula", output: "DIF", use: { formula_id: "macd", outputs: ["DIF"], parameters: { N: constantOperand(15) } } },
+            comparison: { operator: "between", threshold: constantOperand(-2), upper: constantOperand(2) },
+          },
+          {
+            kind: "compare",
+            left: { kind: "formula", output: "DEA", use: { formula_id: "macd", outputs: ["DEA"], parameters: { N: constantOperand(15) } } },
+            comparison: { operator: "le", threshold: constantOperand(5), upper: null },
+          },
+        ],
       },
     }],
   });
-  expect(screen.getAllByRole("button", { name: "删除条件" })).toHaveLength(1);
-  expect(screen.queryByText("追加为新条件")).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("checkbox", { name: "DIF" }));
-  const firstItem = saved!.kind === "route" ? saved!.rules[0]!.condition.items[0] : undefined;
-  expect(firstItem).toMatchObject({ use: { outputs: ["DEA", "柱值"] }, comparisons: { DEA: { threshold: constantOperand(5) } } });
-  expect(firstItem?.kind === "formula" && firstItem.comparisons).not.toHaveProperty("DIF");
-  fireEvent.click(screen.getByRole("checkbox", { name: "DIF" }));
-  expect(screen.getByLabelText("DIF 阈值")).toHaveValue("0");
-  expect(screen.getByLabelText("DEA 阈值")).toHaveValue("5");
-  expect(JSON.stringify(saved!)).not.toContain('"output":');
+  expect(screen.getAllByRole("button", { name: "删除条件" })).toHaveLength(2);
+  await selectOption(screen.getByRole("combobox", { name: "左侧 公式输出" }), "柱值");
+  expect(saved!.kind === "route" && saved!.rules[0]!.condition.items[1]).toMatchObject({
+    kind: "compare",
+    left: { kind: "formula", output: "柱值", use: { outputs: ["柱值"], parameters: { N: constantOperand(15) } } },
+    comparison: { operator: "le", threshold: constantOperand(5), upper: null },
+  });
+  fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
+  expect(screen.getByLabelText("比较 下限 数值")).toHaveValue("-2");
+  expect(screen.getByLabelText("比较 上限 数值")).toHaveValue("2");
 });
 
 const singleSignal: Catalog["formulas"][number] = {
@@ -80,25 +107,27 @@ const singleSignal: Catalog["formulas"][number] = {
   parameters: [],
   outputs: [{ name: "现价", kind: "number" }, { name: "金叉", kind: "signal" }],
   archived: false,
+  builtin: false,
+};
+
+const signalFirst: Catalog["formulas"][number] = {
+  formula_id: "signal-first",
+  name: "均线信号优先",
+  text: "金叉:CROSS(C,MA(C,5)); 现价:C;",
+  parameters: [],
+  outputs: [{ name: "金叉", kind: "signal" }, { name: "现价", kind: "number" }],
+  archived: false,
+  builtin: false,
 };
 
 it.each([
-  { formula: singleSignal, output: "金叉", operator: "eq" as const, threshold: 1 },
-  {
-    formula: {
-      ...singleSignal,
-      formula_id: "price-cross-both",
-      name: "均线双向信号",
-      text: `${singleSignal.text} 死叉:CROSS(MA(C,5),C);`,
-      outputs: [...singleSignal.outputs, { name: "死叉", kind: "signal" as const }],
-    },
-    output: "现价", operator: "gt" as const, threshold: 0,
-  },
-])("选择 $formula.name 时默认以 $output 判断分流条件", async ({ formula, output, operator, threshold }) => {
+  { formula: signalFirst, output: "金叉", operator: "eq" as const, threshold: 1 },
+  { formula: singleSignal, output: "现价", operator: "gt" as const, threshold: 0 },
+])("选择 $formula.name 时默认以首输出 $output 判断分流条件", async ({ formula, output, operator, threshold }) => {
   const initial: NodeConfig = routeCfg([{
-    kind: "formula", combine: "all",
-    use: { ...emptyUse(), formula_id: "macd", outputs: ["DIF"], parameters: { N: 15 } },
-    comparisons: { DIF: { operator: "ge", threshold: constantOperand(2), upper: null } },
+    kind: "compare",
+    left: formulaOperand({ ...emptyUse(), formula_id: "macd", outputs: ["DIF"], parameters: { N: constantOperand(15) } }, "DIF"),
+    comparison: { operator: "ge", threshold: constantOperand(2), upper: null },
   }]);
   let saved: NodeConfig = initial;
   function Editor() {
@@ -108,18 +137,29 @@ it.each([
   }
   render(<Editor />);
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
-  await selectOption(screen.getByRole("combobox", { name: "公式" }), formula.name);
+  await selectOption(screen.getByRole("combobox", { name: "左侧 选择公式" }), formula.name);
+  const expectedComparison = operator === "eq"
+    ? { operator: "eq" as const, threshold: constantOperand(1), upper: null }
+    : { operator: "ge" as const, threshold: constantOperand(2), upper: null };
   expect(saved).toEqual(
     routeCfg(
       [{
-        kind: "formula", combine: "all",
-        use: { ...emptyUse(), formula_id: formula.formula_id, outputs: [output] },
-        comparisons: { [output]: { operator, threshold: constantOperand(threshold), upper: null } },
+        kind: "compare",
+        left: formulaOperand({ ...emptyUse(), formula_id: formula.formula_id, outputs: [output] }, output),
+        comparison: expectedComparison,
       }],
       "all",
-      `${formula.name}.${output} · ${output} ${operator === "eq" ? "= 是" : `> ${threshold}`}`,
+      `${formula.name}.${output} ${operator === "eq" ? "= 是" : `≥ ${expectedComparison.threshold.value}`}`,
     ),
   );
+  if (threshold === 0) {
+    await selectOption(screen.getByRole("combobox", { name: "左侧 公式输出" }), "金叉（信号）");
+    expect(saved.kind === "route" && saved.rules[0]!.condition.items[0]).toMatchObject({
+      kind: "compare",
+      left: { kind: "formula", output: "金叉" },
+      comparison: { operator: "eq", threshold: constantOperand(1), upper: null },
+    });
+  }
 });
 
 const boardFilter: Catalog["formulas"][number] = {
@@ -129,20 +169,18 @@ const boardFilter: Catalog["formulas"][number] = {
   parameters: [{ name: "STAR", kind: "integer", default: 1, minimum: 0, maximum: 1 }],
   outputs: [],
   archived: false,
+  builtin: true,
 };
 
-it("条件分流节点选择仅筛选公式时直接判断条件，不配置命名输出或比较", async () => {
+it("条件分流节点选择仅筛选公式时自动使用信号是/否判断，不配置数值比较符", async () => {
   let saved: NodeConfig;
   const inputs = { ...emptyUse().inputs, window: 60 };
   function Editor() {
     const [config, setConfig] = useState<NodeConfig>(
       routeCfg([{
-        kind: "formula", combine: "any",
-        use: { ...emptyUse(), formula_id: "macd", outputs: ["DIF", "DEA"], parameters: { N: 15 }, inputs },
-        comparisons: {
-          DIF: { operator: "ge", threshold: constantOperand(0), upper: null },
-          DEA: { operator: "gt", threshold: constantOperand(2), upper: null },
-        },
+        kind: "compare",
+        left: formulaOperand({ ...emptyUse(), formula_id: "macd", outputs: ["DIF"], parameters: { N: constantOperand(15) }, inputs }, "DIF"),
+        comparison: { operator: "ge", threshold: constantOperand(0), upper: null },
       }], "any"),
     );
     saved = config;
@@ -150,24 +188,32 @@ it("条件分流节点选择仅筛选公式时直接判断条件，不配置命�
   }
   render(<Editor />);
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
-  await selectOption(screen.getByRole("combobox", { name: "公式" }), /板块排除/);
+  await selectOption(screen.getByRole("combobox", { name: "左侧 选择公式" }), /板块排除/);
   expect(saved!).toEqual(routeCfg([{
-    kind: "formula",
-    use: { formula_id: boardFilter.formula_id, outputs: [], parameters: { STAR: 1 }, inputs },
-    comparisons: {},
-    combine: "all",
-  }], "any", "板块排除(1) · 条件为真时通过"));
-  expect(screen.getByText("末尾表达式为真时通过，无需设置比较规则。")).toBeInTheDocument();
-  expect(screen.queryByText("选择输出")).not.toBeInTheDocument();
+    kind: "compare",
+    left: formulaOperand({ formula_id: boardFilter.formula_id, outputs: [], parameters: { STAR: constantOperand(1) }, inputs }, null),
+    comparison: { operator: "eq", threshold: constantOperand(1), upper: null },
+  }], "any", "板块排除(1) = 是"));
+  expect(screen.getByRole("radiogroup", { name: "比较 信号判断" })).toBeInTheDocument();
   expect(screen.queryByRole("combobox", { name: /比较符/ })).not.toBeInTheDocument();
-  expect(screen.queryByRole("radiogroup", { name: "输出组合" })).not.toBeInTheDocument();
-  fireEvent.change(screen.getByLabelText("STAR"), { target: { value: "0" } });
-  expect(saved!).toMatchObject({ rules: [{ condition: { items: [{ use: { outputs: [], parameters: { STAR: 0 } }, comparisons: {}, combine: "all" }] } }] });
+  fireEvent.change(screen.getByLabelText("左侧 STAR"), { target: { value: "0" } });
+  expect(saved!).toMatchObject({
+    rules: [{
+      condition: {
+        items: [{
+          kind: "compare",
+          left: { kind: "formula", output: null, use: { outputs: [], parameters: { STAR: constantOperand(0) } } },
+          comparison: { operator: "eq", threshold: constantOperand(1), upper: null },
+        }],
+      },
+    }],
+  });
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
-  expect(screen.getAllByText("板块排除(0) · 条件为真时通过").length).toBeGreaterThan(0);
+  expect(screen.getAllByText("板块排除(0) = 是").length).toBeGreaterThan(0);
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
-  await selectOption(screen.getByRole("combobox", { name: "公式" }), "MACD");
-  expect(screen.getByLabelText("DIF 阈值")).toHaveValue("0");
+  await selectOption(screen.getByRole("combobox", { name: "左侧 选择公式" }), "MACD");
+  expect(screen.getByRole("combobox", { name: "比较 比较符" })).toBeInTheDocument();
+  expect(screen.getByLabelText("比较 右侧 数值")).toHaveValue("0");
 });
 
 it("排序仍默认选择首输出，且可批量追加但不提供仅筛选公式", async () => {
@@ -175,7 +221,7 @@ it("排序仍默认选择首输出，且可批量追加但不提供仅筛选公�
   function Editor() {
     const [config, setConfig] = useState<NodeConfig>({
       kind: "sort", method: "lexicographic", terms: [{
-        use: { ...emptyUse(), formula_id: "macd", outputs: ["DIF"], parameters: { N: 15 } },
+        value: formulaOperand({ ...emptyUse(), formula_id: "macd", outputs: ["DIF"], parameters: { N: constantOperand(15) } }, "DIF"),
         direction: "descending", weight: 1,
       }],
     });
@@ -183,18 +229,20 @@ it("排序仍默认选择首输出，且可批量追加但不提供仅筛选公�
     return <NodeForm config={config} catalog={{ ...catalog, formulas: [...catalog.formulas, singleSignal, boardFilter] }} inputs={[]} onChange={setConfig} />;
   }
   render(<Editor />);
-  fireEvent.keyDown(screen.getByRole("combobox", { name: "公式" }), { key: "ArrowDown" });
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "排序项 1 选择公式" }), { key: "ArrowDown" });
   expect(screen.queryByRole("option", { name: /板块排除/ })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("option", { name: singleSignal.name }));
-  expect(saved!).toMatchObject({ terms: [{ use: { formula_id: singleSignal.formula_id, outputs: ["现价"] } }] });
-  await selectOption(screen.getByRole("combobox", { name: "公式" }), "MACD");
+  expect(saved!).toMatchObject({ terms: [{ value: { kind: "formula", output: "现价", use: { formula_id: singleSignal.formula_id, outputs: ["现价"] } } }] });
+  await selectOption(screen.getByRole("combobox", { name: "排序项 1 选择公式" }), "MACD");
   fireEvent.click(screen.getByRole("checkbox", { name: "DEA" }));
   fireEvent.click(screen.getByRole("button", { name: /追加为新排序项/ }));
-  expect(saved!.kind === "sort" && saved!.terms.map((term) => term.use?.outputs)).toEqual([["DIF"], ["DEA"]]);
+  expect(
+    saved!.kind === "sort" && saved!.terms.map((term) => (term.value.kind === "formula" ? term.value.use.outputs : [])),
+  ).toEqual([["DIF"], ["DEA"]]);
 });
 
 
-it("保存后重开保留各输出规则，切换公式时清除旧规则", async () => {
+it("保存后重开保留各输出规则，切换公式时清除旧参数并切到首输出", async () => {
   const [numeric] = catalog.formulas;
   const withSignal: Catalog["formulas"][number] = {
     ...numeric,
@@ -202,14 +250,18 @@ it("保存后重开保留各输出规则，切换公式时清除旧规则", asyn
     outputs: [...numeric.outputs, { name: "金叉", kind: "signal" }],
   };
   const formulas = [withSignal, { ...numeric, formula_id: "other", name: "另一公式" }];
-  const initial: NodeConfig = routeCfg([{
-    kind: "formula", combine: "any",
-    use: { ...emptyUse(), formula_id: "macd", outputs: ["DIF", "DEA"], parameters: { N: 15 } },
-    comparisons: {
-      DIF: { operator: "between", threshold: constantOperand(-2), upper: constantOperand(2) },
-      DEA: { operator: "le", threshold: constantOperand(5), upper: null },
+  const initial: NodeConfig = routeCfg([
+    {
+      kind: "compare",
+      left: formulaOperand({ ...emptyUse(), formula_id: "macd", outputs: ["DIF"], parameters: { N: constantOperand(15) } }, "DIF"),
+      comparison: { operator: "between", threshold: constantOperand(-2), upper: constantOperand(2) },
     },
-  }]);
+    {
+      kind: "compare",
+      left: formulaOperand({ ...emptyUse(), formula_id: "macd", outputs: ["DEA"], parameters: { N: constantOperand(15) } }, "DEA"),
+      comparison: { operator: "le", threshold: constantOperand(5), upper: null },
+    },
+  ], "any");
   let saved: NodeConfig = initial;
   function Editor({ config }: { config: NodeConfig }) {
     const [current, setCurrent] = useState(config);
@@ -221,15 +273,15 @@ it("保存后重开保留各输出规则，切换公式时清除旧规则", asyn
   cleanup();
   render(<Editor config={JSON.parse(persisted)} />);
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
-  expect(screen.getByLabelText("DIF 下限")).toHaveValue("-2");
-  expect(screen.getByLabelText("DEA 阈值")).toHaveValue("5");
-  await selectOption(screen.getByRole("combobox", { name: "公式" }), "另一公式");
+  expect(screen.getByLabelText("比较 下限 数值")).toHaveValue("-2");
+  expect(screen.getByLabelText("比较 上限 数值")).toHaveValue("2");
+  await selectOption(screen.getByRole("combobox", { name: "左侧 选择公式" }), "另一公式");
   expect(saved).toMatchObject({ rules: [{ condition: { items: [{
-    use: { formula_id: "other", outputs: ["DIF"], parameters: { N: 12 } },
-    comparisons: { DIF: { operator: "gt", threshold: constantOperand(0), upper: null } },
-  }] } }] });
-  expect(screen.getByLabelText("DIF 阈值")).toHaveValue("0");
-  expect(screen.queryByLabelText("DEA 阈值")).not.toBeInTheDocument();
+    kind: "compare",
+    left: { kind: "formula", output: "DIF", use: { formula_id: "other", outputs: ["DIF"], parameters: { N: constantOperand(12) } } },
+  }, expect.anything()] } }] });
+  fireEvent.click(screen.getByRole("button", { name: /条件 2/ }));
+  expect(screen.getByLabelText("比较 右侧 数值")).toHaveValue("5");
 });
 
 it("多项排序支持一键上移下移调整优先级顺序", () => {
@@ -239,8 +291,8 @@ it("多项排序支持一键上移下移调整优先级顺序", () => {
       kind: "sort",
       method: "lexicographic",
       terms: [
-        { use: { ...emptyUse(), formula_id: "macd", outputs: ["DIF"], parameters: { N: 12 } }, direction: "descending", weight: 1 },
-        { use: { ...emptyUse(), formula_id: "macd", outputs: ["DEA"], parameters: { N: 12 } }, direction: "ascending", weight: 1 },
+        { value: formulaOperand({ ...emptyUse(), formula_id: "macd", outputs: ["DIF"], parameters: { N: constantOperand(12) } }, "DIF"), direction: "descending", weight: 1 },
+        { value: formulaOperand({ ...emptyUse(), formula_id: "macd", outputs: ["DEA"], parameters: { N: constantOperand(12) } }, "DEA"), direction: "ascending", weight: 1 },
       ],
     });
     saved = config;
@@ -248,9 +300,9 @@ it("多项排序支持一键上移下移调整优先级顺序", () => {
   }
   render(<Editor />);
   fireEvent.click(screen.getByRole("button", { name: "上移排序项 2" }));
-  expect(saved!.kind === "sort" && saved!.terms.map((term) => term.use?.outputs[0])).toEqual(["DEA", "DIF"]);
+  expect(saved!.kind === "sort" && saved!.terms.map((term) => (term.value.kind === "formula" ? term.value.output : null))).toEqual(["DEA", "DIF"]);
   fireEvent.click(screen.getByRole("button", { name: "下移排序项 1" }));
-  expect(saved!.kind === "sort" && saved!.terms.map((term) => term.use?.outputs[0])).toEqual(["DIF", "DEA"]);
+  expect(saved!.kind === "sort" && saved!.terms.map((term) => (term.value.kind === "formula" ? term.value.output : null))).toEqual(["DIF", "DEA"]);
 });
 
 it("来源节点按插件分组选择同名策略并提示缺失插件状态", async () => {
@@ -293,22 +345,21 @@ it("分流条件初始统一折叠（仅一条时也折叠），仅点击添加�
   function Editor() {
     const [config, setConfig] = useState<NodeConfig>(
       routeCfg([{
-        kind: "formula",
-        combine: "all",
-        use: { ...emptyUse(), formula_id: "macd", outputs: ["DIF"], parameters: { N: 12 } },
-        comparisons: { DIF: { operator: "gt", threshold: constantOperand(0), upper: null } },
+        kind: "compare",
+        left: formulaOperand({ ...emptyUse(), formula_id: "macd", outputs: ["DIF"], parameters: { N: constantOperand(12) } }, "DIF"),
+        comparison: { operator: "gt", threshold: constantOperand(0), upper: null },
       }]),
     );
     return <NodeForm config={config} catalog={catalog} inputs={[]} onChange={setConfig} />;
   }
   render(<Editor />);
   expect(screen.getByRole("button", { name: /条件 1/ })).toHaveAttribute("aria-expanded", "false");
-  expect(screen.queryByRole("combobox", { name: "公式" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("combobox", { name: "左侧 选择公式" })).not.toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "添加条件" }));
   expect(screen.getByRole("button", { name: /条件 1/ })).toHaveAttribute("aria-expanded", "false");
   expect(screen.getByRole("button", { name: /条件 2/ })).toHaveAttribute("aria-expanded", "true");
-  expect(screen.getByRole("combobox", { name: "公式" })).toBeInTheDocument();
+  expect(screen.getByRole("combobox", { name: "左侧 选择公式" })).toBeInTheDocument();
 });
 
 it("公式选择器点击弹出下拉菜单手选，且支持输入关键词搜索过滤", async () => {
@@ -317,19 +368,14 @@ it("公式选择器点击弹出下拉菜单手选，且支持输入关键词搜�
   const formulas = [...catalog.formulas, singleSignal, boardFilter];
   function Editor() {
     const [config, setConfig] = useState<NodeConfig>(
-      routeCfg([{
-        kind: "formula",
-        combine: "all",
-        use: emptyUse(),
-        comparisons: {},
-      }]),
+      routeCfg([emptyCompareCondition()]),
     );
     saved = config;
     return <NodeForm config={config} catalog={{ ...catalog, formulas }} inputs={[]} onChange={setConfig} />;
   }
   render(<Editor />);
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
-  const combo = screen.getByRole("combobox", { name: "公式" });
+  const combo = screen.getByRole("combobox", { name: "左侧 选择公式" });
 
   await user.click(combo);
   expect(screen.getByRole("option", { name: "MACD" })).toBeInTheDocument();
@@ -342,7 +388,7 @@ it("公式选择器点击弹出下拉菜单手选，且支持输入关键词搜�
   expect(screen.getByRole("option", { name: "均线金叉" })).toBeInTheDocument();
   fireEvent.keyDown(combo, { key: "ArrowDown" });
   fireEvent.keyDown(combo, { key: "Enter" });
-  expect(saved!).toMatchObject({ rules: [{ condition: { items: [{ use: { formula_id: singleSignal.formula_id } }] } }] });
+  expect(saved!).toMatchObject({ rules: [{ condition: { items: [{ kind: "compare", left: { kind: "formula", use: { formula_id: singleSignal.formula_id } } }] } }] });
   expect(combo).toHaveValue("均线金叉");
 
   await user.click(combo);
@@ -374,20 +420,41 @@ it("集合运算差集表单按显式端口展示保留名单与排除名单，�
   expect(screen.getByText("选股来源 · 股票集合 (B)")).toBeInTheDocument();
 });
 
-it("支持编辑、保存和重开嵌套条件组，且多输出组合独立于所属条件组", async () => {
+it("支持编辑、保存和重开嵌套条件组，组内逻辑与顶层逻辑独立", async () => {
+  const rankField: AvailableField = {
+    namespace: "sort",
+    field: "rank",
+    label: "排序名次",
+    display_label: "排序名次",
+    category: "sort",
+    unit: "number",
+    expression_token: "排序名次",
+    source_node_id: null,
+    source_label: null,
+    disambiguate_source: false,
+    supports_security_override: false,
+    description: "上游排序名次",
+  };
   let saved: NodeConfig;
   function Editor({ initial }: { initial: NodeConfig }) {
     const [config, setConfig] = useState<NodeConfig>(initial);
     saved = config;
-    return <NodeForm config={config} catalog={catalog} inputs={[]} onChange={setConfig} />;
+    return (
+      <NodeForm
+        config={config}
+        catalog={catalog}
+        inputs={[]}
+        editorContext={{ availableFields: [rankField] }}
+        onChange={setConfig}
+      />
+    );
   }
   const start = routeCfg(
     [
       {
-        kind: "formula",
-        use: { ...emptyUse(), formula_id: "macd", outputs: ["DIF"], parameters: { N: 12 } },
-        comparisons: { DIF: { operator: "gt", threshold: constantOperand(0), upper: null } },
-        combine: "all",
+        kind: "compare",
+        left: formulaOperand({ ...emptyUse(), formula_id: "macd", outputs: ["DIF"], parameters: { N: constantOperand(12) } }, "DIF"),
+        comparison: { operator: "gt", threshold: constantOperand(0), upper: null },
       },
     ],
     "all",
@@ -403,15 +470,13 @@ it("支持编辑、保存和重开嵌套条件组，且多输出组合独立于�
   ).toBeChecked();
 
   fireEvent.click(within(subGroup).getByRole("button", { name: /条件 2\.1/ }));
-  await selectOption(within(subGroup).getByRole("combobox", { name: "公式" }), "MACD");
-  fireEvent.click(within(subGroup).getByRole("checkbox", { name: "DEA" }));
-  fireEvent.change(within(subGroup).getByLabelText("DEA 阈值"), { target: { value: "3" } });
+  await selectOption(within(subGroup).getByRole("combobox", { name: "左侧 选择公式" }), "MACD");
+  await selectOption(within(subGroup).getByRole("combobox", { name: "左侧 公式输出" }), "DEA");
+  fireEvent.change(within(subGroup).getByLabelText("比较 右侧 数值"), { target: { value: "3" } });
   fireEvent.click(within(subGroup).getByRole("button", { name: "添加条件" }));
-  fireEvent.click(
-    within(within(subGroup).getByRole("radiogroup", { name: "条件形式" })).getByRole("radio", { name: "数值比较" }),
-  );
-  await selectOption(within(subGroup).getByRole("combobox", { name: "左侧类型" }), "排序名次");
-  fireEvent.change(within(subGroup).getByLabelText("比较 阈值"), { target: { value: "5" } });
+  await selectOption(within(subGroup).getByRole("combobox", { name: "左侧 值来源" }), "引用字段");
+  fireEvent.click(within(subGroup).getByRole("button", { name: /排序名次/ }));
+  fireEvent.change(within(subGroup).getByLabelText("比较 右侧 数值"), { target: { value: "5" } });
 
   expect(saved!).toMatchObject({
     kind: "route",
@@ -423,21 +488,21 @@ it("支持编辑、保存和重开嵌套条件组，且多输出组合独立于�
           kind: "group",
           combine: "all",
           items: [
-            { kind: "formula", use: { formula_id: "macd", outputs: ["DIF"] }, combine: "all" },
+            { kind: "compare", left: { kind: "formula", output: "DIF", use: { formula_id: "macd", outputs: ["DIF"] } } },
             {
               kind: "group",
               combine: "any",
               items: [
                 {
-                  kind: "formula",
-                  use: { formula_id: "macd", outputs: ["DIF", "DEA"] },
-                  comparisons: {
-                    DIF: { operator: "gt", threshold: constantOperand(0), upper: null },
-                    DEA: { operator: "gt", threshold: constantOperand(3), upper: null },
-                  },
-                  combine: "all",
+                  kind: "compare",
+                  left: { kind: "formula", output: "DEA", use: { formula_id: "macd", outputs: ["DEA"] } },
+                  comparison: { operator: "gt", threshold: constantOperand(3), upper: null },
                 },
-                { kind: "compare", left: { kind: "field", namespace: "sort", field: "rank", unit_scope: "current" }, comparison: { operator: "gt", threshold: constantOperand(5), upper: null } },
+                {
+                  kind: "compare",
+                  left: { kind: "field", namespace: "sort", field: "rank", unit_scope: "current" },
+                  comparison: { operator: "gt", threshold: constantOperand(5), upper: null },
+                },
               ],
             },
           ],
@@ -459,12 +524,7 @@ it("支持编辑、保存和重开嵌套条件组，且多输出组合独立于�
     }),
   ).toBeChecked();
   fireEvent.click(within(reopenedGroup).getByRole("button", { name: /条件 2\.1/ }));
-  expect(
-    within(within(reopenedGroup).getByRole("radiogroup", { name: "输出组合" })).getByRole("radio", {
-      name: "全部满足",
-    }),
-  ).toBeChecked();
-  expect(within(reopenedGroup).getByLabelText("DEA 阈值")).toHaveValue("3");
+  expect(within(reopenedGroup).getByLabelText("比较 右侧 数值")).toHaveValue("3");
 
   fireEvent.click(within(reopenedGroup).getByRole("button", { name: "删除条件组" }));
   expect(screen.queryByRole("region", { name: "条件组 2" })).not.toBeInTheDocument();
@@ -525,10 +585,9 @@ it("条件分流面板支持多规则复制、自动/自定义命名与唯一性
           combine: "all",
           items: [
             {
-              kind: "formula",
-              use: { ...emptyUse(), formula_id: "macd", outputs: ["DIF"], parameters: { N: 15 } },
-              comparisons: { DIF: { operator: "ge", threshold: constantOperand(20), upper: null } },
-              combine: "all",
+              kind: "compare",
+              left: formulaOperand({ ...emptyUse(), formula_id: "macd", outputs: ["DIF"], parameters: { N: constantOperand(15) } }, "DIF"),
+              comparison: { operator: "ge", threshold: constantOperand(20), upper: null },
             },
           ],
         },
@@ -559,7 +618,7 @@ it("条件分流面板支持多规则复制、自动/自定义命名与唯一性
   expect(screen.getByRole("button", { name: /删除规则/ })).toBeDisabled();
 
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
-  fireEvent.change(screen.getByLabelText("DIF 阈值"), { target: { value: "25" } });
+  fireEvent.change(screen.getByLabelText("比较 右侧 数值"), { target: { value: "25" } });
   expect(saved!.kind === "route" && saved!.rules[0]!.name).toContain("25");
   expect(saved!.kind === "route" && saved!.rules[0]!.custom_name).toBe(false);
 
@@ -572,7 +631,7 @@ it("条件分流面板支持多规则复制、自动/自定义命名与唯一性
   fireEvent.change(renameInput, { target: { value: "高收益档" } });
   fireEvent.keyDown(renameInput, { key: "Enter" });
   expect(saved!.kind === "route" && saved!.rules[0]!.custom_name).toBe(true);
-  fireEvent.change(screen.getByLabelText("DIF 阈值"), { target: { value: "30" } });
+  fireEvent.change(screen.getByLabelText("比较 右侧 数值"), { target: { value: "30" } });
   expect(saved!.kind === "route" && saved!.rules[0]!.name).toBe("高收益档");
 
   fireEvent.click(screen.getByRole("button", { name: "复制规则 高收益档" }));
@@ -612,7 +671,7 @@ it("条件分流面板支持多规则复制、自动/自定义命名与唯一性
   expect(addCondRow?.className).not.toContain("sticky");
 });
 
-it("统一数值操作数面板支持两侧独立选同公式不同参数、套用参数预设，保存重开不丢参数并按能力门控名次/得分", async () => {
+it("统一数值操作数面板支持两侧独立选同公式不同参数、套用参数预设，保存重开不丢参数", async () => {
   const maFormula: Catalog["formulas"][number] = {
     formula_id: "ma",
     name: "技术 · 均线",
@@ -620,6 +679,7 @@ it("统一数值操作数面板支持两侧独立选同公式不同参数、套�
     parameters: [{ name: "N", kind: "integer", default: 5, minimum: 1, maximum: 120 }],
     outputs: [{ name: "均线", kind: "number" }],
     archived: false,
+    builtin: false,
   };
   const presetSpy = vi.spyOn(api, "presets").mockResolvedValue({
     items: [
@@ -631,7 +691,7 @@ it("统一数值操作数面板支持两侧独立选同公式不同参数、套�
 
   try {
     let saved: NodeConfig;
-    function Editor({ initial, ranked = false, scored = false }: { initial: NodeConfig; ranked?: boolean; scored?: boolean }) {
+    function Editor({ initial }: { initial: NodeConfig }) {
       const [config, setConfig] = useState<NodeConfig>(initial);
       saved = config;
       return (
@@ -640,24 +700,20 @@ it("统一数值操作数面板支持两侧独立选同公式不同参数、套�
           catalog={{ strategies: [], units: [], formulas: [maFormula] }}
           inputs={[]}
           onChange={setConfig}
-          routeContext={{ ranked, scored }}
         />
       );
     }
 
-    const start = routeCfg([{ kind: "formula", use: emptyUse(), comparisons: {}, combine: "all" }]);
-    render(<Editor initial={start} ranked={false} scored={false} />);
+    const start = routeCfg([emptyCompareCondition()]);
+    render(<Editor initial={start} />);
 
     fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
-    fireEvent.click(
-      within(screen.getByRole("radiogroup", { name: "条件形式" })).getByRole("radio", { name: "数值比较" }),
-    );
 
-    await selectOption(screen.getByRole("combobox", { name: "左侧 公式" }), "技术 · 均线");
+    await selectOption(screen.getByRole("combobox", { name: "左侧 选择公式" }), "技术 · 均线");
     fireEvent.change(screen.getByLabelText("左侧 N"), { target: { value: "5" } });
 
-    await selectOption(screen.getByRole("combobox", { name: "比较 右侧类型" }), "公式输出");
-    await selectOption(screen.getByRole("combobox", { name: "比较 右侧 公式" }), "技术 · 均线");
+    await selectOption(screen.getByRole("combobox", { name: "比较 右侧 值来源" }), "公式输出");
+    await selectOption(screen.getByRole("combobox", { name: "比较 右侧 选择公式" }), "技术 · 均线");
 
     const rightPresetSelect = await waitFor(() =>
       screen.getByRole("combobox", { name: "比较 右侧 参数预设" }),
@@ -676,10 +732,10 @@ it("统一数值操作数面板支持两侧独立选同公式不同参数、套�
             items: [
               {
                 kind: "compare",
-                left: { kind: "formula", output: "均线", use: { formula_id: "ma", outputs: ["均线"], parameters: { N: 5 } } },
+                left: { kind: "formula", output: "均线", use: { formula_id: "ma", outputs: ["均线"], parameters: { N: constantOperand(5) } } },
                 comparison: {
                   operator: "gt",
-                  threshold: { kind: "formula", output: "均线", use: { formula_id: "ma", outputs: ["均线"], parameters: { N: 20 } } },
+                  threshold: { kind: "formula", output: "均线", use: { formula_id: "ma", outputs: ["均线"], parameters: { N: constantOperand(20) } } },
                   upper: null,
                 },
               },
@@ -691,7 +747,7 @@ it("统一数值操作数面板支持两侧独立选同公式不同参数、套�
 
     const persisted = JSON.stringify(saved!);
     cleanup();
-    render(<Editor initial={JSON.parse(persisted) as NodeConfig} ranked={false} scored={false} />);
+    render(<Editor initial={JSON.parse(persisted) as NodeConfig} />);
     fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
     expect(screen.getByLabelText("左侧 N")).toHaveValue("5");
     expect(screen.getByLabelText("比较 右侧 N")).toHaveValue("20");
@@ -700,34 +756,61 @@ it("统一数值操作数面板支持两侧独立选同公式不同参数、套�
   }
 });
 
-it("按上游能力门控排序名次与得分选项，改线丢失能力时在规则列表、收起条件项与操作数编辑区即时警告", () => {
-  const maFormula: Catalog["formulas"][number] = {
-    formula_id: "ma",
-    name: "技术 · 均线",
-    text: "均线:MA(C,5);",
-    parameters: [],
-    outputs: [{ name: "均线", kind: "number" }],
-    archived: false,
+it("按后端可用字段目录开放排序名次与排序得分并支持引用字段选择", async () => {
+  const baseMarketField: AvailableField = {
+    namespace: "market",
+    field: "last",
+    label: "最新价",
+    display_label: "最新价",
+    category: "market",
+    unit: "yuan",
+    expression_token: "最新价",
+    source_node_id: null,
+    source_label: null,
+    disambiguate_source: false,
+    supports_security_override: true,
+    description: "最新成交价",
   };
-  const catalog: Catalog = { strategies: [], units: [], formulas: [maFormula] };
+  const rankField: AvailableField = {
+    namespace: "sort",
+    field: "rank",
+    label: "排序名次",
+    display_label: "排序名次",
+    category: "sort",
+    unit: "number",
+    expression_token: "排序名次",
+    source_node_id: null,
+    source_label: null,
+    disambiguate_source: false,
+    supports_security_override: false,
+    description: "上游排序名次",
+  };
+  const scoreField: AvailableField = {
+    namespace: "sort",
+    field: "score",
+    label: "排序得分",
+    display_label: "排序得分",
+    category: "sort",
+    unit: "number",
+    expression_token: "排序得分",
+    source_node_id: null,
+    source_label: null,
+    disambiguate_source: false,
+    supports_security_override: false,
+    description: "上游排序综合分",
+  };
 
-  function Editor({
-    initial,
-    ranked,
-    scored,
-  }: {
-    initial: NodeConfig;
-    ranked: boolean;
-    scored: boolean;
-  }) {
+  let saved: NodeConfig;
+  function Editor({ initial, availableFields }: { initial: NodeConfig; availableFields: AvailableField[] }) {
     const [config, setConfig] = useState<NodeConfig>(initial);
+    saved = config;
     return (
       <NodeForm
         config={config}
         catalog={catalog}
         inputs={[]}
+        editorContext={{ availableFields }}
         onChange={setConfig}
-        routeContext={{ ranked, scored }}
       />
     );
   }
@@ -735,95 +818,27 @@ it("按上游能力门控排序名次与得分选项，改线丢失能力时在�
   const compareStart = routeCfg([
     {
       kind: "compare",
-      left: { kind: "constant", value: 1 , unit: "number"},
+      left: fieldRefOperand("market", "last"),
       comparison: { operator: "le", threshold: constantOperand(2), upper: null },
     },
   ]);
 
-  const { rerender } = render(<Editor initial={compareStart} ranked={false} scored={false} />);
+  const { rerender } = render(<Editor initial={compareStart} availableFields={[baseMarketField]} />);
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
-  const openLeftOptions = () => {
-    const trigger = screen.getByRole("combobox", { name: "左侧类型" });
-    fireEvent.keyDown(trigger, { key: "ArrowDown" });
-    const names = screen.getAllByRole("option").map((el) => el.textContent ?? "");
-    fireEvent.keyDown(trigger, { key: "Escape" });
-    return names;
-  };
-  expect(openLeftOptions()).toEqual(["常量", "引用字段", "内联表达式", "公式输出", "集合统计"]);
+  expect(screen.queryByRole("button", { name: /排序名次/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /排序得分/ })).not.toBeInTheDocument();
 
-  rerender(<Editor initial={compareStart} ranked={true} scored={false} />);
-  expect(openLeftOptions()).toEqual(["常量", "引用字段", "内联表达式", "公式输出", "集合统计", "排序名次"]);
+  rerender(<Editor initial={compareStart} availableFields={[baseMarketField, rankField]} />);
+  expect(screen.getByRole("button", { name: /排序名次/ })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /排序得分/ })).not.toBeInTheDocument();
 
-  rerender(<Editor initial={compareStart} ranked={true} scored={true} />);
-  expect(openLeftOptions()).toEqual(["常量", "引用字段", "内联表达式", "公式输出", "集合统计", "排序名次", "排序得分"]);
-
-  cleanup();
-
-  const multiRule: NodeConfig = {
-    kind: "route",
-    match_mode: "exclusive",
-    show_other: true,
-    show_incomputable: false, unit_ids: [],
-    rules: [
-      {
-        port_id: "rule-1",
-        name: "均线达标",
-        custom_name: true, pass_mode: "every_match" as const,
-        condition: {
-          kind: "group",
-          combine: "all",
-          items: [
-            {
-              kind: "formula",
-              use: { ...emptyUse(), formula_id: "ma", outputs: ["均线"] },
-              comparisons: { 均线: { operator: "gt", threshold: constantOperand(10), upper: null } },
-              combine: "all",
-            },
-          ],
-        },
-      },
-      {
-        port_id: "rule-2",
-        name: "核心前二",
-        custom_name: true, pass_mode: "every_match" as const,
-        condition: {
-          kind: "group",
-          combine: "all",
-          items: [
-            {
-              kind: "compare",
-              left: { kind: "field", namespace: "sort", field: "rank", unit_scope: "current" },
-              comparison: { operator: "le", threshold: constantOperand(2), upper: null },
-            },
-            {
-              kind: "compare",
-              left: { kind: "field", namespace: "sort", field: "score", unit_scope: "current" },
-              comparison: { operator: "ge", threshold: constantOperand(60), upper: null },
-            },
-          ],
-        },
-      },
-    ],
-  };
-
-  const view = render(<Editor initial={multiRule} ranked={true} scored={true} />);
-  expect(view.queryByRole("alert")).not.toBeInTheDocument();
-
-  view.rerender(<Editor initial={multiRule} ranked={true} scored={false} />);
-  expect(view.getByRole("alert")).toHaveTextContent(/核心前二.*排序得分/);
-  const rule2Card = view.container.querySelector("[data-panel-rule='rule-2']") as HTMLElement;
-  expect(within(rule2Card).getByText("缺少排序得分")).toBeInTheDocument();
-
-  view.rerender(<Editor initial={multiRule} ranked={false} scored={false} />);
-  expect(view.getByRole("alert")).toHaveTextContent(/核心前二.*排序名次、排序得分/);
-  expect(within(rule2Card).getByText("缺少排序名次、排序得分")).toBeInTheDocument();
-
-  fireEvent.click(within(rule2Card).getByRole("button", { name: /^核心前二/ }));
-  expect(screen.getByRole("button", { name: /条件 1/ })).toHaveTextContent("缺少排序名次");
-  expect(screen.getByRole("button", { name: /条件 2/ })).toHaveTextContent("缺少排序得分");
-
-  fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
-  expect(screen.getByText(/上游未提供可用排序名次/)).toBeInTheDocument();
+  rerender(<Editor initial={compareStart} availableFields={[baseMarketField, rankField, scoreField]} />);
+  expect(screen.getByRole("button", { name: /排序名次/ })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /排序得分/ }));
+  expect(saved!.kind === "route" && saved!.rules[0]!.condition.items[0]).toMatchObject({
+    kind: "compare",
+    left: { kind: "field", namespace: "sort", field: "score" },
+  });
 });
 
 test("RouteForm 对后端返回的遮蔽、重复与区间矛盾警告在对应规则上展示并在清空后移除", () => {
@@ -834,12 +849,13 @@ test("RouteForm 对后端返回的遮蔽、重复与区间矛盾警告在对应�
     parameters: [{ name: "N", kind: "integer", default: 5, minimum: 1, maximum: 120 }],
     outputs: [{ name: "均线", kind: "number" }],
     archived: false,
+    builtin: false,
   };
   const makeUse = (n: number) => ({
     ...emptyUse(),
     formula_id: "ma",
     outputs: ["均线"],
-    parameters: { N: n },
+    parameters: { N: constantOperand(n) },
   });
   const makeGeRule = (port_id: string, name: string, n: number, threshold: number) => ({
     port_id,
@@ -938,32 +954,70 @@ test("RouteForm 对后端返回的遮蔽、重复与区间矛盾警告在对应�
 });
 
 it("公式选择器按所选输出自适应隐藏无 K 线输入并约束逐日事件为已收盘日线", async () => {
+  const noInputReq = {
+    mode: "none" as const,
+    uses_history: false,
+    uses_event_fields: false,
+    uses_dragon_board: false,
+    uses_position_fields: false,
+    minimum_bars: 0,
+  };
+  const klineReq = {
+    mode: "kline" as const,
+    uses_history: true,
+    uses_event_fields: false,
+    uses_dragon_board: false,
+    uses_position_fields: false,
+    minimum_bars: 1,
+  };
+  const dragonReq = {
+    mode: "closed_day" as const,
+    uses_history: false,
+    uses_event_fields: true,
+    uses_dragon_board: true,
+    uses_position_fields: false,
+    minimum_bars: 1,
+  };
+  const sealReq = {
+    mode: "closed_day" as const,
+    uses_history: true,
+    uses_event_fields: true,
+    uses_dragon_board: false,
+    uses_position_fields: false,
+    minimum_bars: 1,
+  };
   const turnover: Definition = {
     formula_id: "builtin-turnover-range",
     name: "行情技术 · 换手率",
     text: "实时换手:DYNAINFO(8)/CAPITAL*100;\n末根换手:V/CAPITAL*100;",
     parameters: [],
     outputs: [
-      { name: "实时换手", kind: "number" },
-      { name: "末根换手", kind: "number" },
+      { name: "实时换手", kind: "number", input_requirement: noInputReq },
+      { name: "末根换手", kind: "number", input_requirement: klineReq },
     ],
     archived: false,
+    builtin: true,
+    input_requirement: klineReq,
   };
   const dragon: Definition = {
     formula_id: "builtin-dragon-board",
     name: "行情指标 · 近期龙虎榜",
     text: "上榜次数:COUNT(上榜,DAYS);",
     parameters: [{ name: "DAYS", kind: "integer", default: 10, minimum: 1, maximum: 60 }],
-    outputs: [{ name: "上榜次数", kind: "number" }],
+    outputs: [{ name: "上榜次数", kind: "number", input_requirement: dragonReq }],
     archived: false,
+    builtin: true,
+    input_requirement: dragonReq,
   };
   const sealRatio: Definition = {
     formula_id: "builtin-seal-ratio",
     name: "行情技术 · 封成比",
     text: "封成比:收盘封单额/AMOUNT;",
     parameters: [],
-    outputs: [{ name: "封成比", kind: "number" }],
+    outputs: [{ name: "封成比", kind: "number", input_requirement: sealReq }],
     archived: false,
+    builtin: true,
+    input_requirement: sealReq,
   };
 
   let saved: NodeConfig;
@@ -981,15 +1035,17 @@ it("公式选择器按所选输出自适应隐藏无 K 线输入并约束逐日�
     <Editor
       initial={routeCfg([
         {
-          kind: "formula",
-          combine: "all",
-          use: {
-            formula_id: turnover.formula_id,
-            outputs: ["实时换手"],
-            parameters: {},
-            inputs: { period: "5m", adjustment: "forward", include_in_progress: true, window: 60 },
-          },
-          comparisons: { 实时换手: { operator: "gt", threshold: constantOperand(1), upper: null } },
+          kind: "compare",
+          left: formulaOperand(
+            {
+              formula_id: turnover.formula_id,
+              outputs: ["实时换手"],
+              parameters: {},
+              inputs: { period: "5m", adjustment: "forward", include_in_progress: true, window: 60 },
+            },
+            "实时换手",
+          ),
+          comparison: { operator: "gt", threshold: constantOperand(1), upper: null },
         },
       ])}
     />,
@@ -998,19 +1054,23 @@ it("公式选择器按所选输出自适应隐藏无 K 线输入并约束逐日�
   expect(screen.queryByRole("button", { name: /K 线输入/ })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /已收盘日线输入/ })).not.toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("checkbox", { name: "末根换手" }));
+  await selectOption(screen.getByRole("combobox", { name: "左侧 公式输出" }), "末根换手");
   expect(screen.getByRole("button", { name: /K 线输入/ })).toBeInTheDocument();
 
-  await selectOption(screen.getByRole("combobox", { name: "公式" }), /近期龙虎榜/);
+  await selectOption(screen.getByRole("combobox", { name: "左侧 选择公式" }), /近期龙虎榜/);
   expect(saved!).toMatchObject({
     rules: [
       {
         condition: {
           items: [
             {
-              use: {
-                formula_id: dragon.formula_id,
-                inputs: { period: "day", include_in_progress: false, window: 60 },
+              kind: "compare",
+              left: {
+                kind: "formula",
+                use: {
+                  formula_id: dragon.formula_id,
+                  inputs: { period: "day", include_in_progress: false, window: 60 },
+                },
               },
             },
           ],
@@ -1020,30 +1080,32 @@ it("公式选择器按所选输出自适应隐藏无 K 线输入并约束逐日�
   });
   const closedDayTrigger = screen.getByRole("button", { name: /已收盘日线输入/ });
   fireEvent.click(closedDayTrigger);
-  expect(screen.getByRole("combobox", { name: "周期" })).toBeDisabled();
-  expect(screen.getByLabelText("窗口根数")).toHaveValue("60");
-  expect(screen.queryByRole("radiogroup", { name: "复权" })).not.toBeInTheDocument();
-  expect(screen.queryByLabelText("包含未完成的当前 K 线")).not.toBeInTheDocument();
+  expect(screen.getByRole("combobox", { name: "左侧 K 线周期" })).toBeDisabled();
+  expect(screen.getByLabelText("左侧 窗口根数")).toHaveValue("60");
+  expect(screen.queryByRole("radiogroup", { name: "左侧 复权方式" })).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("左侧 含进行中 K 线")).not.toBeInTheDocument();
   expect(screen.getByText(/龙虎榜最多回看 60 个交易日/)).toBeInTheDocument();
 
-  await selectOption(screen.getByRole("combobox", { name: "公式" }), /封成比/);
-  expect(screen.getByRole("radiogroup", { name: "复权" })).toBeInTheDocument();
-  expect(screen.queryByLabelText("包含未完成的当前 K 线")).not.toBeInTheDocument();
+  await selectOption(screen.getByRole("combobox", { name: "左侧 选择公式" }), /封成比/);
+  expect(screen.getByRole("radiogroup", { name: "左侧 复权方式" })).toBeInTheDocument();
+  expect(screen.queryByLabelText("左侧 含进行中 K 线")).not.toBeInTheDocument();
   cleanup();
 
   render(
     <Editor
       initial={routeCfg([
         {
-          kind: "formula",
-          combine: "all",
-          use: {
-            formula_id: dragon.formula_id,
-            outputs: ["上榜次数"],
-            parameters: { DAYS: 10 },
-            inputs: { period: "5m", adjustment: "none", include_in_progress: true, window: 30 },
-          },
-          comparisons: { 上榜次数: { operator: "ge", threshold: constantOperand(1), upper: null } },
+          kind: "compare",
+          left: formulaOperand(
+            {
+              formula_id: dragon.formula_id,
+              outputs: ["上榜次数"],
+              parameters: { DAYS: constantOperand(10) },
+              inputs: { period: "5m", adjustment: "none", include_in_progress: true, window: 30 },
+            },
+            "上榜次数",
+          ),
+          comparison: { operator: "ge", threshold: constantOperand(1), upper: null },
         },
       ])}
     />,
@@ -1056,14 +1118,14 @@ it("公式选择器按所选输出自适应隐藏无 K 线输入并约束逐日�
     rules: [
       {
         condition: {
-          items: [{ use: { inputs: { period: "day", include_in_progress: false, window: 30 } } }],
+          items: [{ kind: "compare", left: { kind: "formula", use: { inputs: { period: "day", include_in_progress: false, window: 30 } } } }],
         },
       },
     ],
   });
 });
 
-it("信号类输出统一使用「是 / 否」判断，多信号与追加信号均默认「是」，数值比较也同步切换", async () => {
+it("信号类输出统一使用「是 / 否」判断并默认「是」，切回数值输出时同步恢复比较符", async () => {
   const limitStatus: Definition = {
     formula_id: "builtin-limit-status",
     name: "行情技术 · 涨停状态",
@@ -1075,16 +1137,16 @@ it("信号类输出统一使用「是 / 否」判断，多信号与追加信号�
       { name: "当前涨停", kind: "signal" },
     ],
     archived: false,
+    builtin: true,
   };
   let saved: NodeConfig;
   function Editor() {
     const [config, setConfig] = useState<NodeConfig>(
       routeCfg([
         {
-          kind: "formula",
-          combine: "all",
-          use: { ...emptyUse(), formula_id: "macd", outputs: ["DIF"], parameters: { N: 12 } },
-          comparisons: { DIF: { operator: "gt", threshold: constantOperand(0), upper: null } },
+          kind: "compare",
+          left: formulaOperand({ ...emptyUse(), formula_id: "macd", outputs: ["DIF"], parameters: { N: constantOperand(12) } }, "DIF"),
+          comparison: { operator: "gt", threshold: constantOperand(0), upper: null },
         },
       ]),
     );
@@ -1101,40 +1163,12 @@ it("信号类输出统一使用「是 / 否」判断，多信号与追加信号�
   render(<Editor />);
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
 
-  await selectOption(screen.getByRole("combobox", { name: "公式" }), /涨停状态/);
-  expect(screen.queryByRole("combobox", { name: "收盘涨停 比较符" })).not.toBeInTheDocument();
-  const closeGroup = screen.getByRole("radiogroup", { name: "收盘涨停 信号判断" });
-  expect(within(closeGroup).getByRole("radio", { name: "是" })).toHaveAttribute("aria-checked", "true");
-
-  fireEvent.click(screen.getByRole("checkbox", { name: "开盘涨停 · 信号" }));
-  const openGroup = screen.getByRole("radiogroup", { name: "开盘涨停 信号判断" });
-  expect(within(openGroup).getByRole("radio", { name: "是" })).toHaveAttribute("aria-checked", "true");
-  fireEvent.click(within(openGroup).getByRole("radio", { name: "否" }));
-
-  expect(saved!).toMatchObject({
-    rules: [
-      {
-        name: "涨停状态.收盘涨停、开盘涨停 · 收盘涨停 = 是 且 开盘涨停 = 否",
-        condition: {
-          items: [
-            {
-              kind: "formula",
-              use: { formula_id: "builtin-limit-status", outputs: ["收盘涨停", "开盘涨停"] },
-              comparisons: {
-                收盘涨停: { operator: "eq", threshold: { kind: "constant", value: 1 , unit: "number"}, upper: null },
-                开盘涨停: { operator: "eq", threshold: { kind: "constant", value: 0 , unit: "number"}, upper: null },
-              },
-            },
-          ],
-        },
-      },
-    ],
-  });
-
-  fireEvent.click(within(screen.getByRole("radiogroup", { name: "条件形式" })).getByRole("radio", { name: "数值比较" }));
+  await selectOption(screen.getByRole("combobox", { name: "左侧 选择公式" }), /涨停状态/);
   expect(screen.queryByRole("combobox", { name: "比较 比较符" })).not.toBeInTheDocument();
-  const compareSignalGroup = screen.getByRole("radiogroup", { name: "比较 信号判断" });
-  fireEvent.click(within(compareSignalGroup).getByRole("radio", { name: "否" }));
+  const signalGroup = screen.getByRole("radiogroup", { name: "比较 信号判断" });
+  expect(within(signalGroup).getByRole("radio", { name: "是" })).toHaveAttribute("aria-checked", "true");
+  fireEvent.click(within(signalGroup).getByRole("radio", { name: "否" }));
+
   expect(saved!).toMatchObject({
     rules: [
       {
@@ -1143,8 +1177,8 @@ it("信号类输出统一使用「是 / 否」判断，多信号与追加信号�
           items: [
             {
               kind: "compare",
-              left: { kind: "formula", output: "收盘涨停" },
-              comparison: { operator: "eq", threshold: { kind: "constant", value: 0 , unit: "number"}, upper: null },
+              left: { kind: "formula", output: "收盘涨停", use: { formula_id: "builtin-limit-status", outputs: ["收盘涨停"] } },
+              comparison: { operator: "eq", threshold: { kind: "constant", value: 0, unit: "number" }, upper: null },
             },
           ],
         },
@@ -1152,7 +1186,25 @@ it("信号类输出统一使用「是 / 否」判断，多信号与追加信号�
     ],
   });
 
-  await selectOption(screen.getByRole("combobox", { name: "左侧 公式" }), "MACD");
+  await selectOption(screen.getByRole("combobox", { name: "左侧 公式输出" }), "开盘涨停（信号）");
+  expect(saved!).toMatchObject({
+    rules: [
+      {
+        name: "涨停状态.开盘涨停 = 否",
+        condition: {
+          items: [
+            {
+              kind: "compare",
+              left: { kind: "formula", output: "开盘涨停", use: { formula_id: "builtin-limit-status", outputs: ["开盘涨停"] } },
+              comparison: { operator: "eq", threshold: { kind: "constant", value: 0, unit: "number" }, upper: null },
+            },
+          ],
+        },
+      },
+    ],
+  });
+
+  await selectOption(screen.getByRole("combobox", { name: "左侧 选择公式" }), "MACD");
   expect(screen.getByRole("combobox", { name: "比较 比较符" })).toBeInTheDocument();
   expect(screen.queryByRole("radiogroup", { name: "比较 信号判断" })).not.toBeInTheDocument();
 });
@@ -1189,7 +1241,7 @@ it("买入节点与持仓节点支持同时勾选实盘与模拟单元并展示�
     action: "buy",
     unit_scope: "fixed",
     unit_ids: [],
-    sizing: { mode: "fixed_shares", shares: 200, direction: "both", min_delta_unit: "amount" },
+    sizing: { mode: "fixed_shares", value: constantOperand(200, "shares"), direction: "both", min_delta_unit: "amount" },
     rule: {
       priority: 0,
       pricing: { mode: "ask", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0" },
@@ -1218,14 +1270,14 @@ it("买入节点与持仓节点支持同时勾选实盘与模拟单元并展示�
     kind: "trade",
     action: "rebalance",
     unit_ids: ["u-live", "u-sim"],
-    sizing: { mode: "target_shares", shares: 200 },
+    sizing: { mode: "target_weight_pct", value: constantOperand(0.1, "percent") },
   });
   fireEvent.click(screen.getByRole("radio", { name: "卖出" }));
   expect(savedBuy).toMatchObject({
     kind: "trade",
     action: "sell",
     unit_ids: ["u-live", "u-sim"],
-    sizing: { mode: "all", shares: null },
+    sizing: { mode: "all", value: null },
   });
   unmount();
 
@@ -1248,7 +1300,7 @@ it("交易节点支持切换全部数量方式、调仓方向与最小差额，�
     action: "buy",
     unit_scope: "fixed",
     unit_ids: ["u1"],
-    sizing: { mode: "fixed_shares", shares: 200, value: { kind: "constant", value: 200, unit: "shares" }, direction: "both", min_delta_unit: "amount" },
+    sizing: { mode: "fixed_shares", value: { kind: "constant", value: 200, unit: "shares" }, direction: "both", min_delta_unit: "amount" },
     max_buy_count: null,
     rule: {
       priority: 0,
@@ -1319,7 +1371,7 @@ it("交易节点支持切换全部数量方式、调仓方向与最小差额，�
   unmount();
 });
 
-it("指定股票表单支持添加、去重校验和移除，条件分流按上游来源能力开放来源策略命中数", () => {
+it("指定股票表单支持添加、去重校验和移除，条件分流按上游可用字段目录开放来源策略命中数", async () => {
   let savedSec: NodeConfig = { kind: "securities", securities: [] };
   function SecuritiesEditor() {
     const [config, setConfig] = useState<NodeConfig>(savedSec);
@@ -1343,23 +1395,35 @@ it("指定股票表单支持添加、去重校验和移除，条件分流按上�
   const compareCfg = routeCfg([
     {
       kind: "compare",
-      left: { kind: "constant", value: 1 , unit: "number"},
+      left: fieldRefOperand("market", "last"),
       comparison: { operator: "ge", threshold: constantOperand(2), upper: null },
     },
   ]);
+  const hitCountField: AvailableField = {
+    namespace: "source",
+    field: "strategy_hit_count",
+    label: "来源策略命中数",
+    display_label: "来源策略命中数",
+    category: "source",
+    unit: "number",
+    expression_token: "来源策略命中数",
+    source_node_id: null,
+    source_label: null,
+    disambiguate_source: false,
+    supports_security_override: false,
+    description: "上游选股策略命中次数",
+  };
   render(
     <NodeForm
       config={compareCfg}
       catalog={catalog}
       inputs={[]}
-      routeContext={{ ranked: false, scored: false, hasStrategyHitCount: true }}
+      editorContext={{ availableFields: [hitCountField] }}
       onChange={vi.fn()}
     />,
   );
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
-  const trigger = screen.getByRole("combobox", { name: "左侧类型" });
-  fireEvent.keyDown(trigger, { key: "ArrowDown" });
-  expect(screen.getAllByRole("option").map((el) => el.textContent ?? "")).toContain("来源策略命中数");
+  expect(screen.getByRole("button", { name: /来源策略命中数/ })).toBeInTheDocument();
 });
 
 it("触发入口支持多时刻每日调度、默认收起执行期限并在纯选股路径隐藏计划有效期", async () => {
@@ -1388,13 +1452,13 @@ it("触发入口支持多时刻每日调度、默认收起执行期限并在纯�
 
   // 切换到交易日指定时刻并添加多个时刻（含重复时刻提示）
   await selectOption(screen.getByRole("combobox", { name: "调度模式" }), "交易日指定时刻");
-  expect(latest).toMatchObject({ schedule: { mode: "daily", times: ["09:30:00"] } });
+  expect(latest).toMatchObject({ schedule: { mode: "daily", times: ["09:26:00"] } });
   fireEvent.click(screen.getByRole("button", { name: "添加时刻" }));
-  expect(latest).toMatchObject({ schedule: { mode: "daily", times: ["09:30:00", "14:50:00"] } });
-  fireEvent.change(screen.getByLabelText("每日指定时刻 2"), { target: { value: "09:30:00" } });
+  expect(latest).toMatchObject({ schedule: { mode: "daily", times: ["09:26:00", "14:50:00"] } });
+  fireEvent.change(screen.getByLabelText("每日指定时刻 2"), { target: { value: "09:26:00" } });
   expect(screen.getByText(/重复时刻按精确到秒去重/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "删除时刻 2" }));
-  expect(latest).toMatchObject({ schedule: { mode: "daily", times: ["09:30:00"] } });
+  expect(latest).toMatchObject({ schedule: { mode: "daily", times: ["09:26:00"] } });
   unmount();
 
   // 含交易节点路径展示计划有效期
@@ -1465,7 +1529,7 @@ it("定价规则支持对手/同侧/最新/字段/公式与金额比例偏移，
     action: "buy",
     unit_scope: "fixed",
     unit_ids: ["u1"],
-    sizing: { mode: "fixed_shares", shares: 200, direction: "both", min_delta_unit: "amount" },
+    sizing: { mode: "fixed_shares", value: constantOperand(200, "shares"), direction: "both", min_delta_unit: "amount" },
     rule: {
       priority: 0,
       pricing: { mode: "previous_close", rank: null, price: null, value: null, offset_mode: "none", offset_value: "0" },

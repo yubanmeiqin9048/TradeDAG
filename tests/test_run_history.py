@@ -15,7 +15,13 @@ def test_history_keeps_original_revision_formula_and_members_after_reopen(tmp_pa
         shared = node("shared", source("auction_long"))
         sort = node(
             "sort",
-            {"kind": "sort", "method": "single", "terms": [{"use": use, "direction": "descending", "weight": 1}]},
+            {
+                "kind": "sort",
+                "method": "single",
+                "terms": [
+                    {"value": {"kind": "formula", "use": use, "output": "值"}, "direction": "descending", "weight": 1}
+                ],
+            },
         )
         first = node("first", {"kind": "trigger", "name": "原入口"})
         second = node("second", {"kind": "trigger", "name": "另一入口"})
@@ -80,12 +86,9 @@ def test_history_keeps_original_revision_formula_and_members_after_reopen(tmp_pa
             (snapshot_id,) = result["snapshot_ids"]
             snapshot = s.call("GET", f"snapshots/{snapshot_id}")
             assert (snapshot["run_id"], snapshot["definition"]["text"]) == (run["run_id"], f"值:{value};")
-            members = s.call("GET", f"results/{result['result_id']}/members?offset=1&limit=1")
-            assert members["total"] == 2
-            assert members["items"][0]["outputs"] == {snapshot_id: {"值": value}}
             port_members = s.call("GET", f"{run_path}/nodes/sort/ports/out/members?offset=1&limit=1")
             assert port_members["total"] == 2
-            assert port_members["items"] == members["items"]
+            assert port_members["items"][0]["outputs"] == {snapshot_id: {"值": value}}
 
         missing_port = s.http.get(f"runs/{first_run['run_id']}/nodes/sort/ports/nonexistent")
         assert missing_port.status_code == 404
@@ -128,12 +131,9 @@ def test_port_results_preserve_zero_hit_fanout_and_entry_isolation_after_reopen(
                             "combine": "all",
                             "items": [
                                 {
-                                    "kind": "formula",
-                                    "use": use,
-                                    "comparisons": {
-                                        "值": {"operator": "ge", "threshold": {"kind": "constant", "value": 1}}
-                                    },
-                                    "combine": "all",
+                                    "kind": "compare",
+                                    "left": {"kind": "formula", "use": use, "output": "值"},
+                                    "comparison": {"operator": "ge", "threshold": {"kind": "constant", "value": 1}},
                                 }
                             ],
                         },
@@ -155,12 +155,9 @@ def test_port_results_preserve_zero_hit_fanout_and_entry_isolation_after_reopen(
                             "combine": "all",
                             "items": [
                                 {
-                                    "kind": "formula",
-                                    "use": use,
-                                    "comparisons": {
-                                        "值": {"operator": "gt", "threshold": {"kind": "constant", "value": 100}}
-                                    },
-                                    "combine": "all",
+                                    "kind": "compare",
+                                    "left": {"kind": "formula", "use": use, "output": "值"},
+                                    "comparison": {"operator": "gt", "threshold": {"kind": "constant", "value": 100}},
                                 }
                             ],
                         },

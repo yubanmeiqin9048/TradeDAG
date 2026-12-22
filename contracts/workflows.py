@@ -19,7 +19,6 @@ from .formulas import (
     ConditionNode,
     ConstantValue,
     FieldRefValue,
-    FormulaCondition,
     FormulaOutputValue,
     FormulaUse,
     SetStatKind,
@@ -28,6 +27,7 @@ from .formulas import (
     ValueSpec,
     ValueUnit,
     iter_conditions,
+    iter_value_spec_uses,
 )
 from .ledger import TradingEnvironment
 from .runtime import ReadTx
@@ -268,11 +268,11 @@ __all_reexports__ = (
     Condition,
     ConditionGroup,
     ConditionNode,
-    FormulaCondition,
     SetStatKind,
     SetStatSummary,
     SetStatValue,
     iter_conditions,
+    iter_value_spec_uses,
 )
 
 ROUTE_OTHER_PORT_ID = "other"
@@ -368,7 +368,7 @@ class ComputedFormulaOutputs:
         Field(description="可选的输出重命名映射（原输出名 -> 自定义字段名）；未指定时沿用原输出名"),
     ] = field(default_factory=dict)
     fallback: Annotated[
-        ValueSpec | float | None,
+        ValueSpec | None,
         Field(description="单股输入缺失时的显式替代值；不得掩盖公共行情故障"),
     ] = None
     kind: Annotated[Literal["formula_outputs"], Field(description="多输出公式计算项类型标记")] = "formula_outputs"
@@ -408,25 +408,12 @@ class SetNode:
 @dataclass(frozen=True)
 class SortTerm:
     """
-    排序依据（统一 ValueSpec 或兼容公式引用）、方向和非负权重；权重为零不触发计算。
+    排序依据（统一 ValueSpec）、方向和非负权重；权重为零不触发计算。
     """
 
-    use: FormulaUse | None = None
+    value: Annotated[ValueSpec, Field(description="排序依据（字段、内联表达式、计算结果或公式输出）")]
     direction: Literal["ascending", "descending"] = "descending"
     weight: float = 1.0
-    value: Annotated[ValueSpec | None, Field(description="排序依据（字段、内联表达式、计算结果或公式输出）")] = None
-
-
-def sort_term_value(term: SortTerm) -> ValueSpec | None:
-    """
-    将排序项统一规范为 ValueSpec；同时兼容历史 FormulaUse 字段。
-    """
-    if term.value is not None:
-        return term.value
-    if term.use is not None:
-        output = term.use.outputs[0] if len(term.use.outputs) == 1 else None
-        return FormulaOutputValue(term.use, output)
-    return None
 
 
 @dataclass(frozen=True)
@@ -591,10 +578,6 @@ class TradeSizing:
             )
         ),
     ]
-    shares: Annotated[
-        int | None,
-        Field(description="兼容固定股数或目标股数整型简写；同时存在 value 时优先使用 value"),
-    ] = None
     value: Annotated[
         ValueSpec | None,
         Field(description="数量、金额或比例值来源（固定值、字段、表达式或公式输出）；all 与 remaining_quota 为空"),
@@ -613,15 +596,91 @@ class TradeSizing:
     ] = "amount"
 
 
-def trade_sizing_value(sizing: TradeSizing) -> ValueSpec | None:
+def default_trade_sizing(action: TradeAction, mode: TradeSizingMode | None = None) -> TradeSizing:
     """
-    将交易数量配置规范为统一 ValueSpec；同时兼容 shares 整型简写。
+    返回指定交易操作及数量方式的规范默认 TradeSizing 模板，供后端目录与前端编辑器共享单一事实来源。
     """
-    if sizing.value is not None:
-        return sizing.value
-    if sizing.shares is not None:
-        return ConstantValue(float(sizing.shares), "shares")
-    return None
+    resolved: TradeSizingMode
+    if mode is None:
+        resolved = "fixed_shares" if action == "buy" else "all" if action == "sell" else "target_weight_pct"
+    else:
+        resolved = mode
+    if resolved == "all":
+        return TradeSizing("all")
+    if resolved == "remaining_quota":
+        return TradeSizing("remaining_quota")
+    if resolved == "fixed_shares":
+        return TradeSizing("fixed_shares", value=ConstantValue(100.0, "shares"))
+    if resolved == "fixed_amount":
+        return TradeSizing("fixed_amount", value=ConstantValue(10000.0, "yuan"))
+    if resolved == "available_cash_pct":
+        return TradeSizing("available_cash_pct", value=ConstantValue(0.2, "percent"))
+    if resolved == "total_assets_pct":
+        return TradeSizing("total_assets_pct", value=ConstantValue(0.1, "percent"))
+    if resolved == "equal_batch":
+        return TradeSizing("equal_batch", value=ConstantValue(1.0, "percent"))
+    if resolved == "position_pct":
+        return TradeSizing("position_pct", value=ConstantValue(0.5, "percent"))
+    if resolved == "sellable_pct":
+        return TradeSizing("sellable_pct", value=ConstantValue(1.0, "percent"))
+    if resolved == "target_shares":
+        return TradeSizing("target_shares", value=ConstantValue(100.0, "shares"))
+    if resolved == "target_value":
+        return TradeSizing("target_value", value=ConstantValue(10000.0, "yuan"))
+    if resolved == "equal_weight_batch":
+        return TradeSizing("equal_weight_batch", value=ConstantValue(0.8, "percent"))
+    return TradeSizing("target_weight_pct", value=ConstantValue(0.1, "percent"))
+
+
+def default_pricing_for_mode(mode: PricingMode) -> Pricing:
+    """
+    返回指定定价方式的默认 Pricing 模板，供前后端共享。
+    """
+    if mode in BOOK_PRICING_MODES:
+        return Pricing(mode, rank=1)
+    if mode == "fixed":
+        return Pricing("fixed", price=Decimal("10.00"))
+    if mode == "field":
+        return Pricing("field", value=FieldRefValue("market", "last"))
+    if mode == "formula":
+        from .data import InputSpec
+
+        return Pricing(
+            "formula",
+            value=FormulaOutputValue(FormulaUse("", (), {}, InputSpec("day", "none", False, 120)), None),
+        )
+    return Pricing(mode)
+
+
+def default_schedule_for_mode(
+    mode: Literal["manual", "daily", "interval", "watchlist_event", "order_event"],
+) -> EntrySchedule:
+    """
+    返回指定触发调度模式的默认 EntrySchedule 模板。
+    """
+    if mode == "manual":
+        return ManualSchedule("manual")
+    if mode == "daily":
+        return DailySchedule("daily", ("09:26:00",))
+    if mode == "interval":
+        return IntervalSchedule("interval", 60, (ScheduleWindow("09:30:00", "11:30:00"),))
+    if mode == "watchlist_event":
+        return WatchlistEventSchedule("watchlist_event", "", "joined")
+    return OrderEventSchedule("order_event", "each_fill")
+
+
+def default_trade_node(action: TradeAction = "buy") -> TradeNode:
+    """
+    构造指定交易操作的规范默认 TradeNode。
+    """
+    return TradeNode(
+        "trade",
+        action,
+        "fixed" if action == "buy" else "inherit",
+        (),
+        default_trade_sizing(action),
+        TradeRule(0, default_trade_pricing(action)),
+    )
 
 
 @dataclass(frozen=True)
@@ -659,7 +718,9 @@ class TradeNode:
         tuple[str, ...],
         Field(description="unit_scope 为 fixed 时待独立规划的交易单元标识列表，支持实盘与虚拟混选"),
     ] = ()
-    sizing: Annotated[TradeSizing, Field(description="交易数量设置")] = TradeSizing("fixed_shares", 100)
+    sizing: Annotated[TradeSizing, Field(description="交易数量设置")] = TradeSizing(
+        "fixed_shares", value=ConstantValue(100.0, "shares")
+    )
     rule: Annotated[
         TradeRule,
         Field(description="交易委托规则：含优先级、报价方式、确认方式及集合竞价与预提交开关"),
@@ -1216,25 +1277,21 @@ class ComparisonMeasurement:
 @dataclass(frozen=True)
 class ConditionEvaluation:
     """
-    单个条件组或叶子条件的三值求值快照，明确区分满足、明确不满足、不可计算与未求值（短路）。
+    单个条件组或比较条件的三值求值快照，明确区分满足、明确不满足、不可计算与未求值（短路）。
     """
 
-    kind: Annotated[Literal["group", "formula", "compare"], Field(description="对应条件节点类型")]
+    kind: Annotated[Literal["group", "compare"], Field(description="对应条件节点类型")]
     status: Annotated[
         ConditionStatus,
         Field(
             description="求值状态：matched（满足）、not_matched（明确不满足）、not_computable（不可计算）、not_evaluated（未求值）"
         ),
     ]
-    combine: Annotated[Literal["all", "any"] | None, Field(description="条件组或多输出公式的组合方式")] = None
+    combine: Annotated[Literal["all", "any"] | None, Field(description="条件组的组合方式")] = None
     items: Annotated[
         tuple[ConditionEvaluation, ...],
         Field(description="条件组各子项的求值结果，与配置顺序一一对应；被短路项标记为 not_evaluated"),
     ] = ()
-    outputs: Annotated[
-        dict[str, ConditionStatus],
-        Field(description="多输出公式各选定输出的求值状态；被短路输出标记为 not_evaluated"),
-    ] = field(default_factory=dict)
     problem: Annotated[
         Problem | None,
         Field(description="本项不可计算的原始原因；仅状态为 not_computable 时记录"),
@@ -1243,14 +1300,6 @@ class ConditionEvaluation:
         ComparisonMeasurement | None,
         Field(description="数值比较条件的两侧实测值快照；未求值或非 compare 节点为空"),
     ] = None
-    output_measurements: Annotated[
-        dict[str, ComparisonMeasurement],
-        Field(description="多输出公式各已求值输出的两侧实测值快照；被短路输出不记录"),
-    ] = field(default_factory=dict)
-    output_problems: Annotated[
-        dict[str, Problem],
-        Field(description="按输出名保留各不可计算原因，即使其他输出已决定组合结果"),
-    ] = field(default_factory=dict)
 
 
 @with_config(ConfigDict(extra="forbid"))

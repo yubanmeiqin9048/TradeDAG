@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
-import { renderWithQuery as render } from "@/test/router";
+import { renderWithRouter as render } from "@/test/router";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -30,6 +30,7 @@ const DEVIATION_FORMULA: Definition = {
   parameters: [{ name: "BASE", kind: "number", default: 10, minimum: 0.01, maximum: 10000 }],
   outputs: [{ name: "偏离率", kind: "number" }],
   archived: false,
+  builtin: true,
 };
 
 const CATALOG: Catalog = {
@@ -227,7 +228,7 @@ describe("Ticket #270 ComputeNode 与批量试算 UI", () => {
             use: {
               formula_id: DEVIATION_FORMULA.formula_id,
               outputs: ["偏离率"],
-              parameters: { BASE: 10 },
+              parameters: { BASE: constantOperand(10) },
               inputs: defaultInputs(),
             },
             output: "偏离率",
@@ -250,7 +251,7 @@ describe("Ticket #270 ComputeNode 与批量试算 UI", () => {
     expect(
       latest.fields[0]?.kind === "field" &&
         latest.fields[0].value.kind === "formula" &&
-        typeof latest.fields[0].value.use.parameters.BASE !== "number",
+        latest.fields[0].value.use.parameters.BASE?.kind === "field",
     ).toBe(true);
 
     // 展开节点试算并执行试算

@@ -5,11 +5,12 @@ import { createContext, useCallback, useContext, useMemo, useState, type ReactNo
 
 import {
   ACCOUNT_TOPICS,
+  ORDER_TOPICS,
   batchQueryOptions,
   orderQueryOptions,
   planQueryOptions,
   queryKeys,
-  unitsPageQueryOptions,
+  unitDetailQueryOptions,
 } from "@/api/queries";
 import { api, type Order, type Plan, type Position, type Unit } from "@/api/resources";
 import { EnvironmentPill } from "@/components/environment-pill";
@@ -24,7 +25,7 @@ import { toast } from "@/components/ui/toast";
 import { useCommand } from "@/hooks/use-command";
 import { subtractDecimal } from "@/lib/decimal";
 import { UNKNOWN, beijingDateTime, decimal, shares, shortId, yuan } from "@/lib/format";
-import { ACCEPTANCE, RUN_STATUS, SEND_STATE, SIDE, pricingText } from "@/lib/labels";
+import { ACCEPTANCE, RUN_STATUS, SEND_STATE, SIDE, orderTerminationLabel, pricingText } from "@/lib/labels";
 import { workbenchQueryOptions } from "@/lib/query";
 import { useOrigin } from "@/lib/return-link";
 import { cn } from "@/lib/utils";
@@ -340,7 +341,7 @@ function OrderPeekContent({
     workbenchQueryOptions({
       queryKey: queryKeys.orders.fills(orderId, 10),
       queryFn: (signal) => api.fills(orderId, { limit: 10 }, signal),
-      topics: ["orders"],
+      topics: ORDER_TOPICS,
     }),
   );
   const queryOrder = useCommand(api.queryOrder);
@@ -348,8 +349,9 @@ function OrderPeekContent({
 
   const full = fullPage({ kind: "order", id: orderId }, useOrigin());
   const recon = order ? RECON[order.reconciliation] : undefined;
-  const isUnknown = order?.send_state === "possibly_sent" && order.acceptance === "unknown";
-  const needsEvidence = order?.reconciliation === "needs_evidence";
+  const isUnknown = Boolean(order?.actions?.is_unknown);
+  const canQuery = Boolean(order?.actions?.can_query);
+  const canAddEvidence = Boolean(order?.actions?.can_add_evidence);
 
   const handleQuery = async () => {
     if (!order) return;
@@ -410,6 +412,12 @@ function OrderPeekContent({
               <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 rounded-lg border border-border-soft bg-inset/50 p-3.5">
                 <PeekKv label="发送态" value={SEND_STATE[order.send_state]} />
                 <PeekKv label="受理态" value={ACCEPTANCE[order.acceptance]} />
+                <PeekKv label="终态" value={orderTerminationLabel(order.termination, order.filled_shares)} />
+                <PeekKv
+                  label="剩余股数"
+                  value={order.remaining_shares != null ? `${shares(order.remaining_shares)} 股` : UNKNOWN}
+                  mono
+                />
                 <PeekKv
                   label="成交股数"
                   value={
@@ -474,7 +482,7 @@ function OrderPeekContent({
             </PeekSection>
 
             <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-border-soft pt-3">
-              {(isUnknown || order.reconciliation === "tracking" || needsEvidence) && (
+              {canQuery && (
                 <Button
                   size="sm"
                   variant={isUnknown ? "primary" : "secondary"}
@@ -486,8 +494,13 @@ function OrderPeekContent({
                   查询原单状态
                 </Button>
               )}
-              {needsEvidence && (
-                <Button size="sm" variant="primary" onClick={() => setEvidenceOpen(true)} className="gap-1.5">
+              {canAddEvidence && (
+                <Button
+                  size="sm"
+                  variant={isUnknown ? "secondary" : "primary"}
+                  onClick={() => setEvidenceOpen(true)}
+                  className="gap-1.5"
+                >
                   <ShieldAlert className="size-3.5" />
                   补录券商证据
                 </Button>
@@ -518,7 +531,7 @@ function OrderPeekContent({
 }
 
 function UnitPeekContent({ unitId, onClose }: { unitId: string; onClose: () => void }) {
-  const unitsQuery = useQuery(unitsPageQueryOptions({ limit: 200 }, { topics: ACCOUNT_TOPICS }));
+  const unitQuery = useQuery(unitDetailQueryOptions(unitId));
   const positionsQuery = useQuery(
     workbenchQueryOptions({
       queryKey: queryKeys.units.positions(unitId, 50),
@@ -527,7 +540,7 @@ function UnitPeekContent({ unitId, onClose }: { unitId: string; onClose: () => v
     }),
   );
 
-  const unit: Unit | undefined = unitsQuery.data?.items.find((u) => u.unit_id === unitId);
+  const unit: Unit | undefined = unitQuery.data;
   const positions: Position[] = (positionsQuery.data?.items ?? []).filter((p) => p.shares > 0);
   const from = useOrigin();
   const full = fullPage({ kind: "unit", id: unitId }, from);
@@ -557,8 +570,8 @@ function UnitPeekContent({ unitId, onClose }: { unitId: string; onClose: () => v
       </SheetHeader>
 
       <SheetBody className="flex flex-col gap-5 p-5">
-        {unitsQuery.error && <ErrorBanner error={unitsQuery.error} />}
-        {unitsQuery.isPending && !unit ? (
+        {unitQuery.error && <ErrorBanner error={unitQuery.error} />}
+        {unitQuery.isPending && !unit ? (
           <div className="space-y-3">
             <Skeleton className="h-20 w-full" />
             <Skeleton className="h-28 w-full" />

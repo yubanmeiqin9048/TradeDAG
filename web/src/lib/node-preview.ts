@@ -5,11 +5,16 @@
  * - 交易节点数量/仓位规则的完整只读说明；
  * - 当前修订覆盖该节点的最近一轮匹配。
  */
-import type { Definition, GraphNode, Run } from "@/api/resources";
+import type {
+  Definition,
+  GraphNode,
+  Run,
+  TradeSizing as TradeSizingOutput,
+  ValueSpecOutput,
+} from "@/api/resources";
 import {
   ROUTE_INCOMPUTABLE_PORT_ID,
   ROUTE_OTHER_PORT_ID,
-  tradeSizingValue,
   type ConditionGroup,
   type Edge,
   type Graph,
@@ -146,15 +151,27 @@ export function computeNodeLineage(
   };
 }
 
-function collectFormulaIdsFromOperand(op: NumericOperand | ValueSpec | null | undefined, out: Set<string>): void {
+function collectFormulaIdsFromOperand(
+  op: NumericOperand | ValueSpec | ValueSpecOutput | null | undefined,
+  out: Set<string>,
+): void {
   if (!op) return;
-  if (op.kind === "formula" && op.use.formula_id.trim()) {
-    out.add(op.use.formula_id.trim());
+  if (op.kind === "formula") {
+    if (op.use.formula_id.trim()) out.add(op.use.formula_id.trim());
+    for (const paramVal of Object.values(op.use.parameters)) {
+      collectFormulaIdsFromOperand(paramVal, out);
+    }
+    if (op.fallback) collectFormulaIdsFromOperand(op.fallback, out);
     return;
   }
   if (op.kind === "set_stat") {
     if (op.target) collectFormulaIdsFromOperand(op.target, out);
-    if (op.condition) collectFormulaIdsFromGroup(op.condition, out);
+    if (op.condition) collectFormulaIdsFromGroup(op.condition as ConditionGroup, out);
+    if (op.fallback) collectFormulaIdsFromOperand(op.fallback, out);
+    return;
+  }
+  if ((op.kind === "field" || op.kind === "expression") && op.fallback) {
+    collectFormulaIdsFromOperand(op.fallback, out);
   }
 }
 
@@ -162,9 +179,7 @@ function collectFormulaIdsFromGroup(group: ConditionGroup, out: Set<string>): vo
   for (const item of group.items) {
     if (item.kind === "group") {
       collectFormulaIdsFromGroup(item, out);
-    } else if (item.kind === "formula") {
-      if (item.use.formula_id.trim()) out.add(item.use.formula_id.trim());
-    } else if (item.kind === "compare") {
+    } else {
       collectFormulaIdsFromOperand(item.left, out);
       collectFormulaIdsFromOperand(item.comparison.threshold, out);
       collectFormulaIdsFromOperand(item.comparison.upper, out);
@@ -180,8 +195,11 @@ export function extractNodeFormulaIds(config: NodeConfig | GraphNode["config"]):
       for (const item of config.fields) {
         if (item.kind === "formula_outputs") {
           if (item.use.formula_id.trim()) out.add(item.use.formula_id.trim());
+          for (const paramVal of Object.values(item.use.parameters)) {
+            collectFormulaIdsFromOperand(paramVal, out);
+          }
         } else {
-          collectFormulaIdsFromOperand(item.value as NumericOperand, out);
+          collectFormulaIdsFromOperand(item.value, out);
         }
       }
       break;
@@ -192,16 +210,15 @@ export function extractNodeFormulaIds(config: NodeConfig | GraphNode["config"]):
       break;
     case "sort":
       for (const term of config.terms) {
-        if (term.value) collectFormulaIdsFromOperand(term.value as NumericOperand, out);
-        else if (term.use?.formula_id.trim()) out.add(term.use.formula_id.trim());
+        collectFormulaIdsFromOperand(term.value, out);
       }
       break;
     case "trade": {
-      const sizing = config.sizing as TradeSizing | undefined;
-      collectFormulaIdsFromOperand(tradeSizingValue(sizing), out);
+      const sizing = config.sizing;
+      collectFormulaIdsFromOperand(sizing?.value, out);
       collectFormulaIdsFromOperand(sizing?.min_delta, out);
       if (config.rule?.pricing?.value) {
-        collectFormulaIdsFromOperand(config.rule.pricing.value as NumericOperand, out);
+        collectFormulaIdsFromOperand(config.rule.pricing.value, out);
       }
       break;
     }
@@ -212,7 +229,7 @@ export function extractNodeFormulaIds(config: NodeConfig | GraphNode["config"]):
 }
 
 function formatSpecWithFallbackUnit(
-  spec: ValueSpec | null | undefined,
+  spec: ValueSpec | ValueSpecOutput | null | undefined,
   unit: "shares" | "yuan" | "percent",
   formulas: readonly Definition[],
 ): string {
@@ -226,13 +243,13 @@ function formatSpecWithFallbackUnit(
 /** 生成交易节点数量/仓位配置的完整可读明细（覆盖买入、卖出与调仓全部模式）。 */
 export function formatTradeSizingDetail(
   action: "buy" | "sell" | "rebalance",
-  sizing: TradeSizing | undefined,
+  sizing: TradeSizing | TradeSizingOutput | undefined,
   maxBuyCount: number | null | undefined,
   formulas: readonly Definition[],
 ): string[] {
   const lines: string[] = [];
   const mode = sizing?.mode;
-  const val = tradeSizingValue(sizing);
+  const val = sizing?.value;
 
   if (action === "buy") {
     if (mode === "fixed_amount") {

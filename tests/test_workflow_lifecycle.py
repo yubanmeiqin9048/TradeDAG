@@ -5,6 +5,7 @@ from time import monotonic, sleep
 import pytest
 
 from contracts.common import Rejected, Security
+from contracts.formulas import ConstantValue
 from contracts.sources import SourceResult
 from contracts.workflows import Edge, Graph, ManualSchedule, Node, SetNode, SourceNode, TriggerNode
 from scheduler.service import WorkflowService
@@ -203,7 +204,12 @@ def test_unauthorized_trade_results_appear_while_observer_waits(workflow_setup):
 
     sources.candidates.side_effect = read
     buy = TradeNode(
-        "trade", "buy", "fixed", ("u",), TradeSizing("fixed_shares", 100), TradeRule(0, Pricing("ask", rank=1))
+        "trade",
+        "buy",
+        "fixed",
+        ("u",),
+        TradeSizing("fixed_shares", ConstantValue(float(100), "shares")),
+        TradeRule(0, Pricing("ask", rank=1)),
     )
     nodes = (
         _node("a", "fast"),
@@ -379,7 +385,12 @@ def test_rounds_reusing_persisted_source_snapshot_produce_independent_results_an
             0,
             True,
             TradeNode(
-                "trade", "buy", "fixed", ("u",), TradeSizing("fixed_shares", 100), TradeRule(0, Pricing("ask", rank=1))
+                "trade",
+                "buy",
+                "fixed",
+                ("u",),
+                TradeSizing("fixed_shares", ConstantValue(float(100), "shares")),
+                TradeRule(0, Pricing("ask", rank=1)),
             ),
         )
         wid, rev = _ready(

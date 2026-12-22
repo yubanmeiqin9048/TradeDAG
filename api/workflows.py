@@ -15,23 +15,28 @@ from api.forms import (
     FieldCatalogResponse,
     GraphInspection,
     Name,
+    NodeTemplatesCatalog,
     NodeType,
     Permission,
     RetentionSettingsInput,
     SaveDraft,
     SaveGraph,
     Trigger,
-    Validation,
+    TriggerDefaultsCatalog,
 )
 from api.http import Key
 from contracts.common import CHANGE_TOPICS, EntryImpact, Page, PositionKey, Security, Side, security_rules_catalog
+from contracts.data import InputSpec
 from contracts.dry_run import DryRunResetResult, DryRunResponse, EventSamplesResponse
-from contracts.formulas import ConstantValue
 from contracts.trace import RunStockTrace
 from contracts.workflows import (
+    BUY_SIZING_MODES,
+    REBALANCE_SIZING_MODES,
+    SELL_SIZING_MODES,
     CancelNode,
     ComputeNode,
     ConditionGroup,
+    ConfirmationRule,
     Entry,
     EntryEvent,
     EntryEventKind,
@@ -48,7 +53,7 @@ from contracts.workflows import (
     OrderEventScope,
     PortResult,
     PositionsNode,
-    Pricing,
+    PricingMode,
     RetentionSettings,
     Revision,
     RouteNode,
@@ -61,23 +66,28 @@ from contracts.workflows import (
     SortNode,
     SourceNode,
     TakeNode,
-    TradeNode,
-    TradeRule,
-    TradeSizing,
+    TradeAction,
+    TradeSizingMode,
     TriggerNode,
     WatchlistEventChange,
+    WatchlistEventSchedule,
     WatchlistNode,
     WatchlistWriteNode,
     Workflow,
     WorkflowDraft,
     WorkflowDraftState,
+    default_pricing_for_mode,
+    default_schedule_for_mode,
+    default_trade_node,
+    default_trade_pricing,
+    default_trade_sizing,
     node_ports,
     trade_rules_catalog,
 )
-from factors.builtin_formulas import BUILTIN_FORMULA_PREFIX
 from factors.language import language_catalog
 from scheduler.dry_run import DryRunEventInput
 from scheduler.fields import collect_available_fields, static_field_catalog
+from scheduler.graph import DEFAULT_EXPRESSION_INPUT_SPEC
 from scheduler.service import WorkflowService
 
 type Offset = Annotated[int, Query(ge=0)]
@@ -93,6 +103,69 @@ type WorkflowsDep = Annotated[WorkflowService, Depends(_workflows)]
 router = APIRouter(prefix="/api/workbench", tags=["P04"])
 
 
+_ALL_PRICING_MODES: tuple[PricingMode, ...] = (
+    "counterparty",
+    "same_side",
+    "bid",
+    "ask",
+    "last",
+    "fixed",
+    "previous_close",
+    "open",
+    "upper_limit",
+    "lower_limit",
+    "field",
+    "formula",
+)
+_ALL_ACTIONS: tuple[TradeAction, ...] = ("buy", "sell", "rebalance")
+_ALL_SCHEDULE_MODES: tuple[Literal["manual", "daily", "interval", "watchlist_event", "order_event"], ...] = (
+    "manual",
+    "daily",
+    "interval",
+    "watchlist_event",
+    "order_event",
+)
+
+
+def _node_templates_catalog() -> NodeTemplatesCatalog:
+    all_sizing_modes: tuple[TradeSizingMode, ...] = tuple(
+        dict.fromkeys((*BUY_SIZING_MODES, *SELL_SIZING_MODES, *REBALANCE_SIZING_MODES))
+    )
+    default_trigger = TriggerNode("trigger", "触发入口", ManualSchedule("manual"))
+    route_ports = node_ports(RouteNode("route", ()))
+    return NodeTemplatesCatalog(
+        default_inputs=InputSpec(
+            DEFAULT_EXPRESSION_INPUT_SPEC.period,
+            DEFAULT_EXPRESSION_INPUT_SPEC.adjustment,
+            DEFAULT_EXPRESSION_INPUT_SPEC.include_in_progress,
+            DEFAULT_EXPRESSION_INPUT_SPEC.window,
+        ),
+        default_confirmation=ConfirmationRule(),
+        trigger_defaults=TriggerDefaultsCatalog(
+            run_seconds=default_trigger.run_seconds,
+            result_seconds=default_trigger.result_seconds,
+            plan_seconds=default_trigger.plan_seconds,
+        ),
+        schedules={m: default_schedule_for_mode(m) for m in _ALL_SCHEDULE_MODES},
+        trade_sizings={m: default_trade_sizing("buy", m) for m in all_sizing_modes},
+        action_default_sizings={a: default_trade_sizing(a) for a in _ALL_ACTIONS},
+        pricings={m: default_pricing_for_mode(m) for m in _ALL_PRICING_MODES},
+        action_default_pricings={a: default_trade_pricing(a) for a in _ALL_ACTIONS},
+        set_ports={
+            "union": node_ports(SetNode("set", "union")),
+            "intersection": node_ports(SetNode("set", "intersection")),
+            "difference": node_ports(SetNode("set", "difference")),
+        },
+        trigger_ports={
+            "timed": node_ports(default_trigger),
+            "event": node_ports(
+                TriggerNode("trigger", "触发入口", WatchlistEventSchedule("watchlist_event", "", "joined"))
+            ),
+        },
+        route_fixed_ports=route_ports,
+    )
+
+
 @router.get("/field-catalog", operation_id="field_catalog")
 def field_catalog() -> FieldCatalogResponse:
     return FieldCatalogResponse.model_validate(
@@ -102,7 +175,8 @@ def field_catalog() -> FieldCatalogResponse:
             "change_topics": list(CHANGE_TOPICS),
             "security_rules": security_rules_catalog(),
             "trade_rules": trade_rules_catalog(),
-            "builtin_formula_prefix": BUILTIN_FORMULA_PREFIX,
+            "node_types": node_types(),
+            "node_templates": _node_templates_catalog(),
         }
     )
 
@@ -110,7 +184,6 @@ def field_catalog() -> FieldCatalogResponse:
 @router.get("/node-types", operation_id="node_types")
 def node_types() -> tuple[NodeType, ...]:
     stocks = ("stocks",)
-    rule = TradeRule(0, Pricing("previous_close"))
     samples: tuple[
         tuple[str, str, Literal["trigger", "fetch", "process", "action"], tuple[str, ...], NodeConfig], ...
     ] = (
@@ -132,19 +205,11 @@ def node_types() -> tuple[NodeType, ...]:
         ("sort", "排序", "process", stocks, SortNode("sort", "single", ())),
         ("take", "截取", "process", stocks, TakeNode("take", 5)),
         ("watchlist_write", "写入股票池", "action", stocks, WatchlistWriteNode("watchlist_write", "", "add")),
-        (
-            "trade",
-            "交易",
-            "action",
-            stocks,
-            TradeNode(
-                "trade", "buy", "fixed", (), TradeSizing("fixed_shares", value=ConstantValue(100.0, "shares")), rule
-            ),
-        ),
+        ("trade", "交易", "action", stocks, default_trade_node("buy")),
         ("cancel", "撤单", "action", stocks, CancelNode("cancel", "inherit", (), None, "current_workflow")),
     )
     return tuple(
-        NodeType(kind=k, name=n, category=cat, input_types=ins, ports=node_ports(cfg))
+        NodeType(kind=k, name=n, category=cat, input_types=ins, ports=node_ports(cfg), default_config=cfg)
         for k, n, cat, ins, cfg in samples
     )
 
@@ -187,12 +252,6 @@ for _action in ("archive", "restore", "pause", "resume"):
 @router.put("/workflows/{workflow_id}/authorization", operation_id="set_authorization")
 def authorization(service: WorkflowsDep, workflow_id: str, body: Permission) -> Workflow:
     return service.authorize(workflow_id, body.environment, body.authorized)
-
-
-@router.post("/workflows/{workflow_id}/validate", operation_id="validate_graph")
-def validate_graph(service: WorkflowsDep, workflow_id: str, body: Graph) -> Validation:
-    warnings = service.validate(workflow_id, body)
-    return Validation(valid=True, warnings=warnings)
 
 
 @router.post("/workflows/{workflow_id}/inspect", operation_id="inspect_graph")
@@ -467,25 +526,3 @@ def port_skipped_members(
     service: WorkflowsDep, run_id: str, node_id: str, port_id: str, offset: Offset = 0, limit: Limit = 50
 ) -> Page[Member]:
     return service.port_members(run_id, node_id, port_id, offset, limit, skipped=True)
-
-
-@router.get("/results/{result_id}/members", operation_id="result_members")
-def result_members(
-    service: WorkflowsDep,
-    result_id: str,
-    offset: Offset = 0,
-    limit: Limit = 50,
-    port_id: str | None = None,
-) -> Page[Member]:
-    return service.members(result_id, offset, limit, port_id=port_id)
-
-
-@router.get("/results/{result_id}/skipped-members", operation_id="skipped_members")
-def skipped_members(
-    service: WorkflowsDep,
-    result_id: str,
-    offset: Offset = 0,
-    limit: Limit = 50,
-    port_id: str | None = None,
-) -> Page[Member]:
-    return service.members(result_id, offset, limit, port_id=port_id, skipped=True)

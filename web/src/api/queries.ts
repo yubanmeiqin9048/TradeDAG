@@ -28,6 +28,10 @@ export const STATUS_TOPICS: readonly ChangeTopic[] = ["status", "runs"];
 export const ACCOUNT_TOPICS: readonly ChangeTopic[] = ["account", "orders"];
 export const ORDER_TOPICS: readonly ChangeTopic[] = ["orders"];
 export const PLAN_TOPICS: readonly ChangeTopic[] = ["plans"];
+export const PENDING_TOPICS: readonly ChangeTopic[] = ["plans", "orders", "runs", "workflows", "account"];
+export const OVERVIEW_TOPICS: readonly ChangeTopic[] = ["account", "orders", "plans", "workflows", "runs"];
+export const OVERVIEW_DETAIL_TOPICS: readonly ChangeTopic[] = ["account", "orders", "workflows"];
+export const RESOURCE_TOPICS: readonly ChangeTopic[] = ["account", "plans", "orders"];
 
 export const queryKeys = {
   fieldCatalog: ["field-catalog"] as const,
@@ -80,6 +84,7 @@ export const queryKeys = {
   },
   units: {
     all: (environment: TradingEnvironment | undefined) => ["units", "all", environment ?? "all"] as const,
+    detail: (unitId: string) => ["units", "detail", unitId] as const,
     page: (params: { offset?: number; limit?: number; environment?: TradingEnvironment }) =>
       ["units", "page", params] as const,
     positions: (unitId: string, limit: number) => ["units", unitId, "positions", { limit }] as const,
@@ -189,6 +194,15 @@ export function workflowsPageQueryOptions(
   });
 }
 
+export function unitDetailQueryOptions(unitId: string, options?: { enabled?: boolean }) {
+  return workbenchQueryOptions<Unit>({
+    queryKey: queryKeys.units.detail(unitId),
+    queryFn: (signal) => api.unit(unitId, signal),
+    topics: ACCOUNT_TOPICS,
+    ...options,
+  });
+}
+
 export function unitsPageQueryOptions(
   params: { offset?: number; limit?: number; environment?: TradingEnvironment } = { limit: 200 },
   options?: { enabled?: boolean; topics?: readonly ChangeTopic[] },
@@ -196,7 +210,7 @@ export function unitsPageQueryOptions(
   return workbenchQueryOptions<Page<Unit>>({
     queryKey: queryKeys.units.page(params),
     queryFn: (signal) => api.units(params, signal),
-    topics: options?.topics ?? ["account"],
+    topics: options?.topics ?? ACCOUNT_TOPICS,
     enabled: options?.enabled,
   });
 }

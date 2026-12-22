@@ -5,7 +5,7 @@
 import json
 from collections.abc import Mapping
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from math import inf, isfinite
 from types import MappingProxyType
 from typing import Literal
@@ -25,7 +25,6 @@ from contracts.workflows import (
     CompareCondition,
     Comparison,
     ConditionNode,
-    FormulaCondition,
     Graph,
     GraphWarning,
     RouteNode,
@@ -171,9 +170,7 @@ def _intervals_from_constant_comparison(
     return None
 
 
-def _norm_param_value(v: float | ValueSpec) -> object:
-    if isinstance(v, (int, float)) and not isinstance(v, bool):
-        return _norm_float(float(v))
+def _norm_param_value(v: ValueSpec) -> object:
     if isinstance(v, ConstantValue):
         return _norm_float(v.value)
     return to_jsonable_python(v)
@@ -225,10 +222,7 @@ def _canonical_operand_key(op: ValueSpec) -> str | None:
         return None
     if op.output is not None and not op.output.strip():
         return None
-    return _canonical_formula_operand_key(
-        replace(op.use, security=op.security or op.use.security),
-        op.output,
-    )
+    return _canonical_formula_operand_key(op.use, op.output)
 
 
 def _is_signal_operand(op: ValueSpec, signal_outputs: Mapping[str, AbstractSet[str]]) -> bool:
@@ -347,37 +341,6 @@ def _normalize_condition_node(
 ) -> _NormNode | None:
     if isinstance(node, CompareCondition):
         return _normalize_single_comparison(node.left, node.comparison, signal_outputs)
-    if isinstance(node, FormulaCondition):
-        if not node.use.formula_id.strip():
-            return None
-        if not node.use.outputs:
-            params = sorted((k, _norm_param_value(v)) for k, v in node.use.parameters.items())
-            inputs = [
-                node.use.inputs.period,
-                node.use.inputs.adjustment,
-                bool(node.use.inputs.include_in_progress),
-                int(node.use.inputs.window),
-            ]
-            sec = [node.use.security.market, node.use.security.code] if node.use.security is not None else None
-            key = json.dumps(
-                ["filter", node.use.formula_id, params, inputs, sec], ensure_ascii=False, separators=(",", ":")
-            )
-            return _OpaqueAtom(key)
-        parts: list[_NormNode] = []
-        for out_name in node.use.outputs:
-            comparison = node.comparisons.get(out_name)
-            if comparison is None:
-                return None
-            single_use = replace(node.use, outputs=(out_name,))
-            part = _normalize_single_comparison(FormulaOutputValue(single_use, out_name), comparison, signal_outputs)
-            if part is None:
-                return None
-            parts.append(part)
-        if not parts:
-            return None
-        if len(parts) == 1:
-            return parts[0]
-        return _combine_nodes(node.combine, parts, contradictions)
     if not node.items:
         return None
     children: list[_NormNode] = []

@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from api.application import field_catalog_contract, openapi_contract
+from api.overview import _FIFO_TOPICS, _FUNNEL_TOPICS
 from api.workflows import field_catalog
 from contracts.common import CHANGE_TOPICS, security_rules_catalog
 from contracts.workflows import trade_rules_catalog
-from factors.builtin_formulas import BUILTIN_FORMULA_PREFIX
+from factors.builtin_formulas import BUILTIN_FORMULAS
 from factors.language import ARITY, CURRENT, FACTS, HISTORY, POSITION, SERIES_FUNCTIONS
 from scheduler.fields import (
     BUILTIN_EXPRESSION_FIELD_MAP,
@@ -36,6 +38,18 @@ def test_web_openapi_matches_backend_contract() -> None:
     assert committed == openapi_contract()
 
 
+def test_overview_sse_topics_match_backend_cache_keys() -> None:
+    queries_ts = (REPO_ROOT / "web" / "src" / "api" / "queries.ts").read_text(encoding="utf-8")
+
+    def extract_topics(const_name: str) -> set[str]:
+        match = re.search(rf"export const {const_name}:[^=]*=\s*\[([^\]]+)\]", queries_ts)
+        assert match is not None, f"未在 web/src/api/queries.ts 找到 {const_name}"
+        return set(re.findall(r'"([^"]+)"', match.group(1)))
+
+    assert extract_topics("OVERVIEW_TOPICS") == set(_FUNNEL_TOPICS)
+    assert extract_topics("OVERVIEW_DETAIL_TOPICS") == set(_FIFO_TOPICS)
+
+
 def test_field_catalog_exports_complete_language_and_rules() -> None:
     payload = field_catalog().model_dump(mode="json")
     language = payload["language"]
@@ -45,7 +59,10 @@ def test_field_catalog_exports_complete_language_and_rules() -> None:
     assert tuple(payload["change_topics"]) == CHANGE_TOPICS
     assert payload["security_rules"] == security_rules_catalog()
     assert payload["trade_rules"] == trade_rules_catalog()
-    assert payload["builtin_formula_prefix"] == BUILTIN_FORMULA_PREFIX
+    assert len(payload["node_types"]) == 14
+    assert all("default_config" in item for item in payload["node_types"])
+    assert "schedules" in payload["node_templates"]
+    assert all(f.builtin for f in BUILTIN_FORMULAS)
 
 
 def test_market_field_tokens_exist_in_formula_language() -> None:

@@ -789,7 +789,6 @@ it("点击顶部脉搏胶囊可直达对应业务页并显示返回总览条，�
     evidence_orders: [],
     failed_runs: [failedRun],
     timed_out_runs: [],
-    recent_runs: [failedRun],
     units: [],
     workflows: [],
     counts: {
@@ -825,26 +824,26 @@ it("点击顶部脉搏胶囊可直达对应业务页并显示返回总览条，�
     account_sellable_shares: 0,
   });
   vi.spyOn(api, "positions").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  const liveUnit = {
+    unit_id: "u-live-1",
+    environment: "live" as const,
+    config: {
+      name: "实盘主仓",
+      max_holdings: 3,
+      max_single_position_pct: null,
+    },
+    cash: "54995.00",
+    reserved_cash: "0.00",
+    occupied_holding_quota: 1,
+    archived: false,
+    blockers: [],
+    submission_paused: false,
+    cycle_id: null,
+    fee_rule: null,
+  };
+  vi.spyOn(api, "unit").mockResolvedValue(liveUnit);
   vi.spyOn(api, "units").mockResolvedValue({
-    items: [
-      {
-        unit_id: "u-live-1",
-        environment: "live",
-        config: {
-          name: "实盘主仓",
-          max_holdings: 3,
-          max_single_position_pct: null,
-        },
-        cash: "54995.00",
-        reserved_cash: "0.00",
-        occupied_holding_quota: 1,
-        archived: false,
-        blockers: [],
-        submission_paused: false,
-        cycle_id: null,
-        fee_rule: null,
-      },
-    ],
+    items: [liveUnit],
     total: 1,
     refreshed_at: NOW,
   });

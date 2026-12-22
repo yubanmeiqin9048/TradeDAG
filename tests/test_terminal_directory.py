@@ -19,8 +19,12 @@ def test_empty_plugin_directory_keeps_workbench_available(tmp_path: Path) -> Non
     ):
         overview = http.get("/api/workbench/plugins").json()
         assert overview["plugins"] == []
-        terminal = http.get("/api/workbench/terminal").json()
-        assert terminal["plugin_id"] is None and terminal["session_ready"] is False and terminal["state"] == "limited"
+        terminal = next(c for c in overview["capabilities"] if c["capability_id"] == "terminal")
+        assert (
+            terminal["active_selection"] == []
+            and terminal["plugin_state"] == "unselected"
+            and terminal["service_state"] == "limited"
+        )
         assert http.get("/api/workbench/formulas").json()["total"] == len(BUILTIN_FORMULAS)
         assert http.get("/api/workbench/account").status_code == 503
 
@@ -61,14 +65,13 @@ def test_source_plugin_defaults_configuration_and_restart(tmp_path: Path) -> Non
         ):
             overview = http.get("plugins").json()
             assert overview["plugins"][0]["version"] == "3.4.5"
-            view = http.get("terminal").json()
+            view = next(c for c in overview["capabilities"] if c["capability_id"] == "terminal")
             if restarted:
-                assert view["plugin_id"] == "demo"
-                assert view["plugin_version"] == "3.4.5"
-                assert view["session_ready"] is True
+                assert view["active_selection"] == ["demo"]
+                assert view["plugin_state"] == "available"
                 assert not view["restart_required"]
                 assert http.get("plugins/demo/config").json()["values"] == expected_values
-                assert http.post("terminal/connect").json()["state"] == "available"
+                assert http.post("terminal/connect").json()["service_state"] == "available"
             else:
                 response = http.put("plugins/demo/config", json={"values": {"account_id": "test", "count": "2"}})
                 assert response.status_code == 422
@@ -76,7 +79,8 @@ def test_source_plugin_defaults_configuration_and_restart(tmp_path: Path) -> Non
                 assert saved.status_code == 200 and saved.json()["values"] == expected_values
                 selected = http.put("plugins/capabilities/terminal", json={"plugin_id": "demo"})
                 assert selected.status_code == 200 and selected.json()["restart_required"] is True
-                assert http.get("terminal").json()["restart_required"] is True
+                after = next(c for c in http.get("plugins").json()["capabilities"] if c["capability_id"] == "terminal")
+                assert after["restart_required"] is True
                 assert http.post("terminal/connect").status_code == 409
                 assert (
                     http.put("terminal", json={"plugin_id": "demo", "values": {"account_id": "test"}}).status_code

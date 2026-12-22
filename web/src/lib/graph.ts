@@ -4,7 +4,7 @@
  */
 import type { Definition } from "@/api/resources";
 import type { components } from "@/api/schema";
-import { getSecurityRules, getTradeRules } from "@/lib/field-catalog";
+import { getNodeTemplates, getNodeTypes, getSecurityRules, getTradeRules } from "@/lib/field-catalog";
 
 type S = components["schemas"];
 
@@ -42,7 +42,6 @@ export type PassMode = S["PassMode"];
 export type Comparison = S["Comparison-Input"];
 export type ComparisonMeasurement = S["ComparisonMeasurement"];
 export type CompareCondition = S["CompareCondition-Input"];
-export type FormulaCondition = S["FormulaCondition-Input"];
 export type ConditionGroup = S["ConditionGroup-Input"];
 export type ConditionNode = S["ConditionNode-Input"];
 export type ConditionStatus = S["ConditionStatus"];
@@ -65,15 +64,6 @@ export function getRouteReservedPortIds(): ReadonlySet<string> {
   return new Set(getTradeRules().route_reserved_port_ids);
 }
 
-export type TradeEligibility = "eligible" | "restricted" | "mixed";
-
-interface InputBinding {
-  edge_id: string;
-  source_node_id: string;
-  source_port_id: string;
-  target_port_id: string;
-}
-
 export function newId(prefix: string): string {
   return `${prefix}-${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`;
 }
@@ -84,12 +74,7 @@ export function blankGraph(): Graph {
 }
 
 export function defaultInputs(): InputSpec {
-  return {
-    period: "day",
-    adjustment: "none",
-    include_in_progress: false,
-    window: 120,
-  };
+  return structuredClone(getNodeTemplates().default_inputs);
 }
 
 export function emptyUse(): FormulaUse {
@@ -153,7 +138,7 @@ export function setStatOperand(
   opts: {
     target?: ValueSpec | null;
     condition?: ConditionGroup | null;
-    fallback?: ValueSpec | number | null;
+    fallback?: ValueSpec | null;
   } = {},
 ): SetStatValue {
   if (stat === "count") {
@@ -199,14 +184,6 @@ export function defaultComputedFormulaOutputs(): ComputedFormulaOutputs {
   };
 }
 
-export function sortTermValue(
-  term: { value?: ValueSpec | null; use?: FormulaUse | null },
-): ValueSpec | null {
-  if (term.value) return term.value;
-  if (term.use) return formulaOperand(term.use, term.use.outputs[0] ?? "");
-  return null;
-}
-
 export function isScalarFieldRef(
   op: ValueSpec | null | undefined,
 ): "rank" | "score" | "strategy_hit_count" | null {
@@ -226,7 +203,7 @@ export function fieldOperand(
 }
 
 export function defaultConfirmation(): ConfirmationRule {
-  return { mode: "immediate", count: 1, seconds: 0 };
+  return structuredClone(getNodeTemplates().default_confirmation);
 }
 
 export function defaultComparison(): Comparison {
@@ -252,6 +229,62 @@ export function isSignalOutput(
   output: string,
 ): boolean {
   return def?.outputs.some((o) => o.name === output && o.kind === "signal") ?? false;
+}
+
+/** 按选定输出合并后端下发的公式输入需求；未指定输出或无独立输出需求时使用公式整体需求。 */
+export function resolveDefinitionInputRequirement(
+  def: Pick<Definition, "outputs" | "input_requirement"> | undefined,
+  selectedOutputs?: readonly string[],
+): S["FormulaInputRequirement"] {
+  const fallback: S["FormulaInputRequirement"] = def?.input_requirement ?? {
+    mode: "kline",
+    uses_history: true,
+    uses_event_fields: false,
+    uses_dragon_board: false,
+    uses_position_fields: false,
+    minimum_bars: 1,
+  };
+  if (!def || !selectedOutputs || selectedOutputs.length === 0 || def.outputs.length === 0) {
+    return fallback;
+  }
+  const byName = new Map(def.outputs.map((o) => [o.name.toUpperCase(), o.input_requirement]));
+  const reqs: S["FormulaInputRequirement"][] = [];
+  for (const name of selectedOutputs) {
+    const req = byName.get(name.toUpperCase());
+    if (!req) return fallback;
+    reqs.push(req);
+  }
+  const usesEventFields = reqs.some((r) => r.uses_event_fields);
+  const usesPositionFields = reqs.some((r) => r.uses_position_fields);
+  const minimumBars = reqs.reduce((acc, r) => Math.max(acc, r.minimum_bars), 0);
+  if (reqs.some((r) => r.mode === "closed_day")) {
+    return {
+      mode: "closed_day",
+      uses_history: reqs.some((r) => r.uses_history),
+      uses_event_fields: usesEventFields,
+      uses_dragon_board: reqs.some((r) => r.uses_dragon_board),
+      uses_position_fields: usesPositionFields,
+      minimum_bars: minimumBars,
+    };
+  }
+  if (reqs.some((r) => r.mode === "kline")) {
+    return {
+      mode: "kline",
+      uses_history: reqs.some((r) => r.uses_history),
+      uses_event_fields: usesEventFields,
+      uses_dragon_board: false,
+      uses_position_fields: usesPositionFields,
+      minimum_bars: minimumBars,
+    };
+  }
+  return {
+    mode: "none",
+    uses_history: false,
+    uses_event_fields: false,
+    uses_dragon_board: false,
+    uses_position_fields: usesPositionFields,
+    minimum_bars: 0,
+  };
 }
 
 export function isSignalFormulaOutput(
@@ -283,10 +316,6 @@ export function isSignalOperand(
   return def !== undefined && def.outputs.length === 0;
 }
 
-export function emptyCondition(): FormulaCondition {
-  return { kind: "formula", use: emptyUse(), comparisons: {}, combine: "all" };
-}
-
 export function emptyCompareCondition(left: NumericOperand = formulaOperand()): CompareCondition {
   return { kind: "compare", left, comparison: defaultComparison() };
 }
@@ -298,7 +327,7 @@ export function emptyConditionGroup(
   return {
     kind: "group",
     combine,
-    items: withItem ? [emptyCondition()] : [],
+    items: withItem ? [emptyCompareCondition()] : [],
   };
 }
 
@@ -313,165 +342,70 @@ export function defaultRouteRule(portId = "rule-1", name = "满足"): RouteRule 
   };
 }
 
+export type ScheduleConfig = Extract<NodeConfig, { kind: "trigger" }>["schedule"];
+export type ScheduleMode = ScheduleConfig["mode"];
+
+export function defaultSchedule(mode: ScheduleMode): ScheduleConfig {
+  return structuredClone(getNodeTemplates().schedules[mode]) as ScheduleConfig;
+}
+
+export function defaultPricingForMode(mode: TradeRule["pricing"]["mode"]): TradeRule["pricing"] {
+  return structuredClone(getNodeTemplates().pricings[mode]) as TradeRule["pricing"];
+}
+
 export function defaultPricing(action?: TradeAction): TradeRule["pricing"] {
-  if (action === "rebalance") {
-    return {
-      mode: "counterparty",
-      rank: 1,
-      price: null,
-      value: null,
-      offset_mode: "none",
-      offset_value: "0",
-    };
-  }
-  return {
-    mode: "previous_close",
-    rank: null,
-    price: null,
-    value: null,
-    offset_mode: "none",
-    offset_value: "0",
-  };
+  return structuredClone(getNodeTemplates().action_default_pricings[action ?? "buy"]) as TradeRule["pricing"];
 }
 
 export function defaultRule(action?: TradeAction): TradeRule {
-  return {
-    priority: 0,
-    pricing: defaultPricing(action),
-    confirmation: "manual",
-    shortage_policy: "best_effort",
-    opening_auction: false,
-    closing_auction: false,
-    pre_submit: false,
-  };
+  const baseTrade = getNodeTypes().find((t) => t.kind === "trade")?.default_config;
+  const baseRule =
+    baseTrade && baseTrade.kind === "trade"
+      ? (structuredClone(baseTrade.rule) as TradeRule)
+      : {
+          priority: 0,
+          pricing: defaultPricing(action),
+          confirmation: "manual" as const,
+          shortage_policy: "best_effort" as const,
+          opening_auction: false,
+          closing_auction: false,
+          pre_submit: false,
+        };
+  return { ...baseRule, pricing: defaultPricing(action) };
 }
 
-export function tradeSizingValue(sizing: TradeSizing | undefined): ValueSpec | null {
-  if (!sizing) return null;
-  if (sizing.value != null) return sizing.value;
-  if (sizing.shares != null) return constantOperand(sizing.shares, "shares");
-  return null;
-}
+const REBALANCE_MODES: ReadonlySet<TradeSizing["mode"]> = new Set([
+  "target_shares",
+  "target_value",
+  "target_weight_pct",
+  "equal_weight_batch",
+]);
 
 export function defaultSizingForMode(mode: TradeSizing["mode"], previous?: TradeSizing): TradeSizing {
-  const prevDir = previous?.direction ?? "both";
-  const prevMinDelta = previous?.min_delta ?? null;
-  const prevMinUnit = previous?.min_delta_unit ?? "amount";
+  const tmpl = structuredClone(getNodeTemplates().trade_sizings[mode]) as TradeSizing;
   const prevShares =
-    previous?.value?.kind === "constant" && previous.value.unit === "shares"
-      ? previous.value.value
-      : previous?.shares;
-
-  if (mode === "all" || mode === "remaining_quota") {
-    return {
-      mode,
-      shares: null,
-      value: null,
-      direction: "both",
-      min_delta: null,
-      min_delta_unit: "amount",
-    };
+    previous?.value?.kind === "constant" && previous.value.unit === "shares" ? previous.value.value : undefined;
+  if (mode === "fixed_shares" && typeof prevShares === "number" && Number.isInteger(prevShares) && prevShares > 0) {
+    tmpl.value = constantOperand(prevShares, "shares");
+  } else if (
+    mode === "target_shares" &&
+    typeof prevShares === "number" &&
+    Number.isInteger(prevShares) &&
+    prevShares >= 0
+  ) {
+    tmpl.value = constantOperand(prevShares, "shares");
   }
-  if (mode === "fixed_shares") {
-    const qty = typeof prevShares === "number" && Number.isInteger(prevShares) && prevShares > 0 ? prevShares : 100;
-    return {
-      mode,
-      shares: qty,
-      value: constantOperand(qty, "shares"),
-      direction: "both",
-      min_delta: null,
-      min_delta_unit: "amount",
-    };
+  if (REBALANCE_MODES.has(mode) && previous) {
+    tmpl.direction = previous.direction ?? tmpl.direction;
+    tmpl.min_delta = previous.min_delta ?? tmpl.min_delta;
+    tmpl.min_delta_unit = previous.min_delta_unit ?? tmpl.min_delta_unit;
   }
-  if (mode === "fixed_amount") {
-    return {
-      mode,
-      shares: null,
-      value: constantOperand(10000, "yuan"),
-      direction: "both",
-      min_delta: null,
-      min_delta_unit: "amount",
-    };
-  }
-  if (mode === "available_cash_pct" || mode === "total_assets_pct") {
-    return {
-      mode,
-      shares: null,
-      value: constantOperand(0.2, "percent"),
-      direction: "both",
-      min_delta: null,
-      min_delta_unit: "amount",
-    };
-  }
-  if (mode === "equal_batch") {
-    return {
-      mode,
-      shares: null,
-      value: constantOperand(0.8, "percent"),
-      direction: "both",
-      min_delta: null,
-      min_delta_unit: "amount",
-    };
-  }
-  if (mode === "position_pct" || mode === "sellable_pct") {
-    return {
-      mode,
-      shares: null,
-      value: constantOperand(0.5, "percent"),
-      direction: "both",
-      min_delta: null,
-      min_delta_unit: "amount",
-    };
-  }
-  if (mode === "target_shares") {
-    const qty = typeof prevShares === "number" && Number.isInteger(prevShares) && prevShares >= 0 ? prevShares : 100;
-    return {
-      mode,
-      shares: qty,
-      value: constantOperand(qty, "shares"),
-      direction: prevDir,
-      min_delta: prevMinDelta,
-      min_delta_unit: prevMinUnit,
-    };
-  }
-  if (mode === "target_value") {
-    return {
-      mode,
-      shares: null,
-      value: constantOperand(10000, "yuan"),
-      direction: prevDir,
-      min_delta: prevMinDelta,
-      min_delta_unit: prevMinUnit,
-    };
-  }
-  if (mode === "target_weight_pct") {
-    return {
-      mode,
-      shares: null,
-      value: constantOperand(0.2, "percent"),
-      direction: prevDir,
-      min_delta: prevMinDelta,
-      min_delta_unit: prevMinUnit,
-    };
-  }
-  return {
-    mode: "equal_weight_batch",
-    shares: null,
-    value: constantOperand(0.6, "percent"),
-    direction: prevDir,
-    min_delta: prevMinDelta,
-    min_delta_unit: prevMinUnit,
-  };
+  return tmpl;
 }
 
 export function defaultTradeSizing(action: TradeAction, previous?: TradeSizing): TradeSizing {
-  if (action === "buy") {
-    return defaultSizingForMode("fixed_shares", previous);
-  }
-  if (action === "sell") {
-    return defaultSizingForMode("all", previous);
-  }
-  return defaultSizingForMode("target_shares", previous);
+  const base = getNodeTemplates().action_default_sizings[action];
+  return defaultSizingForMode(base.mode, previous);
 }
 
 export const ENTRY_DURATIONS = [
@@ -486,65 +420,36 @@ export function defaultConfig(
     | ["route", S["RouteNode-Input"]["match_mode"]?]
     | ["trade", TradeAction?]
 ): NodeConfig {
-  switch (kind) {
-    case "trigger":
-      return {
-        kind,
-        name: "触发入口",
-        schedule: { mode: "manual" },
-        run_seconds: 300,
-        result_seconds: 60,
-        plan_seconds: 60,
-      };
-    case "source":
-      return { kind, plugin_id: "", strategy_id: "" };
-    case "watchlist":
-      return { kind, watchlist_id: "" };
-    case "positions":
-      return { kind, unit_ids: [] };
-    case "open_orders":
-      return { kind, unit_ids: [], side: null, scope: "current_workflow" };
-    case "securities":
-      return { kind, securities: [] };
-    case "compute":
-      return { kind, fields: [defaultComputedField()] };
-    case "route":
-      return {
-        kind,
-        match_mode: mode ?? "exclusive",
-        rules: [defaultRouteRule()],
-        show_other: false,
-        show_incomputable: false,
-        unit_ids: [],
-      };
-    case "set":
-      return { kind, operation: "union" };
-    case "sort":
-      return {
-        kind,
-        method: "single",
-        terms: [{ use: emptyUse(), direction: "descending", weight: 1 }],
-        top_n: null,
-      };
-    case "take":
-      return { kind, count: 5 };
-    case "watchlist_write":
-      return { kind, watchlist_id: "", operation: "add", update_existing: false, capture_fields: [] };
-    case "trade": {
-      const action: TradeAction = mode ?? "buy";
-      return {
-        kind,
-        action,
-        unit_scope: action === "sell" ? "inherit" : "fixed",
-        unit_ids: [],
-        sizing: defaultTradeSizing(action),
-        max_buy_count: null,
-        rule: defaultRule(action),
-      };
-    }
-    case "cancel":
-      return { kind, unit_scope: "inherit", unit_ids: [], side: null, scope: "current_workflow" };
+  const entry = getNodeTypes().find((t) => t.kind === kind);
+  if (!entry) {
+    throw new Error(`Unknown node kind in catalog: ${kind}`);
   }
+  const cloned = structuredClone(entry.default_config) as NodeConfig;
+  if (cloned.kind === "route") {
+    const matchMode = (mode as S["RouteNode-Input"]["match_mode"] | undefined) ?? cloned.match_mode;
+    return {
+      ...cloned,
+      match_mode: matchMode,
+      rules: [defaultRouteRule()],
+    };
+  }
+  if (cloned.kind === "compute" && cloned.fields.length === 0) {
+    return { ...cloned, fields: [defaultComputedField()] };
+  }
+  if (cloned.kind === "sort" && cloned.terms.length === 0) {
+    return { ...cloned, terms: [{ value: formulaOperand(), direction: "descending", weight: 1 }] };
+  }
+  if (cloned.kind === "trade" && mode && mode !== cloned.action) {
+    const action = mode as TradeAction;
+    return {
+      ...cloned,
+      action,
+      unit_scope: action === "sell" ? "inherit" : "fixed",
+      sizing: defaultTradeSizing(action),
+      rule: { ...cloned.rule, pricing: defaultPricing(action) },
+    };
+  }
+  return cloned;
 }
 
 export function isTerminal(kind: NodeKind): boolean {
@@ -586,215 +491,36 @@ export function isEventSchedule(
 
 /**
  * 返回指定节点配置声明的全部输入与输出端口。
- * 固定端口与后续动态端口共用同一 PortDescriptor 契约，端口在节点内以 port_id 唯一标识。
+ * 固定端口直接读取后端 field-catalog 下发的 node_types / node_templates，仅按 route.rules 展开动态规则出口。
  */
 export function nodePorts(config: NodeConfig): PortDescriptor[] {
-  switch (config.kind) {
-    case "trigger":
-      if (isEventSchedule(config.schedule)) {
-        return [
-          {
-            port_id: "out",
-            direction: "out",
-            edge_kind: "data",
-            label: "事件股票",
-            data_types: STOCKS_DATA_TYPES,
-            min_edges: 0,
-            max_edges: null,
-            dynamic: false,
-          },
-          {
-            port_id: "start",
-            direction: "out",
-            edge_kind: "start",
-            label: "启动",
-            data_types: [],
-            min_edges: 0,
-            max_edges: null,
-            dynamic: false,
-          },
-        ];
-      }
-      return [
-        {
-          port_id: "start",
-          direction: "out",
-          edge_kind: "start",
-          label: "启动",
-          data_types: [],
-          min_edges: 1,
-          max_edges: null,
-          dynamic: false,
-        },
-      ];
-    case "source":
-    case "watchlist":
-    case "positions":
-    case "open_orders":
-    case "securities":
-      return [
-        {
-          port_id: "start",
-          direction: "in",
-          edge_kind: "start",
-          label: "启动",
-          data_types: [],
-          min_edges: 0,
-          max_edges: null,
-          dynamic: false,
-        },
-        {
-          port_id: "out",
-          direction: "out",
-          edge_kind: "data",
-          label: "股票集合",
-          data_types: [...STOCKS_DATA_TYPES],
-          min_edges: 0,
-          max_edges: null,
-          dynamic: false,
-        },
-      ];
-    case "set":
-      if (config.operation === "difference") {
-        return [
-          {
-            port_id: "minuend",
-            direction: "in",
-            edge_kind: "data",
-            label: "保留名单",
-            data_types: [...STOCKS_DATA_TYPES],
-            min_edges: 1,
-            max_edges: 1,
-            dynamic: false,
-          },
-          {
-            port_id: "subtrahend",
-            direction: "in",
-            edge_kind: "data",
-            label: "排除名单",
-            data_types: [...STOCKS_DATA_TYPES],
-            min_edges: 1,
-            max_edges: null,
-            dynamic: false,
-          },
-          {
-            port_id: "out",
-            direction: "out",
-            edge_kind: "data",
-            label: "输出",
-            data_types: [...STOCKS_DATA_TYPES],
-            min_edges: 0,
-            max_edges: null,
-            dynamic: false,
-          },
-        ];
-      }
-      return [
-        {
-          port_id: "in",
-          direction: "in",
-          edge_kind: "data",
-          label: "输入",
-          data_types: [...STOCKS_DATA_TYPES],
-          min_edges: 2,
-          max_edges: null,
-          dynamic: false,
-        },
-        {
-          port_id: "out",
-          direction: "out",
-          edge_kind: "data",
-          label: "输出",
-          data_types: [...STOCKS_DATA_TYPES],
-          min_edges: 0,
-          max_edges: null,
-          dynamic: false,
-        },
-      ];
-    case "route":
-      return [
-        {
-          port_id: "in",
-          direction: "in",
-          edge_kind: "data",
-          label: "输入",
-          data_types: [...STOCKS_DATA_TYPES],
-          min_edges: 1,
-          max_edges: 1,
-          dynamic: false,
-        },
-        ...config.rules.map((rule, idx) => ({
-          port_id: rule.port_id,
-          direction: "out" as const,
-          edge_kind: "data" as const,
-          label: rule.name.trim() || `规则 ${idx + 1}`,
-          data_types: [...STOCKS_DATA_TYPES],
-          min_edges: 0,
-          max_edges: null,
-          dynamic: true,
-        })),
-        {
-          port_id: ROUTE_OTHER_PORT_ID,
-          direction: "out",
-          edge_kind: "data",
-          label: "其他",
-          data_types: [...STOCKS_DATA_TYPES],
-          min_edges: 0,
-          max_edges: null,
-          dynamic: false,
-        },
-        {
-          port_id: ROUTE_INCOMPUTABLE_PORT_ID,
-          direction: "out",
-          edge_kind: "data",
-          label: "不可计算",
-          data_types: [...STOCKS_DATA_TYPES],
-          min_edges: 0,
-          max_edges: null,
-          dynamic: false,
-        },
-      ];
-    case "compute":
-    case "sort":
-    case "take":
-      return [
-        {
-          port_id: "in",
-          direction: "in",
-          edge_kind: "data",
-          label: "输入",
-          data_types: [...STOCKS_DATA_TYPES],
-          min_edges: 1,
-          max_edges: 1,
-          dynamic: false,
-        },
-        {
-          port_id: "out",
-          direction: "out",
-          edge_kind: "data",
-          label: "输出",
-          data_types: [...STOCKS_DATA_TYPES],
-          min_edges: 0,
-          max_edges: null,
-          dynamic: false,
-        },
-      ];
-    case "watchlist_write":
-    case "trade":
-    case "cancel":
-      return [
-        {
-          port_id: "in",
-          direction: "in",
-          edge_kind: "data",
-          label: "股票输入",
-          data_types: [...STOCKS_DATA_TYPES],
-          min_edges: 1,
-          max_edges: 1,
-          dynamic: false,
-        },
-      ];
+  const templates = getNodeTemplates();
+  if (config.kind === "trigger") {
+    return structuredClone(
+      templates.trigger_ports[isEventSchedule(config.schedule) ? "event" : "timed"] ?? [],
+    );
   }
+  if (config.kind === "set") {
+    return structuredClone(templates.set_ports[config.operation] ?? []);
+  }
+  if (config.kind === "route") {
+    const fixed = templates.route_fixed_ports;
+    const ins = fixed.filter((p) => p.direction === "in");
+    const outs = fixed.filter((p) => p.direction === "out");
+    const dynamicRules: PortDescriptor[] = config.rules.map((rule, idx) => ({
+      port_id: rule.port_id,
+      direction: "out",
+      edge_kind: "data",
+      label: rule.name.trim() || `规则 ${idx + 1}`,
+      data_types: [...STOCKS_DATA_TYPES],
+      min_edges: 0,
+      max_edges: null,
+      dynamic: true,
+    }));
+    return [...structuredClone(ins), ...dynamicRules, ...structuredClone(outs)];
+  }
+  const nodeType = getNodeTypes().find((t) => t.kind === config.kind);
+  return structuredClone(nodeType?.ports ?? []);
 }
 
 export function inputPorts(config: NodeConfig): PortDescriptor[] {
@@ -847,54 +573,6 @@ export function defaultInputPort(
   });
 }
 
-function inferNodeHoldings(g: Pick<Graph, "nodes" | "edges">): Map<string, boolean> {
-  const byId = new Map(g.nodes.map((n) => [n.node_id, n]));
-  const incoming = new Map<string, Edge[]>();
-  for (const e of g.edges) {
-    if (e.kind !== "data") continue;
-    const list = incoming.get(e.target_node_id) ?? [];
-    list.push(e);
-    incoming.set(e.target_node_id, list);
-  }
-  const memo = new Map<string, boolean>();
-  const visiting = new Set<string>();
-  const hasHoldings = (id: string): boolean => {
-    if (memo.has(id)) return memo.get(id)!;
-    if (visiting.has(id)) return false;
-    const node = byId.get(id);
-    if (!node) return false;
-    visiting.add(id);
-    let result = false;
-    const c = node.config;
-    if (
-      c.kind === "positions" ||
-      c.kind === "open_orders" ||
-      (c.kind === "route" && (c.unit_ids?.length ?? 0) > 0) ||
-      (c.kind === "trigger" && c.schedule.mode === "order_event")
-    ) {
-      result = true;
-    } else if (c.kind === "source" || c.kind === "watchlist" || c.kind === "securities" || c.kind === "trigger") {
-      result = false;
-    } else if (c.kind === "set") {
-      const ins = incoming.get(id) ?? [];
-      if (c.operation === "difference") {
-        const min = ins.find((e) => e.target_port_id === "minuend");
-        result = min ? hasHoldings(min.source_node_id) : false;
-      } else {
-        result = ins.some((e) => hasHoldings(e.source_node_id));
-      }
-    } else {
-      const first = incoming.get(id)?.[0];
-      result = first ? hasHoldings(first.source_node_id) : false;
-    }
-    visiting.delete(id);
-    memo.set(id, result);
-    return result;
-  };
-  for (const n of g.nodes) hasHoldings(n.node_id);
-  return memo;
-}
-
 function createsDataCycle(g: Pick<Graph, "edges">, sourceNodeId: string, targetNodeId: string): boolean {
   if (sourceNodeId === targetNodeId) return true;
   const out = new Map<string, string[]>();
@@ -921,7 +599,7 @@ function createsDataCycle(g: Pick<Graph, "edges">, sourceNodeId: string, targetN
 
 export type ConnectCheck = { ok: true; kind: Edge["kind"] } | { ok: false; reason: string };
 
-/** 画布即时连线校验：检查端口存在性、方向、连线类型、数据类型、端口容量、重复端口对、交易资格限制与循环。 */
+/** 画布即时结构连线校验：检查端口存在性、方向、连线类型、数据类型、端口容量、重复端口对与循环；语义规则统一由后端 /inspect 裁决。 */
 export function canConnectPorts(
   g: Pick<Graph, "nodes" | "edges">,
   sourceNodeId: string,
@@ -969,25 +647,8 @@ export function canConnectPorts(
     if (!sourcePort.data_types.some((t) => targetPort.data_types.includes(t))) {
       return { ok: false, reason: "端口数据类型不匹配" };
     }
-    if (targetNode.config.kind === "trade" && targetNode.config.unit_scope === "inherit") {
-      const holdingsMap = inferNodeHoldings(g);
-      if (!holdingsMap.get(sourceNodeId)) {
-        return { ok: false, reason: "当前输入缺少交易单元归属，请改为指定交易单元或从持仓路径接入" };
-      }
-    }
     if (createsDataCycle(g, sourceNodeId, targetNodeId)) {
       return { ok: false, reason: "图中不能有循环" };
-    }
-    const candidateEdge: Edge = {
-      edge_id: "__candidate__",
-      kind: "data",
-      source_node_id: sourceNodeId,
-      source_port_id: sourcePortId,
-      target_node_id: targetNodeId,
-      target_port_id: targetPortId,
-    };
-    if (createsIllegalRestrictedTrade({ nodes: g.nodes, edges: [...g.edges, candidateEdge] })) {
-      return { ok: false, reason: "不可计算出口成员未经有效替代判断，不能直接连接交易节点" };
     }
   }
 
@@ -1290,11 +951,6 @@ export function insertNodeOnEdge(
   };
 }
 
-export function connectionKind(source: NodeKind, target: NodeKind): Edge["kind"] | undefined {
-  if (source === "trigger") return isStart(target) ? "start" : undefined;
-  if (!isTerminal(source) && target !== "trigger" && !isStart(target)) return "data";
-}
-
 /** 选中入口的启动连线确定起点，后续只沿有效数据连线计算覆盖范围。 */
 export function reachableNodes(g: Pick<Graph, "edges" | "nodes">, entries: string[]): Set<string> {
   const byId = new Map(g.nodes.map((n) => [n.node_id, n]));
@@ -1321,148 +977,6 @@ export function reachableNodes(g: Pick<Graph, "edges" | "nodes">, entries: strin
     for (const child of children.get(id) ?? []) reachable.add(child);
   }
   return reachable;
-}
-
-function createsIllegalRestrictedTrade(g: Pick<Graph, "nodes" | "edges">): boolean {
-  const nodes = new Map(g.nodes.map((n) => [n.node_id, n]));
-  const dataInputs = new Map<string, InputBinding[]>([...nodes.keys()].map((k) => [k, []]));
-  const parents = new Map<string, string[]>([...nodes.keys()].map((k) => [k, []]));
-  const children = new Map<string, string[]>([...nodes.keys()].map((k) => [k, []]));
-
-  for (const e of g.edges) {
-    if (e.kind !== "data") continue;
-    if (!nodes.has(e.source_node_id) || !nodes.has(e.target_node_id)) continue;
-    dataInputs.get(e.target_node_id)!.push({
-      edge_id: e.edge_id,
-      source_node_id: e.source_node_id,
-      source_port_id: e.source_port_id,
-      target_port_id: e.target_port_id,
-    });
-    if (!parents.get(e.target_node_id)!.includes(e.source_node_id)) {
-      parents.get(e.target_node_id)!.push(e.source_node_id);
-      children.get(e.source_node_id)!.push(e.target_node_id);
-    }
-  }
-
-  const degree = new Map([...parents].map(([k, v]) => [k, v.length]));
-  const queue = [...nodes.keys()].filter((k) => !degree.get(k));
-  const defaultElig = new Map<string, TradeEligibility>();
-  const portElig = new Map<string, Map<string, TradeEligibility>>();
-  const eligOf = (nodeId: string, portId: string): TradeEligibility =>
-    portElig.get(nodeId)?.get(portId) ?? defaultElig.get(nodeId) ?? "eligible";
-
-  while (queue.length) {
-    const k = queue.shift()!;
-    const n = nodes.get(k)!;
-    const c = n.config;
-    const ins = dataInputs.get(k)!;
-    let nextDefault: TradeEligibility = "eligible";
-    const nextPorts = new Map<string, TradeEligibility>();
-
-    if (c.kind === "set" && ins.length > 0) {
-      const inElig = ins.map((inp) => eligOf(inp.source_node_id, inp.source_port_id));
-      if (c.operation === "union") {
-        nextDefault = inElig.every((e) => e === "eligible")
-          ? "eligible"
-          : inElig.every((e) => e === "restricted")
-            ? "restricted"
-            : "mixed";
-      } else if (c.operation === "intersection") {
-        nextDefault = inElig.some((e) => e === "restricted")
-          ? "restricted"
-          : inElig.some((e) => e === "mixed")
-            ? "mixed"
-            : "eligible";
-      } else {
-        const minInp = ins.find((inp) => inp.target_port_id === "minuend");
-        nextDefault = minInp ? eligOf(minInp.source_node_id, minInp.source_port_id) : "eligible";
-      }
-    } else if (c.kind === "route") {
-      const prevInp = ins[0];
-      const prevElig = prevInp ? eligOf(prevInp.source_node_id, prevInp.source_port_id) : "eligible";
-      for (const rule of c.rules) {
-        nextPorts.set(rule.port_id, "eligible");
-      }
-      nextPorts.set(ROUTE_OTHER_PORT_ID, "eligible");
-      nextPorts.set(ROUTE_INCOMPUTABLE_PORT_ID, "restricted");
-      nextDefault = prevElig;
-    } else if (c.kind === "compute" || c.kind === "sort" || c.kind === "take") {
-      const prevInp = ins[0];
-      nextDefault = prevInp ? eligOf(prevInp.source_node_id, prevInp.source_port_id) : "eligible";
-    } else if (c.kind === "trade" || c.kind === "cancel") {
-      const prevInp = ins[0];
-      const prevElig = prevInp ? eligOf(prevInp.source_node_id, prevInp.source_port_id) : "eligible";
-      if (prevElig === "restricted") return true;
-    }
-
-    defaultElig.set(k, nextDefault);
-    portElig.set(k, nextPorts);
-    for (const child of children.get(k)!) {
-      degree.set(child, degree.get(child)! - 1);
-      if (!degree.get(child)) queue.push(child);
-    }
-  }
-  return false;
-}
-
-/** 推导指定节点上游输入所具备的排序名次与排序得分能力，供条件编辑器按能力门控操作数选项。 */
-export function routeInputCapabilities(
-  g: Pick<Graph, "nodes" | "edges">,
-  nodeId: string,
-): { ranked: boolean; scored: boolean; hasStrategyHitCount: boolean } {
-  const nodes = new Map(g.nodes.map((n) => [n.node_id, n]));
-  const incoming = new Map<string, Edge[]>();
-  for (const e of g.edges) {
-    if (e.kind !== "data") continue;
-    const list = incoming.get(e.target_node_id) ?? [];
-    list.push(e);
-    incoming.set(e.target_node_id, list);
-  }
-  type Caps = { ranked: boolean; scored: boolean; hasStrategyHitCount: boolean };
-  const memo = new Map<string, Caps>();
-  const visiting = new Set<string>();
-  const outputOf = (id: string): Caps => {
-    if (memo.has(id)) return memo.get(id)!;
-    if (visiting.has(id)) return { ranked: false, scored: false, hasStrategyHitCount: false };
-    const n = nodes.get(id);
-    if (!n) return { ranked: false, scored: false, hasStrategyHitCount: false };
-    visiting.add(id);
-    let res: Caps;
-    if (n.config.kind === "source") {
-      res = { ranked: false, scored: false, hasStrategyHitCount: true };
-    } else if (n.config.kind === "set") {
-      const ins = incoming.get(id) ?? [];
-      if (n.config.operation === "difference") {
-        const min = ins.find((e) => e.target_port_id === "minuend");
-        const minCaps = min ? outputOf(min.source_node_id) : undefined;
-        res = { ranked: false, scored: false, hasStrategyHitCount: Boolean(minCaps?.hasStrategyHitCount) };
-      } else {
-        res = {
-          ranked: false,
-          scored: false,
-          hasStrategyHitCount: ins.some((e) => outputOf(e.source_node_id).hasStrategyHitCount),
-        };
-      }
-    } else if (n.config.kind === "sort") {
-      const parent = incoming.get(id)?.[0];
-      const parentCaps = parent ? outputOf(parent.source_node_id) : undefined;
-      res = {
-        ranked: true,
-        scored: n.config.method !== "lexicographic",
-        hasStrategyHitCount: Boolean(parentCaps?.hasStrategyHitCount),
-      };
-    } else if (n.config.kind === "compute" || n.config.kind === "route" || n.config.kind === "take") {
-      const parent = incoming.get(id)?.[0];
-      res = parent ? outputOf(parent.source_node_id) : { ranked: false, scored: false, hasStrategyHitCount: false };
-    } else {
-      res = { ranked: false, scored: false, hasStrategyHitCount: false };
-    }
-    visiting.delete(id);
-    memo.set(id, res);
-    return res;
-  };
-  const parent = incoming.get(nodeId)?.[0];
-  return parent ? outputOf(parent.source_node_id) : { ranked: false, scored: false, hasStrategyHitCount: false };
 }
 
 /** 判断指定入口覆盖的路径是否包含交易执行节点；纯选股路径返回 false，以便隐藏计划期限。 */

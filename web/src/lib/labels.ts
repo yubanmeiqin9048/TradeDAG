@@ -3,10 +3,18 @@
  */
 import type { Problem } from "@/api/client";
 import type {
+  BatchTrialStatus,
+  CancelActionOutcome,
+  ComparisonOperator,
+  InputAdjustment,
+  InputPeriod,
   NodeResult,
   Order,
+  OrderEventKind,
+  OrderScope,
   Plan,
   Pricing,
+  PricingSourceKind,
   ReferenceIndexItem,
   ResultStatus,
   RouteStopReason,
@@ -14,6 +22,9 @@ import type {
   ServiceStatus,
   TradeAction,
   TradingEnvironment,
+  ValueUnit,
+  WatchlistLifetime,
+  WatchlistWriteOperation,
 } from "@/api/resources";
 import { getSecurityRules } from "@/lib/field-catalog";
 import type { NodeKind, TradeRule } from "@/lib/graph";
@@ -87,12 +98,94 @@ export const ACCEPTANCE: Record<Order["acceptance"], string> = {
   rejected: "已拒绝",
 };
 
-export const PRICING_SOURCE_KIND: Record<"realtime" | "frozen", string> = {
+export const TERMINATION: Record<Order["termination"], string> = {
+  unknown: "未知",
+  open: "未终结",
+  filled: "已全部成交",
+  remainder_cancelled: "已撤余量",
+  rejected: "已拒绝",
+  not_sent: "确认未发送",
+};
+
+export function orderTerminationLabel(termination: Order["termination"], filledShares = 0): string {
+  if (termination === "remainder_cancelled" && filledShares <= 0) return "已全部撤销";
+  return TERMINATION[termination];
+}
+
+export const INPUT_PERIOD_OPTIONS: readonly { value: InputPeriod; label: string }[] = [
+  { value: "day", label: "日线" },
+  { value: "60m", label: "60 分钟" },
+  { value: "30m", label: "30 分钟" },
+  { value: "15m", label: "15 分钟" },
+  { value: "5m", label: "5 分钟" },
+  { value: "1m", label: "1 分钟" },
+];
+
+export const INPUT_PERIOD_LABEL: Record<InputPeriod, string> = {
+  day: "日线",
+  "60m": "60 分钟",
+  "30m": "30 分钟",
+  "15m": "15 分钟",
+  "5m": "5 分钟",
+  "1m": "1 分钟",
+};
+
+export const INPUT_ADJUSTMENT_OPTIONS: readonly { value: InputAdjustment; label: string }[] = [
+  { value: "none", label: "不复权" },
+  { value: "forward", label: "前复权" },
+  { value: "backward", label: "后复权" },
+];
+
+export const INPUT_ADJUSTMENT_LABEL: Record<InputAdjustment, string> = {
+  none: "不复权",
+  forward: "前复权",
+  backward: "后复权",
+};
+
+export const COMPARISON_OP_SIGN: Record<ComparisonOperator, string> = {
+  eq: "=",
+  ne: "≠",
+  gt: ">",
+  ge: "≥",
+  lt: "<",
+  le: "≤",
+  between: "介于",
+};
+
+export const COMPARISON_OP_OPTIONS: readonly [ComparisonOperator, string][] = [
+  ["gt", "大于 >"],
+  ["ge", "大于等于 ≥"],
+  ["lt", "小于 <"],
+  ["le", "小于等于 ≤"],
+  ["eq", "等于 ="],
+  ["ne", "不等于 ≠"],
+  ["between", "介于区间"],
+];
+
+export const ORDER_EVENT_KIND_LABEL: Record<OrderEventKind, string> = {
+  each_fill: "每笔成交",
+  first_fill: "首次成交",
+  all_filled: "全部成交",
+  cancelled_remainder: "已撤余量",
+  rejected_or_unsent: "拒单或确认未发送",
+  any_terminal: "任意终结",
+};
+
+export const ORDER_EVENT_KIND_SHORT: Record<OrderEventKind, string> = {
+  each_fill: "每笔成交",
+  first_fill: "首次成交",
+  all_filled: "全部成交",
+  cancelled_remainder: "已撤余量",
+  rejected_or_unsent: "拒单/未发",
+  any_terminal: "任意终结",
+};
+
+export const PRICING_SOURCE_KIND: Record<PricingSourceKind, string> = {
   realtime: "实时盘口/行情",
   frozen: "已固定依据",
 };
 
-const PRICING_MODE: Record<Pricing["mode"], string> = {
+export const PRICING_MODE_LABEL: Record<Pricing["mode"], string> = {
   counterparty: "对手盘口",
   same_side: "同侧盘口",
   bid: "买价",
@@ -106,6 +199,8 @@ const PRICING_MODE: Record<Pricing["mode"], string> = {
   field: "引用字段",
   formula: "公式定价",
 };
+
+const PRICING_MODE = PRICING_MODE_LABEL;
 
 export function pricingOffsetLabel(p: {
   offset_mode?: Pricing["offset_mode"];
@@ -163,15 +258,12 @@ const RESULT_NOUN: Record<NodeKind, string> = {
   cancel: "撤单",
 };
 
-export const ORDER_SCOPE_LABEL: Record<"current_workflow" | "unit_managed", string> = {
+export const ORDER_SCOPE_LABEL: Record<OrderScope, string> = {
   current_workflow: "仅本工作流",
   unit_managed: "单元内受管委托",
 };
 
-export const CANCEL_OUTCOME_LABEL: Record<
-  "preview" | "requested" | "confirmed" | "already_requested" | "rejected" | "unknown",
-  [string, Tone]
-> = {
+export const CANCEL_OUTCOME_LABEL: Record<CancelActionOutcome, [string, Tone]> = {
   preview: ["仅预览", "mute"],
   requested: ["已申请撤单", "live"],
   confirmed: ["已确认撤单", "ok"],
@@ -180,18 +272,18 @@ export const CANCEL_OUTCOME_LABEL: Record<
   unknown: ["结果未知", "warn"],
 };
 
-export const WATCHLIST_LIFETIME_LABEL: Record<"permanent" | "trading_day", string> = {
+export const WATCHLIST_LIFETIME_LABEL: Record<WatchlistLifetime, string> = {
   permanent: "长期有效",
   trading_day: "当日有效",
 };
 
-export const WATCHLIST_OPERATION_LABEL: Record<"add" | "replace" | "remove", string> = {
+export const WATCHLIST_OPERATION_LABEL: Record<WatchlistWriteOperation, string> = {
   add: "添加",
   replace: "覆盖",
   remove: "移除",
 };
 
-export const VALUE_UNIT_LABEL: Record<"number" | "percent" | "yuan" | "shares" | "days" | "seconds", string> = {
+export const VALUE_UNIT_LABEL: Record<ValueUnit, string> = {
   number: "数值",
   percent: "百分比（%）",
   yuan: "金额（元）",
@@ -200,7 +292,7 @@ export const VALUE_UNIT_LABEL: Record<"number" | "percent" | "yuan" | "shares" |
   seconds: "秒数（秒）",
 };
 
-export const VALUE_UNIT_SUFFIX: Record<"number" | "percent" | "yuan" | "shares" | "days" | "seconds", string> = {
+export const VALUE_UNIT_SUFFIX: Record<ValueUnit, string> = {
   number: "",
   percent: "%",
   yuan: "元",
@@ -210,30 +302,21 @@ export const VALUE_UNIT_SUFFIX: Record<"number" | "percent" | "yuan" | "shares" 
 };
 
 /** 将底层数值（百分比按比例存储，0.2 表示 20%）转为界面输入框展示数值。 */
-export function toUnitDisplayValue(
-  value: number,
-  unit: "number" | "percent" | "yuan" | "shares" | "days" | "seconds" = "number",
-): number {
+export function toUnitDisplayValue(value: number, unit: ValueUnit = "number"): number {
   if (!Number.isFinite(value)) return value;
   if (unit === "percent") return Number((value * 100).toPrecision(12));
   return value;
 }
 
 /** 将界面输入框展示数值（百分比按百分数输入，20 表示 0.2）转为底层存储数值。 */
-export function fromUnitDisplayValue(
-  display: number,
-  unit: "number" | "percent" | "yuan" | "shares" | "days" | "seconds" = "number",
-): number {
+export function fromUnitDisplayValue(display: number, unit: ValueUnit = "number"): number {
   if (!Number.isFinite(display)) return display;
   if (unit === "percent") return Number((display / 100).toPrecision(12));
   return display;
 }
 
 /** 按单位口径格式化数值，百分比以 % 展示（0.2 -> 20%）。 */
-export function formatValueWithUnit(
-  value: number,
-  unit: "number" | "percent" | "yuan" | "shares" | "days" | "seconds" = "number",
-): string {
+export function formatValueWithUnit(value: number, unit: ValueUnit = "number"): string {
   if (!Number.isFinite(value)) return "—";
   if (unit === "percent") {
     const pct = Number((value * 100).toFixed(2));
@@ -244,10 +327,7 @@ export function formatValueWithUnit(
   return suffix ? `${rounded} ${suffix}` : rounded;
 }
 
-export const TRIAL_STATUS_LABEL: Record<
-  "ok" | "matched" | "not_matched" | "not_computable",
-  [string, Tone]
-> = {
+export const TRIAL_STATUS_LABEL: Record<BatchTrialStatus, [string, Tone]> = {
   ok: ["数值有效", "ok"],
   matched: ["满足", "ok"],
   not_matched: ["明确不满足", "mute"],

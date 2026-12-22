@@ -88,26 +88,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/workbench/terminal": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Terminal
-         * @description 读取当前终端运行态会话与核验结果；插件选择与配置在通用插件接口中管理。
-         */
-        get: operations["get_terminal"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/workbench/terminal/connect": {
         parameters: {
             query?: never;
@@ -139,23 +119,6 @@ export interface paths {
         get: operations["get_status"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/workbench/status/refresh": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Refresh Status */
-        post: operations["refresh_status"];
         delete?: never;
         options?: never;
         head?: never;
@@ -431,23 +394,6 @@ export interface paths {
         put?: never;
         /** Validate */
         post: operations["validate_formula"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/workbench/formulas/trial": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Trial */
-        post: operations["trial_formula"];
         delete?: never;
         options?: never;
         head?: never;
@@ -817,23 +763,6 @@ export interface paths {
         /** Authorization */
         put: operations["set_authorization"];
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/workbench/workflows/{workflow_id}/validate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Validate Graph */
-        post: operations["validate_graph"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1280,40 +1209,6 @@ export interface paths {
         };
         /** Port Skipped Members */
         get: operations["port_skipped_members"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/workbench/results/{result_id}/members": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Result Members */
-        get: operations["result_members"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/workbench/results/{result_id}/skipped-members": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Skipped Members */
-        get: operations["skipped_members"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3108,11 +3003,8 @@ export interface components {
             aliases?: {
                 [key: string]: string;
             };
-            /**
-             * Fallback
-             * @description 单股输入缺失时的显式替代值；不得掩盖公共行情故障
-             */
-            fallback?: components["schemas"]["ValueSpec-Input"] | number | null;
+            /** @description 单股输入缺失时的显式替代值；不得掩盖公共行情故障 */
+            fallback?: components["schemas"]["ValueSpec-Input"] | null;
             /**
              * @description 多输出公式计算项类型标记 (enum property replaced by openapi-typescript)
              * @enum {string}
@@ -3133,11 +3025,8 @@ export interface components {
             aliases?: {
                 [key: string]: string;
             };
-            /**
-             * Fallback
-             * @description 单股输入缺失时的显式替代值；不得掩盖公共行情故障
-             */
-            fallback?: components["schemas"]["ValueSpec-Output"] | number | null;
+            /** @description 单股输入缺失时的显式替代值；不得掩盖公共行情故障 */
+            fallback?: components["schemas"]["ValueSpec-Output"] | null;
             /**
              * @description 多输出公式计算项类型标记 (enum property replaced by openapi-typescript)
              * @enum {string}
@@ -3186,7 +3075,7 @@ export interface components {
         };
         /**
          * ConditionEvaluation
-         * @description 单个条件组或叶子条件的三值求值快照，明确区分满足、明确不满足、不可计算与未求值（短路）。
+         * @description 单个条件组或比较条件的三值求值快照，明确区分满足、明确不满足、不可计算与未求值（短路）。
          */
         ConditionEvaluation: {
             /**
@@ -3194,12 +3083,12 @@ export interface components {
              * @description 对应条件节点类型
              * @enum {string}
              */
-            kind: "group" | "formula" | "compare";
+            kind: "group" | "compare";
             /** @description 求值状态：matched（满足）、not_matched（明确不满足）、not_computable（不可计算）、not_evaluated（未求值） */
             status: components["schemas"]["ConditionStatus"];
             /**
              * Combine
-             * @description 条件组或多输出公式的组合方式
+             * @description 条件组的组合方式
              */
             combine?: ("all" | "any") | null;
             /**
@@ -3208,31 +3097,10 @@ export interface components {
              * @default []
              */
             items: components["schemas"]["ConditionEvaluation"][];
-            /**
-             * Outputs
-             * @description 多输出公式各选定输出的求值状态；被短路输出标记为 not_evaluated
-             */
-            outputs?: {
-                [key: string]: components["schemas"]["ConditionStatus"];
-            };
             /** @description 本项不可计算的原始原因；仅状态为 not_computable 时记录 */
             problem?: components["schemas"]["Problem-Output"] | null;
             /** @description 数值比较条件的两侧实测值快照；未求值或非 compare 节点为空 */
             measurement?: components["schemas"]["ComparisonMeasurement"] | null;
-            /**
-             * Output Measurements
-             * @description 多输出公式各已求值输出的两侧实测值快照；被短路输出不记录
-             */
-            output_measurements?: {
-                [key: string]: components["schemas"]["ComparisonMeasurement"];
-            };
-            /**
-             * Output Problems
-             * @description 按输出名保留各不可计算原因，即使其他输出已决定组合结果
-             */
-            output_problems?: {
-                [key: string]: components["schemas"]["Problem-Output"];
-            };
         };
         /**
          * ConditionGroup
@@ -3286,8 +3154,8 @@ export interface components {
              */
             kind: "group";
         };
-        "ConditionNode-Input": components["schemas"]["FormulaCondition-Input"] | components["schemas"]["CompareCondition-Input"] | components["schemas"]["ConditionGroup-Input"];
-        "ConditionNode-Output": components["schemas"]["FormulaCondition-Output"] | components["schemas"]["CompareCondition-Output"] | components["schemas"]["ConditionGroup-Output"];
+        "ConditionNode-Input": components["schemas"]["CompareCondition-Input"] | components["schemas"]["ConditionGroup-Input"];
+        "ConditionNode-Output": components["schemas"]["CompareCondition-Output"] | components["schemas"]["ConditionGroup-Output"];
         /** @enum {string} */
         ConditionStatus: "matched" | "not_matched" | "not_computable" | "not_evaluated";
         /** @enum {string} */
@@ -3445,6 +3313,14 @@ export interface components {
              * @default false
              */
             archived: boolean;
+            /**
+             * Builtin
+             * @description 是否为工作台内置只读公式模板
+             * @default false
+             */
+            builtin: boolean;
+            /** @description 后端按公式全部输出推导的行情输入需求 */
+            input_requirement?: components["schemas"]["FormulaInputRequirement"];
         };
         /** @enum {string} */
         DifferenceCode: "cash_unavailable" | "cash_deficit" | "holding_shortfall";
@@ -4152,11 +4028,8 @@ export interface components {
             input_spec?: components["schemas"]["InputSpec"] | null;
             /** @description 可选的基准证券或指数；为空表示当前股票 */
             security?: components["schemas"]["Security-Input"] | null;
-            /**
-             * Fallback
-             * @description 单股输入缺失时的显式替代值；不得掩盖公共行情故障
-             */
-            fallback?: components["schemas"]["ValueSpec-Input"] | number | null;
+            /** @description 单股输入缺失时的显式替代值；不得掩盖公共行情故障 */
+            fallback?: components["schemas"]["ValueSpec-Input"] | null;
             /**
              * @description 内联表达式类型标记 (enum property replaced by openapi-typescript)
              * @enum {string}
@@ -4177,11 +4050,8 @@ export interface components {
             input_spec?: components["schemas"]["InputSpec"] | null;
             /** @description 可选的基准证券或指数；为空表示当前股票 */
             security?: components["schemas"]["Security-Output"] | null;
-            /**
-             * Fallback
-             * @description 单股输入缺失时的显式替代值；不得掩盖公共行情故障
-             */
-            fallback?: components["schemas"]["ValueSpec-Output"] | number | null;
+            /** @description 单股输入缺失时的显式替代值；不得掩盖公共行情故障 */
+            fallback?: components["schemas"]["ValueSpec-Output"] | null;
             /**
              * @description 内联表达式类型标记 (enum property replaced by openapi-typescript)
              * @enum {string}
@@ -4347,7 +4217,7 @@ export interface components {
         };
         /**
          * FieldCatalogResponse
-         * @description 运行时下发的静态业务字段、公式语言、事件主题与基础交易规则目录，避免前端硬编码或二次生成。
+         * @description 运行时下发的静态业务字段、公式语言、事件主题、基础交易规则及节点目录/模板，避免前端硬编码或二次生成。
          */
         FieldCatalogResponse: {
             /** @description 按上下文分组的静态业务字段 */
@@ -4364,10 +4234,12 @@ export interface components {
             /** @description 交易数量、盘口定价与分流保留规则 */
             trade_rules: components["schemas"]["TradeRulesCatalog"];
             /**
-             * Builtin Formula Prefix
-             * @description 内置公式只读模板标识前缀
+             * Node Types
+             * @description 14 类原生工作流节点目录（含端口契约与默认配置）
              */
-            builtin_formula_prefix: string;
+            node_types: components["schemas"]["NodeType"][];
+            /** @description 节点模式切换模板与动态端口变体 */
+            node_templates: components["schemas"]["NodeTemplatesCatalog"];
         };
         /** @enum {string} */
         FieldNamespace: "market" | "source" | "watchlist" | "watchlist_field" | "unit" | "position" | "trade" | "open_order" | "event" | "computed" | "sort";
@@ -4404,11 +4276,8 @@ export interface components {
             security?: components["schemas"]["Security-Input"] | null;
             /** @description 历史行情字段使用的 K 线口径 */
             input_spec?: components["schemas"]["InputSpec"] | null;
-            /**
-             * Fallback
-             * @description 单股该字段缺失时的显式替代值；不得掩盖公共行情故障
-             */
-            fallback?: components["schemas"]["ValueSpec-Input"] | number | null;
+            /** @description 单股该字段缺失时的显式替代值；不得掩盖公共行情故障 */
+            fallback?: components["schemas"]["ValueSpec-Input"] | null;
             /**
              * @description 字段引用类型标记 (enum property replaced by openapi-typescript)
              * @enum {string}
@@ -4448,11 +4317,8 @@ export interface components {
             security?: components["schemas"]["Security-Output"] | null;
             /** @description 历史行情字段使用的 K 线口径 */
             input_spec?: components["schemas"]["InputSpec"] | null;
-            /**
-             * Fallback
-             * @description 单股该字段缺失时的显式替代值；不得掩盖公共行情故障
-             */
-            fallback?: components["schemas"]["ValueSpec-Output"] | number | null;
+            /** @description 单股该字段缺失时的显式替代值；不得掩盖公共行情故障 */
+            fallback?: components["schemas"]["ValueSpec-Output"] | null;
             /**
              * @description 字段引用类型标记 (enum property replaced by openapi-typescript)
              * @enum {string}
@@ -4606,62 +4472,6 @@ export interface components {
             fee: string;
         };
         /**
-         * FormulaCondition
-         * @description 命名输出分别比较后合并；仅筛选公式直接取末尾条件。不可计算不视为条件不满足。
-         */
-        "FormulaCondition-Input": {
-            /** @description 共用参数与输入的公式引用 */
-            use: components["schemas"]["FormulaUse-Input"];
-            /**
-             * Comparisons
-             * @description 输出名到比较规则；仅筛选公式为空
-             */
-            comparisons: {
-                [key: string]: components["schemas"]["Comparison-Input"];
-            };
-            /**
-             * Combine
-             * @description 所选输出全部或任一满足；仅筛选公式固定为 all
-             * @enum {string}
-             */
-            combine: "all" | "any";
-            /**
-             * Kind
-             * @description 公式条件类型标记
-             * @default formula
-             * @constant
-             */
-            kind: "formula";
-        };
-        /**
-         * FormulaCondition
-         * @description 命名输出分别比较后合并；仅筛选公式直接取末尾条件。不可计算不视为条件不满足。
-         */
-        "FormulaCondition-Output": {
-            /** @description 共用参数与输入的公式引用 */
-            use: components["schemas"]["FormulaUse-Output"];
-            /**
-             * Comparisons
-             * @description 输出名到比较规则；仅筛选公式为空
-             */
-            comparisons: {
-                [key: string]: components["schemas"]["Comparison-Output"];
-            };
-            /**
-             * Combine
-             * @description 所选输出全部或任一满足；仅筛选公式固定为 all
-             * @enum {string}
-             */
-            combine: "all" | "any";
-            /**
-             * Kind
-             * @description 公式条件类型标记
-             * @default formula
-             * @constant
-             */
-            kind: "formula";
-        };
-        /**
          * FormulaFieldItem
          * @description 公式语言内置字段元数据。
          */
@@ -4714,6 +4524,49 @@ export interface components {
              * @description 函数中文用途说明
              */
             summary: string;
+        };
+        /** @enum {string} */
+        FormulaInputMode: "none" | "closed_day" | "kline";
+        /**
+         * FormulaInputRequirement
+         * @description 后端按公式 AST 推导的行情输入口径需求，替代前端离线词法数据流猜测。
+         */
+        FormulaInputRequirement: {
+            /**
+             * @description 所需行情输入模式：none 无需 K 线、closed_day 仅已收盘日线、kline 需 K 线参数
+             * @default none
+             */
+            mode: components["schemas"]["FormulaInputMode"];
+            /**
+             * Uses History
+             * @description 是否依赖历史 K 线序列或窗口函数
+             * @default false
+             */
+            uses_history: boolean;
+            /**
+             * Uses Event Fields
+             * @description 是否依赖逐日涨停/封单/龙虎榜事件字段
+             * @default false
+             */
+            uses_event_fields: boolean;
+            /**
+             * Uses Dragon Board
+             * @description 是否依赖龙虎榜上榜事件（最多回看 60 日）
+             * @default false
+             */
+            uses_dragon_board: boolean;
+            /**
+             * Uses Position Fields
+             * @description 是否依赖持仓字段
+             * @default false
+             */
+            uses_position_fields: boolean;
+            /**
+             * Minimum Bars
+             * @description 默认参数下所需的最低 K 线或事件回看根数
+             * @default 0
+             */
+            minimum_bars: number;
         };
         /**
          * FormulaKeywordItem
@@ -4813,23 +4666,18 @@ export interface components {
         };
         /**
          * FormulaOutputValue
-         * @description 引用公式库的指定命名输出或末尾未命名信号；可覆盖基准证券并指定单股缺失回退。
+         * @description 引用公式库的指定命名输出或末尾未命名信号；基准证券由 use.security 指定，可配置单股缺失回退。
          */
         "FormulaOutputValue-Input": {
-            /** @description 包含所选输出、参数绑定与行情口径的公式引用 */
+            /** @description 包含所选输出、参数绑定、行情口径与可选基准证券的公式引用 */
             use: components["schemas"]["FormulaUse-Input"];
             /**
              * Output
              * @description 所选命名输出名称；为空时使用末尾未命名信号
              */
             output?: string | null;
-            /** @description 可选的基准证券或指数（优先于 use.security）；为空表示当前股票 */
-            security?: components["schemas"]["Security-Input"] | null;
-            /**
-             * Fallback
-             * @description 单股输入缺失时的显式替代值；不得掩盖公共行情故障
-             */
-            fallback?: components["schemas"]["ValueSpec-Input"] | number | null;
+            /** @description 单股输入缺失时的显式替代值；不得掩盖公共行情故障 */
+            fallback?: components["schemas"]["ValueSpec-Input"] | null;
             /**
              * @description 公式输出值类型标记 (enum property replaced by openapi-typescript)
              * @enum {string}
@@ -4838,23 +4686,18 @@ export interface components {
         };
         /**
          * FormulaOutputValue
-         * @description 引用公式库的指定命名输出或末尾未命名信号；可覆盖基准证券并指定单股缺失回退。
+         * @description 引用公式库的指定命名输出或末尾未命名信号；基准证券由 use.security 指定，可配置单股缺失回退。
          */
         "FormulaOutputValue-Output": {
-            /** @description 包含所选输出、参数绑定与行情口径的公式引用 */
+            /** @description 包含所选输出、参数绑定、行情口径与可选基准证券的公式引用 */
             use: components["schemas"]["FormulaUse-Output"];
             /**
              * Output
              * @description 所选命名输出名称；为空时使用末尾未命名信号
              */
             output?: string | null;
-            /** @description 可选的基准证券或指数（优先于 use.security）；为空表示当前股票 */
-            security?: components["schemas"]["Security-Output"] | null;
-            /**
-             * Fallback
-             * @description 单股输入缺失时的显式替代值；不得掩盖公共行情故障
-             */
-            fallback?: components["schemas"]["ValueSpec-Output"] | number | null;
+            /** @description 单股输入缺失时的显式替代值；不得掩盖公共行情故障 */
+            fallback?: components["schemas"]["ValueSpec-Output"] | null;
             /**
              * @description 公式输出值类型标记 (enum property replaced by openapi-typescript)
              * @enum {string}
@@ -4890,10 +4733,10 @@ export interface components {
             outputs: string[];
             /**
              * Parameters
-             * @description 所有输出共用的显式实际参数；支持常量数值或统一 ValueSpec
+             * @description 所有输出共用的显式实际参数，统一以 ValueSpec 表达
              */
             parameters: {
-                [key: string]: number | components["schemas"]["ValueSpec-Input"];
+                [key: string]: components["schemas"]["ValueSpec-Input"];
             };
             /** @description 所有输出共用的行情输入规范 */
             inputs: components["schemas"]["InputSpec"];
@@ -4917,15 +4760,29 @@ export interface components {
             outputs: string[];
             /**
              * Parameters
-             * @description 所有输出共用的显式实际参数；支持常量数值或统一 ValueSpec
+             * @description 所有输出共用的显式实际参数，统一以 ValueSpec 表达
              */
             parameters: {
-                [key: string]: number | components["schemas"]["ValueSpec-Output"];
+                [key: string]: components["schemas"]["ValueSpec-Output"];
             };
             /** @description 所有输出共用的行情输入规范 */
             inputs: components["schemas"]["InputSpec"];
             /** @description 可选的基准证券或指数；为空表示针对当前股票 */
             security?: components["schemas"]["Security-Output"] | null;
+        };
+        /**
+         * FormulaValidation
+         * @description 公式语法与参数校验通过结果；附带后端 AST 推导的行情输入需求，不通过返回带定位的 Problem。
+         */
+        FormulaValidation: {
+            /**
+             * Valid
+             * @description 整份公式定义合法，尚未保存
+             * @constant
+             */
+            valid: true;
+            /** @description 后端按公式 AST 推导的行情输入需求 */
+            input_requirement: components["schemas"]["FormulaInputRequirement"];
         };
         /**
          * Graph
@@ -5781,8 +5638,74 @@ export interface components {
             set_stats: components["schemas"]["SetStatSummary"][];
         };
         /**
+         * NodeTemplatesCatalog
+         * @description 后端下发的节点模式切换模板、动态端口变体及默认输入口径，消除前端镜像默认配置与端口表。
+         */
+        NodeTemplatesCatalog: {
+            /** @description 公式引用与内联表达式默认 K 线输入口径 */
+            default_inputs: components["schemas"]["InputSpec"];
+            /** @description 条件分流规则默认确认设置 */
+            default_confirmation: components["schemas"]["ConfirmationRule"];
+            /** @description 触发节点默认轮次/结果/计划秒数 */
+            trigger_defaults: components["schemas"]["TriggerDefaultsCatalog"];
+            /**
+             * Schedules
+             * @description 各触发调度模式的默认模板
+             */
+            schedules: {
+                [key: string]: components["schemas"]["EntrySchedule"];
+            };
+            /**
+             * Trade Sizings
+             * @description 各交易数量方式的默认模板
+             */
+            trade_sizings: {
+                [key: string]: components["schemas"]["TradeSizing-Output"];
+            };
+            /**
+             * Action Default Sizings
+             * @description 买入/卖出/调仓默认数量模板
+             */
+            action_default_sizings: {
+                [key: string]: components["schemas"]["TradeSizing-Output"];
+            };
+            /**
+             * Pricings
+             * @description 各定价方式的默认模板
+             */
+            pricings: {
+                [key: string]: components["schemas"]["Pricing-Output"];
+            };
+            /**
+             * Action Default Pricings
+             * @description 买入/卖出/调仓默认定价模板
+             */
+            action_default_pricings: {
+                [key: string]: components["schemas"]["Pricing-Output"];
+            };
+            /**
+             * Set Ports
+             * @description 集合运算节点按运算类型声明的端口列表
+             */
+            set_ports: {
+                [key: string]: components["schemas"]["PortDescriptor"][];
+            };
+            /**
+             * Trigger Ports
+             * @description 触发节点按定时/事件调度声明的端口列表
+             */
+            trigger_ports: {
+                [key: string]: components["schemas"]["PortDescriptor"][];
+            };
+            /**
+             * Route Fixed Ports
+             * @description 条件分流节点固定的输入与兜底/不可计算端口声明
+             */
+            route_fixed_ports: components["schemas"]["PortDescriptor"][];
+        };
+        /**
          * NodeType
-         * @description 节点目录；声明节点类型、所属四类菜单及默认端口契约，具体字段和取值见 Graph 中同 kind 的配置模式。
+         * @description 节点目录；声明节点类型、所属四类菜单、默认端口契约及新建节点默认配置。
          */
         NodeType: {
             /**
@@ -5811,6 +5734,8 @@ export interface components {
              * @description 节点默认声明的输入与输出端口契约
              */
             ports: components["schemas"]["PortDescriptor"][];
+            /** @description 新建该类型节点时的默认配置模板 */
+            default_config: components["schemas"]["NodeConfig-Output"];
         };
         /**
          * OpenOrdersNode
@@ -5874,11 +5799,7 @@ export interface components {
             filled_amount: string;
             /** Calculated Fee */
             calculated_fee: string;
-            /**
-             * Reconciliation
-             * @enum {string}
-             */
-            reconciliation: "tracking" | "needs_evidence" | "reconciled";
+            reconciliation: components["schemas"]["OrderReconciliation"];
             /**
              * @description 委托所属交易环境：实盘或模拟
              * @default live
@@ -5891,7 +5812,7 @@ export interface components {
             effective_at?: string | null;
             /**
              * Remaining Shares
-             * @description 模拟委托剩余未成交股数；已终结为零，实盘为空
+             * @description 原单剩余未成交股数；已终结为零，终结状态未知时为空
              */
             remaining_shares?: number | null;
             /**
@@ -5899,6 +5820,43 @@ export interface components {
              * @description 模拟委托尚未终结时的等待或未成交原因；已终结或实盘为空
              */
             waiting_reason?: string | null;
+            /** @description 当前原单可执行的操作资格（不含瞬时分钟级禁撤窗） */
+            actions?: components["schemas"]["OrderActions"];
+        };
+        /**
+         * OrderActions
+         * @description 委托当前允许的用户操作资格（不含瞬时分钟级禁撤窗）；前后端共用单一判定来源。
+         */
+        OrderActions: {
+            /**
+             * Can Cancel
+             * @description 委托自身状态与当日有效资格是否允许申请撤单
+             * @default false
+             */
+            can_cancel: boolean;
+            /**
+             * Cancel Blocked Reason
+             * @description 不可撤单时的中文原因说明
+             */
+            cancel_blocked_reason?: string | null;
+            /**
+             * Can Query
+             * @description 是否支持向实盘终端主动查询原单状态
+             * @default false
+             */
+            can_query: boolean;
+            /**
+             * Can Add Evidence
+             * @description 是否支持人工补录实盘核对证据
+             * @default false
+             */
+            can_add_evidence: boolean;
+            /**
+             * Is Unknown
+             * @description 是否处于发送结果未知（跟踪中且 possibly_sent）状态
+             * @default false
+             */
+            is_unknown: boolean;
         };
         /**
          * OrderEventFacts
@@ -6211,6 +6169,8 @@ export interface components {
             resource_rejected: boolean;
         };
         /** @enum {string} */
+        OrderReconciliation: "tracking" | "needs_evidence" | "reconciled";
+        /** @enum {string} */
         OrderScope: "current_workflow" | "unit_managed";
         /**
          * OrderSummary
@@ -6262,6 +6222,8 @@ export interface components {
              * @enum {string}
              */
             kind: "number" | "signal";
+            /** @description 后端按该命名输出 AST 推导的行情输入需求 */
+            input_requirement?: components["schemas"]["FormulaInputRequirement"];
         };
         /**
          * OverviewAttributionRow
@@ -8111,19 +8073,14 @@ export interface components {
             evidence_orders: components["schemas"]["Order"][];
             /**
              * Failed Runs
-             * @description 最近失败轮次，最近接纳在前，最多 50 条
+             * @description 北京时间当日失败轮次，最近接纳在前，最多 50 条
              */
             failed_runs: components["schemas"]["Run"][];
             /**
              * Timed Out Runs
-             * @description 最近超时轮次，最近接纳在前，最多 50 条
+             * @description 北京时间当日超时轮次，最近接纳在前，最多 50 条
              */
             timed_out_runs: components["schemas"]["Run"][];
-            /**
-             * Recent Runs
-             * @description 最近接纳的轮次，最多 6 条
-             */
-            recent_runs: components["schemas"]["Run"][];
             /**
              * Units
              * @description 单元目录，供首屏展示名称与活跃单元资金，最多 200 条
@@ -8194,11 +8151,7 @@ export interface components {
              * Format: date-time
              */
             deadline: string;
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "preview" | "pending" | "authorized" | "invalid" | "submitted";
+            status: components["schemas"]["PlanStatus"];
             /** Reason */
             reason: string | null;
             /**
@@ -8395,6 +8348,8 @@ export interface components {
              */
             environment: components["schemas"]["TradingEnvironment"];
         };
+        /** @enum {string} */
+        PlanStatus: "preview" | "pending" | "authorized" | "invalid" | "submitted";
         /**
          * PlanningSkip
          * @description 本批一项命中意图未生成计划的原因。阻挡或冲突来源身份固定到裁决时的计划、原单或同批意图。
@@ -9926,11 +9881,8 @@ export interface components {
             target?: components["schemas"]["ValueSpec-Input"] | null;
             /** @description 条件计数与条件占比使用的条件组 */
             condition?: components["schemas"]["ConditionGroup-Input"] | null;
-            /**
-             * Fallback
-             * @description 统计结果不可计算时的显式替代值；不得掩盖公共读取故障
-             */
-            fallback?: components["schemas"]["ValueSpec-Input"] | number | null;
+            /** @description 统计结果不可计算时的显式替代值；不得掩盖公共读取故障 */
+            fallback?: components["schemas"]["ValueSpec-Input"] | null;
             /**
              * @description 集合统计值类型标记 (enum property replaced by openapi-typescript)
              * @enum {string}
@@ -9948,11 +9900,8 @@ export interface components {
             target?: components["schemas"]["ValueSpec-Output"] | null;
             /** @description 条件计数与条件占比使用的条件组 */
             condition?: components["schemas"]["ConditionGroup-Output"] | null;
-            /**
-             * Fallback
-             * @description 统计结果不可计算时的显式替代值；不得掩盖公共读取故障
-             */
-            fallback?: components["schemas"]["ValueSpec-Output"] | number | null;
+            /** @description 统计结果不可计算时的显式替代值；不得掩盖公共读取故障 */
+            fallback?: components["schemas"]["ValueSpec-Output"] | null;
             /**
              * @description 集合统计值类型标记 (enum property replaced by openapi-typescript)
              * @enum {string}
@@ -10268,10 +10217,11 @@ export interface components {
         };
         /**
          * SortTerm
-         * @description 排序依据（统一 ValueSpec 或兼容公式引用）、方向和非负权重；权重为零不触发计算。
+         * @description 排序依据（统一 ValueSpec）、方向和非负权重；权重为零不触发计算。
          */
         "SortTerm-Input": {
-            use?: components["schemas"]["FormulaUse-Input"] | null;
+            /** @description 排序依据（字段、内联表达式、计算结果或公式输出） */
+            value: components["schemas"]["ValueSpec-Input"];
             /**
              * Direction
              * @default descending
@@ -10283,15 +10233,14 @@ export interface components {
              * @default 1
              */
             weight: number;
-            /** @description 排序依据（字段、内联表达式、计算结果或公式输出） */
-            value?: components["schemas"]["ValueSpec-Input"] | null;
         };
         /**
          * SortTerm
-         * @description 排序依据（统一 ValueSpec 或兼容公式引用）、方向和非负权重；权重为零不触发计算。
+         * @description 排序依据（统一 ValueSpec）、方向和非负权重；权重为零不触发计算。
          */
         "SortTerm-Output": {
-            use?: components["schemas"]["FormulaUse-Output"] | null;
+            /** @description 排序依据（字段、内联表达式、计算结果或公式输出） */
+            value: components["schemas"]["ValueSpec-Output"];
             /**
              * Direction
              * @default descending
@@ -10303,8 +10252,6 @@ export interface components {
              * @default 1
              */
             weight: number;
-            /** @description 排序依据（字段、内联表达式、计算结果或公式输出） */
-            value?: components["schemas"]["ValueSpec-Output"] | null;
         };
         /**
          * SourceNode
@@ -10522,53 +10469,6 @@ export interface components {
             /** Count */
             count: number;
         };
-        /**
-         * TerminalRuntimeView
-         * @description 终端运行区所需的精简会话状态；终端插件选择与配置统一由通用插件接口管理。
-         */
-        TerminalRuntimeView: {
-            /**
-             * Plugin Id
-             * @description 本次启动生效的终端插件标识；未选用时为空
-             */
-            plugin_id: string | null;
-            /**
-             * Plugin Name
-             * @description 本次启动生效的终端插件展示名称；未选用或未发现时为空
-             */
-            plugin_name: string | null;
-            /**
-             * Plugin Version
-             * @description 本次启动生效的终端插件版本号；未加载时为空
-             */
-            plugin_version: string | null;
-            /**
-             * Session Ready
-             * @description 本次启动是否已建立可用终端会话，可发起连接或重连
-             */
-            session_ready: boolean;
-            /**
-             * State
-             * @description 最近连接核验结果
-             * @enum {string}
-             */
-            state: "available" | "limited" | "failed" | "unknown";
-            /**
-             * Reason
-             * @description 受限原因或操作说明
-             */
-            reason: string | null;
-            /**
-             * Checked At
-             * @description 最近账户核验时间
-             */
-            checked_at: string | null;
-            /**
-             * Restart Required
-             * @description 已保存的终端插件选择或配置与本次启动配置是否不同
-             */
-            restart_required: boolean;
-        };
         /** @enum {string} */
         TraceDetailState: "available" | "pruned" | "empty";
         /**
@@ -10723,7 +10623,11 @@ export interface components {
              * @description 交易数量设置
              * @default {
              *       "mode": "fixed_shares",
-             *       "shares": 100,
+             *       "value": {
+             *         "kind": "constant",
+             *         "unit": "shares",
+             *         "value": 100
+             *       },
              *       "direction": "both",
              *       "min_delta_unit": "amount"
              *     }
@@ -10781,7 +10685,11 @@ export interface components {
              * @description 交易数量设置
              * @default {
              *       "mode": "fixed_shares",
-             *       "shares": 100,
+             *       "value": {
+             *         "kind": "constant",
+             *         "unit": "shares",
+             *         "value": 100
+             *       },
              *       "direction": "both",
              *       "min_delta_unit": "amount"
              *     }
@@ -10946,11 +10854,6 @@ export interface components {
         "TradeSizing-Input": {
             /** @description 数量方式：买入支持 fixed_shares/fixed_amount/available_cash_pct/total_assets_pct/equal_batch/remaining_quota；卖出支持 all/fixed_shares/fixed_amount/position_pct/sellable_pct；调仓支持 target_shares/target_value/target_weight_pct/equal_weight_batch */
             mode: components["schemas"]["TradeSizingMode"];
-            /**
-             * Shares
-             * @description 兼容固定股数或目标股数整型简写；同时存在 value 时优先使用 value
-             */
-            shares?: number | null;
             /** @description 数量、金额或比例值来源（固定值、字段、表达式或公式输出）；all 与 remaining_quota 为空 */
             value?: components["schemas"]["ValueSpec-Input"] | null;
             /**
@@ -10974,11 +10877,6 @@ export interface components {
         "TradeSizing-Output": {
             /** @description 数量方式：买入支持 fixed_shares/fixed_amount/available_cash_pct/total_assets_pct/equal_batch/remaining_quota；卖出支持 all/fixed_shares/fixed_amount/position_pct/sellable_pct；调仓支持 target_shares/target_value/target_weight_pct/equal_weight_batch */
             mode: components["schemas"]["TradeSizingMode"];
-            /**
-             * Shares
-             * @description 兼容固定股数或目标股数整型简写；同时存在 value 时优先使用 value
-             */
-            shares?: number | null;
             /** @description 数量、金额或比例值来源（固定值、字段、表达式或公式输出）；all 与 remaining_quota 为空 */
             value?: components["schemas"]["ValueSpec-Output"] | null;
             /**
@@ -11000,43 +10898,6 @@ export interface components {
         /** @enum {string} */
         TradingEnvironment: "live" | "simulated";
         /**
-         * Trial
-         * @description 当前编辑定义的单对象试算，不产生轮次或计划。
-         */
-        Trial: {
-            /** @description 整份待试算的公式文本、参数和输出定义 */
-            definition: components["schemas"]["Definition"];
-            /** @description 选定输出、参数、周期及窗口 */
-            use: components["schemas"]["FormulaUse-Input"];
-            /** @description 一只证券或指定单元的一份持仓 */
-            subject: components["schemas"]["Subject-Input"];
-        };
-        /**
-         * TrialValue
-         * @description 试算使用的实际口径和采集依据。
-         */
-        TrialValue: {
-            /**
-             * Outputs
-             * @description 选定输出名到双精度计算值；信号只能为零或一
-             */
-            outputs: {
-                [key: string]: number;
-            };
-            /** @description 本次实际输入规范及参数 */
-            use: components["schemas"]["FormulaUse-Output"];
-            /**
-             * Inputs
-             * @description 已固定输入的采集依据
-             */
-            inputs: components["schemas"]["Stamp"][];
-            /**
-             * Matched
-             * @description 仅筛选公式是否通过；命名输出试算不适用
-             */
-            matched?: boolean | null;
-        };
-        /**
          * Trigger
          * @description 手动运行明确显示的保存修订；修订已变更则拒绝。
          */
@@ -11046,6 +10907,27 @@ export interface components {
              * @description 界面展示的已保存修订，不接受草稿
              */
             revision_id: string;
+        };
+        /**
+         * TriggerDefaultsCatalog
+         * @description 触发节点默认超时与有效期秒数。
+         */
+        TriggerDefaultsCatalog: {
+            /**
+             * Run Seconds
+             * @description 默认最长轮次秒数
+             */
+            run_seconds: number;
+            /**
+             * Result Seconds
+             * @description 默认实时结果有效秒数
+             */
+            result_seconds: number;
+            /**
+             * Plan Seconds
+             * @description 默认固定计划有效秒数
+             */
+            plan_seconds: number;
         };
         /**
          * TriggerNode
@@ -11251,24 +11133,6 @@ export interface components {
              * @description 新的股票池名称
              */
             name: string;
-        };
-        /**
-         * Validation
-         * @description 校验通过的结果；不通过返回带定位的 Problem。
-         */
-        Validation: {
-            /**
-             * Valid
-             * @description 整份输入合法，尚未保存或提交
-             * @constant
-             */
-            valid: true;
-            /**
-             * Warnings
-             * @description 非阻断的规则诊断警告（重复规则、简单区间矛盾、同参数同因子确定遮蔽）；不阻止保存
-             * @default []
-             */
-            warnings: components["schemas"]["GraphWarning"][];
         };
         "ValueSpec-Input": components["schemas"]["ConstantValue"] | components["schemas"]["FieldRefValue-Input"] | components["schemas"]["ExpressionValue-Input"] | components["schemas"]["FormulaOutputValue-Input"] | components["schemas"]["SetStatValue-Input"];
         "ValueSpec-Output": components["schemas"]["ConstantValue"] | components["schemas"]["FieldRefValue-Output"] | components["schemas"]["ExpressionValue-Output"] | components["schemas"]["FormulaOutputValue-Output"] | components["schemas"]["SetStatValue-Output"];
@@ -12412,89 +12276,6 @@ export interface operations {
             };
         };
     };
-    get_terminal: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TerminalRuntimeView"];
-                };
-            };
-            /** @description 正文无法解析 */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 仅允许本机同源请求 */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 身份不存在 */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 请求方法不支持 */
-            405: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 状态或修订冲突 */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 输入或证据不合法 */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 读取失败或提交结果未知 */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-        };
-    };
     connect_terminal: {
         parameters: {
             query?: never;
@@ -12510,7 +12291,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TerminalRuntimeView"];
+                    "application/json": components["schemas"]["CapabilitySummaryView"];
                 };
             };
             /** @description 正文无法解析 */
@@ -12579,89 +12360,6 @@ export interface operations {
         };
     };
     get_status: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ServiceStatus"][];
-                };
-            };
-            /** @description 正文无法解析 */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 仅允许本机同源请求 */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 身份不存在 */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 请求方法不支持 */
-            405: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 状态或修订冲突 */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 输入或证据不合法 */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 读取失败或提交结果未知 */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-        };
-    };
-    refresh_status: {
         parameters: {
             query?: never;
             header?: never;
@@ -13992,94 +13690,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Validation"];
-                };
-            };
-            /** @description 正文无法解析 */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 仅允许本机同源请求 */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 身份不存在 */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 请求方法不支持 */
-            405: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 状态或修订冲突 */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 输入或证据不合法 */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 读取失败或提交结果未知 */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-        };
-    };
-    trial_formula: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["Trial"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TrialValue"];
+                    "application/json": components["schemas"]["FormulaValidation"];
                 };
             };
             /** @description 正文无法解析 */
@@ -16499,95 +16110,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Workflow"];
-                };
-            };
-            /** @description 正文无法解析 */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 仅允许本机同源请求 */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 身份不存在 */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 请求方法不支持 */
-            405: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 状态或修订冲突 */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 输入或证据不合法 */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 读取失败或提交结果未知 */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-        };
-    };
-    validate_graph: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workflow_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["Graph-Input"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Validation"];
                 };
             };
             /** @description 正文无法解析 */
@@ -19215,184 +18737,6 @@ export interface operations {
             };
         };
     };
-    result_members: {
-        parameters: {
-            query?: {
-                offset?: number;
-                limit?: number;
-                port_id?: string | null;
-            };
-            header?: never;
-            path: {
-                result_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Page_Member_"];
-                };
-            };
-            /** @description 正文无法解析 */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 仅允许本机同源请求 */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 身份不存在 */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 请求方法不支持 */
-            405: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 状态或修订冲突 */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 输入或证据不合法 */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 读取失败或提交结果未知 */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-        };
-    };
-    skipped_members: {
-        parameters: {
-            query?: {
-                offset?: number;
-                limit?: number;
-                port_id?: string | null;
-            };
-            header?: never;
-            path: {
-                result_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Page_Member_"];
-                };
-            };
-            /** @description 正文无法解析 */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 仅允许本机同源请求 */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 身份不存在 */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 请求方法不支持 */
-            405: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 状态或修订冲突 */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 输入或证据不合法 */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 读取失败或提交结果未知 */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-        };
-    };
     list_units: {
         parameters: {
             query?: {
@@ -21826,7 +21170,7 @@ export interface operations {
                 batch_id?: string | null;
                 unit_id?: string | null;
                 cycle_id?: string | null;
-                status?: string | null;
+                status?: components["schemas"]["PlanStatus"] | null;
                 expired?: boolean;
                 environment?: components["schemas"]["TradingEnvironment"] | null;
             };
@@ -22258,7 +21602,7 @@ export interface operations {
                 plan_id?: string | null;
                 unit_id?: string | null;
                 cycle_id?: string | null;
-                reconciliation?: string | null;
+                reconciliation?: components["schemas"]["OrderReconciliation"] | null;
                 environment?: components["schemas"]["TradingEnvironment"] | null;
                 open_only?: boolean;
             };

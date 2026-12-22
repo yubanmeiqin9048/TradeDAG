@@ -3,7 +3,7 @@ import { useMatch, useNavigate, useSearch } from "@tanstack/react-router";
 import { ArrowUpRight, CheckCircle2, ClipboardCheck, RefreshCw, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { orderQueryOptions, queryKeys, unitsPageQueryOptions } from "@/api/queries";
+import { ORDER_TOPICS, orderQueryOptions, queryKeys, unitsPageQueryOptions } from "@/api/queries";
 import { api, type Unit } from "@/api/resources";
 import { EnvironmentFilterControl } from "@/components/environment-filter";
 import { EnvironmentPill } from "@/components/environment-pill";
@@ -29,7 +29,6 @@ import {
   CANCEL,
   FILTER_META,
   FILTERS,
-  ORDER_CHANGES,
   OrderDetailSkeleton,
   OrderListSkeleton,
   orderTerminationLabel,
@@ -66,7 +65,7 @@ export function ExecutionPage() {
     ...workbenchQueryOptions({
       queryKey: queryKeys.orders.list(ordersParams),
       queryFn: (s) => api.orders(ordersParams, s),
-      topics: ORDER_CHANGES.topics,
+      topics: ORDER_TOPICS,
     }),
     placeholderData: keepPreviousData,
   });
@@ -75,7 +74,7 @@ export function ExecutionPage() {
     ...workbenchQueryOptions({
       queryKey: queryKeys.orders.summary(summaryParams),
       queryFn: (s) => api.orderSummary(summaryParams, s),
-      topics: ORDER_CHANGES.topics,
+      topics: ORDER_TOPICS,
     }),
     placeholderData: keepPreviousData,
   });
@@ -83,7 +82,6 @@ export function ExecutionPage() {
   const detail = useQuery(
     orderQueryOptions(selected ?? "", {
       enabled: Boolean(selected),
-      topics: ORDER_CHANGES.topics,
     }),
   );
 
@@ -346,7 +344,7 @@ export function ExecutionPage() {
                 {visibleList.map((o) => {
                   const [label, tone] = RECON[o.reconciliation];
                   const on = current?.order_id === o.order_id;
-                  const uncertainSend = o.send_state === "possibly_sent";
+                  const uncertainSend = Boolean(o.actions?.is_unknown);
                   const isSim = o.environment === "simulated";
                   const statusSummary = isSim
                     ? `${o.termination === "open" ? "模拟撮合中" : "模拟已终结"} · ${orderTerminationLabel(o)}`

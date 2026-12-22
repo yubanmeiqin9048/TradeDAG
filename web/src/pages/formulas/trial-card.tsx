@@ -5,9 +5,9 @@ import {
   api,
   type BatchTrialResponse,
   type Definition,
+  type FormulaInputRequirement,
   type InputSpec,
   type Preset,
-  type TrialValue,
 } from "@/api/resources";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -21,19 +21,17 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { useAction } from "@/hooks/use-command";
 import { useFieldCatalog } from "@/lib/field-catalog";
-import { formulaInputRequirement, type InputRequirementMode } from "@/lib/formula-language";
-import { isMarketReferenceCode, marketForCode } from "@/lib/graph";
-import { getReferenceIndices, PROBLEM_CODE_LABEL, TRIAL_STATUS_LABEL } from "@/lib/labels";
+import { constantOperand, defaultInputs, isMarketReferenceCode, marketForCode } from "@/lib/graph";
+import {
+  getReferenceIndices,
+  INPUT_ADJUSTMENT_LABEL,
+  INPUT_PERIOD_LABEL,
+  PROBLEM_CODE_LABEL,
+  TRIAL_STATUS_LABEL,
+} from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
-import { ADJUST, Field, FormulaErrorBanner, PERIOD } from "./presets-and-refs";
-
-const DEFAULT_TRIAL_INPUTS: InputSpec = {
-  period: "day",
-  adjustment: "none",
-  include_in_progress: false,
-  window: 120,
-};
+import { Field, FormulaErrorBanner, resolveDefinitionInputRequirement } from "./presets-and-refs";
 
 export interface TrialCardHandle {
   runTrialIfValid: () => void;
@@ -72,6 +70,7 @@ function parseSecurityList(raw: string): Array<{ market: "SH" | "SZ"; code: stri
 
 export function TrialCard({
   def,
+  liveInputRequirement,
   outputIssue,
   presets,
   presetsRef,
@@ -79,6 +78,7 @@ export function TrialCard({
   trialRef,
 }: {
   def: Definition;
+  liveInputRequirement?: FormulaInputRequirement;
   outputIssue: string | null;
   presets: Preset[];
   presetsRef?: Ref<HTMLDivElement>;
@@ -93,20 +93,9 @@ export function TrialCard({
   const [code, setCode] = useState("");
   const [unitId, setUnitId] = useState("");
   const [collectionText, setCollectionText] = useState("SH.600519, SZ.000001, SH.000300");
-  const [inputs, setInputs] = useState<InputSpec>(DEFAULT_TRIAL_INPUTS);
+  const [inputs, setInputs] = useState<InputSpec>(() => defaultInputs());
   const [params, setParams] = useState<Record<string, number>>({});
-  const [result, setResult] = useState<{
-    subject: string;
-    inputMode: InputRequirementMode;
-    usesHistory: boolean;
-    period: InputSpec["period"];
-    adjustment: InputSpec["adjustment"];
-    window: number;
-    includeInProgress: boolean;
-    value: TrialValue;
-  }>();
   const [batchResult, setBatchResult] = useState<BatchTrialResponse | null>(null);
-  const trial = useAction(api.trialFormula);
   const batchTrial = useAction(api.trialFormulaBatch);
 
   useEffect(() => {
@@ -121,17 +110,19 @@ export function TrialCard({
   }, [allOutputNames, selectedOutputs]);
 
   const inputReq = useMemo(
-    () => formulaInputRequirement(def.text, def.outputs.length > 0 ? activeOutputs : undefined),
-    [def.text, def.outputs.length, activeOutputs],
+    () =>
+      liveInputRequirement ??
+      resolveDefinitionInputRequirement(def, def.outputs.length > 0 ? activeOutputs : undefined),
+    [def, activeOutputs, liveInputRequirement],
   );
   const effectiveInputs: InputSpec =
     inputReq.mode === "none"
-      ? DEFAULT_TRIAL_INPUTS
+      ? defaultInputs()
       : inputReq.mode === "closed_day"
         ? {
             ...inputs,
             period: "day",
-            adjustment: inputReq.usesHistory ? inputs.adjustment : "none",
+            adjustment: inputReq.uses_history ? inputs.adjustment : "none",
             include_in_progress: false,
           }
         : inputs;
@@ -151,38 +142,16 @@ export function TrialCard({
           ? "填写 6 位证券代码后试算（Ctrl+Enter）"
           : outputIssue ?? (inputReq.mode !== "none" && effectiveInputs.window < 1 ? "窗口根数需不少于 1" : null);
   const valid = trialDisabledReason === null;
-  const activePending = trial.pending || batchTrial.pending;
-  const activeError = trialMode === "security" ? trial.error : batchTrial.error;
 
   const executeTrial = async () => {
-    if (!valid || activePending) return;
-    const parameters = Object.fromEntries(def.parameters.map((p) => [p.name, params[p.name] ?? p.default]));
+    if (!valid || batchTrial.pending) return;
+    const parameters = Object.fromEntries(
+      def.parameters.map((p) => [p.name, constantOperand(params[p.name] ?? p.default)]),
+    );
     const usePayload = { formula_id: def.formula_id, outputs: activeOutputs, parameters, inputs: effectiveInputs };
-    if (trialMode === "security") {
-      setBatchResult(null);
-      const r = await trial.run({
-        definition: def,
-        use: usePayload,
-        subject: { market, code },
-      });
-      if (r) {
-        setResult({
-          subject: `${market}${code}`,
-          inputMode: inputReq.mode,
-          usesHistory: inputReq.usesHistory,
-          period: effectiveInputs.period,
-          adjustment: effectiveInputs.adjustment,
-          window: effectiveInputs.window,
-          includeInProgress: effectiveInputs.include_in_progress,
-          value: r,
-        });
-      }
-      return;
-    }
-    setResult(undefined);
     const r = await batchTrial.run({
       mode: trialMode,
-      security: null,
+      security: trialMode === "security" ? { market, code } : null,
       position: trialMode === "holding" ? { unit_id: unitId.trim(), security: { market, code } } : null,
       securities: trialMode === "collection" ? parsedCollection : [],
       positions: [],
@@ -192,14 +161,11 @@ export function TrialCard({
     if (r) setBatchResult(r);
   };
 
-  useImperativeHandle(
-    trialRef,
-    () => ({
-      runTrialIfValid: () => {
-        void executeTrial();
-      },
-    }),
-  );
+  useImperativeHandle(trialRef, () => ({
+    runTrialIfValid: () => {
+      void executeTrial();
+    },
+  }));
 
   return (
     <Card className="overflow-hidden">
@@ -210,7 +176,7 @@ export function TrialCard({
             试算
           </span>
         }
-        hint="用当前编辑内容（未保存也可）对一只证券试算，支持 Ctrl+Enter 快捷触发"
+        hint="用当前编辑内容（未保存也可）对证券或持仓试算，支持 Ctrl+Enter 快捷触发"
       />
       <form
         onSubmit={(e) => {
@@ -322,7 +288,7 @@ export function TrialCard({
                 <Field label="周期">
                   <Select
                     value={inputReq.mode === "closed_day" ? "day" : inputs.period}
-                    items={PERIOD}
+                    items={INPUT_PERIOD_LABEL}
                     disabled={inputReq.mode === "closed_day"}
                     onValueChange={(next) => {
                       if (next) setInputs({ ...inputs, period: next as InputSpec["period"] });
@@ -335,21 +301,21 @@ export function TrialCard({
                       <SelectGroup>
                         {(inputReq.mode === "closed_day"
                           ? (["day"] as InputSpec["period"][])
-                          : (Object.keys(PERIOD) as InputSpec["period"][])
+                          : (Object.keys(INPUT_PERIOD_LABEL) as InputSpec["period"][])
                         ).map((k) => (
                           <SelectItem key={k} value={k}>
-                            {PERIOD[k]}
+                            {INPUT_PERIOD_LABEL[k]}
                           </SelectItem>
                         ))}
                       </SelectGroup>
                     </SelectContent>
                   </Select>
                 </Field>
-                {(inputReq.mode === "kline" || inputReq.usesHistory) && (
+                {(inputReq.mode === "kline" || inputReq.uses_history) && (
                   <Field label="复权">
                     <Select
                       value={inputs.adjustment}
-                      items={ADJUST}
+                      items={INPUT_ADJUSTMENT_LABEL}
                       onValueChange={(next) => {
                         if (next) setInputs({ ...inputs, adjustment: next as InputSpec["adjustment"] });
                       }}
@@ -359,9 +325,9 @@ export function TrialCard({
                       </SelectTrigger>
                       <SelectContent>
                         <SelectGroup>
-                          {(Object.keys(ADJUST) as InputSpec["adjustment"][]).map((k) => (
+                          {(Object.keys(INPUT_ADJUSTMENT_LABEL) as InputSpec["adjustment"][]).map((k) => (
                             <SelectItem key={k} value={k}>
-                              {ADJUST[k]}
+                              {INPUT_ADJUSTMENT_LABEL[k]}
                             </SelectItem>
                           ))}
                         </SelectGroup>
@@ -390,7 +356,7 @@ export function TrialCard({
                   </FormLabel>
                 ) : (
                   <span className="flex h-8 items-center text-2xs text-faint">
-                    已收盘日线（不含未完成当前 K 线{inputReq.usesDragonBoard ? " · 龙虎榜最多 60 日" : ""}）
+                    已收盘日线（不含未完成当前 K 线{inputReq.uses_dragon_board ? " · 龙虎榜最多 60 日" : ""}）
                   </span>
                 )}
               </>
@@ -508,8 +474,8 @@ export function TrialCard({
 
         <div className="flex flex-wrap items-center gap-3 border-t border-border-soft bg-inset/35 px-3.5 py-3 sm:px-5">
           <div className="min-w-0 flex-1">
-            {activeError ? (
-              <FormulaErrorBanner error={activeError} />
+            {batchTrial.error ? (
+              <FormulaErrorBanner error={batchTrial.error} />
             ) : batchResult ? (
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center gap-2 text-2xs text-faint">
@@ -556,11 +522,22 @@ export function TrialCard({
                         </div>
                         {outEntries.length > 0 && (
                           <div className="flex flex-wrap gap-2 font-mono text-foreground">
-                            {outEntries.map(([k, v]) => (
-                              <span key={k}>
-                                {k}: {v}
-                              </span>
-                            ))}
+                            {outEntries.map(([k, v]) => {
+                              const outKind = def.outputs.find((o) => o.name === k)?.kind;
+                              const triggered = outKind === "signal" && Boolean(v);
+                              return outKind === "signal" ? (
+                                <span key={k} className="inline-flex items-center gap-1">
+                                  <span className="text-muted-foreground">{k}</span>
+                                  <Badge tone={triggered ? "ok" : "mute"} dot={triggered}>
+                                    {triggered ? "1 · 触发" : "0 · 未触发"}
+                                  </Badge>
+                                </span>
+                              ) : (
+                                <span key={k}>
+                                  {k}: <b>{v}</b>
+                                </span>
+                              );
+                            })}
                           </div>
                         )}
                         {inEntries.length > 0 && (
@@ -583,64 +560,8 @@ export function TrialCard({
                   })}
                 </div>
               </div>
-            ) : !result ? (
-              <span className="text-2xs text-faint">{trialDisabledReason ?? "点击右侧按钮或按 Ctrl+Enter 立即试算"}</span>
             ) : (
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center gap-2 text-2xs text-faint">
-                  <span className="font-mono font-semibold text-foreground">{result.subject}</span>
-                  {result.inputMode === "kline" && (
-                    <span>
-                      {PERIOD[result.period]} · {ADJUST[result.adjustment]} · {result.window} 根
-                      {result.includeInProgress ? " · 含当前" : ""}
-                    </span>
-                  )}
-                  {result.inputMode === "closed_day" && (
-                    <span>
-                      已收盘日线{result.usesHistory ? ` · ${ADJUST[result.adjustment]}` : ""} · {result.window} 根
-                    </span>
-                  )}
-                  {result.value.inputs.length > 0 && (
-                    <span className="truncate font-mono">
-                      来源 {result.value.inputs.map((s) => `${s.source} ${s.trading_date}`).join("；")}
-                    </span>
-                  )}
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {result.value.use.outputs.length === 0 && (
-                    result.value.matched == null ? (
-                      <span className="text-2xs text-faint">未返回筛选结果</span>
-                    ) : (
-                      <Badge tone={result.value.matched ? "ok" : "mute"} dot={result.value.matched}>
-                        {result.value.matched ? "通过" : "不通过"}
-                      </Badge>
-                    )
-                  )}
-                  {result.value.use.outputs.map((outName) => {
-                    const outKind = def.outputs.find((o) => o.name === outName)?.kind;
-                    const rawVal = result.value.outputs[outName];
-                    const triggered = outKind === "signal" && Boolean(rawVal);
-                    return (
-                      <div
-                        key={outName}
-                        className={cn(
-                          "flex items-center gap-2 rounded-md border bg-card px-3 py-1.5",
-                          outKind === "signal" && triggered && "border-ok/35 bg-ok/[.06]",
-                        )}
-                      >
-                        <span className="font-mono text-2xs text-muted-foreground">{outName}</span>
-                        {outKind === "signal" ? (
-                          <Badge tone={triggered ? "ok" : "mute"} dot={triggered}>
-                            {triggered ? "1 · 触发" : "0 · 未触发"}
-                          </Badge>
-                        ) : (
-                          <b className="font-mono text-sm font-semibold text-foreground tabular-nums">{rawVal}</b>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
+              <span className="text-2xs text-faint">{trialDisabledReason ?? "点击右侧按钮或按 Ctrl+Enter 立即试算"}</span>
             )}
           </div>
 
@@ -650,11 +571,11 @@ export function TrialCard({
               variant="secondary"
               className="flex-none"
               disabled={!valid}
-              pending={activePending}
+              pending={batchTrial.pending}
               pendingText="试算中…"
             >
-              {!activePending && <Play />}
-              {activeError ? "重试" : "试算"}
+              {!batchTrial.pending && <Play />}
+              {batchTrial.error ? "重试" : "试算"}
             </Button>
           </Tip>
         </div>

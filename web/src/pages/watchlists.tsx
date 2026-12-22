@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Bookmark, Pencil, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { queryKeys, watchlistsQueryOptions } from "@/api/queries";
+import { queryKeys, strategiesQueryOptions, watchlistsQueryOptions } from "@/api/queries";
 import {
   api,
   type Watchlist,
@@ -28,6 +28,7 @@ import { beijingDateTime, yuan } from "@/lib/format";
 import { marketForCode } from "@/lib/graph";
 import { WATCHLIST_LIFETIME_LABEL } from "@/lib/labels";
 import { refetchAll, workbenchQueryOptions } from "@/lib/query";
+import { formatSourceIdLabel } from "@/lib/source-catalog";
 import { cn } from "@/lib/utils";
 
 function parseSecurityTokens(raw: string): { securities: { market: "SH" | "SZ"; code: string }[]; error?: string } {
@@ -61,6 +62,7 @@ function parseSecurityTokens(raw: string): { securities: { market: "SH" | "SZ"; 
 
 export function WatchlistsPage() {
   const list = useQuery(watchlistsQueryOptions());
+  const strategies = useQuery(strategiesQueryOptions());
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState("");
@@ -379,7 +381,11 @@ export function WatchlistsPage() {
                             <td className="px-3 py-2 text-2xs text-muted-foreground">
                               <div className="flex flex-wrap items-center gap-1">
                                 {m.source_ids.length > 0 && (
-                                  <Badge tone="mute">{m.source_ids.join("、")}</Badge>
+                                  <Badge tone="mute">
+                                    {m.source_ids
+                                      .map((id) => (strategies.data ? formatSourceIdLabel(id, strategies.data) : id))
+                                      .join("、")}
+                                  </Badge>
                                 )}
                                 {m.entry_rank != null && <Badge tone="mute">名次 #{m.entry_rank}</Badge>}
                                 {m.entry_score != null && (

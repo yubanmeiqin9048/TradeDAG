@@ -14,8 +14,10 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
+  constantOperand,
   defaultComputedField,
   defaultComputedFormulaOutputs,
+  resolveDefinitionInputRequirement,
   type ComputeFieldSpec,
   type ComputeNode,
   type NodeConfig,
@@ -179,7 +181,7 @@ function ComputeItemEditor({
                     formula_id: picked.formula_id,
                     outputs: picked.outputs.map((o) => o.name),
                     parameters: Object.fromEntries(
-                      picked.parameters.map((p) => [p.name, p.default]),
+                      picked.parameters.map((p) => [p.name, constantOperand(p.default)]),
                     ),
                   },
                   aliases: {},
@@ -252,6 +254,14 @@ function ComputeItemEditor({
 
           <KlineInputSpecEditor
             spec={item.use.inputs}
+            inputRequirement={
+              def
+                ? resolveDefinitionInputRequirement(
+                    def,
+                    def.outputs.length > 0 && item.use.outputs.length > 0 ? item.use.outputs : undefined,
+                  )
+                : undefined
+            }
             ariaPrefix={`第 ${index + 1} 项`}
             onChange={(inputs) =>
               onChange({ ...item, use: { ...item.use, inputs } })
@@ -327,7 +337,6 @@ export function ComputeForm({
               kind: "formula" as const,
               use: target.use,
               output: target.use.outputs[0] ?? null,
-              security: target.use.security ?? null,
               fallback: target.fallback ?? null,
             };
       const res = await api.trialFormulaBatch({

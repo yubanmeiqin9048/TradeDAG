@@ -47,11 +47,26 @@ def test_upgrade_installs_missing_limit_status_once_and_preserves_user_edit(tmp_
     with patch("factors.builtin_formulas.BUILTIN_FORMULAS", previous):
         WorkbenchDatabase.initialize(tmp_path)
     edited = replace(LIMIT_STATUS, name="自定义涨停判断", archived=True)
+    custom = replace(LIMIT_STATUS, formula_id="custom_limit_status", name="自定义涨停副本", builtin=False)
+    with open_workbench(tmp_path, port=9001, plugins=(), synchronous="OFF") as app:
+        installed = app.state.formulas.get_formula(LIMIT_STATUS.formula_id)
+        assert installed == LIMIT_STATUS and installed.builtin is True
+        try:
+            app.state.formulas.save_formula(edited)
+        except Rejected as exc:
+            assert exc.problem.code == "blocked"
+        else:
+            raise AssertionError("内置公式模板应禁止编辑")
+        try:
+            app.state.formulas.archive(LIMIT_STATUS.formula_id)
+        except Rejected as exc:
+            assert exc.problem.code == "blocked"
+        else:
+            raise AssertionError("内置公式模板应禁止归档")
+        app.state.formulas.save_formula(custom)
     with open_workbench(tmp_path, port=9001, plugins=(), synchronous="OFF") as app:
         assert app.state.formulas.get_formula(LIMIT_STATUS.formula_id) == LIMIT_STATUS
-        app.state.formulas.save_formula(edited)
-    with open_workbench(tmp_path, port=9001, plugins=(), synchronous="OFF") as app:
-        assert app.state.formulas.get_formula(LIMIT_STATUS.formula_id) == edited
+        assert app.state.formulas.get_formula(custom.formula_id).name == "自定义涨停副本"
 
 
 def test_backup_restores_settings_and_unit_to_separate_store(tmp_path: Path) -> None:

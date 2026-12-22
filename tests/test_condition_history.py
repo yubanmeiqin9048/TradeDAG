@@ -6,7 +6,15 @@ from types import SimpleNamespace
 
 from contracts.common import BEIJING, PositionKey, Problem, Rejected, Security
 from contracts.data import InputSpec, Quote, Stamp
-from contracts.formulas import Definition, Dependencies, FormulaSnapshot, FormulaUse, Output
+from contracts.formulas import (
+    ConstantValue,
+    Definition,
+    Dependencies,
+    FormulaOutputValue,
+    FormulaSnapshot,
+    FormulaUse,
+    Output,
+)
 from contracts.ledger import Position
 from contracts.sources import SourceResult
 from contracts.workflows import (
@@ -17,7 +25,6 @@ from contracts.workflows import (
     ConstantOperand,
     Edge,
     FieldOperand,
-    FormulaCondition,
     Graph,
     ManualSchedule,
     Node,
@@ -377,7 +384,7 @@ def test_duration_seconds_shared_entries_per_unit_and_interruptions(workflow_set
                         "buy",
                         "fixed",
                         ("uA",),
-                        TradeSizing("fixed_shares", 100),
+                        TradeSizing("fixed_shares", ConstantValue(float(100), "shares")),
                         TradeRule(0, Pricing("ask", rank=1)),
                     ),
                 ),
@@ -427,7 +434,7 @@ def test_late_old_formula_run_does_not_pollute_new_formula_progress(workflow_set
     rule = RouteRule(
         "hit",
         "连续3次",
-        ConditionGroup("all", (FormulaCondition(use, {"v": Comparison("ge", ConstantOperand(10))}, "all"),)),
+        ConditionGroup("all", (CompareCondition(FormulaOutputValue(use, "v"), Comparison("ge", ConstantOperand(10))),)),
         confirmation=ConfirmationRule("consecutive_count", count=3),
         pass_mode="first_match",
     )
@@ -651,7 +658,7 @@ def test_condition_fingerprint_tracks_nested_formula_uses_and_fallbacks() -> Non
     stat_use = FormulaUse("f_stat", ("v",), {}, INPUT_SPEC)
     outer_use = FormulaUse("f_outer", ("v",), {"p": FormulaOutputValue(inner_use, "v")}, INPUT_SPEC)
 
-    fc = FormulaCondition(outer_use, {"v": Comparison("gt", ConstantOperand(0))}, "all")
+    fc = CompareCondition(FormulaOutputValue(outer_use, "v"), Comparison("gt", ConstantOperand(0)))
     expr_with_fb = CompareCondition(
         ExpressionValue("close", fallback=FormulaOutputValue(fallback_use, "v")),
         Comparison("gt", SetStatValue("avg", target=FormulaOutputValue(stat_use, "v"))),

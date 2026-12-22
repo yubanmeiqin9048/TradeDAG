@@ -184,8 +184,10 @@ def test_http_source_filter_equal_batch_and_validation(tmp_path) -> None:
                 },
             ],
         }
-        val_resp = s.http.post(f"workflows/{wid}/validate", json=bad_graph)
-        assert val_resp.status_code == 422 and val_resp.json()["field"] == "max_buy_count"
+        val_resp = s.http.post(f"workflows/{wid}/inspect", json=bad_graph)
+        assert val_resp.status_code == 200
+        val_body = val_resp.json()
+        assert val_body["valid"] is False and any(i["field"] == "max_buy_count" for i in val_body["issues"])
 
         fields = s.call("POST", f"workflows/{wid}/fields", {"graph": bad_graph, "node_id": "t1"})["fields"]
         assert any(f["namespace"] == "position" and f["field"] == "shares" for f in fields)

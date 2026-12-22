@@ -3,12 +3,12 @@
  */
 import type { ReactNode } from "react";
 
-import type { Order, Plan, Run, ServiceStatus } from "@/api/resources";
+import type { Order, Plan, PlanStatus, Run, ServiceStatus } from "@/api/resources";
 import { beijingDateTime, beijingTime, secondsLeft } from "@/lib/format";
 import { SIDE, type Tone } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
-export type PlanMode = "pending" | "authorized" | "invalid" | "submitted";
+export type PlanMode = PlanStatus;
 export type QueueFilter = "all" | "pending" | "authorized" | "attention" | "unknown" | "evidence" | "run" | "invalid";
 
 export type Item =
@@ -26,20 +26,23 @@ export const PLAN_ORDER: Record<PlanMode, number> = {
   pending: 0,
   authorized: 1,
   submitted: 2,
-  invalid: 3,
+  preview: 3,
+  invalid: 4,
 };
 
 const PLAN_MODE: Record<PlanMode, [string, Tone, boolean]> = {
   pending: ["待确认计划", "warn", true],
   authorized: ["等待账户证据", "live", true],
-  invalid: ["已失效", "mute", false],
   submitted: ["已提交", "ok", false],
+  preview: ["仅预览", "mute", false],
+  invalid: ["已失效", "mute", false],
 };
 
 /** 计划展示状态由服务端状态和本地截止时间共同决定，超时后立即停止提供确认入口。 */
 export function planMode(plan: Plan, now: number): PlanMode {
   if (plan.status === "submitted") return "submitted";
   if (plan.status === "authorized") return "authorized";
+  if (plan.status === "preview") return "preview";
   if (plan.status === "pending" && secondsLeft(plan.deadline, now) > 0) return "pending";
   return "invalid";
 }
@@ -58,6 +61,9 @@ export function planNote(plan: Plan, mode: PlanMode, now: number): string {
   }
   if (mode === "authorized") {
     return plan.reason && secondsLeft(plan.deadline, now) > 0 ? plan.reason : "等待服务端返回最新状态";
+  }
+  if (mode === "preview") {
+    return plan.reason ?? "预览计划未获提交授权，不会发送委托";
   }
   return mode === "submitted" ? "计划已提交，等待原单核对" : "";
 }

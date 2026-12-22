@@ -3,18 +3,25 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { api, type NodeType, type Revision, type Workflow } from "@/api/resources";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { getNodeTypes } from "@/lib/field-catalog";
+import type { NodeKind } from "@/lib/graph";
 import { renderWithRouter as render } from "@/test/router";
 
 import { GraphEditor } from "./index";
 
 const NOW = "2026-12-05T01:00:00Z";
 
+const nt = (kind: NodeKind, name: string): NodeType => ({
+  ...getNodeTypes().find((t) => t.kind === kind)!,
+  name,
+});
+
 const ALL_TYPES: NodeType[] = [
-  { kind: "trigger", name: "触发入口", category: "trigger", input_types: [], ports: [] },
-  { kind: "source", name: "选股来源", category: "fetch", input_types: ["start"], ports: [] },
-  { kind: "route", name: "筛选", category: "process", input_types: ["stocks"], ports: [] },
-  { kind: "sort", name: "排序", category: "process", input_types: ["stocks"], ports: [] },
-  { kind: "trade", name: "交易", category: "action", input_types: ["stocks"], ports: [] },
+  nt("trigger", "触发入口"),
+  nt("source", "选股来源"),
+  nt("route", "筛选"),
+  nt("sort", "排序"),
+  nt("trade", "交易"),
 ];
 
 const WF: Workflow = {

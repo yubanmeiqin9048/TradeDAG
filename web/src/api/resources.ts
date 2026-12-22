@@ -1,15 +1,21 @@
 /**
- * 工作台资源的类型化读取与命令。类型全部来自 OpenAPI 合同生成的 schema.ts。
+ * 工作台资源的类型化读取与命令。路径、参数、幂等头要求与响应类型全部直接消费 OpenAPI 合同（paths / operations / components）。
  */
-import { command, get, write } from "./client";
+import { openapiCall, type OperationQuery } from "./client";
 import type { components } from "./schema";
 
 type S = components["schemas"];
 
 export type ServiceStatus = S["ServiceStatus"];
 export type WorkbenchOverview = S["WorkbenchOverview"];
-export type OverviewRange = "7d" | "30d" | "90d" | "all";
-export type OverviewAttributionDimension = "unit" | "workflow" | "node" | "security" | "board";
+export type OverviewRange = NonNullable<OperationQuery<"workbench_overview">["range"]>;
+export type OverviewAttributionDimension = NonNullable<OperationQuery<"overview_attributions">["dimension"]>;
+export type PositionSortKey = NonNullable<OperationQuery<"overview_positions">["sort"]>;
+export type BuyStatusFilter = NonNullable<OperationQuery<"overview_buys">["status"]>;
+export type BuySortKey = NonNullable<OperationQuery<"overview_buys">["sort"]>;
+export type ClosedSortKey = NonNullable<OperationQuery<"overview_closed_trades">["sort"]>;
+export type AttributionSortKey = NonNullable<OperationQuery<"overview_attributions">["sort"]>;
+export type EventSamplesQuery = OperationQuery<"list_event_samples">;
 export type OverviewCounts = S["OverviewCounts"];
 export type OverviewPerformanceSummary = S["OverviewPerformanceSummary"];
 export type OverviewDailyPnl = S["OverviewDailyPnl"];
@@ -29,7 +35,11 @@ export type OverviewAttributionRow = S["OverviewAttributionRow"];
 export type PendingCounts = S["PendingCounts"];
 export type PendingOverview = S["PendingOverview"];
 export type Plan = S["Plan"];
+export type PlanStatus = Plan["status"];
+export type PricingSourceKind = Plan["pricing_source_kind"];
 export type Order = S["Order"];
+export type OrderActions = S["OrderActions"];
+export type OrderReconciliation = Order["reconciliation"];
 export type OrderSummary = S["OrderSummary"];
 export type FillRecord = S["FillRecord"];
 export type SimulatedMatch = S["SimulatedMatch"];
@@ -41,7 +51,7 @@ export type Workflow = S["Workflow"];
 export type Batch = S["Batch"];
 export type PlanningSkip = S["PlanningSkip"];
 export type Pricing = S["Pricing-Output"];
-export type TerminalRuntimeView = S["TerminalRuntimeView"];
+export type PricingInput = S["Pricing-Input"];
 export type PluginsOverview = S["PluginsOverview"];
 export type PluginView = S["PluginView"];
 export type PluginCapabilityView = S["PluginCapabilityView"];
@@ -55,6 +65,7 @@ export type CapabilitySelectionBody = SingleCapabilitySelection | MultipleCapabi
 export type PluginConfigValue = PluginConfigUpdate["values"][string];
 export type AccountReconciliation = S["AccountReconciliation"];
 export type AccountResources = S["AccountResources"];
+export type AccountResourceIssueScope = AccountResources["issues"][number]["scope"];
 export type AccountSnapshot = S["AccountSnapshot"];
 export type CashSync = S["CashSync"];
 export type Unassigned = S["Unassigned"];
@@ -74,15 +85,18 @@ export type UnitConfigInput = S["UnitConfig-Input"];
 export type TradeAction = S["TradeAction"];
 export type TradeUnitScope = S["TradeUnitScope"];
 export type TradeSizing = S["TradeSizing-Output"];
+export type TradeSizingInput = S["TradeSizing-Input"];
 export type ShortagePolicy = S["ShortagePolicy"];
 export type Position = S["Position"];
 export type Lot = S["Lot"];
 export type Reservation = S["Reservation"];
+export type ReservationStatus = Reservation["status"];
 export type AllocationInput = S["Allocation-Input"];
 export type AllocationView = S["AllocationView"];
 export type BookedFill = S["BookedFill"];
 export type NodeType = S["NodeType"];
 export type NodeCategory = NodeType["category"];
+export type NodeTemplatesCatalog = S["NodeTemplatesCatalog"];
 export type WorkflowDraft = S["WorkflowDraft"];
 export type WorkflowDraftState = S["WorkflowDraftState"];
 export type DryRunSourceKind = S["DryRunSourceKind"];
@@ -99,18 +113,26 @@ export type DryRunResetResult = S["DryRunResetResult"];
 export type DryRunRequest = S["DryRunRequest"];
 export type SaveDraft = S["SaveDraft"];
 export type Definition = S["Definition"];
+export type DefinitionInput = S["Definition"];
+export type FormulaInputRequirement = S["FormulaInputRequirement"];
+export type FormulaValidation = S["FormulaValidation"];
 export type Preset = S["Preset"];
 export type Reference = S["Reference"];
-export type Trial = S["Trial"];
-export type TrialValue = S["TrialValue"];
 export type InputSpec = S["InputSpec"];
+export type InputPeriod = InputSpec["period"];
+export type InputAdjustment = InputSpec["adjustment"];
 export type ValueUnit = S["ValueUnit"];
 export type FieldNamespace = S["FieldNamespace"];
 export type ValueSpec = S["ValueSpec-Input"];
+export type ValueSpecOutput = S["ValueSpec-Output"];
 export type ConstantValue = S["ConstantValue"];
 export type FieldRefValue = S["FieldRefValue-Input"];
 export type ExpressionValue = S["ExpressionValue-Input"];
 export type FormulaOutputValue = S["FormulaOutputValue-Input"];
+export type ComparisonOperator = S["Comparison-Input"]["operator"];
+export type OrderScope = S["OrderScope"];
+export type CancelActionOutcome = S["CancelActionOutcome"];
+export type OrderEventKind = S["OrderEventKind"];
 export type ComputedValue = S["ComputedValue"];
 export type AvailableField = S["AvailableField"];
 export type AvailableFieldsRequest = S["AvailableFieldsRequest"];
@@ -133,6 +155,7 @@ export type WatchlistDiff = S["WatchlistDiff"];
 export type WatchlistMutationResult = S["WatchlistMutationResult"];
 export type BatchTrialRequest = S["BatchTrialRequest"];
 export type BatchTrialItem = S["BatchTrialItem"];
+export type BatchTrialStatus = BatchTrialItem["status"];
 export type BatchTrialResponse = S["BatchTrialResponse"];
 export type Strategy = S["Strategy"];
 export type StrategyGroup = S["StrategyGroup"];
@@ -168,246 +191,246 @@ export interface Page<T> {
 
 type Paging = { offset?: number; limit?: number };
 
-const seg = encodeURIComponent;
-
 export const api = {
-  terminal: (signal?: AbortSignal) => get<TerminalRuntimeView>("/terminal", undefined, signal),
-  connectTerminal: () => write<TerminalRuntimeView>("POST", "/terminal/connect"),
-  listPlugins: (signal?: AbortSignal) => get<PluginsOverview>("/plugins", undefined, signal),
+  connectTerminal: () => openapiCall("POST", "/api/workbench/terminal/connect"),
+  listPlugins: (signal?: AbortSignal) => openapiCall("GET", "/api/workbench/plugins", { signal }),
   getPluginConfig: (pluginId: string, signal?: AbortSignal) =>
-    get<PluginConfigView>(`/plugins/${seg(pluginId)}/config`, undefined, signal),
+    openapiCall("GET", "/api/workbench/plugins/{plugin_id}/config", { path: { plugin_id: pluginId }, signal }),
   savePluginConfig: (pluginId: string, values: PluginConfigUpdate["values"]) =>
-    write<PluginConfigView>("PUT", `/plugins/${seg(pluginId)}/config`, { values }),
+    openapiCall("PUT", "/api/workbench/plugins/{plugin_id}/config", { path: { plugin_id: pluginId }, body: { values } }),
   clearPluginSecret: (pluginId: string, fieldKey: string) =>
-    write<PluginConfigView>("DELETE", `/plugins/${seg(pluginId)}/secrets/${seg(fieldKey)}`),
+    openapiCall("DELETE", "/api/workbench/plugins/{plugin_id}/secrets/{field_key}", {
+      path: { plugin_id: pluginId, field_key: fieldKey },
+    }),
   selectCapabilityPlugins: (capabilityId: string, body: CapabilitySelectionBody) =>
-    write<CapabilitySummaryView>("PUT", `/plugins/capabilities/${seg(capabilityId)}`, body),
-  status: (signal?: AbortSignal) => get<ServiceStatus[]>("/status", undefined, signal),
-  overview: (
-    q?: {
-      environment?: TradingEnvironment;
-      range?: OverviewRange;
-      unit_id?: string;
-      workflow_id?: string;
-      trading_date?: string;
-    },
-    signal?: AbortSignal,
-  ) => get<WorkbenchOverview>("/overview", q, signal),
-  overviewPositions: (
-    q: Paging & {
-      environment?: TradingEnvironment;
-      unit_id?: string;
-      workflow_id?: string;
-      sort?: "market_value" | "unrealized_pnl" | "unrealized_pct" | "today_pnl" | "holding_days";
-      search?: string;
-    },
-    signal?: AbortSignal,
-  ) => get<Page<OverviewOpenPosition>>("/overview/positions", q, signal),
-  overviewBuys: (
-    q: Paging & {
-      environment?: TradingEnvironment;
-      range?: OverviewRange;
-      unit_id?: string;
-      workflow_id?: string;
-      trading_date?: string;
-      status?: "all" | "open" | "closed";
-      sort?: "date" | "pnl" | "pct";
-      search?: string;
-    },
-    signal?: AbortSignal,
-  ) => get<Page<OverviewBuyPerformance>>("/overview/buys", q, signal),
-  overviewClosedTrades: (
-    q: Paging & {
-      environment?: TradingEnvironment;
-      range?: OverviewRange;
-      unit_id?: string;
-      workflow_id?: string;
-      trading_date?: string;
-      sort?: "date" | "best" | "worst" | "return_pct";
-      search?: string;
-    },
-    signal?: AbortSignal,
-  ) => get<Page<OverviewClosedTrade>>("/overview/closed-trades", q, signal),
-  overviewAttributions: (
-    q: Paging & {
-      dimension?: OverviewAttributionDimension;
-      environment?: TradingEnvironment;
-      range?: OverviewRange;
-      unit_id?: string;
-      workflow_id?: string;
-      trading_date?: string;
-      sort?: "total_pnl" | "realized_pnl" | "win_rate" | "trade_count";
-      search?: string;
-    },
-    signal?: AbortSignal,
-  ) => get<Page<OverviewAttributionRow>>("/overview/attributions", q, signal),
-  pending: (q?: { environment?: TradingEnvironment }, signal?: AbortSignal) =>
-    get<PendingOverview>("/pending", q, signal),
-  plans: (
-    q: Paging & {
-      status?: Plan["status"];
-      batch_id?: string;
-      unit_id?: string;
-      cycle_id?: string;
-      expired?: boolean;
-      environment?: TradingEnvironment;
-    },
-    signal?: AbortSignal,
-  ) => get<Page<Plan>>("/plans", q, signal),
-  orders: (
-    q: Paging & {
-      plan_id?: string;
-      unit_id?: string;
-      cycle_id?: string;
-      reconciliation?: Order["reconciliation"];
-      environment?: TradingEnvironment;
-      open_only?: boolean;
-    },
-    signal?: AbortSignal,
-  ) => get<Page<Order>>("/orders", q, signal),
-  orderSummary: (
-    q?: { environment?: TradingEnvironment; unit_id?: string; cycle_id?: string },
-    signal?: AbortSignal,
-  ) => get<OrderSummary>("/orders/summary", q, signal),
-  fillsList: (
-    q: Paging & {
-      environment?: TradingEnvironment;
-      unit_id?: string;
-      order_id?: string;
-      cycle_id?: string;
-    },
-    signal?: AbortSignal,
-  ) => get<Page<FillRecord>>("/fills", q, signal),
-  runs: (q: Paging & { status?: Run["status"] }, signal?: AbortSignal) => get<Page<Run>>("/runs", q, signal),
-  workflows: (q: Paging, signal?: AbortSignal) => get<Page<Workflow>>("/workflows", q, signal),
-  units: (q: Paging & { environment?: TradingEnvironment }, signal?: AbortSignal) => get<Page<Unit>>("/units", q, signal),
-  batches: (q: Paging & { run_id: string }, signal?: AbortSignal) => get<Page<Batch>>("/batches", q, signal),
-  batch: (id: string, signal?: AbortSignal) => get<Batch>(`/batches/${seg(id)}`, undefined, signal),
+    openapiCall("PUT", "/api/workbench/plugins/capabilities/{capability_id}", {
+      path: { capability_id: capabilityId },
+      body,
+    }),
+  status: (signal?: AbortSignal) => openapiCall("GET", "/api/workbench/status", { signal }),
+  overview: (q?: OperationQuery<"workbench_overview">, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/overview", { query: q, signal }),
+  overviewPositions: (q: OperationQuery<"overview_positions">, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/overview/positions", { query: q, signal }),
+  overviewBuys: (q: OperationQuery<"overview_buys">, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/overview/buys", { query: q, signal }),
+  overviewClosedTrades: (q: OperationQuery<"overview_closed_trades">, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/overview/closed-trades", { query: q, signal }),
+  overviewAttributions: (q: OperationQuery<"overview_attributions">, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/overview/attributions", { query: q, signal }),
+  pending: (q?: OperationQuery<"pending_overview">, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/pending", { query: q, signal }),
+  plans: (q: OperationQuery<"list_plans">, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/plans", { query: q, signal }),
+  orders: (q: OperationQuery<"list_orders">, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/orders", { query: q, signal }),
+  orderSummary: (q?: OperationQuery<"order_summary">, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/orders/summary", { query: q, signal }),
+  fillsList: (q: OperationQuery<"list_fills">, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/fills", { query: q, signal }),
+  runs: (q: OperationQuery<"list_all_runs">, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/runs", { query: q, signal }),
+  workflows: (q: Paging, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/workflows", { query: q, signal }),
+  units: (q: OperationQuery<"list_units">, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/units", { query: q, signal }),
+  unit: (unitId: string, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/units/{unit_id}", { path: { unit_id: unitId }, signal }),
+  batches: (q: OperationQuery<"list_batches">, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/batches", { query: q, signal }),
+  batch: (id: string, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/batches/{batch_id}", { path: { batch_id: id }, signal }),
   batchSkips: (id: string, q: Paging, signal?: AbortSignal) =>
-    get<Page<PlanningSkip>>(`/batches/${seg(id)}/skips`, q, signal),
+    openapiCall("GET", "/api/workbench/batches/{batch_id}/skips", { path: { batch_id: id }, query: q, signal }),
   planResources: (id: string, signal?: AbortSignal) =>
-    get<S["PlanResources"]>(`/plans/${seg(id)}/resources`, undefined, signal),
+    openapiCall("GET", "/api/workbench/plans/{plan_id}/resources", { path: { plan_id: id }, signal }),
 
-  confirmPlan: (planId: string) => write<Order>("POST", `/plans/${seg(planId)}/confirm`),
-  cancelPlan: (planId: string) => write<Plan>("POST", `/plans/${seg(planId)}/cancel`),
-  queryOrder: (key: string, orderId: string) => command<Order>("POST", `/orders/${seg(orderId)}/query`, key),
-  cancelOrder: (key: string, orderId: string) => command<Order>("POST", `/orders/${seg(orderId)}/cancel`, key),
-  order: (id: string, signal?: AbortSignal) => get<Order>(`/orders/${seg(id)}`, undefined, signal),
-  plan: (id: string, signal?: AbortSignal) => get<Plan>(`/plans/${seg(id)}`, undefined, signal),
-  fills: (id: string, q: Paging, signal?: AbortSignal) => get<Page<BookedFill>>(`/orders/${seg(id)}/fills`, q, signal),
+  confirmPlan: (planId: string) =>
+    openapiCall("POST", "/api/workbench/plans/{plan_id}/confirm", { path: { plan_id: planId } }),
+  cancelPlan: (planId: string) =>
+    openapiCall("POST", "/api/workbench/plans/{plan_id}/cancel", { path: { plan_id: planId } }),
+  queryOrder: (key: string, orderId: string) =>
+    openapiCall("POST", "/api/workbench/orders/{order_id}/query", { path: { order_id: orderId }, key }),
+  cancelOrder: (key: string, orderId: string) =>
+    openapiCall("POST", "/api/workbench/orders/{order_id}/cancel", { path: { order_id: orderId }, key }),
+  order: (id: string, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/orders/{order_id}", { path: { order_id: id }, signal }),
+  plan: (id: string, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/plans/{plan_id}", { path: { plan_id: id }, signal }),
+  fills: (id: string, q: Paging, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/orders/{order_id}/fills", { path: { order_id: id }, query: q, signal }),
   orderMatches: (id: string, q: Paging, signal?: AbortSignal) =>
-    get<Page<SimulatedMatch>>(`/orders/${seg(id)}/matches`, q, signal),
+    openapiCall("GET", "/api/workbench/orders/{order_id}/matches", { path: { order_id: id }, query: q, signal }),
   evidence: (id: string, q: Paging, signal?: AbortSignal) =>
-    get<Page<Evidence>>(`/orders/${seg(id)}/evidence`, q, signal),
+    openapiCall("GET", "/api/workbench/orders/{order_id}/evidence", { path: { order_id: id }, query: q, signal }),
   addEvidence: (key: string, id: string, body: EvidenceInput) =>
-    command<Order>("POST", `/orders/${seg(id)}/evidence`, key, body),
+    openapiCall("POST", "/api/workbench/orders/{order_id}/evidence", { path: { order_id: id }, key, body }),
 
-  refreshStatus: () => write<ServiceStatus[]>("POST", "/status/refresh"),
-
-  account: (signal?: AbortSignal) => get<AccountSnapshot>("/account", undefined, signal),
+  account: (signal?: AbortSignal) => openapiCall("GET", "/api/workbench/account", { signal }),
   accountReconciliation: (signal?: AbortSignal) =>
-    get<AccountReconciliation | null>("/account/reconciliation", undefined, signal),
-  accountResources: (signal?: AbortSignal) => get<AccountResources>("/account/resources", undefined, signal),
-  refreshAccount: () => write<AccountReconciliation>("POST", "/account/refresh"),
-  unassigned: (signal?: AbortSignal) => get<Unassigned>("/account/unassigned", undefined, signal),
-  externalTrades: (q: Paging, signal?: AbortSignal) => get<Page<S["ExternalTrade"]>>("/account/external-trades", q, signal),
-  feeRule: (signal?: AbortSignal) => get<FeeRule>("/account/fee-rule", undefined, signal),
-  saveFeeRule: (rule: FeeRule) => write<FeeRule>("PUT", "/account/fee-rule", rule),
+    openapiCall("GET", "/api/workbench/account/reconciliation", { signal }),
+  accountResources: (signal?: AbortSignal) => openapiCall("GET", "/api/workbench/account/resources", { signal }),
+  refreshAccount: () => openapiCall("POST", "/api/workbench/account/refresh"),
+  unassigned: (signal?: AbortSignal) => openapiCall("GET", "/api/workbench/account/unassigned", { signal }),
+  externalTrades: (q: Paging, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/account/external-trades", { query: q, signal }),
+  feeRule: (signal?: AbortSignal) => openapiCall("GET", "/api/workbench/account/fee-rule", { signal }),
+  saveFeeRule: (rule: S["FeeRule-Input"]) => openapiCall("PUT", "/api/workbench/account/fee-rule", { body: rule }),
 
-  formulas: (q: Paging, signal?: AbortSignal) => get<Page<Definition>>("/formulas", q, signal),
-  saveFormula: (def: Definition) => write<S["SavedFormula"]>("PUT", `/formulas/${seg(def.formula_id)}`, def),
-  formulaImpact: (id: string) => get<EntryImpact[]>(`/formulas/${seg(id)}/impact`),
-  validateFormula: (def: Definition) => write<{ valid: boolean }>("POST", "/formulas/validate", def),
-  trialFormula: (body: Trial) => write<TrialValue>("POST", "/formulas/trial", body),
-  trialFormulaBatch: (body: BatchTrialRequest) => write<BatchTrialResponse>("POST", "/formulas/trial-batch", body),
-  archiveFormula: (id: string) => write<Definition>("POST", `/formulas/${seg(id)}/archive`),
+  formulas: (q: Paging, signal?: AbortSignal) => openapiCall("GET", "/api/workbench/formulas", { query: q, signal }),
+  saveFormula: (def: DefinitionInput) =>
+    openapiCall("PUT", "/api/workbench/formulas/{formula_id}", { path: { formula_id: def.formula_id }, body: def }),
+  formulaImpact: (id: string) =>
+    openapiCall("GET", "/api/workbench/formulas/{formula_id}/impact", { path: { formula_id: id } }),
+  validateFormula: (def: DefinitionInput, signal?: AbortSignal) =>
+    openapiCall("POST", "/api/workbench/formulas/validate", { body: def, signal }),
+  trialFormulaBatch: (body: BatchTrialRequest) =>
+    openapiCall("POST", "/api/workbench/formulas/trial-batch", { body }),
+  archiveFormula: (id: string) =>
+    openapiCall("POST", "/api/workbench/formulas/{formula_id}/archive", { path: { formula_id: id } }),
   references: (id: string, q: Paging, signal?: AbortSignal) =>
-    get<Page<Reference>>(`/formulas/${seg(id)}/references`, q, signal),
-  presets: (id: string, q: Paging, signal?: AbortSignal) => get<Page<Preset>>(`/formulas/${seg(id)}/presets`, q, signal),
+    openapiCall("GET", "/api/workbench/formulas/{formula_id}/references", { path: { formula_id: id }, query: q, signal }),
+  presets: (id: string, q: Paging, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/formulas/{formula_id}/presets", { path: { formula_id: id }, query: q, signal }),
   savePreset: (p: Preset) =>
-    write<Preset>("PUT", `/formulas/${seg(p.formula_id)}/presets/${seg(p.preset_id)}`, p),
+    openapiCall("PUT", "/api/workbench/formulas/{formula_id}/presets/{preset_id}", {
+      path: { formula_id: p.formula_id, preset_id: p.preset_id },
+      body: p,
+    }),
   deletePreset: (formulaId: string, presetId: string) =>
-    write<Preset>("DELETE", `/formulas/${seg(formulaId)}/presets/${seg(presetId)}`),
+    openapiCall("DELETE", "/api/workbench/formulas/{formula_id}/presets/{preset_id}", {
+      path: { formula_id: formulaId, preset_id: presetId },
+    }),
 
-  fieldCatalog: (signal?: AbortSignal) => get<FieldCatalog>("/field-catalog", undefined, signal),
-  nodeTypes: (signal?: AbortSignal) => get<NodeType[]>("/node-types", undefined, signal),
-  strategies: (signal?: AbortSignal) => get<StrategyGroup[]>("/strategies", undefined, signal),
-  createWorkflow: (name: string) => write<Workflow>("POST", "/workflows", { name }),
+  fieldCatalog: (signal?: AbortSignal) => openapiCall("GET", "/api/workbench/field-catalog", { signal }),
+  nodeTypes: (signal?: AbortSignal) => openapiCall("GET", "/api/workbench/node-types", { signal }),
+  strategies: (signal?: AbortSignal) => openapiCall("GET", "/api/workbench/strategies", { signal }),
+  createWorkflow: (name: string) => openapiCall("POST", "/api/workbench/workflows", { body: { name } }),
   renameWorkflow: (id: string, name: string) =>
-    write<Workflow>("PATCH", `/workflows/${seg(id)}`, { name }),
+    openapiCall("PATCH", "/api/workbench/workflows/{workflow_id}", { path: { workflow_id: id }, body: { name } }),
   copyWorkflow: (id: string, name: string) =>
-    write<Workflow>("POST", `/workflows/${seg(id)}/copy`, { name }),
-  workflowAction: (id: string, action: "archive" | "restore" | "pause" | "resume") =>
-    write<Workflow>("POST", `/workflows/${seg(id)}/${action}`),
+    openapiCall("POST", "/api/workbench/workflows/{workflow_id}/copy", { path: { workflow_id: id }, body: { name } }),
+  workflowAction: (id: string, action: "archive" | "restore" | "pause" | "resume") => {
+    if (action === "archive") {
+      return openapiCall("POST", "/api/workbench/workflows/{workflow_id}/archive", { path: { workflow_id: id } });
+    }
+    if (action === "restore") {
+      return openapiCall("POST", "/api/workbench/workflows/{workflow_id}/restore", { path: { workflow_id: id } });
+    }
+    if (action === "pause") {
+      return openapiCall("POST", "/api/workbench/workflows/{workflow_id}/pause", { path: { workflow_id: id } });
+    }
+    return openapiCall("POST", "/api/workbench/workflows/{workflow_id}/resume", { path: { workflow_id: id } });
+  },
   authorizeWorkflow: (id: string, environment: TradingEnvironment, authorized: boolean) =>
-    write<Workflow>("PUT", `/workflows/${seg(id)}/authorization`, { environment, authorized }),
+    openapiCall("PUT", "/api/workbench/workflows/{workflow_id}/authorization", {
+      path: { workflow_id: id },
+      body: { environment, authorized },
+    }),
   revision: (wid: string, rid: string, signal?: AbortSignal) =>
-    get<Revision>(`/workflows/${seg(wid)}/revisions/${seg(rid)}`, undefined, signal),
+    openapiCall("GET", "/api/workbench/workflows/{workflow_id}/revisions/{revision_id}", {
+      path: { workflow_id: wid, revision_id: rid },
+      signal,
+    }),
   workflowDraft: (id: string, signal?: AbortSignal) =>
-    get<WorkflowDraftState>(`/workflows/${seg(id)}/draft`, undefined, signal),
+    openapiCall("GET", "/api/workbench/workflows/{workflow_id}/draft", { path: { workflow_id: id }, signal }),
   saveWorkflowDraft: (id: string, body: SaveDraft) =>
-    write<WorkflowDraft>("PUT", `/workflows/${seg(id)}/draft`, body),
+    openapiCall("PUT", "/api/workbench/workflows/{workflow_id}/draft", { path: { workflow_id: id }, body }),
   discardWorkflowDraft: (id: string, draftVersion?: number) =>
-    write<WorkflowDraftState>(
-      "DELETE",
-      draftVersion !== undefined
-        ? `/workflows/${seg(id)}/draft?draft_version=${draftVersion}`
-        : `/workflows/${seg(id)}/draft`,
-    ),
-  validateGraph: (id: string, graph: GraphInput) =>
-    write<S["Validation"]>("POST", `/workflows/${seg(id)}/validate`, graph),
+    openapiCall("DELETE", "/api/workbench/workflows/{workflow_id}/draft", {
+      path: { workflow_id: id },
+      query: draftVersion !== undefined ? { draft_version: draftVersion } : undefined,
+    }),
   inspectGraph: (id: string, graph: GraphInput, signal?: AbortSignal) =>
-    write<GraphInspection>("POST", `/workflows/${seg(id)}/inspect`, graph, signal),
+    openapiCall("POST", "/api/workbench/workflows/{workflow_id}/inspect", {
+      path: { workflow_id: id },
+      body: graph,
+      signal,
+    }),
   dryRunWorkflow: (id: string, body: DryRunRequest) =>
-    write<DryRunResponse>("POST", `/workflows/${seg(id)}/dry-run`, body),
+    openapiCall("POST", "/api/workbench/workflows/{workflow_id}/dry-run", { path: { workflow_id: id }, body }),
   resetDryRunSession: (id: string, sessionId: string) =>
-    write<DryRunResetResult>("POST", `/workflows/${seg(id)}/dry-run/reset`, { session_id: sessionId }),
-  listEventSamples: (
-    id: string,
-    entryId: string,
-    query?: Record<string, string | number | boolean | undefined | null>,
-    signal?: AbortSignal,
-  ) => get<EventSamplesResponse>(`/workflows/${seg(id)}/entries/${seg(entryId)}/event-samples`, query, signal),
+    openapiCall("POST", "/api/workbench/workflows/{workflow_id}/dry-run/reset", {
+      path: { workflow_id: id },
+      body: { session_id: sessionId },
+    }),
+  listEventSamples: (id: string, entryId: string, query?: EventSamplesQuery, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/workflows/{workflow_id}/entries/{entry_id}/event-samples", {
+      path: { workflow_id: id, entry_id: entryId },
+      query,
+      signal,
+    }),
   listAvailableFields: (id: string, body: AvailableFieldsRequest, signal?: AbortSignal) =>
-    write<AvailableFieldsResponse>("POST", `/workflows/${seg(id)}/fields`, body, signal),
+    openapiCall("POST", "/api/workbench/workflows/{workflow_id}/fields", {
+      path: { workflow_id: id },
+      body,
+      signal,
+    }),
   saveRevision: (id: string, body: SaveGraph) =>
-    write<S["SavedRevision"]>("POST", `/workflows/${seg(id)}/revisions`, body),
+    openapiCall("POST", "/api/workbench/workflows/{workflow_id}/revisions", { path: { workflow_id: id }, body }),
   revisionImpact: (id: string, body: SaveGraph) =>
-    write<EntryImpact[]>("POST", `/workflows/${seg(id)}/revision-impact`, body),
-  workflowRuns: (id: string, q: Paging, signal?: AbortSignal) => get<Page<Run>>(`/workflows/${seg(id)}/runs`, q, signal),
-  entries: (id: string, q: Paging, signal?: AbortSignal) => get<Page<EntryOverview>>(`/workflows/${seg(id)}/entries`, q, signal),
+    openapiCall("POST", "/api/workbench/workflows/{workflow_id}/revision-impact", { path: { workflow_id: id }, body }),
+  workflowRuns: (id: string, q: Paging, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/workflows/{workflow_id}/runs", { path: { workflow_id: id }, query: q, signal }),
+  entries: (id: string, q: Paging, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/workflows/{workflow_id}/entries", { path: { workflow_id: id }, query: q, signal }),
   entrySkips: (id: string, entry: string, q: Paging, signal?: AbortSignal) =>
-    get<Page<ScheduleSkip>>(`/workflows/${seg(id)}/entries/${seg(entry)}/skips`, q, signal),
-  entryEvents: (
-    id: string,
-    entry: string,
-    q: Paging & { status?: EntryEventStatus },
-    signal?: AbortSignal,
-  ) => get<Page<EntryEvent>>(`/workflows/${seg(id)}/entries/${seg(entry)}/events`, q, signal),
+    openapiCall("GET", "/api/workbench/workflows/{workflow_id}/entries/{entry_id}/skips", {
+      path: { workflow_id: id, entry_id: entry },
+      query: q,
+      signal,
+    }),
+  entryEvents: (id: string, entry: string, q: OperationQuery<"list_entry_events">, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/workflows/{workflow_id}/entries/{entry_id}/events", {
+      path: { workflow_id: id, entry_id: entry },
+      query: q,
+      signal,
+    }),
   entryAction: (id: string, entry: string, action: "pause" | "resume") =>
-    write<Entry>("POST", `/workflows/${seg(id)}/entries/${seg(entry)}/${action}`),
+    action === "pause"
+      ? openapiCall("POST", "/api/workbench/workflows/{workflow_id}/entries/{entry_id}/pause", {
+          path: { workflow_id: id, entry_id: entry },
+        })
+      : openapiCall("POST", "/api/workbench/workflows/{workflow_id}/entries/{entry_id}/resume", {
+          path: { workflow_id: id, entry_id: entry },
+        }),
   authorizeEntry: (id: string, entry: string, environment: TradingEnvironment, authorized: boolean) =>
-    write<Entry>("PUT", `/workflows/${seg(id)}/entries/${seg(entry)}/authorization`, { environment, authorized }),
+    openapiCall("PUT", "/api/workbench/workflows/{workflow_id}/entries/{entry_id}/authorization", {
+      path: { workflow_id: id, entry_id: entry },
+      body: { environment, authorized },
+    }),
   triggerRun: (key: string, id: string, entry: string, revisionId: string) =>
-    command<Run>("POST", `/workflows/${seg(id)}/entries/${seg(entry)}/runs`, key, { revision_id: revisionId }),
-  run: (id: string, signal?: AbortSignal) => get<Run>(`/runs/${seg(id)}`, undefined, signal),
+    openapiCall("POST", "/api/workbench/workflows/{workflow_id}/entries/{entry_id}/runs", {
+      path: { workflow_id: id, entry_id: entry },
+      key,
+      body: { revision_id: revisionId },
+    }),
+  run: (id: string, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/runs/{run_id}", { path: { run_id: id }, signal }),
   runResults: (id: string, q: Paging, signal?: AbortSignal) =>
-    get<Page<NodeResult>>(`/runs/${seg(id)}/results`, q, signal),
+    openapiCall("GET", "/api/workbench/runs/{run_id}/results", { path: { run_id: id }, query: q, signal }),
   traceRunStock: (runId: string, query: string, signal?: AbortSignal) =>
-    get<RunStockTrace>(`/runs/${seg(runId)}/trace`, { query }, signal),
+    openapiCall("GET", "/api/workbench/runs/{run_id}/trace", { path: { run_id: runId }, query: { query }, signal }),
   retentionSettings: (signal?: AbortSignal) =>
-    get<RetentionSettings>("/settings/retention", undefined, signal),
+    openapiCall("GET", "/api/workbench/settings/retention", { signal }),
   updateRetentionSettings: (detailRetentionDays: number | null) =>
-    write<RetentionSettings>("PUT", "/settings/retention", { detail_retention_days: detailRetentionDays }),
+    openapiCall("PUT", "/api/workbench/settings/retention", { body: { detail_retention_days: detailRetentionDays } }),
   memberTrace: (runId: string, subject: Subject, signal?: AbortSignal) => {
     const query =
       "security" in subject
         ? { market: subject.security.market, code: subject.security.code, unit_id: subject.unit_id }
         : { market: subject.market, code: subject.code };
-    return get<MemberTrace>(`/runs/${seg(runId)}/member-trace`, query, signal);
+    return openapiCall("GET", "/api/workbench/runs/{run_id}/member-trace", {
+      path: { run_id: runId },
+      query,
+      signal,
+    });
   },
   portResult: (runId: string, nodeId: string, portId: string, signal?: AbortSignal) =>
-    get<PortResult>(`/runs/${seg(runId)}/nodes/${seg(nodeId)}/ports/${seg(portId)}`, undefined, signal),
+    openapiCall("GET", "/api/workbench/runs/{run_id}/nodes/{node_id}/ports/{port_id}", {
+      path: { run_id: runId, node_id: nodeId, port_id: portId },
+      signal,
+    }),
   portMembers: (
     runId: string,
     nodeId: string,
@@ -416,56 +439,65 @@ export const api = {
     q: Paging,
     signal?: AbortSignal,
   ) =>
-    get<Page<Member>>(
-      `/runs/${seg(runId)}/nodes/${seg(nodeId)}/ports/${seg(portId)}/${kind}`,
-      q,
-      signal,
-    ),
-  members: (
-    id: string,
-    kind: "members" | "skipped-members",
-    q: Paging & { port_id?: string },
-    signal?: AbortSignal,
-  ) =>
-    get<Page<Member>>(`/results/${seg(id)}/${kind}`, q, signal),
+    kind === "members"
+      ? openapiCall("GET", "/api/workbench/runs/{run_id}/nodes/{node_id}/ports/{port_id}/members", {
+          path: { run_id: runId, node_id: nodeId, port_id: portId },
+          query: q,
+          signal,
+        })
+      : openapiCall("GET", "/api/workbench/runs/{run_id}/nodes/{node_id}/ports/{port_id}/skipped-members", {
+          path: { run_id: runId, node_id: nodeId, port_id: portId },
+          query: q,
+          signal,
+        }),
   snapshot: (id: string, signal?: AbortSignal) =>
-    get<FormulaSnapshot>(`/snapshots/${seg(id)}`, undefined, signal),
+    openapiCall("GET", "/api/workbench/snapshots/{snapshot_id}", { path: { snapshot_id: id }, signal }),
 
-  copyUnit: (id: string, body: S["CopyUnit"]) => write<Unit>("POST", `/units/${seg(id)}/copy`, body),
+  copyUnit: (id: string, body: S["CopyUnit"]) =>
+    openapiCall("POST", "/api/workbench/units/{unit_id}/copy", { path: { unit_id: id }, body }),
   cycles: (id: string, q: Paging, signal?: AbortSignal) =>
-    get<Page<S["SimulationCycle"]>>(`/units/${seg(id)}/cycles`, q, signal),
-  adjustCash: (id: string, body: S["AdjustCash"]) => write<Unit>("POST", `/units/${seg(id)}/adjustments`, body),
-  resetSimulation: (id: string, body: S["ResetSimulation"]) => write<Unit>("POST", `/units/${seg(id)}/reset`, body),
-  resumeSimulation: (id: string, body: S["CurrentCycle"]) => write<Unit>("POST", `/units/${seg(id)}/resume`, body),
-  saveUnitFee: (id: string, rule: FeeRule) => write<Unit>("PUT", `/units/${seg(id)}/fee-rule`, rule),
-  createUnit: (config: S["CreateUnit"]) => write<Unit>("POST", "/units", config),
-  updateUnit: (id: string, config: UnitConfigInput) => write<Unit>("PUT", `/units/${seg(id)}`, config),
-  archiveUnit: (id: string) => write<Unit>("POST", `/units/${seg(id)}/archive`),
-  returnUnitCash: (id: string, amount: string) => write<Unit>("POST", `/units/${seg(id)}/return-cash`, { amount }),
-  positions: (q: Paging & { unit_id?: string; environment?: TradingEnvironment }, signal?: AbortSignal) =>
-    get<Page<Position>>("/positions", q, signal),
-  lots: (q: Paging & { unit_id?: string; environment?: TradingEnvironment }, signal?: AbortSignal) =>
-    get<Page<Lot>>("/lots", q, signal),
-  reservations: (q: Paging & { unit_id?: string; environment?: TradingEnvironment }, signal?: AbortSignal) =>
-    get<Page<Reservation>>("/reservations", q, signal),
-  previewAllocation: (body: AllocationInput) => write<AllocationView>("POST", "/allocations", body),
+    openapiCall("GET", "/api/workbench/units/{unit_id}/cycles", { path: { unit_id: id }, query: q, signal }),
+  adjustCash: (id: string, body: S["AdjustCash"]) =>
+    openapiCall("POST", "/api/workbench/units/{unit_id}/adjustments", { path: { unit_id: id }, body }),
+  resetSimulation: (id: string, body: S["ResetSimulation"]) =>
+    openapiCall("POST", "/api/workbench/units/{unit_id}/reset", { path: { unit_id: id }, body }),
+  resumeSimulation: (id: string, body: S["CurrentCycle"]) =>
+    openapiCall("POST", "/api/workbench/units/{unit_id}/resume", { path: { unit_id: id }, body }),
+  saveUnitFee: (id: string, rule: S["FeeRule-Input"]) =>
+    openapiCall("PUT", "/api/workbench/units/{unit_id}/fee-rule", { path: { unit_id: id }, body: rule }),
+  createUnit: (config: S["CreateUnit"]) => openapiCall("POST", "/api/workbench/units", { body: config }),
+  updateUnit: (id: string, config: UnitConfigInput) =>
+    openapiCall("PUT", "/api/workbench/units/{unit_id}", { path: { unit_id: id }, body: config }),
+  archiveUnit: (id: string) => openapiCall("POST", "/api/workbench/units/{unit_id}/archive", { path: { unit_id: id } }),
+  returnUnitCash: (id: string, amount: string) =>
+    openapiCall("POST", "/api/workbench/units/{unit_id}/return-cash", { path: { unit_id: id }, body: { amount } }),
+  positions: (q: OperationQuery<"list_positions">, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/positions", { query: q, signal }),
+  lots: (q: OperationQuery<"list_lots">, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/lots", { query: q, signal }),
+  reservations: (q: OperationQuery<"list_reservations">, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/reservations", { query: q, signal }),
+  previewAllocation: (body: AllocationInput) => openapiCall("POST", "/api/workbench/allocations", { body }),
   confirmAllocation: (id: string) =>
-    write<AllocationView>("POST", `/allocations/${seg(id)}/confirm`),
+    openapiCall("POST", "/api/workbench/allocations/{allocation_id}/confirm", { path: { allocation_id: id } }),
 
-  backups: (q: Paging, signal?: AbortSignal) => get<Page<BackupEntry>>("/backups", q, signal),
-  createBackup: () => write<Backup>("POST", "/backups"),
-  verifyBackup: (id: string) => write<Backup>("POST", `/backups/${seg(id)}/verify`),
+  backups: (q: Paging, signal?: AbortSignal) => openapiCall("GET", "/api/workbench/backups", { query: q, signal }),
+  createBackup: () => openapiCall("POST", "/api/workbench/backups"),
+  verifyBackup: (id: string) =>
+    openapiCall("POST", "/api/workbench/backups/{backup_id}/verify", { path: { backup_id: id } }),
   restoreBackup: (id: string, directory: string) =>
-    write<Restored>("POST", `/backups/${seg(id)}/restore`, { directory }),
+    openapiCall("POST", "/api/workbench/backups/{backup_id}/restore", { path: { backup_id: id }, body: { directory } }),
 
-  watchlists: (signal?: AbortSignal) => get<Watchlist[]>("/watchlists", undefined, signal),
-  createWatchlist: (body: S["CreateWatchlistRequest"]) => write<Watchlist>("POST", "/watchlists", body),
-  watchlist: (id: string, signal?: AbortSignal) => get<WatchlistDetail>(`/watchlists/${seg(id)}`, undefined, signal),
+  watchlists: (signal?: AbortSignal) => openapiCall("GET", "/api/workbench/watchlists", { signal }),
+  createWatchlist: (body: S["CreateWatchlistRequest"]) => openapiCall("POST", "/api/workbench/watchlists", { body }),
+  watchlist: (id: string, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/watchlists/{watchlist_id}", { path: { watchlist_id: id }, signal }),
   updateWatchlist: (id: string, body: S["UpdateWatchlistRequest"]) =>
-    write<Watchlist>("PATCH", `/watchlists/${seg(id)}`, body),
-  deleteWatchlist: (id: string) => write<void>("DELETE", `/watchlists/${seg(id)}`),
+    openapiCall("PATCH", "/api/workbench/watchlists/{watchlist_id}", { path: { watchlist_id: id }, body }),
+  deleteWatchlist: (id: string) =>
+    openapiCall("DELETE", "/api/workbench/watchlists/{watchlist_id}", { path: { watchlist_id: id } }),
   addWatchlistMembers: (id: string, body: S["AddWatchlistMembersRequest"]) =>
-    write<WatchlistMutationResult>("POST", `/watchlists/${seg(id)}/members`, body),
+    openapiCall("POST", "/api/workbench/watchlists/{watchlist_id}/members", { path: { watchlist_id: id }, body }),
   removeWatchlistMembers: (id: string, body: S["RemoveWatchlistMembersRequest"]) =>
-    write<WatchlistMutationResult>("DELETE", `/watchlists/${seg(id)}/members`, body),
+    openapiCall("DELETE", "/api/workbench/watchlists/{watchlist_id}/members", { path: { watchlist_id: id }, body }),
 };

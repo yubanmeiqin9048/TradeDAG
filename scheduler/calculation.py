@@ -40,7 +40,6 @@ from contracts.workflows import (
     ConditionGroup,
     ConditionNode,
     ConditionStatus,
-    FormulaCondition,
     Member,
     MemberHolding,
     MemberOpenOrder,
@@ -49,8 +48,6 @@ from contracts.workflows import (
     SortNode,
     TradeNode,
     iter_conditions,
-    sort_term_value,
-    trade_sizing_value,
 )
 from factors.engine import evaluate_expression
 from factors.holding import holding_peak
@@ -393,7 +390,7 @@ def _value_spec_uses_position(spec: ValueSpec) -> bool:
     if isinstance(spec, FieldRefValue):
         if spec.namespace in UNIT_SCOPED_NAMESPACES and spec.unit_scope == "current":
             return True
-        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+        if spec.fallback is not None:
             return _value_spec_uses_position(spec.fallback)
         return False
     if isinstance(spec, ExpressionValue):
@@ -410,35 +407,25 @@ def _value_spec_uses_position(spec: ValueSpec) -> bool:
                 return True
         except Rejected:
             pass
-        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+        if spec.fallback is not None:
             return _value_spec_uses_position(spec.fallback)
         return False
     if isinstance(spec, FormulaOutputValue):
         for p in spec.use.parameters.values():
-            if not isinstance(p, (int, float)) and _value_spec_uses_position(p):
+            if _value_spec_uses_position(p):
                 return True
-        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+        if spec.fallback is not None:
             return _value_spec_uses_position(spec.fallback)
     if isinstance(spec, SetStatValue):
         if spec.target is not None and _value_spec_uses_position(spec.target):
             return True
         if spec.condition is not None:
             for cond in iter_conditions(spec.condition):
-                if isinstance(cond, CompareCondition):
-                    if _value_spec_uses_position(cond.left) or _value_spec_uses_position(cond.comparison.threshold):
-                        return True
-                    if cond.comparison.upper is not None and _value_spec_uses_position(cond.comparison.upper):
-                        return True
-                else:
-                    for p in cond.use.parameters.values():
-                        if not isinstance(p, (int, float)) and _value_spec_uses_position(p):
-                            return True
-                    for comp in cond.comparisons.values():
-                        if _value_spec_uses_position(comp.threshold):
-                            return True
-                        if comp.upper is not None and _value_spec_uses_position(comp.upper):
-                            return True
-        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+                if _value_spec_uses_position(cond.left) or _value_spec_uses_position(cond.comparison.threshold):
+                    return True
+                if cond.comparison.upper is not None and _value_spec_uses_position(cond.comparison.upper):
+                    return True
+        if spec.fallback is not None:
             return _value_spec_uses_position(spec.fallback)
     return False
 
@@ -448,20 +435,10 @@ def _route_uses_position_fields(
 ) -> bool:
     for rule in config.rules:
         for cond in iter_conditions(rule.condition):
-            if isinstance(cond, CompareCondition):
-                if _value_spec_uses_position(cond.left) or _value_spec_uses_position(cond.comparison.threshold):
-                    return True
-                if cond.comparison.upper is not None and _value_spec_uses_position(cond.comparison.upper):
-                    return True
-            else:
-                for p in cond.use.parameters.values():
-                    if not isinstance(p, (int, float)) and _value_spec_uses_position(p):
-                        return True
-                for comp in cond.comparisons.values():
-                    if _value_spec_uses_position(comp.threshold):
-                        return True
-                    if comp.upper is not None and _value_spec_uses_position(comp.upper):
-                        return True
+            if _value_spec_uses_position(cond.left) or _value_spec_uses_position(cond.comparison.threshold):
+                return True
+            if cond.comparison.upper is not None and _value_spec_uses_position(cond.comparison.upper):
+                return True
     for use in uses(config):
         snap = snapshots.get(dump(use))
         if snap is None:
@@ -518,9 +495,7 @@ def _collapse_by_security(members: Iterable[Member]) -> tuple[Member, ...]:
 def _params_key(use: FormulaUse) -> tuple[tuple[str, float | str], ...]:
     items: list[tuple[str, float | str]] = []
     for k, v in sorted(use.parameters.items()):
-        if isinstance(v, (int, float)) and not isinstance(v, bool):
-            items.append((k, 0.0 if float(v) == 0.0 else float(v)))
-        elif isinstance(v, ConstantValue):
+        if isinstance(v, ConstantValue):
             items.append((k, 0.0 if float(v.value) == 0.0 else float(v.value)))
         else:
             items.append((k, dump(v)))
@@ -1549,7 +1524,7 @@ def _resolve_dynamic_params(
     current_members = {m.subject: m for m in members}
     param_values: dict[Subject, dict[str, float | Problem]] = {m.subject: {} for m in members}
     for param_name, raw in use.parameters.items():
-        if isinstance(raw, (int, float, ConstantValue)):
+        if isinstance(raw, ConstantValue):
             continue
         evaluated = _evaluate_operand(
             raw,
@@ -1570,7 +1545,7 @@ def _resolve_dynamic_params(
 
 
 def _apply_missing_fallback(
-    fallback: ValueSpec | float | None,
+    fallback: ValueSpec | None,
     out: dict[Subject, _OperandResult],
     members: list[Member],
     evaluator: _BatchEvaluator,
@@ -1588,12 +1563,6 @@ def _apply_missing_fallback(
         if (res := out[m.subject]).problem is not None and res.problem.code in fallback_codes
     ]
     if not missing_members:
-        return out
-    if isinstance(fallback, (int, float)):
-        val = float(fallback)
-        for m in missing_members:
-            prev = out[m.subject]
-            out[m.subject] = _OperandResult(prev.member, value=val, data_backed=False, stat_summary=prev.stat_summary)
         return out
     fb_map = _evaluate_operand(
         fallback,
@@ -2876,7 +2845,7 @@ def _evaluate_operand(
         [updated_members[m.subject] for m in members],
         snap,
         op.output,
-        security_override=op.security or op.use.security,
+        security_override=op.use.security,
         parameter_values=param_values if has_dyn else None,
     )
     dep = evaluator.leaf_dependencies.get((snap.snapshot_id, op.output))
@@ -3084,135 +3053,6 @@ def _eval_condition_node(
             )
             for sub in subjects
         }
-
-    if isinstance(node, FormulaCondition):
-        snap = snapshots[dump(node.use)]
-        param_values, updated_members = _resolve_dynamic_params(
-            node.use, members, evaluator, snapshots, rank_data_backed=rank_data_backed, local_computed=local_computed
-        )
-        has_dyn = any(bool(pv) for pv in param_values.values())
-        if not node.use.outputs:
-            leaf_map = evaluator.evaluate_leaf(
-                [updated_members[m.subject] for m in members],
-                snap,
-                None,
-                security_override=node.use.security,
-                parameter_values=param_values if has_dyn else None,
-            )
-            dep = evaluator.leaf_dependencies.get((snap.snapshot_id, None))
-            leaf_real = not (isinstance(dep, Dependencies) and dep.constant_only)
-            outcomes: dict[Subject, _EvalOutcome] = {}
-            for m in members:
-                res = leaf_map[m.subject]
-                if res.problem is not None:
-                    ev = ConditionEvaluation("formula", "not_computable", combine=node.combine, problem=res.problem)
-                    outcomes[m.subject] = _EvalOutcome(res.member, ev, data_backed=False)
-                else:
-                    assert isinstance(res.value, bool)
-                    ev = ConditionEvaluation("formula", "matched" if res.value else "not_matched", combine=node.combine)
-                    outcomes[m.subject] = _EvalOutcome(res.member, ev, data_backed=leaf_real)
-            return outcomes
-
-        active_subjects = [m.subject for m in members]
-        current_member = dict(updated_members)
-        out_statuses: dict[Subject, dict[str, ConditionStatus]] = {m.subject: {} for m in members}
-        out_measurements: dict[Subject, dict[str, ComparisonMeasurement]] = {m.subject: {} for m in members}
-        out_problems: dict[Subject, dict[str, Problem]] = {m.subject: {} for m in members}
-        decided: dict[Subject, ConditionStatus] = {}
-        matched_real: set[Subject] = set()
-        not_matched_real: set[Subject] = set()
-
-        for out_name in node.use.outputs:
-            active_set = set(active_subjects)
-            for m in members:
-                if m.subject not in active_set:
-                    out_statuses[m.subject][out_name] = "not_evaluated"
-            if not active_subjects:
-                continue
-            leaf_map = evaluator.evaluate_leaf(
-                [current_member[s] for s in active_subjects],
-                snap,
-                out_name,
-                security_override=node.use.security,
-                parameter_values=param_values if has_dyn else None,
-            )
-            dep = evaluator.leaf_dependencies.get((snap.snapshot_id, out_name))
-            out_real = not (isinstance(dep, Dependencies) and dep.constant_only)
-            left_map = {
-                sub: _OperandResult(
-                    leaf_map[sub].member,
-                    value=None if leaf_map[sub].problem is not None else float(cast(float, leaf_map[sub].value)),
-                    problem=leaf_map[sub].problem,
-                    data_backed=out_real if leaf_map[sub].problem is None else False,
-                )
-                for sub in active_subjects
-            }
-            cmp_map = _evaluate_comparison(
-                active_subjects,
-                left_map,
-                node.comparisons[out_name],
-                evaluator,
-                snapshots,
-                rank_data_backed=rank_data_backed,
-                local_computed=local_computed,
-            )
-            next_active: list[Subject] = []
-            for sub in active_subjects:
-                cmp_res = cmp_map[sub]
-                current_member[sub] = cmp_res.member
-                out_statuses[sub][out_name] = cmp_res.status
-                out_measurements[sub][out_name] = cmp_res.measurement
-                if cmp_res.status == "not_computable":
-                    assert cmp_res.problem is not None
-                    out_problems[sub][out_name] = cmp_res.problem
-                    next_active.append(sub)
-                    continue
-                if cmp_res.data_backed:
-                    if cmp_res.status == "matched":
-                        matched_real.add(sub)
-                    else:
-                        not_matched_real.add(sub)
-                if node.combine == "all" and cmp_res.status == "not_matched":
-                    decided[sub] = "not_matched"
-                elif node.combine == "any" and cmp_res.status == "matched":
-                    decided[sub] = "matched"
-                else:
-                    next_active.append(sub)
-            active_subjects = next_active
-
-        outcomes = {}
-        for m in members:
-            sub = m.subject
-            if sub in decided:
-                status = decided[sub]
-                prob = None
-            elif out_problems[sub]:
-                status = "not_computable"
-                prob = next(iter(out_problems[sub].values()))
-            else:
-                status = "matched" if node.combine == "all" else "not_matched"
-                prob = None
-            is_backed = (
-                sub in matched_real
-                if status == "matched"
-                else sub in not_matched_real
-                if status == "not_matched"
-                else False
-            )
-            outcomes[sub] = _EvalOutcome(
-                current_member[sub],
-                ConditionEvaluation(
-                    kind="formula",
-                    status=status,
-                    combine=node.combine,
-                    outputs=out_statuses[sub],
-                    problem=prob,
-                    output_measurements=out_measurements[sub],
-                    output_problems=out_problems[sub],
-                ),
-                data_backed=is_backed,
-            )
-        return outcomes
 
     assert isinstance(node, ConditionGroup)
     active_subjects = [m.subject for m in members]
@@ -3692,37 +3532,13 @@ def calculate_sort(
     为排序节点固定输入、完成整批排序并应用可选内联前 N 截取；未知成员不占前 N 名额，非空全不可计算标记阻断。
     """
     active_terms = [t for t in config.terms if t.weight]
-    all_legacy_formula = all(
-        t.value is None
-        and t.use is not None
-        and t.use.security is None
-        and all(isinstance(v, (int, float)) for v in t.use.parameters.values())
-        for t in active_terms
-    )
     evaluator = _BatchEvaluator(service, node_id, rows, cache, evidence, ttl, check)
     undecided = [m for m in rows if m.subject not in evaluator.skipped]
-    if all_legacy_formula:
-        needed = tuple(t.use for t in active_terms if t.use is not None)
-        active = [snapshots[k] for k in dict.fromkeys(dump(u) for u in needed)]
-        valid = evaluator.run_snapshots(undecided, active)
-        evaluator.finalize_evidence(m.subject for m in valid)
-        computed = rank(node_id, config, tuple(valid), snapshots)
-        if config.top_n is not None:
-            computed = computed[: config.top_n]
-        skipped_rows = tuple(evaluator.skipped[m.subject] for m in rows if m.subject in evaluator.skipped)
-        return SortCalculation(
-            members=computed + skipped_rows,
-            all_incomputable=bool(rows) and not valid and bool(skipped_rows),
-            set_stats=evaluator.set_stat_summaries(),
-        )
-
     current_member = {m.subject: m for m in undecided}
     term_values: dict[Subject, list[float]] = {m.subject: [] for m in undecided}
     for term in active_terms:
-        spec = sort_term_value(term)
-        assert spec is not None
         live = [current_member[m.subject] for m in undecided if m.subject not in evaluator.skipped]
-        evaluated = _evaluate_operand(spec, live, evaluator, snapshots, rank_data_backed=rank_data_backed)
+        evaluated = _evaluate_operand(term.value, live, evaluator, snapshots, rank_data_backed=rank_data_backed)
         for m in live:
             res = evaluated[m.subject]
             current_member[m.subject] = res.member
@@ -3735,7 +3551,7 @@ def calculate_sort(
                 term_values[m.subject].append(res.value)
     valid = [current_member[m.subject] for m in undecided if m.subject not in evaluator.skipped]
     evaluator.finalize_evidence(m.subject for m in valid)
-    computed = rank(node_id, config, tuple(valid), snapshots, term_values=term_values)
+    computed = rank(node_id, config, tuple(valid), term_values=term_values)
     if config.top_n is not None:
         computed = computed[: config.top_n]
     skipped_rows = tuple(evaluator.skipped[m.subject] for m in rows if m.subject in evaluator.skipped)
@@ -3808,7 +3624,7 @@ def _value_spec_is_realtime(
                 and (spec.input_spec or DEFAULT_EXPRESSION_INPUT_SPEC).include_in_progress
             ):
                 return True
-        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+        if spec.fallback is not None:
             return _value_spec_is_realtime(spec.fallback, snapshots, service, computed_names)
         return False
     if isinstance(spec, ExpressionValue):
@@ -3822,13 +3638,13 @@ def _value_spec_is_realtime(
                 return True
         except Rejected:
             pass
-        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+        if spec.fallback is not None:
             return _value_spec_is_realtime(spec.fallback, snapshots, service, computed_names)
         return False
     if isinstance(spec, SetStatValue):
         if spec.target is not None and _value_spec_is_realtime(spec.target, snapshots, service, computed_names):
             return True
-        if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+        if spec.fallback is not None:
             return _value_spec_is_realtime(spec.fallback, snapshots, service, computed_names)
         return False
     snap = snapshots[dump(spec.use)]
@@ -3836,9 +3652,9 @@ def _value_spec_is_realtime(
     if isinstance(deps, Dependencies) and (set(deps.current_fields) & _LIVE_QUOTE_FIELDS):
         return True
     for param in spec.use.parameters.values():
-        if not isinstance(param, (int, float)) and _value_spec_is_realtime(param, snapshots, service, computed_names):
+        if _value_spec_is_realtime(param, snapshots, service, computed_names):
             return True
-    if spec.fallback is not None and not isinstance(spec.fallback, (int, float)):
+    if spec.fallback is not None:
         return _value_spec_is_realtime(spec.fallback, snapshots, service, computed_names)
     return False
 
@@ -3970,7 +3786,7 @@ def evaluate_trade_sizing(
     """
     在交易节点阶段求值数量、金额、比例及最小调整差额等 ValueSpec；单股失败留给规划层记录跳过原因，公共失败上抛。
     """
-    val_spec = trade_sizing_value(config.sizing)
+    val_spec = config.sizing.value
     min_spec = config.sizing.min_delta
     if val_spec is None and min_spec is None:
         return {}

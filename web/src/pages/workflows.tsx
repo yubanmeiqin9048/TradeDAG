@@ -114,7 +114,6 @@ import { Toggle } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { isUncertain, useAction, useCommand } from "@/hooks/use-command";
 import { Link, linkOptions, useMatch, useNavigate, useSearch } from "@tanstack/react-router";
-import { fieldLabel } from "@/lib/field-catalog";
 import { beijingDateTime, beijingTime, decimal, shares, shortId, yuan } from "@/lib/format";
 import { refetchAll, workbenchQueryOptions } from "@/lib/query";
 import {
@@ -123,13 +122,13 @@ import {
   SET_STAT_LABELS,
   extractRunBranches,
   isScalarFieldRef,
-  isSignalOutput as isSignalDefOutput,
+  isSignalOperand,
   nodePorts,
   reachableNodes,
-  signalComparisonValue,
   type Comparison,
   type ComparisonMeasurement,
   type ConditionEvaluation,
+  type ConditionNode,
   type FormulaUse,
   type NumericOperand,
   type RunBranch,
@@ -141,9 +140,15 @@ import {
   summarizeWorkflowEntries,
   type WorkflowTriggerSummary,
 } from "@/lib/entry-summary";
-import { computeNodeLineage } from "@/lib/node-preview";
+import { computeNodeLineage, formatTradeSizingDetail } from "@/lib/node-preview";
 import { nodeSummary, SET_LABEL, SORT_LABEL, strategyLabel, unitLabel, unitLabelWithType, watchlistLabel, type SummaryCatalog } from "@/lib/node-summary";
-import { routeSummary } from "@/lib/route-rules";
+import {
+  comparisonText,
+  conditionSummary,
+  formulaText,
+  operandText,
+  routeSummary,
+} from "@/lib/route-rules";
 import {
   CANCEL_OUTCOME_LABEL,
   calcPortRatioPercent,
@@ -152,6 +157,7 @@ import {
   formatValueWithUnit,
   isNodeFailureStatus,
   ORDER_SCOPE_LABEL,
+  orderTerminationLabel,
   pipelineStepLabel,
   pricingText,
   RESULT_STATUS,
@@ -2405,81 +2411,19 @@ function CurrentGraph({
 /** 节点摘要所需目录；与图编辑器共用同一摘要函数，两种模式显示一致。 */
 export type NodeCatalog = SummaryCatalog;
 
-const OP_SIGN: Record<Comparison["operator"], string> = {
-  gt: ">",
-  ge: "≥",
-  lt: "<",
-  le: "≤",
-  eq: "=",
-  ne: "≠",
-  between: "∈",
-};
-
-type OutputValueSpec = Extract<
-  Extract<GraphNode["config"], { kind: "compute" }>["fields"][number],
-  { kind: "field" }
->["value"];
 type AnyFormulaUse = FormulaUse | FormulaSnapshot["use"];
-type AnyValueSpec = NumericOperand | OutputValueSpec;
-type AnyComparison = Comparison | Extract<RouteLeafCondition, { kind: "compare" }>["comparison"];
-
-function formulaLabel(use: AnyFormulaUse, snaps?: FormulaSnapshot[]): string {
-  const def = snaps?.find(sn => sn.use.formula_id === use.formula_id)?.definition;
-  if (!def) return shortId(use.formula_id, "F-");
-  const name = def.name.split(" · ").pop() || def.name;
-  const args = def.parameters.map((p) => {
-    const val = use.parameters[p.name] ?? p.default;
-    return typeof val === "number" ? String(val) : operandLabel(val as AnyValueSpec, snaps);
-  });
-  const output = use.outputs.join("、");
-  const out = def.outputs.length > 1 && output ? `.${output}` : "";
-  const sec = use.security ? `@${use.security.market}.${use.security.code}` : "";
-  return `${name}${args.length ? `(${args.join(", ")})` : ""}${out}${sec}`;
-}
-
-function operandLabel(op: AnyValueSpec, snaps?: FormulaSnapshot[]): string {
-  if (op.kind === "constant") return formatValueWithUnit(op.value, op.unit);
-  if (op.kind === "field") {
-    const base =
-      op.namespace === "computed"
-        ? op.field || "计算字段"
-        : fieldLabel(op.namespace, op.field) ?? op.field;
-    const sec = op.security ? `${op.security.market}.${op.security.code}.` : "";
-    return `${sec}${base}`;
-  }
-  if (op.kind === "expression") {
-    const sec = op.security ? `@${op.security.market}.${op.security.code}` : "";
-    return `${op.text}${sec}`;
-  }
-  if (op.kind === "set_stat") {
-    const statName = SET_STAT_LABELS[op.stat] ?? op.stat;
-    if (op.stat === "count") return statName;
-    if (op.stat === "match_count" || op.stat === "match_ratio") return `${statName}(条件)`;
-    return op.target ? `${statName}(${operandLabel(op.target, snaps)})` : statName;
-  }
-  return formulaLabel(op.use, snaps);
-}
-
-function isSignalSnapOperand(op: AnyValueSpec, snaps?: FormulaSnapshot[]): boolean {
-  if (op.kind !== "formula" || !op.use.formula_id || !op.output) return false;
-  const def = snaps?.find((sn) => sn.use.formula_id === op.use.formula_id)?.definition;
-  return isSignalDefOutput(def, op.output);
-}
-
-function comparisonLabel(c: AnyComparison, snaps?: FormulaSnapshot[], isSignal = false): string {
-  if (isSignal) {
-    const expected = signalComparisonValue(c as Comparison);
-    if (expected !== null) return `= ${expected ? "是" : "否"}`;
-  }
-  const rhs = c.operator === "between"
-    ? `[${operandLabel(c.threshold, snaps)}, ${operandLabel(c.upper ?? c.threshold, snaps)}]`
-    : operandLabel(c.threshold, snaps);
-  return `${OP_SIGN[c.operator]} ${rhs}`;
-}
-
 type RouteConditionGroup = Extract<GraphNode["config"], { kind: "route" }>["rules"][number]["condition"];
 type RouteConditionNode = RouteConditionGroup["items"][number];
 type RouteLeafCondition = Exclude<RouteConditionNode, { kind: "group" }>;
+
+function snapshotDefinitions(snaps?: readonly FormulaSnapshot[]): Definition[] {
+  if (!snaps?.length) return [];
+  const byId = new Map<string, Definition>();
+  for (const sn of snaps) {
+    if (!byId.has(sn.definition.formula_id)) byId.set(sn.definition.formula_id, sn.definition);
+  }
+  return [...byId.values()];
+}
 
 function collectLeafConditions(group: RouteConditionGroup): RouteLeafCondition[] {
   const leaves: RouteLeafCondition[] = [];
@@ -2491,31 +2435,6 @@ function collectLeafConditions(group: RouteConditionGroup): RouteLeafCondition[]
     }
   }
   return leaves;
-}
-
-function conditionLabel(
-  cond: RouteConditionNode,
-  snaps?: FormulaSnapshot[],
-): string {
-  if (cond.kind === "group") {
-    const parts = cond.items.map((item) =>
-      item.kind === "group" ? `(${conditionLabel(item, snaps)})` : conditionLabel(item, snaps),
-    );
-    return parts.join(cond.combine === "all" ? " 且 " : " 或 ");
-  }
-  if (cond.kind === "compare") {
-    return `${operandLabel(cond.left, snaps)} ${comparisonLabel(cond.comparison, snaps, isSignalSnapOperand(cond.left, snaps))}`;
-  }
-  const def = snaps?.find(sn => sn.use.formula_id === cond.use.formula_id)?.definition;
-  const baseName = def ? (def.name.split(" · ").pop() || def.name) : shortId(cond.use.formula_id, "F-");
-  const args = def ? def.parameters.map((p) => cond.use.parameters[p.name] ?? p.default) : [];
-  const head = `${baseName}${args.length ? `(${args.join(", ")})` : ""}`;
-  if (cond.use.outputs.length === 0) return `${head} · 条件为真时通过`;
-  const multi = (def ? def.outputs.length > 1 : cond.use.outputs.length > 1) || cond.use.outputs.length > 1;
-  const rules = cond.use.outputs.map((out) =>
-    `${multi ? `${out} ` : ""}${comparisonLabel(cond.comparisons[out]!, snaps, isSignalDefOutput(def, out))}`,
-  );
-  return `${head} ${rules.join(cond.combine === "all" ? " 且 " : " 或 ")}`;
 }
 
 function formatMeasurement(m?: ComparisonMeasurement | null, isSignal = false): string | null {
@@ -2534,25 +2453,11 @@ function formatMeasurement(m?: ComparisonMeasurement | null, isSignal = false): 
 function evaluationMeasurementText(
   ev: ConditionEvaluation,
   node?: RouteConditionNode,
-  snaps?: FormulaSnapshot[],
+  defs: readonly Definition[] = [],
 ): string | null {
   if (ev.measurement) {
-    const isSignal = node?.kind === "compare" && isSignalSnapOperand(node.left, snaps);
+    const isSignal = node?.kind === "compare" && isSignalOperand(node.left as NumericOperand, defs);
     return formatMeasurement(ev.measurement, isSignal);
-  }
-  const outEntries = Object.entries(ev.output_measurements ?? {});
-  if (outEntries.length > 0) {
-    const def =
-      node?.kind === "formula"
-        ? snaps?.find((sn) => sn.use.formula_id === node.use.formula_id)?.definition
-        : undefined;
-    const parts = outEntries
-      .map(([name, m]) => {
-        const text = formatMeasurement(m, isSignalDefOutput(def, name));
-        return text ? (outEntries.length > 1 ? `${name}: ${text}` : text) : null;
-      })
-      .filter((x): x is string => x !== null);
-    return parts.length ? parts.join("；") : null;
   }
   return null;
 }
@@ -2628,63 +2533,12 @@ function ConditionEvalTree({
     );
   }
 
-  if (node.kind === "formula") {
-    const label = conditionLabel(node, snaps);
-    const def = snaps?.find((sn) => sn.use.formula_id === node.use.formula_id)?.definition;
-    const outNames = node.use.outputs;
-    return (
-      <div
-        className={cn(
-          "flex flex-col gap-1 rounded-md bg-inset/60 px-2.5 py-1.5 text-[11px]",
-          depth > 0 && "ml-3",
-        )}
-      >
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="font-medium text-foreground">{label}</span>
-          <Badge tone={statusTone} className="h-4 px-1.5 text-[10px]">
-            {statusLabel}
-          </Badge>
-          {status === "not_computable" && evalNode?.problem?.message && (
-            <span className="text-[10.5px] text-body">{evalNode.problem.message}</span>
-          )}
-        </div>
-        {status !== "not_evaluated" && outNames.length > 0 && (
-          <div className="flex flex-col gap-0.5 border-l border-border-soft pl-2.5 text-[10.5px]">
-            {outNames.map((out) => {
-              const outStatus = evalNode?.outputs?.[out] ?? "not_evaluated";
-              const meas = measurementForEvaluatedCondition(
-                outStatus,
-                evalNode?.output_measurements?.[out],
-                isSignalDefOutput(def, out),
-              );
-              return (
-                <div key={out} className="flex flex-wrap items-center gap-1.5 text-muted-foreground">
-                  <span className="font-mono text-body">{out}</span>
-                  <Badge tone={EVAL_STATUS_TONE[outStatus]} className="h-4 px-1 text-[9.5px]">
-                    {EVAL_STATUS_LABEL[outStatus]}
-                  </Badge>
-                  {outStatus === "not_computable" && evalNode?.output_problems?.[out]?.message && (
-                    <span className="text-body">{evalNode.output_problems[out].message}</span>
-                  )}
-                  {meas && (
-                    <span className="rounded bg-card px-1.5 py-0.5 font-mono text-foreground tabular-nums">
-                      实测 {meas}
-                    </span>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  const label = conditionLabel(node, snaps);
+  const defs = snapshotDefinitions(snaps);
+  const label = conditionSummary(node as ConditionNode, defs);
   const meas = measurementForEvaluatedCondition(
     status,
     evalNode?.measurement,
-    isSignalSnapOperand(node.left, snaps),
+    isSignalOperand(node.left as NumericOperand, defs),
   );
   return (
     <div
@@ -2997,6 +2851,7 @@ function nodeConfigDetails(
 ): { heading: string; items: string[] } | null {
   if (!node) return null;
   const c = node.config;
+  const defs = snapshotDefinitions(snaps);
   switch (c.kind) {
     case "trigger": return {heading:"触发入口",items:[c.name]};
     case "source":
@@ -3033,8 +2888,8 @@ function nodeConfigDetails(
         heading: "顺序计算项",
         items: c.fields.map((item, idx) =>
           item.kind === "field"
-            ? `${idx + 1}. ${item.name} = ${operandLabel(item.value, snaps)}`
-            : `${idx + 1}. ${formulaLabel(item.use, snaps)}`,
+            ? `${idx + 1}. ${item.name} = ${operandText(item.value as NumericOperand, defs)}`
+            : `${idx + 1}. ${formulaText(item.use as FormulaUse, defs)}`,
         ),
       };
     case "route": {
@@ -3056,14 +2911,14 @@ function nodeConfigDetails(
         const rule = c.rules[ruleIdx]!;
         return {
           heading: "条件分流规则",
-          items: [...prefix, `${ruleIdx + 1}. ${rule.name}：${conditionLabel(rule.condition, snaps)}`],
+          items: [...prefix, `${ruleIdx + 1}. ${rule.name}：${conditionSummary(rule.condition as ConditionNode, defs)}`],
         };
       }
       return {
         heading: "条件分流规则",
         items: [
           ...prefix,
-          ...c.rules.map((rule, idx) => `${idx + 1}. ${rule.name}：${conditionLabel(rule.condition, snaps)}`),
+          ...c.rules.map((rule, idx) => `${idx + 1}. ${rule.name}：${conditionSummary(rule.condition as ConditionNode, defs)}`),
           "兜底：其他（全部规则明确不满足）",
         ],
       };
@@ -3092,11 +2947,7 @@ function nodeConfigDetails(
         items: c.terms.map((t, idx) => {
           const dir = t.direction === "descending" ? "↓降序" : "↑升序";
           const weight = c.method === "weighted" ? ` · 权重 ${t.weight}` : t.weight === 0 ? " · 权重 0（未启用）" : "";
-          const label = t.value
-            ? operandLabel(t.value, snaps)
-            : t.use
-              ? formulaLabel(t.use, snaps)
-              : "未配置";
+          const label = operandText(t.value as NumericOperand, defs);
           return `${idx + 1}. ${label} ${dir}${weight}`;
         }),
       };
@@ -3118,14 +2969,7 @@ function nodeConfigDetails(
           : c.unit_ids.length
             ? c.unit_ids.map((id) => unitLabelWithType(id, catalog)).join("、")
             : "未选单元";
-      const sizingDesc =
-        c.action === "buy"
-          ? `固定买入 ${c.sizing.shares ?? 0} 股`
-          : c.action === "sell"
-            ? c.sizing.mode === "all"
-              ? "全部卖出"
-              : `固定卖出 ${c.sizing.shares ?? 0} 股`
-            : `目标持仓 ${c.sizing.shares ?? 0} 股`;
+      const sizingDesc = formatTradeSizingDetail(c.action, c.sizing, c.max_buy_count, defs).join(" · ");
       return {
         heading: `${actionLabel}规则`,
         items: [
@@ -4076,7 +3920,7 @@ export function RunDetail({
                           ))}
                           {unit.orders.map((ord) => (
                             <p key={ord.order_id} className="font-mono text-muted-foreground">
-                              原单 {shortId(ord.order_id)} · 已成 {ord.filled_shares} 股 · {ord.termination}
+                              原单 {shortId(ord.order_id)} · 已成 {ord.filled_shares} 股 · {orderTerminationLabel(ord.termination, ord.filled_shares)}
                             </p>
                           ))}
                           {unit.fills.map((fill) => (
@@ -5036,6 +4880,7 @@ function Members({
   const resolvedPortId =
     result.ports.find((p) => p.port_id === activePortId)?.port_id ?? result.ports[0]?.port_id ?? "";
   const activePort = result.ports.find((p) => p.port_id === resolvedPortId);
+  const queryPortId = resolvedPortId || "out";
   const members = useQuery({
     ...workbenchQueryOptions({
       queryKey: [
@@ -5043,7 +4888,7 @@ function Members({
           result.run_id,
           result.node_id,
           result.result_id,
-          multiPort ? resolvedPortId : undefined,
+          queryPortId,
           kind,
           offset,
           limit,
@@ -5056,10 +4901,14 @@ function Members({
         activePort?.skipped_total,
       ],
       queryFn: async (s) => {
-        const page =
-          multiPort && resolvedPortId
-            ? await api.portMembers(result.run_id, result.node_id, resolvedPortId, kind, { offset, limit }, s)
-            : await api.members(result.result_id, kind, { offset, limit }, s);
+        const page = await api.portMembers(
+          result.run_id,
+          result.node_id,
+          queryPortId,
+          kind,
+          { offset, limit },
+          s,
+        );
         return { kind, portId: resolvedPortId, offset, page };
       },
       topics: ["runs"],
@@ -5102,6 +4951,7 @@ function Members({
     for (const sn of snaps.data ?? []) byId.set(sn.snapshot_id, sn);
     return [...byId.values()];
   }, [runSnapshots, snaps.data]);
+  const resolvedDefs = useMemo(() => snapshotDefinitions(resolvedSnaps), [resolvedSnaps]);
   const orderedSnapshotIds = orderSnapshotIdsNodeFirst(result.snapshot_ids, memberSnapshotIds);
   const outputs = orderedSnapshotIds.flatMap((id) => {
     const names = Array.from(new Set(list.flatMap((m) => Object.keys(m.outputs[id] ?? {}))));
@@ -5112,7 +4962,10 @@ function Members({
     if (!sn) return shortId(id, "#");
     const d = sn.definition;
     const name = d.name.split(" · ").pop() || d.name;
-    const args = d.parameters.map((p) => sn.use.parameters[p.name] ?? p.default);
+    const args = d.parameters.map((p) => {
+      const val = sn.use.parameters[p.name];
+      return val != null ? operandText(val as NumericOperand, resolvedDefs) : String(p.default);
+    });
     const out = d.outputs.length > 1 ? `.${output}` : "";
     return `${name}${args.length ? `(${args.join(", ")})` : ""}${out}`;
   };
@@ -5126,10 +4979,7 @@ function Members({
     const sn = resolvedSnaps.find((x) => x?.snapshot_id === id);
     if (!sn) return undefined;
     for (const [index, cond] of activeLeafConditions.entries()) {
-      if (cond.kind === "formula" && sameUse(cond.use, sn.use) && cond.comparisons[output]) {
-        return { comparison: cond.comparisons[output], index };
-      }
-      if (cond.kind === "compare" && cond.left.kind === "formula" && cond.left.output === output && sameUse(cond.left.use, sn.use)) {
+      if (cond.left.kind === "formula" && cond.left.output === output && sameUse(cond.left.use, sn.use)) {
         return { comparison: cond.comparison, index };
       }
     }
@@ -5140,7 +4990,7 @@ function Members({
     const sn = resolvedSnaps.find((x) => x?.snapshot_id === id);
     if (!sn) return undefined;
     const term = sortConfig.terms.find((t) => {
-      const use = t.use ?? (t.value?.kind === "formula" ? t.value.use : null);
+      const use = t.value.kind === "formula" ? t.value.use : null;
       return Boolean(use && use.outputs.includes(output) && sameUse(use, sn.use));
     });
     if (!term) return undefined;
@@ -5150,11 +5000,8 @@ function Members({
   const scalarHint = (field: "rank" | "score"): string | undefined => {
     if (!activeRouteRule) return undefined;
     const rules = activeLeafConditions
-      .filter(
-        (c): c is Extract<RouteLeafCondition, { kind: "compare" }> =>
-          c.kind === "compare" && isScalarFieldRef(c.left as NumericOperand) === field,
-      )
-      .map((c) => comparisonLabel(c.comparison, resolvedSnaps));
+      .filter((c) => isScalarFieldRef(c.left as NumericOperand) === field)
+      .map((c) => comparisonText(c.comparison as Comparison, resolvedDefs));
     return rules.length ? rules.join(" · ") : undefined;
   };
   const computedCols = useMemo(() => {
@@ -5197,7 +5044,7 @@ function Members({
   };
 
   const conditionTitles = activeRouteRule
-    ? activeRouteRule.condition.items.map((cond, idx) => `条件${idx + 1}：${conditionLabel(cond, snaps.data)}`)
+    ? activeRouteRule.condition.items.map((cond, idx) => `条件${idx + 1}：${conditionSummary(cond as ConditionNode, resolvedDefs)}`)
     : [];
   const isSwimlaneScoped = Boolean(multiPort && swimlanePortId && resolvedPortId === swimlanePortId);
   const activePortKnown = activePort
@@ -5482,7 +5329,7 @@ function Members({
                   const cmp = outputComparison(o.id, o.name)?.comparison;
                   const signal = isSignalOutput(o.id, o.name);
                   const sortMeta = outputSortMeta(o.id, o.name);
-                  const hint = cmp ? comparisonLabel(cmp, resolvedSnaps, signal) : sortMeta;
+                  const hint = cmp ? comparisonText(cmp as Comparison, resolvedDefs, signal) : sortMeta;
                   const label = colName(o.id, o.name);
                   return (
                     <th key={`${o.id}:${o.name}`} className="max-w-56 truncate">
@@ -5570,7 +5417,7 @@ function Members({
                         const items = activeEval.condition.items;
                         const condNodes = activeRouteRule?.condition.items ?? [];
                         const inlineMeasurements = items
-                          .map((item, idx) => evaluationMeasurementText(item, condNodes[idx], resolvedSnaps))
+                          .map((item, idx) => evaluationMeasurementText(item, condNodes[idx], resolvedDefs))
                           .filter((x): x is string => x !== null);
                         return (
                           <Tip
@@ -5578,7 +5425,7 @@ function Members({
                               <div className="space-y-0.5 whitespace-pre-line">
                                 {items
                                   .map((item, idx) => {
-                                    const meas = evaluationMeasurementText(item, condNodes[idx], resolvedSnaps);
+                                    const meas = evaluationMeasurementText(item, condNodes[idx], resolvedDefs);
                                     return `${conditionTitles[idx] ?? `条件${idx + 1}`} → ${EVAL_STATUS_LABEL[item.status]}${meas ? `（实测 ${meas}）` : ""}`;
                                   })
                                   .join("\n")}
@@ -5644,7 +5491,7 @@ function Members({
                     const signal = isSignalOutput(o.id, o.name);
                     const reference = outputComparison(o.id, o.name);
                     const leaf = reference && leaves[reference.index];
-                    const status = leaf?.kind === "formula" ? leaf.outputs?.[o.name] : leaf?.status;
+                    const status = leaf?.status;
                     const matched = status === "matched" ? true : status === "not_matched" ? false : undefined;
                     const isBoolSignal = signal && typeof v === "number";
                     const text = isBoolSignal ? (v !== 0 ? "是" : "否") : num(v);
@@ -5653,7 +5500,7 @@ function Members({
                       v == null
                         ? undefined
                         : reference && status
-                          ? `${tipValue}（${comparisonLabel(reference.comparison, resolvedSnaps, signal)}：${EVAL_STATUS_LABEL[status]}）`
+                          ? `${tipValue}（${comparisonText(reference.comparison as Comparison, resolvedDefs, signal)}：${EVAL_STATUS_LABEL[status]}）`
                           : tipValue;
                     return (
                       <td

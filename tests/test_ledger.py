@@ -526,12 +526,11 @@ def test_management_router_serves_p05_contract_and_paginates_after_filter(desk):
 def test_selected_holding_outputs_do_not_require_calendar(desk, monkeypatch):
     from unittest.mock import Mock
 
-    from api.factors import trial_formula
-    from api.forms import Trial
     from contracts.common import Problem
     from contracts.data import InputSpec, Quote, Stamp
     from contracts.formulas import Definition, FormulaUse, Output
     from factors.service import FormulaService
+    from scheduler.trial import run_batch_trial
     from tests.market_fake import configure_batches
 
     ledger, account, db, facts = desk
@@ -573,9 +572,21 @@ def test_selected_holding_outputs_do_not_require_calendar(desk, monkeypatch):
 
     def trial(output):
         use = FormulaUse("f", (output,), {}, InputSpec("day", "none", False, 1))
-        return trial_formula(
-            service, market, ledger, facts, Trial(definition=definition, use=use, subject=PositionKey(uid, STOCK))
-        ).outputs[output]
+        outcome = run_batch_trial(
+            service,
+            None,
+            market,
+            ledger,
+            facts,
+            mode="holding",
+            position=PositionKey(uid, STOCK),
+            definition=definition,
+            use=use,
+        )
+        (item,) = outcome.items
+        if item.problem is not None:
+            raise Rejected(item.problem)
+        return item.outputs[output]
 
     assert trial("成本") == 10
     market.quote.assert_not_called()

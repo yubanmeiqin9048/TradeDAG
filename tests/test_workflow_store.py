@@ -8,6 +8,7 @@ from typing import cast
 import pytest
 
 from contracts.common import Problem, Rejected, Security
+from contracts.formulas import CompareCondition, FormulaOutputValue
 from contracts.workflows import (
     ConditionEvaluation,
     ConditionGroup,
@@ -134,7 +135,7 @@ def test_workflow_store_round_trip_summaries_entries_skips_runs_results_and_memb
                 RuleEvaluation(
                     "rule-1",
                     "matched",
-                    ConditionEvaluation("group", "matched", "all", (ConditionEvaluation("formula", "matched", "all"),)),
+                    ConditionEvaluation("group", "matched", "all", (ConditionEvaluation("compare", "matched"),)),
                 ),
             ),
             None,
@@ -151,7 +152,7 @@ def test_workflow_store_round_trip_summaries_entries_skips_runs_results_and_memb
                     "rule-1",
                     "not_matched",
                     ConditionEvaluation(
-                        "group", "not_matched", "all", (ConditionEvaluation("formula", "not_matched", "all"),)
+                        "group", "not_matched", "all", (ConditionEvaluation("compare", "not_matched"),)
                     ),
                 ),
             ),
@@ -416,7 +417,7 @@ def test_same_second_savepoint_rolls_back_failing_entry_and_suppresses_stale_not
     from contracts.formulas import Definition, FormulaUse, Output
     from contracts.ledger import Ledger
     from contracts.sources import SourceResult, Sources, Strategy
-    from contracts.workflows import Comparison, FormulaCondition, RouteNode, RouteRule
+    from contracts.workflows import Comparison, RouteNode, RouteRule
     from factors.service import FormulaService
     from scheduler.service import WorkflowService
     from scheduler.store import WorkflowReferences
@@ -486,8 +487,12 @@ def test_same_second_savepoint_rolls_back_failing_entry_and_suppresses_stale_not
                         ConditionGroup(
                             "all",
                             (
-                                FormulaCondition(use_ok, {"out": Comparison("ge", ConstantOperand(0))}, "all"),
-                                FormulaCondition(use_bad, {"out": Comparison("ge", ConstantOperand(0))}, "all"),
+                                CompareCondition(
+                                    FormulaOutputValue(use_ok, "out"), Comparison("ge", ConstantOperand(0))
+                                ),
+                                CompareCondition(
+                                    FormulaOutputValue(use_bad, "out"), Comparison("ge", ConstantOperand(0))
+                                ),
                             ),
                         ),
                     ),
@@ -507,7 +512,12 @@ def test_same_second_savepoint_rolls_back_failing_entry_and_suppresses_stale_not
                         "rule-1",
                         "满足",
                         ConditionGroup(
-                            "all", (FormulaCondition(use_ok, {"out": Comparison("ge", ConstantOperand(0))}, "all"),)
+                            "all",
+                            (
+                                CompareCondition(
+                                    FormulaOutputValue(use_ok, "out"), Comparison("ge", ConstantOperand(0))
+                                ),
+                            ),
                         ),
                     ),
                 ),
@@ -659,7 +669,13 @@ def test_workbench_save_conflict_duplicate_trigger_revoke_race_and_savepoint_tic
                     {
                         "kind": "sort",
                         "method": "single",
-                        "terms": [{"use": use_ok, "direction": "descending", "weight": 1}],
+                        "terms": [
+                            {
+                                "value": {"kind": "formula", "use": use_ok, "output": "值"},
+                                "direction": "descending",
+                                "weight": 1,
+                            }
+                        ],
                     },
                 ),
                 node(
@@ -667,7 +683,13 @@ def test_workbench_save_conflict_duplicate_trigger_revoke_race_and_savepoint_tic
                     {
                         "kind": "sort",
                         "method": "single",
-                        "terms": [{"use": use_bad, "direction": "descending", "weight": 1}],
+                        "terms": [
+                            {
+                                "value": {"kind": "formula", "use": use_bad, "output": "值"},
+                                "direction": "descending",
+                                "weight": 1,
+                            }
+                        ],
                     },
                 ),
                 node(
@@ -675,7 +697,13 @@ def test_workbench_save_conflict_duplicate_trigger_revoke_race_and_savepoint_tic
                     {
                         "kind": "sort",
                         "method": "single",
-                        "terms": [{"use": use_ok, "direction": "descending", "weight": 1}],
+                        "terms": [
+                            {
+                                "value": {"kind": "formula", "use": use_ok, "output": "值"},
+                                "direction": "descending",
+                                "weight": 1,
+                            }
+                        ],
                     },
                 ),
                 node("buy", trade(unit)),

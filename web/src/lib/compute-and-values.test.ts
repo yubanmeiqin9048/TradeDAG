@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
-import { analyzeFormula } from "./formula-language";
+import { tokenizeFormula } from "./formula-language";
 import {
   constantOperand,
   defaultComputedField,
@@ -29,13 +29,11 @@ describe("Ticket #270 命名计算与统一值来源纯逻辑", () => {
   });
 
   it("通达信子集支持百分号字面量、COALESCE、通达信行情字段与末尾未命名信号", () => {
-    const a1 = analyzeFormula("MA5:MA(C,5); DYNAINFO(14)>=5% AND C>MA5");
-    expect(a1.diagnostics).toEqual([]);
+    const a1 = tokenizeFormula("MA5:MA(C,5); DYNAINFO(14)>=5% AND C>MA5");
     expect(a1.outputs).toEqual(["MA5"]);
     expect(a1.bareExpression).toBe(true);
 
-    const a2 = analyzeFormula("安全值:COALESCE(当日主力净流入, DYNAINFO(10), 0);");
-    expect(a2.diagnostics).toEqual([]);
+    const a2 = tokenizeFormula("安全值:COALESCE(当日主力净流入, DYNAINFO(10), 0);");
     expect(a2.outputs).toEqual(["安全值"]);
   });
 

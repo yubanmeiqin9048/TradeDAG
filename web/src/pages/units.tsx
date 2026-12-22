@@ -3,7 +3,7 @@ import { useMatch, useNavigate, useSearch } from "@tanstack/react-router";
 import { Layers, Plus, RefreshCw, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { allUnitsQueryOptions, queryKeys } from "@/api/queries";
+import { ACCOUNT_TOPICS, allUnitsQueryOptions, queryKeys } from "@/api/queries";
 import { api, type Unit } from "@/api/resources";
 import { EnvironmentFilterControl } from "@/components/environment-filter";
 import { EnvironmentPill } from "@/components/environment-pill";
@@ -29,7 +29,7 @@ import { cn } from "@/lib/utils";
 import { ExternalTrades, FeeCard, UnassignedDetail } from "./units/account-panels";
 import { AccountStrip } from "./units/account-strip";
 import { AllocationSheet } from "./units/allocation-sheet";
-import { ACCOUNT_TOPICS, NEW_LOT, type AllocationPreset } from "./units/shared";
+import { NEW_LOT, type AllocationPreset } from "./units/shared";
 import { UnitConfigDialog, UnitDetail } from "./units/unit-detail";
 
 function isListOrPageShortcutTarget(target: Element | null, list: HTMLElement | null): boolean {

@@ -3,7 +3,8 @@ import { Link, linkOptions } from "@tanstack/react-router";
 import { ArrowUpRight, Check, ChevronRight, Lock, ShieldAlert, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
-import { batchQueryOptions, planQueryOptions, queryKeys } from "@/api/queries";
+import { isPlanCancellationConflict } from "@/api/client";
+import { ORDER_TOPICS, RESOURCE_TOPICS, batchQueryOptions, planQueryOptions, queryKeys } from "@/api/queries";
 import { api, type Order, type Plan, type Unit } from "@/api/resources";
 import { PeekLink, type PeekTarget } from "@/components/quick-peek";
 import { SecurityLabel, securityText } from "@/components/security-label";
@@ -25,6 +26,7 @@ import {
   SEND_STATE,
   SIDE,
   TRADE_ACTION_LABEL,
+  orderTerminationLabel,
   pricingText,
   sessionsText,
 } from "@/lib/labels";
@@ -45,9 +47,6 @@ import {
   type OtherItem,
   type PlanMode,
 } from "./helpers";
-
-const ORDER_CHANGES = { topics: ["orders"] } as const;
-const RESOURCE_CHANGES = { topics: ["plans", "orders", "account"] } as const;
 
 export function PlanDetail({
   plan,
@@ -74,7 +73,7 @@ export function PlanDetail({
     workbenchQueryOptions({
       queryKey: queryKeys.plans.resources(plan.plan_id),
       queryFn: (s) => api.planResources(plan.plan_id, s),
-      topics: RESOURCE_CHANGES.topics,
+      topics: RESOURCE_TOPICS,
     }),
   );
   const available = resources.data;
@@ -87,11 +86,14 @@ export function PlanDetail({
     workbenchQueryOptions<Order | null>({
       queryKey: queryKeys.plans.linkedOrder(plan.plan_id),
       queryFn: async (signal) => (await api.orders({ plan_id: plan.plan_id, limit: 1 }, signal)).items[0] ?? null,
-      topics: ORDER_CHANGES.topics,
+      topics: ORDER_TOPICS,
       enabled: submitted,
     }),
   );
-  const order = original.data ?? cancel.error?.problem.order ?? confirmedOrder;
+  const conflictOrder = isPlanCancellationConflict(cancel.error?.problem)
+    ? (cancel.error.problem.order ?? undefined)
+    : undefined;
+  const order = original.data ?? conflictOrder ?? confirmedOrder;
   const mode = order ? "submitted" : planState;
   const left = secondsLeft(plan.deadline, now);
   const actionable = mode === "pending" && left > 0;
@@ -138,7 +140,7 @@ export function PlanDetail({
           <span
             className={cn(
               "ml-auto inline-flex items-baseline gap-1 rounded-md px-2 py-0.5 text-2xs",
-              mode === "invalid" || mode === "submitted" || left <= 0
+              mode === "invalid" || mode === "submitted" || mode === "preview" || left <= 0
                 ? "text-faint"
                 : urgent
                   ? "bg-muted text-fail-fg"
@@ -147,6 +149,8 @@ export function PlanDetail({
           >
             {mode === "submitted" ? (
               "已提交"
+            ) : mode === "preview" ? (
+              "仅预览"
             ) : left <= 0 ? (
               "已到期"
             ) : mode === "invalid" ? (
@@ -210,21 +214,21 @@ export function PlanDetail({
               }
             />
             <Kv k="定价" v={pricingText(plan.rule.pricing)} />
-            <Kv k="定价依据" v={PRICING_SOURCE_KIND[plan.pricing_source_kind ?? "realtime"]} />
+            <Kv k="定价依据" v={PRICING_SOURCE_KIND[plan.pricing_source_kind]} />
             <Kv k="确认方式" v={manual ? "人工" : "自动"} />
             <Kv k="允许时段" v={sessionsText(plan.rule)} />
             <Kv k="优先级" v={String(plan.rule.priority)} />
-            <Kv k="原意图" v={TRADE_ACTION_LABEL[plan.action ?? plan.side] ?? SIDE[plan.side]} />
+            <Kv k="原意图" v={TRADE_ACTION_LABEL[plan.action]} />
             <Kv
               k="目标与差额"
-              v={`${shares(plan.current_shares ?? 0)} → ${shares(plan.target_shares ?? plan.shares)} 股（${(plan.delta_shares ?? 0) >= 0 ? "+" : ""}${shares(plan.delta_shares ?? plan.shares)}）`}
+              v={`${shares(plan.current_shares)} → ${shares(plan.target_shares)} 股（${plan.delta_shares >= 0 ? "+" : ""}${shares(plan.delta_shares)}）`}
             />
-            {(plan.source_node_ids?.length ?? 0) > 1 && (
+            {plan.source_node_ids.length > 1 && (
               <Kv
                 k="合并来源"
                 v={plan.source_node_ids
                   .map((nid, idx) => {
-                    const act = plan.source_actions?.[idx];
+                    const act = plan.source_actions[idx];
                     return act ? `${nid}（${TRADE_ACTION_LABEL[act]}）` : nid;
                   })
                   .join("、")}
@@ -419,14 +423,16 @@ export function PlanDetail({
             </Button>
           </>
         ) : (
-          <Banner tone={mode === "invalid" ? "mute" : "info"} variant="inline">
+          <Banner tone={mode === "invalid" || mode === "preview" ? "mute" : "info"} variant="inline">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span>
                 {mode === "invalid"
                   ? `失效原因：${planNote(plan, mode, now)}`
                   : mode === "authorized"
                     ? `${planNote(plan, mode, now)}，不能重复确认。`
-                    : "计划已提交，等待原单核对。"}
+                    : mode === "preview"
+                      ? planNote(plan, mode, now)
+                      : "计划已提交，等待原单核对。"}
               </span>
               {mode === "invalid" && plan.replaced_by_plan_id && (
                 <PeekLink
@@ -570,12 +576,10 @@ export function OtherDetail({
   }
 
   const o = queried ?? item.order;
-  const isUnknown = item.kind === "unknown";
-  const canEvidence = !isUnknown || o.reconciliation === "needs_evidence";
-  const canCancel =
-    o.environment === "live" &&
-    o.send_state !== "not_sent" &&
-    (o.reconciliation === "tracking" || o.reconciliation === "needs_evidence");
+  const isUnknown = Boolean(o.actions?.is_unknown);
+  const canQuery = Boolean(o.actions?.can_query);
+  const canEvidence = Boolean(o.actions?.can_add_evidence);
+  const canCancel = Boolean(o.actions?.can_cancel);
 
   const runQuery = async () => {
     const result = await query.run(o.order_id);
@@ -647,8 +651,12 @@ export function OtherDetail({
         <SectionTitle>原单状态</SectionTitle>
         <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5">
           <Kv k="发送" v={SEND_STATE[o.send_state]} />
+          <Kv k="终态" v={orderTerminationLabel(o.termination, o.filled_shares)} />
           <Kv k="券商编号" v={o.external_order_id ?? UNKNOWN} mono />
           <Kv k="已成交" v={`${shares(o.filled_shares)} 股`} mono />
+          {o.remaining_shares != null && (
+            <Kv k="剩余未成" v={`${shares(o.remaining_shares)} 股`} mono />
+          )}
           <Kv k="成交金额" v={`${yuan(o.filled_amount)} 元`} mono />
           <Kv k="计算费用" v={`${yuan(o.calculated_fee)} 元`} mono />
           {orderPlan.data && (
@@ -674,9 +682,9 @@ export function OtherDetail({
             {queried.external_order_id ? ` · 券商编号 ${queried.external_order_id}` : ""}
           </Banner>
         )}
-        {isUnknown && o.environment === "live" && (
+        {canQuery && (
           <Button
-            variant="primary"
+            variant={isUnknown ? "primary" : "secondary"}
             size="lg"
             pending={query.pending}
             pendingText="查询中…"

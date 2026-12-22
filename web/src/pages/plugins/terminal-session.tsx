@@ -64,8 +64,8 @@ export function TerminalSessionBar({
           onClick={async () => {
             const result = await connect.run();
             if (result) {
-              const [label] = SERVICE_STATE[result.state];
-              if (result.state === "available") {
+              const [label] = SERVICE_STATE[result.service_state];
+              if (result.service_state === "available") {
                 toast.success("交易终端已连接", result.reason ?? "连接与账户身份核验通过");
               } else {
                 toast.warn(`终端状态：${label}`, result.reason ?? undefined);

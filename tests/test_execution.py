@@ -9,6 +9,7 @@ import pytest
 from contracts.common import PositionKey, Problem, Rejected, Security, Side
 from contracts.data import BookLevel, DragonBoard, LimitEvents, MarketData, Quote, SecurityFacts, Stamp
 from contracts.execution import Batch, Fill, Intent, Order, OrderEvidence, Plan
+from contracts.formulas import ConstantValue
 from contracts.ledger import (
     AccountResources,
     AccountSnapshot,
@@ -275,7 +276,9 @@ class Scene:
         side: Side = "buy",
         shares: int = 5900,
     ) -> Intent:
-        sizing = TradeSizing("fixed_shares", shares) if side == "buy" else TradeSizing("all")
+        sizing = (
+            TradeSizing("fixed_shares", ConstantValue(float(shares), "shares")) if side == "buy" else TradeSizing("all")
+        )
         return Intent(
             node + code,
             "r" + node,

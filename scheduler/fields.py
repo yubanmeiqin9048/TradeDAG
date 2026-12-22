@@ -25,6 +25,7 @@ from contracts.workflows import (
     WatchlistEventSchedule,
     WatchlistNode,
 )
+from factors.language import POSITION
 
 type FieldCategory = Literal[
     "market", "source", "watchlist", "unit", "position", "trade", "open_order", "sort", "event", "computed"
@@ -768,7 +769,10 @@ TRADE_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in
 OPEN_ORDER_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in OPEN_ORDER_FIELD_SPECS}
 SORT_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in SORT_FIELD_SPECS}
 EVENT_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in EVENT_FIELD_SPECS}
-_LANGUAGE_POSITION_TOKENS = frozenset({"持仓成本价", "持仓收益率", "持有交易日数", "买入以来最高价"})
+_LANGUAGE_POSITION_TOKENS = frozenset(POSITION)
+POSITION_EXPRESSION_TOKENS: frozenset[str] = frozenset(
+    spec.expression_token for spec in POSITION_FIELD_SPECS if spec.expression_token not in _LANGUAGE_POSITION_TOKENS
+)
 BUILTIN_EXPRESSION_FIELD_MAP: dict[str, tuple[FieldNamespace, str]] = {
     **{spec.expression_token: (spec.namespace, spec.field) for spec in SOURCE_FIELD_SPECS},
     **{spec.expression_token: (spec.namespace, spec.field) for spec in WATCHLIST_FIELD_SPECS},
@@ -783,6 +787,36 @@ BUILTIN_EXPRESSION_FIELD_MAP: dict[str, tuple[FieldNamespace, str]] = {
     **{spec.expression_token: (spec.namespace, spec.field) for spec in OPEN_ORDER_FIELD_SPECS},
     **{spec.expression_token: (spec.namespace, spec.field) for spec in EVENT_FIELD_SPECS},
 }
+
+
+def builtin_expression_tokens(
+    *,
+    has_strategy_hit_count: bool = False,
+    has_watchlist: bool = False,
+    has_order_event: bool = False,
+    ranked: bool = False,
+    scored: bool = False,
+    has_unit_scope: bool = False,
+) -> set[str]:
+    """
+    按当前节点上游能力从静态字段表推导可用内联表达式内置变量名，避免在校验器中硬编码中文字段名。
+    """
+    tokens: set[str] = set()
+    if has_strategy_hit_count:
+        tokens.update(spec.expression_token for spec in SOURCE_FIELD_SPECS)
+    if has_watchlist:
+        tokens.update(spec.expression_token for spec in WATCHLIST_FIELD_SPECS)
+    if has_order_event:
+        tokens.update(spec.expression_token for spec in EVENT_FIELD_SPECS)
+    if ranked:
+        tokens.add(SORT_FIELDS_BY_NAME["rank"].expression_token)
+    if scored:
+        tokens.add(SORT_FIELDS_BY_NAME["score"].expression_token)
+    if has_unit_scope:
+        for token, (ns, _field) in BUILTIN_EXPRESSION_FIELD_MAP.items():
+            if ns in UNIT_SCOPED_NAMESPACES:
+                tokens.add(token)
+    return tokens
 
 
 def _serialize_static_specs(specs: tuple[StaticFieldSpec, ...]) -> list[dict[str, Any]]:
@@ -852,6 +886,157 @@ def deduplicate_computed_meta(items: tuple[ComputedFieldMeta, ...]) -> tuple[Com
     return tuple(seen.values())
 
 
+@dataclass(frozen=True)
+class GraphCapabilities:
+    """
+    单个节点或端口携带的统一上游能力快照，供图校验与可用字段目录共享同一传播规则。
+    """
+
+    has_source: bool = False
+    has_units: bool = False
+    has_open_orders: bool = False
+    has_watchlist: bool = False
+    watchlist_ids: tuple[str, ...] = ()
+    ranked: bool = False
+    scored: bool = False
+    has_order_event: bool = False
+    computed_fields: tuple[ComputedFieldMeta, ...] = ()
+    holding_unit_ids: frozenset[str] = frozenset()
+    source_strategies: frozenset[str] = frozenset()
+
+
+def merge_upstream_capabilities(
+    items: tuple[GraphCapabilities, ...],
+    *,
+    preserve_order_stats: bool = True,
+) -> GraphCapabilities:
+    """
+    合并多路或单路数据上游的能力快照；集合运算清空排序依据，其余属性取并集。
+    """
+    if not items:
+        return GraphCapabilities()
+    wl_ids: list[str] = []
+    computed: list[ComputedFieldMeta] = []
+    for item in items:
+        for wid in item.watchlist_ids:
+            if wid not in wl_ids:
+                wl_ids.append(wid)
+        computed.extend(item.computed_fields)
+    source_strategies = frozenset().union(*(item.source_strategies for item in items))
+    return GraphCapabilities(
+        has_source=bool(source_strategies) or any(item.has_source for item in items),
+        has_units=any(item.has_units for item in items),
+        has_open_orders=any(item.has_open_orders for item in items),
+        has_watchlist=any(item.has_watchlist for item in items),
+        watchlist_ids=tuple(wl_ids),
+        ranked=preserve_order_stats and any(item.ranked for item in items),
+        scored=preserve_order_stats and any(item.scored for item in items),
+        has_order_event=any(item.has_order_event for item in items),
+        computed_fields=deduplicate_computed_meta(tuple(computed)),
+        holding_unit_ids=frozenset().union(*(item.holding_unit_ids for item in items)),
+        source_strategies=source_strategies,
+    )
+
+
+def node_output_capabilities(
+    node: Node,
+    upstream: GraphCapabilities,
+    *,
+    computed_override: tuple[ComputedFieldMeta, ...] | None = None,
+) -> GraphCapabilities:
+    """
+    依据节点配置与已汇总上游能力推导本节点输出端口携带的能力，作为图分析与字段收集的单一事实来源。
+    """
+    cfg = node.config
+    if isinstance(cfg, TriggerNode):
+        if isinstance(cfg.schedule, WatchlistEventSchedule):
+            wids = (cfg.schedule.watchlist_id,) if cfg.schedule.watchlist_id.strip() else ()
+            return GraphCapabilities(has_watchlist=True, watchlist_ids=wids)
+        if isinstance(cfg.schedule, OrderEventSchedule):
+            uids = frozenset(u for u in cfg.schedule.unit_ids if u.strip())
+            return GraphCapabilities(has_units=True, has_order_event=True, holding_unit_ids=uids)
+        return GraphCapabilities()
+    if isinstance(cfg, SourceNode):
+        strategies = (
+            frozenset({f"{cfg.plugin_id}/{cfg.strategy_id}"})
+            if cfg.plugin_id.strip() and cfg.strategy_id.strip()
+            else frozenset()
+        )
+        return GraphCapabilities(has_source=True, source_strategies=strategies)
+    if isinstance(cfg, WatchlistNode):
+        wids = (cfg.watchlist_id,) if cfg.watchlist_id.strip() else ()
+        return GraphCapabilities(has_watchlist=True, watchlist_ids=wids)
+    if isinstance(cfg, PositionsNode):
+        uids = frozenset(u for u in cfg.unit_ids if u.strip())
+        return GraphCapabilities(has_units=True, holding_unit_ids=uids)
+    if isinstance(cfg, OpenOrdersNode):
+        uids = frozenset(u for u in cfg.unit_ids if u.strip())
+        return GraphCapabilities(has_units=True, has_open_orders=True, holding_unit_ids=uids)
+    if isinstance(cfg, RouteNode):
+        uids = frozenset(cfg.unit_ids) if cfg.unit_ids else upstream.holding_unit_ids
+        return GraphCapabilities(
+            has_source=upstream.has_source,
+            has_units=upstream.has_units or bool(cfg.unit_ids),
+            has_open_orders=upstream.has_open_orders,
+            has_watchlist=upstream.has_watchlist,
+            watchlist_ids=upstream.watchlist_ids,
+            ranked=upstream.ranked,
+            scored=upstream.scored,
+            has_order_event=upstream.has_order_event,
+            computed_fields=upstream.computed_fields,
+            holding_unit_ids=uids,
+            source_strategies=upstream.source_strategies,
+        )
+    if isinstance(cfg, SetNode):
+        return GraphCapabilities(
+            has_source=upstream.has_source,
+            has_units=upstream.has_units,
+            has_open_orders=upstream.has_open_orders,
+            has_watchlist=upstream.has_watchlist,
+            watchlist_ids=upstream.watchlist_ids,
+            ranked=False,
+            scored=False,
+            has_order_event=upstream.has_order_event,
+            computed_fields=upstream.computed_fields,
+            holding_unit_ids=upstream.holding_unit_ids,
+            source_strategies=upstream.source_strategies,
+        )
+    if isinstance(cfg, SortNode):
+        return GraphCapabilities(
+            has_source=upstream.has_source,
+            has_units=upstream.has_units,
+            has_open_orders=upstream.has_open_orders,
+            has_watchlist=upstream.has_watchlist,
+            watchlist_ids=upstream.watchlist_ids,
+            ranked=True,
+            scored=cfg.method != "lexicographic",
+            has_order_event=upstream.has_order_event,
+            computed_fields=upstream.computed_fields,
+            holding_unit_ids=upstream.holding_unit_ids,
+            source_strategies=upstream.source_strategies,
+        )
+    if isinstance(cfg, ComputeNode):
+        emitted = (
+            computed_override
+            if computed_override is not None
+            else deduplicate_computed_meta((*upstream.computed_fields, *compute_node_emitted_fields(node)))
+        )
+        return GraphCapabilities(
+            has_source=upstream.has_source,
+            has_units=upstream.has_units,
+            has_open_orders=upstream.has_open_orders,
+            has_watchlist=upstream.has_watchlist,
+            watchlist_ids=upstream.watchlist_ids,
+            ranked=upstream.ranked,
+            scored=upstream.scored,
+            has_order_event=upstream.has_order_event,
+            computed_fields=emitted,
+            holding_unit_ids=upstream.holding_unit_ids,
+            source_strategies=upstream.source_strategies,
+        )
+    return upstream
+
+
 def collect_available_fields(
     graph: Graph,
     node_id: str,
@@ -876,117 +1061,38 @@ def collect_available_fields(
                 continue
             incoming[edge.target_node_id].append((edge.source_node_id, edge.target_port_id))
 
-    memo: dict[
-        str, tuple[bool, bool, bool, bool, tuple[str, ...], bool, bool, bool, tuple[ComputedFieldMeta, ...]]
-    ] = {}
+    memo: dict[str, GraphCapabilities] = {}
     visiting: set[str] = set()
 
-    def upstream_caps(
-        nid: str, *, only_port: str | None = None
-    ) -> tuple[bool, bool, bool, bool, tuple[str, ...], bool, bool, bool, tuple[ComputedFieldMeta, ...]]:
+    def upstream_caps(nid: str, *, only_port: str | None = None) -> GraphCapabilities:
         if only_port is None and nid in memo:
             return memo[nid]
         if nid in visiting:
-            return False, False, False, False, (), False, False, False, ()
+            return GraphCapabilities()
         visiting.add(nid)
-        has_source = False
-        has_units = False
-        has_open_orders = False
-        has_watchlist = False
-        wl_ids: list[str] = []
-        ranked = False
-        scored = False
-        has_order_event = False
-        computed: list[ComputedFieldMeta] = []
         target_node = nodes[nid]
         edges_in = incoming.get(nid, [])
         if only_port is not None:
             edges_in = [(src, tp) for src, tp in edges_in if tp == only_port]
         elif isinstance(target_node.config, SetNode) and target_node.config.operation == "difference":
             edges_in = [(src, tp) for src, tp in edges_in if tp == "minuend"]
-        for src_id, _ in edges_in:
-            src_node = nodes[src_id]
-            s_src, s_units, s_oo, s_wl, s_wl_ids, s_rank, s_score, s_oe, s_comp = node_output_caps(src_node)
-            has_source = has_source or s_src
-            has_units = has_units or s_units
-            has_open_orders = has_open_orders or s_oo
-            has_watchlist = has_watchlist or s_wl
-            for wid in s_wl_ids:
-                if wid not in wl_ids:
-                    wl_ids.append(wid)
-            ranked = ranked or s_rank
-            scored = scored or s_score
-            has_order_event = has_order_event or s_oe
-            computed.extend(s_comp)
+        src_caps = tuple(node_output_capabilities(nodes[src_id], upstream_caps(src_id)) for src_id, _ in edges_in)
         visiting.remove(nid)
-        result = (
-            has_source,
-            has_units,
-            has_open_orders,
-            has_watchlist,
-            tuple(wl_ids),
-            ranked,
-            scored,
-            has_order_event,
-            deduplicate_computed_meta(tuple(computed)),
-        )
+        result = merge_upstream_capabilities(src_caps)
         if only_port is None:
             memo[nid] = result
         return result
 
-    def node_output_caps(
-        node: Node,
-    ) -> tuple[bool, bool, bool, bool, tuple[str, ...], bool, bool, bool, tuple[ComputedFieldMeta, ...]]:
-        cfg = node.config
-        if isinstance(cfg, TriggerNode):
-            if isinstance(cfg.schedule, WatchlistEventSchedule):
-                wids = (cfg.schedule.watchlist_id,) if cfg.schedule.watchlist_id.strip() else ()
-                return False, False, False, True, wids, False, False, False, ()
-            if isinstance(cfg.schedule, OrderEventSchedule):
-                return False, True, False, False, (), False, False, True, ()
-            return False, False, False, False, (), False, False, False, ()
-        if isinstance(cfg, SourceNode):
-            return True, False, False, False, (), False, False, False, ()
-        if isinstance(cfg, WatchlistNode):
-            wids = (cfg.watchlist_id,) if cfg.watchlist_id.strip() else ()
-            return False, False, False, True, wids, False, False, False, ()
-        if isinstance(cfg, PositionsNode):
-            return False, True, False, False, (), False, False, False, ()
-        if isinstance(cfg, OpenOrdersNode):
-            return False, True, True, False, (), False, False, False, ()
-        s_src, s_units, s_oo, s_wl, s_wl_ids, s_rank, s_score, s_oe, s_comp = upstream_caps(node.node_id)
-        if isinstance(cfg, RouteNode):
-            return s_src, s_units or bool(cfg.unit_ids), s_oo, s_wl, s_wl_ids, s_rank, s_score, s_oe, s_comp
-        if isinstance(cfg, SetNode):
-            return s_src, s_units, s_oo, s_wl, s_wl_ids, False, False, s_oe, s_comp
-        if isinstance(cfg, SortNode):
-            return s_src, s_units, s_oo, s_wl, s_wl_ids, True, cfg.method != "lexicographic", s_oe, s_comp
-        if isinstance(cfg, ComputeNode):
-            local = compute_node_emitted_fields(node)
-            return (
-                s_src,
-                s_units,
-                s_oo,
-                s_wl,
-                s_wl_ids,
-                s_rank,
-                s_score,
-                s_oe,
-                deduplicate_computed_meta((*s_comp, *local)),
-            )
-        return s_src, s_units, s_oo, s_wl, s_wl_ids, s_rank, s_score, s_oe, s_comp
-
-    (
-        has_source,
-        has_units,
-        has_open_orders,
-        has_watchlist,
-        wl_ids,
-        ranked,
-        scored,
-        has_order_event,
-        upstream_computed,
-    ) = upstream_caps(node_id, only_port=port_id)
+    caps = upstream_caps(node_id, only_port=port_id)
+    has_source = caps.has_source
+    has_units = caps.has_units
+    has_open_orders = caps.has_open_orders
+    has_watchlist = caps.has_watchlist
+    wl_ids = caps.watchlist_ids
+    ranked = caps.ranked
+    scored = caps.scored
+    has_order_event = caps.has_order_event
+    upstream_computed = caps.computed_fields
     if (
         isinstance(target.config, RouteNode)
         and target.config.unit_ids

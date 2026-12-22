@@ -15,7 +15,7 @@ import {
 import { useMemo, useState, type Ref } from "react";
 
 import type { ApiError } from "@/api/client";
-import { batchQueryOptions, planQueryOptions, queryKeys, workflowsPageQueryOptions } from "@/api/queries";
+import { ORDER_TOPICS, PLAN_TOPICS, batchQueryOptions, planQueryOptions, queryKeys, workflowsPageQueryOptions } from "@/api/queries";
 import {
   api,
   type BookedFill,
@@ -58,10 +58,7 @@ import {
   CANCEL,
   cancelTone,
   FACT_META,
-  nonCancellableReason,
-  ORDER_CHANGES,
   orderTerminationLabel,
-  PLAN_CHANGES,
   RECON,
   sendTone,
   SIM_MATCH_MODE,
@@ -85,7 +82,7 @@ export function OrderDetail({
   const id = order.order_id;
   const from = useOrigin();
   const isSimulated = order.environment === "simulated";
-  const plan = useQuery(planQueryOptions(order.plan_id, { topics: PLAN_CHANGES.topics }));
+  const plan = useQuery(planQueryOptions(order.plan_id, { topics: PLAN_TOPICS }));
   const p = plan.data;
   const batch = useQuery(batchQueryOptions(p?.batch_id ?? "", { enabled: Boolean(p?.batch_id) }));
   const workflows = useQuery(
@@ -98,7 +95,7 @@ export function OrderDetail({
     workbenchQueryOptions({
       queryKey: queryKeys.orders.fills(id, 200),
       queryFn: (s) => api.fills(id, { limit: 200 }, s),
-      topics: ORDER_CHANGES.topics,
+      topics: ORDER_TOPICS,
       enabled: fillsView.visible,
     }),
   );
@@ -106,7 +103,7 @@ export function OrderDetail({
     workbenchQueryOptions({
       queryKey: queryKeys.orders.evidence(id, 200),
       queryFn: (s) => api.evidence(id, { limit: 200 }, s),
-      topics: ORDER_CHANGES.topics,
+      topics: ORDER_TOPICS,
       enabled: !isSimulated && rightView.visible,
     }),
   );
@@ -114,7 +111,7 @@ export function OrderDetail({
     workbenchQueryOptions({
       queryKey: queryKeys.orders.matches(id, 200),
       queryFn: (s) => api.orderMatches(id, { limit: 200 }, s),
-      topics: ORDER_CHANGES.topics,
+      topics: ORDER_TOPICS,
       enabled: isSimulated && rightView.visible,
     }),
   );
@@ -136,9 +133,11 @@ export function OrderDetail({
   const fillItems = fills.data?.items ?? [];
   const evidenceItems = evidence.data?.items ?? [];
   const matchItems = matches.data?.items ?? [];
-  const cancellable =
-    order.termination === "open" && (order.cancel_state === "none" || order.cancel_state === "rejected");
-  const cancelDisabledReason = cancellable ? null : nonCancellableReason(order);
+  const canCancel = Boolean(order.actions?.can_cancel);
+  const cancelDisabledReason = canCancel ? null : (order.actions?.cancel_blocked_reason ?? null);
+  const canQuery = Boolean(order.actions?.can_query);
+  const canAddEvidence = Boolean(order.actions?.can_add_evidence);
+  const isUnknown = Boolean(order.actions?.is_unknown);
 
   const changed = () => {
     onChanged();
@@ -178,15 +177,10 @@ export function OrderDetail({
   const plannedShares = p?.shares ?? 0;
   const fillRatio =
     plannedShares > 0 ? Math.min(100, Math.round((order.filled_shares / plannedShares) * 100)) : null;
-  const remainingShares =
-    order.remaining_shares != null
-      ? order.remaining_shares
-      : plannedShares > 0
-        ? Math.max(0, plannedShares - order.filled_shares)
-        : null;
+  const remainingShares = order.remaining_shares ?? null;
   const avgPrice = avgFillPrice(order.filled_amount, order.filled_shares);
 
-  const needsActionPrimary = !isSimulated && (order.reconciliation === "needs_evidence" || order.send_state === "possibly_sent");
+  const needsActionPrimary = canAddEvidence && (order.reconciliation === "needs_evidence" || isUnknown);
   const terminationText = orderTerminationLabel(order);
 
   return (
@@ -286,28 +280,28 @@ export function OrderDetail({
           </div>
 
           <div className="flex flex-none flex-wrap items-center gap-2">
-            {!isSimulated && (
-              <>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  pending={query.pending}
-                  pendingText="查询中…"
-                  onClick={() => void handleQuery()}
-                >
-                  {!query.pending && <RefreshCw />}
-                  {query.uncertain ? "按原身份重试查询" : "按原身份查询"}
-                </Button>
-                <Button size="sm" variant={needsActionPrimary ? "primary" : "secondary"} onClick={() => setEvidenceOpen(true)}>
-                  <Plus />
-                  补录证据
-                </Button>
-              </>
+            {canQuery && (
+              <Button
+                size="sm"
+                variant="secondary"
+                pending={query.pending}
+                pendingText="查询中…"
+                onClick={() => void handleQuery()}
+              >
+                {!query.pending && <RefreshCw />}
+                {query.uncertain ? "按原身份重试查询" : "按原身份查询"}
+              </Button>
+            )}
+            {canAddEvidence && (
+              <Button size="sm" variant={needsActionPrimary ? "primary" : "secondary"} onClick={() => setEvidenceOpen(true)}>
+                <Plus />
+                补录证据
+              </Button>
             )}
             <Button
               size="sm"
               variant="ghost"
-              disabled={!cancellable}
+              disabled={!canCancel}
               pending={cancel.pending}
               pendingText={isSimulated ? "撤销中…" : "请求中…"}
               onClick={() => setCancelOpen(true)}
@@ -318,12 +312,12 @@ export function OrderDetail({
           </div>
         </div>
 
-        {!isSimulated && order.send_state === "possibly_sent" && (
+        {!isSimulated && isUnknown && (
           <Banner tone="warn" variant="strip" className="border-t border-b-0">
             原单可能已发送，结果未知。系统不会重发。请按原身份查询终端，或依据券商凭证补录证据。
           </Banner>
         )}
-        {!isSimulated && order.send_state !== "possibly_sent" && order.reconciliation === "needs_evidence" && (
+        {!isSimulated && !isUnknown && order.reconciliation === "needs_evidence" && (
           <Banner tone="warn" variant="strip" className="border-t border-b-0">
             当前缺少终态或成交凭证，需补录券商证据后方可完成核对并入账至单元持仓与资金。
           </Banner>
@@ -515,7 +509,12 @@ export function OrderDetail({
         {isSimulated ? (
           <SimulatedMatchesCard ref={rightView.ref} matches={matches} items={matchItems} side={p?.side} />
         ) : (
-          <EvidenceCard ref={rightView.ref} evidence={evidence} items={evidenceItems} onAdd={() => setEvidenceOpen(true)} />
+          <EvidenceCard
+            ref={rightView.ref}
+            evidence={evidence}
+            items={evidenceItems}
+            onAdd={canAddEvidence ? () => setEvidenceOpen(true) : undefined}
+          />
         )}
       </div>
 
@@ -577,7 +576,7 @@ export function OrderDetail({
         onConfirm={handleCancel}
       />
 
-      {!isSimulated && (
+      {canAddEvidence && (
         <EvidenceSheet
           key={`${order.order_id}-${evidenceSession}`}
           open={evidenceOpen}
@@ -935,7 +934,7 @@ function EvidenceCard({
   ref: Ref<HTMLElement>;
   evidence: UseQueryResult<{ items: Evidence[]; total: number; refreshed_at: string }, ApiError>;
   items: Evidence[];
-  onAdd: () => void;
+  onAdd?: () => void;
 }) {
   return (
     <Card ref={ref} className="flex min-h-0 flex-col overflow-hidden">
@@ -948,7 +947,7 @@ function EvidenceCard({
         }
         hint="券商回报、交割单与终端截图等观察记录"
         aside={
-          items.length > 0 ? (
+          items.length > 0 && onAdd ? (
             <Button size="sm" variant="ghost" onClick={onAdd}>
               <Plus />
               补充记录
@@ -987,13 +986,15 @@ function EvidenceCard({
           compact
           icon={FileSearch}
           title="尚无券商证据"
-          description="点击「补录证据」记录券商成交回报、交割单或终端委托截图"
+          description={onAdd ? "点击「补录证据」记录券商成交回报、交割单或终端委托截图" : "当前原单未记录人工补录券商证据"}
           className="min-h-0 flex-1"
           action={
-            <Button size="sm" variant="secondary" onClick={onAdd}>
-              <Plus />
-              立即补录证据
-            </Button>
+            onAdd ? (
+              <Button size="sm" variant="secondary" onClick={onAdd}>
+                <Plus />
+                立即补录证据
+              </Button>
+            ) : undefined
           }
         />
       )}

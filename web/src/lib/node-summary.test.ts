@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
-import type { DraftNode, NodeConfig } from "@/lib/graph";
+import { constantOperand, type DraftNode, type NodeConfig } from "@/lib/graph";
 import { nodeDisplayTitle, nodeSummary, type SummaryCatalog } from "@/lib/node-summary";
 
 const CATALOG: SummaryCatalog = {
@@ -73,7 +73,7 @@ describe("nodeSummary", () => {
       action: "buy",
       unit_scope: "fixed",
       unit_ids: ["u-live"],
-      sizing: { mode: "fixed_shares", shares: 200, direction: "both", min_delta_unit: "amount" },
+      sizing: { mode: "fixed_shares", value: constantOperand(200, "shares"), direction: "both", min_delta_unit: "amount" },
       rule: {
         priority: 0,
         pricing: { mode: "ask", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0" },
@@ -98,7 +98,7 @@ describe("nodeSummary", () => {
       action: "buy",
       unit_scope: "fixed",
       unit_ids: ["u-live"],
-      sizing: { mode: "fixed_shares", shares: 300, direction: "both", min_delta_unit: "amount" },
+      sizing: { mode: "fixed_shares", value: constantOperand(300, "shares"), direction: "both", min_delta_unit: "amount" },
       rule: {
         priority: 3,
         pricing: { mode: "previous_close", rank: null, price: null, value: null, offset_mode: "pct", offset_value: "0.02" },
@@ -111,7 +111,7 @@ describe("nodeSummary", () => {
     };
     const advText = nodeSummary(advancedBuy, CATALOG);
     expect(advText).toContain("主仓");
-    expect(advText).toContain("昨收价 +2%");
+    expect(advText).toContain("有效昨收 +2%");
     expect(advText).toContain("自动提交");
     expect(advText).toContain("优先级 3");
     expect(advText).toContain("不足跳过");
@@ -123,7 +123,7 @@ describe("nodeSummary", () => {
       action: "sell",
       unit_scope: "inherit",
       unit_ids: [],
-      sizing: { mode: "all", shares: null, direction: "both", min_delta_unit: "amount" },
+      sizing: { mode: "all", value: null, direction: "both", min_delta_unit: "amount" },
       rule: {
         priority: 2,
         pricing: { mode: "fixed", rank: null, price: "12.50", value: null, offset_mode: "none", offset_value: "0" },
@@ -147,7 +147,7 @@ describe("nodeSummary", () => {
       action: "rebalance",
       unit_scope: "fixed",
       unit_ids: ["u-live"],
-      sizing: { mode: "target_shares", shares: 1200, direction: "both", min_delta_unit: "amount" },
+      sizing: { mode: "target_shares", value: constantOperand(1200, "shares"), direction: "both", min_delta_unit: "amount" },
       rule: {
         priority: 0,
         pricing: { mode: "counterparty", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0" },

@@ -238,7 +238,7 @@ def test_reconnect_after_capture_started_requires_new_round_and_blocks_admission
         finally:
             release_old.set()
             release_new.set()
-        assert reconnect.result()["state"] == "available"
+        assert reconnect.result()["service_state"] == "available"
         assert _reconciliation(s, "2026-11-20")["snapshot"] != initial["snapshot"]
         assert s.call("POST", allocation_path)["status"] == "confirmed"
         assert s.call("POST", path)["plan_id"] == plan["plan_id"]
@@ -338,7 +338,7 @@ def test_reconnect_rejects_fill_from_obsolete_full_capture_before_booking(tmp_pa
         finally:
             release_old.set()
             release_new.set()
-        assert reconnect.result(timeout=2)["state"] == "available"
+        assert reconnect.result(timeout=2)["service_state"] == "available"
         assert s.call("GET", order_path)["filled_shares"] == shares
         assert s.call("GET", reservations_path)["items"][0]["status"] == "consumed"
         assert len(scene.window.commands) == 1

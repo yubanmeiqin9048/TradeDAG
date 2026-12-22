@@ -150,7 +150,7 @@ class Plan:
     input_ids: tuple[str, ...]
     generated_at: Annotated[datetime, Field(description="固定计划采用本地交易单元账本与行情事实生成的时间")]
     deadline: datetime
-    status: Literal["preview", "pending", "authorized", "invalid", "submitted"]
+    status: PlanStatus
     reason: str | None
     cycle_id: Annotated[str | None, Field(description="固定计划所属模拟周期，实盘为空")] = None
     environment: Annotated[TradingEnvironment, Field(description="固定计划所属交易环境：实盘或模拟")] = "live"
@@ -189,6 +189,23 @@ class Plan:
     ] = None
 
 
+type PlanStatus = Literal["preview", "pending", "authorized", "invalid", "submitted"]
+type OrderReconciliation = Literal["tracking", "needs_evidence", "reconciled"]
+
+
+@dataclass(frozen=True)
+class OrderActions:
+    """
+    委托当前允许的用户操作资格（不含瞬时分钟级禁撤窗）；前后端共用单一判定来源。
+    """
+
+    can_cancel: Annotated[bool, Field(description="委托自身状态与当日有效资格是否允许申请撤单")] = False
+    cancel_blocked_reason: Annotated[str | None, Field(description="不可撤单时的中文原因说明")] = None
+    can_query: Annotated[bool, Field(description="是否支持向实盘终端主动查询原单状态")] = False
+    can_add_evidence: Annotated[bool, Field(description="是否支持人工补录实盘核对证据")] = False
+    is_unknown: Annotated[bool, Field(description="是否处于发送结果未知（跟踪中且 possibly_sent）状态")] = False
+
+
 @dataclass(frozen=True)
 class Order:
     """
@@ -205,13 +222,19 @@ class Order:
     filled_shares: int
     filled_amount: Decimal
     calculated_fee: Decimal
-    reconciliation: Literal["tracking", "needs_evidence", "reconciled"]
+    reconciliation: OrderReconciliation
     environment: Annotated[TradingEnvironment, Field(description="委托所属交易环境：实盘或模拟")] = "live"
     effective_at: Annotated[datetime | None, Field(description="模拟委托本地提交生效时间；实盘为空")] = None
-    remaining_shares: Annotated[int | None, Field(description="模拟委托剩余未成交股数；已终结为零，实盘为空")] = None
+    remaining_shares: Annotated[
+        int | None,
+        Field(description="原单剩余未成交股数；已终结为零，终结状态未知时为空"),
+    ] = None
     waiting_reason: Annotated[
         str | None, Field(description="模拟委托尚未终结时的等待或未成交原因；已终结或实盘为空")
     ] = None
+    actions: Annotated[OrderActions, Field(description="当前原单可执行的操作资格（不含瞬时分钟级禁撤窗）")] = field(
+        default_factory=OrderActions
+    )
 
 
 @dataclass(frozen=True)
@@ -446,7 +469,7 @@ class FunnelPlanRow:
     unit_id: str
     cycle_id: str | None
     side: Side
-    status: Literal["preview", "pending", "authorized", "invalid", "submitted"]
+    status: PlanStatus
     reason: str | None
     replaced_by_plan_id: str | None
     confirmation: Literal["manual", "auto"]

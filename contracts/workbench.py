@@ -404,40 +404,6 @@ class OverviewDetailTotals(Form):
     boards: int = Field(description="市场板块归因条目总数")
 
 
-class OverviewUnitPerformance(Form):
-    """
-    按交易单元汇总的收益归因与交易统计。
-    """
-
-    unit_id: str = Field(description="交易单元稳定身份")
-    name: str = Field(description="交易单元名称")
-    environment: TradingEnvironment = Field(description="交易环境：live（实盘）或 simulated（模拟）")
-    buy_count: int = Field(description="选定范围内买入笔数")
-    sell_count: int = Field(description="选定范围内平仓卖出笔数")
-    win_rate_pct: Decimal | None = Field(default=None, description="平仓胜率（%）；无平仓时为空")
-    realized_pnl: Decimal = Field(description="已实现净收益（元）")
-    unrealized_pnl: Decimal | None = Field(default=None, description="当前持仓浮动盈亏（元）；缺行情时为空")
-    total_pnl: Decimal | None = Field(default=None, description="综合收益（元）；缺行情时为空")
-    total_fees: Decimal = Field(description="选定范围内累计费用（元）")
-    open_positions: int = Field(description="当前活跃持仓只数")
-    valuation_reason: str | None = Field(default=None, description="因缺行情导致浮盈亏未知时的中文原因")
-
-
-class OverviewSecurityPerformance(Form):
-    """
-    按证券标的汇总的收益排行与交易统计。
-    """
-
-    security: Security = Field(description="证券标的")
-    buy_count: int = Field(description="选定范围内买入笔数")
-    sell_count: int = Field(description="选定范围内平仓卖出笔数")
-    win_rate_pct: Decimal | None = Field(default=None, description="平仓胜率（%）；无平仓时为空")
-    realized_pnl: Decimal = Field(description="已实现净收益（元）")
-    unrealized_pnl: Decimal | None = Field(default=None, description="当前持仓浮动盈亏（元）；缺行情时为空")
-    total_pnl: Decimal | None = Field(default=None, description="综合收益（元）；缺行情时为空")
-    valuation_reason: str | None = Field(default=None, description="因缺行情导致浮盈亏未知时的中文原因")
-
-
 class Preset(Form):
     """
     命名预设；应用时复制参数至节点。

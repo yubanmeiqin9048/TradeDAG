@@ -18,7 +18,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 
 import { newCommandKey } from "@/api/client";
 import { formulaPresetsQueryOptions, formulasListQueryOptions } from "@/api/queries";
-import { api, type Definition, type EntryImpact, type Preset } from "@/api/resources";
+import { api, type Definition, type EntryImpact, type FormulaInputRequirement, type Preset } from "@/api/resources";
 import { CountBadge } from "@/components/ui/count-badge";
 import { EntryImpactPreview, EntryImpactSummary } from "@/components/entry-impact";
 import { FormulaEditor, type FormulaEditorHandle } from "@/components/formula-editor";
@@ -48,9 +48,8 @@ import { Tip } from "@/components/ui/tooltip";
 import { useAction } from "@/hooks/use-command";
 import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 import { useVisibleOnce } from "@/hooks/use-visible-once";
-import { getBuiltinFormulaPrefix } from "@/lib/field-catalog";
 import { shortId } from "@/lib/format";
-import { analyzeFormula } from "@/lib/formula-language";
+import { tokenizeFormula } from "@/lib/formula-language";
 import { refetchAll } from "@/lib/query";
 import { cn } from "@/lib/utils";
 
@@ -81,9 +80,18 @@ const KIND_USAGE: Record<Out["kind"], string> = {
   number: "排序 / 阈值",
 };
 
-const isBuiltin = (d: Definition) => d.formula_id.startsWith(getBuiltinFormulaPrefix());
+const isBuiltin = (d: Definition) => d.builtin;
 
 const SAMPLE = "{示例：均线金叉，可直接改写}\n快线:MA(C,FAST);\n慢线:MA(C,SLOW);\n金叉:CROSS(快线,慢线);";
+
+const DEFAULT_KLINE_REQ: FormulaInputRequirement = {
+  mode: "kline",
+  uses_history: true,
+  uses_event_fields: false,
+  uses_dragon_board: false,
+  uses_position_fields: false,
+  minimum_bars: 1,
+};
 
 function blank(): Definition {
   return {
@@ -95,11 +103,13 @@ function blank(): Definition {
       { name: "SLOW", kind: "integer", default: 20, minimum: 1, maximum: 250 },
     ],
     outputs: [
-      { name: "快线", kind: "number" },
-      { name: "慢线", kind: "number" },
-      { name: "金叉", kind: "signal" },
+      { name: "快线", kind: "number", input_requirement: DEFAULT_KLINE_REQ },
+      { name: "慢线", kind: "number", input_requirement: DEFAULT_KLINE_REQ },
+      { name: "金叉", kind: "signal", input_requirement: DEFAULT_KLINE_REQ },
     ],
     archived: false,
+    builtin: false,
+    input_requirement: DEFAULT_KLINE_REQ,
   };
 }
 
@@ -108,7 +118,7 @@ const BARE_OUTPUT = "结果";
 
 export function syncParameters(text: string, current: readonly Param[], remembered: Map<string, Param>): Param[] {
   for (const p of current) if (p.name.trim()) remembered.set(p.name.trim().toUpperCase(), p);
-  return analyzeFormula(text).parameters.map((name) => {
+  return tokenizeFormula(text).parameters.map((name) => {
     const old = remembered.get(name.toUpperCase());
     return old ? { ...old, name } : { name, ...NEW_PARAM };
   });
@@ -116,27 +126,13 @@ export function syncParameters(text: string, current: readonly Param[], remember
 
 export function syncOutputs(text: string, current: readonly Out[], remembered: Map<string, Out>): Out[] {
   for (const o of current) if (o.name.trim()) remembered.set(o.name.trim().toUpperCase(), o);
-  const { outputs, bareExpression } = analyzeFormula(text);
+  const { outputs, bareExpression } = tokenizeFormula(text);
   const only = current.length === 1 ? current[0]!.name.trim() : "";
   const names = outputs.length ? outputs : bareExpression ? [only || BARE_OUTPUT] : [];
   return names.map((name) => {
     const old = remembered.get(name.toUpperCase());
-    return old ? { ...old, name } : { name, kind: "number" };
+    return old ? { ...old, name } : { name, kind: "number", input_requirement: DEFAULT_KLINE_REQ };
   });
-}
-
-function validationReason(d: Definition, outputIssue: string | null): string | null {
-  if (!d.name.trim()) return "请先填写公式名称";
-  if (!d.text.trim()) return "请先填写公式文本";
-  if (outputIssue) return outputIssue;
-  const names = [...d.parameters.map((p) => p.name), ...d.outputs.map((o) => o.name)].map((n) => n.trim());
-  if (names.some((n) => n === "")) return "参数与输出名称不能为空";
-  if (new Set(names).size !== names.length) return "参数与输出名称不能重复";
-  const badParam = d.parameters.find((p) => p.minimum > p.default || p.default > p.maximum);
-  if (badParam) {
-    return `参数「${badParam.name}」默认值需在 ${badParam.minimum}–${badParam.maximum} 范围内`;
-  }
-  return null;
 }
 
 function matchesFilter(d: Definition, filter: FilterKey): boolean {
@@ -225,7 +221,7 @@ export function FormulasPage() {
       const from = action.from;
       setDraft(
         from
-          ? { ...from, formula_id: newCommandKey(), name: `${from.name} 副本`, archived: false }
+          ? { ...from, formula_id: newCommandKey(), name: `${from.name} 副本`, archived: false, builtin: false }
           : blank(),
       );
       if (filter === "builtin" || filter === "archived") setFilter("active");
@@ -619,25 +615,58 @@ function FormulaDetail({
   const validate = useAction(api.validateFormula);
   const archive = useAction(api.archiveFormula);
 
+  const [liveInputReq, setLiveInputReq] = useState<FormulaInputRequirement | undefined>(undefined);
   const commandError = lastCommand === "validate" ? (validate.error ?? save.error) : (save.error ?? validate.error);
   const problem = commandError?.problem;
   const textProblem = problem && !problem.parameter && !problem.field ? problem : null;
 
-  const analysis = useMemo(() => analyzeFormula(effectiveDraft.text), [effectiveDraft.text]);
-  const outputIssue = filterOnly && !analysis.filterExpression
-    ? "仅筛选公式须以一个未命名表达式结尾，其前只能使用 := 赋值"
-    : !filterOnly && !effectiveDraft.outputs.some((o) => o.name.trim())
+  const outputIssue =
+    !filterOnly && !effectiveDraft.outputs.some((o) => o.name.trim())
       ? "至少需要一个输出：写成 名称:表达式; 或末尾未命名表达式"
       : null;
   const snapshot = JSON.stringify(effectiveDraft);
   const savedDraft = receipt?.draft === snapshot;
   const dirty = !savedDraft && (isNew || snapshot !== JSON.stringify(def));
-  const invalidReason = validationReason(effectiveDraft, outputIssue);
+  const invalidReason = !effectiveDraft.name.trim()
+    ? "请先填写公式名称"
+    : !effectiveDraft.text.trim()
+      ? "请先填写公式文本"
+      : outputIssue;
   const complete = invalidReason === null;
 
   useEffect(() => {
     onDirtyChange(dirty);
   }, [dirty, onDirtyChange]);
+
+  useEffect(() => {
+    if (readOnly || !dirty || !effectiveDraft.text.trim() || outputIssue) {
+      setLiveInputReq(undefined);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void api
+        .validateFormula(
+          {
+            ...effectiveDraft,
+            name: effectiveDraft.name.trim() || "草稿",
+          },
+          controller.signal,
+        )
+        .then(
+          (res) => {
+            if (!controller.signal.aborted) setLiveInputReq(res.input_requirement);
+          },
+          () => {
+            if (!controller.signal.aborted) setLiveInputReq(undefined);
+          },
+        );
+    }, 350);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [readOnly, dirty, effectiveDraft, outputIssue]);
 
   const lineCount = effectiveDraft.text.split("\n").length;
 
@@ -816,9 +845,6 @@ function FormulaDetail({
                 <div className="flex items-center gap-2">
                   <SectionLabel>公式文本</SectionLabel>
                   <span className="font-mono text-2xs text-faint tabular-nums">{lineCount} 行</span>
-                  {analysis.diagnostics.length > 0 && (
-                    <Badge tone="warn">{analysis.diagnostics.length} 处前端提示</Badge>
-                  )}
                 </div>
                 {!readOnly && (
                   <span className="text-2xs text-faint">
@@ -938,6 +964,7 @@ function FormulaDetail({
 
           <TrialCard
             def={effectiveDraft}
+            liveInputRequirement={liveInputReq}
             outputIssue={outputIssue}
             presets={presetsList}
             presetsRef={isNew ? undefined : trialPresetsRef}
@@ -954,7 +981,7 @@ function FormulaDetail({
                 presets={presets}
                 onApplyPreset={handleApplyPresetToTrial}
               />
-              <ReferencesCard formulaId={def.formula_id} formulaText={def.text} />
+              <ReferencesCard formulaId={def.formula_id} definition={def} />
             </div>
           )}
         </div>
@@ -1019,6 +1046,7 @@ function FormulaDetail({
                     const r = await validate.run(effectiveDraft);
                     if (r?.valid) {
                       setValidated(snapshot);
+                      setLiveInputReq(r.input_requirement);
                       toast.success("校验通过", effectiveDraft.name.trim() || "公式定义有效");
                     }
                   }}

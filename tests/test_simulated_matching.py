@@ -897,7 +897,7 @@ def test_auto_submit_odd_lot_sell_clearing_and_confirm_revalidation(tmp_path: Pa
                     "action": "buy",
                     "unit_scope": "fixed",
                     "unit_ids": [uid_recheck],
-                    "sizing": {"mode": "fixed_shares", "shares": 10000},
+                    "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 10000, "unit": "shares"}},
                     "rule": {
                         "priority": 2,
                         "pricing": {"mode": "ask", "rank": 1},

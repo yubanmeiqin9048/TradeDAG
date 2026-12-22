@@ -41,7 +41,7 @@ def _edge(edge_id: str, src: str, src_port: str, dst: str, dst_port: str, kind: 
 
 
 def test_retention_settings_default_validation_and_persistence_across_reopen(tmp_path: Path) -> None:
-    assert SCHEMA_VERSION == 20
+    assert SCHEMA_VERSION == 21
     assert "wb_settings" in expected_tables()
 
     scene = Scene(tmp_path / "retention_settings")
@@ -172,15 +172,12 @@ def test_trace_run_stock_search_by_code_and_name_frozen_after_edits_and_reopen(t
                                     "combine": "all",
                                     "items": [
                                         {
-                                            "kind": "formula",
-                                            "use": formula_use,
-                                            "comparisons": {
-                                                "价": {
-                                                    "operator": "le",
-                                                    "threshold": {"kind": "constant", "value": 10.5},
-                                                }
+                                            "kind": "compare",
+                                            "left": {"kind": "formula", "use": formula_use, "output": "价"},
+                                            "comparison": {
+                                                "operator": "le",
+                                                "threshold": {"kind": "constant", "value": 10.5},
                                             },
-                                            "combine": "all",
                                         }
                                     ],
                                 },

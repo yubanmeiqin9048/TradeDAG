@@ -76,7 +76,6 @@ import {
   canConnectPorts,
   cloneSubgraph,
   compatibleInputPorts,
-  connectionKind,
   defaultConfig,
   entryHasTradePath,
   defaultInputPort,
@@ -85,15 +84,12 @@ import {
   findPort,
   insertNodeOnEdge,
   insertableKindsForEdge,
-  isStart,
-  isTerminal,
   newId,
   placeBranchChild,
   placeNewNode,
   reachableNodes,
   removeEdge,
   removeNodes,
-  routeInputCapabilities,
   type DraftNode,
   type Edge,
   type Graph,
@@ -139,15 +135,6 @@ const MENU_CATEGORIES: ReadonlyArray<{ key: NodeCategory; label: string }> = [
   { key: "process", label: "处理" },
   { key: "action", label: "执行" },
 ];
-
-function categoryOf(t: NodeType): NodeCategory {
-  if (t.category) return t.category;
-  const k = t.kind as NodeKind;
-  if (k === "trigger") return "trigger";
-  if (isStart(k)) return "fetch";
-  if (isTerminal(k)) return "action";
-  return "process";
-}
 
 function normalizeGraphNodes(g: Graph): Graph {
   return {
@@ -739,7 +726,9 @@ export function GraphEditor({
     const current = graphRef.current;
     const activeId = sel && "node" in sel ? sel.node : undefined;
     const activeNode = activeId ? current.nodes.find((n) => n.node_id === activeId) : undefined;
-    if (activeNode && connectionKind(activeNode.config.kind, kind)) {
+    const activeOut = activeNode ? defaultOutputPort(activeNode.config) : undefined;
+    const probe = { node_id: "__add_probe__", config: defaultConfig(kind) };
+    if (activeNode && activeOut && compatibleInputPorts({ edges: [] }, probe, activeOut).length > 0) {
       const pos = placeBranchChild(current, activeNode.node_id);
       createNodeAt(kind, pos, { connectFrom: activeNode.node_id, avoidOverlap: false });
       return;
@@ -1277,7 +1266,7 @@ export function GraphEditor({
   const groups = MENU_CATEGORIES.map(({ key, label: group }) => ({
     key,
     group,
-    types: nodeTypes.filter((t) => categoryOf(t) === key),
+    types: nodeTypes.filter((t) => t.category === key),
   })).filter((g) => g.types.length);
   const nodeIssues = node ? issues.filter((i) => i.node_id === node.node_id) : [];
 
@@ -1806,7 +1795,6 @@ export function GraphEditor({
                         })(),
                         onDeleteRule: (portId) => handleRequestDeleteRule(node.node_id, portId),
                         warnings: warnings.filter((w) => w.node_id === node.node_id),
-                        ...routeInputCapabilities(graph, node.node_id),
                       }
                     : undefined
                 }

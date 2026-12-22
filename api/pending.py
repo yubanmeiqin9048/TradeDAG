@@ -18,7 +18,6 @@ from scheduler.service import WorkflowService
 QUEUE_LIMIT = 200
 INVALID_LIMIT = 6
 FAILED_RUN_LIMIT = 50
-RECENT_RUN_LIMIT = 6
 _ZERO = Decimal(0)
 
 
@@ -93,25 +92,32 @@ def pending_overview(
         active_unit_cash = sum((u.cash for u in cash_units), _ZERO)
 
         if environment is None:
-            scoped_failed = workflows.runs_in_tx(tx, status="failed", limit=FAILED_RUN_LIMIT)
-            scoped_timed_out = workflows.runs_in_tx(tx, status="timed_out", limit=FAILED_RUN_LIMIT)
-            recent_runs = workflows.runs_in_tx(tx, limit=RECENT_RUN_LIMIT)
+            raw_failed = workflows.runs_in_tx(tx, status="failed", limit=FAILED_RUN_LIMIT)
+            raw_timed_out = workflows.runs_in_tx(tx, status="timed_out", limit=FAILED_RUN_LIMIT)
+            today_failed = tuple(r for r in raw_failed if r.started_at.astimezone(BEIJING).date() == today)
+            today_timed_out = tuple(r for r in raw_timed_out if r.started_at.astimezone(BEIJING).date() == today)
             today_failed_total = workflows.count_runs_on_date_in_tx(tx, trading_date=today, status="failed")
             today_timed_out_total = workflows.count_runs_on_date_in_tx(tx, trading_date=today, status="timed_out")
         else:
-            all_failed = workflows.runs_in_tx(tx, status="failed", limit=None)
-            all_timed_out = workflows.runs_in_tx(tx, status="timed_out", limit=None)
-            all_recent = workflows.runs_in_tx(tx, limit=None)
-            combined_runs: list[Run] = list(all_failed) + list(all_timed_out) + list(all_recent)
+            all_failed = tuple(
+                r
+                for r in workflows.runs_in_tx(tx, status="failed", limit=None)
+                if r.started_at.astimezone(BEIJING).date() == today
+            )
+            all_timed_out = tuple(
+                r
+                for r in workflows.runs_in_tx(tx, status="timed_out", limit=None)
+                if r.started_at.astimezone(BEIJING).date() == today
+            )
+            combined_runs: list[Run] = list(all_failed) + list(all_timed_out)
             run_envs = workflows.run_environments_in_tx(tx, combined_runs, unit_env)
-            scoped_failed = tuple(r for r in all_failed if environment in run_envs.get(r.run_id, frozenset()))
-            scoped_timed_out = tuple(r for r in all_timed_out if environment in run_envs.get(r.run_id, frozenset()))
-            recent_runs = tuple(r for r in all_recent if environment in run_envs.get(r.run_id, frozenset()))[
-                :RECENT_RUN_LIMIT
-            ]
-            today_failed_total = sum(1 for r in scoped_failed if r.started_at.astimezone(BEIJING).date() == today)
-            today_timed_out_total = sum(1 for r in scoped_timed_out if r.started_at.astimezone(BEIJING).date() == today)
+            today_failed = tuple(r for r in all_failed if environment in run_envs.get(r.run_id, frozenset()))
+            today_timed_out = tuple(r for r in all_timed_out if environment in run_envs.get(r.run_id, frozenset()))
+            today_failed_total = len(today_failed)
+            today_timed_out_total = len(today_timed_out)
 
+        projected_unknown = execution.project_orders_in_tx(tx, all_unknown[:QUEUE_LIMIT])
+        projected_evidence = execution.project_orders_in_tx(tx, all_evidence[:QUEUE_LIMIT])
         workflow_list = workflows.workflows_in_tx(tx, limit=QUEUE_LIMIT)
         active_workflows, running_workflows = workflows.workflow_activity_counts_in_tx(tx)
 
@@ -119,11 +125,10 @@ def pending_overview(
         pending_plans=all_pending[:QUEUE_LIMIT],
         authorized_plans=all_authorized[:QUEUE_LIMIT],
         invalid_plans=all_invalid[:INVALID_LIMIT],
-        unknown_orders=all_unknown[:QUEUE_LIMIT],
-        evidence_orders=all_evidence[:QUEUE_LIMIT],
-        failed_runs=scoped_failed[:FAILED_RUN_LIMIT],
-        timed_out_runs=scoped_timed_out[:FAILED_RUN_LIMIT],
-        recent_runs=recent_runs,
+        unknown_orders=projected_unknown,
+        evidence_orders=projected_evidence,
+        failed_runs=today_failed[:FAILED_RUN_LIMIT],
+        timed_out_runs=today_timed_out[:FAILED_RUN_LIMIT],
         units=scoped_units[:QUEUE_LIMIT],
         workflows=workflow_list,
         counts=PendingCounts(

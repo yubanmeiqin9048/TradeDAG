@@ -7,6 +7,7 @@ import pytest
 from contracts.common import Problem, Rejected, Security
 from contracts.data import Bar, History, InputSpec, Quote, Stamp
 from contracts.formulas import (
+    ConstantValue,
     Definition,
     FormulaInputs,
     FormulaSnapshot,
@@ -49,7 +50,7 @@ def fixture(definition: Definition, output: str | None, count: int, close: int =
     use = FormulaUse(
         definition.formula_id,
         (output,) if output is not None else (),
-        {p.name: p.default for p in definition.parameters},
+        {p.name: ConstantValue(p.default) for p in definition.parameters},
         spec,
     )
     return FormulaSnapshot("snap", "run", definition, use), FormulaInputs(
@@ -310,14 +311,14 @@ def test_dynainfo_parameter_fixes_dependency_for_each_use():
         problems=(),
     )
     for code, field, expected in [(3, "previous_close", 10), (6, "low", 9), (7, "last", 12)]:
-        use = replace(snap.use, parameters={"N": code})
+        use = replace(snap.use, parameters={"N": ConstantValue(float(code))})
         assert dependencies(select(definition, use)).current_fields == (field,)
         assert (
             next(iter(evaluate(replace(snap, definition=definition, use=use), replace(inputs, current=quote)).values()))
             == expected
         )
     with pytest.raises(Rejected) as caught:
-        select(definition, replace(snap.use, parameters={"N": 9}))
+        select(definition, replace(snap.use, parameters={"N": ConstantValue(9.0)}))
     assert caught.value.problem.code == "unsupported"
 
 
@@ -664,7 +665,7 @@ def test_longcross_requires_strictly_lower_previous_periods(prices: list[int], e
 def test_longcross_tracks_both_series_and_parameter_window() -> None:
     snapshot, inputs = expression("结果:LONGCROSS(C,MA(C,2),N);", count=4)
     definition = replace(snapshot.definition, parameters=(Parameter("N", "integer", 2, 1, 3),))
-    snapshot = replace(snapshot, definition=definition, use=replace(snapshot.use, parameters={"N": 2}))
+    snapshot = replace(snapshot, definition=definition, use=replace(snapshot.use, parameters={"N": ConstantValue(2.0)}))
     assert inputs.history
     bars = tuple(
         replace(bar, close=Decimal(price)) for bar, price in zip(inputs.history.bars, [10, 9, 8, 12], strict=True)
@@ -672,7 +673,7 @@ def test_longcross_tracks_both_series_and_parameter_window() -> None:
     assert dependencies(select(snapshot.definition, snapshot.use)).minimum_bars == 4
     assert next(iter(evaluate(snapshot, replace(inputs, history=replace(inputs.history, bars=bars))).values())) == 1
     with pytest.raises(Rejected) as caught:
-        select(definition, replace(snapshot.use, parameters={"N": 3}))
+        select(definition, replace(snapshot.use, parameters={"N": ConstantValue(3.0)}))
     assert caught.value.problem.parameter == "window"
     with pytest.raises(Rejected) as caught:
         evaluate(snapshot, replace(inputs, history=replace(inputs.history, bars=bars[1:])))
@@ -817,7 +818,7 @@ def test_dependencies_distinguishes_constant_only_from_data_backed_formulas(
     use = FormulaUse(
         "const-check",
         outputs,
-        {p.name: p.default for p in params},
+        {p.name: ConstantValue(p.default) for p in params},
         InputSpec("day", "none", False, 5),
     )
     assert dependencies(select(definition, use)).constant_only is expected_constant

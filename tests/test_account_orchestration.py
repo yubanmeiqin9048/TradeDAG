@@ -24,6 +24,7 @@ from app.plugin_api.terminal import (
 )
 from contracts.common import PositionKey, Rejected, Security
 from contracts.execution import Batch, Intent
+from contracts.formulas import ConstantValue
 from contracts.ledger import AccountRefreshNeeded, FeeRule, UnitConfig
 from contracts.runtime import UnitOfWork
 from contracts.sources import Sources
@@ -386,7 +387,7 @@ def test_outer_orchestration_handles_rejection_and_ondemand_refresh_without_hold
             0,
             PositionKey(unit.unit_id, Security("SH", "600001")),
             "buy",
-            TradeSizing("fixed_shares", 200),
+            TradeSizing("fixed_shares", ConstantValue(float(200), "shares")),
             rule,
             fake_clock.now() + timedelta(minutes=2),
         )
@@ -412,7 +413,7 @@ def test_outer_orchestration_handles_rejection_and_ondemand_refresh_without_hold
             0,
             PositionKey(unit.unit_id, Security("SH", "600002")),
             "buy",
-            TradeSizing("fixed_shares", 200),
+            TradeSizing("fixed_shares", ConstantValue(float(200), "shares")),
             rule,
             fake_clock.now() + timedelta(seconds=30),
         )
@@ -502,7 +503,7 @@ def test_query_order_records_blocker_and_pending_rejection_without_synchronous_f
         0,
         PositionKey(unit.unit_id, Security("SH", "600001")),
         "buy",
-        TradeSizing("fixed_shares", 200),
+        TradeSizing("fixed_shares", ConstantValue(float(200), "shares")),
         rule,
         fake_clock.now() + timedelta(minutes=2),
     )
@@ -615,7 +616,7 @@ def test_timed_out_rejection_check_reconciles_again_only_for_independent_evidenc
             0,
             PositionKey(unit.unit_id, Security("SH", "600001")),
             "buy",
-            TradeSizing("fixed_shares", 200),
+            TradeSizing("fixed_shares", ConstantValue(float(200), "shares")),
             rule,
             fake_clock.now() + timedelta(minutes=2),
         )
@@ -757,7 +758,7 @@ def test_reconcile_order_preserves_retryable_blocker_on_lost_commit_receipt(
             0,
             PositionKey(unit.unit_id, Security("SH", "600001")),
             "buy",
-            TradeSizing("fixed_shares", 200),
+            TradeSizing("fixed_shares", ConstantValue(float(200), "shares")),
             rule,
             fake_clock.now() + timedelta(minutes=2),
         )

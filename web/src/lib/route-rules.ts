@@ -10,9 +10,7 @@ import {
   defaultConfirmation,
   emptyConditionGroup,
   getRouteReservedPortIds,
-  isScalarFieldRef,
   isSignalOperand,
-  isSignalOutput,
   newId,
   outputPorts,
   ROUTE_INCOMPUTABLE_PORT_ID,
@@ -31,7 +29,7 @@ import {
   type RouteDiagnosticKind,
   type RouteRule,
 } from "./graph";
-import { formatValueWithUnit } from "./labels";
+import { COMPARISON_OP_SIGN, formatValueWithUnit } from "./labels";
 
 export type RouteConfig = Extract<NodeConfig, { kind: "route" }>;
 export type RouteCondition = ConditionNode;
@@ -51,24 +49,14 @@ export function getRouteReservedRuleNames(): ReadonlySet<string> {
   return new Set(getTradeRules().route_reserved_rule_names);
 }
 
-const OP_SIGN: Record<Comparison["operator"], string> = {
-  gt: ">",
-  ge: "≥",
-  lt: "<",
-  le: "≤",
-  eq: "=",
-  ne: "≠",
-  between: "∈",
-};
-
 /** 公式引用的一行摘要，如「N 周期涨幅(10)」；多输出时附 `.输出名`，指定参考证券时附 `@SH.000300`。 */
 export function formulaText(use: FormulaUse, formulas: readonly Definition[]): string {
   const def = formulas.find((f) => f.formula_id === use.formula_id);
   if (!def) return use.formula_id || "未选公式";
   const name = def.name.split(" · ").pop() || def.name;
   const args = def.parameters.map((p) => {
-    const val = use.parameters[p.name] ?? p.default;
-    return typeof val === "number" ? String(val) : operandText(val, formulas);
+    const val = use.parameters[p.name];
+    return val != null ? operandText(val, formulas) : String(p.default);
   });
   const output = use.outputs.join("、");
   const out = def.outputs.length > 1 && output ? `.${output}` : "";
@@ -126,9 +114,7 @@ export function operandText(op: NumericOperand, formulas: readonly Definition[] 
     return op.target ? `${statLabel}(${operandText(op.target, formulas)})` : statLabel;
   }
   if (!op.use.formula_id) return "未选公式";
-  const base = formulaText(op.use, formulas);
-  const sec = op.security && !op.use.security ? `@${op.security.market}.${op.security.code}` : "";
-  return `${base}${sec}`;
+  return formulaText(op.use, formulas);
 }
 
 /** 比较运算符与右操作数（或闭区间）摘要；信号输出优先以 `= 是` / `= 否` 表达。 */
@@ -141,11 +127,10 @@ export function comparisonText(
     const expected = signalComparisonValue(comparison);
     if (expected !== null) return `= ${expected ? "是" : "否"}`;
   }
-  const rhs =
-    comparison.operator === "between"
-      ? `[${operandText(comparison.threshold, formulas)}, ${operandText(comparison.upper ?? comparison.threshold, formulas)}]`
-      : operandText(comparison.threshold, formulas);
-  return `${OP_SIGN[comparison.operator]} ${rhs}`;
+  if (comparison.operator === "between") {
+    return `∈ [${operandText(comparison.threshold, formulas)}, ${operandText(comparison.upper ?? comparison.threshold, formulas)}]`;
+  }
+  return `${COMPARISON_OP_SIGN[comparison.operator]} ${operandText(comparison.threshold, formulas)}`;
 }
 
 /** 单条条件或嵌套条件组的一行可读摘要。 */
@@ -157,20 +142,7 @@ export function conditionSummary(cond: RouteCondition, formulas: readonly Defini
     );
     return parts.join(cond.combine === "all" ? " 且 " : " 或 ");
   }
-  if (cond.kind === "compare") {
-    return `${operandText(cond.left, formulas)} ${comparisonText(cond.comparison, formulas, isSignalOperand(cond.left, formulas))}`;
-  }
-  const formula = formulaText(cond.use, formulas);
-  if (!cond.use.formula_id) return formula;
-  const def = formulas.find((f) => f.formula_id === cond.use.formula_id);
-  if (cond.use.outputs.length === 0) {
-    return `${formula} · ${def?.outputs.length ? "未选输出" : "条件为真时通过"}`;
-  }
-  const rules = cond.use.outputs.map((name) => {
-    const cmp = cond.comparisons[name];
-    return cmp ? `${name} ${comparisonText(cmp, formulas, isSignalOutput(def, name))}` : name;
-  });
-  return `${formula} · ${rules.join(cond.combine === "all" ? " 且 " : " 或 ")}`;
+  return `${operandText(cond.left, formulas)} ${comparisonText(cond.comparison, formulas, isSignalOperand(cond.left, formulas))}`;
 }
 
 /** 整条规则的实时条件摘要。 */
@@ -192,14 +164,11 @@ function isOperandConfigured(op: NumericOperand): boolean {
 function isGroupConfigured(group: ConditionGroup): boolean {
   return group.items.some((c) => {
     if (c.kind === "group") return isGroupConfigured(c);
-    if (c.kind === "compare") {
-      return (
-        isOperandConfigured(c.left) &&
-        isOperandConfigured(c.comparison.threshold) &&
-        (c.comparison.operator !== "between" || (c.comparison.upper != null && isOperandConfigured(c.comparison.upper)))
-      );
-    }
-    return Boolean(c.use.formula_id.trim());
+    return (
+      isOperandConfigured(c.left) &&
+      isOperandConfigured(c.comparison.threshold) &&
+      (c.comparison.operator !== "between" || (c.comparison.upper != null && isOperandConfigured(c.comparison.upper)))
+    );
   });
 }
 
@@ -462,54 +431,4 @@ export interface RouteRuleDiagnostic {
   port_id: string;
   related_port_id?: string | null;
   message: string;
-}
-
-/** 递归收集条件树中当前上游路径不支持的标量字段类型（名次/得分/来源策略命中数），按固定顺序去重返回。 */
-export function unavailableScalarsInCondition(
-  node: ConditionNode,
-  ranked: boolean,
-  scored: boolean,
-  hasStrategyHitCount = true,
-): ("rank" | "score" | "strategy_hit_count")[] {
-  const missing = new Set<"rank" | "score" | "strategy_hit_count">();
-  const checkOp = (op: NumericOperand | null | undefined) => {
-    const scalar = isScalarFieldRef(op);
-    if (!scalar) return;
-    if (scalar === "rank" && !ranked) missing.add("rank");
-    if (scalar === "score" && !scored) missing.add("score");
-    if (scalar === "strategy_hit_count" && !hasStrategyHitCount) missing.add("strategy_hit_count");
-  };
-  const checkComparison = (cmp: Comparison) => {
-    checkOp(cmp.threshold);
-    if (cmp.operator === "between") checkOp(cmp.upper);
-  };
-  const walk = (cur: ConditionNode) => {
-    if (cur.kind === "group") {
-      for (const item of cur.items) walk(item);
-      return;
-    }
-    if (cur.kind === "compare") {
-      checkOp(cur.left);
-      checkComparison(cur.comparison);
-      return;
-    }
-    if (cur.kind === "formula") {
-      for (const cmp of Object.values(cur.comparisons)) checkComparison(cmp);
-    }
-  };
-  walk(node);
-  const ordered: ("rank" | "score" | "strategy_hit_count")[] = [];
-  if (missing.has("rank")) ordered.push("rank");
-  if (missing.has("score")) ordered.push("score");
-  if (missing.has("strategy_hit_count")) ordered.push("strategy_hit_count");
-  return ordered;
-}
-
-/** 将缺失的标量字段能力列表格式化为面向用户的中文标签。 */
-export function unavailableScalarsLabel(missing: readonly ("rank" | "score" | "strategy_hit_count")[]): string {
-  return missing
-    .map((kind) =>
-      kind === "rank" ? "排序名次" : kind === "score" ? "排序得分" : "来源策略命中数",
-    )
-    .join("、");
 }

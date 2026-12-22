@@ -213,20 +213,6 @@ class WorkflowCommands:
                 if (plugin_id, strategy) not in catalog:
                     raise Rejected(Problem("invalid", "来源策略不在目录中", wid, node_id=nid, field="strategy_id"))
 
-    def validate(self, wid: str, graph: Graph) -> tuple[GraphWarning, ...]:
-        """
-        仅验证草稿，不改变当前修订；校验通过后返回非阻断的规则诊断警告。
-
-        :param wid: 工作流标识。
-        :param graph: 待校验的完整工作流草稿。
-        :return: 非阻断诊断警告元组（不阻止保存）。
-        """
-        self._validate_sources(wid, graph)
-        with self.uow.read() as tx:
-            self._require_workflow(tx, wid)
-            _, signal_outputs = self._validate_with_signals(tx, wid, graph)
-        return diagnose_graph(graph, signal_outputs=signal_outputs)
-
     def inspect(self, wid: str, graph: Graph) -> tuple[tuple[Problem, ...], tuple[GraphWarning, ...]]:
         """
         检查工作流草稿并返回全部校验问题与非阻断规则诊断警告；草稿存在问题时仍返回条件分流警告。
@@ -1001,12 +987,19 @@ class WorkflowCommands:
         with self.uow.read() as tx:
             self._require_run(tx, run_id)
             port_res = self.store.get_port_result(tx, run_id, node_id, port_id)
-            if port_res is None:
-                raise Rejected(Problem("not_found", "未找到指定出口结果", node_id=node_id, port_id=port_id))
+            if port_res is not None:
+                result_id = port_res.result_id
+                target_port = port_id
+            else:
+                node_res = self.store.get_node_result(tx, run_id, node_id)
+                if node_res is None or node_res.ports or port_id != "out":
+                    raise Rejected(Problem("not_found", "未找到指定出口结果", node_id=node_id, port_id=port_id))
+                result_id = node_res.result_id
+                target_port = ""
             items, total = self.store.list_members_page(
                 tx,
-                port_res.result_id,
-                port_id=port_id,
+                result_id,
+                port_id=target_port,
                 kind="skipped" if skipped else "delivered",
                 offset=offset,
                 limit=limit,
