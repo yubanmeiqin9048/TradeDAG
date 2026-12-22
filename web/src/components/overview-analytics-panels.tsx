@@ -13,7 +13,7 @@ import { DataTable, DataTableBody, DataTableHead, DataTableHeader } from "@/comp
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { isNonZeroDecimal, isPositiveDecimal, signedYuan } from "@/lib/decimal";
-import { decimal, yuan } from "@/lib/format";
+import { decimal, signedPercent, yuan } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 type DistKind = "return" | "holding" | "session" | "weekday" | "monthly";
@@ -24,10 +24,7 @@ function pnlToneClass(value: string | null | undefined): string {
 }
 
 function signedPct(value: string): string {
-  const trimmed = value.trim();
-  const formatted = decimal(trimmed, 2);
-  if (!isNonZeroDecimal(trimmed)) return `${formatted}%`;
-  return trimmed.startsWith("-") ? `${formatted}%` : `+${formatted}%`;
+  return signedPercent(value, 2);
 }
 
 function signedBps(value: string): string {

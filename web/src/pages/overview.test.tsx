@@ -889,3 +889,39 @@ it("点击顶部脉搏胶囊可直达对应业务页并显示返回总览条，�
   expect(await screen.findByRole("button", { name: /待确认.*1/ })).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByRole("link", { name: /返回 总览/ })).toBeInTheDocument();
 });
+
+it("当前持仓表格按券商习惯将高精度涨跌幅四舍五入保留两位小数展示", async () => {
+  window.location.hash = "";
+  vi.spyOn(api, "status").mockResolvedValue(HEALTHY_STATUS);
+  vi.spyOn(api, "plans").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "overview").mockResolvedValue(ANALYTICS_OVERVIEW);
+  vi.spyOn(api, "overviewBuys").mockResolvedValue({ items: BUY_RECORDS, total: BUY_RECORDS.length, refreshed_at: NOW });
+  vi.spyOn(api, "overviewPositions").mockResolvedValue({
+    items: [
+      {
+        ...OPEN_POSITIONS[0],
+        change_pct: "2.270829854733678410419101700",
+        unrealized_pnl_pct: "18.302622938154285935",
+      },
+      {
+        ...OPEN_POSITIONS[0],
+        security: { market: "SH", code: "600519", name: "贵州茅台" },
+        change_pct: "0.755269980836433322060647100",
+        unrealized_pnl_pct: "-0.004",
+      },
+    ],
+    total: 2,
+    refreshed_at: NOW,
+  });
+
+  renderApp();
+
+  const detailSection = await screen.findByRole("region", { name: "交易收益明细分析" });
+  fireEvent.click(within(detailSection).getByRole("tab", { name: /当前持仓/ }));
+
+  expect(await within(detailSection).findByText("+2.27%")).toBeInTheDocument();
+  expect(within(detailSection).getByText("+18.30%")).toBeInTheDocument();
+  expect(within(detailSection).getByText("+0.76%")).toBeInTheDocument();
+  expect(within(detailSection).getByText("0.00%")).toBeInTheDocument();
+  expect(within(detailSection).queryByText(/2\.2708/)).not.toBeInTheDocument();
+});

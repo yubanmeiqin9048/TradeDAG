@@ -54,6 +54,47 @@ export function yuan(value: string | null | undefined): string {
   return decimal(value, 2);
 }
 
+/**
+ * 十进制字符串精确四舍五入（ROUND_HALF_UP，基于 BigInt，无浮点误差）并按千分位分组。
+ * 四舍五入归零后不保留负号（如 -0.004 保留 2 位 -> 0.00）。
+ */
+export function roundDecimal(value: string | null | undefined, places = 2): string {
+  if (value === null || value === undefined || value === "") return UNKNOWN;
+  const match = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(value.trim());
+  if (!match) return value;
+  const [, rawSign, intRaw, fracRaw = ""] = match;
+  const safePlaces = Math.max(0, Math.floor(places));
+
+  let magnitude: bigint;
+  if (fracRaw.length <= safePlaces) {
+    magnitude = BigInt(intRaw + fracRaw.padEnd(safePlaces, "0"));
+  } else {
+    const keep = fracRaw.slice(0, safePlaces);
+    const nextDigit = Number(fracRaw[safePlaces]);
+    magnitude = BigInt(intRaw + keep) + (nextDigit >= 5 ? 1n : 0n);
+  }
+
+  const sign = rawSign === "-" && magnitude > 0n ? "-" : "";
+  const digits = magnitude.toString().padStart(safePlaces + 1, "0");
+  const intPart = safePlaces > 0 ? digits.slice(0, -safePlaces) : digits;
+  const fracPart = safePlaces > 0 ? digits.slice(-safePlaces) : "";
+  const grouped = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `${sign}${grouped}${fracPart ? `.${fracPart}` : ""}`;
+}
+
+/**
+ * 券商风格涨跌幅 / 收益率百分比：精确四舍五入保留固定小数位（默认 2 位），
+ * 正数带 `+`，负数带 `-`，归零后显示无符号 `0.00%`。
+ */
+export function signedPercent(value: string | null | undefined, places = 2): string {
+  if (value === null || value === undefined || value === "") return UNKNOWN;
+  const rounded = roundDecimal(value, places);
+  if (!/^-?[\d,]+(?:\.\d+)?$/.test(rounded)) return `${rounded}%`;
+  const isZero = /^0+(?:\.0+)?$/.test(rounded.replace(/,/g, ""));
+  if (isZero || rounded.startsWith("-")) return `${rounded}%`;
+  return `+${rounded}%`;
+}
+
 export function shares(value: number | null | undefined): string {
   return value === null || value === undefined ? UNKNOWN : value.toLocaleString("zh-CN");
 }

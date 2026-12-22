@@ -58,7 +58,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { useEnvironmentFilter } from "@/hooks/use-environment-filter";
 import { isNonZeroDecimal, isPositiveDecimal, signedYuan } from "@/lib/decimal";
-import { decimal, shares, shortId, yuan } from "@/lib/format";
+import { decimal, roundDecimal, shares, shortId, signedPercent, yuan } from "@/lib/format";
 import { refetchAll, workbenchQueryOptions } from "@/lib/query";
 import { useOrigin } from "@/lib/return-link";
 import { cn } from "@/lib/utils";
@@ -112,10 +112,15 @@ function pnlToneClass(value: string | null | undefined): string {
 }
 
 function signedPct(value: string): string {
-  const trimmed = value.trim();
-  const formatted = decimal(trimmed, 2);
-  if (!isNonZeroDecimal(trimmed)) return `${formatted}%`;
-  return trimmed.startsWith("-") ? `${formatted}%` : `+${formatted}%`;
+  return signedPercent(value, 2);
+}
+
+function pctToneClass(value: string | null | undefined): string {
+  if (!value) return "text-muted-foreground";
+  const formatted = signedPercent(value, 2);
+  if (formatted.startsWith("+")) return "text-gain-fg";
+  if (formatted.startsWith("-")) return "text-loss-fg";
+  return "text-muted-foreground";
 }
 
 function buyStatusBadge(status: OverviewBuyPerformance["status"]): { label: string; tone: "live" | "warn" | "mute" } {
@@ -885,7 +890,7 @@ export function OverviewPage() {
                       {isNonZeroDecimal(summary.max_drawdown) ? `-${yuan(summary.max_drawdown)} 元` : "0.00 元"}
                     </span>
                     {summary.max_drawdown_pct && isNonZeroDecimal(summary.max_drawdown_pct) && (
-                      <span className="text-2xs">(-{decimal(summary.max_drawdown_pct, 2)}%)</span>
+                      <span className="text-2xs">(-{roundDecimal(summary.max_drawdown_pct, 2)}%)</span>
                     )}
                     {summary.max_drawdown_days > 0 && (
                       <span className="text-2xs text-faint">{summary.max_drawdown_days}日</span>
@@ -1392,7 +1397,7 @@ function OpenPositionsTable({ items }: { items: readonly OverviewOpenPosition[] 
                   <>
                     <span className="text-foreground">{decimal(pos.last_price, 2)}</span>
                     {pos.change_pct != null && (
-                      <span className={cn("ml-1 text-2xs", pnlToneClass(pos.change_pct))}>
+                      <span className={cn("ml-1 text-2xs", pctToneClass(pos.change_pct))}>
                         {signedPct(pos.change_pct)}
                       </span>
                     )}

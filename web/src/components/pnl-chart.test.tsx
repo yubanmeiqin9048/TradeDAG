@@ -1,0 +1,105 @@
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { OverviewDailyPnl } from "@/api/resources";
+
+import { PnlChart } from "./pnl-chart";
+
+const SAMPLE_CURVE: OverviewDailyPnl[] = [
+  {
+    trading_date: "2026-12-18",
+    realized_pnl: "0.00",
+    cumulative_pnl: "0.00",
+    drawdown: "0.00",
+    drawdown_pct: null,
+    cumulative_return_pct: "0.00",
+    buy_count: 1,
+    sell_count: 0,
+    win_count: 0,
+    loss_count: 0,
+    turnover: "10000.00",
+    fees: "5.00",
+  },
+  {
+    trading_date: "2026-12-21",
+    realized_pnl: "2034.85",
+    cumulative_pnl: "2034.85",
+    drawdown: "0.00",
+    drawdown_pct: null,
+    cumulative_return_pct: "2.03",
+    buy_count: 0,
+    sell_count: 1,
+    win_count: 1,
+    loss_count: 0,
+    turnover: "20000.00",
+    fees: "15.00",
+  },
+  {
+    trading_date: "2026-12-22",
+    realized_pnl: "-993.10",
+    cumulative_pnl: "1041.75",
+    drawdown: "993.10",
+    drawdown_pct: "0.971234",
+    cumulative_return_pct: "1.04175",
+    buy_count: 1,
+    sell_count: 0,
+    win_count: 0,
+    loss_count: 1,
+    turnover: "18452.00",
+    fees: "1.55",
+  },
+];
+
+afterEach(() => {
+  cleanup();
+});
+
+describe("PnlChart", () => {
+  it("悬停切换峰值日与回撤日时固定两行信息栏且回撤占位不消失", () => {
+    const { container } = render(<PnlChart data={SAMPLE_CURVE} mode="cumulative" />);
+
+    expect(screen.getByText("2026-12-22")).toBeInTheDocument();
+    expect(screen.getByText("(+1.04%)")).toBeInTheDocument();
+    expect(screen.getByText("(-0.97%)")).toBeInTheDocument();
+
+    const peakHit = container.querySelector('rect[data-hit-date="2026-12-21"]');
+    expect(peakHit).not.toBeNull();
+    fireEvent.mouseEnter(peakHit!);
+
+    expect(screen.getByText("2026-12-21")).toBeInTheDocument();
+    expect(screen.getByText("距峰回撤 0.00 元")).toBeInTheDocument();
+
+    const svg = screen.getByRole("img", { name: "累计已实现收益曲线" });
+    fireEvent.mouseLeave(svg);
+    expect(screen.getByText("2026-12-22")).toBeInTheDocument();
+  });
+
+  it("折线与柱状图模式下命中矩形严格无缝不重叠且不越出绘图区", () => {
+    for (const mode of ["cumulative", "daily", "drawdown"] as const) {
+      const { container, unmount } = render(<PnlChart data={SAMPLE_CURVE} mode={mode} />);
+      const rects = [...container.querySelectorAll<SVGRectElement>("rect[data-hit-date]")];
+      expect(rects).toHaveLength(SAMPLE_CURVE.length);
+
+      let prevRight = 58;
+      for (const rect of rects) {
+        const x = Number(rect.getAttribute("x"));
+        const w = Number(rect.getAttribute("width"));
+        expect(x).toBeCloseTo(prevRight, 5);
+        expect(w).toBeGreaterThan(0);
+        prevRight = x + w;
+      }
+      expect(prevRight).toBeCloseTo(664, 5);
+      unmount();
+    }
+  });
+
+  it("点击命中矩形触发日期下钻回调", () => {
+    const onSelect = vi.fn();
+    const { container } = render(<PnlChart data={SAMPLE_CURVE} mode="cumulative" onSelectDate={onSelect} />);
+
+    const hit = container.querySelector('rect[data-hit-date="2026-12-21"]');
+    expect(hit).not.toBeNull();
+    fireEvent.click(hit!);
+    expect(onSelect).toHaveBeenCalledWith("2026-12-21");
+  });
+});

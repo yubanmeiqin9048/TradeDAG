@@ -4,7 +4,7 @@ import { useId, useMemo, useState } from "react";
 import type { OverviewDailyPnl } from "@/api/resources";
 import { EmptyState } from "@/components/ui/empty-state";
 import { isNonZeroDecimal, isPositiveDecimal, signedYuan } from "@/lib/decimal";
-import { decimal, yuan } from "@/lib/format";
+import { roundDecimal, signedPercent, yuan } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 export type PnlChartMode = "cumulative" | "daily" | "drawdown";
@@ -38,10 +38,7 @@ function pnlClass(value: string): string {
 }
 
 function signedPct(value: string): string {
-  const trimmed = value.trim();
-  const formatted = decimal(trimmed, 2);
-  if (!isNonZeroDecimal(trimmed)) return `${formatted}%`;
-  return trimmed.startsWith("-") ? `${formatted}%` : `+${formatted}%`;
+  return signedPercent(value, 2);
 }
 
 export function PnlChart({
@@ -129,14 +126,23 @@ export function PnlChart({
 
   const barStep = PLOT_W / Math.max(points.length, 1);
   const barWidth = Math.max(4, Math.min(28, barStep * 0.56));
+  const hitBounds = (idx: number): { x: number; width: number } => {
+    if (points.length === 1) return { x: PAD_L, width: PLOT_W };
+    if (mode === "daily") {
+      return { x: PAD_L + barStep * idx, width: barStep };
+    }
+    const left = idx === 0 ? PAD_L : (xOf(idx - 1) + xOf(idx)) / 2;
+    const right = idx === points.length - 1 ? PAD_L + PLOT_W : (xOf(idx) + xOf(idx + 1)) / 2;
+    return { x: left, width: Math.max(1, right - left) };
+  };
 
   const ariaLabel =
     mode === "cumulative" ? "累计已实现收益曲线" : mode === "daily" ? "每日已实现盈亏柱状图" : "累计收益水下回撤曲线";
 
   return (
     <div className="flex flex-col">
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-b border-border-soft bg-inset/45 px-4 py-2 text-2xs sm:px-5">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono tabular-nums">
+      <div className="flex flex-col gap-1 border-b border-border-soft bg-inset/45 px-4 py-2 text-2xs sm:px-5">
+        <div className="flex h-4 items-center gap-x-4 overflow-hidden whitespace-nowrap font-mono tabular-nums">
           <span className="font-semibold text-foreground">{active.trading_date}</span>
           <span className="text-faint">
             当日已实现{" "}
@@ -152,21 +158,25 @@ export function PnlChart({
               </span>
             )}
           </span>
-          {isNonZeroDecimal(active.drawdown) && (
-            <span className="text-faint">
+        </div>
+        <div className="flex h-4 items-center justify-between gap-x-4 overflow-hidden whitespace-nowrap font-mono text-faint tabular-nums">
+          <div className="flex items-center gap-3">
+            <span>
+              买 {active.buy_count} · 平 {active.sell_count}
+            </span>
+            <span>额 {yuan(active.turnover)}</span>
+            <span>费 {yuan(active.fees)}</span>
+          </div>
+          {isNonZeroDecimal(active.drawdown) ? (
+            <span>
               距峰回撤 <b className="font-semibold text-loss-fg">-{yuan(active.drawdown)}</b> 元
               {active.drawdown_pct && (
-                <span className="ml-1 text-loss-fg">(-{decimal(active.drawdown_pct, 2)}%)</span>
+                <span className="ml-1 text-loss-fg">(-{roundDecimal(active.drawdown_pct, 2)}%)</span>
               )}
             </span>
+          ) : (
+            <span>距峰回撤 0.00 元</span>
           )}
-        </div>
-        <div className="flex items-center gap-3 font-mono text-faint tabular-nums">
-          <span>
-            买 {active.buy_count} · 平 {active.sell_count}
-          </span>
-          <span>额 {yuan(active.turnover)}</span>
-          <span>费 {yuan(active.fees)}</span>
         </div>
       </div>
 
@@ -185,111 +195,136 @@ export function PnlChart({
             </linearGradient>
           </defs>
 
-          {yTicks.map((tick, idx) => {
-            const y = yOf(tick);
-            const isZero = Math.abs(tick) < 0.001;
-            return (
-              <g key={idx}>
+          <g className="pointer-events-none">
+            {yTicks.map((tick, idx) => {
+              const y = yOf(tick);
+              const isZero = Math.abs(tick) < 0.001;
+              return (
+                <g key={idx}>
+                  <line
+                    x1={PAD_L}
+                    y1={y}
+                    x2={VIEW_W - PAD_R}
+                    y2={y}
+                    stroke={isZero ? "var(--border)" : "var(--border-soft)"}
+                    strokeWidth={isZero ? 1 : 0.75}
+                    strokeDasharray={isZero ? undefined : "3 3"}
+                  />
+                  <text
+                    x={PAD_L - 8}
+                    y={y + 3.5}
+                    textAnchor="end"
+                    fill="var(--faint)"
+                    fontSize="10"
+                    fontFamily="var(--font-mono)"
+                  >
+                    {isZero ? "0" : compactAxisYuan(tick)}
+                  </text>
+                </g>
+              );
+            })}
+
+            {mode !== "daily" ? (
+              <>
+                {areaPath && <path d={areaPath} fill={`url(#${gradId})`} />}
+                {points.length > 1 && (
+                  <path
+                    d={linePath}
+                    fill="none"
+                    stroke={lineColor}
+                    strokeWidth={2}
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                  />
+                )}
                 <line
-                  x1={PAD_L}
-                  y1={y}
-                  x2={VIEW_W - PAD_R}
-                  y2={y}
-                  stroke={isZero ? "var(--border)" : "var(--border-soft)"}
-                  strokeWidth={isZero ? 1 : 0.75}
-                  strokeDasharray={isZero ? undefined : "3 3"}
+                  x1={xOf(activeIdx)}
+                  y1={PAD_T}
+                  x2={xOf(activeIdx)}
+                  y2={PAD_T + PLOT_H}
+                  stroke="var(--border)"
+                  strokeWidth={1}
+                  strokeDasharray="2 2"
                 />
+                {points.map((p, idx) => {
+                  const isAct = idx === activeIdx;
+                  if (!isAct && points.length > 24) return null;
+                  return (
+                    <circle
+                      key={p.raw.trading_date}
+                      cx={xOf(idx)}
+                      cy={seriesY(p)}
+                      r={isAct ? 4 : 2.2}
+                      fill={isAct ? lineColor : "var(--card)"}
+                      stroke={lineColor}
+                      strokeWidth={isAct ? 2 : 1.5}
+                    />
+                  );
+                })}
+              </>
+            ) : (
+              points.map((p, idx) => {
+                const cx = points.length === 1 ? PAD_L + PLOT_W / 2 : PAD_L + barStep * idx + barStep / 2;
+                const y = yOf(p.day);
+                const barH = Math.max(Math.abs(y - zeroY), p.day === 0 ? 1.5 : 2.5);
+                const barY = p.day >= 0 ? Math.min(y, zeroY - barH) : zeroY;
+                const isAct = idx === activeIdx;
+                const fill = p.day > 0 ? "var(--gain)" : p.day < 0 ? "var(--loss)" : "var(--border)";
+                return (
+                  <rect
+                    key={p.raw.trading_date}
+                    x={cx - barWidth / 2}
+                    y={barY}
+                    width={barWidth}
+                    height={barH}
+                    rx={2}
+                    fill={fill}
+                    fillOpacity={isAct ? 1 : 0.72}
+                  />
+                );
+              })
+            )}
+
+            {xLabelIndices.map((idx) => {
+              const p = points[idx]!;
+              const cx =
+                mode === "daily"
+                  ? points.length === 1
+                    ? PAD_L + PLOT_W / 2
+                    : PAD_L + barStep * idx + barStep / 2
+                  : xOf(idx);
+              return (
                 <text
-                  x={PAD_L - 8}
-                  y={y + 3.5}
-                  textAnchor="end"
+                  key={`x-${p.raw.trading_date}`}
+                  x={cx}
+                  y={VIEW_H - 6}
+                  textAnchor={
+                    idx === 0 && points.length > 1
+                      ? "start"
+                      : idx === points.length - 1 && points.length > 1
+                        ? "end"
+                        : "middle"
+                  }
                   fill="var(--faint)"
                   fontSize="10"
                   fontFamily="var(--font-mono)"
                 >
-                  {isZero ? "0" : compactAxisYuan(tick)}
+                  {shortDate(p.raw.trading_date)}
                 </text>
-              </g>
-            );
-          })}
-
-          {mode !== "daily" ? (
-            <>
-              {areaPath && <path d={areaPath} fill={`url(#${gradId})`} />}
-              {points.length > 1 && (
-                <path
-                  d={linePath}
-                  fill="none"
-                  stroke={lineColor}
-                  strokeWidth={2}
-                  strokeLinejoin="round"
-                  strokeLinecap="round"
-                />
-              )}
-              <line
-                x1={xOf(activeIdx)}
-                y1={PAD_T}
-                x2={xOf(activeIdx)}
-                y2={PAD_T + PLOT_H}
-                stroke="var(--border)"
-                strokeWidth={1}
-                strokeDasharray="2 2"
-              />
-              {points.map((p, idx) => {
-                const isAct = idx === activeIdx;
-                if (!isAct && points.length > 24) return null;
-                return (
-                  <circle
-                    key={p.raw.trading_date}
-                    cx={xOf(idx)}
-                    cy={seriesY(p)}
-                    r={isAct ? 4 : 2.2}
-                    fill={isAct ? lineColor : "var(--card)"}
-                    stroke={lineColor}
-                    strokeWidth={isAct ? 2 : 1.5}
-                  />
-                );
-              })}
-            </>
-          ) : (
-            points.map((p, idx) => {
-              const cx = points.length === 1 ? PAD_L + PLOT_W / 2 : PAD_L + barStep * idx + barStep / 2;
-              const y = yOf(p.day);
-              const barH = Math.max(Math.abs(y - zeroY), p.day === 0 ? 1.5 : 2.5);
-              const barY = p.day >= 0 ? Math.min(y, zeroY - barH) : zeroY;
-              const isAct = idx === activeIdx;
-              const fill = p.day > 0 ? "var(--gain)" : p.day < 0 ? "var(--loss)" : "var(--border)";
-              return (
-                <rect
-                  key={p.raw.trading_date}
-                  x={cx - barWidth / 2}
-                  y={barY}
-                  width={barWidth}
-                  height={barH}
-                  rx={2}
-                  fill={fill}
-                  fillOpacity={isAct ? 1 : 0.72}
-                />
               );
-            })
-          )}
+            })}
+          </g>
 
           {points.map((p, idx) => {
-            const cx =
-              mode === "daily"
-                ? points.length === 1
-                  ? PAD_L + PLOT_W / 2
-                  : PAD_L + barStep * idx + barStep / 2
-                : xOf(idx);
-            const hitW =
-              points.length === 1 ? PLOT_W : PLOT_W / Math.max(points.length - (mode === "daily" ? 0 : 1), 1);
+            const { x, width } = hitBounds(idx);
             return (
               <rect
                 key={`hit-${p.raw.trading_date}`}
-                x={Math.max(PAD_L, cx - hitW / 2)}
-                y={PAD_T}
-                width={hitW}
-                height={PLOT_H}
+                data-hit-date={p.raw.trading_date}
+                x={x}
+                y={0}
+                width={width}
+                height={VIEW_H}
                 fill="transparent"
                 className="cursor-pointer"
                 onMouseEnter={() => setHoveredIdx(idx)}
@@ -298,35 +333,6 @@ export function PnlChart({
                   onSelectDate?.(p.raw.trading_date);
                 }}
               />
-            );
-          })}
-
-          {xLabelIndices.map((idx) => {
-            const p = points[idx]!;
-            const cx =
-              mode === "daily"
-                ? points.length === 1
-                  ? PAD_L + PLOT_W / 2
-                  : PAD_L + barStep * idx + barStep / 2
-                : xOf(idx);
-            return (
-              <text
-                key={`x-${p.raw.trading_date}`}
-                x={cx}
-                y={VIEW_H - 6}
-                textAnchor={
-                  idx === 0 && points.length > 1
-                    ? "start"
-                    : idx === points.length - 1 && points.length > 1
-                      ? "end"
-                      : "middle"
-                }
-                fill="var(--faint)"
-                fontSize="10"
-                fontFamily="var(--font-mono)"
-              >
-                {shortDate(p.raw.trading_date)}
-              </text>
             );
           })}
         </svg>
