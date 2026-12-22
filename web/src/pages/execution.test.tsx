@@ -730,3 +730,56 @@ it("切换筛选后 URL 保留 filter，Esc 取消选中", async () => {
   fireEvent.keyDown(document.body, { key: "Escape" });
   await waitFor(() => expect(window.location.hash).toBe("#/execution"));
 });
+
+it("全部成交时原单进度条仍跟随买卖方向色而不使用绿色", async () => {
+  const buyPlan: Plan = { ...SAMPLE_PLAN, plan_id: "plan-full-buy", side: "buy", shares: 300 };
+  const sellPlan: Plan = { ...SAMPLE_PLAN, plan_id: "plan-full-sell", side: "sell", action: "sell", shares: 300 };
+  const buyOrder: Order = {
+    order_id: "ord-full-buy",
+    plan_id: buyPlan.plan_id,
+    send_state: "terminal_received",
+    acceptance: "accepted",
+    termination: "filled",
+    cancel_state: "none",
+    reconciliation: "reconciled",
+    external_order_id: "00901",
+    filled_shares: 300,
+    filled_amount: "30000.00",
+    calculated_fee: "12.50",
+    environment: "live",
+  };
+  const sellOrder: Order = {
+    ...buyOrder,
+    order_id: "ord-full-sell",
+    plan_id: sellPlan.plan_id,
+    external_order_id: "00902",
+  };
+  vi.spyOn(api, "orders").mockResolvedValue({ ...EMPTY_PAGE, items: [buyOrder, sellOrder], total: 2 });
+  vi.spyOn(api, "orderSummary").mockResolvedValue({
+    total: 2, needs_evidence: 0, tracking: 0, reconciled: 2, possibly_sent: 0, refreshed_at: NOW,
+  });
+  vi.spyOn(api, "plan").mockImplementation(async (planId) => (planId === sellPlan.plan_id ? sellPlan : buyPlan));
+  vi.spyOn(api, "units").mockResolvedValue(EMPTY_PAGE);
+  vi.spyOn(api, "fills").mockResolvedValue(EMPTY_PAGE);
+  vi.spyOn(api, "evidence").mockResolvedValue(EMPTY_PAGE);
+
+  render(<ExecutionPage />);
+
+  const getIndicatorClass = () => {
+    const bar = screen.getByRole("progressbar", { name: "成交进度" });
+    return bar.firstElementChild?.firstElementChild?.className ?? "";
+  };
+
+  await waitFor(() => {
+    const cls = getIndicatorClass();
+    expect(cls).toContain("bg-buy");
+    expect(cls).not.toContain("bg-ok");
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: /00902/ }));
+  await waitFor(() => {
+    const cls = getIndicatorClass();
+    expect(cls).toContain("bg-sell");
+    expect(cls).not.toContain("bg-ok");
+  });
+});

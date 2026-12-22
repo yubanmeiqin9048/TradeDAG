@@ -409,9 +409,7 @@ export function OrderDetail({
                 <Progress
                   value={fillRatio ?? 0}
                   aria-label="成交进度"
-                  indicatorClassName={
-                    order.filled_shares >= p.shares ? "bg-ok" : p.side === "buy" ? "bg-buy" : "bg-sell"
-                  }
+                  indicatorClassName={p.side === "buy" ? "bg-buy" : "bg-sell"}
                 />
                 <p className="mt-1 font-mono text-[11px] text-faint">
                   计划 {shares(p.shares)} 股
