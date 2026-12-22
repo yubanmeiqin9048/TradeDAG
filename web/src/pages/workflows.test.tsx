@@ -3241,3 +3241,199 @@ it("工作流工作室顶栏在窄容器下支持折行，提交许可胶囊不�
   expect(batchBtn.className).toContain("overflow-hidden");
   expect(batchBtn.closest("header")?.className).toContain("flex-wrap");
 });
+
+it("未选轮次时点击任意非入口节点打开只读节点检视栏，高亮上下游链路并支持跳转编辑该节点", async () => {
+  const wf = {
+    workflow_id: "w-node-preview",
+    name: "全节点检视策略",
+    revision_id: "rev-cur",
+    paused: false,
+    live_authorized: true,
+    simulated_authorized: false,
+    archived: false,
+    entry_count: 1,
+    live_authorized_entries: 1,
+    simulated_authorized_entries: 0,
+    running_entries: 1,
+    run_state: "running" as const,
+    has_draft: false,
+  };
+  const unit: NodeCatalog["units"][number] = {
+    unit_id: "u-main",
+    config: { name: "实盘主仓", max_holdings: 4, max_single_position_pct: "0.3" },
+    archived: false,
+    cash: "100000.00",
+    reserved_cash: "20000.00",
+    environment: "live",
+    submission_paused: false,
+    occupied_holding_quota: 2,
+    blockers: [],
+  };
+  const latestRun: Run = {
+    run_id: "run-cur-1",
+    workflow_id: wf.workflow_id,
+    revision_id: "rev-cur",
+    entry_id: "trg-1",
+    node_ids: ["src-1", "buy-1"],
+    run_seconds: 300,
+    result_seconds: 60,
+    plan_seconds: 60,
+    status: "succeeded",
+    trigger_id: "trig-cur-1",
+    scheduled_at: null,
+    chain_path: [],
+    started_at: NOW,
+    ended_at: NOW,
+    deadline: NOW,
+    details_pruned: false,
+  };
+  const empty = { items: [], total: 0, refreshed_at: NOW };
+  vi.spyOn(api, "workflows").mockResolvedValue({ items: [wf], total: 1, refreshed_at: NOW });
+  vi.spyOn(api, "nodeTypes").mockResolvedValue([
+    { kind: "trigger", name: "触发入口", category: "trigger", input_types: [], ports: [] },
+    { kind: "source", name: "选股来源", category: "fetch", input_types: [], ports: [] },
+    { kind: "trade", name: "交易", category: "action", input_types: [], ports: [] },
+    { kind: "take", name: "截取", category: "process", input_types: [], ports: [] },
+  ]);
+  vi.spyOn(api, "units").mockResolvedValue({ items: [unit], total: 1, refreshed_at: NOW });
+  vi.spyOn(api, "strategies").mockResolvedValue(CATALOG.strategies);
+  vi.spyOn(api, "watchlists").mockResolvedValue([]);
+  vi.spyOn(api, "formulas").mockResolvedValue(empty);
+  vi.spyOn(api, "workflowRuns").mockResolvedValue({ items: [latestRun], total: 1, refreshed_at: NOW });
+  vi.spyOn(api, "entries").mockResolvedValue({
+    items: [entryControl("trg-1")],
+    total: 1,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "runResults").mockResolvedValue({
+    items: [
+      {
+        result_id: "res-buy-1",
+        run_id: latestRun.run_id,
+        node_id: "buy-1",
+        status: "succeeded",
+        total: 2,
+        skipped_total: 0,
+        input_total: 3,
+        deadline: NOW,
+        inputs: [],
+        snapshot_ids: [],
+        set_stats: [],
+        problem: null,
+        submission_problem: null,
+        ports: [],
+      },
+    ],
+    total: 1,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "workflowDraft").mockResolvedValue({ workflow_id: wf.workflow_id, draft_version: 0, draft: null });
+  vi.spyOn(api, "inspectGraph").mockResolvedValue({ valid: true, issues: [], warnings: [] });
+  vi.spyOn(api, "revision").mockResolvedValue({
+    workflow_id: wf.workflow_id,
+    revision_id: "rev-cur",
+    graph: {
+      nodes: [
+        {
+          node_id: "trg-1",
+          x: 0,
+          y: 0,
+          enabled: true,
+          name: "",
+          config: {
+            kind: "trigger",
+            name: "早盘入口",
+            schedule: { mode: "manual" },
+            run_seconds: 300,
+            result_seconds: 60,
+            plan_seconds: 60,
+          },
+        },
+        {
+          node_id: "src-1",
+          x: 240,
+          y: 0,
+          enabled: true,
+          name: "龙头池来源",
+          config: { kind: "source", plugin_id: "niulai", strategy_id: "auction_long" },
+        },
+        {
+          node_id: "buy-1",
+          x: 480,
+          y: 0,
+          enabled: true,
+          name: "主仓开仓",
+          config: {
+            kind: "trade",
+            action: "buy",
+            unit_scope: "fixed",
+            unit_ids: ["u-main"],
+            sizing: { mode: "remaining_quota", direction: "both", min_delta_unit: "amount" },
+            max_buy_count: 2,
+            rule: RULE,
+          },
+        },
+        {
+          node_id: "orphan-1",
+          x: 240,
+          y: 220,
+          enabled: true,
+          name: "闲置截取",
+          config: { kind: "take", count: 5 },
+        },
+      ],
+      edges: [
+        {
+          edge_id: "e1",
+          source_node_id: "trg-1",
+          source_port_id: "start",
+          target_node_id: "src-1",
+          target_port_id: "start",
+          kind: "start",
+        },
+        {
+          edge_id: "e2",
+          source_node_id: "src-1",
+          source_port_id: "out",
+          target_node_id: "buy-1",
+          target_port_id: "in",
+          kind: "data",
+        },
+      ],
+    },
+  });
+
+  renderPage(<WorkflowsPage />);
+  await screen.findByRole("region", { name: "当前修订画布" });
+
+  const buyCard = document.querySelector('[data-canvas-node="buy-1"]') as HTMLElement;
+  const orphanCard = document.querySelector('[data-canvas-node="orphan-1"]') as HTMLElement;
+  expect(buyCard).not.toBeNull();
+  expect(orphanCard).not.toBeNull();
+
+  fireEvent.pointerDown(buyCard, { button: 0, clientX: 20, clientY: 20 });
+  fireEvent.pointerUp(buyCard, { button: 0, clientX: 20, clientY: 20 });
+
+  const inspector = within(await screen.findByRole("complementary", { name: "节点检视栏" }));
+  expect(inspector.getByText("主仓开仓")).toBeInTheDocument();
+  expect(inspector.getByText("按剩余持股名额分配可用资金")).toBeInTheDocument();
+  expect(inspector.getByText("本次买入上限：最多 2 只")).toBeInTheDocument();
+  expect(inspector.getByText("实盘主仓")).toBeInTheDocument();
+  expect(inspector.getByText("可用 80,000.00 元")).toBeInTheDocument();
+  expect(inspector.getByText("名额 2/4")).toBeInTheDocument();
+  expect(await inspector.findByText("买入意图 2")).toBeInTheDocument();
+
+  // 画布同步高亮所属上下游链路，无关孤立节点降透
+  expect(buyCard).toHaveAttribute("data-path-active", "true");
+  expect(orphanCard).toHaveAttribute("data-path-dimmed", "true");
+
+  // 点击上游节点按钮直接切换检视对象
+  fireEvent.click(inspector.getByRole("button", { name: /龙头池来源/ }));
+  expect(await inspector.findByText("Niulai")).toBeInTheDocument();
+  expect(inspector.getByText("竞价长龙")).toBeInTheDocument();
+
+  // 点击「编辑节点」进入编辑图并预选该节点
+  fireEvent.click(inspector.getByRole("button", { name: "编辑节点" }));
+  expect(await screen.findByRole("button", { name: "保存为新修订" })).toBeInTheDocument();
+  expect(screen.getByDisplayValue("龙头池来源")).toBeInTheDocument();
+});

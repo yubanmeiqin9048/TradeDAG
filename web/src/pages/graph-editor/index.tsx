@@ -233,6 +233,7 @@ export function GraphEditor({
   wf,
   revision,
   nodeTypes,
+  initialNodeId,
   onSaved,
   onClose,
   leaveGuard,
@@ -240,6 +241,8 @@ export function GraphEditor({
   wf: Workflow;
   revision: Revision;
   nodeTypes: NodeType[];
+  /** 从预览态「编辑节点」跳入时预选并聚焦的节点。 */
+  initialNodeId?: string;
   onSaved: () => void;
   onClose: () => void;
   leaveGuard?: RefObject<LeaveGuard | null>;
@@ -295,7 +298,19 @@ export function GraphEditor({
 
   const canvasRef = useRef<CanvasHandle>(null);
   const clipboardRef = useRef<{ nodes: DraftNode[]; edges: Edge[]; pasteCount: number } | null>(null);
-  const [sel, setSel] = useState<Selection>();
+  const [sel, setSel] = useState<Selection>(() =>
+    initialNodeId && base.nodes.some((n) => n.node_id === initialNodeId)
+      ? { node: initialNodeId }
+      : undefined,
+  );
+  const initialFocusDoneRef = useRef(false);
+  useEffect(() => {
+    if (!initialNodeId || initialFocusDoneRef.current) return;
+    if (!graph.nodes.some((n) => n.node_id === initialNodeId)) return;
+    initialFocusDoneRef.current = true;
+    setSel({ node: initialNodeId });
+    canvasRef.current?.focusNode(initialNodeId);
+  }, [initialNodeId, graph.nodes]);
   type InsertNodeOpts = {
     connectFrom?: string;
     sourcePortId?: string;

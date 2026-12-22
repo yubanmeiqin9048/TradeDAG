@@ -218,11 +218,12 @@ export function watchlistsQueryOptions(options?: { enabled?: boolean }) {
   });
 }
 
-export function formulasListQueryOptions(limit = 500) {
+export function formulasListQueryOptions(limit = 500, options?: { enabled?: boolean }) {
   return workbenchQueryOptions<Page<Definition>>({
     queryKey: queryKeys.formulas.list(limit),
     queryFn: (signal) => api.formulas({ limit }, signal),
     topics: ["formulas"],
+    ...options,
   });
 }
 

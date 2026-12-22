@@ -34,8 +34,8 @@ export function fillsSearch(query: Query): Scope & { order_id?: string } {
   return { ...scope(query), order_id: text(query.order_id) };
 }
 
-export function workflowSearch(query: Query): { status?: "running" } {
-  return { status: choice(query.status, ["running"]) };
+export function workflowSearch(query: Query): { status?: "running"; node?: string } {
+  return { status: choice(query.status, ["running"]), node: text(query.node) };
 }
 
 export function parseSearch(raw: string) {

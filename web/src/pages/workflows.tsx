@@ -36,6 +36,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } 
 import { ApiError } from "@/api/client";
 import {
   allWorkflowsQueryOptions,
+  formulasListQueryOptions,
   nodeTypesQueryOptions,
   queryKeys,
   revisionQueryOptions,
@@ -140,6 +141,7 @@ import {
   summarizeWorkflowEntries,
   type WorkflowTriggerSummary,
 } from "@/lib/entry-summary";
+import { computeNodeLineage } from "@/lib/node-preview";
 import { nodeSummary, SET_LABEL, SORT_LABEL, strategyLabel, unitLabel, unitLabelWithType, watchlistLabel, type SummaryCatalog } from "@/lib/node-summary";
 import { routeSummary } from "@/lib/route-rules";
 import {
@@ -173,6 +175,7 @@ import {
   type PortStatOverlay,
   type TriggerNodeOverlay,
 } from "./graph-editor/canvas";
+import { NodePreviewInspector } from "./workflows/node-preview-inspector";
 
 const scheduleText = formatScheduleFull;
 const skipReason = formatSkipReason;
@@ -285,10 +288,11 @@ function TriggerHoverPreview({ summary }: { summary: WorkflowTriggerSummary }) {
 
 function useWorkflowNavigation() {
   const navigate = useNavigate();
-  return (workflowId: string, runId?: string, edit = false) => {
-    if (edit) void navigate({ to: "/workflows/$workflowId/edit", params: { workflowId }, search: true });
-    else if (runId) void navigate({ to: "/workflows/$workflowId/runs/$runId", params: { workflowId, runId }, search: true });
-    else void navigate({ to: "/workflows/$workflowId", params: { workflowId }, search: true });
+  return (workflowId: string, runId?: string, edit = false, nodeId?: string) => {
+    const search = (prev: Record<string, unknown>) => ({ ...prev, node: nodeId });
+    if (edit) void navigate({ to: "/workflows/$workflowId/edit", params: { workflowId }, search });
+    else if (runId) void navigate({ to: "/workflows/$workflowId/runs/$runId", params: { workflowId, runId }, search });
+    else void navigate({ to: "/workflows/$workflowId", params: { workflowId }, search });
   };
 }
 
@@ -322,7 +326,7 @@ export function WorkflowsPage() {
   const run = useMatch({ from: "/workflows/$workflowId/runs/$runId", shouldThrow: false });
   const editor = useMatch({ from: "/workflows/$workflowId/edit", shouldThrow: false });
   const link = { workflow: workflow?.params.workflowId, run: run?.params.runId, edit: !!editor };
-  const { status: statusFilter } = useSearch({ from: "/workflows" });
+  const { status: statusFilter, node: initialNodeId } = useSearch({ from: "/workflows" });
   const [showArchived, setShowArchived] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const editorLeaveGuard = useRef<LeaveGuard | null>(null);
@@ -406,6 +410,7 @@ export function WorkflowsPage() {
           wf={current}
           runId={link.run}
           editing={link.edit}
+          initialNodeId={initialNodeId}
           onChanged={() => void workflows.refetch()}
           switcher={switcher}
           leaveGuard={editorLeaveGuard}
@@ -613,6 +618,7 @@ function WorkflowStudio({
   wf,
   runId,
   editing,
+  initialNodeId,
   onChanged,
   switcher,
   leaveGuard,
@@ -621,6 +627,8 @@ function WorkflowStudio({
   runId?: string;
   /** 由深链 #/workflows/{id}/edit 决定，刷新或收藏后仍回到编辑状态。 */
   editing: boolean;
+  /** 由 ?node= 传入的目标节点，供进入编辑图或轮次视图时自动定位。 */
+  initialNodeId?: string;
   onChanged: () => void;
   /** 顶栏左侧内嵌的工作流快切条。 */
   switcher: ReactNode;
@@ -635,6 +643,7 @@ function WorkflowStudio({
   const strategies = useQuery(strategiesQueryOptions({ enabled: runViewPollsEnabled }));
   const units = useQuery(unitsPageQueryOptions({ limit: 200 }, { enabled: runViewPollsEnabled }));
   const watchlists = useQuery(watchlistsQueryOptions({ enabled: runViewPollsEnabled }));
+  const formulas = useQuery(formulasListQueryOptions(500, { enabled: runViewPollsEnabled }));
   const runs = useQuery(
     workbenchQueryOptions({
       queryKey: queryKeys.workflows.runs(id, 50),
@@ -663,12 +672,19 @@ function WorkflowStudio({
   const [entryFilter, setEntryFilter] = useState<string>();
   const [inspectorTab, setInspectorTab] = useState<"entries" | "runs" | null>(null);
   const [focusedEntryId, setFocusedEntryId] = useState<string>();
+  const [inspectedNode, setInspectedNode] = useState<{ nodeId: string; portId?: string } | null>(null);
   const [skipInspectorEntryId, setSkipInspectorEntryId] = useState<string>();
   const inspectorRef = useRef<HTMLElement>(null);
   const inspectorTriggersRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!inspectorTab) return;
+    if (isEditing || runId) {
+      setInspectedNode(null);
+    }
+  }, [isEditing, runId]);
+
+  useEffect(() => {
+    if (!inspectorTab && !inspectedNode) return;
     const isPortaledPopup = (target: Element | null) =>
       Boolean(
         target?.closest(
@@ -688,12 +704,14 @@ function WorkflowStudio({
       const target = e.target as Element | null;
       if (!target) return;
       if (inspectorRef.current?.contains(target)) return;
+      if (target.closest('[data-studio-inspector="true"]')) return;
       if (inspectorTriggersRef.current?.contains(target)) return;
-      if (target.closest('[data-trigger-card="true"]')) return;
+      if (target.closest("[data-canvas-node]")) return;
       if (isPortaledPopup(target)) return;
       setSkipInspectorEntryId(undefined);
       setFocusedEntryId(undefined);
       setInspectorTab(null);
+      setInspectedNode(null);
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -702,6 +720,7 @@ function WorkflowStudio({
       setSkipInspectorEntryId(undefined);
       setFocusedEntryId(undefined);
       setInspectorTab(null);
+      setInspectedNode(null);
     };
 
     document.addEventListener("pointerdown", onPointerDown);
@@ -710,7 +729,7 @@ function WorkflowStudio({
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [inspectorTab, confirmState, form]);
+  }, [inspectorTab, inspectedNode, confirmState, form]);
   const kindName = (kind: string) =>
     nodeTypes.data?.find((t) => t.kind === kind)?.name ??
     (kind === "trigger" ? "触发入口" : kind === "trade" ? "交易" : kind);
@@ -750,12 +769,20 @@ function WorkflowStudio({
   const toggleInspector = (tab: "entries" | "runs") => {
     setSkipInspectorEntryId(undefined);
     setFocusedEntryId(undefined);
+    setInspectedNode(null);
     setInspectorTab((prev) => (prev === tab ? null : tab));
   };
   const openEntryInspector = (entryId: string) => {
     setSkipInspectorEntryId(undefined);
+    setInspectedNode(null);
     setFocusedEntryId(entryId);
     setInspectorTab("entries");
+  };
+  const openNodeInspector = (nodeId: string, portId?: string) => {
+    setSkipInspectorEntryId(undefined);
+    setFocusedEntryId(undefined);
+    setInspectorTab(null);
+    setInspectedNode({ nodeId, portId });
   };
   const hasLiveAllowed = entryList.some((entry) => entry.live_authorized);
   const hasLiveBlocked = entryList.some((entry) => !entry.live_authorized);
@@ -1200,7 +1227,7 @@ function WorkflowStudio({
     return (
       <>
         <Studio>
-          <CurrentGraph wf={wf} editing nodeTypes={nodeTypes.data} kindName={kindName}
+          <CurrentGraph wf={wf} editing initialNodeId={initialNodeId} nodeTypes={nodeTypes.data} kindName={kindName}
             catalog={catalog} onSaved={onChanged} leaveGuard={leaveGuard} />
         </Studio>
         {dialogs}
@@ -1220,6 +1247,7 @@ function WorkflowStudio({
               <RunHistory
                 key={currentRun.run_id}
                 run={currentRun}
+                initialNodeId={initialNodeId}
                 kindName={kindName}
                 catalog={catalog}
                 currentRevisionId={wf.revision_id}
@@ -1261,14 +1289,26 @@ function WorkflowStudio({
                 nodeTypes={nodeTypes.data}
                 kindName={kindName}
                 catalog={catalog}
+                formulas={formulas.data?.items ?? []}
+                runs={runList}
                 onSaved={onChanged}
                 leaveGuard={leaveGuard}
                 latestRun={latest}
                 runsLoading={runs.isPending}
                 entries={entryList}
                 focusedEntryId={inspectorTab === "entries" ? focusedEntryId : undefined}
+                inspectedNode={inspectedNode}
                 onSelectEntry={openEntryInspector}
+                onSelectNode={openNodeInspector}
+                onFocusNodePort={(portId) => setInspectedNode((prev) => (prev ? { ...prev, portId } : null))}
                 onClearFocusedEntry={() => setFocusedEntryId(undefined)}
+                onClearNodeInspection={() => setInspectedNode(null)}
+                onEditNode={(nodeId) => go(id, undefined, true, nodeId)}
+                onOpenRun={(targetRunId, nodeId) => {
+                  setInspectorTab(null);
+                  setInspectedNode(null);
+                  go(id, targetRunId, false, nodeId);
+                }}
               />
             )}
           </div>
@@ -1276,6 +1316,7 @@ function WorkflowStudio({
           {inspectorTab && (
             <aside
               ref={inspectorRef}
+              data-studio-inspector="true"
               aria-label={inspectorTab === "entries" ? "触发入口检视栏" : "轮次记录检视栏"}
               className="absolute top-2.5 right-2.5 bottom-2.5 z-30 flex min-h-0 w-[min(392px,calc(100%-20px))] flex-col overflow-hidden rounded-xl border border-border bg-card shadow-popover"
             >
@@ -2102,23 +2143,35 @@ function RunSkeleton() {
 function CurrentGraph({
   wf,
   editing,
+  initialNodeId,
   nodeTypes,
   kindName,
   catalog,
+  formulas = [],
+  runs = [],
   onSaved,
   leaveGuard,
   latestRun,
   runsLoading,
   entries: entryOverviews = [],
   focusedEntryId,
+  inspectedNode,
   onSelectEntry,
+  onSelectNode,
+  onFocusNodePort,
   onClearFocusedEntry,
+  onClearNodeInspection,
+  onEditNode,
+  onOpenRun,
 }: {
   wf: Workflow;
   editing: boolean;
+  initialNodeId?: string;
   nodeTypes?: NodeType[];
   kindName: (k: string) => string;
   catalog: NodeCatalog;
+  formulas?: Definition[];
+  runs?: Run[];
   onSaved: () => void;
   leaveGuard: RefObject<LeaveGuard | null>;
   /** 最近一轮（无论当前修订或旧修订），用于在上下文条提供快捷跳转。 */
@@ -2126,8 +2179,14 @@ function CurrentGraph({
   runsLoading?: boolean;
   entries?: EntryOverview[];
   focusedEntryId?: string;
+  inspectedNode?: { nodeId: string; portId?: string } | null;
   onSelectEntry?: (entryId: string) => void;
+  onSelectNode?: (nodeId: string, portId?: string) => void;
+  onFocusNodePort?: (portId: string | undefined) => void;
   onClearFocusedEntry?: () => void;
+  onClearNodeInspection?: () => void;
+  onEditNode?: (nodeId: string) => void;
+  onOpenRun?: (runId: string, nodeId?: string) => void;
 }) {
   const go = useWorkflowNavigation();
   const revision = useQuery({
@@ -2140,6 +2199,7 @@ function CurrentGraph({
         wf={wf}
         revision={revision.data}
         nodeTypes={nodeTypes}
+        initialNodeId={initialNodeId}
         onSaved={onSaved}
         onClose={() => go(wf.workflow_id)}
         leaveGuard={leaveGuard}
@@ -2209,6 +2269,13 @@ function CurrentGraph({
     }
     if (!reachable.has(n.node_id)) overlay.set(n.node_id, { label: "未参与运行", tone: "mute", quiet: true });
   }
+  const inspectedGraphNode =
+    inspectedNode ? graph.nodes.find((n) => n.node_id === inspectedNode.nodeId) : undefined;
+  const lineageHighlight = inspectedGraphNode
+    ? computeNodeLineage(graph, inspectedGraphNode.node_id, inspectedNode?.portId).highlight
+    : focusedEntryId && graph.nodes.some((n) => n.node_id === focusedEntryId)
+      ? computeNodeLineage(graph, focusedEntryId).highlight
+      : undefined;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <ContextStrip>
@@ -2245,7 +2312,7 @@ function CurrentGraph({
             </span>
           )
         ) : !runsLoading ? (
-          <span className="ml-auto min-w-0 text-2xs text-faint">尚无轮次 · 运行后在这里查看每个节点的结果</span>
+          <span className="ml-auto min-w-0 text-2xs text-faint">尚无轮次 · 点击任意节点可检视配置，运行后查看结果</span>
         ) : null}
       </ContextStrip>
       {graph.nodes.length ? (
@@ -2253,10 +2320,17 @@ function CurrentGraph({
           <Canvas
             graph={graph}
             kindName={kindName}
-            selection={focusedEntryId ? { node: focusedEntryId } : undefined}
+            formulas={formulas}
+            selection={
+              inspectedGraphNode
+                ? { node: inspectedGraphNode.node_id, portId: inspectedNode?.portId }
+                : focusedEntryId
+                  ? { node: focusedEntryId }
+                  : undefined
+            }
             summary={(id) => nodeSummary(graph.nodes.find((n) => n.node_id === id)!.config, catalog)}
             overlay={overlay}
-            isNodeSelectable={(n) => n.config.kind === "trigger"}
+            highlight={lineageHighlight}
             onSelect={(sel) => {
               if (sel && "node" in sel) {
                 const target = graph.nodes.find((n) => n.node_id === sel.node);
@@ -2264,10 +2338,47 @@ function CurrentGraph({
                   onSelectEntry?.(target.node_id);
                   return;
                 }
+                if (target) {
+                  onSelectNode?.(target.node_id, sel.portId);
+                  return;
+                }
               }
               onClearFocusedEntry?.();
+              onClearNodeInspection?.();
             }}
           />
+          {inspectedGraphNode && (
+            <aside
+              data-studio-inspector="true"
+              aria-label="节点检视栏"
+              className="absolute top-2.5 right-2.5 bottom-2.5 z-30 flex min-h-0 w-[min(392px,calc(100%-20px))] flex-col overflow-hidden rounded-xl border border-border bg-card shadow-popover"
+            >
+              <NodePreviewInspector
+                wf={wf}
+                graph={graph}
+                node={inspectedGraphNode}
+                focusedPortId={inspectedNode?.portId}
+                kindName={kindName}
+                catalog={{
+                  strategies: catalog.strategies,
+                  units: catalog.units,
+                  watchlists: catalog.watchlists ?? [],
+                  formulas,
+                }}
+                entries={entryOverviews}
+                runs={runs}
+                latestRun={latestRun}
+                onClose={() => onClearNodeInspection?.()}
+                onEditNode={(nodeId) => onEditNode?.(nodeId)}
+                onSelectNode={(nodeId, portId) => onSelectNode?.(nodeId, portId)}
+                onSelectEntry={(entryId) => onSelectEntry?.(entryId)}
+                onFocusPort={(portId) => onFocusNodePort?.(portId)}
+                onOpenRun={(targetRunId, nodeId) =>
+                  onOpenRun ? onOpenRun(targetRunId, nodeId) : go(wf.workflow_id, targetRunId, false, nodeId)
+                }
+              />
+            </aside>
+          )}
         </section>
       ) : (
         <div className="relative grid flex-1 place-items-center p-6">
@@ -3198,6 +3309,8 @@ async function allPages<T>(load: (offset: number) => Promise<Page<T>>): Promise<
 
 interface RunViewProps {
   run: Run;
+  /** 从当前修订节点检视跳转进入轮次时，自动展开对应节点的明细抽屉。 */
+  initialNodeId?: string;
   kindName: (k: string) => string;
   catalog: NodeCatalog;
   /** 工作流当前修订；与轮次原修订不同时在上下文条标出，并提供回到当前修订的入口。 */
@@ -3305,6 +3418,7 @@ function overlayLabelForResult(
 
 export function RunDetail({
   run,
+  initialNodeId,
   graph,
   kindName,
   catalog,
@@ -3500,6 +3614,7 @@ export function RunDetail({
   };
   const [label, tone] = RUN_STATUS[run.status];
   const [drawerState, setDrawerState] = useState<RunDrawerState>({ mode: "closed" });
+  const initialNodeOpenedRef = useRef(false);
   const [drawerWide, setDrawerWide] = useState(false);
   const [traceExpanded, setTraceExpanded] = useState(false);
   const drawerResultId = drawerState.mode === "node" ? drawerState.resultId : undefined;
@@ -3581,6 +3696,13 @@ export function RunDetail({
     const resolvedPort = portId ?? (target ? nextBranch?.routePorts?.[target.node_id] : undefined);
     setDrawerState({ mode: "node", resultId: rid, portId: resolvedPort });
   };
+  useEffect(() => {
+    if (!initialNodeId || initialNodeOpenedRef.current) return;
+    const target = byNode.get(initialNodeId);
+    if (!target) return;
+    initialNodeOpenedRef.current = true;
+    openDrawerFor(target.result_id);
+  }, [initialNodeId, results.data]);
   const handleDrawerPortChange = (nextPortId: string) => {
     if (drawerState.mode !== "node") return;
     setDrawerState({ mode: "node", resultId: drawerState.resultId, portId: nextPortId });
