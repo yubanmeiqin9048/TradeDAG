@@ -6,7 +6,7 @@ from concurrent.futures import Future
 from contextlib import suppress
 from dataclasses import replace
 from datetime import date, datetime, time, timedelta
-from threading import Lock, Thread
+from threading import Condition, Thread
 from typing import Protocol
 from uuid import uuid4
 
@@ -14,9 +14,9 @@ from app.plugin_api.sources import ObservedMember, SourceObservation, SourceStra
 from contracts.boundaries import UntrustedBoundary, UntrustedFailure, capture_untrusted
 from contracts.common import BEIJING, Clock, Problem, Rejected, Security, market_for
 from contracts.runtime import UnitOfWork
-from contracts.sources import SourceResult, Strategy, StrategyGroup
+from contracts.sources import EphemeralPublications, Publication, PublicationKey, SourceResult, Strategy, StrategyGroup
 from diagnostics import logger
-from storage.sources import Publication, PublicationKey, SourceStore
+from storage.sources import SourceStore
 
 _BUSY_RETRY_SECONDS = 0.1
 DEFAULT_WAIT_SECONDS = 5.0
@@ -96,9 +96,10 @@ class SourcePublicationService:
         self._context = context
         self._wait_seconds = wait_seconds
         self._default_retry_seconds = default_retry_seconds
-        self._lock = Lock()
+        self._lock = Condition()
         self._active: tuple[PublicationKey, Future[tuple[Publication, datetime]]] | None = None
         self._waiting_callers = 0
+        self._ephemeral_in_flight = 0
         self._closed = False
         self._observation: tuple[datetime, bool] | None = None
 
@@ -144,17 +145,13 @@ class SourcePublicationService:
             ),
         )
 
-    def candidates(self, plugin_id: str, strategy_id: str, trading_date: date, deadline: datetime) -> SourceResult:
-        """
-        推进指定策略在当日的发布检查；等待状态不交付部分名单，完整状态返回共享快照。
-
-        :param plugin_id: 选股来源插件标识，须与本服务一致。
-        :param strategy_id: 外部策略标识。
-        :param trading_date: 本次交易日，须与当前北京时间自然日一致。
-        :param deadline: 调用方等待的绝对截止时刻（不含等号，达到或超过即超时拒绝）。
-        :return: 就绪快照或附带下次检查时刻的等待结果。
-        :raises Rejected: 插件标识不匹配、策略或日期无效、服务已关闭、已达截止时刻或原始读取返回终止拒绝时抛出。
-        """
+    def _prepare_request(
+        self,
+        plugin_id: str,
+        strategy_id: str,
+        trading_date: date,
+        deadline: datetime,
+    ) -> tuple[datetime, datetime, datetime, PublicationKey]:
         if plugin_id != self.plugin_id:
             raise Rejected(Problem("read_failed", f"未找到已启用的选股来源插件 {plugin_id}。"))
         if (
@@ -168,16 +165,36 @@ class SourcePublicationService:
         if started_at >= caller_cutoff:
             raise Rejected(Problem("timeout", "来源获取已截止。"))
         key: PublicationKey = (self.plugin_id, self._context, trading_date.isoformat(), strategy_id)
+        return started_at, day_end, caller_cutoff, key
+
+    def _effective_cutoff(
+        self, state: Publication | None, caller_cutoff: datetime
+    ) -> tuple[datetime, datetime, datetime | None]:
+        now = self.clock.now()
+        window_cutoff = state.cutoff if state and state.cutoff is not None and now < state.cutoff else None
+        cutoff = min(caller_cutoff, window_cutoff) if window_cutoff is not None else caller_cutoff
+        if now >= cutoff:
+            raise Rejected(Problem("timeout", "来源获取已截止。"))
+        return now, cutoff, window_cutoff
+
+    def candidates(self, plugin_id: str, strategy_id: str, trading_date: date, deadline: datetime) -> SourceResult:
+        """
+        推进指定策略在当日的发布检查；等待状态不交付部分名单，完整状态返回共享快照。
+
+        :param plugin_id: 选股来源插件标识，须与本服务一致。
+        :param strategy_id: 外部策略标识。
+        :param trading_date: 本次交易日，须与当前北京时间自然日一致。
+        :param deadline: 调用方等待的绝对截止时刻（不含等号，达到或超过即超时拒绝）。
+        :return: 就绪快照或附带下次检查时刻的等待结果。
+        :raises Rejected: 插件标识不匹配、策略或日期无效、服务已关闭、已达截止时刻或原始读取返回终止拒绝时抛出。
+        """
+        started_at, day_end, caller_cutoff, key = self._prepare_request(plugin_id, strategy_id, trading_date, deadline)
         with self._lock:
             if self._closed:
                 raise Rejected(Problem("read_failed", "来源已经关闭。"))
             with self._uow.read() as tx:
                 state = self._store.get_publication(tx, key)
-            now = self.clock.now()
-            window_cutoff = state.cutoff if state and state.cutoff is not None and now < state.cutoff else None
-            cutoff = min(caller_cutoff, window_cutoff) if window_cutoff is not None else caller_cutoff
-            if now >= cutoff:
-                raise Rejected(Problem("timeout", "来源获取已截止。"))
+            now, cutoff, window_cutoff = self._effective_cutoff(state, caller_cutoff)
             if state and state.snapshot_id:
                 logger.debug(
                     "source.reused", plugin_id=self.plugin_id, strategy_id=strategy_id, snapshot_id=state.snapshot_id
@@ -398,64 +415,75 @@ class SourcePublicationService:
             True,
         )
 
+    def _observe_for_state(
+        self,
+        strategy_id: str,
+        trading_date: date,
+        read_deadline: datetime,
+        day_end: datetime,
+        prior: Publication | None,
+        *,
+        prior_members: tuple[ObservedMember, ...],
+    ) -> tuple[Publication, datetime, bool | None]:
+        observation = self._reader.read(strategy_id, trading_date, read_deadline, observed=prior_members)
+        now = self.clock.now()
+        source_end = min(read_deadline, observation.cutoff) if observation.cutoff is not None else read_deadline
+        source_end = min(source_end, day_end)
+        next_read_at = observation.next_check_at or (now + timedelta(seconds=self._default_retry_seconds))
+        late = now >= source_end or (observation.received_at is not None and observation.received_at >= source_end)
+        base = prior or Publication((), None, now, plugin_id=self.plugin_id)
+        updated, health = self._apply(base, observation, now, next_read_at, late)
+        return updated, source_end, health
+
     def candidates_ephemeral(
         self,
         plugin_id: str,
         strategy_id: str,
         trading_date: date,
         deadline: datetime,
-        ephemeral: dict[object, object],
+        ephemeral: EphemeralPublications,
     ) -> SourceResult:
         """
-        试运行专用选股读取：可复用正式完整快照；新增或推进观测仅写入调用方临时映射，不触及正式发布进度表。
+        试运行专用选股读取：可复用正式完整快照；新增或推进观测仅写入类型化临时叠层，纳入停机排空而不占正式共享槽位。
         """
-        if plugin_id != self.plugin_id:
-            raise Rejected(Problem("read_failed", f"未找到已启用的选股来源插件 {plugin_id}。"))
-        if (
-            strategy_id not in {s.strategy_id for s in self.strategies()}
-            or trading_date != self.clock.now().astimezone(BEIJING).date()
-        ):
-            raise Rejected(Problem("invalid", "策略或交易日期无效。"))
-        started_at = self.clock.now()
-        day_end = datetime.combine(trading_date + timedelta(days=1), time(), BEIJING)
-        caller_cutoff = min(deadline, day_end)
-        if started_at >= caller_cutoff:
-            raise Rejected(Problem("timeout", "来源获取已截止。"))
-        key: PublicationKey = (self.plugin_id, self._context, trading_date.isoformat(), strategy_id)
+        _, day_end, caller_cutoff, key = self._prepare_request(plugin_id, strategy_id, trading_date, deadline)
         with self._lock:
             if self._closed:
                 raise Rejected(Problem("read_failed", "来源已经关闭。"))
-            raw_state = ephemeral.get(key)
-            state: Publication | None = raw_state if isinstance(raw_state, Publication) else None
+            state = ephemeral.get(key)
             if state is None:
                 with self._uow.read() as tx:
                     formal = self._store.get_publication(tx, key)
                 if formal is not None:
                     state = formal
-                    ephemeral[key] = formal
-            now = self.clock.now()
-            window_cutoff = state.cutoff if state and state.cutoff is not None and now < state.cutoff else None
-            cutoff = min(caller_cutoff, window_cutoff) if window_cutoff is not None else caller_cutoff
-            if now >= cutoff:
-                raise Rejected(Problem("timeout", "来源获取已截止。"))
+                    ephemeral.put(key, formal)
+            _, cutoff, _ = self._effective_cutoff(state, caller_cutoff)
             if state and state.snapshot_id:
                 return self._result(strategy_id, trading_date, cutoff, state)
             prior_members = state.members if state is not None else ()
+            self._ephemeral_in_flight += 1
 
-        with UntrustedBoundary() as boundary:
-            observation = self._reader.read(strategy_id, trading_date, cutoff, observed=prior_members)
-            now = self.clock.now()
-            source_end = min(cutoff, observation.cutoff) if observation.cutoff is not None else cutoff
-            next_read_at = observation.next_check_at or (now + timedelta(seconds=self._default_retry_seconds))
-            late = now >= source_end or (observation.received_at is not None and observation.received_at >= source_end)
-            prior = state or Publication((), None, now, plugin_id=self.plugin_id)
-            updated, _ = self._apply(prior, observation, now, next_read_at, late)
-        if boundary.failure is not None:
-            if isinstance(boundary.failure, Rejected):
-                raise boundary.failure
-            raise Rejected(Problem("read_failed", "来源响应无效，无法解析候选快照。"))
-        ephemeral[key] = updated
-        return self._result(strategy_id, trading_date, source_end, updated)
+        try:
+            with UntrustedBoundary() as boundary:
+                updated, source_end, _ = self._observe_for_state(
+                    strategy_id,
+                    trading_date,
+                    cutoff,
+                    day_end,
+                    state,
+                    prior_members=prior_members,
+                )
+            if boundary.failure is not None:
+                if isinstance(boundary.failure, Rejected):
+                    raise boundary.failure
+                raise Rejected(Problem("read_failed", "来源响应无效，无法解析候选快照。"))
+            ephemeral.put(key, updated)
+            return self._result(strategy_id, trading_date, source_end, updated)
+        finally:
+            with self._lock:
+                self._ephemeral_in_flight -= 1
+                if self._ephemeral_in_flight == 0:
+                    self._lock.notify_all()
 
     def stop_accepting(self) -> None:
         """
@@ -474,7 +502,7 @@ class SourcePublicationService:
 
     def close(self) -> None:
         """
-        停止接收新读取、置位底层协作停止信号并等待当前在途观测结束；不关闭外部读取对象自身，便于多能力插件统一收尾。
+        停止接收新读取、置位底层协作停止信号并等待全部在途观测（含试运行）结束；不关闭外部读取对象自身，便于多能力插件统一收尾。
         """
         with self._lock:
             self._closed = True
@@ -483,6 +511,9 @@ class SourcePublicationService:
         if active:
             with suppress(Rejected):
                 active[1].result()
+        with self._lock:
+            while self._ephemeral_in_flight > 0:
+                self._lock.wait()
 
     @property
     def waiting_callers(self) -> int:

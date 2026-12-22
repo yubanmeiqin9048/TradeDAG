@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from threading import Event
+from typing import Any
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -513,3 +514,73 @@ def test_overview_makes_zero_terminal_calls_and_counts_anomalies(
             + pending["counts"]["failed_runs"]
             + pending["counts"]["timed_out_runs"]
         )
+
+
+def test_overview_snapshot_cache_shares_base_fifo_replay_and_coalesces_concurrent_requests(tmp_path: Path) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    import portfolio.valuation as valuation_mod
+
+    cache = valuation_mod.OverviewSnapshotCache(base_capacity=4, view_capacity=8)
+    started = Event()
+    release = Event()
+    unit_loads = 0
+    key: valuation_mod.OverviewBaseKey = ((("account", 1), ("orders", 0), ("workflows", 0)), None, None)
+
+    def load_once() -> tuple[valuation_mod.OverviewFifoBase, valuation_mod.OverviewBaseKey]:
+        nonlocal unit_loads
+        unit_loads += 1
+        started.set()
+        assert release.wait(timeout=5)
+        base = valuation_mod.build_fifo_base(
+            units=(),
+            postings=(),
+            active_lots=(),
+            sell_reserved_by_pos={},
+            cycle_baselines={},
+            batch_workflows={},
+            workflow_names={},
+            node_names={},
+            sim_times={},
+            live_times={},
+            held_days_fn=None,
+        )
+        return base, key
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f1 = pool.submit(cache.get_or_load_base, key, load_once)
+        assert started.wait(timeout=5)
+        f2 = pool.submit(cache.get_or_load_base, key, load_once)
+        release.set()
+        assert f1.result(timeout=5) is f2.result(timeout=5)
+    assert unit_loads == 1
+
+    scene = MatchingScene(tmp_path / "overview_cache_reuse")
+    with scene.open_sim(plugin_available=False) as s:
+        s.advance(s.clock.now())
+        _create_sim_unit(s, "缓存共享单元", initial_cash="100000")
+
+        replay_calls = 0
+        original_replay = valuation_mod._replay_fifo
+
+        def counting_replay(*args: Any, **kwargs: Any) -> Any:
+            nonlocal replay_calls
+            replay_calls += 1
+            return original_replay(*args, **kwargs)
+
+        with patch.object(valuation_mod, "_replay_fifo", side_effect=counting_replay):
+            ov = s.call("GET", "overview?range=30d")
+            pos = s.call("GET", "overview/positions")
+            assert ov["range"] == "30d"
+            assert pos["total"] == 0
+            assert replay_calls == 1
+
+            s.call("GET", "overview?range=7d")
+            s.call("GET", "overview/buys?range=90d")
+            s.call("GET", "overview/closed-trades?range=all")
+            s.call("GET", "overview/attributions?range=30d")
+            assert replay_calls == 1
+
+            _create_sim_unit(s, "新单元触发版本变更", initial_cash="50000")
+            s.call("GET", "overview?range=30d")
+            assert replay_calls == 2

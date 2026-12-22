@@ -11,7 +11,7 @@ import pytest
 from app.plugin_api.sources import ObservedMember, SourceObservation, SourceStrategy
 from contracts.common import Problem, Rejected, Security
 from contracts.runtime import TransactionError, UnitOfWork, WriteTx
-from contracts.sources import Strategy, StrategyGroup
+from contracts.sources import EphemeralPublications, Strategy, StrategyGroup
 from sources.publication import SourcePublicationService
 from sources.service import MultiSourceService, SourcePluginEntry
 from storage.database import WorkbenchDatabase
@@ -112,11 +112,39 @@ def test_ephemeral_source_reader_respects_trial_deadline_and_earlier_publication
         return SourceObservation("pending", received_at=clock.now(), cutoff=cutoff)
 
     service = create(read)
-    progress = {}
+    progress = EphemeralPublications()
     trial_deadline = START + timedelta(seconds=10)
     service.candidates_ephemeral(PLUGIN_ID, "alpha", START.date(), trial_deadline, progress)
     service.candidates_ephemeral(PLUGIN_ID, "alpha", START.date(), END, progress)
     assert deadlines == [trial_deadline, cutoff]
+
+
+def test_close_drains_in_flight_ephemeral_read(setup):
+    clock, create = setup
+    entered = Event()
+    release = Event()
+    closed = Event()
+
+    def slow_read(strategy_id, trading_date, deadline, observed):
+        entered.set()
+        assert release.wait(timeout=5)
+        return SourceObservation("complete", members=(Security("SZ", "000001"),), received_at=clock.now())
+
+    service = create(slow_read)
+    progress = EphemeralPublications()
+    worker = Thread(
+        target=lambda: service.candidates_ephemeral(PLUGIN_ID, "alpha", START.date(), END, progress),
+        daemon=True,
+    )
+    worker.start()
+    assert entered.wait(timeout=5)
+    closer = Thread(target=lambda: (service.close(), closed.set()), daemon=True)
+    closer.start()
+    assert not closed.wait(timeout=0.05)
+    release.set()
+    worker.join(timeout=5)
+    closer.join(timeout=5)
+    assert closed.is_set()
 
 
 def test_publication_waits_merges_new_members_and_retries_without_exposing_partial_list(setup):

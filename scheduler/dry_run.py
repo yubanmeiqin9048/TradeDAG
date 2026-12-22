@@ -24,7 +24,7 @@ from contracts.dry_run import (
 )
 from contracts.execution import Batch, Plan
 from contracts.formulas import FormulaSnapshot
-from contracts.sources import SourceResult
+from contracts.sources import EphemeralPublications, SourceResult
 from contracts.watchlists import WatchlistDiff, WatchlistMember, WatchlistSkippedMember, WatchlistSnapshotField
 from contracts.workflows import (
     ROUTE_INCOMPUTABLE_PORT_ID,
@@ -123,7 +123,7 @@ class DryRunSession:
     """
 
     watchlists: dict[tuple[str, str], tuple[WatchlistMember, ...]] = field(default_factory=dict)
-    source_publications: dict[object, object] = field(default_factory=dict)
+    source_publications: EphemeralPublications = field(default_factory=EphemeralPublications)
     condition_history: dict[tuple[str, str, str, date], dict[tuple[str, Security], ConditionHistoryRecord]] = field(
         default_factory=dict
     )
@@ -131,7 +131,7 @@ class DryRunSession:
     def clone(self) -> DryRunSession:
         return DryRunSession(
             watchlists=dict(self.watchlists),
-            source_publications=dict(self.source_publications),
+            source_publications=self.source_publications.clone(),
             condition_history={k: dict(v) for k, v in self.condition_history.items()},
         )
 

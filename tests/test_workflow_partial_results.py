@@ -846,7 +846,7 @@ def test_nested_route_incomputable_port_does_not_leak_upstream_unknown_members(w
     now = clock.now()
     p_ok, p_bad = positions[0].position, positions[1].position
     ma60_use = FormulaUse("ma60", ("均线",), {}, InputSpec("day", "none", False, 60))
-    vol_use = FormulaUse("vol", ("量比",), {}, InputSpec("day", "none", False, 5))
+    vol_use = FormulaUse("vol", ("量比",), {}, InputSpec("5m", "none", False, 5))
     held_use = FormulaUse("held", ("持有天数",), {}, InputSpec("day", "none", False, 1))
     defs = {
         "ma60": Definition("ma60", "MA60", "均线:MA(C,60);", (), (Output("均线", "number"),)),

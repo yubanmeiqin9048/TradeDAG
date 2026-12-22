@@ -4,39 +4,15 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import datetime
 from sqlite3 import Connection
 
 from pydantic import TypeAdapter
 
-from contracts.common import Problem
 from contracts.runtime import ReadTx, WriteTx
-from contracts.sources import ObservedMember
+from contracts.sources import Publication, PublicationKey
 
 from .schema import SchemaComponent
 from .tx import _read_conn, _write_conn
-
-type PublicationKey = tuple[str, str, str, str]
-
-
-@dataclass(frozen=True)
-class Publication:
-    """
-    选股来源在单个 `(plugin_id, 配置摘要, 交易日, 策略)` 上的累计观测进度或完成快照。
-
-    完成时分配 `snapshot_id` 并记录提供数据的 `plugin_id`；失败保留已有成员，
-    `next_read_at` 限制重试频率，`cutoff` 记录尚未结束的来源发布截止时刻。
-    """
-
-    members: tuple[ObservedMember, ...]
-    received_at: datetime | None
-    next_read_at: datetime
-    snapshot_id: str | None = None
-    problem: Problem | None = None
-    cutoff: datetime | None = None
-    plugin_id: str = ""
-
 
 _PUBLICATION = TypeAdapter(Publication)
 

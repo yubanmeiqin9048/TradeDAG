@@ -1,4 +1,5 @@
 import ast
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -144,11 +145,15 @@ def test_only_uncovered_security_days_are_supplemented_and_checked():
     assert result.stamp.source == "sample" and result.stamp.limit_basis == (basis,)
     assert result.complete_days == original.complete_days
     assert market.supplement_limit_events(STOCK, result, START, END) is result
+    reused = market.supplement_limit_events(STOCK, original, START, END)
+    assert reused.events == (sealed, broken, supplement)
+    assert reused.stamp.limit_basis == (basis,)
     reader.closing_limits.assert_called_once()
     for invalid in [other, replace(supplement, status="sealed"), replace(supplement, broken_count=0), sealed]:
+        fresh_market = MarketService(clock, reader, source="sample")
         reader.closing_limits.return_value = replace(extra, events=(invalid,))
         with pytest.raises(Rejected, match="补充收盘状态"):
-            market.supplement_limit_events(STOCK, original, START, END)
+            fresh_market.supplement_limit_events(STOCK, original, START, END)
 
 
 class FakeReader(MarketCapability):
@@ -790,7 +795,7 @@ def test_quote_many_and_facts_many_cache_checks_field_coverage() -> None:
     second_f = facts_batch[STOCK]
     assert isinstance(second_f, SecurityFacts) and second_f.total_shares == Decimal(200000)
     assert second_f.finance_stamp is not None and second_f.finance_stamp.received_at == t4
-    assert second_f.circulating_shares is None
+    assert second_f.circulating_shares == Decimal(120000)
     assert reader.calls[-1] == ("facts_many", ((STOCK, other), ("total_shares",)))
 
     single_f = service.facts(other, END, financial=True)
@@ -800,11 +805,10 @@ def test_quote_many_and_facts_many_cache_checks_field_coverage() -> None:
     clock.at += timedelta(seconds=1)
     both_f = service.facts_many((STOCK,), END, fields=("circulating_shares", "total_shares"))[STOCK]
     assert isinstance(both_f, SecurityFacts)
-    assert both_f.circulating_shares == Decimal(125000) and both_f.total_shares == Decimal(200000)
-    assert both_f.finance_stamp is not None and both_f.finance_stamp.received_at == clock.now()
-    assert reader.calls[-1] == ("facts_many", ((STOCK,), ("circulating_shares", "total_shares")))
+    assert both_f.circulating_shares == Decimal(120000) and both_f.total_shares == Decimal(200000)
+    assert both_f.finance_stamp is not None and both_f.finance_stamp.received_at == t4
     assert service.facts_many((STOCK,), END, fields=("circulating_shares",))[STOCK] is both_f
-    assert len(reader.calls) == 7
+    assert len(reader.calls) == 6
 
 
 def test_fixed_previous_close_recomputes_change_pct_and_dynainfo_14() -> None:
@@ -912,3 +916,193 @@ def test_market_service_allows_index_reference_securities_for_quotes_history_and
     with pytest.raises(Rejected) as bad_err:
         service.quote(Security("SH", "510300"), END)
     assert bad_err.value.problem.code == "unsupported"
+
+
+def test_facts_merge_preserves_name_industry_and_listing_date_without_overwrite() -> None:
+    clock = Clock()
+    reader = FakeReader(clock)
+    service = MarketService(clock, reader)
+    listing = date(2005, 4, 3)
+
+    def partial_facts(
+        secs: tuple[Security, ...], dl: datetime, *, fields: tuple[str, ...], stop: StopSignal | None = None
+    ) -> dict[Security, SecurityFacts | Problem]:
+        wanted = set(fields)
+        fin = bool(wanted & {"circulating_shares", "total_shares", "listing_date"})
+        return {
+            sec: SecurityFacts(
+                security=replace(sec, name="平安银行" if "name" in wanted else None),
+                stamp=_stamp(clock),
+                ordinary_a_share=True if "name" in wanted else None,
+                st=None,
+                suspended=None,
+                circulating_shares=Decimal(100000) if "circulating_shares" in wanted else None,
+                total_shares=Decimal(200000) if "total_shares" in wanted else None,
+                finance_stamp=_stamp(clock) if fin else None,
+                listing_date=listing if "listing_date" in wanted else None,
+                industry="银行" if "industry" in wanted else None,
+            )
+            for sec in secs
+        }
+
+    reader.facts_many_fn = partial_facts
+    named = service.facts_many((STOCK,), END, fields=("name",))[STOCK]
+    assert isinstance(named, SecurityFacts) and named.security.name == "平安银行"
+
+    with_industry = service.facts_many((STOCK,), END, fields=("industry",))[STOCK]
+    assert isinstance(with_industry, SecurityFacts)
+    assert with_industry.security.name == "平安银行" and with_industry.industry == "银行"
+    assert service.cached_name(STOCK) == "平安银行"
+
+    both_dir = service.facts_many((STOCK,), END, fields=("name", "industry"))[STOCK]
+    assert isinstance(both_dir, SecurityFacts)
+    assert both_dir.security.name == "平安银行" and both_dir.industry == "银行"
+    assert len(reader.calls) == 2
+
+    service.facts_many((STOCK,), END, fields=("listing_date",))
+    service.facts(STOCK, END, financial=True)
+    merged_fin = service.facts_many((STOCK,), END, fields=("circulating_shares", "total_shares", "listing_date"))[STOCK]
+    assert isinstance(merged_fin, SecurityFacts)
+    assert merged_fin.listing_date == listing
+    assert merged_fin.circulating_shares == Decimal(120000)
+    assert merged_fin.total_shares == Decimal(200000)
+    assert len(reader.calls) == 4
+
+
+def test_quote_orthogonal_merge_and_large_fixed_price_capacity() -> None:
+    clock = Clock()
+    reader = FakeReader(clock)
+    service = MarketService(clock, reader)
+
+    first_book = service.quote(STOCK, END)
+    assert first_book.book_stamp is not None
+
+    def inflow_only(
+        secs: tuple[Security, ...], dl: datetime, *, fields: tuple[str, ...], stop: StopSignal | None = None
+    ) -> dict[Security, Quote | Problem]:
+        flow_s = _stamp(clock)
+        return {
+            sec: replace(
+                _quote(clock, sec, with_book=False),
+                last=None,
+                open=None,
+                previous_close=None,
+                change_pct=None,
+                main_net_inflow=Decimal(123456),
+                flow_stamp=flow_s,
+            )
+            for sec in secs
+        }
+
+    reader.quote_many_fn = inflow_only
+    inflow = service.quote_many((STOCK,), END, fields=("main_net_inflow",))[STOCK]
+    assert isinstance(inflow, Quote) and inflow.main_net_inflow == Decimal(123456)
+    assert service.quote(STOCK, END) is first_book
+
+    combined = service.quote_many((STOCK,), END, fields=("last", "main_net_inflow"))[STOCK]
+    assert isinstance(combined, Quote)
+    assert combined.last == Decimal("8.4") and combined.main_net_inflow == Decimal(123456)
+    assert len(reader.calls) == 2
+
+    reader.quote_many_fn = None
+    many_secs = tuple(Security("SZ", f"{idx:06d}") for idx in range(1, 301))
+    service.quote_many(many_secs, END, fields=("open", "previous_close"))
+    clock.at += timedelta(seconds=6)
+    reader.quote_many_fn = lambda secs, dl, *, fields, stop=None: {
+        sec: replace(_quote(clock, sec, with_book=False), open=Decimal("9.99"), previous_close=Decimal("9.00"))
+        for sec in secs
+    }
+    pinned = service.quote_many((many_secs[0],), END, fields=("open", "previous_close"))[many_secs[0]]
+    assert isinstance(pinned, Quote)
+    assert pinned.open == Decimal("8.08") and pinned.previous_close == Decimal("8.0")
+
+
+def test_overlapping_quote_many_and_dragon_boards_coalesce_without_deadlock() -> None:
+    clock = Clock()
+    reader = FakeReader(clock)
+    service = MarketService(clock, reader)
+    sec_a, sec_b, sec_c = Security("SZ", "000001"), Security("SZ", "000002"), Security("SZ", "000004")
+    first_entered = Event()
+    release_first = Event()
+    seen_batches: list[tuple[Security, ...]] = []
+
+    def staged_quotes(
+        secs: tuple[Security, ...], dl: datetime, *, fields: tuple[str, ...], stop: StopSignal | None = None
+    ) -> dict[Security, Quote | Problem]:
+        seen_batches.append(secs)
+        if sec_a in secs:
+            first_entered.set()
+            assert release_first.wait(timeout=5)
+        return {sec: _quote(clock, sec, with_book=False) for sec in secs}
+
+    reader.quote_many_fn = staged_quotes
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f1 = pool.submit(service.quote_many, (sec_a, sec_b), END, fields=("last",))
+        assert first_entered.wait(timeout=5)
+        f2 = pool.submit(service.quote_many, (sec_b, sec_c), END, fields=("last",))
+        release_first.set()
+        r1 = f1.result(timeout=5)
+        r2 = f2.result(timeout=5)
+    assert isinstance(r1[sec_b], Quote) and isinstance(r2[sec_b], Quote)
+    assert r2[sec_b] is r1[sec_b]
+    assert sum(1 for batch in seen_batches for s in batch if s == sec_b) == 1
+
+    day1 = START.date() - timedelta(days=2)
+    day2 = START.date() - timedelta(days=1)
+    board_reader = Mock(spec=MarketCapability)
+    board_service = MarketService(clock, board_reader, source="sample")
+    both_entered = Event()
+    entered_count = 0
+
+    def parallel_board(day: date, as_of: datetime, dl: datetime, *, stop: StopSignal | None = None) -> DragonBoard:
+        nonlocal entered_count
+        entered_count += 1
+        if entered_count == 2:
+            both_entered.set()
+        assert both_entered.wait(timeout=5)
+        return DragonBoard(_stamp(clock), day, frozenset({STOCK}))
+
+    board_reader.dragon_board.side_effect = parallel_board
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        b1 = pool.submit(board_service.dragon_boards, (day1,), START, END)
+        b2 = pool.submit(board_service.dragon_boards, (day2,), START, END)
+        assert b1.result(timeout=5)[0].members == {STOCK}
+        assert b2.result(timeout=5)[0].members == {STOCK}
+
+
+def test_closed_day_limit_events_caching_respects_historical_and_today_rules() -> None:
+    clock = Clock()
+    clock.at = datetime(2026, 11, 20, 15, 5, tzinfo=BEIJING)
+    reader = Mock(spec=MarketCapability)
+    service = MarketService(clock, reader, source="sample")
+    today = clock.now().date()
+    yesterday = service.previous_trading_days(today, 2)[0]
+    ev_y = LimitEvent(STOCK, yesterday, "sealed", Decimal(100), 0)
+    ev_t = LimitEvent(STOCK, today, "broken", None, 1)
+
+    reader.limit_events.side_effect = [
+        LimitEvents(_stamp(clock), frozenset(), (ev_y,)),
+        LimitEvents(_stamp(clock), frozenset(), ()),
+        LimitEvents(_stamp(clock), frozenset(), (ev_t,)),
+    ]
+    dl = clock.now() + timedelta(minutes=1)
+    first = service.limit_events((yesterday, today), clock.now(), dl)
+    assert first.events == (ev_y,)
+    assert reader.limit_events.call_count == 1
+
+    second = service.limit_events((yesterday, today), clock.now(), dl)
+    assert reader.limit_events.call_args.args[0] == (today,)
+    assert second.events == (ev_y,)
+
+    third = service.limit_events((yesterday, today), clock.now(), dl)
+    assert reader.limit_events.call_args.args[0] == (today,)
+    assert third.events == (ev_y, ev_t)
+
+    fourth = service.limit_events((yesterday, today), clock.now(), dl)
+    assert fourth.events == (ev_y, ev_t)
+    assert reader.limit_events.call_count == 3
+
+    morning = datetime(2026, 11, 20, 10, 0, tzinfo=BEIJING)
+    historical_only = service.limit_events((yesterday, today), morning, dl)
+    assert historical_only.events == (ev_y,)
+    assert reader.limit_events.call_count == 3

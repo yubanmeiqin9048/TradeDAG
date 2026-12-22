@@ -2,25 +2,20 @@
 公式管理路由及可选单对象试算。只装配依赖，不连接服务；拒绝由应用统一映射为 Problem。
 """
 
-from dataclasses import replace
-from datetime import timedelta
 from typing import Annotated
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Query, Request
 
 from api.forms import BatchTrialItem, BatchTrialRequest, BatchTrialResponse, Trial, TrialValue, Validation
-from contracts.common import Clock, EntryImpact, Page, PositionKey, Problem, Rejected
+from contracts.common import Clock, EntryImpact, Page, Problem, Rejected
 from contracts.data import MarketData
-from contracts.formulas import Definition, FormulaInputs, FormulaSnapshot, Reference, SavedFormula
+from contracts.formulas import Definition, FormulaSnapshot, Reference, SavedFormula
 from contracts.ledger import Ledger
 from contracts.workbench import Preset
-from factors.holding import holding_peak
 from factors.service import FormulaService
-from factors.validation import dependencies, select, validate_definition
-from market.calendar import closed_session_cutoff
+from factors.validation import validate_definition
 from scheduler.service import WorkflowService
-from scheduler.trial import run_batch_trial
+from scheduler.trial import run_batch_trial, run_formula_trial
 
 Offset = Annotated[int, Query(ge=0)]
 Limit = Annotated[int, Query(ge=1)]
@@ -32,107 +27,21 @@ def trial_formula(
     """
     使用未保存的编辑内容独立试算；采集行情时不持数据库事务，不建立轮次或计划。
     """
-    use = trial.use
-    subject = trial.subject
-    sec = use.security or (subject.security if isinstance(subject, PositionKey) else subject)
-    where = Problem(
-        "invalid",
-        "试算输入不合法",
-        formula_id=use.formula_id,
-        output=use.outputs[0] if len(use.outputs) == 1 else None,
-        subject=subject,
-        line=1,
-        column=1,
+    outcome = run_formula_trial(
+        service,
+        market,
+        ledger,
+        clock,
+        definition=trial.definition,
+        use=trial.use,
+        subject=trial.subject,
     )
-    try:
-        validate_definition(trial.definition)
-        plans = select(trial.definition, use)
-        deps = dependencies(plans)
-        if len(plans) == 1:
-            root = next(iter(plans.values())).root
-            where = replace(where, line=root.token.line, column=root.token.column, function=root.op)
-        for output, plan in plans.items():
-            if plan.deps.position_fields and not isinstance(subject, PositionKey):
-                raise Rejected(
-                    replace(
-                        where,
-                        message="候选不能使用持仓字段",
-                        output=output,
-                        line=plan.root.token.line,
-                        column=plan.root.token.column,
-                        function=plan.root.op,
-                    )
-                )
-        now = clock.now()
-        deadline = now + timedelta(seconds=60)
-        facts = None
-        if deps.fact_fields:
-            facts = market.facts_many((sec,), deadline, fields=deps.fact_fields)[sec]
-            if isinstance(facts, Problem):
-                raise Rejected(facts)
-        history = market.history(sec, use.inputs, now, deadline) if deps.minimum_bars else None
-        current = market.quote_many((sec,), deadline, fields=deps.current_fields)[sec] if deps.current_fields else None
-        if isinstance(current, Problem):
-            raise Rejected(current)
-        limit_events = None
-        native_evidence = ()
-        boards = ()
-        if deps.board_days:
-            days = market.previous_trading_days(
-                closed_session_cutoff(now.astimezone(ZoneInfo("Asia/Shanghai"))), deps.board_days
-            )
-            boards = market.dragon_boards(days, now, deadline)
-        if deps.event_days:
-            trading_days = market.previous_trading_days(
-                closed_session_cutoff(now.astimezone(ZoneInfo("Asia/Shanghai"))), deps.event_days
-            )
-            limit_events = market.limit_events(trading_days, now, deadline)
-            if deps.needs_sealed:
-                native = limit_events
-                limit_events = market.supplement_limit_events(sec, native, now, deadline)
-                if limit_events.stamp != native.stamp:
-                    native_evidence = (native.stamp,)
-        position = None
-        as_of = clock.now().astimezone(ZoneInfo("Asia/Shanghai")).date()
-        if deps.position_fields and isinstance(subject, PositionKey):
-            with service.uow.read() as tx:
-                position = ledger.context(
-                    tx,
-                    subject,
-                    as_of,
-                    current.last if current else None,
-                    need_held_days="held_days" in deps.position_fields,
-                )
-        peak_evidence = ()
-        if position and "holding_high" in deps.position_fields:
-            position, peak_stamp = holding_peak(market, position, now, deadline)
-            peak_evidence = (peak_stamp,)
-        snapshot = FormulaSnapshot("", "", trial.definition, use)
-        inputs = FormulaInputs(subject, history, current, position, facts, limit_events, boards)
-        return TrialValue(
-            outputs=service.evaluate(snapshot, inputs) if use.outputs else {},
-            matched=None if use.outputs else service.matches(snapshot, inputs),
-            use=use,
-            inputs=tuple(data.stamp for data in (history, current, facts, limit_events) if data is not None)
-            + native_evidence
-            + tuple(board.stamp for board in boards)
-            + peak_evidence
-            + ((facts.finance_stamp,) if facts and facts.finance_stamp else ())
-            + ((current.flow_stamp,) if current and current.flow_stamp else ()),
-        )
-    except Rejected as exc:
-        p = exc.problem
-        raise Rejected(
-            replace(
-                p,
-                formula_id=p.formula_id or use.formula_id,
-                output=p.output or where.output,
-                subject=subject,
-                line=p.line or where.line,
-                column=p.column or where.column,
-                function=p.function or where.function,
-            )
-        ) from exc
+    return TrialValue(
+        outputs=outcome.outputs,
+        matched=outcome.matched,
+        use=outcome.use,
+        inputs=outcome.inputs,
+    )
 
 
 async def _formulas(request: Request) -> FormulaService:

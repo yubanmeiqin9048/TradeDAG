@@ -192,6 +192,15 @@ def compile_expression(
     """
     if not text.strip():
         raise Rejected(Problem("invalid", "表达式不能为空", line=1, column=1))
+    return _compiled_expression(text, spec, frozenset(external_variables))
+
+
+@lru_cache(maxsize=256)
+def _compiled_expression(
+    text: str,
+    spec: InputSpec,
+    external_variables: frozenset[str],
+) -> Selection:
     definition = Definition(INLINE_FORMULA_ID, "内联表达式", text, (), ())
     outputs, info = _compile(definition, {}, external_variables=external_variables)
     use = FormulaUse(INLINE_FORMULA_ID, (), {}, spec)

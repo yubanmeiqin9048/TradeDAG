@@ -2,19 +2,17 @@
 宿主行情服务：实现 MarketData 协议，统一管理缓存、新鲜度、总截止、来源标记、在途排空与本地 XSHG 日历。
 """
 
-from collections.abc import Callable, Generator
+from collections.abc import Callable
 from concurrent.futures import Future
-from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import date, datetime, time
-from decimal import Decimal
 from threading import TIMEOUT_MAX, Condition, Event, Lock, Thread
-from time import monotonic
 from typing import cast
 from uuid import uuid4
 
 from app.plugin_api.market import MarketCapability, StopSignal
 from contracts.boundaries import UntrustedBoundary, UntrustedFailure
+from contracts.cache import KeyedCoalescer
 from contracts.common import BEIJING, Clock, Problem, Rejected, Security, is_market_reference, market_for
 from contracts.data import (
     AuctionResult,
@@ -22,6 +20,8 @@ from contracts.data import (
     DragonBoard,
     History,
     InputSpec,
+    LimitBasis,
+    LimitEvent,
     LimitEvents,
     Quote,
     SecurityFacts,
@@ -29,26 +29,13 @@ from contracts.data import (
 )
 from diagnostics import logger
 
-from .cache import Cache, fresh
+from .cache import (
+    DEFAULT_MARKET_CAPACITY,
+    MarketCache,
+    fresh,
+)
 from .calendar import XshgCalendar
 from .history import HistoryCache, cutoff_bucket
-
-type Prices = tuple[Decimal | None, Decimal | None]
-
-_CAPITAL_FIELDS = frozenset({"circulating_shares", "total_shares"})
-_FINANCE_FIELDS = _CAPITAL_FIELDS | {"listing_date"}
-
-
-@dataclass(frozen=True)
-class _CachedQuote:
-    quote: Quote
-    fields: frozenset[str]
-
-
-@dataclass(frozen=True)
-class _CachedFacts:
-    facts: SecurityFacts
-    fields: frozenset[str]
 
 
 class _CallStop:
@@ -74,6 +61,10 @@ def _retag_stamp(evidence: Stamp, source: str) -> Stamp:
     return evidence if evidence.source == source else replace(evidence, source=source)
 
 
+def _identity(security: Security) -> Security:
+    return Security(security.market, security.code)
+
+
 class MarketService(XshgCalendar):
     """
     宿主受管行情服务，包装单一 MarketCapability 提供缓存、新鲜度、总截止、在途排空及本地 XSHG 日历。
@@ -86,21 +77,15 @@ class MarketService(XshgCalendar):
         *,
         source: str = "",
         cache_bytes: int = 64 * 1024 * 1024,
+        cache_capacity: int = DEFAULT_MARKET_CAPACITY,
     ) -> None:
         self.clock = clock
         self._reader = reader
         self._source = source
         self._history = HistoryCache(clock, cache_bytes=cache_bytes)
-        self._facts = Cache[Security, SecurityFacts]()
-        self._financial_facts = Cache[Security, _CachedFacts](2048)
-        self._quotes = Cache[Security, Quote]()
-        self._factor_quotes = Cache[Security, _CachedQuote](2048)
-        self._named_facts = Cache[Security, SecurityFacts](2048)
-        self._fixed = Cache[tuple[Security, date], Prices]()
+        self._cache = MarketCache(clock, capacity=cache_capacity)
+        self._coalescer: KeyedCoalescer[tuple] = KeyedCoalescer(timeout_message="等待相同行情请求已截止。")
         self._condition = Condition()
-        self._pending: dict[tuple, Event] = {}
-        self._boards = Cache[date, DragonBoard](64)
-        self._board_lock = Lock()
         self._stop = Event()
         self._closed = False
         self._in_flight = 0
@@ -117,64 +102,141 @@ class MarketService(XshgCalendar):
             raise Rejected(Problem("timeout", "数据读取已截止。"))
         return left
 
-    @contextmanager
-    def _reading(self, key: tuple, deadline: datetime) -> Generator[None]:
-        """
-        同一请求只允许一个读取者填充缓存。等待者按自己的期限复查缓存，不继承前次失败。
-        """
-        end = monotonic() + self._remaining(deadline)
-        while True:
-            with self._condition:
-                pending = self._pending.get(key)
-                if pending is None:
-                    self._pending[key] = Event()
-                    break
-            if not pending.wait(min(TIMEOUT_MAX, self._remaining(deadline), end - monotonic())):
-                raise Rejected(Problem("timeout", "等待相同行情请求已截止。"))
-        try:
-            self._remaining(deadline)
-            yield
-        finally:
-            with self._condition:
-                self._pending.pop(key).set()
-
     def limit_events(self, days: tuple[date, ...], as_of: datetime, deadline: datetime) -> LimitEvents:
         """
-        固定同批完整交易日与事件；公共读取故障保留原失败口径。
+        按交易日缓存已收盘原生涨停事件；未收盘日期直接跳过，公共读取故障保留原失败口径。
         """
-        result = self._call(deadline, lambda reader, stop: reader.limit_events(days, as_of, deadline, stop=stop))
-        result = replace(result, requested_days=days)
-        return replace(
-            result,
-            stamp=_retag_stamp(result.stamp, self._source),
-            complete_days=result.complete_days.intersection(days),
-        )
+        self._remaining(deadline)
+        if not days:
+            return LimitEvents(self._local_stamp(), frozenset(), (), days)
+        unique_days = tuple(dict.fromkeys(days))
+        resolved: dict[date, tuple[Stamp, bool, tuple[LimitEvent, ...]]] = {}
+
+        while True:
+            missing_days: list[date] = []
+            for day in unique_days:
+                if day in resolved:
+                    continue
+                cached, unclosed = self._cache.lookup_limit_day(day, as_of)
+                if unclosed:
+                    resolved[day] = (self._local_stamp(), False, ())
+                elif cached is not None:
+                    resolved[day] = (cached.stamp, cached.complete, cached.events)
+                else:
+                    missing_days.append(day)
+            if not missing_days:
+                break
+
+            keys = tuple(("limit_day", day) for day in missing_days)
+            claimed_keys, waiting_events, batch_event = self._coalescer.claim_available(keys)
+            try:
+                if claimed_keys:
+                    claimed_days = tuple(key[1] for key in claimed_keys)
+                    fetched = self._call(
+                        deadline,
+                        lambda reader, stop, batch=claimed_days: reader.limit_events(batch, as_of, deadline, stop=stop),
+                    )
+                    retagged = _retag_stamp(fetched.stamp, self._source)
+                    complete_set = fetched.complete_days.intersection(claimed_days)
+                    by_day: dict[date, list[LimitEvent]] = {day: [] for day in claimed_days}
+                    for event in fetched.events:
+                        if event.trading_date in by_day:
+                            by_day[event.trading_date].append(event)
+                    for day in claimed_days:
+                        day_events = tuple(by_day[day])
+                        is_complete = day in complete_set
+                        self._cache.store_limit_day(day, retagged, complete=is_complete, events=day_events)
+                        resolved[day] = (retagged, is_complete, day_events)
+            finally:
+                self._coalescer.release(claimed_keys, batch_event)
+
+            if waiting_events:
+                self._coalescer.wait_all(waiting_events, self.clock, deadline)
+
+        complete_days = frozenset(day for day in unique_days if resolved[day][1])
+        all_events = tuple(event for day in unique_days for event in resolved[day][2])
+        latest_stamp = max((resolved[day][0] for day in unique_days), key=lambda s: s.received_at)
+        return LimitEvents(latest_stamp, complete_days, all_events, days)
 
     def supplement_limit_events(
         self, security: Security, events: LimitEvents, as_of: datetime, deadline: datetime
     ) -> LimitEvents:
         """
-        全市场原始事件优先。仅对单股未知日期读取已收盘的补充依据，不扩大完整名单覆盖。
+        全市场原始事件优先。仅对单股未知的已收盘日期读取并缓存补充依据，不扩大完整名单覆盖。
         """
         native = tuple(event for event in events.events if event.security == security)
         known = events.complete_days.union(event.trading_date for event in native)
-        days = tuple(day for day in events.requested_days if day not in known)
-        if not days:
+        unknown_days = tuple(day for day in events.requested_days if day not in known)
+        if not unknown_days:
             return events
         sessions = self.previous_trading_days(events.requested_days[-1], len(events.requested_days) + 5)
         if sessions[5:] != events.requested_days:
             raise Rejected(Problem("read_failed", "涨停事件日期与交易日历不一致。"))
-        result = self._call(
-            deadline, lambda reader, stop: reader.closing_limits(security, days, sessions, as_of, deadline, stop=stop)
-        )
-        if result is None:
+        ident = _identity(security)
+        previous_dates = dict(zip(sessions[1:], sessions[:-1], strict=True))
+        supplemented: dict[date, tuple[LimitEvent, LimitBasis, Stamp]] = {}
+        attempted: set[date] = set()
+
+        while True:
+            missing_days: list[date] = []
+            for day in unknown_days:
+                if day in supplemented or day in attempted:
+                    continue
+                cached, unclosed = self._cache.lookup_closing_limit(ident, day, as_of)
+                if unclosed:
+                    attempted.add(day)
+                elif cached is not None:
+                    supplemented[day] = (cached.event, cached.basis, cached.stamp)
+                else:
+                    missing_days.append(day)
+            if not missing_days:
+                break
+
+            keys = tuple(("closing_limit", ident, day) for day in missing_days)
+            claimed_keys, waiting_events, batch_event = self._coalescer.claim_available(keys)
+            try:
+                if claimed_keys:
+                    claimed_days = tuple(key[2] for key in claimed_keys)
+                    result = self._call(
+                        deadline,
+                        lambda reader, stop, batch=claimed_days: reader.closing_limits(
+                            security, batch, sessions, as_of, deadline, stop=stop
+                        ),
+                    )
+                    if result is not None:
+                        verified = self._verify_closing_limits(security, claimed_days, previous_dates, result, as_of)
+                        retagged = _retag_stamp(result.stamp, self._source)
+                        for event, item in verified:
+                            self._cache.store_closing_limit(ident, event.trading_date, event, item, retagged)
+                            supplemented[event.trading_date] = (event, item, retagged)
+                    attempted.update(claimed_days)
+            finally:
+                self._coalescer.release(claimed_keys, batch_event)
+
+            if waiting_events:
+                self._coalescer.wait_all(waiting_events, self.clock, deadline)
+
+        if not supplemented:
             return events
+        ordered = [supplemented[day] for day in unknown_days if day in supplemented]
+        latest_stamp = max((entry[2] for entry in ordered), key=lambda s: s.received_at)
+        merged_stamp = replace(latest_stamp, limit_basis=tuple(entry[1] for entry in ordered))
+        return replace(events, stamp=merged_stamp, events=native + tuple(entry[0] for entry in ordered))
+
+    def _verify_closing_limits(
+        self,
+        security: Security,
+        days: tuple[date, ...],
+        previous_dates: dict[date, date],
+        result: LimitEvents,
+        as_of: datetime,
+    ) -> list[tuple[LimitEvent, LimitBasis]]:
         basis = {item.trading_date: item for item in result.stamp.limit_basis}
         if len(basis) != len(result.stamp.limit_basis) or len(basis) != len(result.events):
             raise Rejected(Problem("read_failed", "补充收盘状态与推算依据数量不符。"))
         cutoff = min(as_of, self.clock.now()).astimezone(BEIJING)
-        previous_dates = dict(zip(sessions[1:], sessions[:-1], strict=True))
         missing = set(days)
+        verified: list[tuple[LimitEvent, LimitBasis]] = []
         for event in result.events:
             day = event.trading_date
             item = basis.get(day)
@@ -195,40 +257,42 @@ class MarketService(XshgCalendar):
             ):
                 raise Rejected(Problem("read_failed", "补充收盘状态与请求或价格依据不一致。"))
             missing.remove(day)
-        return replace(events, stamp=_retag_stamp(result.stamp, self._source), events=native + result.events)
+            verified.append((event, item))
+        return verified
 
     def dragon_boards(self, days: tuple[date, ...], as_of: datetime, deadline: datetime) -> tuple[DragonBoard, ...]:
         """
-        同一来源按日复用榜单。未公布不缓存，历史时点不得使用此后获得的当日榜单。
+        同一来源按日并发合并并复用榜单。未公布不缓存，历史时点不得使用此后获得的当日榜单。
         """
-        cutoff = min(self.clock.now(), as_of).astimezone(BEIJING)
+        self._remaining(deadline)
+        boards: list[DragonBoard] = []
+        for day in days:
+            cached, before_cutoff = self._cache.lookup_board(day, as_of)
+            if before_cutoff:
+                boards.append(DragonBoard(self._local_stamp(), day, None))
+                continue
+            if cached is not None:
+                boards.append(cached)
+                continue
+            with self._coalescer.acquire(("board", day), self.clock, deadline):
+                cached, before_cutoff = self._cache.lookup_board(day, as_of)
+                if before_cutoff:
+                    boards.append(DragonBoard(self._local_stamp(), day, None))
+                    continue
+                if cached is not None:
+                    boards.append(cached)
+                    continue
 
-        def collect(reader: MarketCapability, stop: StopSignal) -> tuple[DragonBoard, ...]:
-            boards = []
-            for day in days:
-                if not self._board_lock.acquire(timeout=min(TIMEOUT_MAX, self._remaining(deadline))):
-                    raise Rejected(Problem("timeout", "等待龙虎榜读取超时。"))
-                try:
-                    self._remaining(deadline)
-                    board = self._boards.get(day)
-                    if day > cutoff.date() or (
-                        day == cutoff.date()
-                        and (cutoff.time() < time(15) or cutoff.date() < self.clock.now().astimezone(BEIJING).date())
-                    ):
-                        board = DragonBoard(self._local_stamp(), day, None)
-                    elif board is None or (day == cutoff.date() and board.stamp.received_at > as_of):
-                        board = reader.dragon_board(day, as_of, deadline, stop=stop)
-                        if board.trading_date != day:
-                            raise Rejected(Problem("read_failed", "龙虎榜日期与请求不符。"))
-                        board = replace(board, stamp=_retag_stamp(board.stamp, self._source))
-                        if board.members:
-                            self._boards.put(day, board)
-                    boards.append(board)
-                finally:
-                    self._board_lock.release()
-            return tuple(boards)
+                def read(reader: MarketCapability, stop: StopSignal, target_day: date = day) -> DragonBoard:
+                    fetched = reader.dragon_board(target_day, as_of, deadline, stop=stop)
+                    if fetched.trading_date != target_day:
+                        raise Rejected(Problem("read_failed", "龙虎榜日期与请求不符。"))
+                    return replace(fetched, stamp=_retag_stamp(fetched.stamp, self._source))
 
-        return self._call(deadline, collect)
+                board = self._call(deadline, read)
+                self._cache.store_board(day, board)
+                boards.append(board)
+        return tuple(boards)
 
     def _record_observation(self, ok: bool) -> None:
         with self._obs_lock:
@@ -303,8 +367,7 @@ class MarketService(XshgCalendar):
             raise ValueError("证券身份不匹配。")
         evidence = _retag_stamp(raw.stamp, self._source)
         book_stamp = _retag_stamp(raw.book_stamp, self._source) if raw.book_stamp is not None else None
-        key = (security, evidence.trading_date)
-        fixed_open, fixed_prev = self._fixed.get(key) or (None, None)
+        fixed_open, fixed_prev = self._cache.pinned_prices(security, evidence.trading_date)
         opening = (fixed_open or raw.open) if evidence.received_at.astimezone(BEIJING).time() >= time(9, 25) else None
         previous = fixed_prev or raw.previous_close
         prev_changed = previous != raw.previous_close
@@ -335,36 +398,6 @@ class MarketService(XshgCalendar):
         finance_stamp = _retag_stamp(raw.finance_stamp, self._source) if raw.finance_stamp is not None else None
         return replace(raw, stamp=evidence, finance_stamp=finance_stamp)
 
-    def _cached_quotes(
-        self, securities: tuple[Security, ...], requested_fields: frozenset[str]
-    ) -> tuple[dict[Security, Quote | Problem], list[Security]]:
-        result: dict[Security, Quote | Problem] = {}
-        needed: list[Security] = []
-        for security in securities:
-            full = self._quotes.get(security)
-            if (
-                full is not None
-                and fresh(self.clock, full.stamp)
-                and requested_fields.isdisjoint({"main_net_inflow", "auction_price", "auction_amount"})
-            ):
-                result[security] = full
-                continue
-            cached = self._factor_quotes.get(security)
-            if (
-                cached is not None
-                and fresh(self.clock, cached.quote.stamp)
-                and requested_fields <= cached.fields
-                and (
-                    "main_net_inflow" not in requested_fields
-                    or cached.quote.flow_stamp is not None
-                    and fresh(self.clock, cached.quote.flow_stamp)
-                )
-            ):
-                result[security] = cached.quote
-            else:
-                needed.append(security)
-        return result, needed
-
     def auction(self, security: Security, day: date, session: AuctionSession, deadline: datetime) -> AuctionResult:
         """
         通过受管行情来源读取指定场次的最终竞价，核对证券、交易日、场次与采集时间。
@@ -391,36 +424,31 @@ class MarketService(XshgCalendar):
         """
         仅供判断提交前已有盘口，允许过期；估值与定价应使用带新鲜度校验的 quote。
         """
-        return self._quotes.get(security)
+        return self._cache.cached_book_quote(security)
 
     def collect_quote(self, security: Security, deadline: datetime, *, refresh: bool = True) -> Quote:
         """
         撮合主动刷新盘口；共用相同证券的在途读取及其缓存，等待者独立受总截止约束。
         """
         _validate_market_security(security)
-        previous = self._quotes.get(security)
-        with self._reading(("book", security), deadline):
+        previous = self._cache.cached_book_quote(security)
+        with self._coalescer.acquire(("quote", _identity(security)), self.clock, deadline):
             return self._read_quote(security, deadline, previous if refresh else None)
 
     def _read_quote(self, security: Security, deadline: datetime, previous: Quote | None) -> Quote:
-        cached = self._quotes.get(security)
-        if (
-            cached
-            and cached is not previous
-            and cached.book_stamp
-            and fresh(self.clock, cached.stamp)
-            and fresh(self.clock, cached.book_stamp)
-        ):
+        cached = self._cache.fresh_book_quote(security, exclude=previous)
+        if cached is not None:
             return cached
+        last_book = self._cache.cached_book_quote(security)
 
         def read(reader: MarketCapability, stop: StopSignal) -> Quote:
             raw = reader.quote(security, deadline, stop=stop)
             normalized = self._normalize_quote(security, raw)
             if (
-                cached
-                and cached.book_stamp
+                last_book
+                and last_book.book_stamp
                 and normalized.book_stamp
-                and normalized.book_stamp.received_at < cached.book_stamp.received_at
+                and normalized.book_stamp.received_at < last_book.book_stamp.received_at
             ):
                 raise Rejected(Problem("invalid", "盘口采集时间倒退。", subject=security))
             if not fresh(self.clock, normalized.stamp):
@@ -430,57 +458,55 @@ class MarketService(XshgCalendar):
             return normalized
 
         result = self._call(deadline, read)
-        self._fixed.put((security, result.stamp.trading_date), (result.open, result.previous_close))
-        self._quotes.put(security, result)
+        self._cache.store_book_quote(security, result)
         return result
 
     def quote_many(
         self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...]
     ) -> dict[Security, Quote | Problem]:
         """
-        按因子字段批量读取快照并按五秒新鲜度复用；单个缺失逐项返回 Problem，公共失败抛 Rejected。
+        按因子字段批量读取快照并按五秒新鲜度无损合并复用；重叠并发批次按证券分片合并，单个缺失逐项返回 Problem。
         """
         securities = tuple(dict.fromkeys(securities))
         for security in securities:
             _validate_market_security(security)
         if not securities:
             return {}
-        with self._reading(("quotes", frozenset(securities), frozenset(fields)), deadline):
-            return self._read_quotes(securities, deadline, fields)
-
-    def _read_quotes(
-        self, securities: tuple[Security, ...], deadline: datetime, fields: tuple[str, ...]
-    ) -> dict[Security, Quote | Problem]:
+        self._remaining(deadline)
         requested_fields = frozenset(fields)
-        result, needed = self._cached_quotes(securities, requested_fields)
-        if not needed:
-            return result
-
         fetch_fields = tuple(dict.fromkeys(fields))
+        result: dict[Security, Quote | Problem] = {}
 
-        def read(reader: MarketCapability, stop: StopSignal) -> dict[Security, Quote | Problem]:
-            raw_map = reader.quote_many(tuple(needed), deadline, fields=fetch_fields, stop=stop)
-            normalized: dict[Security, Quote | Problem] = {}
-            for security in needed:
-                if security not in raw_map:
-                    normalized[security] = Problem("missing_input", "来源未返回该证券的数据。", subject=security)
+        while True:
+            needed: list[Security] = []
+            for security in securities:
+                if security in result:
                     continue
-                entry = raw_map[security]
-                if isinstance(entry, Problem):
-                    normalized[security] = entry
-                elif isinstance(entry, Quote):
-                    normalized[security] = self._normalize_quote(security, entry)
+                cached = self._cache.lookup_quote_many(security, requested_fields)
+                if cached is not None:
+                    result[security] = cached
                 else:
-                    raise TypeError("批量报价成员类型无效。")
-            return normalized
+                    needed.append(security)
+            if not needed:
+                break
 
-        fetched = self._call(deadline, read)
-        for security, entry in fetched.items():
-            if isinstance(entry, Quote):
-                self._fixed.put((security, entry.stamp.trading_date), (entry.open, entry.previous_close))
-                if fresh(self.clock, entry.stamp):
-                    self._factor_quotes.put(security, _CachedQuote(entry, requested_fields))
-            result[security] = entry
+            keys = tuple(("quote", _identity(security)) for security in needed)
+            claimed_keys, waiting_events, batch_event = self._coalescer.claim_available(keys)
+            try:
+                if claimed_keys:
+                    claimed_by_ident = {_identity(sec): sec for sec in needed}
+                    claimed_secs = tuple(claimed_by_ident[key[1]] for key in claimed_keys)
+                    fetched = self._fetch_quote_batch(claimed_secs, fetch_fields, deadline)
+                    for security, entry in fetched.items():
+                        if isinstance(entry, Quote):
+                            self._cache.store_factor_quote(security, entry, requested_fields)
+                        result[security] = entry
+            finally:
+                self._coalescer.release(claimed_keys, batch_event)
+
+            if waiting_events:
+                self._coalescer.wait_all(waiting_events, self.clock, deadline)
+
         for security, entry in list(result.items()):
             if (
                 isinstance(entry, Quote)
@@ -493,178 +519,139 @@ class MarketService(XshgCalendar):
                 result[security] = Problem("expired", "批量读取完成时该证券报价已过期。", subject=security)
         return result
 
+    def _fetch_quote_batch(
+        self, securities: tuple[Security, ...], fields: tuple[str, ...], deadline: datetime
+    ) -> dict[Security, Quote | Problem]:
+        def read(reader: MarketCapability, stop: StopSignal) -> dict[Security, Quote | Problem]:
+            raw_map = reader.quote_many(securities, deadline, fields=fields, stop=stop)
+            normalized: dict[Security, Quote | Problem] = {}
+            for security in securities:
+                if security not in raw_map:
+                    normalized[security] = Problem("missing_input", "来源未返回该证券的数据。", subject=security)
+                    continue
+                entry = raw_map[security]
+                if isinstance(entry, Problem):
+                    normalized[security] = entry
+                elif isinstance(entry, Quote):
+                    normalized[security] = self._normalize_quote(security, entry)
+                else:
+                    raise TypeError("批量报价成员类型无效。")
+            return normalized
+
+        return self._call(deadline, read)
+
     def facts(self, security: Security, deadline: datetime, *, financial: bool = False) -> SecurityFacts:
         """
-        读取单只证券辅助事实，按五秒复用实时状态、按当日复用股本财务事实。
+        读取单只证券辅助事实，按五秒复用实时状态、按当日复用股本财务事实，并与同证券并发读取合并。
         """
         _validate_market_security(security)
         self._remaining(deadline)
-        day = self.clock.now().astimezone(BEIJING).date()
-        cached = self._facts.get(security)
-        if cached and fresh(self.clock, cached.stamp):
-            if not financial:
+        cached = self._cache.fresh_facts(security, financial=financial)
+        if cached is not None:
+            return cached
+        with self._coalescer.acquire(("facts", _identity(security)), self.clock, deadline):
+            cached = self._cache.fresh_facts(security, financial=financial)
+            if cached is not None:
                 return cached
-            if cached.finance_stamp is not None and cached.finance_stamp.trading_date == day:
-                return cached
-        prior = self._financial_facts.get(security) if financial else None
-        has_today_finance = (
-            prior is not None
-            and prior.facts.finance_stamp is not None
-            and prior.facts.finance_stamp.trading_date == day
-            and prior.fields >= _CAPITAL_FIELDS
-        )
-        fetch_financial = financial and not has_today_finance
+            prior_capital = self._cache.today_capital_facts(security) if financial else None
+            fetch_financial = financial and prior_capital is None
 
-        def read(reader: MarketCapability, stop: StopSignal) -> SecurityFacts:
-            identity = Security(security.market, security.code)
-            raw = reader.facts(identity, deadline, financial=fetch_financial, stop=stop)
-            return self._normalize_facts(security, raw)
+            def read(reader: MarketCapability, stop: StopSignal) -> SecurityFacts:
+                raw = reader.facts(_identity(security), deadline, financial=fetch_financial, stop=stop)
+                return self._normalize_facts(security, raw)
 
-        result = self._call(deadline, read)
-        if fetch_financial and result.finance_stamp is not None:
-            self._financial_facts.put(security, _CachedFacts(result, _CAPITAL_FIELDS))
-        elif has_today_finance and prior is not None:
-            result = replace(
-                result,
-                circulating_shares=prior.facts.circulating_shares,
-                total_shares=prior.facts.total_shares,
-                finance_stamp=prior.facts.finance_stamp,
-            )
-        self._facts.put(security, result)
-        return result
+            result = self._call(deadline, read)
+            if not fetch_financial and prior_capital is not None:
+                result = replace(
+                    result,
+                    circulating_shares=prior_capital.circulating_shares,
+                    total_shares=prior_capital.total_shares,
+                    finance_stamp=prior_capital.finance_stamp,
+                    listing_date=result.listing_date or prior_capital.listing_date,
+                )
+            self._cache.store_live_facts(security, result, fetched_financial=fetch_financial)
+            return result
 
     def facts_many(
         self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...]
     ) -> dict[Security, SecurityFacts | Problem]:
         """
-        按当日缓存批量读取名称及股本事实；仅向原始读取请求未命中缓存的证券和字段。
+        按当日无损字段合并缓存批量读取名称、行业及股本事实；仅向原始读取请求未命中缓存的证券和字段。
         """
-        securities = tuple(dict.fromkeys(Security(sec.market, sec.code) for sec in securities))
+        securities = tuple(dict.fromkeys(_identity(sec) for sec in securities))
         for security in securities:
             _validate_market_security(security)
         if not securities:
             return {}
-        with self._reading(("facts", frozenset(securities), frozenset(fields)), deadline):
-            return self._read_facts(securities, deadline, fields)
+        self._remaining(deadline)
+        requested_fields = frozenset(fields)
+        if not requested_fields:
+            stamp = self._local_stamp()
+            return {security: SecurityFacts(security, stamp, None, None, None) for security in securities}
 
-    def _read_facts(
-        self, securities: tuple[Security, ...], deadline: datetime, fields: tuple[str, ...]
-    ) -> dict[Security, SecurityFacts | Problem]:
-        requested_fin = frozenset(f for f in fields if f in _FINANCE_FIELDS)
-        financial = bool(requested_fin)
-        need_name = "name" in fields
-        need_industry = "industry" in fields
-        day = self.clock.now().astimezone(BEIJING).date()
-
+        ordered_fields = tuple(dict.fromkeys(fields))
         result: dict[Security, SecurityFacts | Problem] = {}
-        directory: dict[Security, SecurityFacts] = {}
-        need_finance: list[Security] = []
-        need_names: list[Security] = []
-        for security in securities:
-            if financial:
-                prior = self._financial_facts.get(security)
-                if (
-                    prior is not None
-                    and prior.facts.finance_stamp is not None
-                    and prior.facts.finance_stamp.trading_date == day
-                    and requested_fin <= prior.fields
-                ):
-                    result[security] = prior.facts
+
+        while True:
+            missing_by_sec: dict[Security, frozenset[str]] = {}
+            for security in securities:
+                if security in result:
+                    continue
+                cached, missing = self._cache.lookup_facts_many(security, requested_fields)
+                if cached is not None:
+                    result[security] = cached
                 else:
-                    need_finance.append(security)
-            else:
-                result[security] = SecurityFacts(security, self._local_stamp(), None, None, None)
-            if need_name or need_industry:
-                named = self._named_facts.get(security)
-                if (
-                    named is None
-                    or named.stamp.trading_date != day
-                    or need_name
-                    and named.security.name is None
-                    or need_industry
-                    and named.industry is None
-                ):
-                    need_names.append(security)
-                else:
-                    directory[security] = named
+                    missing_by_sec[security] = missing
+            if not missing_by_sec:
+                break
 
-        def fetch_batch(
-            batch: tuple[Security, ...], batch_fields: tuple[str, ...]
-        ) -> dict[Security, SecurityFacts | Problem]:
-            def read(reader: MarketCapability, stop: StopSignal) -> dict[Security, SecurityFacts | Problem]:
-                raw_map = reader.facts_many(batch, deadline, fields=batch_fields, stop=stop)
-                normalized: dict[Security, SecurityFacts | Problem] = {}
-                for security in batch:
-                    if security not in raw_map:
-                        normalized[security] = Problem("missing_input", "来源未返回该证券的数据。", subject=security)
-                        continue
-                    entry = raw_map[security]
-                    if isinstance(entry, Problem):
-                        normalized[security] = entry
-                    elif isinstance(entry, SecurityFacts):
-                        normalized[security] = self._normalize_facts(security, entry)
-                    else:
-                        raise TypeError("批量辅助事实成员类型无效。")
-                return normalized
+            needed = tuple(missing_by_sec)
+            keys = tuple(("facts", security) for security in needed)
+            claimed_keys, waiting_events, batch_event = self._coalescer.claim_available(keys)
+            try:
+                if claimed_keys:
+                    claimed_secs = tuple(key[1] for key in claimed_keys)
+                    groups: dict[frozenset[str], list[Security]] = {}
+                    for security in claimed_secs:
+                        groups.setdefault(missing_by_sec[security], []).append(security)
+                    for missing_set, group_secs in groups.items():
+                        batch_fields = tuple(f for f in ordered_fields if f in missing_set)
+                        fetched = self._fetch_facts_batch(tuple(group_secs), batch_fields, deadline)
+                        for security, entry in fetched.items():
+                            if isinstance(entry, SecurityFacts):
+                                result[security] = self._cache.store_batch_facts(
+                                    security, entry, missing_set, requested_fields
+                                )
+                            else:
+                                result[security] = entry
+            finally:
+                self._coalescer.release(claimed_keys, batch_event)
 
-            return self._call(deadline, read)
+            if waiting_events:
+                self._coalescer.wait_all(waiting_events, self.clock, deadline)
 
-        fetch_fin_fields = tuple(dict.fromkeys(f for f in fields if f in _FINANCE_FIELDS))
-
-        def store_finance(security: Security, entry: SecurityFacts) -> SecurityFacts:
-            if entry.finance_stamp is not None:
-                self._financial_facts.put(security, _CachedFacts(entry, requested_fin))
-            return entry
-
-        if need_finance and need_names and need_finance == need_names:
-            fetched = fetch_batch(tuple(need_finance), tuple(dict.fromkeys(fields)))
-            for security, entry in fetched.items():
-                if isinstance(entry, SecurityFacts):
-                    named_only = SecurityFacts(
-                        entry.security,
-                        entry.stamp,
-                        entry.ordinary_a_share,
-                        None,
-                        None,
-                        industry=entry.industry,
-                    )
-                    self._named_facts.put(security, named_only)
-                    entry = store_finance(security, entry)
-                result[security] = entry
-        else:
-            if need_finance:
-                fetched_fin = fetch_batch(tuple(need_finance), fetch_fin_fields)
-                for security, entry in fetched_fin.items():
-                    if isinstance(entry, SecurityFacts):
-                        entry = store_finance(security, entry)
-                    result[security] = entry
-            if need_names:
-                valid_name_targets = tuple(s for s in need_names if isinstance(result.get(s), SecurityFacts))
-                if valid_name_targets:
-                    named_fields = tuple(field for field in ("name", "industry") if field in fields)
-                    fetched_names = fetch_batch(valid_name_targets, named_fields)
-                    for security, entry in fetched_names.items():
-                        if isinstance(entry, SecurityFacts):
-                            self._named_facts.put(security, entry)
-                            directory[security] = entry
-                        else:
-                            result[security] = entry
-
-        for security, named in directory.items():
-            existing = result[security]
-            if isinstance(existing, SecurityFacts):
-                result[security] = (
-                    replace(
-                        existing,
-                        security=named.security,
-                        stamp=named.stamp,
-                        ordinary_a_share=named.ordinary_a_share,
-                        industry=named.industry,
-                    )
-                    if financial
-                    else named
-                )
         return result
+
+    def _fetch_facts_batch(
+        self, securities: tuple[Security, ...], fields: tuple[str, ...], deadline: datetime
+    ) -> dict[Security, SecurityFacts | Problem]:
+        def read(reader: MarketCapability, stop: StopSignal) -> dict[Security, SecurityFacts | Problem]:
+            raw_map = reader.facts_many(securities, deadline, fields=fields, stop=stop)
+            normalized: dict[Security, SecurityFacts | Problem] = {}
+            for security in securities:
+                if security not in raw_map:
+                    normalized[security] = Problem("missing_input", "来源未返回该证券的数据。", subject=security)
+                    continue
+                entry = raw_map[security]
+                if isinstance(entry, Problem):
+                    normalized[security] = entry
+                elif isinstance(entry, SecurityFacts):
+                    normalized[security] = self._normalize_facts(security, entry)
+                else:
+                    raise TypeError("批量辅助事实成员类型无效。")
+            return normalized
+
+        return self._call(deadline, read)
 
     def history(
         self,
@@ -680,8 +667,8 @@ class MarketService(XshgCalendar):
         """
         _validate_market_security(security)
         local = as_of.astimezone(BEIJING)
-        key = ("history", security, spec, local.date(), cutoff_bucket(local, spec))
-        with self._reading(key, deadline):
+        key = ("history", _identity(security), spec, local.date(), cutoff_bucket(local, spec))
+        with self._coalescer.acquire(key, self.clock, deadline):
             return self._read_history(security, spec, as_of, deadline, refresh)
 
     def _read_history(
@@ -712,14 +699,7 @@ class MarketService(XshgCalendar):
         """
         只从宿主内存已缓存的当日辅助事实中读取证券名称，不发起外部读取。
         """
-        day = self.clock.now().astimezone(BEIJING).date()
-        named = self._named_facts.get(security)
-        if named is not None and named.stamp.trading_date == day and named.security.name:
-            return named.security.name
-        cached = self._facts.get(security)
-        if cached is not None and cached.stamp.trading_date == day:
-            return cached.security.name
-        return None
+        return self._cache.cached_name(security)
 
     @property
     def observation(self) -> tuple[datetime, bool] | None:

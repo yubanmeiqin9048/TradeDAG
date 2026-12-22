@@ -1,17 +1,18 @@
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Literal, cast
 
 from contracts.common import BEIJING, Clock, PositionKey, Problem, Rejected, Security, Subject, is_market_reference
-from contracts.data import MarketData, Quote, Stamp
+from contracts.data import MarketData, Stamp
 from contracts.formulas import (
     Definition,
     ExpressionValue,
     FieldRefValue,
+    FormulaInputs,
     FormulaOutputValue,
     FormulaSnapshot,
     FormulaUse,
@@ -20,6 +21,7 @@ from contracts.formulas import (
     iter_conditions,
 )
 from contracts.ledger import Ledger
+from contracts.sources import EphemeralPublications
 from contracts.workflows import (
     ComputeNode,
     Graph,
@@ -34,8 +36,10 @@ from contracts.workflows import (
     TakeNode,
     WatchlistNode,
 )
+from factors.holding import holding_peak
 from factors.service import FormulaService
-from factors.validation import compile_expression, select, validate_definition
+from factors.validation import compile_expression, dependencies, select, validate_definition
+from market.calendar import closed_session_cutoff
 from scheduler.calculation import (
     Evidence,
     RoundCache,
@@ -222,7 +226,7 @@ def _resolve_draft_input_members(
     day = now.astimezone(BEIJING).date()
     port_rows: dict[tuple[str, str], tuple[Member, ...]] = {}
     source_snapshots: dict[str, frozenset[Security]] = {}
-    source_publications: dict[object, object] = {}
+    source_publications = EphemeralPublications()
 
     for nid in order:
         node = nodes[nid]
@@ -396,16 +400,13 @@ def _collect_item_inputs(
             if reference_security is not None
         ),
     ):
-        for _, raw_q in evaluator.round_cache.quotes.get(sec, ()):
-            if isinstance(raw_q, Quote):
-                for spec in MARKET_FIELDS_BY_NAME.values():
-                    if spec.quote_field is None:
-                        continue
-                    v = getattr(raw_q, spec.quote_field, None)
-                    if v is not None:
-                        snapshot[f"{prefix}{spec.label}"] = (
-                            float(v / 100) if spec.quote_field == "change_pct" else float(v)
-                        )
+        for raw_q in evaluator.round_cache.cached_quotes(sec):
+            for spec in MARKET_FIELDS_BY_NAME.values():
+                if spec.quote_field is None:
+                    continue
+                v = getattr(raw_q, spec.quote_field, None)
+                if v is not None:
+                    snapshot[f"{prefix}{spec.label}"] = float(v / 100) if spec.quote_field == "change_pct" else float(v)
     for cv in member.computed_fields:
         snapshot[cv.name] = cv.value
     if param_values:
@@ -626,3 +627,159 @@ def run_batch_trial(
         items=tuple(items),
         stamps=tuple(evidence.stamps.values()),
     )
+
+
+@dataclass(frozen=True)
+class FormulaTrialOutcome:
+    """
+    单个证券或持仓公式试算的输出与输入依据结果。
+    """
+
+    outputs: dict[str, float]
+    matched: bool | None
+    use: FormulaUse
+    inputs: tuple[Stamp, ...]
+
+
+def run_formula_trial(
+    service: FormulaService,
+    market: MarketData,
+    ledger: Ledger,
+    clock: Clock,
+    *,
+    definition: Definition,
+    use: FormulaUse,
+    subject: Subject,
+    cache: RoundCache | None = None,
+) -> FormulaTrialOutcome:
+    """
+    使用未保存的公式定义对单只证券或持仓执行独立试算；经 RoundCache 固定所需输入，不持事务采集行情。
+    """
+    round_cache = cache if cache is not None else RoundCache()
+    sec = use.security or (subject.security if isinstance(subject, PositionKey) else subject)
+    where = Problem(
+        "invalid",
+        "试算输入不合法",
+        formula_id=use.formula_id,
+        output=use.outputs[0] if len(use.outputs) == 1 else None,
+        subject=subject,
+        line=1,
+        column=1,
+    )
+    try:
+        validate_definition(definition)
+        plans = select(definition, use)
+        deps = dependencies(plans)
+        if len(plans) == 1:
+            root = next(iter(plans.values())).root
+            where = replace(where, line=root.token.line, column=root.token.column, function=root.op)
+        for output, plan in plans.items():
+            if plan.deps.position_fields and not isinstance(subject, PositionKey):
+                raise Rejected(
+                    replace(
+                        where,
+                        message="候选不能使用持仓字段",
+                        output=output,
+                        line=plan.root.token.line,
+                        column=plan.root.token.column,
+                        function=plan.root.op,
+                    )
+                )
+        now = clock.now()
+        deadline = now + timedelta(seconds=60)
+        facts = None
+        if deps.fact_fields:
+            fact_fields = frozenset(deps.fact_fields)
+            cached_facts = round_cache.lookup_facts(sec, fact_fields)
+            if cached_facts is None:
+                cached_facts = market.facts_many((sec,), deadline, fields=deps.fact_fields)[sec]
+                round_cache.store_facts(sec, fact_fields, cached_facts)
+            if isinstance(cached_facts, Problem):
+                raise Rejected(cached_facts)
+            facts = cached_facts
+        history = (
+            round_cache.get_history(sec, use.inputs, lambda: market.history(sec, use.inputs, now, deadline))
+            if deps.minimum_bars
+            else None
+        )
+        current = None
+        if deps.current_fields:
+            quote_fields = frozenset(deps.current_fields)
+            cached_quote = round_cache.lookup_quote(sec, quote_fields)
+            if cached_quote is None:
+                cached_quote = market.quote_many((sec,), deadline, fields=deps.current_fields)[sec]
+                round_cache.store_quote(sec, quote_fields, cached_quote)
+            if isinstance(cached_quote, Problem):
+                raise Rejected(cached_quote)
+            current = cached_quote
+        limit_events = None
+        native_evidence: tuple[Stamp, ...] = ()
+        boards = ()
+        if deps.board_days:
+            board_days = market.previous_trading_days(closed_session_cutoff(now.astimezone(BEIJING)), deps.board_days)
+            boards = round_cache.get_boards(board_days, lambda needed: market.dragon_boards(needed, now, deadline))
+        if deps.event_days:
+            event_days = market.previous_trading_days(closed_session_cutoff(now.astimezone(BEIJING)), deps.event_days)
+            limit_events = round_cache.get_limit_events(
+                event_days, lambda: market.limit_events(event_days, now, deadline)
+            )
+            if deps.needs_sealed:
+                native = limit_events
+                limit_events = round_cache.get_closing_events(
+                    sec, event_days, lambda: market.supplement_limit_events(sec, native, now, deadline)
+                )
+                if limit_events.stamp != native.stamp:
+                    native_evidence = (native.stamp,)
+        position = None
+        as_of = clock.now().astimezone(BEIJING).date()
+        if deps.position_fields and isinstance(subject, PositionKey):
+            with service.uow.read() as tx:
+                position = ledger.context(
+                    tx,
+                    subject,
+                    as_of,
+                    current.last if current else None,
+                    need_held_days="held_days" in deps.position_fields,
+                )
+        peak_evidence: tuple[Stamp, ...] = ()
+        if position and "holding_high" in deps.position_fields:
+            pos_ctx = position
+            position, peak_stamp = round_cache.get_holding_peak(
+                pos_ctx,
+                lambda: holding_peak(
+                    market,
+                    pos_ctx,
+                    now,
+                    deadline,
+                    history_loader=lambda s, sp, at, dl: round_cache.get_history(
+                        s, sp, lambda: market.history(s, sp, at, dl)
+                    ),
+                ),
+            )
+            peak_evidence = (peak_stamp,)
+        snapshot = FormulaSnapshot("", "", definition, use)
+        inputs = FormulaInputs(subject, history, current, position, facts, limit_events, boards)
+        return FormulaTrialOutcome(
+            outputs=service.evaluate(snapshot, inputs) if use.outputs else {},
+            matched=None if use.outputs else service.matches(snapshot, inputs),
+            use=use,
+            inputs=tuple(data.stamp for data in (history, current, facts, limit_events) if data is not None)
+            + native_evidence
+            + tuple(board.stamp for board in boards)
+            + peak_evidence
+            + ((facts.finance_stamp,) if facts and facts.finance_stamp else ())
+            + ((current.flow_stamp,) if current and current.flow_stamp else ()),
+        )
+    except Rejected as exc:
+        p = exc.problem
+        raise Rejected(
+            replace(
+                p,
+                formula_id=p.formula_id or use.formula_id,
+                output=p.output or where.output,
+                subject=subject,
+                line=p.line or where.line,
+                column=p.column or where.column,
+                function=p.function or where.function,
+            )
+        ) from exc

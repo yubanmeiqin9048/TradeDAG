@@ -2,12 +2,11 @@
 当前公式定义、命名预设与轮次公式快照的服务层；持久化访问全部经类型化 FormulaStore 完成，并与整图保存共享外层短事务。
 """
 
-from collections import OrderedDict
 from dataclasses import replace
-from threading import Lock
 from typing import Literal
 from uuid import uuid4
 
+from contracts.cache import LruCache
 from contracts.common import EntryImpact, Problem, Rejected, Security
 from contracts.formulas import (
     ConstantValue,
@@ -59,8 +58,7 @@ class FormulaService:
         self.uow = uow
         self.references_view = references
         self.store = store if store is not None else FormulaStore()
-        self._history_values: OrderedDict[tuple, dict[str, float] | bool] = OrderedDict()
-        self._history_lock = Lock()
+        self._history_values: LruCache[tuple, dict[str, float] | bool] = LruCache(4096)
 
     def _history_key(self, snapshot: FormulaSnapshot, inputs: FormulaInputs) -> tuple | None:
         history = inputs.history
@@ -105,18 +103,12 @@ class FormulaService:
         key = self._history_key(snapshot, inputs)
         if key is not None:
             key = (signal, key)
-            with self._history_lock:
-                cached = self._history_values.get(key)
-                if cached is not None:
-                    self._history_values.move_to_end(key)
-                    return cached.copy() if isinstance(cached, dict) else cached
+            cached = self._history_values.get(key)
+            if cached is not None:
+                return cached.copy() if isinstance(cached, dict) else cached
         result = matches(snapshot, inputs) if signal else evaluate(snapshot, inputs)
         if key is not None:
-            with self._history_lock:
-                self._history_values[key] = result.copy() if isinstance(result, dict) else result
-                self._history_values.move_to_end(key)
-                if len(self._history_values) > 4096:
-                    self._history_values.popitem(last=False)
+            self._history_values.put(key, result.copy() if isinstance(result, dict) else result)
         return result
 
     def evaluate(self, snapshot: FormulaSnapshot, inputs: FormulaInputs) -> dict[str, float]:

@@ -5,10 +5,11 @@
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 
+from contracts.cache import LruCache
 from contracts.common import BEIJING, Clock, Security
 from contracts.data import Bar, History, InputSpec
 
-from .cache import Cache, fresh
+from .cache import fresh
 
 
 def cutoff_bucket(at: datetime, spec: InputSpec) -> tuple[int, bool]:
@@ -48,10 +49,10 @@ class HistoryCache:
 
     def __init__(self, clock: Clock, *, cache_bytes: int = 64 * 1024 * 1024) -> None:
         self._clock = clock
-        self._ranges = Cache[tuple[Security, InputSpec, date, int, bool], History](
+        self._ranges = LruCache[tuple[Security, InputSpec, date, int, bool], History](
             4096, max_weight=cache_bytes * 3 // 4, weight=lambda h: 512 + len(h.bars) * 1024
         )
-        self._latest = Cache[tuple[Security, InputSpec], tuple[datetime, History]](
+        self._latest = LruCache[tuple[Security, InputSpec], tuple[datetime, History]](
             4096, max_weight=cache_bytes // 4, weight=lambda item: 512 + len(item[1].bars) * 1024
         )
 

@@ -44,6 +44,7 @@ from execution_rules.service import WorkbenchExecution
 from factors.service import FormulaService
 from market.calendar import XshgCalendar
 from portfolio.ledger import WorkbenchLedger
+from portfolio.valuation import OverviewSnapshotCache
 from scheduler.service import WorkflowService
 from scheduler.watchlists import WatchlistService
 from storage.backups import Backups
@@ -126,6 +127,7 @@ def create_app(
     app.state.market = market
     app.state.clock = clock
     app.state.feed = feed
+    app.state.overview_snapshot_cache = OverviewSnapshotCache()
 
     app.state.admin = AdminState(
         backups=backups,

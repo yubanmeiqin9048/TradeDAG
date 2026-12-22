@@ -3123,14 +3123,13 @@ def test_intra_round_cache_isolates_params_input_specs_and_evidence_with_identic
         History(s1, spec10, Stamp("h-v1", now, None, now.date(), "v1"), ()),
         History(s1, spec10, Stamp("h-v2", now, None, now.date(), "v2"), ()),
     ]
-    shared_values: dict[tuple, float | bool] = {}
     out1 = calculate_route(
         svc_mock,
         "r1",
         cfg,
         rows,
         {dump(use_n5_w10): snap},
-        RoundCache(values=shared_values),
+        RoundCache(),
         Evidence(now + timedelta(seconds=60)),
         60,
         lambda: None,
@@ -3141,7 +3140,7 @@ def test_intra_round_cache_isolates_params_input_specs_and_evidence_with_identic
         cfg,
         rows,
         {dump(use_n5_w10): snap},
-        RoundCache(values=shared_values),
+        RoundCache(),
         Evidence(now + timedelta(seconds=60)),
         60,
         lambda: None,
@@ -3149,6 +3148,40 @@ def test_intra_round_cache_isolates_params_input_specs_and_evidence_with_identic
     assert calls_direct == 2
     assert [m.subject for m in out1.by_port["rule-1"]] == [s1]
     assert [m.subject for m in out2.by_port["other"]] == [s1]
+
+    rc_slice = RoundCache()
+    slice_calls: list[InputSpec] = []
+
+    def load_bars(spec: InputSpec) -> History:
+        slice_calls.append(spec)
+        bars = tuple(
+            Bar(
+                now - timedelta(days=spec.window - idx),
+                now - timedelta(days=spec.window - idx) + timedelta(hours=4),
+                True,
+                Decimal(10),
+                Decimal(11),
+                Decimal(9),
+                Decimal(10 + idx),
+                Decimal(100),
+                Decimal(1000),
+            )
+            for idx in range(spec.window)
+        )
+        return History(s1, spec, Stamp(f"h-{spec.window}", now, None, now.date(), "v"), bars)
+
+    wide = rc_slice.get_history(s1, spec20, lambda: load_bars(spec20))
+    narrow = rc_slice.get_history(s1, spec10, lambda: load_bars(spec10))
+    assert slice_calls == [spec20]
+    assert len(wide.bars) == 20 and len(narrow.bars) == 10
+    assert narrow.bars == wide.bars[-10:]
+    assert narrow.stamp == wide.stamp
+
+    from factors.validation import compile_expression
+
+    sel1 = compile_expression("C > O", spec10, external_variables={"持仓成本价"})
+    sel2 = compile_expression("C > O", spec10, external_variables={"持仓成本价"})
+    assert sel1 is sel2
 
     def run_pipeline(shared: bool):
         m_svc = Mock()

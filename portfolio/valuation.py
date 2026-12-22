@@ -13,6 +13,7 @@ from datetime import date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Literal
 
+from contracts.cache import LruCache, SingleFlight
 from contracts.common import BEIJING, PositionKey, Rejected, Security
 from contracts.data import Quote
 from contracts.execution import ExecutionFunnelRaw
@@ -28,6 +29,7 @@ from contracts.workbench import (
     OverviewDetailTotals,
     OverviewDistributions,
     OverviewExecutionFunnel,
+    OverviewFilterOptions,
     OverviewMonthlyPnl,
     OverviewOpenPosition,
     OverviewPerformanceSummary,
@@ -152,6 +154,101 @@ class _ClosedTradeRecord:
     buy_filled_at: datetime | None
     confirmation: Literal["manual", "auto"]
     buy_confirmation: Literal["manual", "auto"] | None
+
+
+@dataclass(frozen=True)
+class OverviewFifoBase:
+    """
+    与时间范围及工作流筛选无关的基础 FIFO 成本重放结果，按账本版本与单元范围缓存供总览与分页接口共享。
+    """
+
+    units: tuple[Unit, ...]
+    unit_map: dict[str, Unit]
+    postings: tuple[LedgerPosting, ...]
+    active_lots: tuple[Lot, ...]
+    sell_reserved_by_pos: dict[PositionKey, int]
+    cycle_baselines: dict[str, ActiveCycleBaseline]
+    workflow_names: dict[str, str]
+    node_names: dict[tuple[str, str], str]
+    filter_options: OverviewFilterOptions
+    all_buys: tuple[_BuyLotReplay, ...]
+    all_closed: tuple[_ClosedTradeRecord, ...]
+    all_buys_by_fill: dict[str, _BuyLotReplay]
+    posting_workflow: dict[str, str]
+
+
+type OverviewBaseKey = tuple[
+    tuple[tuple[str, int], ...],
+    TradingEnvironment | None,
+    str | None,
+]
+
+type OverviewViewKey = tuple[
+    tuple[tuple[str, int], ...],
+    date,
+    TradingEnvironment | None,
+    OverviewRange,
+    str | None,
+    str | None,
+    date | None,
+    bool,
+]
+
+
+class OverviewSnapshotCache:
+    """
+    总览分析两级缓存：第一级按账本版本与单元范围单飞缓存基础 FIFO 重放，第二级按完整筛选键单飞缓存视图快照。
+    """
+
+    def __init__(self, *, base_capacity: int = 16, view_capacity: int = 32) -> None:
+        self._bases = LruCache[OverviewBaseKey, OverviewFifoBase](base_capacity)
+        self._views = LruCache[OverviewViewKey, OverviewLedgerSnapshot](view_capacity)
+        self._base_flight = SingleFlight[OverviewBaseKey, OverviewFifoBase]()
+        self._view_flight = SingleFlight[OverviewViewKey, OverviewLedgerSnapshot]()
+
+    def get_or_load_base(
+        self,
+        key: OverviewBaseKey,
+        loader: Callable[[], tuple[OverviewFifoBase, OverviewBaseKey]],
+    ) -> OverviewFifoBase:
+        """
+        命中或单飞加载基础 FIFO 重放结果；按实际事务版本号写入缓存，避免并发写入导致陈旧键投毒。
+        """
+        cached = self._bases.get(key)
+        if cached is not None:
+            return cached
+
+        def run() -> OverviewFifoBase:
+            existing = self._bases.get(key)
+            if existing is not None:
+                return existing
+            base, actual_key = loader()
+            self._bases.put(actual_key, base)
+            return base
+
+        return self._base_flight.run(key, run)
+
+    def get_or_build_view(
+        self,
+        key: OverviewViewKey,
+        builder: Callable[[], tuple[OverviewLedgerSnapshot, OverviewViewKey]],
+    ) -> OverviewLedgerSnapshot:
+        """
+        命中或单飞构建指定范围与筛选口径的总览分析快照；按实际事务版本号写入缓存。
+        """
+        cached = self._views.get(key)
+        if cached is not None:
+            return cached
+
+        def run() -> OverviewLedgerSnapshot:
+            existing = self._views.get(key)
+            if existing is not None:
+                return existing
+            snapshot, actual_key = builder()
+            self._views.put(actual_key, snapshot)
+            return snapshot
+
+        return self._view_flight.run(key, run)
 
 
 @dataclass(frozen=True)
@@ -797,6 +894,158 @@ def _build_execution_funnel(
     )
 
 
+def build_fifo_base(
+    *,
+    units: tuple[Unit, ...],
+    postings: tuple[LedgerPosting, ...],
+    active_lots: tuple[Lot, ...],
+    sell_reserved_by_pos: Mapping[PositionKey, int],
+    cycle_baselines: Mapping[str, ActiveCycleBaseline],
+    batch_workflows: Mapping[str, str],
+    workflow_names: Mapping[str, str],
+    node_names: Mapping[tuple[str, str], str],
+    sim_times: Mapping[str, datetime],
+    live_times: Mapping[tuple[str, str, str], datetime],
+    held_days_fn: HeldDaysFn | None,
+    filter_options: OverviewFilterOptions | None = None,
+) -> OverviewFifoBase:
+    """
+    执行与时间范围和工作流筛选无关的基础 FIFO 成本重放，产出可跨筛选条件复用的账本基座。
+    """
+    unit_map = {u.unit_id: u for u in units}
+    all_buys, all_closed, posting_workflow = _replay_fifo(
+        postings=postings,
+        unit_map=unit_map,
+        batch_workflows=batch_workflows,
+        workflow_names=workflow_names,
+        node_names=node_names,
+        sim_times=sim_times,
+        live_times=live_times,
+        held_days_fn=held_days_fn,
+    )
+    all_buys_by_fill = {b.fill_id: b for b in all_buys}
+    return OverviewFifoBase(
+        units=units,
+        unit_map=unit_map,
+        postings=postings,
+        active_lots=active_lots,
+        sell_reserved_by_pos=dict(sell_reserved_by_pos),
+        cycle_baselines=dict(cycle_baselines),
+        workflow_names=dict(workflow_names),
+        node_names=dict(node_names),
+        filter_options=filter_options or OverviewFilterOptions(units=(), workflows=()),
+        all_buys=tuple(all_buys),
+        all_closed=tuple(all_closed),
+        all_buys_by_fill=all_buys_by_fill,
+        posting_workflow=posting_workflow,
+    )
+
+
+def build_overview_view(
+    base: OverviewFifoBase,
+    *,
+    today: date,
+    span: OverviewRange,
+    workflow_id: str | None = None,
+    trading_date: date | None = None,
+    funnel_raw: ExecutionFunnelRaw | None = None,
+) -> OverviewLedgerSnapshot:
+    """
+    在基础 FIFO 重放结果上按日期区间、工作流筛选与可选执行漏斗派生总览快照。
+    """
+    cutoff = cutoff_date_for_range(today, span)
+
+    def _in_date(d: date) -> bool:
+        if trading_date is not None:
+            return d == trading_date
+        return cutoff is None or d >= cutoff
+
+    scoped_closed = [
+        rec
+        for rec in base.all_closed
+        if _in_date(rec.view.trading_date)
+        and (workflow_id is None or rec.view.buy_workflow_id == workflow_id or rec.view.sell_workflow_id == workflow_id)
+    ]
+    scoped_closed_fill_ids = {rec.view.fill_id for rec in scoped_closed}
+    scoped_buys = [
+        b for b in base.all_buys if _in_date(b.bought_date) and (workflow_id is None or b.workflow_id == workflow_id)
+    ]
+    scoped_buy_fill_ids = {b.fill_id for b in scoped_buys}
+
+    scoped_postings = [
+        p
+        for p in base.postings
+        if p.unit_id in base.unit_map
+        and _in_date(p.trading_date)
+        and (
+            workflow_id is None
+            or (p.side == "buy" and p.fill_id in scoped_buy_fill_ids)
+            or (p.side == "sell" and p.fill_id in scoped_closed_fill_ids)
+        )
+    ]
+
+    if workflow_id is not None:
+        scoped_lots = tuple(
+            lot
+            for lot in base.active_lots
+            if lot.remaining_shares > 0
+            and lot.position.unit_id in base.unit_map
+            and lot.fill_id is not None
+            and (buy_info := base.all_buys_by_fill.get(lot.fill_id)) is not None
+            and buy_info.workflow_id == workflow_id
+        )
+    else:
+        scoped_lots = tuple(
+            lot for lot in base.active_lots if lot.remaining_shares > 0 and lot.position.unit_id in base.unit_map
+        )
+
+    needed_securities = tuple(dict.fromkeys(lot.position.security for lot in scoped_lots))
+
+    capital_base: Decimal | None = None
+    if workflow_id is None and base.units and all(u.environment == "simulated" for u in base.units):
+        base_sum = _ZERO
+        all_have_base = True
+        for u in base.units:
+            bl = base.cycle_baselines.get(u.unit_id)
+            if bl is None:
+                all_have_base = False
+                break
+            base_sum += bl.initial_cash + bl.net_adjustment
+        if all_have_base and base_sum > _ZERO:
+            capital_base = base_sum
+
+    curve, max_dd, max_dd_pct, max_dd_days, cur_dd = _daily_curve(scoped_postings, scoped_closed, capital_base)
+    distributions = _build_distributions(scoped_postings, scoped_closed)
+    funnel = _build_execution_funnel(funnel_raw, scoped_closed)
+    today_realized = sum((rec.view.realized_pnl for rec in scoped_closed if rec.view.trading_date == today), _ZERO)
+
+    return OverviewLedgerSnapshot(
+        today=today,
+        units=base.units,
+        unit_map=base.unit_map,
+        workflow_names=base.workflow_names,
+        node_names=base.node_names,
+        scoped_postings=tuple(scoped_postings),
+        posting_workflow=base.posting_workflow,
+        scoped_buys=tuple(scoped_buys),
+        scoped_closed=tuple(scoped_closed),
+        all_buys_by_fill=base.all_buys_by_fill,
+        active_lots=scoped_lots,
+        sell_reserved_by_pos=base.sell_reserved_by_pos,
+        needed_securities=needed_securities,
+        capital_base=capital_base,
+        equity_curve=curve,
+        max_drawdown=max_dd,
+        max_drawdown_pct=max_dd_pct,
+        max_drawdown_days=max_dd_days,
+        current_drawdown=cur_dd,
+        distributions=distributions,
+        execution_funnel=funnel,
+        today_realized_pnl=today_realized,
+        workflow_filter=workflow_id,
+    )
+
+
 def build_ledger_snapshot(
     *,
     units: tuple[Unit, ...],
@@ -819,10 +1068,12 @@ def build_ledger_snapshot(
     """
     基于纯本地数据库事务快照执行 FIFO 成本重放与一/二阶段统计预计算；不含行情依赖，可按变更版本安全缓存。
     """
-    unit_map = {u.unit_id: u for u in units}
-    all_buys, all_closed, posting_workflow = _replay_fifo(
+    base = build_fifo_base(
+        units=units,
         postings=postings,
-        unit_map=unit_map,
+        active_lots=active_lots,
+        sell_reserved_by_pos=sell_reserved_by_pos,
+        cycle_baselines=cycle_baselines,
         batch_workflows=batch_workflows,
         workflow_names=workflow_names,
         node_names=node_names,
@@ -830,96 +1081,13 @@ def build_ledger_snapshot(
         live_times=live_times,
         held_days_fn=held_days_fn,
     )
-    all_buys_by_fill = {b.fill_id: b for b in all_buys}
-
-    cutoff = cutoff_date_for_range(today, span)
-
-    def _in_date(d: date) -> bool:
-        if trading_date is not None:
-            return d == trading_date
-        return cutoff is None or d >= cutoff
-
-    scoped_closed = [
-        rec
-        for rec in all_closed
-        if _in_date(rec.view.trading_date)
-        and (workflow_id is None or rec.view.buy_workflow_id == workflow_id or rec.view.sell_workflow_id == workflow_id)
-    ]
-    scoped_closed_fill_ids = {rec.view.fill_id for rec in scoped_closed}
-    scoped_buys = [
-        b for b in all_buys if _in_date(b.bought_date) and (workflow_id is None or b.workflow_id == workflow_id)
-    ]
-    scoped_buy_fill_ids = {b.fill_id for b in scoped_buys}
-
-    scoped_postings = [
-        p
-        for p in postings
-        if p.unit_id in unit_map
-        and _in_date(p.trading_date)
-        and (
-            workflow_id is None
-            or (p.side == "buy" and p.fill_id in scoped_buy_fill_ids)
-            or (p.side == "sell" and p.fill_id in scoped_closed_fill_ids)
-        )
-    ]
-
-    if workflow_id is not None:
-        scoped_lots = tuple(
-            lot
-            for lot in active_lots
-            if lot.remaining_shares > 0
-            and lot.position.unit_id in unit_map
-            and lot.fill_id is not None
-            and (buy_info := all_buys_by_fill.get(lot.fill_id)) is not None
-            and buy_info.workflow_id == workflow_id
-        )
-    else:
-        scoped_lots = tuple(lot for lot in active_lots if lot.remaining_shares > 0 and lot.position.unit_id in unit_map)
-
-    needed_securities = tuple(dict.fromkeys(lot.position.security for lot in scoped_lots))
-
-    capital_base: Decimal | None = None
-    if workflow_id is None and units and all(u.environment == "simulated" for u in units):
-        base_sum = _ZERO
-        all_have_base = True
-        for u in units:
-            bl = cycle_baselines.get(u.unit_id)
-            if bl is None:
-                all_have_base = False
-                break
-            base_sum += bl.initial_cash + bl.net_adjustment
-        if all_have_base and base_sum > _ZERO:
-            capital_base = base_sum
-
-    curve, max_dd, max_dd_pct, max_dd_days, cur_dd = _daily_curve(scoped_postings, scoped_closed, capital_base)
-    distributions = _build_distributions(scoped_postings, scoped_closed)
-    funnel = _build_execution_funnel(funnel_raw, scoped_closed)
-    today_realized = sum((rec.view.realized_pnl for rec in scoped_closed if rec.view.trading_date == today), _ZERO)
-
-    return OverviewLedgerSnapshot(
+    return build_overview_view(
+        base,
         today=today,
-        units=units,
-        unit_map=unit_map,
-        workflow_names=dict(workflow_names),
-        node_names=dict(node_names),
-        scoped_postings=tuple(scoped_postings),
-        posting_workflow=posting_workflow,
-        scoped_buys=tuple(scoped_buys),
-        scoped_closed=tuple(scoped_closed),
-        all_buys_by_fill=all_buys_by_fill,
-        active_lots=scoped_lots,
-        sell_reserved_by_pos=dict(sell_reserved_by_pos),
-        needed_securities=needed_securities,
-        capital_base=capital_base,
-        equity_curve=curve,
-        max_drawdown=max_dd,
-        max_drawdown_pct=max_dd_pct,
-        max_drawdown_days=max_dd_days,
-        current_drawdown=cur_dd,
-        distributions=distributions,
-        execution_funnel=funnel,
-        today_realized_pnl=today_realized,
-        workflow_filter=workflow_id,
+        span=span,
+        workflow_id=workflow_id,
+        trading_date=trading_date,
+        funnel_raw=funnel_raw,
     )
 
 

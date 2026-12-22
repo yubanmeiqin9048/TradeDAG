@@ -6,9 +6,8 @@
 
 from __future__ import annotations
 
-from collections import OrderedDict, defaultdict
+from collections import defaultdict
 from datetime import date, datetime, timedelta
-from threading import Lock
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -35,10 +34,15 @@ from portfolio.valuation import (
     BuySortKey,
     BuyStatusFilter,
     ClosedSortKey,
+    OverviewBaseKey,
+    OverviewFifoBase,
     OverviewLedgerSnapshot,
+    OverviewSnapshotCache,
+    OverviewViewKey,
     PositionSortKey,
-    build_ledger_snapshot,
+    build_fifo_base,
     build_overview_core,
+    build_overview_view,
     cutoff_date_for_range,
     query_overview_attributions,
     query_overview_buys,
@@ -48,49 +52,15 @@ from portfolio.valuation import (
 from scheduler.service import WorkflowService
 
 _QUOTE_TIMEOUT = timedelta(seconds=2)
-_CACHE_MAX_ENTRIES = 16
+_FIFO_TOPICS = ("account", "orders", "workflows")
+_FUNNEL_TOPICS = ("account", "orders", "plans", "workflows", "runs")
 
 type Offset = Annotated[int, Query(ge=0)]
 type Limit = Annotated[int, Query(ge=1, le=200)]
 
 
-type _CacheKey = tuple[
-    tuple[tuple[str, int], ...],
-    date,
-    TradingEnvironment | None,
-    OverviewRange,
-    str | None,
-    str | None,
-    date | None,
-]
-
-
-class _SnapshotCache:
-    def __init__(self) -> None:
-        self._lock = Lock()
-        self._entries: OrderedDict[_CacheKey, tuple[OverviewLedgerSnapshot, OverviewFilterOptions]] = OrderedDict()
-
-    def get(self, key: _CacheKey) -> tuple[OverviewLedgerSnapshot, OverviewFilterOptions] | None:
-        with self._lock:
-            value = self._entries.get(key)
-            if value is not None:
-                self._entries.move_to_end(key)
-            return value
-
-    def put(self, key: _CacheKey, value: tuple[OverviewLedgerSnapshot, OverviewFilterOptions]) -> None:
-        with self._lock:
-            self._entries[key] = value
-            self._entries.move_to_end(key)
-            while len(self._entries) > _CACHE_MAX_ENTRIES:
-                self._entries.popitem(last=False)
-
-
-def _snapshot_cache(request: Request) -> _SnapshotCache:
-    cache = getattr(request.app.state, "overview_snapshot_cache", None)
-    if not isinstance(cache, _SnapshotCache):
-        cache = _SnapshotCache()
-        request.app.state.overview_snapshot_cache = cache
-    return cache
+def _snapshot_cache(request: Request) -> OverviewSnapshotCache:
+    return request.app.state.overview_snapshot_cache
 
 
 async def _execution(request: Request) -> WorkbenchExecution:
@@ -118,7 +88,7 @@ type WorkflowsDep = Annotated[WorkflowService, Depends(_workflows)]
 type LedgerDep = Annotated[WorkbenchLedger, Depends(_ledger)]
 type MarketDep = Annotated[MarketData, Depends(_market)]
 type ClockDep = Annotated[Clock, Depends(_clock)]
-type CacheDep = Annotated[_SnapshotCache, Depends(_snapshot_cache)]
+type CacheDep = Annotated[OverviewSnapshotCache, Depends(_snapshot_cache)]
 
 router = APIRouter(prefix="/api/workbench", tags=["P08"])
 
@@ -155,7 +125,7 @@ def _load_snapshot(
     workflows: WorkflowService,
     ledger: WorkbenchLedger,
     market: MarketData,
-    cache: _SnapshotCache,
+    cache: OverviewSnapshotCache,
     today: date,
     environment: TradingEnvironment | None,
     span: OverviewRange,
@@ -163,6 +133,7 @@ def _load_snapshot(
     workflow_id: str | None,
     trading_date: date | None,
     include_counts: bool,
+    include_funnel: bool = False,
 ) -> tuple[OverviewLedgerSnapshot, OverviewFilterOptions, OverviewCounts | None]:
     with execution.uow.read() as tx:
         counts: OverviewCounts | None = None
@@ -187,91 +158,123 @@ def _load_snapshot(
                 failed_runs=today_failed_total,
                 timed_out_runs=today_timed_out_total,
             )
-
         revs = ledger.change_revisions_in_tx(tx)
-        rev_key = tuple((topic, revs.get(topic, 0)) for topic in ("account", "orders", "plans", "workflows", "runs"))
-        cache_key: _CacheKey = (rev_key, today, environment, span, unit_id, workflow_id, trading_date)
-        cached = cache.get(cache_key)
-        if cached is not None:
-            return cached[0], cached[1], counts
 
-        all_units = ledger.units(tx, ())
-        env_units = tuple(
-            u for u in all_units if not u.archived and (environment is None or u.environment == environment)
+    rev_fifo = tuple((topic, revs.get(topic, 0)) for topic in _FIFO_TOPICS)
+    rev_view = tuple((topic, revs.get(topic, 0)) for topic in (_FUNNEL_TOPICS if include_funnel else _FIFO_TOPICS))
+    base_key: OverviewBaseKey = (rev_fifo, environment, unit_id)
+    view_key: OverviewViewKey = (rev_view, today, environment, span, unit_id, workflow_id, trading_date, include_funnel)
+
+    def load_base() -> tuple[OverviewFifoBase, OverviewBaseKey]:
+        with execution.uow.read() as tx:
+            current_revs = ledger.change_revisions_in_tx(tx)
+            actual_rev_fifo = tuple((topic, current_revs.get(topic, 0)) for topic in _FIFO_TOPICS)
+            all_units = ledger.units(tx, ())
+            env_units = tuple(
+                u for u in all_units if not u.archived and (environment is None or u.environment == environment)
+            )
+            scoped_units = tuple(u for u in env_units if unit_id is None or u.unit_id == unit_id)
+            scoped_unit_ids = tuple(u.unit_id for u in scoped_units)
+
+            wf_catalog = workflows.workflow_catalog_in_tx(tx)
+            workflow_names = {wid: name for wid, name, _ in wf_catalog}
+            node_names = workflows.workflow_node_names_in_tx(tx)
+            filter_options = OverviewFilterOptions(
+                units=tuple(
+                    OverviewFilterOption(id=u.unit_id, name=u.config.name, environment=u.environment) for u in env_units
+                ),
+                workflows=tuple(
+                    OverviewFilterOption(id=wid, name=name) for wid, name, archived in wf_catalog if not archived
+                ),
+            )
+
+            scoped_lots = ledger.lots(tx, scoped_unit_ids) if scoped_unit_ids else ()
+            scoped_postings = ledger.ledger_postings_in_tx(tx, scoped_unit_ids) if scoped_unit_ids else ()
+            cycle_baselines = ledger.active_cycle_baselines_in_tx(tx, scoped_unit_ids) if scoped_unit_ids else {}
+
+            sell_reserved: defaultdict[PositionKey, int] = defaultdict(int)
+            if scoped_unit_ids:
+                for r in ledger.active_unit_reservations_in_tx(tx, scoped_unit_ids):
+                    if r.shares > 0:
+                        sell_reserved[r.position] += r.shares
+
+            batch_ids = tuple(dict.fromkeys(p.batch_id for p in scoped_postings if p.batch_id))
+            batch_workflows = execution.batch_workflows_in_tx(tx, batch_ids) if batch_ids else {}
+
+            sim_order_ids = tuple(
+                dict.fromkeys(
+                    p.order_id for p in scoped_postings if p.environment == "simulated" and p.occurred_at is None
+                )
+            )
+            live_order_ids = tuple(
+                dict.fromkeys(p.order_id for p in scoped_postings if p.environment == "live" and p.occurred_at is None)
+            )
+            sim_times, live_times = (
+                execution.fill_timestamps_in_tx(tx, sim_order_ids=sim_order_ids, live_order_ids=live_order_ids)
+                if (sim_order_ids or live_order_ids)
+                else ({}, {})
+            )
+
+        base = build_fifo_base(
+            units=scoped_units,
+            postings=scoped_postings,
+            active_lots=scoped_lots,
+            sell_reserved_by_pos=sell_reserved,
+            cycle_baselines=cycle_baselines,
+            batch_workflows=batch_workflows,
+            workflow_names=workflow_names,
+            node_names=node_names,
+            sim_times=sim_times,
+            live_times=live_times,
+            held_days_fn=market.held_days,
+            filter_options=filter_options,
         )
-        scoped_units = tuple(u for u in env_units if unit_id is None or u.unit_id == unit_id)
-        scoped_unit_ids = tuple(u.unit_id for u in scoped_units)
+        return base, (actual_rev_fifo, environment, unit_id)
 
-        wf_catalog = workflows.workflow_catalog_in_tx(tx)
-        workflow_names = {wid: name for wid, name, _ in wf_catalog}
-        node_names = workflows.workflow_node_names_in_tx(tx)
-        filter_options = OverviewFilterOptions(
-            units=tuple(
-                OverviewFilterOption(id=u.unit_id, name=u.config.name, environment=u.environment) for u in env_units
-            ),
-            workflows=tuple(
-                OverviewFilterOption(id=wid, name=name) for wid, name, archived in wf_catalog if not archived
-            ),
-        )
+    base = cache.get_or_load_base(base_key, load_base)
 
-        scoped_lots = ledger.lots(tx, scoped_unit_ids) if scoped_unit_ids else ()
-        scoped_postings = ledger.ledger_postings_in_tx(tx, scoped_unit_ids) if scoped_unit_ids else ()
-        cycle_baselines = ledger.active_cycle_baselines_in_tx(tx, scoped_unit_ids) if scoped_unit_ids else {}
-
-        sell_reserved: defaultdict[PositionKey, int] = defaultdict(int)
-        if scoped_unit_ids:
-            for r in ledger.active_unit_reservations_in_tx(tx, scoped_unit_ids):
-                if r.shares > 0:
-                    sell_reserved[r.position] += r.shares
-
-        batch_ids = tuple(dict.fromkeys(p.batch_id for p in scoped_postings if p.batch_id))
-        batch_workflows = execution.batch_workflows_in_tx(tx, batch_ids) if batch_ids else {}
-
-        sim_order_ids = tuple(
-            dict.fromkeys(p.order_id for p in scoped_postings if p.environment == "simulated" and p.occurred_at is None)
-        )
-        live_order_ids = tuple(
-            dict.fromkeys(p.order_id for p in scoped_postings if p.environment == "live" and p.occurred_at is None)
-        )
-        sim_times, live_times = (
-            execution.fill_timestamps_in_tx(tx, sim_order_ids=sim_order_ids, live_order_ids=live_order_ids)
-            if (sim_order_ids or live_order_ids)
-            else ({}, {})
-        )
-
-        active_cycles = {u.unit_id: u.cycle_id for u in scoped_units}
-        cycle_started = {uid: bl.started_at for uid, bl in cycle_baselines.items()}
-        cutoff = None if trading_date is not None else cutoff_date_for_range(today, span)
-        funnel_raw = execution.execution_funnel_raw_in_tx(
-            tx,
-            unit_ids=scoped_unit_ids,
+    def build_view() -> tuple[OverviewLedgerSnapshot, OverviewViewKey]:
+        funnel_raw = None
+        actual_key = view_key
+        if include_funnel:
+            scoped_unit_ids = tuple(u.unit_id for u in base.units)
+            active_cycles = {u.unit_id: u.cycle_id for u in base.units}
+            cycle_started = {uid: bl.started_at for uid, bl in base.cycle_baselines.items()}
+            cutoff = None if trading_date is not None else cutoff_date_for_range(today, span)
+            with execution.uow.read() as tx:
+                current_revs = ledger.change_revisions_in_tx(tx)
+                actual_rev_view = tuple((topic, current_revs.get(topic, 0)) for topic in _FUNNEL_TOPICS)
+                actual_key = (
+                    actual_rev_view,
+                    today,
+                    environment,
+                    span,
+                    unit_id,
+                    workflow_id,
+                    trading_date,
+                    include_funnel,
+                )
+                funnel_raw = execution.execution_funnel_raw_in_tx(
+                    tx,
+                    unit_ids=scoped_unit_ids,
+                    workflow_id=workflow_id,
+                    active_cycles=active_cycles,
+                    cycle_started_by_unit=cycle_started,
+                    cutoff_date=cutoff,
+                    target_date=trading_date,
+                )
+        snapshot = build_overview_view(
+            base,
+            today=today,
+            span=span,
             workflow_id=workflow_id,
-            active_cycles=active_cycles,
-            cycle_started_by_unit=cycle_started,
-            cutoff_date=cutoff,
-            target_date=trading_date,
+            trading_date=trading_date,
+            funnel_raw=funnel_raw,
         )
+        return snapshot, actual_key
 
-    snapshot = build_ledger_snapshot(
-        units=scoped_units,
-        postings=scoped_postings,
-        active_lots=scoped_lots,
-        sell_reserved_by_pos=sell_reserved,
-        cycle_baselines=cycle_baselines,
-        batch_workflows=batch_workflows,
-        workflow_names=workflow_names,
-        node_names=node_names,
-        sim_times=sim_times,
-        live_times=live_times,
-        funnel_raw=funnel_raw,
-        held_days_fn=market.held_days,
-        today=today,
-        span=span,
-        workflow_id=workflow_id,
-        trading_date=trading_date,
-    )
-    cache.put(cache_key, (snapshot, filter_options))
-    return snapshot, filter_options, counts
+    snapshot = cache.get_or_build_view(view_key, build_view)
+    return snapshot, base.filter_options, counts
 
 
 @router.get("/overview", operation_id="workbench_overview")
@@ -310,6 +313,7 @@ def workbench_overview(
         workflow_id=workflow_id,
         trading_date=trading_date,
         include_counts=True,
+        include_funnel=True,
     )
     assert counts is not None
 

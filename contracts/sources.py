@@ -4,6 +4,7 @@
 
 from dataclasses import dataclass
 from datetime import date, datetime
+from threading import Lock
 from typing import Annotated, Literal, Protocol
 
 from pydantic import Field
@@ -64,6 +65,62 @@ class SourceResult:
     problem: Problem | None = None
 
 
+type PublicationKey = tuple[str, str, str, str]
+
+
+@dataclass(frozen=True)
+class Publication:
+    """
+    选股来源在单个 `(plugin_id, 配置摘要, 交易日, 策略)` 上的累计观测进度或完成快照。
+
+    完成时分配 `snapshot_id` 并记录提供数据的 `plugin_id`；失败保留已有成员，
+    `next_read_at` 限制重试频率，`cutoff` 记录尚未结束的来源发布截止时刻。
+    """
+
+    members: tuple[ObservedMember, ...]
+    received_at: datetime | None
+    next_read_at: datetime
+    snapshot_id: str | None = None
+    problem: Problem | None = None
+    cutoff: datetime | None = None
+    plugin_id: str = ""
+
+
+class EphemeralPublications:
+    """
+    试运行专用的类型化来源发布进度叠层；隔离未完成观测进度，绝不写入正式持久化表。
+    """
+
+    def __init__(self, initial: dict[PublicationKey, Publication] | None = None) -> None:
+        self._lock = Lock()
+        self._entries: dict[PublicationKey, Publication] = dict(initial) if initial else {}
+
+    def get(self, key: PublicationKey) -> Publication | None:
+        """
+        读取指定发布键在当前试运行会话中的临时进度，不存在时返回 None。
+        """
+        with self._lock:
+            return self._entries.get(key)
+
+    def put(self, key: PublicationKey, state: Publication) -> None:
+        """
+        写入或更新指定发布键的试运行临时进度。
+        """
+        with self._lock:
+            self._entries[key] = state
+
+    def clone(self) -> EphemeralPublications:
+        """
+        复制当前临时进度叠层，供连续试运行快照隔离使用。
+        """
+        with self._lock:
+            return EphemeralPublications(self._entries)
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._entries)
+
+
 class Sources(Protocol):
     """
     汇总选股来源的策略目录与完整快照。工作流按返回的期限和下次检查时刻推进本轮。
@@ -79,9 +136,9 @@ class Sources(Protocol):
         strategy_id: str,
         trading_date: date,
         deadline: datetime,
-        ephemeral: dict[object, object],
+        ephemeral: EphemeralPublications,
     ) -> SourceResult:
         """
-        读取候选快照并将未完成进度限制在调用方提供的临时状态中。
+        读取候选快照并将未完成进度限制在调用方提供的类型化临时叠层中。
         """
         ...

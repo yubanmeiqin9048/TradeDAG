@@ -9,7 +9,7 @@ from datetime import date, datetime
 
 from contracts.common import Clock, Problem, Rejected
 from contracts.runtime import UnitOfWork
-from contracts.sources import SourceResult, Strategy, StrategyGroup
+from contracts.sources import EphemeralPublications, SourceResult, Strategy, StrategyGroup
 from storage.sources import SourceStore
 
 from .publication import DEFAULT_RETRY_SECONDS, DEFAULT_WAIT_SECONDS, SourcePublicationService, SourceReader
@@ -158,10 +158,10 @@ class MultiSourceService:
         strategy_id: str,
         trading_date: date,
         deadline: datetime,
-        ephemeral: dict[object, object],
+        ephemeral: EphemeralPublications,
     ) -> SourceResult:
         """
-        试运行专用选股路由：允许读取正式完成快照，新增观测仅更新临时进度映射，不写入正式进度。
+        试运行专用选股路由：允许读取正式完成快照，新增观测仅更新类型化临时进度叠层，不写入正式进度。
         """
         service = self._services.get(plugin_id)
         if service is not None:

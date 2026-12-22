@@ -3,7 +3,7 @@
 """
 
 import math
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import Decimal
@@ -75,32 +75,306 @@ _LIVE_QUOTE_FIELDS = frozenset({"last", "change_pct", "high", "low", "volume_sha
 _MEMBER_EVAL_ERROR_CODES = frozenset({"missing_input", "history_short", "warmup_short", "division_by_zero", "overflow"})
 
 
-@dataclass
+class _FieldSubsetStore[V]:
+    def __init__(self) -> None:
+        self._by_sec: dict[Security, list[tuple[frozenset[str], V | Problem]]] = {}
+
+    def lookup(self, sec: Security, need: frozenset[str]) -> V | Problem | None:
+        for fields, val in self._by_sec.get(sec, ()):
+            if isinstance(val, Problem):
+                if fields.issubset(need):
+                    return val
+            elif need.issubset(fields):
+                return val
+        return None
+
+    def store(self, sec: Security, fields: frozenset[str], val: V | Problem) -> None:
+        entries = self._by_sec.setdefault(sec, [])
+        for idx, (existing_fields, _) in enumerate(entries):
+            if existing_fields == fields:
+                entries[idx] = (fields, val)
+                return
+        entries.append((fields, val))
+
+    def values(self, sec: Security) -> tuple[V, ...]:
+        return tuple(val for _, val in self._by_sec.get(sec, ()) if not isinstance(val, Problem))
+
+
 class RoundCache:
     """
-    单轮独占的因子计算与采集输入复用缓存；仅在同一轮内跨规则、跨分流节点与排序节点共享，
-    按成员主体与持仓上下文、输入证据、公式定义快照、参数及输出严格隔离。
+    单轮独占的因子计算与采集输入复用缓存；封装单轮内跨规则、跨分流与排序节点的历史窗口切片、
+    字段子集复用、持仓上下文、持仓高点、事件榜单与公式求值缓存。
     """
 
-    values: dict[tuple, float | bool] = field(default_factory=dict)
-    history: dict[tuple[Security, InputSpec], History | Problem] = field(default_factory=dict)
-    facts: dict[Security, list[tuple[frozenset[str], SecurityFacts | Problem]]] = field(default_factory=dict)
-    quotes: dict[Security, list[tuple[frozenset[str], Quote | Problem]]] = field(default_factory=dict)
-    contexts: dict[tuple[PositionKey, date, Decimal | None, bool], tuple[PositionContext, Stamp]] = field(
-        default_factory=dict
-    )
-    dependencies: dict[tuple[str, tuple[tuple[str, float | str], ...], InputSpec, tuple[str, ...]], Dependencies] = (
-        field(default_factory=dict)
-    )
-    formula_keys: dict[str, tuple[str, tuple[tuple[str, float | str], ...]]] = field(default_factory=dict)
-    limit_events: dict[tuple[date, ...], LimitEvents] = field(default_factory=dict)
-    closing_events: dict[tuple[Security, tuple[date, ...]], LimitEvents] = field(default_factory=dict)
-    boards: dict[date, DragonBoard] = field(default_factory=dict)
-    unit_positions: dict[str, tuple[dict[Security, Position], Stamp]] = field(default_factory=dict)
-    units: dict[str, tuple[Unit | None, Stamp]] = field(default_factory=dict)
-    unit_day_start: dict[tuple[str, date], tuple[dict[Security, int], Stamp]] = field(default_factory=dict)
-    unit_trade_fills: dict[str, tuple[tuple[FillRecord, ...], Stamp]] = field(default_factory=dict)
-    unit_open_orders: dict[str, tuple[tuple[OpenOrderSnapshot, ...], Stamp]] = field(default_factory=dict)
+    def __init__(self) -> None:
+        self._values: dict[tuple, float | bool] = {}
+        self._history_exact: dict[tuple[Security, InputSpec], History] = {}
+        self._history_by_scope: dict[tuple[Security, InputSpec], History] = {}
+        self._history_errors: dict[tuple[Security, InputSpec], Problem] = {}
+        self._facts: _FieldSubsetStore[SecurityFacts] = _FieldSubsetStore()
+        self._quotes: _FieldSubsetStore[Quote] = _FieldSubsetStore()
+        self._contexts: dict[tuple[PositionKey, date, Decimal | None, bool], tuple[PositionContext, Stamp]] = {}
+        self._holding_peaks: dict[tuple[PositionKey, date], tuple[Decimal, Stamp]] = {}
+        self._dependencies: dict[
+            tuple[str, tuple[tuple[str, float | str], ...], InputSpec, tuple[str, ...]], Dependencies
+        ] = {}
+        self._formula_keys: dict[str, tuple[str, tuple[tuple[str, float | str], ...]]] = {}
+        self._limit_events: dict[tuple[date, ...], LimitEvents] = {}
+        self._closing_events: dict[tuple[Security, tuple[date, ...]], LimitEvents] = {}
+        self._boards: dict[date, DragonBoard] = {}
+        self._unit_positions: dict[str, tuple[dict[Security, Position], Stamp]] = {}
+        self._units: dict[str, tuple[Unit | None, Stamp]] = {}
+        self._unit_day_start: dict[tuple[str, date], tuple[dict[Security, int], Stamp]] = {}
+        self._unit_trade_fills: dict[str, tuple[tuple[FillRecord, ...], Stamp]] = {}
+        self._unit_open_orders: dict[str, tuple[tuple[OpenOrderSnapshot, ...], Stamp]] = {}
+
+    def formula_key(self, snap: FormulaSnapshot) -> tuple[str, tuple[tuple[str, float | str], ...]]:
+        """
+        返回公式快照在本轮内稳定的内容与参数缓存键。
+        """
+        cached = self._formula_keys.get(snap.snapshot_id)
+        if cached is None:
+            cached = dump(snap.definition), _params_key(snap.use)
+            if snap.snapshot_id:
+                self._formula_keys[snap.snapshot_id] = cached
+        return cached
+
+    def get_dependencies(self, snap: FormulaSnapshot, loader: Callable[[], Dependencies]) -> Dependencies:
+        """
+        按公式定义、参数、输入规格与选定输出复用依赖闭包。
+        """
+        dk = (*self.formula_key(snap), snap.use.inputs, snap.use.outputs)
+        dep = self._dependencies.get(dk)
+        if dep is None:
+            dep = loader()
+            self._dependencies[dk] = dep
+        return dep
+
+    def lookup_facts(self, sec: Security, need: frozenset[str]) -> SecurityFacts | Problem | None:
+        """
+        查找覆盖目标字段集合的本轮辅助事实或匹配失败记录。
+        """
+        return self._facts.lookup(sec, need)
+
+    def store_facts(self, sec: Security, fields: frozenset[str], val: SecurityFacts | Problem) -> None:
+        """
+        记录指定证券与字段集合在本轮取得的辅助事实或成员级失败。
+        """
+        self._facts.store(sec, fields, val)
+
+    def resolved_name(self, sec: Security) -> str | None:
+        """
+        从本轮已采集的辅助事实中提取证券名称，未采集或无名时返回 None。
+        """
+        for facts in self._facts.values(sec):
+            if facts.security.name:
+                return facts.security.name
+        return None
+
+    def lookup_quote(self, sec: Security, need: frozenset[str]) -> Quote | Problem | None:
+        """
+        查找覆盖目标字段集合的本轮报价或匹配失败记录。
+        """
+        return self._quotes.lookup(sec, need)
+
+    def store_quote(self, sec: Security, fields: frozenset[str], val: Quote | Problem) -> None:
+        """
+        记录指定证券与字段集合在本轮取得的报价或成员级失败。
+        """
+        self._quotes.store(sec, fields, val)
+
+    def cached_quotes(self, sec: Security) -> tuple[Quote, ...]:
+        """
+        只读返回本轮已采集并固定在缓存中的有效报价列表。
+        """
+        return self._quotes.values(sec)
+
+    def get_history(
+        self,
+        sec: Security,
+        spec: InputSpec,
+        loader: Callable[[], History],
+        *,
+        cacheable_error: Callable[[Rejected], bool] | None = None,
+    ) -> History:
+        """
+        获取并固定本轮历史窗口；同周期同复权已有不小于目标根数的窗口时直接切片复用。
+        """
+        err_key = (sec, spec)
+        prior_err = self._history_errors.get(err_key)
+        if prior_err is not None:
+            raise Rejected(prior_err)
+        exact = self._history_exact.get(err_key)
+        if exact is not None:
+            return exact
+        scope_key = (sec, replace(spec, window=0))
+        cached = self._history_by_scope.get(scope_key)
+        if cached is not None and len(cached.bars) >= spec.window:
+            sliced = cached if cached.spec == spec else replace(cached, spec=spec, bars=cached.bars[-spec.window :])
+            self._history_exact[err_key] = sliced
+            return sliced
+        try:
+            history = loader()
+        except Rejected as exc:
+            if cacheable_error is not None and cacheable_error(exc):
+                self._history_errors[err_key] = exc.problem
+            raise
+        self._history_exact[err_key] = history
+        if cached is None or len(history.bars) >= len(cached.bars):
+            self._history_by_scope[scope_key] = history
+        return history
+
+    def get_holding_peak(
+        self,
+        position: PositionContext,
+        loader: Callable[[], tuple[PositionContext, Stamp]],
+    ) -> tuple[PositionContext, Stamp]:
+        """
+        复用本轮已核验的持仓期间最高价及依据。
+        """
+        key = (position.position, position.earliest_buy_date)
+        cached = self._holding_peaks.get(key)
+        if cached is not None:
+            high, stamp = cached
+            return replace(position, holding_high=high), stamp
+        updated, stamp = loader()
+        if updated.holding_high is not None:
+            self._holding_peaks[key] = (updated.holding_high, stamp)
+        return updated, stamp
+
+    def get_limit_events(self, days: tuple[date, ...], loader: Callable[[], LimitEvents]) -> LimitEvents:
+        """
+        按交易日序列复用本轮全市场原生涨停事件。
+        """
+        events = self._limit_events.get(days)
+        if events is None:
+            events = loader()
+            self._limit_events[days] = events
+        return events
+
+    def get_closing_events(
+        self, sec: Security, days: tuple[date, ...], loader: Callable[[], LimitEvents]
+    ) -> LimitEvents:
+        """
+        按证券与交易日序列复用本轮补充收盘封板事件。
+        """
+        key = (sec, days)
+        events = self._closing_events.get(key)
+        if events is None:
+            events = loader()
+            self._closing_events[key] = events
+        return events
+
+    def get_boards(
+        self, days: tuple[date, ...], loader: Callable[[tuple[date, ...]], tuple[DragonBoard, ...]]
+    ) -> tuple[DragonBoard, ...]:
+        """
+        按日复用本轮龙虎榜，仅向底层请求本轮缺失的交易日。
+        """
+        needed = tuple(day for day in days if day not in self._boards)
+        if needed:
+            batch = loader(needed)
+            if tuple(board.trading_date for board in batch) != needed:
+                raise Rejected(Problem("read_failed", "龙虎榜交易日不完整。"))
+            self._boards.update(zip(needed, batch, strict=True))
+        return tuple(self._boards[day] for day in days)
+
+    def get_context(
+        self,
+        key: tuple[PositionKey, date, Decimal | None, bool],
+        loader: Callable[[], tuple[PositionContext, Stamp]],
+    ) -> tuple[PositionContext, Stamp]:
+        """
+        按持仓键、交易日、现价与持有日需求复用本轮持仓上下文。
+        """
+        cached = self._contexts.get(key)
+        if cached is None:
+            cached = loader()
+            self._contexts[key] = cached
+        return cached
+
+    def get_unit_positions(
+        self, unit_id: str, loader: Callable[[], tuple[dict[Security, Position], Stamp]]
+    ) -> tuple[dict[Security, Position], Stamp]:
+        """
+        复用本轮指定交易单元的持仓映射与采集依据。
+        """
+        cached = self._unit_positions.get(unit_id)
+        if cached is None:
+            cached = loader()
+            self._unit_positions[unit_id] = cached
+        return cached
+
+    def get_unit(self, unit_id: str, loader: Callable[[], tuple[Unit | None, Stamp]]) -> tuple[Unit | None, Stamp]:
+        """
+        复用本轮指定交易单元快照与采集依据。
+        """
+        cached = self._units.get(unit_id)
+        if cached is None:
+            cached = loader()
+            self._units[unit_id] = cached
+        return cached
+
+    def get_unit_day_start(
+        self, key: tuple[str, date], loader: Callable[[], tuple[dict[Security, int], Stamp]]
+    ) -> tuple[dict[Security, int], Stamp]:
+        """
+        复用本轮指定交易单元的日初持仓基线与采集依据。
+        """
+        cached = self._unit_day_start.get(key)
+        if cached is None:
+            cached = loader()
+            self._unit_day_start[key] = cached
+        return cached
+
+    def get_unit_trade_fills(
+        self, unit_id: str, loader: Callable[[], tuple[tuple[FillRecord, ...], Stamp]]
+    ) -> tuple[tuple[FillRecord, ...], Stamp]:
+        """
+        复用本轮指定交易单元的成交记录与采集依据。
+        """
+        cached = self._unit_trade_fills.get(unit_id)
+        if cached is None:
+            cached = loader()
+            self._unit_trade_fills[unit_id] = cached
+        return cached
+
+    def get_unit_open_orders(
+        self, unit_id: str, loader: Callable[[], tuple[tuple[OpenOrderSnapshot, ...], Stamp]]
+    ) -> tuple[tuple[OpenOrderSnapshot, ...], Stamp]:
+        """
+        复用本轮指定交易单元的在途委托快照与采集依据。
+        """
+        cached = self._unit_open_orders.get(unit_id)
+        if cached is None:
+            cached = loader()
+            self._unit_open_orders[unit_id] = cached
+        return cached
+
+    def get_or_compute_signal(self, key: tuple, compute: Callable[[], bool]) -> bool:
+        """
+        复用本轮筛选信号公式的布尔判定结果。
+        """
+        if key not in self._values:
+            self._values[key] = compute()
+        cached = self._values[key]
+        assert isinstance(cached, bool)
+        return cached
+
+    def get_or_compute_outputs(
+        self,
+        out_keys: Sequence[tuple[str, tuple]],
+        compute: Callable[[], dict[str, float]],
+        key_for_output: Callable[[str], tuple],
+    ) -> dict[str, float]:
+        """
+        复用本轮公式命名输出数值；任一选定输出未命中时一次求值并写入全部输出。
+        """
+        if any(key not in self._values for _, key in out_keys):
+            computed = compute()
+            for out_name, out_val in computed.items():
+                self._values[key_for_output(out_name)] = float(out_val)
+        return {out_name: float(self._values[key]) for out_name, key in out_keys}
 
 
 def _position_subject(member: Member) -> PositionKey | None:
@@ -406,19 +680,13 @@ class _BatchEvaluator:
         return tuple(self._set_stats.values())
 
     def _formula_key(self, snap: FormulaSnapshot) -> tuple[str, tuple[tuple[str, float | str], ...]]:
-        cached = self.round_cache.formula_keys.get(snap.snapshot_id)
-        if cached is None:
-            cached = dump(snap.definition), _params_key(snap.use)
-            self.round_cache.formula_keys[snap.snapshot_id] = cached
-        return cached
+        return self.round_cache.formula_key(snap)
 
     def _get_dependencies(self, eval_snap: FormulaSnapshot) -> Dependencies:
-        dk = (*self._formula_key(eval_snap), eval_snap.use.inputs, eval_snap.use.outputs)
-        dep = self.round_cache.dependencies.get(dk)
-        if dep is None:
-            dep = self.service.formulas.dependencies(eval_snap.definition, eval_snap.use)
-            self.round_cache.dependencies[dk] = dep
-        return dep
+        return self.round_cache.get_dependencies(
+            eval_snap,
+            lambda: self.service.formulas.dependencies(eval_snap.definition, eval_snap.use),
+        )
 
     def _value_cache_key(
         self, eval_snap: FormulaSnapshot, output: str | None, subject: Subject, inputs: FormulaInputs
@@ -442,75 +710,44 @@ class _BatchEvaluator:
         )
 
     def _lookup_facts(self, sec: Security, need: frozenset[str]) -> SecurityFacts | Problem | None:
-        for fields, val in self.round_cache.facts.get(sec, ()):
-            if isinstance(val, Problem):
-                if fields.issubset(need):
-                    return val
-            elif need.issubset(fields):
-                return val
-        return None
+        return self.round_cache.lookup_facts(sec, need)
 
     def _store_facts(self, sec: Security, fields: frozenset[str], val: SecurityFacts | Problem) -> None:
-        entries = self.round_cache.facts.setdefault(sec, [])
-        for idx, (existing_fields, _) in enumerate(entries):
-            if existing_fields == fields:
-                entries[idx] = (fields, val)
-                break
-        else:
-            entries.append((fields, val))
+        self.round_cache.store_facts(sec, fields, val)
 
     def _lookup_quote(self, sec: Security, need: frozenset[str]) -> Quote | Problem | None:
-        for fields, val in self.round_cache.quotes.get(sec, ()):
-            if isinstance(val, Problem):
-                if fields.issubset(need):
-                    return val
-            elif need.issubset(fields):
-                return val
-        return None
+        return self.round_cache.lookup_quote(sec, need)
 
     def _store_quote(self, sec: Security, fields: frozenset[str], val: Quote | Problem) -> None:
-        entries = self.round_cache.quotes.setdefault(sec, [])
-        for idx, (existing_fields, _) in enumerate(entries):
-            if existing_fields == fields:
-                entries[idx] = (fields, val)
-                break
-        else:
-            entries.append((fields, val))
+        self.round_cache.store_quote(sec, fields, val)
 
     def _get_history(self, sec: Security, spec: InputSpec, member: Member) -> History:
-        hk = (sec, spec)
-        if hk in self.round_cache.history:
-            cached = self.round_cache.history[hk]
-            if isinstance(cached, Problem):
-                raise Rejected(cached)
-            return cached
-        try:
-            history = self.service.market.history(sec, spec, self.now, self.evidence.deadline)
-        except Rejected as exc:
-            sub = member.subject
-            if exc.problem.code in {"history_short", "warmup_short"} or (
-                exc.problem.code in {"missing_input", "expired"} and exc.problem.subject in (sub, sec)
-            ):
-                self.round_cache.history[hk] = exc.problem
-            raise
-        self.round_cache.history[hk] = history
-        return history
+        sub = member.subject
+        return self.round_cache.get_history(
+            sec,
+            spec,
+            lambda: self.service.market.history(sec, spec, self.now, self.evidence.deadline),
+            cacheable_error=lambda exc: (
+                exc.problem.code in {"history_short", "warmup_short"}
+                or (exc.problem.code in {"missing_input", "expired"} and exc.problem.subject in (sub, sec))
+            ),
+        )
 
     def _get_context(
         self, sub: PositionKey, last: Decimal | None, need_held_days: bool, proof: Evidence
     ) -> PositionContext:
-        ck = (sub, self.day, last, need_held_days)
-        if ck not in self.round_cache.contexts:
+        def load() -> tuple[PositionContext, Stamp]:
             with self.service.uow.read() as tx:
                 ctx = self.service.ledger.context(tx, sub, self.day, last, need_held_days=need_held_days)
             ctx_stamp = Stamp(identity(), self.service.clock.now(), None, self.day, "ledger.context")
-            self.round_cache.contexts[ck] = (ctx, ctx_stamp)
-        ctx, ctx_stamp = self.round_cache.contexts[ck]
+            return ctx, ctx_stamp
+
+        ctx, ctx_stamp = self.round_cache.get_context((sub, self.day, last, need_held_days), load)
         proof.add(ctx_stamp)
         return ctx
 
     def _get_unit_positions(self, unit_id: str, proof: Evidence) -> dict[Security, Position]:
-        if unit_id not in self.round_cache.unit_positions:
+        def load() -> tuple[dict[Security, Position], Stamp]:
             self.check()
             try:
                 with self.service.uow.read() as tx:
@@ -518,13 +755,14 @@ class _BatchEvaluator:
             except Rejected as exc:
                 raise Rejected(replace(exc.problem, node_id=self.node_id)) from exc
             stamp = Stamp(identity(), self.service.clock.now(), None, self.day, "ledger.positions")
-            self.round_cache.unit_positions[unit_id] = ({p.position.security: p for p in positions}, stamp)
-        by_sec, stamp = self.round_cache.unit_positions[unit_id]
+            return {p.position.security: p for p in positions}, stamp
+
+        by_sec, stamp = self.round_cache.get_unit_positions(unit_id, load)
         proof.add(stamp, self.ttl)
         return by_sec
 
     def _get_unit(self, unit_id: str, proof: Evidence) -> Unit | None:
-        if unit_id not in self.round_cache.units:
+        def load() -> tuple[Unit | None, Stamp]:
             self.check()
             try:
                 with self.service.uow.read() as tx:
@@ -532,14 +770,14 @@ class _BatchEvaluator:
             except Rejected as exc:
                 raise Rejected(replace(exc.problem, node_id=self.node_id)) from exc
             stamp = Stamp(identity(), self.service.clock.now(), None, self.day, "ledger.units")
-            self.round_cache.units[unit_id] = (found[0] if found else None, stamp)
-        unit, stamp = self.round_cache.units[unit_id]
+            return found[0] if found else None, stamp
+
+        unit, stamp = self.round_cache.get_unit(unit_id, load)
         proof.add(stamp, self.ttl)
         return unit
 
     def _get_unit_day_start(self, unit_id: str, proof: Evidence) -> dict[Security, int]:
-        key = (unit_id, self.day)
-        if key not in self.round_cache.unit_day_start:
+        def load() -> tuple[dict[Security, int], Stamp]:
             self.check()
             try:
                 with self.service.uow.read() as tx:
@@ -547,13 +785,14 @@ class _BatchEvaluator:
             except Rejected as exc:
                 raise Rejected(replace(exc.problem, node_id=self.node_id)) from exc
             stamp = Stamp(identity(), self.service.clock.now(), None, self.day, "ledger.day_start")
-            self.round_cache.unit_day_start[key] = ({pk.security: shares for pk, shares in baseline.items()}, stamp)
-        by_sec, stamp = self.round_cache.unit_day_start[key]
+            return {pk.security: shares for pk, shares in baseline.items()}, stamp
+
+        by_sec, stamp = self.round_cache.get_unit_day_start((unit_id, self.day), load)
         proof.add(stamp, self.ttl)
         return by_sec
 
     def _get_unit_trade_fills(self, unit_id: str, proof: Evidence) -> tuple[FillRecord, ...]:
-        if unit_id not in self.round_cache.unit_trade_fills:
+        def load() -> tuple[tuple[FillRecord, ...], Stamp]:
             self.check()
             unit = self._get_unit(unit_id, proof)
             if unit is None:
@@ -570,13 +809,14 @@ class _BatchEvaluator:
                 except Rejected as exc:
                     raise Rejected(replace(exc.problem, node_id=self.node_id)) from exc
             stamp = Stamp(identity(), self.service.clock.now(), None, self.day, "execution.fills")
-            self.round_cache.unit_trade_fills[unit_id] = (fills, stamp)
-        fills, stamp = self.round_cache.unit_trade_fills[unit_id]
+            return fills, stamp
+
+        fills, stamp = self.round_cache.get_unit_trade_fills(unit_id, load)
         proof.add(stamp, self.ttl)
         return fills
 
     def _get_unit_open_orders(self, unit_id: str, proof: Evidence) -> tuple[OpenOrderSnapshot, ...]:
-        if unit_id not in self.round_cache.unit_open_orders:
+        def load() -> tuple[tuple[OpenOrderSnapshot, ...], Stamp]:
             self.check()
             unit = self._get_unit(unit_id, proof)
             if unit is None:
@@ -592,8 +832,9 @@ class _BatchEvaluator:
                 except Rejected as exc:
                     raise Rejected(replace(exc.problem, node_id=self.node_id)) from exc
             stamp = Stamp(identity(), self.service.clock.now(), None, self.day, "execution.open_orders")
-            self.round_cache.unit_open_orders[unit_id] = (orders, stamp)
-        orders, stamp = self.round_cache.unit_open_orders[unit_id]
+            return orders, stamp
+
+        orders, stamp = self.round_cache.get_unit_open_orders(unit_id, load)
         proof.add(stamp, self.ttl)
         return orders
 
@@ -738,30 +979,27 @@ class _BatchEvaluator:
         if dep.event_days:
             cutoff = closed_session_cutoff(self.now.astimezone(BEIJING))
             days = self.service.market.previous_trading_days(cutoff, dep.event_days)
-            events = self.round_cache.limit_events.get(days)
-            if events is None:
-                events = self.service.market.limit_events(days, self.now, self.evidence.deadline)
-                self.round_cache.limit_events[days] = events
+            events = self.round_cache.get_limit_events(
+                days, lambda: self.service.market.limit_events(days, self.now, self.evidence.deadline)
+            )
             proof.add(events.stamp)
             if dep.needs_sealed:
-                key = (sec, days)
-                if key not in self.round_cache.closing_events:
-                    self.round_cache.closing_events[key] = self.service.market.supplement_limit_events(
-                        sec, events, self.now, self.evidence.deadline
-                    )
-                events = self.round_cache.closing_events[key]
+                base_events = events
+                events = self.round_cache.get_closing_events(
+                    sec,
+                    days,
+                    lambda: self.service.market.supplement_limit_events(
+                        sec, base_events, self.now, self.evidence.deadline
+                    ),
+                )
                 proof.add(events.stamp)
         boards = ()
         if dep.board_days:
             cutoff = closed_session_cutoff(self.now.astimezone(BEIJING))
             days = self.service.market.previous_trading_days(cutoff, dep.board_days)
-            needed = tuple(day for day in days if day not in self.round_cache.boards)
-            if needed:
-                batch = self.service.market.dragon_boards(needed, self.now, self.evidence.deadline)
-                if tuple(board.trading_date for board in batch) != needed:
-                    raise Rejected(Problem("read_failed", "龙虎榜交易日不完整。"))
-                self.round_cache.boards.update(zip(needed, batch, strict=True))
-            boards = tuple(self.round_cache.boards[day] for day in days)
+            boards = self.round_cache.get_boards(
+                days, lambda needed: self.service.market.dragon_boards(needed, self.now, self.evidence.deadline)
+            )
             for board in boards:
                 proof.add(board.stamp)
         return FormulaInputs(sub, h, None, None, f, events, boards)
@@ -839,7 +1077,19 @@ class _BatchEvaluator:
                 proof,
             )
             if "holding_high" in dep.position_fields:
-                p, peak_stamp = holding_peak(self.service.market, p, self.now, self.evidence.deadline)
+                pos_ctx = p
+                p, peak_stamp = self.round_cache.get_holding_peak(
+                    pos_ctx,
+                    lambda: holding_peak(
+                        self.service.market,
+                        pos_ctx,
+                        self.now,
+                        self.evidence.deadline,
+                        history_loader=lambda s, sp, at, dl: self.round_cache.get_history(
+                            s, sp, lambda: self.service.market.history(s, sp, at, dl)
+                        ),
+                    ),
+                )
                 proof.add(peak_stamp, self.ttl)
         return replace(base, current=q, position=p)
 
@@ -849,10 +1099,8 @@ class _BatchEvaluator:
         """
         if member.security.name:
             return member
-        for _, facts in self.round_cache.facts.get(member.security, ()):
-            if isinstance(facts, SecurityFacts) and facts.security.name:
-                return member.with_name(facts.security.name)
-        return member
+        name = self.round_cache.resolved_name(member.security)
+        return member.with_name(name) if name else member
 
     def evaluate_leaf(
         self,
@@ -950,31 +1198,37 @@ class _BatchEvaluator:
                     outcomes[sub] = _LeafResult(replace(resolved, outputs=next_outputs), value=float(val))
                 continue
             key = self._value_cache_key(eval_snap, output, sub, i)
-            if key not in self.round_cache.values:
-                try:
-                    if output is None:
-                        self.round_cache.values[key] = self.service.formulas.matches(eval_snap, i)
-                    else:
-                        computed_map = self.service.formulas.evaluate(eval_snap, i)
-                        for out_name, out_val in computed_map.items():
-                            out_key = self._value_cache_key(eval_snap, out_name, sub, i)
-                            self.round_cache.values[out_key] = float(out_val)
-                except Rejected as exc:
-                    outcomes[sub] = _LeafResult(resolved, problem=self._classify_eval_error(snap, sub, exc, output))
-                    continue
-            cached = self.round_cache.values[key]
-            if output is None:
-                assert isinstance(cached, bool)
-                outcomes[sub] = _LeafResult(resolved, value=cached)
-            else:
-                assert not isinstance(cached, bool)
-                num = float(cached)
-                next_outputs = m.outputs.copy()
-                snap_outputs = dict(next_outputs.get(snap.snapshot_id, {}))
-                snap_outputs[output] = num
-                next_outputs[snap.snapshot_id] = snap_outputs
-                outcomes[sub] = _LeafResult(replace(resolved, outputs=next_outputs), value=num)
+            try:
+                if output is None:
+                    cached_sig = self._cached_signal(eval_snap, sub, i, key)
+                    outcomes[sub] = _LeafResult(resolved, value=cached_sig)
+                else:
+                    out_map = self._cached_outputs(eval_snap, sub, i, ((output, key),))
+                    num = float(out_map[output])
+                    next_outputs = m.outputs.copy()
+                    snap_outputs = dict(next_outputs.get(snap.snapshot_id, {}))
+                    snap_outputs[output] = num
+                    next_outputs[snap.snapshot_id] = snap_outputs
+                    outcomes[sub] = _LeafResult(replace(resolved, outputs=next_outputs), value=num)
+            except Rejected as exc:
+                outcomes[sub] = _LeafResult(resolved, problem=self._classify_eval_error(snap, sub, exc, output))
         return outcomes
+
+    def _cached_signal(self, eval_snap: FormulaSnapshot, subject: Subject, inputs: FormulaInputs, key: tuple) -> bool:
+        return self.round_cache.get_or_compute_signal(key, lambda: self.service.formulas.matches(eval_snap, inputs))
+
+    def _cached_outputs(
+        self,
+        eval_snap: FormulaSnapshot,
+        subject: Subject,
+        inputs: FormulaInputs,
+        out_keys: Sequence[tuple[str, tuple]],
+    ) -> dict[str, float]:
+        return self.round_cache.get_or_compute_outputs(
+            out_keys,
+            lambda: self.service.formulas.evaluate(eval_snap, inputs),
+            lambda out_name: self._value_cache_key(eval_snap, out_name, subject, inputs),
+        )
 
     def evaluate_formula_multi(
         self,
@@ -1028,6 +1282,7 @@ class _BatchEvaluator:
                 fixed[m.subject] = attached
             except Rejected as exc:
                 member_problems[m.subject] = self._classify_input_error(snap, m, exc)
+        has_dynamic = bool(dep.dynamic_parameters or parameter_values)
         outcomes: dict[Subject, tuple[Member, dict[str, float] | None, Problem | None]] = {}
         for m in rows:
             sub = m.subject
@@ -1037,14 +1292,24 @@ class _BatchEvaluator:
                 continue
             proof = self.member_evidence[sub]
             self._check_deadline(min(self.evidence.deadline, proof.deadline))
+            inputs_sub = fixed[sub]
             try:
-                computed_map = self.service.formulas.evaluate(eval_snap, fixed[sub])
+                if has_dynamic:
+                    computed_map = {
+                        k: float(v) for k, v in self.service.formulas.evaluate(eval_snap, inputs_sub).items()
+                    }
+                else:
+                    out_keys = [
+                        (out_name, self._value_cache_key(eval_snap, out_name, sub, inputs_sub))
+                        for out_name in eval_snap.use.outputs
+                    ]
+                    computed_map = self._cached_outputs(eval_snap, sub, inputs_sub, out_keys)
             except Rejected as exc:
                 outcomes[sub] = (resolved, None, self._classify_eval_error(snap, sub, exc))
                 continue
             next_outputs = m.outputs.copy()
-            next_outputs[snap.snapshot_id] = {k: float(v) for k, v in computed_map.items()}
-            outcomes[sub] = (replace(resolved, outputs=next_outputs), next_outputs[snap.snapshot_id], None)
+            next_outputs[snap.snapshot_id] = computed_map
+            outcomes[sub] = (replace(resolved, outputs=next_outputs), computed_map, None)
         return outcomes
 
     def _check_deadline(self, deadline: datetime) -> None:
@@ -1128,31 +1393,23 @@ class _BatchEvaluator:
                 i = fixed[snap.snapshot_id, m.subject]
                 if not snap.use.outputs:
                     key = self._value_cache_key(snap, None, m.subject, i)
-                    if key not in self.round_cache.values:
-                        try:
-                            self.round_cache.values[key] = self.service.formulas.matches(snap, i)
-                        except Rejected as exc:
-                            problem = self._classify_eval_error(snap, m.subject, exc)
-                            self.skipped[m.subject] = replace(m, outputs=outputs, problem=problem)
-                            break
+                    try:
+                        self._cached_signal(snap, m.subject, i, key)
+                    except Rejected as exc:
+                        problem = self._classify_eval_error(snap, m.subject, exc)
+                        self.skipped[m.subject] = replace(m, outputs=outputs, problem=problem)
+                        break
                 else:
                     out_keys = [
                         (out_name, self._value_cache_key(snap, out_name, m.subject, i)) for out_name in snap.use.outputs
                     ]
-                    if any(k not in self.round_cache.values for _, k in out_keys):
-                        try:
-                            computed = self.service.formulas.evaluate(snap, i)
-                        except Rejected as exc:
-                            default_out = snap.use.outputs[0] if len(snap.use.outputs) == 1 else None
-                            problem = self._classify_eval_error(snap, m.subject, exc, default_out)
-                            self.skipped[m.subject] = replace(m, outputs=outputs, problem=problem)
-                            break
-                        for out_name, out_val in computed.items():
-                            out_key = self._value_cache_key(snap, out_name, m.subject, i)
-                            self.round_cache.values[out_key] = float(out_val)
-                    outputs[snap.snapshot_id] = {
-                        out_name: float(self.round_cache.values[k]) for out_name, k in out_keys
-                    }
+                    try:
+                        outputs[snap.snapshot_id] = self._cached_outputs(snap, m.subject, i, out_keys)
+                    except Rejected as exc:
+                        default_out = snap.use.outputs[0] if len(snap.use.outputs) == 1 else None
+                        problem = self._classify_eval_error(snap, m.subject, exc, default_out)
+                        self.skipped[m.subject] = replace(m, outputs=outputs, problem=problem)
+                        break
             if m.subject not in self.skipped:
                 result.append(replace(self.resolved_member(m), outputs=outputs))
         return result
