@@ -3,7 +3,7 @@
 """
 
 from dataclasses import dataclass
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Annotated, Literal, Protocol
 
@@ -71,11 +71,21 @@ def continuous_session_start(now: datetime) -> datetime | None:
     return None
 
 
+AUCTION_COLLECT_DELAY = timedelta(seconds=15)
+
+
 def auction_at(day: date, session: AuctionSession) -> datetime:
     """
-    返回指定场次的北京时间截止点，用于调度及逐笔委托资格判断。
+    返回指定场次的北京时间撮合截止点，用于逐笔委托资格与来源时刻核对。
     """
     return datetime.combine(day, time(9, 25) if session == "open" else time(15), BEIJING)
+
+
+def auction_collect_at(day: date, session: AuctionSession) -> datetime:
+    """
+    返回指定场次开始采集最终竞价结果的北京时间时点，延后 15 秒等待行情落盘。
+    """
+    return auction_at(day, session) + AUCTION_COLLECT_DELAY
 
 
 @dataclass(frozen=True)

@@ -13,7 +13,15 @@ from typing import Literal
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from contracts.common import BEIJING, Security
-from contracts.data import AuctionSession, MarketData, MarketDemand, MarketUpdate, auction_at, continuous_session_start
+from contracts.data import (
+    AuctionSession,
+    MarketData,
+    MarketDemand,
+    MarketUpdate,
+    auction_at,
+    auction_collect_at,
+    continuous_session_start,
+)
 from contracts.execution import (
     BookedFill,
     Order,
@@ -106,7 +114,7 @@ def matching_demands(
     open_at = auction_at(today, "open")
     close_at = auction_at(today, "close")
     demands: list[MarketDemand] = []
-    if local >= open_at:
+    if local >= auction_collect_at(today, "open"):
         for origin in origins:
             effective_at = origin.order.effective_at
             assert effective_at is not None
@@ -115,7 +123,7 @@ def matching_demands(
                 and store.find_sim_match(tx, auction_match_id(origin.order.order_id, "open_auction", today)) is None
             ):
                 demands.append(MarketDemand(origin.plan.position.security, effective_at, "open"))
-    if local >= close_at:
+    if local >= auction_collect_at(today, "close"):
         for origin in origins:
             effective_at = origin.order.effective_at
             assert effective_at is not None

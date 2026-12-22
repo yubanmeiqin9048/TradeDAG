@@ -220,22 +220,37 @@ def test_late_older_collection_cannot_replace_the_current_book(tmp_path: Path) -
 def test_each_auction_is_final_once_even_if_missing_or_reopened(tmp_path: Path) -> None:
     feed = Feed(tmp_path)
     feed.clock.at = feed.clock.at.replace(hour=9, minute=24, second=59)
-    feed.demand = [MarketDemand(STOCK, feed.clock.now(), "open")]
-    opening = feed.clock.now() + timedelta(seconds=1)
-    stamp = replace(feed.quote(STOCK, opening).stamp, received_at=opening, source_time=opening)
+    submitted_open = feed.clock.now()
+    opening = submitted_open + timedelta(seconds=1)
+    open_collect = opening + timedelta(seconds=15)
+    feed.demand = [MarketDemand(STOCK, submitted_open, "open")]
+    stamp = replace(feed.quote(STOCK, opening).stamp, received_at=open_collect, source_time=opening)
     feed.reader.auction.return_value = AuctionResult(STOCK, stamp, "open", Decimal("10.03"), 0)
     with feed.open():
+        feed.clock.at = opening
+        feed.wake.set()
+        end = monotonic() + 5
+        while monotonic() < end:
+            status = next(item for item in _call(feed.http, "GET", "status") if item["service"] == "scheduler")
+            if status["checked_at"] and datetime.fromisoformat(status["checked_at"]) == opening:
+                break
+            sleep(0.005)
+        feed.reader.auction.assert_not_called()
+
+        feed.clock.at = open_collect - timedelta(seconds=1)
         result = feed.tick()
         assert result["status"] == "new" and result["auction"]["shares"] == 0
         assert result["auction"]["price"] == "10.03" and result["stamp"]["source"] == "demo"
-        assert feed.events[-1].eligible_after(feed.demand[0].effective_at)
+        assert feed.events[-1].eligible_after(submitted_open)
     with feed.open():
         duplicate = feed.tick()
         assert duplicate["status"] == "duplicate" and duplicate["update_id"] == result["update_id"]
-        feed.clock.at = opening.replace(hour=14, minute=59, second=59)
-        feed.demand = [MarketDemand(STOCK, feed.clock.now(), "close")]
-        closing = feed.clock.now() + timedelta(seconds=1)
-        stamp = replace(stamp, received_at=closing, source_time=closing)
+        submitted_close = opening.replace(hour=14, minute=59, second=59)
+        closing = submitted_close + timedelta(seconds=1)
+        close_collect = closing + timedelta(seconds=15)
+        feed.clock.at = close_collect - timedelta(seconds=1)
+        feed.demand = [MarketDemand(STOCK, submitted_close, "close")]
+        stamp = replace(stamp, received_at=close_collect, source_time=closing)
         feed.reader.auction.return_value = AuctionResult(STOCK, stamp, "close", Decimal("10.05"), None)
         missing = feed.tick()
         assert missing["status"] == "unavailable" and missing["problem"]["code"] == "missing_input"
@@ -261,11 +276,14 @@ def test_first_close_tick_tolerates_scheduler_jitter_but_never_retries(tmp_path:
     feed = Feed(tmp_path)
     feed.clock.at = feed.clock.at.replace(hour=14, minute=59, second=59)
     closing = feed.clock.at + timedelta(seconds=1)
+    close_collect = closing + timedelta(seconds=15)
     feed.demand = [MarketDemand(STOCK, feed.clock.now(), "close")]
-    stamp = replace(feed.quote(STOCK, closing).stamp, received_at=closing, source_time=closing)
+    stamp = replace(
+        feed.quote(STOCK, closing).stamp, received_at=close_collect + timedelta(seconds=1), source_time=closing
+    )
     feed.reader.auction.return_value = AuctionResult(STOCK, stamp, "close", Decimal("10.03"), 300)
     with feed.open():
-        feed.clock.at = closing
+        feed.clock.at = close_collect
         assert feed.tick()["status"] == "new"
         assert feed.tick()["status"] == "duplicate"
         feed.reader.auction.assert_called_once()
@@ -275,6 +293,7 @@ def test_same_scheduled_auction_batch_can_finish_after_the_trigger_second(tmp_pa
     feed = Feed(tmp_path)
     feed.clock.at = feed.clock.at.replace(hour=14, minute=59, second=59)
     closing = feed.clock.at + timedelta(seconds=1)
+    close_collect = closing + timedelta(seconds=15)
     feed.demand = [MarketDemand(stock, feed.clock.now(), "close") for stock in (Security("SH", "600000"), STOCK)]
 
     def read(security: Security, *args: Any, **kwargs: Any) -> AuctionResult:
@@ -285,7 +304,7 @@ def test_same_scheduled_auction_batch_can_finish_after_the_trigger_second(tmp_pa
 
     feed.reader.auction.side_effect = read
     with feed.open():
-        feed.clock.at = closing
+        feed.clock.at = close_collect
         feed.wake.set()
         end = monotonic() + 5
         while monotonic() < end:
@@ -294,11 +313,11 @@ def test_same_scheduled_auction_batch_can_finish_after_the_trigger_second(tmp_pa
             if result and event:
                 observed_at = datetime.fromisoformat(result["observed_at"])
                 assert observed_at.tzinfo is not None, result
-                if event.observed_at == observed_at and observed_at >= closing:
+                if event.observed_at == observed_at and observed_at >= close_collect:
                     break
             sleep(0.005)
         else:
-            raise AssertionError(f"收盘竞价未完成：{closing}，最后行情：{result}")
+            raise AssertionError(f"收盘竞价未完成：{close_collect}，最后行情：{result}")
         assert result["status"] == "new" and result["auction"]["shares"] == 3000
         assert event.eligible_after(closing - timedelta(seconds=1))
         assert not event.eligible_after(closing)

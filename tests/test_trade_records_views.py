@@ -395,8 +395,7 @@ def test_simulated_partial_fill_cancel_missing_auction_and_historical_cycle_with
         order1 = s.call("POST", f"plans/{plan1['plan_id']}/confirm")
         oid1 = order1["order_id"]
 
-        scene.clock.at = _at(day1, 9, 25, 4)
-        scene.tick_market(MORNING_STOCK, step_seconds=1, expect_update=False)
+        scene.tick_at(_at(day1, 9, 25, 15))
         matches_after_open = s.call("GET", f"orders/{oid1}/matches")["items"]
         open_skip = next(m for m in matches_after_open if m["mode"] == "open_auction")
         assert open_skip["outcome"] == "skipped"

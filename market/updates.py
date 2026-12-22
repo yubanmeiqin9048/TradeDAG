@@ -17,6 +17,7 @@ from contracts.data import (
     MarketUpdate,
     Quote,
     auction_at,
+    auction_collect_at,
     continuous_session_start,
 )
 from contracts.runtime import UnitOfWork, WriteTx
@@ -262,7 +263,8 @@ class MarketUpdates:
     def _collect_auction(self, demand: MarketDemand, session: AuctionSession, scheduled: datetime) -> None:
         now = self.market.clock.now().astimezone(BEIJING)
         at = auction_at(scheduled.date(), session)
-        if scheduled < at:
+        collect_at = auction_collect_at(scheduled.date(), session)
+        if scheduled < collect_at:
             return
         security = demand.security
         with self.db.read() as tx:
@@ -275,7 +277,7 @@ class MarketUpdates:
         else:
             result = None
             try:
-                deadline = at + timedelta(seconds=5)
+                deadline = collect_at + timedelta(seconds=15)
                 if self._started_at > at or max(now, scheduled) >= deadline or demand.effective_at >= at:
                     raise Rejected(Problem("expired", "错过该场最终竞价，跳过撮合。", subject=security))
                 result = self.market.auction(security, scheduled.date(), session, deadline)

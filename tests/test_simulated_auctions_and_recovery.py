@@ -248,7 +248,34 @@ def test_open_auction_boundaries_pre_submit_price_rules_and_continuous_carryover
         assert s.quote_calls == calls_before and s.auction_calls == []
 
         s.auctions[(MORNING_STOCK, "open")] = (Decimal("10.10"), 1500, None)
-        s.tick_at(_at(DAY1, 9, 25, 0))
+        s.tick_at(_at(DAY1, 9, 25, 0), expect_update=False)
+        assert s.auction_calls == []
+
+        s.clock.at = _at(DAY1, 9, 25, 5)
+        wf_pre = s.call("POST", "workflows", {"name": "预提交买入"})
+        pwid, prev = wf_pre["workflow_id"], wf_pre["revision_id"]
+        saved_pre = _save_graph(
+            s,
+            pwid,
+            prev,
+            {
+                "src": source("morning_star"),
+                "buy_pre": _buy_node([u_pre["unit_id"]], price="10.20", pre_submit=True),
+            },
+            [("src", "buy_pre")],
+            {"entry": ["src"]},
+        )
+        prev = saved_pre["revision_id"]
+        s.call("POST", f"workflows/{pwid}/resume")
+        s.call("POST", f"workflows/{pwid}/entries/entry/resume")
+        s.call("PUT", f"workflows/{pwid}/authorization", {"environment": "simulated", "authorized": True})
+
+        rid_pre = s.run_now(pwid, prev)
+        (batch_pre,) = s.call("GET", f"batches?run_id={rid_pre}")["items"]
+        (plan_pre,) = s.call("GET", f"plans?batch_id={batch_pre['batch_id']}")["items"]
+        o_pre = s.call("POST", f"plans/{plan_pre['plan_id']}/confirm")["order_id"]
+
+        s.tick_at(_at(DAY1, 9, 25, 15))
 
         assert s.call("GET", f"orders/{o_cancel}")["filled_shares"] == 0
         eq = s.call("GET", f"orders/{o_equal}")
@@ -272,30 +299,6 @@ def test_open_auction_boundaries_pre_submit_price_rules_and_continuous_carryover
         assert high["termination"] == "open"
         high_matches = s.call("GET", f"orders/{o_high}/matches")["items"]
         assert high_matches[-1]["mode"] == "open_auction" and high_matches[-1]["outcome"] == "partial"
-
-        s.clock.at = _at(DAY1, 9, 26, 0)
-        wf_pre = s.call("POST", "workflows", {"name": "预提交买入"})
-        pwid, prev = wf_pre["workflow_id"], wf_pre["revision_id"]
-        saved_pre = _save_graph(
-            s,
-            pwid,
-            prev,
-            {
-                "src": source("morning_star"),
-                "buy_pre": _buy_node([u_pre["unit_id"]], price="10.20", pre_submit=True),
-            },
-            [("src", "buy_pre")],
-            {"entry": ["src"]},
-        )
-        prev = saved_pre["revision_id"]
-        s.call("POST", f"workflows/{pwid}/resume")
-        s.call("POST", f"workflows/{pwid}/entries/entry/resume")
-        s.call("PUT", f"workflows/{pwid}/authorization", {"environment": "simulated", "authorized": True})
-
-        rid_pre = s.run_now(pwid, prev)
-        (batch_pre,) = s.call("GET", f"batches?run_id={rid_pre}")["items"]
-        (plan_pre,) = s.call("GET", f"plans?batch_id={batch_pre['batch_id']}")["items"]
-        o_pre = s.call("POST", f"plans/{plan_pre['plan_id']}/confirm")["order_id"]
 
         s.tick_at(_at(DAY1, 9, 27, 0), expect_update=False)
         assert s.call("GET", f"orders/{o_pre}")["filled_shares"] == 0
@@ -348,7 +351,7 @@ def test_open_auction_boundaries_pre_submit_price_rules_and_continuous_carryover
         so_high = s.call("POST", f"plans/{splans[u_low['unit_id']]['plan_id']}/confirm")["order_id"]
 
         s.auctions[(MORNING_STOCK, "open")] = (Decimal("10.20"), 2000, None)
-        s.tick_at(_at(DAY2, 9, 25, 0))
+        s.tick_at(_at(DAY2, 9, 25, 15))
 
         done_sell = s.call("GET", f"orders/{so_eq}")
         assert done_sell["filled_shares"] == 1000 and Decimal(done_sell["filled_amount"]) == Decimal("10200.00")
@@ -444,7 +447,7 @@ def test_auction_unit_volume_sharing_cross_unit_isolation_and_duplicate_suppress
         o2a = seed_open_auction_buy(u2, 1000, "u2a")
 
         s.auctions[(MORNING_STOCK, "open")] = (Decimal("10.10"), 1000, None)
-        s.tick_at(_at(DAY1, 9, 25, 0))
+        s.tick_at(_at(DAY1, 9, 25, 15))
 
         assert s.call("GET", f"orders/{o1a}")["filled_shares"] == 600
         assert s.call("GET", f"orders/{o1a}")["termination"] == "filled"
@@ -508,7 +511,7 @@ def test_auction_missing_price_or_shares_zero_shares_and_late_skip_without_backf
         oid = s.call("POST", f"plans/{plan['plan_id']}/confirm")["order_id"]
 
         s.auctions[(MORNING_STOCK, "open")] = (Decimal("10.10"), None, None)
-        s.tick_at(_at(DAY1, 9, 25, 0))
+        s.tick_at(_at(DAY1, 9, 25, 15))
 
         order = s.call("GET", f"orders/{oid}")
         assert order["filled_shares"] == 0 and order["termination"] == "open"
@@ -547,7 +550,7 @@ def test_auction_missing_price_or_shares_zero_shares_and_late_skip_without_backf
         oid = s.call("POST", f"plans/{plan['plan_id']}/confirm")["order_id"]
 
         s.auctions[(MORNING_STOCK, "open")] = (Decimal("10.10"), 0, None)
-        s.tick_at(_at(DAY1, 9, 25, 0))
+        s.tick_at(_at(DAY1, 9, 25, 15))
         matches = s.call("GET", f"orders/{oid}/matches")["items"]
         assert len(matches) == 1
         assert matches[0]["mode"] == "open_auction" and matches[0]["outcome"] == "waiting"
@@ -696,7 +699,9 @@ def test_lunch_break_close_auction_eod_termination_and_live_order_isolation(tmp_
         assert s.quote_calls == calls_1459
 
         s.auctions[(MORNING_STOCK, "close")] = (Decimal("10.10"), 1200, None)
-        s.tick_at(_at(DAY1, 15, 0, 0))
+        s.tick_at(_at(DAY1, 15, 0, 0), expect_update=False)
+        assert s.auction_calls == []
+        s.tick_at(_at(DAY1, 15, 0, 15))
 
         sim_done = s.call("GET", f"orders/{o_sim}")
         assert sim_done["filled_shares"] == 1000 and sim_done["remaining_shares"] == 0
@@ -760,7 +765,7 @@ def test_lunch_break_close_auction_eod_termination_and_live_order_isolation(tmp_
         assert s.call("GET", f"positions?unit_id={u_close_part['unit_id']}")["items"][0]["sellable_shares"] == 0
 
         s.auctions[(MORNING_STOCK, "close")] = (None, 3000, None)
-        s.tick_at(_at(DAY2, 15, 0, 0))
+        s.tick_at(_at(DAY2, 15, 0, 15))
 
         sell_done = s.call("GET", f"orders/{soid}")
         assert sell_done["filled_shares"] == 0 and sell_done["termination"] == "remainder_cancelled"
