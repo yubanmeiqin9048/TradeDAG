@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { FormulaEditor } from "@/components/formula-editor";
 import { ThemeSwitch } from "@/components/theme-switch";
+import { Badge } from "@/components/ui/badge";
 import { Button, ButtonLink } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -21,6 +22,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
+import { StatusDot } from "@/components/ui/status-dot";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -191,4 +193,31 @@ it("FormulaEditor 补全浮层通过 Base UI Popover 呈现并接受补全且不
 
   fireEvent.keyDown(input, { key: "Escape" });
   expect(screen.queryByRole("listbox", { name: "补全候选" })).not.toBeInTheDocument();
+});
+
+it("StatusDot 与 Badge 的 ok 态渲染实心圆白勾，其余语义保持圆点以清晰区分", () => {
+  const { container } = render(
+    <div>
+      <span data-testid="dot-ok"><StatusDot tone="ok" /></span>
+      <span data-testid="dot-live"><StatusDot tone="live" /></span>
+      <Badge tone="ok" dot>已核对</Badge>
+      <Badge tone="ok">全部就绪</Badge>
+      <Badge tone="live" dot>跟踪中</Badge>
+    </div>,
+  );
+
+  expect(screen.getByTestId("dot-ok").querySelector("svg[data-status-indicator='ok-check']")).toBeInTheDocument();
+  expect(screen.getByTestId("dot-live").querySelector("i.bg-info")).toBeInTheDocument();
+  expect(screen.getByTestId("dot-live").querySelector("svg")).toBeNull();
+
+  const reconciled = screen.getByText("已核对");
+  expect(reconciled.querySelector("svg[data-status-indicator='ok-check']")).toBeInTheDocument();
+  expect(reconciled.querySelector("i")).toBeNull();
+
+  const ready = screen.getByText("全部就绪");
+  expect(ready.querySelector("svg")).toBeNull();
+
+  const tracking = screen.getByText("跟踪中");
+  expect(tracking.querySelector("i.bg-info")).toBeInTheDocument();
+  expect(container.querySelector(".bg-ok")).toBeNull();
 });

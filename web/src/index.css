@@ -91,7 +91,7 @@
   --gain: #d63638;
   --loss: #18864b;
   --warn: #c86d0c;
-  --ok: #18864b;
+  --ok: #5e6ad2;
   --info: #5e6ad2;
   --info-fg: #4b56c0;
   --info-foreground: #ffffff;
@@ -101,7 +101,7 @@
   --loss-fg: #146c3d;
   --warn-fg: #9a4d09;
   --fail-fg: #b02227;
-  --ok-fg: #146c3d;
+  --ok-fg: #4b56c0;
 
   --syntax-function: #3b5bdb;
   --syntax-field: #0f766e;
@@ -169,7 +169,7 @@
   --gain: #e5484d;
   --loss: #30a46c;
   --warn: #e59326;
-  --ok: #30a46c;
+  --ok: #6e79e8;
   --info: #6e79e8;
   --info-fg: #939cf7;
   --info-foreground: #ffffff;
@@ -179,7 +179,7 @@
   --loss-fg: #5cd69a;
   --warn-fg: #f5b855;
   --fail-fg: #ff8b8e;
-  --ok-fg: #5cd69a;
+  --ok-fg: #939cf7;
 
   --syntax-function: #79b8ff;
   --syntax-field: #5cd69a;

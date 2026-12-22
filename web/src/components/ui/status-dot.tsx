@@ -1,12 +1,11 @@
 /**
- * 状态圆点原语：统一全站五类语义色与可选外环/呼吸态。
+ * 状态指示原语：ok 态渲染 Linear 风格实心靛蓝圆白勾，其余语义（live/warn/fail/mute）渲染圆点。
  */
 import type { Tone } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
-const DOT_BG: Record<Tone, string> = {
+const DOT_BG: Record<Exclude<Tone, "ok">, string> = {
   live: "bg-info",
-  ok: "bg-ok",
   warn: "bg-warn",
   fail: "bg-destructive",
   mute: "bg-faint",
@@ -19,6 +18,28 @@ const DOT_RING: Record<Tone, string> = {
   fail: "ring-3 ring-destructive/20",
   mute: "",
 };
+
+/** Linear 风格实心圆白勾，供 StatusDot 与 Badge 的 ok 完成/正常态共用。 */
+export function OkCheckMark({ className }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden
+      data-status-indicator="ok-check"
+      viewBox="0 0 16 16"
+      fill="none"
+      className={cn("flex-none rounded-full text-ok", className)}
+    >
+      <circle cx="8" cy="8" r="8" fill="currentColor" />
+      <path
+        d="M4.8 8.3L7 10.5L11.4 5.9"
+        stroke="var(--primary-foreground)"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
 
 export function StatusDot({
   tone,
@@ -33,6 +54,18 @@ export function StatusDot({
   pulse?: boolean;
   className?: string;
 }) {
+  if (tone === "ok") {
+    return (
+      <OkCheckMark
+        className={cn(
+          size === "md" ? "size-3.5" : "size-3",
+          ring && DOT_RING.ok,
+          pulse && "animate-pulse",
+          className,
+        )}
+      />
+    );
+  }
   return (
     <i
       aria-hidden

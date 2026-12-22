@@ -1,6 +1,7 @@
 import { cva, type VariantProps } from "class-variance-authority";
 import type { ComponentProps } from "react";
 
+import { OkCheckMark } from "@/components/ui/status-dot";
 import { cn } from "@/lib/utils";
 
 const badge = cva(
@@ -19,11 +20,12 @@ const badge = cva(
   },
 );
 
-const DOT_TONE: Record<NonNullable<VariantProps<typeof badge>["tone"]>, string> = {
+type BadgeTone = NonNullable<VariantProps<typeof badge>["tone"]>;
+
+const DOT_TONE: Record<Exclude<BadgeTone, "ok">, string> = {
   live: "bg-info",
   warn: "bg-warn",
   fail: "bg-destructive",
-  ok: "bg-ok",
   mute: "bg-faint",
 };
 
@@ -35,9 +37,15 @@ export function Badge({
   ...props
 }: ComponentProps<"span"> & VariantProps<typeof badge> & { dot?: boolean }) {
   const resolved = tone ?? "mute";
+  const showIndicator = dot ?? (resolved === "live" || resolved === "warn" || resolved === "fail");
   return (
     <span {...props} className={cn(badge({ tone: resolved }), className)}>
-      {(dot ?? (resolved === "live" || resolved === "warn" || resolved === "fail")) && <i aria-hidden className={cn("size-[5px] flex-none rounded-full", DOT_TONE[resolved])} />}
+      {showIndicator &&
+        (resolved === "ok" ? (
+          <OkCheckMark className="size-[11px]" />
+        ) : (
+          <i aria-hidden className={cn("size-[5px] flex-none rounded-full", DOT_TONE[resolved])} />
+        ))}
       {children}
     </span>
   );

@@ -18,8 +18,8 @@ colors:
   gain-fg: "#b42329"
   loss: "#18864b"
   loss-fg: "#146c3d"
-  ok: "#18864b"
-  ok-fg: "#146c3d"
+  ok: "#5e6ad2"
+  ok-fg: "#4b56c0"
   warn: "#c86d0c"
   warn-fg: "#9a4d09"
   destructive: "#d13438"
@@ -64,6 +64,7 @@ colors:
   dark-sell: "#38bdf8"
   dark-gain: "#e5484d"
   dark-loss: "#30a46c"
+  dark-ok: "#6e79e8"
   dark-warn: "#e59326"
   dark-destructive: "#e5484d"
 typography:
@@ -195,7 +196,7 @@ TradeDAG 采用无色系骨架、微浮内嵌画布与单一克制交互强调�
 - **A 股盈亏涨跌色** (`--gain` / `--gain-fg` 红盈；`--loss` / `--loss-fg` 绿亏): 专用于总览绩效盈亏、收益曲线、回撤数值与胜率分布条，与买卖方向彻底解耦。
 
 ### Tertiary
-- **正常绿** (`--ok` / `--ok-fg`): 状态圆点表达服务可用与实时连接；健康/完成徽标用中性 `--inset` 底 + 绿点，仅刷新成功等瞬时反馈允许浅绿底确认。
+- **完成/正常靛蓝** (`--ok` / `--ok-fg`): 与主控同源的 Linear 靛蓝（浅 `#5e6ad2` / 深 `#6e79e8`），与 A 股亏损绿（`--loss`）彻底解耦，确保全站非亏损场景零绿色；`StatusDot` 与 `Badge` 在 `ok` 态渲染实心靛蓝圆白勾，与进行中圆点靠形状明确区分；刷新与复制成功等瞬时反馈复用浅靛蓝确认。
 - **警示琥珀** (`--warn` / `--warn-fg`): `commit_unknown` 结果未知、服务受限、待补证据、常规倒计时与「模拟」圆点。
 - **危险红** (`--destructive` / `--destructive-foreground` / `--fail-fg`): 撤单/取消/归档高危按钮、待确认红点计数与紧迫倒计时（≤15s）。
 - **公式语法色** (`--syntax-*`): 仅用于公式编辑器词法高亮。
@@ -208,7 +209,7 @@ TradeDAG 采用无色系骨架、微浮内嵌画布与单一克制交互强调�
 - **发丝边框** (`--border` / `--border-soft` / `--input` / `--slot`): 细腻冷灰/靛灰线，层次清晰不喧宾夺主。
 
 ### Named Rules
-**The Achromatic Chrome Rule.** 导航、主按钮、分段切换与普通选中态一律使用中性黑白灰阶，交互激活态（开关、复选框、聚焦环）采用单一克制靛蓝强调色；健康/完成状态以中性底色 + 细腻圆点克制呈现，把高饱和色彩严格留给 A 股买卖方向、盈亏与真正的警示/失败状态。
+**The Achromatic Chrome Rule.** 导航、主按钮、分段切换与普通选中态一律使用中性黑白灰阶，交互激活态（开关、复选框、聚焦环）与健康/完成对勾采用单一克制靛蓝强调色；绿色严格专留给 A 股亏损（`--loss`），高饱和色彩留给买卖方向、盈亏与真正的警示/失败状态。
 
 **The Semantic Token Only Rule.** 组件层只引用语义令牌，不得硬编码十六进制色值或 `white/`、`black/` 透明叠加。
 
@@ -291,8 +292,8 @@ TradeDAG 采用无色系骨架、微浮内嵌画布与单一克制交互强调�
 Base UI `Button` + `pending`（自动禁用、`aria-busy` 与旋转图标）与四档高度 `lg` 36 / `md` 32 / `sm` 28 / `icon` 28×28；按压 `active:translate-y-[0.5px] active:scale-[0.98]`。Primary：墨黑实底（深色柔白）+ 反色文字，悬停 `--primary-hover`、按下 `--primary-edge`；Secondary：卡面 + 发丝边框，悬停 `--accent`；Ghost：透明无边框，悬停 `--accent`；Danger：危险红实底 + 纯白文字，仅用于高危确认。
 
 ### Badges, Dots & Environment Pills
-- Badge（`h-5`、`8px` 圆角）：五类语义均中性底 + 正文色（`ok` 用 `--inset`，其余 `--muted`，`mute` 弱化文字），仅 `live`/`warn`/`fail` 前置 `5px` 语义圆点。
-- StatusDot（`6px`/`8px` 全圆角）：五类语义圆点，支持 `ring` 与 `pulse`，是服务健康与实时连接的主要彩色锚点。
+- Badge（`h-5`、`8px` 圆角）：五类语义均中性底 + 正文色（`ok` 用 `--inset`，其余 `--muted`，`mute` 弱化文字），`live`/`warn`/`fail` 默认前置 `5px` 语义圆点，`ok` 开启 `dot` 时前置 `11px` Linear 实心靛蓝圆白勾。
+- StatusDot（`ok` 为 `12px`/`14px` 实心靛蓝圆白勾，其余为 `6px`/`8px` 全圆角圆点）：五类语义状态指示，支持 `ring` 与 `pulse`，通过「对勾 vs 圆点」区分完成/就绪态与进行中/警示/失败态。
 - EnvironmentPill（`18px` 高、`4px` 圆角）：`--muted` 底 + 发丝边框，前置 `6px` 圆点（实盘 `--info`，模拟 `--warn`），`full` 显示「实盘交易/模拟交易」。
 - CountBadge：`18px` 等宽计数微丸（`--muted` 底）。
 
@@ -302,7 +303,7 @@ Switch（`28×16px`/`36×20px` 药丸）与 Checkbox（`16×16px`、`4px` 圆角
 ### Tabs, Banners & Feedback
 - `TabsList`/`ToggleGroup` 为 `--muted` 轨道（`p-0.5`、`10px` 圆角）+ 激活卡面（`bg-card`、`shadow-control`、`8px` 圆角）；`ThemeSwitch` 用 `--sidebar-inset` 轨道。
 - Banner（`strip`/`inline`）共用中性井位表面，仅图标着色（`info`/`warn`/`fail`/`ok`/`mute`）；`ErrorBanner` 将 `commit_unknown` 归持久 `warn`，普通失败归 `fail`。
-- `Toast` 仅用于轻量成功回执；高危操作走非阻塞 `ConfirmDialog`（危险语气默认聚焦取消）。`RefreshButton` 最小旋转 360ms 后原位切浅绿对勾；`CopyableId` 点击即复制并原位切对勾。
+- `Toast` 仅用于轻量成功回执；高危操作走非阻塞 `ConfirmDialog`（危险语气默认聚焦取消）。`RefreshButton` 最小旋转 360ms 后原位切浅靛蓝对勾；`CopyableId` 点击即复制并原位切对勾。
 
 ### Navigation
 - 侧栏分组标签 `11px` 淡色；导航项高 `36px`、`10px` 圆角、`15px` 图标；激活态 `bg-accent font-medium` 同色阶胶囊；待确认计数展开为文本微丸、折叠为红底微点。

@@ -189,7 +189,7 @@ function TriggerHoverPreview({ summary }: { summary: WorkflowTriggerSummary }) {
         {summary.showPlayIcon ? (
           <Play aria-hidden className="mt-0.5 size-3 flex-none text-muted-foreground" />
         ) : (
-          <StatusDot tone={summary.tone} pulse={summary.pulse} className="mt-1" />
+          <StatusDot tone={summary.tone} pulse={summary.pulse} className={summary.tone === "ok" ? "mt-0.5" : "mt-1"} />
         )}
         <div className="min-w-0 flex-1">
           <div className="text-2xs leading-snug font-medium text-popover-foreground">
