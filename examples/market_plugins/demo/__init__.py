@@ -3,7 +3,6 @@
 """
 
 from datetime import datetime
-from typing import ClassVar
 
 from app.plugin_api import (
     ConfigField,
@@ -144,12 +143,6 @@ class Plugin(BasePlugin):
     """
     最小行情来源插件容器示例；构造仅保存配置与上下文，在 start() 中创建行情能力对象。
     """
-
-    plugin_id = "demo"
-    name = "行情来源开发示例（离线）"
-    version = "1.0.0"
-    framework_version = 1
-    capabilities: ClassVar[dict[str, int]] = {"market": 3}
 
     def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
         super().__init__(config, context)

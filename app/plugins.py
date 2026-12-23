@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import ast
 import copy
 import hashlib
 import json
@@ -13,11 +12,10 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime
 from functools import partial
 from pathlib import Path
-from threading import Condition, Event
+from threading import Condition, Event, RLock
 from typing import Any, Literal, Protocol
 
 from app.plugin_api import (
-    FRAMEWORK_VERSION,
     Clock,
     ConfigField,
     ConfigValue,
@@ -25,17 +23,22 @@ from app.plugin_api import (
     InputSpec,
     Plugin,
     PluginContext,
+    PluginDescriptor,
+    PluginIncompatibleError,
+    PluginManifest,
     Problem,
     Quote,
     Rejected,
     Security,
     SecurityFacts,
     StopSignal,
-    load_plugin_class,
+    format_plugin_failure,
+    load_plugin_descriptor,
+    load_plugin_manifest,
     logger,
     normalize_config,
     validate_config_fields,
-    validate_plugin_metadata,
+    validate_manifest,
 )
 from app.plugin_api.market import (
     MARKET_API_VERSION,
@@ -67,6 +70,7 @@ from app.plugin_api.terminal import (
     SendGate,
     TerminalCapability,
 )
+from app.plugin_store import LocalInstallPreview, PluginStore
 from contracts.boundaries import UntrustedBoundary, UntrustedFailure, capture_untrusted
 
 
@@ -152,6 +156,7 @@ class PluginRecord:
     dependencies: tuple[str, ...]
     fields: tuple[ConfigField, ...]
     capabilities: dict[str, CapabilityStatus]
+    requires_python: str | None = None
 
 
 class PluginSettingsStore(Protocol):
@@ -625,65 +630,6 @@ def default_capability_registry() -> CapabilityRegistry:
     return CapabilityRegistry((terminal_capability_spec(), sources_capability_spec(), market_capability_spec()))
 
 
-def _extract_dependencies_from_ast(tree: ast.Module, class_name: str) -> tuple[str, ...] | None:
-    for node in tree.body:
-        if not isinstance(node, ast.ClassDef) or node.name != class_name:
-            continue
-        for stmt in node.body:
-            value_node: ast.expr | None = None
-            if isinstance(stmt, ast.Assign):
-                if any(isinstance(target, ast.Name) and target.id == "dependencies" for target in stmt.targets):
-                    value_node = stmt.value
-            elif (
-                isinstance(stmt, ast.AnnAssign)
-                and isinstance(stmt.target, ast.Name)
-                and stmt.target.id == "dependencies"
-            ):
-                value_node = stmt.value
-            if value_node is None or not isinstance(value_node, (ast.Tuple, ast.List)):
-                continue
-            items: list[str] = []
-            valid = True
-            for element in value_node.elts:
-                if isinstance(element, ast.Constant) and isinstance(element.value, str) and element.value.strip():
-                    items.append(element.value)
-                else:
-                    valid = False
-                    break
-            if valid:
-                return tuple(items)
-    return None
-
-
-def _parse_ast(path: Path) -> ast.Module | None:
-    with UntrustedBoundary(catch_system_exit=False):
-        return ast.parse(path.read_text(encoding="utf-8"))
-    return None
-
-
-def _extract_declared_dependencies(directory: Path) -> tuple[str, ...]:
-    tree = _parse_ast(directory / "__init__.py")
-    if tree is None:
-        return ()
-    direct = _extract_dependencies_from_ast(tree, "Plugin")
-    if direct is not None:
-        return direct
-    for node in tree.body:
-        if not isinstance(node, ast.ImportFrom) or node.level != 1 or not node.module or not node.module.isidentifier():
-            continue
-        for alias in node.names:
-            exported = alias.asname or alias.name
-            if exported != "Plugin":
-                continue
-            subtree = _parse_ast(directory / f"{node.module}.py")
-            if subtree is None:
-                continue
-            found = _extract_dependencies_from_ast(subtree, alias.name)
-            if found is not None:
-                return found
-    return ()
-
-
 def _is_valid_public_field_value(field: ConfigField, value: Any) -> bool:
     if field.kind == "boolean":
         return type(value) is bool
@@ -723,7 +669,7 @@ def _config_digest(fields: tuple[ConfigField, ...], config: Mapping[str, ConfigV
 
 class PluginManager:
     """
-    通用插件管理器：发现 `plugins/<plugin_id>/__init__.py` 导出的 `Plugin`，按能力启用并托管实例生命周期。
+    通用插件管理器：以 `plugin.toml` 为唯一静态声明来源，发现并管理工作台共享插件及实例生命周期。
 
     同一插件即使同时提供多种能力也只构造一次、启动一次并在排空全部能力包装后关闭一次；
     关闭失败的实例仍由管理器持有并标记为 `close_failed`。
@@ -735,14 +681,24 @@ class PluginManager:
         clock: Clock,
         *,
         capabilities: CapabilityRegistry | None = None,
-        plugins: tuple[type[Plugin], ...] | None = None,
+        plugins: tuple[PluginDescriptor, ...] | None = None,
         directory: Path | None = None,
+        install_root: Path | None = None,
         auto_start: bool = True,
     ) -> None:
         self.settings = settings
         self.clock = clock
         self.capabilities = capabilities if capabilities is not None else default_capability_registry()
         self.directory_error: str | None = None
+        if install_root is not None:
+            self.store: PluginStore | None = PluginStore(install_root, clock=clock)
+        elif directory is not None:
+            self.store = PluginStore(directory, clock=clock)
+        elif plugins is None:
+            self.store = PluginStore(Path(__file__).resolve().parent.parent / "plugins", clock=clock)
+        else:
+            self.store = None
+        self._lock = RLock()
         self._records: dict[str, PluginRecord] = {}
         self._classes: dict[str, type[Plugin]] = {}
         self._active_selections: dict[str, str | None | tuple[str, ...]] = {}
@@ -762,14 +718,24 @@ class PluginManager:
         if auto_start:
             self.start()
 
+    def _capability_versions(self) -> dict[str, int]:
+        return {spec.capability_id: spec.api_version for spec in self.capabilities.all()}
+
+    def _existing_installed_versions(self) -> dict[str, str | None]:
+        with self._lock:
+            return {
+                plugin_id: record.version for plugin_id, record in self._records.items() if record.state != "not_found"
+            }
+
     def _discover(
         self,
         *,
-        plugins: tuple[type[Plugin], ...] | None,
+        plugins: tuple[PluginDescriptor, ...] | None,
         directory: Path | None,
     ) -> None:
         if plugins is None:
-            root = directory if directory is not None else Path(__file__).resolve().parent.parent / "plugins"
+            assert self.store is not None
+            root = directory.resolve() if directory is not None else self.store.root
             try:
                 subdirs = (
                     sorted(path for path in root.iterdir() if path.is_dir() and not path.name.startswith("."))
@@ -782,80 +748,141 @@ class PluginManager:
             for path in subdirs:
                 if path.name == "__pycache__":
                     continue
-                loaded = capture_untrusted(
-                    partial(load_plugin_class, path),
-                    on_failure=_exception_recorder("plugin.load_failed", plugin_id=path.name),
+                manifest_outcome = capture_untrusted(
+                    partial(load_plugin_manifest, path),
+                    on_failure=_exception_recorder("plugin.manifest_failed", plugin_id=path.name),
                 )
-                if loaded.failure is not None:
+                if manifest_outcome.failure is not None:
                     self._records[path.name] = PluginRecord(
                         plugin_id=path.name,
                         name=path.name,
                         version=None,
                         framework_version=None,
                         state="load_failed",
-                        reason=f"plugins/{path.name}：插件加载失败、身份不符或导出声明不完整",
-                        dependencies=_extract_declared_dependencies(path),
+                        reason=f"plugins/{path.name}：{format_plugin_failure(manifest_outcome.failure)}",
+                        dependencies=(),
                         fields=(),
                         capabilities={},
+                        requires_python=None,
                     )
                     continue
-                plugin_cls = loaded.value
-                assert plugin_cls is not None
-                self._register_discovered(path.name, plugin_cls)
+                manifest = manifest_outcome.value
+                assert manifest is not None
+                env_check = capture_untrusted(
+                    partial(validate_manifest, manifest, expected_plugin_id=path.name),
+                    on_failure=_exception_recorder("plugin.manifest_incompatible", plugin_id=path.name),
+                )
+                if env_check.failure is not None:
+                    is_incompat = isinstance(env_check.failure, PluginIncompatibleError)
+                    state: PluginState = "incompatible" if is_incompat else "load_failed"
+                    reason = format_plugin_failure(env_check.failure)
+                    cap_statuses = {
+                        cap_id: CapabilityStatus(
+                            capability_id=cap_id,
+                            declared_version=cap_ver,
+                            state="incompatible",
+                            selected=False,
+                            reason=reason,
+                        )
+                        for cap_id, cap_ver in manifest.capabilities.items()
+                    }
+                    self._records[path.name] = PluginRecord(
+                        plugin_id=manifest.plugin_id,
+                        name=manifest.name,
+                        version=manifest.version,
+                        framework_version=manifest.framework_version,
+                        state=state,
+                        reason=f"plugins/{path.name}：{reason}",
+                        dependencies=manifest.dependencies,
+                        fields=(),
+                        capabilities=cap_statuses if is_incompat else {},
+                        requires_python=manifest.requires_python,
+                    )
+                    continue
+                loaded = capture_untrusted(
+                    partial(load_plugin_descriptor, path),
+                    on_failure=_exception_recorder("plugin.load_failed", plugin_id=path.name),
+                )
+                if loaded.failure is not None:
+                    self._records[path.name] = PluginRecord(
+                        plugin_id=manifest.plugin_id,
+                        name=manifest.name,
+                        version=manifest.version,
+                        framework_version=manifest.framework_version,
+                        state="load_failed",
+                        reason=f"plugins/{path.name}：{format_plugin_failure(loaded.failure)}",
+                        dependencies=manifest.dependencies,
+                        fields=(),
+                        capabilities={},
+                        requires_python=manifest.requires_python,
+                    )
+                    continue
+                descriptor = loaded.value
+                assert descriptor is not None
+                self._register_descriptor(descriptor)
         else:
-            for plugin_cls in plugins:
-                if not isinstance(plugin_cls, type) or not issubclass(plugin_cls, Plugin):
-                    raise TypeError("注入项须为 Plugin 子类")
-                identity = getattr(plugin_cls, "plugin_id", "")
-                validate_plugin_metadata(plugin_cls, identity)
-                if identity in self._records:
-                    raise ValueError(f"插件身份重复：{identity}")
-                self._register_discovered(identity, plugin_cls)
+            for descriptor in plugins:
+                if not isinstance(descriptor, PluginDescriptor):
+                    raise TypeError("注入项须为 PluginDescriptor")
+                if not isinstance(descriptor.plugin_class, type) or not issubclass(descriptor.plugin_class, Plugin):
+                    raise TypeError("注入项须包含 Plugin 子类")
+                manifest = descriptor.manifest
+                if manifest.plugin_id in self._records:
+                    raise ValueError(f"插件身份重复：{manifest.plugin_id}")
+                self._register_descriptor(descriptor)
 
-    def _register_discovered(self, identity: str, plugin_cls: type[Plugin]) -> None:
-        dependencies = tuple(getattr(plugin_cls, "dependencies", ()))
-        declared = dict(plugin_cls.capabilities)
-        if plugin_cls.framework_version != FRAMEWORK_VERSION:
+    def _register_descriptor(self, descriptor: PluginDescriptor, *, state: PluginState = "discovered") -> PluginRecord:
+        manifest: PluginManifest = descriptor.manifest
+        plugin_cls = descriptor.plugin_class
+        identity = manifest.plugin_id
+        env_check = capture_untrusted(partial(validate_manifest, manifest, expected_plugin_id=identity))
+        if env_check.failure is not None:
+            is_incompat = isinstance(env_check.failure, PluginIncompatibleError)
+            reason = format_plugin_failure(env_check.failure)
             cap_statuses = {
                 cap_id: CapabilityStatus(
                     capability_id=cap_id,
                     declared_version=cap_ver,
                     state="incompatible",
                     selected=False,
-                    reason="插件框架主版本不兼容",
+                    reason=reason,
                 )
-                for cap_id, cap_ver in declared.items()
+                for cap_id, cap_ver in manifest.capabilities.items()
             }
-            self._records[identity] = PluginRecord(
+            record = PluginRecord(
                 plugin_id=identity,
-                name=plugin_cls.name,
-                version=plugin_cls.version,
-                framework_version=plugin_cls.framework_version,
-                state="incompatible",
-                reason=f"plugins/{identity}：框架主版本不兼容",
-                dependencies=dependencies,
+                name=manifest.name,
+                version=manifest.version,
+                framework_version=manifest.framework_version,
+                state="incompatible" if is_incompat else "load_failed",
+                reason=f"plugins/{identity}：{reason}",
+                dependencies=manifest.dependencies,
                 fields=(),
-                capabilities=cap_statuses,
+                capabilities=cap_statuses if is_incompat else {},
+                requires_python=manifest.requires_python,
             )
-            return
+            self._records[identity] = record
+            return record
         fields_outcome = capture_untrusted(lambda: validate_config_fields(plugin_cls.config_fields()))
         if fields_outcome.failure is not None:
-            self._records[identity] = PluginRecord(
+            record = PluginRecord(
                 plugin_id=identity,
-                name=plugin_cls.name,
-                version=plugin_cls.version,
-                framework_version=plugin_cls.framework_version,
+                name=manifest.name,
+                version=manifest.version,
+                framework_version=manifest.framework_version,
                 state="load_failed",
                 reason=f"plugins/{identity}：插件配置字段声明无效",
-                dependencies=dependencies,
+                dependencies=manifest.dependencies,
                 fields=(),
                 capabilities={},
+                requires_python=manifest.requires_python,
             )
-            return
+            self._records[identity] = record
+            return record
         fields = fields_outcome.value
         assert fields is not None
         cap_statuses = {}
-        for cap_id, cap_ver in declared.items():
+        for cap_id, cap_ver in manifest.capabilities.items():
             spec = self.capabilities.get(cap_id)
             if spec is None:
                 cap_statuses[cap_id] = CapabilityStatus(
@@ -877,22 +904,59 @@ class PluginManager:
                 cap_statuses[cap_id] = CapabilityStatus(
                     capability_id=cap_id,
                     declared_version=cap_ver,
-                    state="discovered",
+                    state="unselected" if state == "unselected" else "discovered",
                     selected=False,
                     reason=None,
                 )
         self._classes[identity] = plugin_cls
-        self._records[identity] = PluginRecord(
+        record = PluginRecord(
             plugin_id=identity,
-            name=plugin_cls.name,
-            version=plugin_cls.version,
-            framework_version=plugin_cls.framework_version,
-            state="discovered",
-            reason=None,
-            dependencies=dependencies,
+            name=manifest.name,
+            version=manifest.version,
+            framework_version=manifest.framework_version,
+            state=state,
+            reason="已安装，尚未启用；请按需配置并在能力选用中启用" if state == "unselected" else None,
+            dependencies=manifest.dependencies,
             fields=fields,
             capabilities=cap_statuses,
+            requires_python=manifest.requires_python,
         )
+        self._records[identity] = record
+        return record
+
+    def preview_local_install(self, source_directory: Path) -> LocalInstallPreview:
+        """
+        核验本地插件源码目录的身份、版本、兼容性与重复安装状态，不修改安装目录或调用 `start()`。
+
+        :param source_directory: 本地插件源码目录路径。
+        :return: 安装前预览结果。
+        :raises Rejected: 未启用安装存储或目录、清单、类校验失败时抛出。
+        """
+        if self.store is None:
+            raise Rejected(Problem("unsupported", "当前运行环境未启用本地插件安装存储"))
+        return self.store.preview_local(
+            source_directory,
+            existing_ids=self._existing_installed_versions(),
+            capability_versions=self._capability_versions(),
+        )
+
+    def install_local_plugin(self, source_directory: Path) -> PluginRecord:
+        """
+        从本地源码目录安装插件到工作台共享存储；仅登记并加载声明，不自动选用任何能力。
+
+        :param source_directory: 本地插件源码目录路径。
+        :return: 新登记插件的状态快照。
+        :raises Rejected: 未启用安装存储返回 `unsupported`；重复 ID 返回 `conflict`；校验失败返回 `invalid`。
+        """
+        if self.store is None:
+            raise Rejected(Problem("unsupported", "当前运行环境未启用本地插件安装存储"))
+        with self._lock:
+            descriptor = self.store.install_local(
+                source_directory,
+                existing_ids=self._existing_installed_versions(),
+                capability_versions=self._capability_versions(),
+            )
+            return self._register_descriptor(descriptor, state="unselected")
 
     def start(self) -> None:
         """
@@ -925,7 +989,7 @@ class PluginManager:
                     version=None,
                     framework_version=None,
                     state="not_found",
-                    reason=f"未找到已选用的插件 {plugin_id}，请确认源码目录存在后重启",
+                    reason=f"未找到已选用的插件 {plugin_id}，请确认工作台已安装该插件",
                     dependencies=(),
                     fields=(),
                     capabilities={

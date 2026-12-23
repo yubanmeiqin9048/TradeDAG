@@ -499,10 +499,14 @@ class PluginView(Form):
     通用插件目录中的单个插件快照；状态仅反映加载与启动结果，不代表外部服务可达。
     """
 
-    plugin_id: str = Field(description="源码目录声明的插件唯一标识")
+    plugin_id: str = Field(description="plugin.toml 声明的插件唯一标识")
     name: str = Field(description="插件展示名称")
-    version: str | None = Field(description="插件自身版本号；无法加载或未发现时为空")
+    version: str | None = Field(description="plugin.toml 声明的语义化版本号；无法加载或未发现时为空")
     framework_version: int | None = Field(description="插件声明的通用框架主版本；无法加载或未发现时为空")
+    requires_python: str | None = Field(
+        default=None,
+        description="plugin.toml 声明的 Python 版本要求；无法解析或未发现时为空",
+    )
     state: Literal[
         "discovered",
         "incompatible",
@@ -596,6 +600,44 @@ class MultipleCapabilitySelection(Form):
     """
 
     plugin_ids: list[StrictStr] = Field(description="选用的插件标识列表，按顺序去重保存")
+
+
+class LocalPluginInstallRequest(Form):
+    """
+    从本机源码目录预览或安装插件的请求体。
+    """
+
+    directory: StrictStr = Field(min_length=1, description="本机插件源码目录路径")
+
+
+class PluginInstallCapabilityView(Form):
+    """
+    安装前预览中单项声明能力的兼容性判断结果。
+    """
+
+    capability_id: str = Field(description="能力类型标识")
+    declared_version: int = Field(description="插件声明的能力接口主版本")
+    state: Literal["discovered", "incompatible"] = Field(description="与当前宿主的兼容性状态")
+    reason: str | None = Field(description="脱敏后的不兼容说明")
+
+
+class PluginInstallPreview(Form):
+    """
+    本地插件目录安装前的静态清单与兼容性核验结果；不复制文件也不调用 start()。
+    """
+
+    plugin_id: str = Field(description="plugin.toml 声明的插件唯一标识")
+    name: str = Field(description="插件展示名称")
+    version: str = Field(description="plugin.toml 声明的语义化版本号")
+    framework_version: int = Field(description="插件声明的框架主版本")
+    requires_python: str = Field(description="plugin.toml 声明的 Python 版本要求")
+    capabilities: tuple[PluginInstallCapabilityView, ...] = Field(description="声明的能力及兼容性列表")
+    dependencies: tuple[str, ...] = Field(description="声明的 PEP 508 依赖列表")
+    compatible: bool = Field(description="框架、Python 与全部声明能力是否均兼容当前宿主")
+    already_installed: bool = Field(description="工作台是否已安装同 plugin_id 的插件")
+    installed_version: str | None = Field(description="已安装版本的语义化版本号；未安装或未知时为空")
+    can_install: bool = Field(description="是否允许执行首次安装")
+    reason: str | None = Field(description="脱敏后的不兼容或重复安装升级指引")
 
 
 class Backup(Form):

@@ -3,7 +3,6 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from threading import Event, Thread
-from typing import ClassVar
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -11,7 +10,16 @@ from fastapi.testclient import TestClient
 from api.application import openapi_contract
 from app.data_directory import DataDirectory
 from app.host import open_workbench
-from app.plugin_api import ConfigField, ConfigValue, Plugin, Problem, Rejected
+from app.plugin_api import (
+    FRAMEWORK_VERSION,
+    ConfigField,
+    ConfigValue,
+    Plugin,
+    PluginDescriptor,
+    PluginManifest,
+    Problem,
+    Rejected,
+)
 from app.plugin_api.sources import (
     ObservedMember,
     SourceObservation,
@@ -71,12 +79,6 @@ def test_upgrade_installs_missing_limit_status_once_and_preserves_user_edit(tmp_
 
 def test_backup_restores_settings_and_unit_to_separate_store(tmp_path: Path) -> None:
     class _SecretPlugin(Plugin):
-        plugin_id = "demo_secret"
-        name = "备份测试插件"
-        version = "1.0.0"
-        framework_version = 1
-        capabilities: ClassVar[dict[str, int]] = {"sources": 1}
-
         @classmethod
         def config_fields(cls) -> tuple[ConfigField, ...]:
             return (ConfigField("token", "凭据", "secret", "测试令牌"),)
@@ -94,6 +96,18 @@ def test_backup_restores_settings_and_unit_to_separate_store(tmp_path: Path) -> 
         def close(self) -> None:
             return None
 
+    secret_descriptor = PluginDescriptor(
+        manifest=PluginManifest(
+            plugin_id="demo_secret",
+            name="备份测试插件",
+            version="1.0.0",
+            framework_version=FRAMEWORK_VERSION,
+            requires_python=">=3.14",
+            capabilities={"sources": 1},
+        ),
+        plugin_class=_SecretPlugin,
+    )
+
     live, restored = tmp_path / "live", tmp_path / "restored"
     base = "http://127.0.0.1:9001"
 
@@ -105,7 +119,7 @@ def test_backup_restores_settings_and_unit_to_separate_store(tmp_path: Path) -> 
             headers={"Origin": base},
         )
 
-    with open_workbench(live, port=9001, plugins=(_SecretPlugin,), synchronous="OFF") as app, client(app) as http:
+    with open_workbench(live, port=9001, plugins=(secret_descriptor,), synchronous="OFF") as app, client(app) as http:
         reply = http.put("plugins/demo_secret/config", json={"values": {"token": "offline-only"}})
         assert reply.status_code == 200
         unit = http.post("units", json={"environment": "live", "name": "第一单元", "max_holdings": 2}).json()
@@ -113,7 +127,10 @@ def test_backup_restores_settings_and_unit_to_separate_store(tmp_path: Path) -> 
         assert http.post(f"backups/{backup}/verify").is_success
         assert http.post(f"backups/{backup}/restore", json={"directory": str(restored)}).is_success
         assert http.post(f"backups/{backup}/restore", json={"directory": str(live)}).status_code == 409
-    with open_workbench(restored, port=9001, plugins=(_SecretPlugin,), synchronous="OFF") as app, client(app) as http:
+    with (
+        open_workbench(restored, port=9001, plugins=(secret_descriptor,), synchronous="OFF") as app,
+        client(app) as http,
+    ):
         assert http.get("units").json()["items"] == [unit]
         assert http.get("plugins/demo_secret/config").json()["secrets"] == {"token": True}
 
@@ -183,12 +200,6 @@ def test_shutdown_signals_cooperative_stop_for_inflight_source_read_before_plugi
             return SourceObservation("failed", problem=Problem("read_failed", "已协作停止"))
 
     class CoopSourcePlugin(Plugin):
-        plugin_id = "coop_src"
-        name = "协作停止来源插件"
-        version = "1.0.0"
-        framework_version = 1
-        capabilities: ClassVar[dict[str, int]] = {"sources": 1}
-
         @classmethod
         def config_fields(cls) -> tuple[ConfigField, ...]:
             return ()
@@ -205,6 +216,18 @@ def test_shutdown_signals_cooperative_stop_for_inflight_source_read_before_plugi
 
         def close(self) -> None:
             events.append("plugin_closed")
+
+    coop_descriptor = PluginDescriptor(
+        manifest=PluginManifest(
+            plugin_id="coop_src",
+            name="协作停止来源插件",
+            version="1.0.0",
+            framework_version=FRAMEWORK_VERSION,
+            requires_python=">=3.14",
+            capabilities={"sources": 1},
+        ),
+        plugin_class=CoopSourcePlugin,
+    )
 
     data_dir = tmp_path / "data"
     db = WorkbenchDatabase.initialize(data_dir)
@@ -230,7 +253,7 @@ def test_shutdown_signals_cooperative_stop_for_inflight_source_read_before_plugi
         data_dir,
         port=9001,
         clock=clock,
-        plugins=(CoopSourcePlugin,),
+        plugins=(coop_descriptor,),
         synchronous="OFF",
     ) as app:
         worker = Thread(target=call_candidates, args=(app.state.sources,), daemon=True)

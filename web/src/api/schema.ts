@@ -13,11 +13,51 @@ export interface paths {
         };
         /**
          * List Plugins
-         * @description 列出全部已发现或已选用的插件、能力汇总及是否需要重启生效。
+         * @description 列出全部已安装或已选用的插件、能力汇总及是否需要重启生效。
          */
         get: operations["list_plugins"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/plugins/install/local/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Local Plugin Install
+         * @description 预览本地插件源码目录的 plugin.toml 清单、兼容性与重复安装状态；不复制文件也不调用 start()。
+         */
+        post: operations["preview_local_plugin_install"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/plugins/install/local": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Install Local Plugin
+         * @description 从本地插件源码目录安装插件到工作台共享安装存储；仅登记并加载声明，不自动选用能力。
+         */
+        post: operations["install_local_plugin"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5010,6 +5050,17 @@ export interface components {
             adjusted: boolean;
         };
         /**
+         * LocalPluginInstallRequest
+         * @description 从本机源码目录预览或安装插件的请求体。
+         */
+        LocalPluginInstallRequest: {
+            /**
+             * Directory
+             * @description 本机插件源码目录路径
+             */
+            directory: string;
+        };
+        /**
          * Lot
          * @description 余下批次与含费成本依据，归属导入批次不伪造本地成交。
          */
@@ -8516,13 +8567,40 @@ export interface components {
             restart_required: boolean;
         };
         /**
-         * PluginView
-         * @description 通用插件目录中的单个插件快照；状态仅反映加载与启动结果，不代表外部服务可达。
+         * PluginInstallCapabilityView
+         * @description 安装前预览中单项声明能力的兼容性判断结果。
          */
-        PluginView: {
+        PluginInstallCapabilityView: {
+            /**
+             * Capability Id
+             * @description 能力类型标识
+             */
+            capability_id: string;
+            /**
+             * Declared Version
+             * @description 插件声明的能力接口主版本
+             */
+            declared_version: number;
+            /**
+             * State
+             * @description 与当前宿主的兼容性状态
+             * @enum {string}
+             */
+            state: "discovered" | "incompatible";
+            /**
+             * Reason
+             * @description 脱敏后的不兼容说明
+             */
+            reason: string | null;
+        };
+        /**
+         * PluginInstallPreview
+         * @description 本地插件目录安装前的静态清单与兼容性核验结果；不复制文件也不调用 start()。
+         */
+        PluginInstallPreview: {
             /**
              * Plugin Id
-             * @description 源码目录声明的插件唯一标识
+             * @description plugin.toml 声明的插件唯一标识
              */
             plugin_id: string;
             /**
@@ -8532,7 +8610,73 @@ export interface components {
             name: string;
             /**
              * Version
-             * @description 插件自身版本号；无法加载或未发现时为空
+             * @description plugin.toml 声明的语义化版本号
+             */
+            version: string;
+            /**
+             * Framework Version
+             * @description 插件声明的框架主版本
+             */
+            framework_version: number;
+            /**
+             * Requires Python
+             * @description plugin.toml 声明的 Python 版本要求
+             */
+            requires_python: string;
+            /**
+             * Capabilities
+             * @description 声明的能力及兼容性列表
+             */
+            capabilities: components["schemas"]["PluginInstallCapabilityView"][];
+            /**
+             * Dependencies
+             * @description 声明的 PEP 508 依赖列表
+             */
+            dependencies: string[];
+            /**
+             * Compatible
+             * @description 框架、Python 与全部声明能力是否均兼容当前宿主
+             */
+            compatible: boolean;
+            /**
+             * Already Installed
+             * @description 工作台是否已安装同 plugin_id 的插件
+             */
+            already_installed: boolean;
+            /**
+             * Installed Version
+             * @description 已安装版本的语义化版本号；未安装或未知时为空
+             */
+            installed_version: string | null;
+            /**
+             * Can Install
+             * @description 是否允许执行首次安装
+             */
+            can_install: boolean;
+            /**
+             * Reason
+             * @description 脱敏后的不兼容或重复安装升级指引
+             */
+            reason: string | null;
+        };
+        /**
+         * PluginView
+         * @description 通用插件目录中的单个插件快照；状态仅反映加载与启动结果，不代表外部服务可达。
+         */
+        PluginView: {
+            /**
+             * Plugin Id
+             * @description plugin.toml 声明的插件唯一标识
+             */
+            plugin_id: string;
+            /**
+             * Name
+             * @description 插件展示名称
+             */
+            name: string;
+            /**
+             * Version
+             * @description plugin.toml 声明的语义化版本号；无法加载或未发现时为空
              */
             version: string | null;
             /**
@@ -8540,6 +8684,11 @@ export interface components {
              * @description 插件声明的通用框架主版本；无法加载或未发现时为空
              */
             framework_version: number | null;
+            /**
+             * Requires Python
+             * @description plugin.toml 声明的 Python 版本要求；无法解析或未发现时为空
+             */
+            requires_python?: string | null;
             /**
              * State
              * @description 插件加载与启动生命周期状态
@@ -11860,6 +12009,180 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PluginsOverview"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    preview_local_plugin_install: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalPluginInstallRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginInstallPreview"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    install_local_plugin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalPluginInstallRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginView"];
                 };
             };
             /** @description 正文无法解析 */

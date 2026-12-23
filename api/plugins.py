@@ -8,9 +8,12 @@ from api.dependencies import AdminDep
 from api.forms import PluginConfigUpdate
 from contracts.workbench import (
     CapabilitySummaryView,
+    LocalPluginInstallRequest,
     MultipleCapabilitySelection,
     PluginConfigView,
+    PluginInstallPreview,
     PluginsOverview,
+    PluginView,
     SingleCapabilitySelection,
 )
 
@@ -20,9 +23,27 @@ router = APIRouter(prefix="/api/workbench", tags=["P08"])
 @router.get("/plugins", operation_id="list_plugins")
 def list_plugins(admin: AdminDep) -> PluginsOverview:
     """
-    列出全部已发现或已选用的插件、能力汇总及是否需要重启生效。
+    列出全部已安装或已选用的插件、能力汇总及是否需要重启生效。
     """
     return admin.plugins.overview()
+
+
+@router.post("/plugins/install/local/preview", operation_id="preview_local_plugin_install")
+def preview_local_plugin_install(admin: AdminDep, body: LocalPluginInstallRequest) -> PluginInstallPreview:
+    """
+    预览本地插件源码目录的 plugin.toml 清单、兼容性与重复安装状态；不复制文件也不调用 start()。
+    """
+    return admin.plugins.preview_local_install(body.directory)
+
+
+@router.post("/plugins/install/local", operation_id="install_local_plugin")
+def install_local_plugin(admin: AdminDep, body: LocalPluginInstallRequest) -> PluginView:
+    """
+    从本地插件源码目录安装插件到工作台共享安装存储；仅登记并加载声明，不自动选用能力。
+    """
+    result = admin.plugins.install_local_plugin(body.directory)
+    admin.on_status_change()
+    return result
 
 
 @router.put("/plugins/capabilities/{capability_id}", operation_id="select_capability_plugins")

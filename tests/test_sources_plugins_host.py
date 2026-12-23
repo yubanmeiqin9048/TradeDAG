@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from threading import Event
 from time import monotonic, sleep
-from typing import Any, ClassVar
+from typing import Any
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -18,6 +18,8 @@ from app.plugin_api import (
     ConfigValue,
     Plugin,
     PluginContext,
+    PluginDescriptor,
+    PluginManifest,
     Security,
 )
 from app.plugin_api.sources import (
@@ -61,7 +63,7 @@ def _make_source_plugin(
     version_str: str = "1.0.0",
     fail_start_message: str | None = None,
     events: list[str] | None = None,
-) -> type[Plugin]:
+) -> PluginDescriptor:
     log = events if events is not None else []
 
     class _Cap(SourcesCapability):
@@ -83,12 +85,6 @@ def _make_source_plugin(
             return read_handler(strategy_id, trading_date, deadline, observed, self._cfg)
 
     class _Plugin(Plugin):
-        plugin_id: ClassVar[str] = pid
-        name: ClassVar[str] = display_name
-        version: ClassVar[str] = version_str
-        framework_version: ClassVar[int] = FRAMEWORK_VERSION
-        capabilities: ClassVar[dict[str, int]] = {SOURCES_CAPABILITY_ID: SOURCES_API_VERSION}
-
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context)
             self._cap: _Cap | None = None
@@ -118,7 +114,17 @@ def _make_source_plugin(
         def close(self) -> None:
             log.append(f"close:{pid}")
 
-    return _Plugin
+    return PluginDescriptor(
+        manifest=PluginManifest(
+            plugin_id=pid,
+            name=display_name,
+            version=version_str,
+            framework_version=FRAMEWORK_VERSION,
+            requires_python=">=3.14",
+            capabilities={SOURCES_CAPABILITY_ID: SOURCES_API_VERSION},
+        ),
+        plugin_class=_Plugin,
+    )
 
 
 def _http_client(app) -> TestClient:

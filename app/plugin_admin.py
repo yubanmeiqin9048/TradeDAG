@@ -7,6 +7,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Literal
 
 from app.plugin_api.terminal import TERMINAL_CAPABILITY_ID
@@ -18,6 +19,8 @@ from contracts.workbench import (
     PluginCapabilityView,
     PluginConfigFieldView,
     PluginConfigView,
+    PluginInstallCapabilityView,
+    PluginInstallPreview,
     PluginsOverview,
     PluginView,
     SingleCapabilitySelection,
@@ -95,6 +98,7 @@ class PluginAdmin:
             name=record.name,
             version=record.version,
             framework_version=record.framework_version,
+            requires_python=record.requires_python,
             state=record.state,
             reason=record.reason,
             dependencies=record.dependencies,
@@ -240,6 +244,51 @@ class PluginAdmin:
         """
         self.manager.clear_plugin_secret(plugin_id, field_key)
         return self.config_view(plugin_id)
+
+    def preview_local_install(self, directory: str) -> PluginInstallPreview:
+        """
+        核验本地源码目录的 `plugin.toml` 清单、兼容性与重复安装状态；不复制文件也不调用 `start()`。
+
+        :param directory: 本机插件源码目录路径字符串。
+        :return: 安装前预览结果视图。
+        """
+        if not directory.strip():
+            raise Rejected(Problem("invalid", "插件源码目录不能为空"))
+        preview = self.manager.preview_local_install(Path(directory))
+        return PluginInstallPreview(
+            plugin_id=preview.plugin_id,
+            name=preview.name,
+            version=preview.version,
+            framework_version=preview.framework_version,
+            requires_python=preview.requires_python,
+            capabilities=tuple(
+                PluginInstallCapabilityView(
+                    capability_id=cap.capability_id,
+                    declared_version=cap.declared_version,
+                    state=cap.state,
+                    reason=cap.reason,
+                )
+                for cap in preview.capabilities
+            ),
+            dependencies=preview.dependencies,
+            compatible=preview.compatible,
+            already_installed=preview.already_installed,
+            installed_version=preview.installed_version,
+            can_install=preview.can_install,
+            reason=preview.reason,
+        )
+
+    def install_local_plugin(self, directory: str) -> PluginView:
+        """
+        从本地源码目录安装插件到工作台共享存储；仅登记声明，不自动选用任何能力。
+
+        :param directory: 本机插件源码目录路径字符串。
+        :return: 安装后的插件视图。
+        """
+        if not directory.strip():
+            raise Rejected(Problem("invalid", "插件源码目录不能为空"))
+        record = self.manager.install_local_plugin(Path(directory))
+        return self._plugin_view(record)
 
     def select_capability(
         self,

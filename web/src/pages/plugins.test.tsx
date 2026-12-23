@@ -1035,3 +1035,153 @@ it("在插件页验证终端连接并启用插件能力，无需切换页面", a
   expect(await screen.findByRole("button", { name: "已保存选用（点击停用）" })).toBeInTheDocument();
 });
 
+it("支持本地目录安装预览、重复 ID 升级引导、安装后查看版本能力并预保存配置", async () => {
+  let installed = false;
+  let savedEndpoint = "https://example.invalid";
+
+  const makeInstalledPlugin = (): PluginView => ({
+    plugin_id: "local_demo",
+    name: "本地演示插件",
+    version: "1.2.0",
+    framework_version: 2,
+    requires_python: ">=3.14",
+    state: "unselected",
+    reason: "已安装，尚未启用；请按需配置并在能力选用中启用",
+    dependencies: ["demo-sdk>=1.0"],
+    configurable: true,
+    capabilities: [
+      { capability_id: "sources", declared_version: 1, state: "unselected", selected: false, reason: null },
+    ],
+  });
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, options?: RequestInit) => {
+      const path = new URL(input, "http://localhost").pathname;
+      if (path.endsWith("/plugins/install/local/preview") && options?.method === "POST") {
+        if (!installed) {
+          return new Response(
+            JSON.stringify({
+              plugin_id: "local_demo",
+              name: "本地演示插件",
+              version: "1.2.0",
+              framework_version: 2,
+              requires_python: ">=3.14",
+              capabilities: [
+                { capability_id: "sources", declared_version: 1, state: "discovered", reason: null },
+              ],
+              dependencies: ["demo-sdk>=1.0"],
+              compatible: true,
+              already_installed: false,
+              installed_version: null,
+              can_install: true,
+              reason: null,
+            }),
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            plugin_id: "local_demo",
+            name: "本地演示插件",
+            version: "2.0.0",
+            framework_version: 2,
+            requires_python: ">=3.14",
+            capabilities: [
+              { capability_id: "sources", declared_version: 1, state: "discovered", reason: null },
+            ],
+            dependencies: ["demo-sdk>=1.0"],
+            compatible: true,
+            already_installed: true,
+            installed_version: "1.2.0",
+            can_install: false,
+            reason: "插件已安装，请通过同 ID 升级流程更新版本",
+          }),
+        );
+      }
+      if (path.endsWith("/plugins/install/local") && options?.method === "POST") {
+        installed = true;
+        return new Response(JSON.stringify(makeInstalledPlugin()));
+      }
+      if (path.endsWith("/plugins/local_demo/config") && options?.method === "PUT") {
+        const body = JSON.parse(String(options.body)) as { values: { endpoint: string } };
+        savedEndpoint = body.values.endpoint;
+        return new Response(
+          JSON.stringify({
+            plugin_id: "local_demo",
+            name: "本地演示插件",
+            fields: [
+              { key: "endpoint", label: "来源地址", kind: "text", description: "服务地址", required: true, choices: [], default: "https://example.invalid" },
+            ],
+            values: { endpoint: savedEndpoint },
+            secrets: {},
+            restart_required: false,
+          } satisfies PluginConfigView),
+        );
+      }
+      if (path.endsWith("/plugins/local_demo/config")) {
+        return new Response(
+          JSON.stringify({
+            plugin_id: "local_demo",
+            name: "本地演示插件",
+            fields: [
+              { key: "endpoint", label: "来源地址", kind: "text", description: "服务地址", required: true, choices: [], default: "https://example.invalid" },
+            ],
+            values: { endpoint: savedEndpoint },
+            secrets: {},
+            restart_required: false,
+          } satisfies PluginConfigView),
+        );
+      }
+      if (path.endsWith("/plugins")) {
+        return new Response(
+          JSON.stringify({
+            plugins: installed ? [makeInstalledPlugin()] : [],
+            capabilities: [
+              {
+                capability_id: "sources",
+                name: "选股来源",
+                api_version: 1,
+                selection: "multiple",
+                active_selection: [],
+                configured_selection: [],
+                restart_required: false,
+                plugin_state: "unselected",
+                service_state: "limited",
+                checked_at: null,
+                reason: null,
+              },
+            ],
+            restart_required: false,
+            directory_error: null,
+          } satisfies PluginsOverview),
+        );
+      }
+      return new Response(JSON.stringify([]));
+    }),
+  );
+
+  renderPluginsPage();
+
+  const dirInput = await screen.findByLabelText("本机源码目录路径");
+  fireEvent.change(dirInput, { target: { value: "C:\\src\\local_demo" } });
+  fireEvent.click(screen.getByRole("button", { name: "预览检查" }));
+  expect(await screen.findByText(/首次安装仅登记并加载声明/)).toBeInTheDocument();
+  expect(screen.getByText("Python >=3.14")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "确认安装" }));
+  const endpointInput = await screen.findByLabelText(/来源地址/);
+  expect(screen.queryByText(/首次安装仅登记并加载声明/)).not.toBeInTheDocument();
+  expect(screen.getByText("版本 1.2.0")).toBeInTheDocument();
+  expect(screen.getByText("框架 v2")).toBeInTheDocument();
+  expect(screen.getByText("Python >=3.14")).toBeInTheDocument();
+
+  fireEvent.change(endpointInput, { target: { value: "https://saved.example.invalid" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+  await waitFor(() => expect(savedEndpoint).toBe("https://saved.example.invalid"));
+
+  fireEvent.change(dirInput, { target: { value: "C:\\src_v2\\local_demo" } });
+  fireEvent.click(screen.getByRole("button", { name: "预览检查" }));
+  expect(await screen.findByText(/请通过同 ID 升级流程更新版本/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "确认安装" })).toBeDisabled();
+});
+

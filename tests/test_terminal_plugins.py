@@ -17,7 +17,7 @@ from execution_rules.terminal import WorkbenchTerminal
 from portfolio import WorkbenchLedger
 from storage.database import WorkbenchDatabase
 from storage.settings import Settings
-from tests.terminal_fake import Control, OfflinePlugin
+from tests.terminal_fake import Control, OfflinePlugin, offline_descriptor
 from tests.test_execution import Scene
 from tests.test_ledger import RULE, allocate, register_fixture_orchestrator
 
@@ -32,7 +32,7 @@ def _services(
 
     assert isinstance(scene.db, WorkbenchDatabase)
     settings = Settings(scene.db)
-    manager = PluginManager(settings, scene.clock, plugins=(Plugin,) if available else ())
+    manager = PluginManager(settings, scene.clock, plugins=(offline_descriptor(Plugin),) if available else ())
     terminal = WorkbenchTerminal(scene.db, scene.clock, manager.single_capability(TERMINAL_CAPABILITY_ID))
     try:
         ledger = WorkbenchLedger(scene.db, scene.market, scene.clock)

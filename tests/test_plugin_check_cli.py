@@ -4,25 +4,49 @@ from pathlib import Path
 
 import pytest
 
-from app.plugin_api import check_plugin
+from app.plugin_api import PLUGIN_MANIFEST_NAME, check_plugin
 from app.plugin_api.__main__ import main as cli_main
 
 
-def _write_plugin(root: Path, directory_name: str, source: str) -> Path:
+def _write_plugin(
+    root: Path,
+    directory_name: str,
+    source: str,
+    *,
+    plugin_id: str | None = None,
+    name: str = "综合示例插件",
+    version: str = "1.2.3",
+    framework_version: int | str = 2,
+    requires_python: str = ">=3.14",
+    capabilities: str = "terminal = 2\nsources = 1\nmarket = 3",
+    dependencies: str = '["demo-sdk>=1.0"]',
+    extra: str = "",
+    write_manifest: bool = True,
+) -> Path:
     plugin_dir = root / directory_name
     plugin_dir.mkdir(parents=True, exist_ok=True)
-    (plugin_dir / "__init__.py").write_text(source, encoding="utf-8")
+    if write_manifest:
+        pid = directory_name if plugin_id is None else plugin_id
+        lines = [
+            f'plugin_id = "{pid}"',
+            f'name = "{name}"',
+            f'version = "{version}"',
+            f"framework_version = {framework_version}",
+            f'requires_python = "{requires_python}"',
+        ]
+        if dependencies:
+            lines.append(f"dependencies = {dependencies}")
+        if extra:
+            lines.append(extra)
+        if capabilities is not None:
+            lines.extend(["", "[capabilities]", capabilities])
+        (plugin_dir / PLUGIN_MANIFEST_NAME).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    if source is not None:
+        (plugin_dir / "__init__.py").write_text(source, encoding="utf-8")
     return plugin_dir
 
 
-def _valid_plugin_source(
-    *,
-    plugin_id: str = "demo_multi",
-    name: str = "综合示例插件",
-    version: str = "1.2.3",
-    capabilities: str = '{"terminal": 2, "sources": 1, "market": 3}',
-    marker: Path | None = None,
-) -> str:
+def _valid_plugin_source(*, marker: Path | None = None) -> str:
     touch_code = (
         f'        Path({str(marker)!r}).write_text("called", encoding="utf-8")\n'
         '        raise AssertionError("SHOULD_NOT_BE_CALLED")'
@@ -30,16 +54,9 @@ def _valid_plugin_source(
         else "        return None"
     )
     return f"""from pathlib import Path
-from app.plugin_api import ConfigField, ConfigValue, FRAMEWORK_VERSION, Plugin
+from app.plugin_api import ConfigField, ConfigValue, Plugin
 
 class Plugin(Plugin):
-    plugin_id = {plugin_id!r}
-    name = {name!r}
-    version = {version!r}
-    framework_version = FRAMEWORK_VERSION
-    capabilities = {capabilities}
-    dependencies = ("demo-sdk>=1.0",)
-
     def __init__(self, config: dict[str, ConfigValue], context: object) -> None:
 {touch_code}
 
@@ -83,7 +100,8 @@ def test_check_plugin_passes_for_all_known_capabilities_without_calling_lifecycl
     assert "demo_multi" in message
     assert "综合示例插件" in message
     assert "1.2.3" in message
-    assert "v1" in message
+    assert "v2" in message
+    assert ">=3.14" in message
     assert "terminal:v2" in message
     assert "sources:v1" in message
     assert "market:v3" in message
@@ -91,11 +109,13 @@ def test_check_plugin_passes_for_all_known_capabilities_without_calling_lifecycl
     assert not marker.exists()
 
 
-def test_check_plugin_rejects_unknown_capability_without_leaking_name(tmp_path: Path) -> None:
+def test_check_plugin_rejects_unknown_capability_without_leaking_name_or_importing(tmp_path: Path) -> None:
+    imported = tmp_path / "unknown_imported.txt"
     plugin_dir = _write_plugin(
         tmp_path,
         "unknown_cap",
-        _valid_plugin_source(plugin_id="unknown_cap", capabilities='{"CANARY_UNKNOWN_CAP": 1}'),
+        f'from pathlib import Path\nPath({str(imported)!r}).write_text("yes", encoding="utf-8")\n',
+        capabilities="CANARY_UNKNOWN_CAP = 1",
     )
 
     ok, message = check_plugin(plugin_dir)
@@ -103,27 +123,24 @@ def test_check_plugin_rejects_unknown_capability_without_leaking_name(tmp_path: 
     assert ok is False
     assert "未注册" in message
     assert "CANARY_UNKNOWN_CAP" not in message
+    assert not imported.exists()
 
 
 def test_check_plugin_rejects_incompatible_capability_versions(tmp_path: Path) -> None:
     cases = (
-        ("bad_terminal", '{"terminal": 7}'),
-        ("bad_sources", '{"sources": 2}'),
-        ("bad_market", '{"market": 1}'),
+        ("bad_terminal", "terminal = 7"),
+        ("bad_sources", "sources = 2"),
+        ("bad_market", "market = 1"),
     )
     for plugin_id, caps in cases:
-        plugin_dir = _write_plugin(
-            tmp_path,
-            plugin_id,
-            _valid_plugin_source(plugin_id=plugin_id, capabilities=caps),
-        )
+        plugin_dir = _write_plugin(tmp_path, plugin_id, _valid_plugin_source(), capabilities=caps)
         ok, message = check_plugin(plugin_dir)
         assert ok is False
         assert "不兼容" in message
         assert "未注册" not in message
 
 
-def test_check_plugin_rejects_missing_dir_file_and_missing_init(tmp_path: Path) -> None:
+def test_check_plugin_rejects_missing_dir_file_and_missing_manifest(tmp_path: Path) -> None:
     missing_dir = tmp_path / "CANARY_MISSING_DIR"
     ok_missing, msg_missing = check_plugin(missing_dir)
     assert ok_missing is False
@@ -141,10 +158,22 @@ def test_check_plugin_rejects_missing_dir_file_and_missing_init(tmp_path: Path) 
     empty_dir.mkdir()
     ok_empty, msg_empty = check_plugin(empty_dir)
     assert ok_empty is False
-    assert "__init__.py" in msg_empty
+    assert "plugin.toml" in msg_empty
+
+    legacy_v1_dir = _write_plugin(tmp_path, "legacy_v1", _valid_plugin_source(), write_manifest=False)
+    ok_v1, msg_v1 = check_plugin(legacy_v1_dir)
+    assert ok_v1 is False
+    assert "plugin.toml" in msg_v1
+
+    no_init_dir = tmp_path / "no_init"
+    _write_plugin(tmp_path, "no_init", _valid_plugin_source())
+    (no_init_dir / "__init__.py").unlink()
+    ok_ni, msg_ni = check_plugin(no_init_dir)
+    assert ok_ni is False
+    assert "__init__.py" in msg_ni
 
 
-def test_check_plugin_sanitizes_import_and_export_and_metadata_failures(tmp_path: Path) -> None:
+def test_check_plugin_sanitizes_import_and_export_and_manifest_failures(tmp_path: Path) -> None:
     import_err_dir = _write_plugin(
         tmp_path,
         "broken_import",
@@ -175,61 +204,49 @@ def test_check_plugin_sanitizes_import_and_export_and_metadata_failures(tmp_path
     assert ok_ns is False
     assert "Plugin" in msg_ns
 
-    abstract_dir = _write_plugin(
-        tmp_path,
-        "abstract_plugin",
-        "from app.plugin_api import Plugin\n",
-    )
+    abstract_dir = _write_plugin(tmp_path, "abstract_plugin", "from app.plugin_api import Plugin\n")
     ok_abs, msg_abs = check_plugin(abstract_dir)
     assert ok_abs is False
     assert "抽象方法" in msg_abs
 
-    mismatch_dir = _write_plugin(
-        tmp_path,
-        "expected_id",
-        _valid_plugin_source(plugin_id="CANARY_OTHER_ID"),
-    )
+    mismatch_dir = _write_plugin(tmp_path, "expected_id", _valid_plugin_source(), plugin_id="CANARY_OTHER_ID")
     ok_mm, msg_mm = check_plugin(mismatch_dir)
     assert ok_mm is False
     assert "plugin_id" in msg_mm or "目录名" in msg_mm
     assert "CANARY_OTHER_ID" not in msg_mm
 
-    bad_fw_dir = _write_plugin(
-        tmp_path,
-        "bad_fw",
-        _valid_plugin_source(plugin_id="bad_fw").replace(
-            "framework_version = FRAMEWORK_VERSION", "framework_version = 99"
-        ),
-    )
+    bad_fw_dir = _write_plugin(tmp_path, "bad_fw", _valid_plugin_source(), framework_version=99)
     ok_fw, msg_fw = check_plugin(bad_fw_dir)
     assert ok_fw is False
     assert "框架主版本" in msg_fw
 
-    bad_deps_dir = _write_plugin(
-        tmp_path,
-        "bad_deps",
-        _valid_plugin_source(plugin_id="bad_deps").replace(
-            'dependencies = ("demo-sdk>=1.0",)', 'dependencies = "not-a-tuple"'
-        ),
-    )
+    bad_py_compat_dir = _write_plugin(tmp_path, "bad_py_compat", _valid_plugin_source(), requires_python=">=99.0")
+    ok_py, msg_py = check_plugin(bad_py_compat_dir)
+    assert ok_py is False
+    assert "Python" in msg_py
+
+    bad_deps_dir = _write_plugin(tmp_path, "bad_deps", _valid_plugin_source(), dependencies='"not-a-list"')
     ok_dep, msg_dep = check_plugin(bad_deps_dir)
     assert ok_dep is False
-    assert "依赖" in msg_dep
+    assert "dependencies" in msg_dep
+
+    extra_key_dir = _write_plugin(
+        tmp_path, "extra_key", _valid_plugin_source(), extra='CANARY_EXTRA_KEY = "CANARY_VAL"'
+    )
+    ok_extra, msg_extra = check_plugin(extra_key_dir)
+    assert ok_extra is False
+    assert "未定义" in msg_extra
+    assert "CANARY_EXTRA_KEY" not in msg_extra
+    assert "CANARY_VAL" not in msg_extra
 
 
 def test_check_plugin_sanitizes_config_fields_failures(tmp_path: Path) -> None:
     raising_fields_dir = _write_plugin(
         tmp_path,
         "raising_fields",
-        """from app.plugin_api import ConfigField, ConfigValue, FRAMEWORK_VERSION, Plugin, PluginLoadError
+        """from app.plugin_api import ConfigField, ConfigValue, Plugin, PluginLoadError
 
 class Plugin(Plugin):
-    plugin_id = "raising_fields"
-    name = "故障字段插件"
-    version = "1.0.0"
-    framework_version = FRAMEWORK_VERSION
-    capabilities = {"sources": 1}
-
     @classmethod
     def config_fields(cls) -> tuple[ConfigField, ...]:
         raise PluginLoadError("CANARY_FIELDS_SECRET")
@@ -247,6 +264,7 @@ class Plugin(Plugin):
     def close(self) -> None:
         return None
 """,
+        capabilities="sources = 1",
     )
     ok_rf, msg_rf = check_plugin(raising_fields_dir)
     assert ok_rf is False
@@ -256,15 +274,9 @@ class Plugin(Plugin):
     bad_fields_dir = _write_plugin(
         tmp_path,
         "bad_fields",
-        """from app.plugin_api import ConfigField, ConfigValue, FRAMEWORK_VERSION, Plugin
+        """from app.plugin_api import ConfigField, ConfigValue, Plugin
 
 class Plugin(Plugin):
-    plugin_id = "bad_fields"
-    name = "无效字段插件"
-    version = "1.0.0"
-    framework_version = FRAMEWORK_VERSION
-    capabilities = {"market": 3}
-
     @classmethod
     def config_fields(cls) -> tuple[ConfigField, ...]:
         return (ConfigField("token", "令牌", "secret", "令牌", default="CANARY_SECRET_DEFAULT"),)
@@ -282,6 +294,7 @@ class Plugin(Plugin):
     def close(self) -> None:
         return None
 """,
+        capabilities="market = 3",
     )
     ok_bf, msg_bf = check_plugin(bad_fields_dir)
     assert ok_bf is False
@@ -373,15 +386,9 @@ def test_check_plugin_sanitizes_config_parse_schema_and_validator_failures(tmp_p
     leaking_validator_dir = _write_plugin(
         tmp_path,
         "leaking_val",
-        """from app.plugin_api import ConfigField, ConfigValue, FRAMEWORK_VERSION, Plugin, PluginConfigError
+        """from app.plugin_api import ConfigField, ConfigValue, Plugin, PluginConfigError
 
 class Plugin(Plugin):
-    plugin_id = "leaking_val"
-    name = "泄漏测试插件"
-    version = "1.0.0"
-    framework_version = FRAMEWORK_VERSION
-    capabilities = {"sources": 1}
-
     @classmethod
     def config_fields(cls) -> tuple[ConfigField, ...]:
         return (ConfigField("token", "令牌", "secret", "访问令牌"),)
@@ -399,6 +406,7 @@ class Plugin(Plugin):
     def close(self) -> None:
         return None
 """,
+        capabilities="sources = 1",
     )
     leak_cfg = tmp_path / "leak.json"
     leak_cfg.write_text('{"token": "CANARY_VALIDATOR_EXC_SECRET"}', encoding="utf-8")
@@ -488,38 +496,28 @@ def test_cli_main_checks_all_capabilities_and_optional_config(
     assert not marker.exists()
 
 
-def test_check_plugin_rejects_bad_metadata_fields_and_non_callable_methods(tmp_path: Path) -> None:
-    cases = (
-        ("empty_name", _valid_plugin_source(plugin_id="empty_name", name="   "), "名称"),
-        ("empty_ver", _valid_plugin_source(plugin_id="empty_ver", version=""), "版本"),
-        (
-            "bool_fw",
-            _valid_plugin_source(plugin_id="bool_fw").replace(
-                "framework_version = FRAMEWORK_VERSION", "framework_version = True"
-            ),
-            "框架主版本",
-        ),
-        ("empty_caps", _valid_plugin_source(plugin_id="empty_caps", capabilities="{}"), "能力"),
-        ("bool_cap_ver", _valid_plugin_source(plugin_id="bool_cap_ver", capabilities='{"market": True}'), "能力"),
-        (
-            "non_callable_validator",
-            _valid_plugin_source(plugin_id="non_callable_validator").replace(
-                "    @classmethod\n    def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:\n"
-                '        endpoint = str(config["endpoint"]).strip()\n'
-                '        if not endpoint.startswith("https://"):\n'
-                '            raise ValueError("地址必须以 https:// 开头")\n'
-                "        updated = dict(config)\n"
-                '        updated["endpoint"] = endpoint\n'
-                "        return updated",
-                '    validate_config = "not-callable"',
-            ),
-            "抽象方法",
-        ),
+def test_check_plugin_rejects_bad_manifest_fields_and_non_callable_methods(tmp_path: Path) -> None:
+    non_callable = _valid_plugin_source().replace(
+        "    @classmethod\n    def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:\n"
+        '        endpoint = str(config["endpoint"]).strip()\n'
+        '        if not endpoint.startswith("https://"):\n'
+        '            raise ValueError("地址必须以 https:// 开头")\n'
+        "        updated = dict(config)\n"
+        '        updated["endpoint"] = endpoint\n'
+        "        return updated",
+        '    validate_config = "not-callable"',
     )
-    for plugin_id, source, expected_fragment in cases:
-        plugin_dir = _write_plugin(tmp_path, plugin_id, source)
+    cases: tuple[tuple[Path, str], ...] = (
+        (_write_plugin(tmp_path, "empty_name", _valid_plugin_source(), name="   "), "名称"),
+        (_write_plugin(tmp_path, "empty_ver", _valid_plugin_source(), version=""), "语义化版本"),
+        (_write_plugin(tmp_path, "bool_fw", _valid_plugin_source(), framework_version="true"), "框架主版本"),
+        (_write_plugin(tmp_path, "empty_caps", _valid_plugin_source(), capabilities=""), "能力"),
+        (_write_plugin(tmp_path, "bool_cap_ver", _valid_plugin_source(), capabilities="market = true"), "能力"),
+        (_write_plugin(tmp_path, "non_callable_validator", non_callable), "抽象方法"),
+    )
+    for plugin_dir, expected_fragment in cases:
         ok, msg = check_plugin(plugin_dir)
-        assert ok is False, f"{plugin_id} 应失败"
+        assert ok is False, f"{plugin_dir.name} 应失败"
         assert expected_fragment in msg
 
 
@@ -527,22 +525,16 @@ def test_check_plugin_rejects_missing_required_and_bad_validator_return_and_clea
     tmp_path: Path,
 ) -> None:
     helper_dir = tmp_path / "rel_pkg"
-    helper_dir.mkdir()
-    (helper_dir / "helper.py").write_text('TITLE = "相对导入插件"\n', encoding="utf-8")
-    (helper_dir / "__init__.py").write_text(
-        """from app.plugin_api import ConfigField, ConfigValue, FRAMEWORK_VERSION, Plugin
-from .helper import TITLE
+    _write_plugin(
+        tmp_path,
+        "rel_pkg",
+        """from app.plugin_api import ConfigField, ConfigValue, Plugin
+from .helper import DEFAULT_LABEL
 
 class Plugin(Plugin):
-    plugin_id = "rel_pkg"
-    name = TITLE
-    version = "0.1.0"
-    framework_version = FRAMEWORK_VERSION
-    capabilities = {"sources": 1}
-
     @classmethod
     def config_fields(cls) -> tuple[ConfigField, ...]:
-        return (ConfigField("api_key", "密钥", "secret", "密钥"),)
+        return (ConfigField("api_key", DEFAULT_LABEL, "secret", "密钥"),)
 
     @classmethod
     def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
@@ -557,8 +549,11 @@ class Plugin(Plugin):
     def close(self) -> None:
         return None
 """,
-        encoding="utf-8",
+        name="相对导入插件",
+        version="0.1.0",
+        capabilities="sources = 1",
     )
+    (helper_dir / "helper.py").write_text('DEFAULT_LABEL = "密钥"\n', encoding="utf-8")
 
     missing_req = tmp_path / "missing_req.json"
     missing_req.write_text("{}", encoding="utf-8")
@@ -580,15 +575,9 @@ class Plugin(Plugin):
     bad_return_dir = _write_plugin(
         tmp_path,
         "bad_ret",
-        """from app.plugin_api import ConfigField, ConfigValue, FRAMEWORK_VERSION, Plugin
+        """from app.plugin_api import ConfigField, ConfigValue, Plugin
 
 class Plugin(Plugin):
-    plugin_id = "bad_ret"
-    name = "异常返回插件"
-    version = "1.0.0"
-    framework_version = FRAMEWORK_VERSION
-    capabilities = {"market": 3}
-
     @classmethod
     def config_fields(cls) -> tuple[ConfigField, ...]:
         return (ConfigField("host", "主机", "text", "主机"),)
@@ -606,6 +595,7 @@ class Plugin(Plugin):
     def close(self) -> None:
         return None
 """,
+        capabilities="market = 3",
     )
     ret_cfg = tmp_path / "ret.json"
     ret_cfg.write_text('{"host": "127.0.0.1"}', encoding="utf-8")
@@ -631,15 +621,9 @@ def test_check_plugin_isolates_system_exit_during_import_fields_and_validate_con
         tmp_path,
         "exit_fields",
         """import sys
-from app.plugin_api import ConfigField, ConfigValue, FRAMEWORK_VERSION, Plugin
+from app.plugin_api import ConfigField, ConfigValue, Plugin
 
 class Plugin(Plugin):
-    plugin_id = "exit_fields"
-    name = "退出字段插件"
-    version = "1.0.0"
-    framework_version = FRAMEWORK_VERSION
-    capabilities = {"sources": 1}
-
     @classmethod
     def config_fields(cls) -> tuple[ConfigField, ...]:
         sys.exit("CANARY_SYS_EXIT_FIELDS")
@@ -657,6 +641,7 @@ class Plugin(Plugin):
     def close(self) -> None:
         return None
 """,
+        capabilities="sources = 1",
     )
     ok_f, msg_f = check_plugin(exit_fields_dir)
     assert ok_f is False
@@ -667,15 +652,9 @@ class Plugin(Plugin):
         tmp_path,
         "exit_validate",
         """import sys
-from app.plugin_api import ConfigField, ConfigValue, FRAMEWORK_VERSION, Plugin
+from app.plugin_api import ConfigField, ConfigValue, Plugin
 
 class Plugin(Plugin):
-    plugin_id = "exit_validate"
-    name = "退出校验插件"
-    version = "1.0.0"
-    framework_version = FRAMEWORK_VERSION
-    capabilities = {"sources": 1}
-
     @classmethod
     def config_fields(cls) -> tuple[ConfigField, ...]:
         return (ConfigField("token", "令牌", "secret", "令牌", required=False),)
@@ -693,6 +672,7 @@ class Plugin(Plugin):
     def close(self) -> None:
         return None
 """,
+        capabilities="sources = 1",
     )
     cfg = tmp_path / "exit_validate.json"
     cfg.write_text('{"token": "ok"}', encoding="utf-8")
@@ -719,9 +699,9 @@ def test_builtin_example_plugins_pass_offline_check_and_lifecycle() -> None:
         assert ok is True, f"{plugin_dir} 检查失败：{message}"
         assert f"{capability_id}:" in message
 
-        plugin_cls = load_plugin(plugin_dir)
-        normalized = normalize_config(plugin_cls, config)
-        instance = plugin_cls(normalized, PluginContext(clock=SystemClock()))
+        descriptor = load_plugin(plugin_dir)
+        normalized = normalize_config(descriptor.plugin_class, config)
+        instance = descriptor.plugin_class(normalized, PluginContext(clock=SystemClock()))
         instance.start()
         try:
             capability = instance.capability(capability_id)

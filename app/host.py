@@ -19,7 +19,7 @@ from app.assembly import assemble
 from app.data_directory import DataDirectory
 from app.events import ChangeFeed
 from app.plugin_admin import PluginAdmin
-from app.plugin_api import Plugin, SystemClock
+from app.plugin_api import PluginDescriptor, SystemClock
 from app.plugin_api.market import MARKET_CAPABILITY_ID, MarketCapability
 from app.plugin_api.sources import SOURCES_CAPABILITY_ID
 from app.plugin_api.terminal import TERMINAL_CAPABILITY_ID
@@ -107,8 +107,9 @@ def open_workbench(
     *,
     port: int,
     clock: Clock | None = None,
-    plugins: tuple[type[Plugin], ...] | None = None,
+    plugins: tuple[PluginDescriptor, ...] | None = None,
     plugin_directory: Path | None = None,
+    plugin_store_root: Path | None = None,
     capabilities: CapabilityRegistry | None = None,
     change_feed: ChangeFeed | None = None,
     scheduler_interval: float = 0.25,
@@ -136,6 +137,7 @@ def open_workbench(
             capabilities=capabilities,
             plugins=plugins,
             directory=plugin_directory,
+            install_root=plugin_store_root,
         )
         stack.callback(plugin_manager.close)
         sources = MultiSourceService(clock, db, _build_source_entries(plugin_manager), store=SourceStore())

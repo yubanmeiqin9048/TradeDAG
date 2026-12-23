@@ -55,6 +55,8 @@ export type PricingInput = S["Pricing-Input"];
 export type PluginsOverview = S["PluginsOverview"];
 export type PluginView = S["PluginView"];
 export type PluginCapabilityView = S["PluginCapabilityView"];
+export type PluginInstallPreview = S["PluginInstallPreview"];
+export type LocalPluginInstallRequest = S["LocalPluginInstallRequest"];
 export type CapabilitySummaryView = S["CapabilitySummaryView"];
 export type PluginConfigView = S["PluginConfigView"];
 export type PluginConfigFieldView = S["PluginConfigFieldView"];
@@ -194,6 +196,10 @@ type Paging = { offset?: number; limit?: number };
 export const api = {
   connectTerminal: () => openapiCall("POST", "/api/workbench/terminal/connect"),
   listPlugins: (signal?: AbortSignal) => openapiCall("GET", "/api/workbench/plugins", { signal }),
+  previewLocalPluginInstall: (directory: string) =>
+    openapiCall("POST", "/api/workbench/plugins/install/local/preview", { body: { directory } }),
+  installLocalPlugin: (directory: string) =>
+    openapiCall("POST", "/api/workbench/plugins/install/local", { body: { directory } }),
   getPluginConfig: (pluginId: string, signal?: AbortSignal) =>
     openapiCall("GET", "/api/workbench/plugins/{plugin_id}/config", { path: { plugin_id: pluginId }, signal }),
   savePluginConfig: (pluginId: string, values: PluginConfigUpdate["values"]) =>

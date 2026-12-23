@@ -1,11 +1,17 @@
 from pathlib import Path
-from typing import ClassVar
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.host import open_workbench
-from app.plugin_api import FRAMEWORK_VERSION, ConfigField, ConfigValue, Plugin
+from app.plugin_api import (
+    FRAMEWORK_VERSION,
+    ConfigField,
+    ConfigValue,
+    Plugin,
+    PluginDescriptor,
+    PluginManifest,
+)
 
 
 def test_legacy_connections_and_terminal_config_endpoints_are_gone(tmp_path: Path) -> None:
@@ -30,12 +36,6 @@ def test_legacy_connections_and_terminal_config_endpoints_are_gone(tmp_path: Pat
 
 def test_rejects_extra_command_fields_redacts_credentials_and_preserves_bad_backup(tmp_path: Path) -> None:
     class _ValidatingPlugin(Plugin):
-        plugin_id = "demo_check"
-        name = "校验测试插件"
-        version = "1.0.0"
-        framework_version = FRAMEWORK_VERSION
-        capabilities: ClassVar[dict[str, int]] = {"sources": 1}
-
         @classmethod
         def config_fields(cls) -> tuple[ConfigField, ...]:
             return (
@@ -59,10 +59,22 @@ def test_rejects_extra_command_fields_redacts_credentials_and_preserves_bad_back
         def close(self) -> None:
             return None
 
+    validating_descriptor = PluginDescriptor(
+        manifest=PluginManifest(
+            plugin_id="demo_check",
+            name="校验测试插件",
+            version="1.0.0",
+            framework_version=FRAMEWORK_VERSION,
+            requires_python=">=3.14",
+            capabilities={"sources": 1},
+        ),
+        plugin_class=_ValidatingPlugin,
+    )
+
     base = "http://127.0.0.1:9001"
     live = tmp_path / "live"
     with (
-        open_workbench(live, port=9001, plugins=(_ValidatingPlugin,), synchronous="OFF") as app,
+        open_workbench(live, port=9001, plugins=(validating_descriptor,), synchronous="OFF") as app,
         TestClient(
             app, base_url=base + "/api/workbench/", client=("127.0.0.1", 3214), headers={"Origin": base}
         ) as http,

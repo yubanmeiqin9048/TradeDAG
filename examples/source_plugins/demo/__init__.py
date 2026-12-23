@@ -78,12 +78,6 @@ class Plugin(BasePlugin):
     最小选股来源插件容器示例；构造仅保存配置与上下文，在 start() 中创建选股来源能力对象。
     """
 
-    plugin_id = "demo"
-    name = "选股来源开发示例（离线）"
-    version = "1.0.0"
-    framework_version = 1
-    capabilities: ClassVar[dict[str, int]] = {"sources": 1}
-
     def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
         super().__init__(config, context)
         self._sources: _DemoSources | None = None
