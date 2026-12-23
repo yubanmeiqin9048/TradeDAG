@@ -139,7 +139,8 @@ export interface paths {
         put?: never;
         /**
          * Connect Terminal
-         * @description 使用当前生效的终端会话连接或重连已登录终端，并核验原账户身份。
+         * @description 使用当前生效的终端会话连接或重连已登录终端，核验原账户身份并执行完整账户核对。
+         *     身份不符返回 409，终端未登录或不可用返回 503；身份已通过但完整核对失败时返回 200 并标记 orders_blocked。
          */
         post: operations["connect_terminal"];
         delete?: never;
@@ -2789,6 +2790,8 @@ export interface components {
              * @description 脱敏后的能力可用性说明
              */
             reason: string | null;
+            /** @description 终端接入能力的登录、身份核验与完整核对细分状态；非终端能力为空 */
+            terminal_session?: components["schemas"]["TerminalSessionStatus"] | null;
         };
         /**
          * CashAdjustment
@@ -10602,6 +10605,61 @@ export interface components {
             kind: "take";
             /** Count */
             count: number;
+        };
+        /**
+         * TerminalCheckView
+         * @description 终端连接过程中的单项检查结果，分别表达人工登录、账户身份核验与完整账户核对状态。
+         */
+        TerminalCheckView: {
+            /**
+             * State
+             * @description 检查状态：已通过、失败、未核验或待执行
+             * @enum {string}
+             */
+            state: "verified" | "failed" | "unverified" | "pending";
+            /**
+             * Reason
+             * @description 脱敏后的检查说明；通过时为空
+             */
+            reason?: string | null;
+        };
+        /**
+         * TerminalSessionStatus
+         * @description 终端会话的连接、人工登录、绑定账户核验与完整账户核对状态，供插件页与状态接口统一展示恢复路径。
+         */
+        TerminalSessionStatus: {
+            /**
+             * Connection State
+             * @description 终端连接状态：未选用、插件不可用、离线等待用户连接、自动重连中、已连接或身份/核对受阻
+             * @enum {string}
+             */
+            connection_state: "unselected" | "unavailable" | "offline" | "reconnecting" | "connected" | "blocked";
+            /** @description 终端运行与人工登录检查结果 */
+            login: components["schemas"]["TerminalCheckView"];
+            /** @description 绑定账户与交易日的身份核验结果 */
+            identity: components["schemas"]["TerminalCheckView"];
+            /** @description 完整账户核对（活动、资金、持仓、冻结）结果 */
+            reconciliation: components["schemas"]["TerminalCheckView"];
+            /**
+             * Orders Blocked
+             * @description 当前是否阻止提交新委托；完整核对通过前固定为 true
+             */
+            orders_blocked: boolean;
+            /**
+             * Checked At
+             * @description 最近一次当前会话核对时间；尚未核对为空
+             */
+            checked_at?: string | null;
+            /**
+             * Recovery Action
+             * @description 建议用户执行的下一步恢复操作；已连接且核对通过时为空
+             */
+            recovery_action?: ("select_plugin" | "configure_plugin" | "check_login" | "verify_account" | "connect" | "reconcile") | null;
+            /**
+             * Recovery Hint
+             * @description 面向用户的下一步操作提示；正常时为空
+             */
+            recovery_hint?: string | null;
         };
         /** @enum {string} */
         TraceDetailState: "available" | "pruned" | "empty";

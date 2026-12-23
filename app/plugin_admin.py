@@ -24,6 +24,8 @@ from contracts.workbench import (
     PluginsOverview,
     PluginView,
     SingleCapabilitySelection,
+    TerminalCheckView,
+    TerminalSessionStatus,
 )
 
 
@@ -71,9 +73,12 @@ class PluginAdmin:
         self,
         manager: PluginManager,
         capability_observation: Callable[[str], tuple[datetime, bool] | None],
+        *,
+        terminal_status: Callable[[], TerminalSessionStatus] | None = None,
     ) -> None:
         self.manager = manager
         self._capability_observation = capability_observation
+        self._terminal_status = terminal_status
 
     def _plugin_view(self, record: PluginRecord) -> PluginView:
         registered_order = [spec.capability_id for spec in self.manager.capabilities.all()]
@@ -141,6 +146,36 @@ class PluginAdmin:
 
         evidence = self._capability_observation(spec.capability_id)
         checked_at = evidence[0] if evidence is not None else None
+        terminal_session: TerminalSessionStatus | None = None
+        if spec.capability_id == TERMINAL_CAPABILITY_ID and self._terminal_status is not None:
+            if plugin_state == "unselected":
+                terminal_session = TerminalSessionStatus(
+                    connection_state="unselected",
+                    login=TerminalCheckView(state="unverified", reason="尚未选用终端插件"),
+                    identity=TerminalCheckView(state="unverified", reason="尚未选用终端插件，无法核验账户"),
+                    reconciliation=TerminalCheckView(
+                        state="unverified", reason="未选用终端插件，已阻止新委托且未将账户视为空"
+                    ),
+                    orders_blocked=True,
+                    checked_at=None,
+                    recovery_action="select_plugin",
+                    recovery_hint=copy.unselected,
+                )
+            elif plugin_state == "unavailable":
+                terminal_session = TerminalSessionStatus(
+                    connection_state="unavailable",
+                    login=TerminalCheckView(state="unverified", reason=plugin_reason or "终端插件不可用"),
+                    identity=TerminalCheckView(state="unverified", reason="终端插件不可用，尚未核验账户"),
+                    reconciliation=TerminalCheckView(
+                        state="unverified", reason="终端插件不可用，已阻止新委托且未将账户视为空"
+                    ),
+                    orders_blocked=True,
+                    checked_at=None,
+                    recovery_action="configure_plugin",
+                    recovery_hint=plugin_reason or "请检查终端插件配置与状态",
+                )
+            else:
+                terminal_session = self._terminal_status()
 
         service_state: Literal["available", "limited", "failed", "unknown"]
         reason: str | None
@@ -148,6 +183,27 @@ class PluginAdmin:
             service_state = "limited"
             checked_at = None
             reason = plugin_reason
+        elif terminal_session is not None:
+            checked_at = terminal_session.checked_at
+            if terminal_session.connection_state == "connected" and not terminal_session.orders_blocked:
+                service_state = "available"
+                reason = None
+            elif terminal_session.connection_state == "reconnecting":
+                service_state = "unknown"
+                reason = "终端已切换，正在自动重连并重新核验账户"
+            elif terminal_session.connection_state == "offline":
+                if terminal_session.login.state == "failed":
+                    service_state = "failed"
+                    reason = terminal_session.login.reason or copy.failed
+                else:
+                    service_state = "unknown"
+                    reason = terminal_session.recovery_hint or copy.unknown
+            elif terminal_session.identity.state == "failed":
+                service_state = "failed"
+                reason = terminal_session.identity.reason or copy.failed
+            else:
+                service_state = "limited"
+                reason = terminal_session.reconciliation.reason or terminal_session.recovery_hint or copy.failed
         elif plugin_state == "partial":
             if evidence is not None and not evidence[1]:
                 service_state = "failed"
@@ -176,6 +232,7 @@ class PluginAdmin:
             service_state=service_state,
             checked_at=checked_at,
             reason=reason,
+            terminal_session=terminal_session,
         )
 
     def overview(self) -> PluginsOverview:

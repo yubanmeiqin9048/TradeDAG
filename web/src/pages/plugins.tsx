@@ -583,7 +583,7 @@ function CapabilitySelectionRow({
         )}
       </div>
 
-      {cap.reason && (
+      {cap.reason && (!isTerminal || !cap.terminal_session) && (
         <p
           className={cn(
             "text-2xs leading-relaxed break-words",

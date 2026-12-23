@@ -30,6 +30,7 @@ from contracts.ledger import (
     ReconciliationChecks,
 )
 from contracts.runtime import ReadTx, WriteTx
+from contracts.workbench import TerminalCheckView, TerminalSessionStatus
 from diagnostics import logger
 from execution_rules.service import CollectionObservation, ResourceRejectionDemand, WorkbenchExecution
 from execution_rules.terminal import ActivityCapture, WorkbenchTerminal
@@ -163,6 +164,11 @@ class AccountReadiness:
         self._needs_review: tuple[date, int] | None = None
         self._in_flight: tuple[date, int, Future[AccountReconciliation]] | None = None
         self._retryable_blockers: dict[ScopeKey, str] = {}
+        self._connected = False
+        self._awaiting_user_connect = False
+        self._reconnecting = False
+        self._last_generation_result: tuple[int, AccountReconciliation] | None = None
+        self._identity_blocked_after_complete = False
 
     @property
     def generation(self) -> int:
@@ -171,6 +177,33 @@ class AccountReadiness:
         """
         with self._lock:
             return self._generation
+
+    @property
+    def is_connected(self) -> bool:
+        """
+        返回当前终端会话是否已通过账户身份核验并保持连接状态。
+        """
+        with self._lock:
+            return self._connected
+
+    def terminal_switched(self, *, available: bool, was_connected: bool) -> None:
+        """
+        终端会话切换后推进连接代次并立即阻止新委托；原先已连接时标记待自动重连，否则保持离线等待用户连接。
+        """
+        with self._generation_lock, self._lock:
+            self._generation += 1
+            self._retry_at = None
+            self._needs_review = None
+            self._retryable_blockers.clear()
+            self._last_generation_result = None
+            self._identity_blocked_after_complete = False
+            self._connected = False
+            if available and was_connected:
+                self._awaiting_user_connect = False
+                self._reconnecting = True
+            else:
+                self._awaiting_user_connect = True
+                self._reconnecting = False
 
     @contextmanager
     def require_current_generation(self, generation: int) -> Generator[None]:
@@ -194,6 +227,8 @@ class AccountReadiness:
             return self._completed == (day, generation)
 
     def _lifecycle_due_locked(self, now: datetime, *, is_trading_day: Callable[[date], bool]) -> bool:
+        if self._awaiting_user_connect:
+            return False
         at = now.astimezone(BEIJING)
         day = at.date()
         generation = self._generation
@@ -240,6 +275,11 @@ class AccountReadiness:
             if reconnect:
                 self._generation += 1
                 self._retry_at = None
+                self._needs_review = None
+                self._awaiting_user_connect = False
+                self._identity_blocked_after_complete = False
+                self._connected = False
+                self._reconnecting = True
             if automatic_at is not None and not self._lifecycle_due_locked(automatic_at, is_trading_day=is_trading_day):
                 return None
             coverage = (now.astimezone(BEIJING).date(), self._generation)
@@ -259,6 +299,9 @@ class AccountReadiness:
         with self._lock:
             if self._in_flight is not None and self._in_flight[2] is pending:
                 self._in_flight = None
+                self._reconnecting = False
+                self._connected = False
+                self._awaiting_user_connect = True
             pending.set_exception(exc)
 
     def complete_reconciliation(
@@ -285,6 +328,16 @@ class AccountReadiness:
             if self._in_flight is not None and self._in_flight[2] is pending:
                 self._in_flight = None
             if generation == self._generation:
+                self._last_generation_result = (generation, result)
+                self._reconnecting = False
+                if result.checks.identity.state == "verified":
+                    self._connected = True
+                    self._identity_blocked_after_complete = False
+                    self._awaiting_user_connect = False
+                else:
+                    self._connected = False
+                    self._awaiting_user_connect = True
+                    needs_review = True
                 completed_day = result.checked_at.astimezone(BEIJING).date()
                 if result.complete and result.covered_through == completed_day:
                     self._completed = completed_day, generation
@@ -396,6 +449,122 @@ class AccountReadiness:
             self.store.upsert_blocker(tx, _make_issue("all", "终端原账户或日期核验失败，等待完整账户核对"))
         with self._lock:
             self._retryable_blockers.clear()
+            self._connected = False
+            self._awaiting_user_connect = True
+            self._reconnecting = False
+            self._identity_blocked_after_complete = True
+
+    def terminal_session_status(
+        self,
+        now: datetime,
+        *,
+        available: bool,
+        blockers: tuple[str, ...],
+    ) -> TerminalSessionStatus:
+        """
+        汇总当前终端连接代次的人工登录、账户身份与完整核对状态；绝不复用旧连接代次的成功结果。
+        """
+        if not available:
+            return TerminalSessionStatus(
+                connection_state="unavailable",
+                login=TerminalCheckView(state="unverified", reason="终端插件当前不可用"),
+                identity=TerminalCheckView(state="unverified", reason="终端插件当前不可用，尚未核验账户"),
+                reconciliation=TerminalCheckView(state="unverified", reason="终端不可用，已阻止新委托且未将账户视为空"),
+                orders_blocked=True,
+                checked_at=None,
+                recovery_action="configure_plugin",
+                recovery_hint="请检查终端插件配置与选用状态后重新连接",
+            )
+        with self._lock:
+            generation = self._generation
+            reconnecting = self._reconnecting
+            last_pair = self._last_generation_result
+            identity_blocked_after = self._identity_blocked_after_complete
+            basis_reason = self._basis_wait_reason_locked(now)
+        if last_pair is None or last_pair[0] != generation:
+            if reconnecting:
+                return TerminalSessionStatus(
+                    connection_state="reconnecting",
+                    login=TerminalCheckView(state="pending", reason="正在重新连接终端"),
+                    identity=TerminalCheckView(state="pending", reason="等待重新核验绑定账户"),
+                    reconciliation=TerminalCheckView(state="pending", reason="等待完成完整账户核对"),
+                    orders_blocked=True,
+                    checked_at=None,
+                    recovery_action=None,
+                    recovery_hint="正在自动重连并重新核验账户，核对通过前已阻止新委托",
+                )
+            return TerminalSessionStatus(
+                connection_state="offline",
+                login=TerminalCheckView(state="unverified", reason="尚未连接，请确认已手动登录终端"),
+                identity=TerminalCheckView(state="unverified", reason="待连接后核验绑定账户"),
+                reconciliation=TerminalCheckView(state="unverified", reason="完整核对未完成，已阻止新委托"),
+                orders_blocked=True,
+                checked_at=None,
+                recovery_action="connect",
+                recovery_hint="终端当前离线，请确认已手动登录后点击连接",
+            )
+        result = last_pair[1]
+        checks = result.checks
+        if identity_blocked_after or checks.identity.state == "failed":
+            reason = (
+                "终端原账户或日期核验失败，等待重新核验绑定账户"
+                if identity_blocked_after and checks.identity.state == "verified"
+                else (checks.identity.reason or "终端原账户或日期核验失败，已拒绝连接")
+            )
+            return TerminalSessionStatus(
+                connection_state="blocked",
+                login=TerminalCheckView(state="verified"),
+                identity=TerminalCheckView(state="failed", reason=reason),
+                reconciliation=TerminalCheckView(state="unverified", reason="身份核验未通过，已拒绝连接并阻止新委托"),
+                orders_blocked=True,
+                checked_at=result.checked_at,
+                recovery_action="verify_account",
+                recovery_hint="请核对终端当前登录账户与配置账户一致后重新连接",
+            )
+        if checks.identity.state == "unverified":
+            login_reason = (
+                checks.activity.reason or checks.identity.reason or "未能连接已登录终端，请确认已手动启动并登录"
+            )
+            return TerminalSessionStatus(
+                connection_state="offline",
+                login=TerminalCheckView(state="failed", reason=login_reason),
+                identity=TerminalCheckView(state="unverified", reason="终端未登录或不可用，尚未核验账户身份"),
+                reconciliation=TerminalCheckView(
+                    state="unverified", reason="完整核对未完成，禁止将终端不可用视为空账户"
+                ),
+                orders_blocked=True,
+                checked_at=result.checked_at,
+                recovery_action="check_login",
+                recovery_hint="请确认终端已手动启动并登录后重新连接",
+            )
+        failed_reasons = [
+            check.reason
+            for check in (checks.activity, checks.cash, checks.holdings, checks.freezes)
+            if check.state == "failed" and check.reason
+        ]
+        if not result.complete or blockers or basis_reason is not None:
+            combined = "；".join(dict.fromkeys([*failed_reasons, *blockers])) or basis_reason or "等待当日完整账户核对"
+            recon_state: Literal["failed", "unverified"] = "failed" if (failed_reasons or blockers) else "unverified"
+            return TerminalSessionStatus(
+                connection_state="blocked",
+                login=TerminalCheckView(state="verified"),
+                identity=TerminalCheckView(state="verified"),
+                reconciliation=TerminalCheckView(state=recon_state, reason=combined),
+                orders_blocked=True,
+                checked_at=result.checked_at,
+                recovery_action="reconcile",
+                recovery_hint="完整核对尚未通过，已阻止新委托；请在排除异常后重新核对",
+            )
+        return TerminalSessionStatus(
+            connection_state="connected",
+            login=TerminalCheckView(state="verified"),
+            identity=TerminalCheckView(state="verified"),
+            reconciliation=TerminalCheckView(state="verified"),
+            orders_blocked=False,
+            checked_at=result.checked_at,
+            recovery_action=None,
+            recovery_hint=None,
+        )
 
 
 class AccountCollection:
@@ -448,6 +617,31 @@ class AccountCollection:
         返回当前连接仍需完整核对的原因，供工作台状态显示。
         """
         return self.readiness.basis_wait_reason(now)
+
+    @property
+    def is_connected(self) -> bool:
+        """
+        返回切换前当前终端是否已处于已验证连接状态。
+        """
+        return self.readiness.is_connected
+
+    def terminal_switched(self, *, available: bool, was_connected: bool) -> None:
+        """
+        通知账户采集模块终端会话已替换；保留既有原单、预占与账本，按此前连接状态决定是否自动重连。
+        """
+        self.readiness.terminal_switched(available=available, was_connected=was_connected)
+
+    def terminal_session_status(self) -> TerminalSessionStatus:
+        """
+        返回当前终端会话的人工登录、账户身份与完整核对细分状态。
+        """
+        with self.uow.read() as tx:
+            blockers = tuple(self.store.list_blocker_reasons(tx))
+        return self.readiness.terminal_session_status(
+            self.clock.now(),
+            available=self.terminal.available,
+            blockers=blockers,
+        )
 
     def identity_failed(self) -> None:
         """
@@ -719,6 +913,7 @@ class AccountCollection:
             if full is not None:
                 full.needs_review = (
                     not self.terminal.available
+                    or full.identity.state == "failed"
                     or (isinstance(exc, AccountDifference) and not exc.retryable)
                     or (isinstance(exc, Rejected) and exc.problem.code in ("insufficient_evidence", "unsupported"))
                 )

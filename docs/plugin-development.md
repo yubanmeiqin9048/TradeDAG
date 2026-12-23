@@ -134,10 +134,19 @@ market = 3
 ### 终端接入能力（`terminal` v2）
 
 - 能力标识：`TERMINAL_CAPABILITY_ID = "terminal"`，接口主版本：`2`（单选）。
-- 插件通过 `Plugin.capability("terminal")` 返回 `app.plugin_api.terminal.TerminalCapability` 子类实例。插件管理器提供受管排空包装，宿主在构造 `WorkbenchTerminal` 时由 `TerminalSession` 管理总期限、发送点闸门与迟到回报缓存。
+- 插件通过 `Plugin.capability("terminal")` 返回 `app.plugin_api.terminal.TerminalCapability` 子类实例。插件管理器提供受管排空包装，宿主在构造 `WorkbenchTerminal` 时由 `TerminalSession` 管理总期限、发送点闸门与跨会话共享的迟到回报缓存。
 - 交易职责与数据保留遵循 [ADR-0001](adr/0001-extract-terminal-access.md)，按需采集策略遵循 [ADR-0010](adr/0010-demand-driven-account-collection.md)。
 - 在 `send` 和 `cancel` 中必须通过 `gate.dispatch(action, verify_identity=verify)` 同步提交原生下单或撤单命令，且禁止内部重试发送。宿主期限、发送闸门与迟到回报规则见[会话测试](../tests/test_terminal_session.py)。
 - 只读方法（`account`、`activity`、`query` 与可选 `reconciliation`）统一接收 `(..., deadline: datetime, *, stop: StopSignal | None = None)`，错误语义统一使用 `Rejected(Problem(...))`。
+
+#### 终端热切换、重连与原单核对
+
+- **暂停与在途交易保护**：修改终端配置或切换涉及 `terminal` 的插件（包括同时提供 `sources` 或 `market` 的多能力插件）时，宿主先暂停接收新的终端调用，并在内部期限内等待原生调用结束；若仍有未完成的原生下单或撤单调用，整次切换会被拒绝（返回 `409`），保留原有配置、旧实例及该插件全部能力并恢复接单。显式清空必需凭据仍立即撤销旧实例使用权限，不等待在途交易调用。
+- **事实、预占与迟到回报保留**：切换不改变已保存的原单身份、委托与成交账本、资金/持仓预占、工作流交易许可及计划期限。超时前已跨发送点的迟到下单/撤单回报存入宿主共享缓存，在切换后的同账户会话上仍按原请求键至多关联一次，禁止自动补发结果未知的委托。
+- **按原连接状态恢复与核验**：切换前已连接时自动尝试重连，切换前离线或已被拒绝时保持离线等待用户发起连接。连接或重连后重置账户绑定与核对代次，分别在 `GET /api/workbench/plugins`、`GET /status`、`POST /api/workbench/terminal/connect` 与插件页展示 `人工登录`、`账户身份` 与 `完整核对` 三项结果及下一步恢复操作：
+  - 未登录或终端不可用：显示登录失败并阻止新委托，提示检查登录后重试；绝不将终端不可用视为空账户。
+  - 账户身份不符：`POST /api/workbench/terminal/connect` 返回 `409`，拒绝连接、停止自动重试并阻止新委托，提示核验登录账户后重连。
+  - 身份已通过但完整核对失败：返回 `200` 且 `service_state` 为 `"limited"`、`orders_blocked` 为 `true`，阻止新委托并提供重新核对操作；同账户恢复后继续跟踪已有未决原单。
 
 ### 选股来源能力（`sources` v1）
 
