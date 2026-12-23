@@ -63,8 +63,8 @@ def test_materialize_zip_supports_flat_and_single_wrapper_directory(tmp_path: Pa
 
     wrapped_zip = _build_zip(
         {
-            f"wrap_pkg/{PLUGIN_MANIFEST_NAME}": _manifest_text("wrap_pkg", "1.1.0").encode("utf-8"),
-            "wrap_pkg/__init__.py": b"x = 2\n",
+            f"tradedag-wrap_pkg-1.1.0/{PLUGIN_MANIFEST_NAME}": _manifest_text("wrap_pkg", "1.1.0").encode("utf-8"),
+            "tradedag-wrap_pkg-1.1.0/__init__.py": b"x = 2\n",
             "__MACOSX/._junk": b"junk",
         }
     )
@@ -111,7 +111,7 @@ def test_materialize_zip_rejects_traversal_symlink_missing_manifest_and_oversize
 
 
 def test_materialize_local_copies_cleanly_and_rejects_symlinks(tmp_path: Path) -> None:
-    src = tmp_path / "src" / "local_pkg"
+    src = tmp_path / "src" / "tradedag-local_pkg"
     src.mkdir(parents=True)
     (src / PLUGIN_MANIFEST_NAME).write_text(_manifest_text("local_pkg"), encoding="utf-8")
     (src / "__init__.py").write_text("x = 1\n", encoding="utf-8")

@@ -35,6 +35,7 @@ from app.plugin_api import (
     Security,
     SecurityFacts,
     StopSignal,
+    cleanup_plugin_modules,
     format_plugin_failure,
     load_plugin_descriptor,
     load_plugin_manifest,
@@ -43,7 +44,6 @@ from app.plugin_api import (
     validate_config_fields,
     validate_manifest,
 )
-from app.plugin_api.loading import cleanup_plugin_modules
 from app.plugin_api.market import (
     MARKET_API_VERSION,
     MARKET_CAPABILITY_ID,
@@ -808,10 +808,6 @@ def _is_missing_required_secret(fields: tuple[ConfigField, ...], raw: Any) -> bo
     return False
 
 
-def _noop() -> None:
-    return None
-
-
 @dataclass
 class _PluginGeneration:
     generation_id: int
@@ -1019,8 +1015,9 @@ class PluginManager:
 
     def _discover_directory(self, path: Path, *, registry_id: str | None = None) -> None:
         key = registry_id if registry_id is not None else path.name
+        strict_dir_name = registry_id is None
         manifest_outcome = capture_untrusted(
-            partial(load_plugin_manifest, path),
+            partial(load_plugin_manifest, path, require_matching_dir_name=strict_dir_name),
             on_failure=_exception_recorder("plugin.manifest_failed", plugin_id=key),
         )
         if manifest_outcome.failure is not None:
@@ -1039,8 +1036,9 @@ class PluginManager:
             return
         manifest = manifest_outcome.value
         assert manifest is not None
+        expected_id = path.name if strict_dir_name else registry_id
         env_check = capture_untrusted(
-            partial(validate_manifest, manifest, expected_plugin_id=path.name),
+            partial(validate_manifest, manifest, expected_plugin_id=expected_id),
             on_failure=_exception_recorder("plugin.manifest_incompatible", plugin_id=key),
         )
         if env_check.failure is not None:
@@ -1070,8 +1068,41 @@ class PluginManager:
                 requires_python=manifest.requires_python,
             )
             return
+
+        cap_versions = self._capability_versions()
+        if not any(cap_versions.get(cap_id) == cap_ver for cap_id, cap_ver in manifest.capabilities.items()):
+            cap_statuses = {}
+            first_reason = "存在宿主未注册的能力声明"
+            has_first = False
+            for cap_id, cap_ver in manifest.capabilities.items():
+                expected_ver = cap_versions.get(cap_id)
+                cap_reason = "声明了宿主未注册的能力类型" if expected_ver is None else "能力接口主版本不兼容"
+                if not has_first:
+                    first_reason = cap_reason
+                    has_first = True
+                cap_statuses[cap_id] = CapabilityStatus(
+                    capability_id=cap_id,
+                    declared_version=cap_ver,
+                    state="incompatible",
+                    selected=False,
+                    reason=cap_reason,
+                )
+            self._records[key] = PluginRecord(
+                plugin_id=manifest.plugin_id,
+                name=manifest.name,
+                version=manifest.version,
+                framework_version=manifest.framework_version,
+                state="incompatible",
+                reason=f"plugins/{key}：{first_reason}",
+                dependencies=manifest.dependencies,
+                fields=(),
+                capabilities=cap_statuses,
+                requires_python=manifest.requires_python,
+            )
+            return
+
         loaded = capture_untrusted(
-            partial(load_plugin_descriptor, path),
+            partial(load_plugin_descriptor, path, require_matching_dir_name=strict_dir_name),
             on_failure=_exception_recorder("plugin.load_failed", plugin_id=key),
         )
         if loaded.failure is not None:
@@ -1333,7 +1364,9 @@ class PluginManager:
             if not directory or not directory.strip():
                 raise Rejected(Problem("invalid", "插件源码目录不能为空"))
             resolved = Path(directory.strip()).expanduser().resolve()
-            manifest_outcome = capture_untrusted(lambda: load_plugin_manifest(resolved))
+            manifest_outcome = capture_untrusted(
+                lambda: load_plugin_manifest(resolved, require_matching_dir_name=False)
+            )
             if manifest_outcome.failure is not None:
                 raise Rejected(Problem("invalid", format_plugin_failure(manifest_outcome.failure)))
             manifest = manifest_outcome.value
@@ -1345,6 +1378,7 @@ class PluginManager:
                 existing_ids=self._existing_installed_versions(),
                 capability_versions=self._capability_versions(),
                 dependency_plan=dep_plan,
+                require_matching_dir_name=False,
             )
 
         staging_root = store.root / f".staging_{uuid4().hex[:12]}"
@@ -1375,12 +1409,6 @@ class PluginManager:
         finally:
             if staging_root.exists():
                 shutil.rmtree(staging_root, ignore_errors=True)
-
-    def preview_local_install(self, source_directory: Path) -> LocalInstallPreview:
-        """
-        核验本地插件源码目录的身份、版本、兼容性与重复安装状态，不修改安装目录或调用 `start()`。
-        """
-        return self.preview_install_source("local", directory=str(source_directory))
 
     def install_from_source(
         self,
@@ -1451,18 +1479,23 @@ class PluginManager:
                 if dep_plan is not None and self._dependency_manager is not None:
                     applied_deps = self._dependency_manager.apply_plan(dep_plan)
 
-                final_descriptor, _ = store.commit_install(
-                    staged,
-                    manifest,
-                    source_kind=source_kind,
-                    source_location=source_location,
-                    source_ref=source_ref,
-                    installed_commit=commit,
-                    existing_ids=existing,
-                    capability_versions=self._capability_versions(),
-                )
-                with self._lock:
-                    record = self._register_descriptor(final_descriptor, state="unselected")
+                try:
+                    final_descriptor, _ = store.commit_install(
+                        staged,
+                        manifest,
+                        source_kind=source_kind,
+                        source_location=source_location,
+                        source_ref=source_ref,
+                        installed_commit=commit,
+                        existing_ids=existing,
+                        capability_versions=self._capability_versions(),
+                    )
+                    with self._lock:
+                        record = self._register_descriptor(final_descriptor, state="unselected")
+                except BaseException:
+                    if applied_deps and dep_plan is not None and self._dependency_manager is not None:
+                        self._dependency_manager.rollback_plan(dep_plan)
+                    raise
                 return PluginOperationOutcome(
                     status="installed",
                     plugin=record,
@@ -1473,15 +1506,6 @@ class PluginManager:
             finally:
                 if staging_root.exists():
                     shutil.rmtree(staging_root, ignore_errors=True)
-
-    def install_local_plugin(self, source_directory: Path) -> PluginRecord:
-        """
-        从本地源码目录安装插件到工作台共享存储；仅登记并加载声明，不自动选用任何能力。
-        """
-        outcome = self.install_from_source("local", directory=str(source_directory))
-        if outcome.status == "restart_required" or outcome.plugin is None:
-            raise Rejected(Problem("blocked", outcome.message))
-        return outcome.plugin
 
     def _validate_candidate_config(
         self,
@@ -1506,6 +1530,7 @@ class PluginManager:
         new_descriptor: PluginDescriptor,
         *,
         increment_epoch: bool,
+        switch_already_paused: bool = False,
     ) -> tuple[PluginRecord, _PluginGeneration | None]:
         with self._lock:
             prev_record = self._records.get(plugin_id)
@@ -1515,6 +1540,14 @@ class PluginManager:
             next_epoch = prev_epoch + 1 if increment_epoch else prev_epoch
             self._epochs[plugin_id] = next_epoch
             new_record = self._register_descriptor(new_descriptor, state="discovered")
+
+        def restore_prev_metadata() -> None:
+            with self._lock:
+                if prev_class is not None:
+                    self._classes[plugin_id] = prev_class
+                if prev_record is not None:
+                    self._records[plugin_id] = prev_record
+                self._epochs[plugin_id] = prev_epoch
 
         requested_caps = self._selected_capabilities_for(plugin_id)
         if not requested_caps:
@@ -1544,12 +1577,7 @@ class PluginManager:
             requested_caps,
         )
         if not config_ok:
-            with self._lock:
-                if prev_class is not None:
-                    self._classes[plugin_id] = prev_class
-                if prev_record is not None:
-                    self._records[plugin_id] = prev_record
-                self._epochs[plugin_id] = prev_epoch
+            restore_prev_metadata()
             raise Rejected(Problem("invalid", "现有插件配置与目标版本不兼容，已保留原版本"))
 
         if missing_secret:
@@ -1557,16 +1585,12 @@ class PluginManager:
                 replaced_plugins=(plugin_id,),
                 removed_capabilities={cap_id: (plugin_id,) for cap_id in requested_caps},
             )
-            try:
-                self._run_before_switch(plan)
-            except BaseException:
-                with self._lock:
-                    if prev_class is not None:
-                        self._classes[plugin_id] = prev_class
-                    if prev_record is not None:
-                        self._records[plugin_id] = prev_record
-                    self._epochs[plugin_id] = prev_epoch
-                raise
+            if not switch_already_paused:
+                try:
+                    self._run_before_switch(plan)
+                except BaseException:
+                    restore_prev_metadata()
+                    raise
             cap_statuses = dict(new_record.capabilities)
             for cap_id in requested_caps:
                 existing_cap = cap_statuses.get(cap_id)
@@ -1594,6 +1618,19 @@ class PluginManager:
             self._run_on_switch(plan)
             return pending_record, prev_generation
 
+        plan = PluginSwitchPlan(
+            replaced_plugins=(plugin_id,),
+            attached_capabilities={cap_id: (plugin_id,) for cap_id in requested_caps},
+        )
+        paused_here = False
+        if not switch_already_paused:
+            try:
+                self._run_before_switch(plan)
+                paused_here = True
+            except BaseException:
+                restore_prev_metadata()
+                raise
+
         try:
             candidate, cap_statuses = self._build_candidate(
                 plugin_id,
@@ -1603,32 +1640,22 @@ class PluginManager:
                 pre_normalized=normalized,
             )
         except _CandidateBuildFailure as exc:
-            with self._lock:
-                if prev_class is not None:
-                    self._classes[plugin_id] = prev_class
-                if prev_record is not None:
-                    self._records[plugin_id] = prev_record
-                self._epochs[plugin_id] = prev_epoch
+            if paused_here:
+                self._run_on_switch_abort(plan)
+            restore_prev_metadata()
             raise Rejected(Problem("read_failed", exc.reason)) from exc
+        except BaseException:
+            if paused_here:
+                self._run_on_switch_abort(plan)
+            restore_prev_metadata()
+            raise
 
-        plan = PluginSwitchPlan(
+        final_plan = PluginSwitchPlan(
             replaced_plugins=(plugin_id,),
             attached_capabilities={cap_id: (plugin_id,) for cap_id in candidate.selected_capabilities},
         )
-        try:
-            self._run_before_switch(plan)
-        except BaseException:
-            self._discard_candidate(candidate)
-            with self._lock:
-                if prev_class is not None:
-                    self._classes[plugin_id] = prev_class
-                if prev_record is not None:
-                    self._records[plugin_id] = prev_record
-                self._epochs[plugin_id] = prev_epoch
-            raise
-
         promoted_prev = self._promote_generation(candidate, cap_statuses)
-        self._run_on_switch(plan)
+        self._run_on_switch(final_plan)
         with self._lock:
             return self._records[plugin_id], promoted_prev
 
@@ -1720,30 +1747,50 @@ class PluginManager:
                         message=f"需要替换已加载的共享依赖（{joined}），当前版本继续运行，请点击「重启并完成升级」",
                     )
 
-                applied_deps: tuple[str, ...] = ()
-                if dep_plan is not None and self._dependency_manager is not None:
-                    applied_deps = self._dependency_manager.apply_plan(dep_plan)
-
-                final_descriptor, _, prev_entry = store.commit_upgrade(
-                    staged,
-                    manifest,
-                    source_kind=source_kind,
-                    source_location=source_location,
-                    source_ref=source_ref,
-                    installed_commit=commit,
-                    capability_versions=self._capability_versions(),
+                plan = PluginSwitchPlan(
+                    replaced_plugins=(plugin_id,),
+                    attached_capabilities={cap_id: (plugin_id,) for cap_id in requested_caps},
                 )
+                switch_paused = False
+                applied_deps: tuple[str, ...] = ()
+                committed = False
+                prev_entry: InstalledPluginEntry | None = None
+                final_descriptor: PluginDescriptor | None = None
                 try:
+                    if requested_caps:
+                        self._run_before_switch(plan)
+                        switch_paused = True
+
+                    if dep_plan is not None and self._dependency_manager is not None:
+                        applied_deps = self._dependency_manager.apply_plan(dep_plan)
+
+                    final_descriptor, _, prev_entry = store.commit_upgrade(
+                        staged,
+                        manifest,
+                        source_kind=source_kind,
+                        source_location=source_location,
+                        source_ref=source_ref,
+                        installed_commit=commit,
+                        capability_versions=self._capability_versions(),
+                    )
+                    committed = True
                     updated_record, prev_generation = self._swap_descriptor_and_restart(
                         plugin_id,
                         final_descriptor,
-                        increment_epoch=False,
+                        increment_epoch=True,
+                        switch_already_paused=switch_paused,
                     )
                 except BaseException:
-                    prefix = _module_prefix_for(final_descriptor.plugin_class)
-                    if prefix:
-                        cleanup_plugin_modules(prefix)
-                    store.restore_previous_version(plugin_id, prev_entry)
+                    if final_descriptor is not None:
+                        prefix = _module_prefix_for(final_descriptor.plugin_class)
+                        if prefix:
+                            cleanup_plugin_modules(prefix)
+                    if committed:
+                        store.restore_previous_version(plugin_id, prev_entry)
+                    if applied_deps and dep_plan is not None and self._dependency_manager is not None:
+                        self._dependency_manager.rollback_plan(dep_plan)
+                    if switch_paused:
+                        self._run_on_switch_abort(plan)
                     raise
             finally:
                 if staging_root.exists():
@@ -1907,12 +1954,15 @@ class PluginManager:
             plugin_dir = store.plugin_directory(plugin_id)
             if plugin_dir is None or not plugin_dir.is_dir():
                 raise Rejected(Problem("not_found", "未找到可重载的插件源码目录"))
+            entry = store.list_entries().get(plugin_id)
+            strict_dir_name = entry is None or entry.source_kind != "dev_source"
             importlib.invalidate_caches()
             new_descriptor = store.load_staged_manifest_and_descriptor(
                 plugin_dir,
                 expected_plugin_id=plugin_id,
                 capability_versions=self._capability_versions(),
                 fresh_source=True,
+                require_matching_dir_name=strict_dir_name,
             )
             try:
                 updated_record, prev_generation = self._swap_descriptor_and_restart(
@@ -1975,6 +2025,12 @@ class PluginManager:
         返回重启后升级或回退核验产生的脱敏通知。
         """
         return self.store.upgrade_notices() if self.store is not None else ()
+
+    def clear_upgrade_notices(self) -> None:
+        """
+        清空重启依赖更新或自动回退产生的通知。
+        """
+        self._require_store().clear_upgrade_notices()
 
     def reload_epoch(self, plugin_id: str) -> int:
         """
@@ -2096,6 +2152,8 @@ class PluginManager:
                     if current is not None and current.state in ("available", "pending_config", "unselected"):
                         self.store.mark_restart_verified(plugin_id)
                         continue
+                    if entry.previous_packages and self._dependency_manager is not None:
+                        self._dependency_manager.restore_packages(entry.previous_packages)
                     if self.store.has_rollback(plugin_id):
                         prev_entry = (
                             InstalledPluginEntry(
@@ -2125,6 +2183,39 @@ class PluginManager:
                                     self._activate_plugin_on_start(
                                         plugin_id, self._records[plugin_id], tuple(requested)
                                     )
+                    else:
+                        self.store.uninstall(plugin_id)
+                        self.store.record_upgrade_notice(
+                            plugin_id,
+                            entry.version,
+                            f"重启后新安装的插件 {entry.version} 启动或加载失败，已自动清理",
+                        )
+                        self._classes.pop(plugin_id, None)
+                        self._epochs.pop(plugin_id, None)
+                        requested = selected_by_plugin.get(plugin_id, [])
+                        if requested:
+                            self._records[plugin_id] = PluginRecord(
+                                plugin_id=plugin_id,
+                                name=plugin_id,
+                                version=None,
+                                framework_version=None,
+                                state="not_found",
+                                reason=f"重启后新安装的插件 {entry.version} 启动或加载失败，已自动清理",
+                                dependencies=(),
+                                fields=(),
+                                capabilities={
+                                    cap_id: CapabilityStatus(
+                                        capability_id=cap_id,
+                                        declared_version=None,
+                                        state="unavailable",
+                                        selected=True,
+                                        reason="重启后新安装的插件加载或启动失败，已自动清理",
+                                    )
+                                    for cap_id in requested
+                                },
+                            )
+                        else:
+                            self._records.pop(plugin_id, None)
 
     def _build_candidate(
         self,
@@ -2809,6 +2900,12 @@ class PluginManager:
             ):
                 return dict(current_gen.normalized_config)
 
+            plan = PluginSwitchPlan(
+                replaced_plugins=(plugin_id,),
+                attached_capabilities={cap_id: (plugin_id,) for cap_id in requested_caps},
+            )
+            self._run_before_switch(plan)
+
             try:
                 candidate, cap_statuses = self._build_candidate(
                     plugin_id,
@@ -2818,18 +2915,16 @@ class PluginManager:
                     pre_normalized=normalized,
                 )
             except _CandidateBuildFailure as exc:
+                self._run_on_switch_abort(plan)
                 raise Rejected(Problem("read_failed", exc.reason)) from exc
+            except BaseException:
+                self._run_on_switch_abort(plan)
+                raise
 
-            plan = PluginSwitchPlan(
+            final_plan = PluginSwitchPlan(
                 replaced_plugins=(plugin_id,),
                 attached_capabilities={cap_id: (plugin_id,) for cap_id in candidate.selected_capabilities},
             )
-            try:
-                self._run_before_switch(plan)
-            except BaseException:
-                self._discard_candidate(candidate)
-                raise
-
             try:
                 persisted = self.settings.save_plugin_config(plugin_id, normalized)
             except BaseException as exc:
@@ -2840,7 +2935,7 @@ class PluginManager:
                 raise Rejected(Problem("read_failed", "保存插件配置失败，已保留原配置与运行实例")) from exc
 
             previous = self._promote_generation(candidate, cap_statuses)
-            self._run_on_switch(plan)
+            self._run_on_switch(final_plan)
         if previous is not None:
             self._retire_generation(previous)
         return persisted

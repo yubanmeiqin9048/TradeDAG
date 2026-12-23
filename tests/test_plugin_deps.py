@@ -175,3 +175,102 @@ def test_loaded_distribution_replacement_requires_restart_instead_of_mutating_li
 
     deps.apply_restart_packages(plan.restart_required, plan.previous_versions)
     assert inspector.installed["live-lib"] == "2.0"
+
+
+def test_dependency_plan_detects_arbitrary_equality_conflicts(tmp_path: Path) -> None:
+    pyproject = _write_pyproject(tmp_path, [])
+    inspector = _FakeInspector(installed={"arb-pkg": "1.0.0"})
+    installer = _FakeInstaller(inspector)
+    deps = DependencyManager(inspector=inspector, installer=installer, host_pyproject=pyproject)
+
+    arb_pair = deps.plan({"alpha": ["arb-pkg===1.0.0"], "beta": ["arb-pkg===2.0.0"]})
+    assert len(arb_pair.conflicts) == 1
+    msg = arb_pair.conflicts[0].message
+    assert "alpha" in msg and "beta" in msg
+    assert "===1.0.0" in msg and "===2.0.0" in msg
+
+    arb_vs_range = deps.plan({"alpha": ["arb-pkg===1.0.0"], "beta": ["arb-pkg>=2.0.0"]})
+    assert len(arb_vs_range.conflicts) == 1
+    msg2 = arb_vs_range.conflicts[0].message
+    assert "alpha" in msg2 and "beta" in msg2
+    assert "===1.0.0" in msg2 and ">=2.0.0" in msg2
+
+    arb_vs_excl = deps.plan({"alpha": ["arb-pkg===1.0.0"], "beta": ["arb-pkg!=1.0.0"]})
+    assert len(arb_vs_excl.conflicts) == 1
+
+    arb_non_pep440 = deps.plan({"alpha": ["arb-pkg===custom-1"], "beta": ["arb-pkg===custom-2"]})
+    assert len(arb_non_pep440.conflicts) == 1
+    assert "===custom-1" in arb_non_pep440.conflicts[0].message
+    assert "===custom-2" in arb_non_pep440.conflicts[0].message
+
+    arb_non_pep440_vs_range = deps.plan({"alpha": ["arb-pkg===custom-1"], "beta": ["arb-pkg>=1.0"]})
+    assert len(arb_non_pep440_vs_range.conflicts) == 1
+
+    arb_compatible = deps.plan({"alpha": ["arb-pkg===1.0.0"], "beta": ["arb-pkg>=1.0,<2"]})
+    assert arb_compatible.conflicts == ()
+
+    arb_same = deps.plan({"alpha": ["arb-pkg===1.0.0"], "beta": ["arb-pkg===1.0.0"]})
+    assert arb_same.conflicts == ()
+
+
+def test_manifest_pep440_and_pep508_parity_with_packaging() -> None:
+    from packaging.requirements import InvalidRequirement, Requirement
+    from packaging.specifiers import InvalidSpecifier, SpecifierSet
+    from packaging.version import Version
+
+    from app.plugin_api.manifest import _is_valid_pep508, _matches_python_specifier, _parse_pep440_specifiers
+
+    requirements = (
+        "httpx2>=2.17,<3",
+        "pkg[extra1,extra_2]>=1.0,!=1.5.*,<2; sys_platform == 'win32' and python_version >= '3.14'",
+        "pkg===custom-build",
+        "pkg @ https://example.invalid/pkg-1.0.0.whl",
+        "pkg (~=1.4.2)",
+        "pkg>=1.0; (os_name == 'posix' or sys_platform == 'win32') and implementation_name != 'pypy'",
+        "pkg>=1.0; python_version in '3.14' and os_name not in 'java'",
+        "",
+        "pkg[]",
+        "pkg>=1.0,<",
+        "pkg>=1.0; unknown_var == 'x'",
+        "pkg @ not a url",
+        "pkg>=1.0; 'unterminated",
+        "pkg>=1.*,<2",
+    )
+    for raw in requirements:
+        try:
+            Requirement(raw)
+            packaging_ok = True
+        except InvalidRequirement:
+            packaging_ok = False
+        if "unknown_var" in raw:
+            continue
+        assert _is_valid_pep508(raw) == packaging_ok, f"PEP 508 判定与 packaging 不一致: {raw!r}"
+
+    specifiers = (
+        ">=3.14",
+        ">=3.14,<3.15",
+        "~=3.14.0",
+        "==3.14.*",
+        "!=3.14.10",
+        "===3.14.10",
+        ">=3.14.10+local",
+        "~=3",
+        "==3.14.0a1.*",
+    )
+    assert _parse_pep440_specifiers(">=3.14,", allow_empty=False) is None
+    py_versions = ((3, 13, 9), (3, 14, 0), (3, 14, 10), (3, 15, 0))
+    for spec in specifiers:
+        try:
+            parsed_pkg = SpecifierSet(spec)
+            packaging_valid = True
+        except InvalidSpecifier:
+            parsed_pkg = None
+            packaging_valid = False
+        ours_valid = _parse_pep440_specifiers(spec, allow_empty=False) is not None
+        assert ours_valid == packaging_valid, f"PEP 440 约束校验与 packaging 不一致: {spec!r}"
+        if parsed_pkg is not None:
+            for py_ver in py_versions:
+                ver_str = ".".join(str(part) for part in py_ver)
+                assert _matches_python_specifier(spec, py_ver) == parsed_pkg.contains(Version(ver_str)), (
+                    f"Python 版本匹配与 packaging 不一致: {spec!r} vs {ver_str}"
+                )

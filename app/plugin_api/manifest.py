@@ -153,6 +153,18 @@ class _VersionClause:
     wildcard: bool
 
 
+def parse_semver(version: str) -> tuple[tuple[int, int, int], tuple[str, ...] | None] | None:
+    """
+    解析 SemVer 2.0.0 版本字符串为 `(主次修订三元组, 可选预发布标识元组)`，无效时返回 None。
+    """
+    match = _SEMVER_RE.fullmatch(version.strip())
+    if match is None:
+        return None
+    core = (int(match.group(1)), int(match.group(2)), int(match.group(3)))
+    prerelease = tuple(match.group(4).split(".")) if match.group(4) is not None else None
+    return core, prerelease
+
+
 def _parse_pep440_version(text: str) -> _ParsedVersion | None:
     stripped = text.strip()
     match = _PEP440_VERSION_RE.match(stripped)
@@ -429,12 +441,11 @@ def _is_valid_pep508(requirement: str) -> bool:
         if end_idx < 0:
             return False
         extras_text = rest[1:end_idx].strip()
-        if not extras_text:
-            return False
-        for extra in extras_text.split(","):
-            extra_name = extra.strip()
-            if _PEP508_NAME_RE.fullmatch(extra_name) is None:
-                return False
+        if extras_text:
+            for extra in extras_text.split(","):
+                extra_name = extra.strip()
+                if _PEP508_NAME_RE.fullmatch(extra_name) is None:
+                    return False
         rest = rest[end_idx + 1 :].lstrip()
     if not rest:
         return True
@@ -534,13 +545,14 @@ def parse_plugin_manifest(data: Mapping[str, Any], *, expected_plugin_id: str | 
     )
 
 
-def load_plugin_manifest(directory: Path) -> PluginManifest:
+def load_plugin_manifest(directory: Path, *, require_matching_dir_name: bool = True) -> PluginManifest:
     """
     在导入任何插件 Python 代码之前读取并校验 `<directory>/plugin.toml`。
 
     框架 v2 不再支持缺少 `plugin.toml` 的旧版类属性声明插件。
 
     :param directory: 插件源码目录路径。
+    :param require_matching_dir_name: 为真时要求 `plugin_id` 与目录名完全一致。
     :return: 不可变的插件静态清单。
     :raises PluginLoadError: 清单缺失、无法读取、TOML 无效或字段不符合 v2 契约时抛出。
     """
@@ -555,7 +567,7 @@ def load_plugin_manifest(directory: Path) -> PluginManifest:
         parsed = tomllib.loads(raw_text)
     except tomllib.TOMLDecodeError as exc:
         raise PluginLoadError("plugin.toml 不是有效的 TOML 文件") from exc
-    return parse_plugin_manifest(parsed, expected_plugin_id=directory.name)
+    return parse_plugin_manifest(parsed, expected_plugin_id=directory.name if require_matching_dir_name else None)
 
 
 def validate_manifest(

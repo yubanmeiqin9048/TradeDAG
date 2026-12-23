@@ -443,7 +443,8 @@ def test_before_switch_veto_aborts_switch_and_cleans_candidate() -> None:
         assert seen_plans and seen_plans[0].replaced_plugins == ("combo",)
         _assert_alpha(manager, "v1:SEC")
         assert settings.plugin_config("combo") == {"mode": "v1", "token": "SEC"}
-        assert "close:v2" in log
+        assert "init:v2" not in log
+        assert "start:v2" not in log
     finally:
         manager.close()
 

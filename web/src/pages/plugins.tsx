@@ -305,6 +305,10 @@ export function PluginsPage({
                 <PendingRestartBanner
                   pendingUpgrades={pendingUpgrades}
                   upgradeNotices={upgradeNotices}
+                  onNoticesCleared={(updated) => {
+                    overviewEpochRef.current += 1;
+                    commitQueryData<PluginsOverview>(queryClient, queryKeys.plugins.overview, updated);
+                  }}
                 />
 
                 <DeveloperBar

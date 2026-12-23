@@ -11,7 +11,7 @@ import os
 import shutil
 import sys
 from collections.abc import Generator, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from threading import RLock
 from time import monotonic, sleep
@@ -24,14 +24,14 @@ from app.plugin_api import (
     PluginIncompatibleError,
     PluginManifest,
     SystemClock,
+    cleanup_plugin_modules,
     format_plugin_failure,
     load_plugin_descriptor,
     load_plugin_manifest,
     validate_manifest,
 )
-from app.plugin_api.loading import cleanup_plugin_modules
 from app.plugin_deps import DependencyManager, DependencyPlan
-from app.plugin_sources import GitUpdateInfo, materialize_local
+from app.plugin_sources import GitUpdateInfo
 from contracts.boundaries import capture_untrusted
 from contracts.common import Problem, Rejected
 
@@ -76,6 +76,7 @@ class InstalledPluginEntry:
     latest_commit: str | None = None
     update_checked_at: str | None = None
     verify_after_restart: bool = False
+    previous_packages: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -239,6 +240,12 @@ def _parse_entry(plugin_id: str, item: Mapping[str, Any]) -> InstalledPluginEntr
     installed_at = item.get("installed_at")
     if not isinstance(version, str) or source_kind is None or not isinstance(installed_at, str):
         return None
+    raw_prev_pkgs = item.get("previous_packages")
+    prev_pkgs = (
+        {str(k): str(v) for k, v in raw_prev_pkgs.items() if isinstance(k, str) and isinstance(v, str)}
+        if isinstance(raw_prev_pkgs, dict)
+        else {}
+    )
     return InstalledPluginEntry(
         plugin_id=plugin_id,
         version=version,
@@ -257,6 +264,7 @@ def _parse_entry(plugin_id: str, item: Mapping[str, Any]) -> InstalledPluginEntr
         latest_commit=_opt_str(item, "latest_commit"),
         update_checked_at=_opt_str(item, "update_checked_at"),
         verify_after_restart=bool(item.get("verify_after_restart", False)),
+        previous_packages=prev_pkgs,
     )
 
 
@@ -278,6 +286,7 @@ def _serialize_entry(entry: InstalledPluginEntry) -> dict[str, Any]:
         "latest_commit": entry.latest_commit,
         "update_checked_at": entry.update_checked_at,
         "verify_after_restart": entry.verify_after_restart,
+        "previous_packages": dict(entry.previous_packages),
     }
 
 
@@ -626,9 +635,9 @@ class PluginStore:
         with self._store_lock(write=True):
             state = self._load_state_unlocked()
             entry = state.entries.get(plugin_id)
-            if entry is None or not entry.verify_after_restart:
+            if entry is None or (not entry.verify_after_restart and not entry.previous_packages):
                 return
-            state.entries[plugin_id] = replace(entry, verify_after_restart=False)
+            state.entries[plugin_id] = replace(entry, verify_after_restart=False, previous_packages={})
             self._save_state_unlocked(state)
 
     def has_rollback(self, plugin_id: str) -> bool:
@@ -678,12 +687,15 @@ class PluginStore:
         upgrade_target: str | None = None,
         dependency_plan: DependencyPlan | None = None,
         python_version: tuple[int, int, int] | None = None,
+        require_matching_dir_name: bool = True,
     ) -> LocalInstallPreview:
         """
         离线核验已物化暂存目录的 `plugin.toml`、兼容性、依赖状态与重复或跨 ID 冲突。
         """
         resolved = _resolve_source_dir(staged_directory)
-        loaded_manifest = capture_untrusted(lambda: load_plugin_manifest(resolved))
+        loaded_manifest = capture_untrusted(
+            lambda: load_plugin_manifest(resolved, require_matching_dir_name=require_matching_dir_name)
+        )
         if loaded_manifest.failure is not None:
             raise Rejected(Problem("invalid", format_plugin_failure(loaded_manifest.failure)))
         manifest = loaded_manifest.value
@@ -698,7 +710,7 @@ class PluginStore:
         env_check = capture_untrusted(
             lambda: validate_manifest(
                 manifest,
-                expected_plugin_id=resolved.name,
+                expected_plugin_id=resolved.name if require_matching_dir_name else None,
                 python_version=python_version,
             )
         )
@@ -725,6 +737,7 @@ class PluginStore:
                     resolved,
                     capability_versions=capability_versions,
                     python_version=python_version,
+                    require_matching_dir_name=require_matching_dir_name,
                 )
             )
             if descriptor_outcome.failure is not None:
@@ -782,26 +795,6 @@ class PluginStore:
             restart_packages=restart_pkgs,
         )
 
-    def preview_local(
-        self,
-        source_directory: Path,
-        *,
-        existing_ids: Mapping[str, str | None],
-        capability_versions: Mapping[str, int],
-        python_version: tuple[int, int, int] | None = None,
-    ) -> LocalInstallPreview:
-        """
-        离线核验本地插件目录的 `plugin.toml`、兼容性及重复安装状态；不复制文件也不调用 `start()`。
-        """
-        resolved = _resolve_source_dir(source_directory)
-        return self.preview_staged(
-            resolved,
-            source_kind="local",
-            existing_ids=existing_ids,
-            capability_versions=capability_versions,
-            python_version=python_version,
-        )
-
     def load_staged_manifest_and_descriptor(
         self,
         staged_directory: Path,
@@ -810,11 +803,14 @@ class PluginStore:
         capability_versions: Mapping[str, int],
         python_version: tuple[int, int, int] | None = None,
         fresh_source: bool = False,
+        require_matching_dir_name: bool = True,
     ) -> PluginDescriptor:
         """
         从暂存目录读取并校验 `plugin.toml` 及入口 `Plugin` 类；不修改安装目录。
         """
-        manifest_outcome = capture_untrusted(lambda: load_plugin_manifest(staged_directory))
+        manifest_outcome = capture_untrusted(
+            lambda: load_plugin_manifest(staged_directory, require_matching_dir_name=require_matching_dir_name)
+        )
         if manifest_outcome.failure is not None:
             raise Rejected(Problem("invalid", format_plugin_failure(manifest_outcome.failure)))
         manifest = manifest_outcome.value
@@ -826,7 +822,7 @@ class PluginStore:
         validation = capture_untrusted(
             lambda: validate_manifest(
                 manifest,
-                expected_plugin_id=staged_directory.name,
+                expected_plugin_id=staged_directory.name if require_matching_dir_name else None,
                 capability_versions=capability_versions,
                 python_version=python_version,
             )
@@ -840,6 +836,7 @@ class PluginStore:
                 capability_versions=capability_versions,
                 python_version=python_version,
                 fresh_source=fresh_source,
+                require_matching_dir_name=require_matching_dir_name,
             )
         )
         if loaded.failure is not None:
@@ -979,60 +976,6 @@ class PluginStore:
                     _remove_dir_if_exists(destination)
                 raise
 
-    def install_local(
-        self,
-        source_directory: Path,
-        *,
-        existing_ids: Mapping[str, str | None],
-        capability_versions: Mapping[str, int],
-        python_version: tuple[int, int, int] | None = None,
-    ) -> PluginDescriptor:
-        """
-        核验并将本地插件目录复制到工作台共享安装存储中，源目录保持原样不变。
-        """
-        resolved = _resolve_source_dir(source_directory)
-        if resolved == self.root or self.root.is_relative_to(resolved) or resolved.is_relative_to(self.root):
-            raise Rejected(Problem("invalid", "插件源目录不能与工作台安装目录重叠"))
-        manifest_outcome = capture_untrusted(lambda: load_plugin_manifest(resolved))
-        if manifest_outcome.failure is not None:
-            raise Rejected(Problem("invalid", format_plugin_failure(manifest_outcome.failure)))
-        manifest = manifest_outcome.value
-        assert manifest is not None
-        validation = capture_untrusted(
-            lambda: validate_manifest(
-                manifest,
-                expected_plugin_id=resolved.name,
-                capability_versions=capability_versions,
-                python_version=python_version,
-            )
-        )
-        if validation.failure is not None:
-            raise Rejected(Problem("invalid", format_plugin_failure(validation.failure)))
-
-        staging_root = self.root / f".staging_{manifest.plugin_id}_{uuid4().hex}"
-        try:
-            staged = materialize_local(resolved, staging_root)
-            descriptor = self.load_staged_manifest_and_descriptor(
-                staged,
-                capability_versions=capability_versions,
-                python_version=python_version,
-            )
-            _cleanup_descriptor(descriptor)
-            final_descriptor, _ = self.commit_install(
-                staged,
-                manifest,
-                source_kind="local",
-                source_location=None,
-                source_ref=None,
-                installed_commit=None,
-                existing_ids=existing_ids,
-                capability_versions=capability_versions,
-                python_version=python_version,
-            )
-            return final_descriptor
-        finally:
-            _remove_dir_if_exists(staging_root)
-
     def commit_upgrade(
         self,
         staged_directory: Path,
@@ -1144,7 +1087,7 @@ class PluginStore:
                 _move_dir(backup_path, destination)
             state = self._load_state_unlocked()
             if previous_entry is not None:
-                state.entries[plugin_id] = replace(previous_entry, verify_after_restart=False)
+                state.entries[plugin_id] = replace(previous_entry, verify_after_restart=False, previous_packages={})
             else:
                 state.entries.pop(plugin_id, None)
             state.active_transaction = None
@@ -1262,6 +1205,7 @@ class PluginStore:
                 capability_versions=capability_versions,
                 python_version=python_version,
                 fresh_source=True,
+                require_matching_dir_name=False,
             )
             plugin_id = descriptor.manifest.plugin_id
             already_installed, _ = self._existing_version(plugin_id, existing_ids, state.entries)
@@ -1341,9 +1285,10 @@ class PluginStore:
             if not state.pending_upgrades:
                 return ()
             pending_root = self._pending_root()
+            pending_items = list(state.pending_upgrades)
             applied: list[str] = []
             remaining: list[PendingPluginUpgrade] = []
-            for item in state.pending_upgrades:
+            for idx, item in enumerate(pending_items):
                 staged_dir = pending_root / item.staging_name
                 if not staged_dir.is_dir():
                     state.upgrade_notices.append(
@@ -1354,6 +1299,9 @@ class PluginStore:
                             created_at=self._clock.now().isoformat(),
                         )
                     )
+                    state.pending_upgrades = [*remaining, *pending_items[idx + 1 :]]
+                    state.upgrade_notices = state.upgrade_notices[-20:]
+                    self._save_state_unlocked(state)
                     continue
                 try:
                     deps_manager.apply_restart_packages(item.packages, item.previous_packages)
@@ -1367,61 +1315,116 @@ class PluginStore:
                         )
                     )
                     _remove_dir_if_exists(staged_dir)
+                    state.pending_upgrades = [*remaining, *pending_items[idx + 1 :]]
+                    state.upgrade_notices = state.upgrade_notices[-20:]
+                    self._save_state_unlocked(state)
                     continue
 
                 destination = self.root / item.plugin_id
                 backup_path = self._rollback_path(item.plugin_id)
                 prev_entry = state.entries.get(item.plugin_id)
-                if item.operation == "upgrade":
-                    if (prev_entry is not None and prev_entry.source_kind == "dev_source") or _is_git_checkout(
-                        destination
-                    ):
-                        state.upgrade_notices.append(
-                            UpgradeNotice(
-                                plugin_id=item.plugin_id,
-                                version=item.version,
-                                message="目标插件属于开发者源码或独立版本库，已取消覆盖",
-                                created_at=self._clock.now().isoformat(),
-                            )
+                if item.operation == "upgrade" and (
+                    (prev_entry is not None and prev_entry.source_kind == "dev_source") or _is_git_checkout(destination)
+                ):
+                    deps_manager.restore_packages(item.previous_packages)
+                    state.upgrade_notices.append(
+                        UpgradeNotice(
+                            plugin_id=item.plugin_id,
+                            version=item.version,
+                            message="目标插件属于开发者源码或独立版本库，已取消覆盖",
+                            created_at=self._clock.now().isoformat(),
                         )
-                        _remove_dir_if_exists(staged_dir)
-                        continue
-                    prev_version = prev_entry.version if prev_entry is not None else None
-                    if prev_version is None and destination.is_dir():
-                        old_manifest = capture_untrusted(lambda d=destination: load_plugin_manifest(d))
-                        if old_manifest.failure is None and old_manifest.value is not None:
-                            prev_version = old_manifest.value.version
-                    if destination.is_dir():
-                        _remove_dir_if_exists(backup_path)
-                        _move_dir(destination, backup_path)
-                    _move_dir(staged_dir, destination)
-                    state.entries[item.plugin_id] = InstalledPluginEntry(
-                        plugin_id=item.plugin_id,
-                        version=item.version,
-                        source_kind=item.source_kind,
-                        installed_at=self._clock.now().isoformat(),
-                        source_location=item.source_location,
-                        source_ref=item.source_ref,
-                        installed_commit=item.installed_commit,
-                        previous_version=prev_version,
-                        previous_source_kind=prev_entry.source_kind if prev_entry is not None else None,
-                        previous_source_location=prev_entry.source_location if prev_entry is not None else None,
-                        previous_source_ref=prev_entry.source_ref if prev_entry is not None else None,
-                        previous_commit=prev_entry.installed_commit if prev_entry is not None else None,
-                        verify_after_restart=True,
                     )
-                else:
-                    _move_dir(staged_dir, destination)
-                    state.entries[item.plugin_id] = InstalledPluginEntry(
-                        plugin_id=item.plugin_id,
-                        version=item.version,
-                        source_kind=item.source_kind,
-                        installed_at=self._clock.now().isoformat(),
-                        source_location=item.source_location,
-                        source_ref=item.source_ref,
-                        installed_commit=item.installed_commit,
+                    _remove_dir_if_exists(staged_dir)
+                    state.pending_upgrades = [*remaining, *pending_items[idx + 1 :]]
+                    state.upgrade_notices = state.upgrade_notices[-20:]
+                    self._save_state_unlocked(state)
+                    continue
+
+                old_dir_backed_up = False
+                dest_installed = False
+                state.active_transaction = ActiveTransaction(
+                    kind=item.operation,
+                    plugin_id=item.plugin_id,
+                    backup_name=(item.plugin_id if item.operation == "upgrade" and destination.is_dir() else None),
+                    started_at=self._clock.now().isoformat(),
+                )
+                self._save_state_unlocked(state)
+                try:
+                    if item.operation == "upgrade":
+                        prev_version = prev_entry.version if prev_entry is not None else None
+                        if prev_version is None and destination.is_dir():
+                            old_manifest = capture_untrusted(lambda d=destination: load_plugin_manifest(d))
+                            if old_manifest.failure is None and old_manifest.value is not None:
+                                prev_version = old_manifest.value.version
+                        if destination.is_dir():
+                            _remove_dir_if_exists(backup_path)
+                            _move_dir(destination, backup_path)
+                            old_dir_backed_up = True
+                        _move_dir(staged_dir, destination)
+                        dest_installed = True
+                        state.entries[item.plugin_id] = InstalledPluginEntry(
+                            plugin_id=item.plugin_id,
+                            version=item.version,
+                            source_kind=item.source_kind,
+                            installed_at=self._clock.now().isoformat(),
+                            source_location=item.source_location,
+                            source_ref=item.source_ref,
+                            installed_commit=item.installed_commit,
+                            previous_version=prev_version,
+                            previous_source_kind=prev_entry.source_kind if prev_entry is not None else None,
+                            previous_source_location=prev_entry.source_location if prev_entry is not None else None,
+                            previous_source_ref=prev_entry.source_ref if prev_entry is not None else None,
+                            previous_commit=prev_entry.installed_commit if prev_entry is not None else None,
+                            verify_after_restart=True,
+                            previous_packages=dict(item.previous_packages),
+                        )
+                    else:
+                        _move_dir(staged_dir, destination)
+                        dest_installed = True
+                        state.entries[item.plugin_id] = InstalledPluginEntry(
+                            plugin_id=item.plugin_id,
+                            version=item.version,
+                            source_kind=item.source_kind,
+                            installed_at=self._clock.now().isoformat(),
+                            source_location=item.source_location,
+                            source_ref=item.source_ref,
+                            installed_commit=item.installed_commit,
+                            verify_after_restart=True,
+                            previous_packages=dict(item.previous_packages),
+                        )
+                except OSError:
+                    recovered = True
+                    if item.operation == "upgrade":
+                        if old_dir_backed_up and backup_path.is_dir():
+                            if (dest_installed or destination.exists()) and not _is_git_checkout(destination):
+                                _remove_dir_if_exists(destination)
+                            try:
+                                if not destination.exists():
+                                    _move_dir(backup_path, destination)
+                            except OSError:
+                                recovered = False
+                    elif dest_installed and destination.exists() and not _is_git_checkout(destination):
+                        _remove_dir_if_exists(destination)
+                    deps_manager.restore_packages(item.previous_packages)
+                    state.upgrade_notices.append(
+                        UpgradeNotice(
+                            plugin_id=item.plugin_id,
+                            version=item.version,
+                            message="重启切换插件目录失败，已保留原版本并恢复先前依赖",
+                            created_at=self._clock.now().isoformat(),
+                        )
                     )
+                    if recovered:
+                        state.active_transaction = None
+                    remaining.extend(pending_items[idx + 1 :])
+                    break
+
+                state.active_transaction = None
                 applied.append(item.plugin_id)
+                state.pending_upgrades = [*remaining, *pending_items[idx + 1 :]]
+                state.upgrade_notices = state.upgrade_notices[-20:]
+                self._save_state_unlocked(state)
 
             state.pending_upgrades = remaining
             state.upgrade_notices = state.upgrade_notices[-20:]

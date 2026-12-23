@@ -81,7 +81,7 @@ class SourcePublicationService:
         :param uow: 工作台事务工作单元，仅在短事务内读写来源进度表。
         :param reader: 负责目录与单次外部观测的原始来源读取对象。
         :param plugin_id: 提供该能力的选股来源插件标识。
-        :param context: 发布进度配置摘要（secret 单向摘要且不含插件版本）。
+        :param context: 发布进度配置摘要（包含插件版本、重载代次、排序字段及 secret 单向摘要）。
         :param plugin_name: 插件显示名称；缺省时回退为 `plugin_id`。
         :param wait_seconds: 单个调用者每次等待共享在途读取的最大切片秒数。
         :param default_retry_seconds: 原始读取未提供建议下次检查时刻时的默认等待秒数。

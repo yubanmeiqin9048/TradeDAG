@@ -395,23 +395,6 @@ class PluginAdmin:
         self.manager.clear_plugin_secret(plugin_id, field_key)
         return self.config_view(plugin_id)
 
-    def preview_local_install(self, directory: str) -> PluginInstallPreview:
-        """
-        核验本地源码目录的 `plugin.toml` 清单、兼容性与重复安装状态；不复制文件也不调用 `start()`。
-        """
-        if not directory.strip():
-            raise Rejected(Problem("invalid", "插件源码目录不能为空"))
-        return self._preview_view(self.manager.preview_local_install(Path(directory)))
-
-    def install_local_plugin(self, directory: str) -> PluginView:
-        """
-        从本地源码目录安装插件到工作台共享存储；仅登记声明，不自动选用任何能力。
-        """
-        if not directory.strip():
-            raise Rejected(Problem("invalid", "插件源码目录不能为空"))
-        record = self.manager.install_local_plugin(Path(directory))
-        return self._plugin_view(record)
-
     def preview_install(
         self, request: PluginInstallRequest, *, upgrade_target: str | None = None
     ) -> PluginInstallPreview:
@@ -487,6 +470,13 @@ class PluginAdmin:
         检查全部 Git 来源插件的新版本标签并返回刷新后的插件总览。
         """
         self.manager.check_git_updates()
+        return self.overview()
+
+    def clear_notices(self) -> PluginsOverview:
+        """
+        清空重启依赖更新或自动回退产生的通知并返回刷新后的插件总览。
+        """
+        self.manager.clear_upgrade_notices()
         return self.overview()
 
     def set_developer_mode(self, enabled: bool) -> PluginsOverview:

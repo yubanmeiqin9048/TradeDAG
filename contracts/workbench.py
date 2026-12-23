@@ -461,6 +461,36 @@ class Unassigned(Form):
     differences: tuple[str, ...] = Field(description="待核对差异，受影响交易不得继续")
 
 
+class TerminalCheckView(Form):
+    """
+    终端连接过程中的单项检查结果，分别表达人工登录、账户身份核验与完整账户核对状态。
+    """
+
+    state: Literal["verified", "failed", "unverified", "pending"] = Field(
+        description="检查状态：已通过、失败、未核验或待执行"
+    )
+    reason: str | None = Field(default=None, description="脱敏后的检查说明；通过时为空")
+
+
+class TerminalSessionStatus(Form):
+    """
+    终端会话的连接、人工登录、绑定账户核验与完整账户核对状态，供插件页与状态接口统一展示恢复路径。
+    """
+
+    connection_state: Literal["unselected", "unavailable", "offline", "reconnecting", "connected", "blocked"] = Field(
+        description="终端连接状态：未选用、插件不可用、离线等待用户连接、自动重连中、已连接或身份/核对受阻"
+    )
+    login: TerminalCheckView = Field(description="终端运行与人工登录检查结果")
+    identity: TerminalCheckView = Field(description="绑定账户与交易日的身份核验结果")
+    reconciliation: TerminalCheckView = Field(description="完整账户核对（活动、资金、持仓、冻结）结果")
+    orders_blocked: bool = Field(description="当前是否阻止提交新委托；完整核对通过前固定为 true")
+    checked_at: datetime | None = Field(default=None, description="最近一次当前会话核对时间；尚未核对为空")
+    recovery_action: (
+        Literal["select_plugin", "configure_plugin", "check_login", "verify_account", "connect", "reconcile"] | None
+    ) = Field(default=None, description="建议用户执行的下一步恢复操作；已连接且核对通过时为空")
+    recovery_hint: str | None = Field(default=None, description="面向用户的下一步操作提示；正常时为空")
+
+
 class ServiceStatus(Form):
     """
     分别显示各项能力和内置服务的最新证据。插件启动状态和外部读取状态分开显示。
@@ -477,6 +507,10 @@ class ServiceStatus(Form):
     plugin_state: Literal["unselected", "unavailable", "partial", "available"] | None = Field(
         default=None,
         description="能力对应的插件加载与启动汇总状态；内置服务或尚未插件化的能力为空",
+    )
+    terminal_session: TerminalSessionStatus | None = Field(
+        default=None,
+        description="终端接入能力的登录、身份核验与完整核对细分状态；非终端能力或内置服务为空",
     )
 
 
@@ -541,36 +575,6 @@ class PluginView(Form):
     can_reload: bool = Field(default=False, description="当前开发者模式下是否允许手动重载源码及资源")
     reload_epoch: int = Field(default=0, description="当前运行代次的手动重载计数")
     is_managed: bool = Field(default=False, description="是否由工作台托管安装文件；直连源码与独立版本库受保护")
-
-
-class TerminalCheckView(Form):
-    """
-    终端连接过程中的单项检查结果，分别表达人工登录、账户身份核验与完整账户核对状态。
-    """
-
-    state: Literal["verified", "failed", "unverified", "pending"] = Field(
-        description="检查状态：已通过、失败、未核验或待执行"
-    )
-    reason: str | None = Field(default=None, description="脱敏后的检查说明；通过时为空")
-
-
-class TerminalSessionStatus(Form):
-    """
-    终端会话的连接、人工登录、绑定账户核验与完整账户核对状态，供插件页与状态接口统一展示恢复路径。
-    """
-
-    connection_state: Literal["unselected", "unavailable", "offline", "reconnecting", "connected", "blocked"] = Field(
-        description="终端连接状态：未选用、插件不可用、离线等待用户连接、自动重连中、已连接或身份/核对受阻"
-    )
-    login: TerminalCheckView = Field(description="终端运行与人工登录检查结果")
-    identity: TerminalCheckView = Field(description="绑定账户与交易日的身份核验结果")
-    reconciliation: TerminalCheckView = Field(description="完整账户核对（活动、资金、持仓、冻结）结果")
-    orders_blocked: bool = Field(description="当前是否阻止提交新委托；完整核对通过前固定为 true")
-    checked_at: datetime | None = Field(default=None, description="最近一次当前会话核对时间；尚未核对为空")
-    recovery_action: (
-        Literal["select_plugin", "configure_plugin", "check_login", "verify_account", "connect", "reconcile"] | None
-    ) = Field(default=None, description="建议用户执行的下一步恢复操作；已连接且核对通过时为空")
-    recovery_hint: str | None = Field(default=None, description="面向用户的下一步操作提示；正常时为空")
 
 
 class CapabilitySummaryView(Form):

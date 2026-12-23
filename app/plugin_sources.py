@@ -21,6 +21,7 @@ from urllib.parse import urlparse, urlunparse
 from uuid import uuid4
 
 from app.plugin_api import PLUGIN_MANIFEST_NAME, parse_plugin_manifest
+from app.plugin_api.manifest import parse_semver
 from contracts.common import Problem, Rejected
 
 DEFAULT_MAX_ZIP_BYTES = 50 * 1024 * 1024
@@ -32,11 +33,6 @@ _IGNORE_SUFFIXES = (".pyc", ".pyo")
 _ALLOWED_GIT_SCHEMES = frozenset({"https", "http", "ssh", "git", "file"})
 _SCP_STYLE_RE = re.compile(r"^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[A-Za-z0-9._/\-]+$")
 _REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/\-]{0,127}$")
-_SEMVER_RE = re.compile(
-    r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
-    r"(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?"
-    r"(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$"
-)
 
 
 class GitRunner(Protocol):
@@ -66,15 +62,6 @@ class GitUpdateInfo:
     latest_tag: str
     latest_version: str
     latest_commit: str
-
-
-def _parse_semver(version: str) -> tuple[tuple[int, int, int], tuple[str, ...] | None] | None:
-    match = _SEMVER_RE.fullmatch(version.strip())
-    if match is None:
-        return None
-    core = (int(match.group(1)), int(match.group(2)), int(match.group(3)))
-    prerelease = tuple(match.group(4).split(".")) if match.group(4) is not None else None
-    return core, prerelease
 
 
 def _compare_prerelease(left: tuple[str, ...] | None, right: tuple[str, ...] | None) -> int:
@@ -108,8 +95,8 @@ def compare_semver(left: str, right: str) -> int:
     :return: `left < right` 返回 `-1`，相等返回 `0`，`left > right` 返回 `1`。
     :raises ValueError: 任一版本不符合 SemVer 2.0.0 格式时抛出。
     """
-    parsed_left = _parse_semver(left)
-    parsed_right = _parse_semver(right)
+    parsed_left = parse_semver(left)
+    parsed_right = parse_semver(right)
     if parsed_left is None or parsed_right is None:
         raise ValueError("版本号不符合语义化版本规范")
     if parsed_left[0] != parsed_right[0]:
@@ -259,14 +246,14 @@ def find_latest_git_update(
     """
     if not current_version:
         return None
-    parsed_current = _parse_semver(current_version)
+    parsed_current = parse_semver(current_version)
     if parsed_current is None:
         return None
     include_prerelease = parsed_current[1] is not None
     best: GitUpdateInfo | None = None
     for tag_name, commit in runner.ls_remote_tags(repo_url):
         candidate_version = tag_name.removeprefix("v")
-        parsed_candidate = _parse_semver(candidate_version)
+        parsed_candidate = parse_semver(candidate_version)
         if parsed_candidate is None:
             continue
         if parsed_candidate[1] is not None and not include_prerelease:
@@ -409,7 +396,8 @@ def materialize_zip(
         wrapper = extract_root / non_empty_roots[0]
         if not (wrapper / PLUGIN_MANIFEST_NAME).is_file():
             raise Rejected(Problem("invalid", "ZIP 插件包缺少 plugin.toml"))
-        plugin_dir = staging_root / wrapper.name
+        plugin_id = _read_manifest_plugin_id(wrapper)
+        plugin_dir = staging_root / plugin_id
         if plugin_dir.exists():
             shutil.rmtree(plugin_dir, ignore_errors=True)
         wrapper.replace(plugin_dir)
@@ -432,8 +420,7 @@ def materialize_local(source_directory: Path, staging_root: Path) -> Path:
         raise Rejected(Problem("invalid", "插件源码目录不存在或不是有效目录"))
 
     raw_source = source_directory.expanduser()
-    for root, dirnames, filenames in os.walk(raw_source, followlinks=False):
-        root_path = Path(root)
+    for root_path, dirnames, filenames in raw_source.walk(follow_symlinks=False):
         dirnames[:] = [name for name in dirnames if not _should_ignore_name(name)]
         for name in (*dirnames, *filenames):
             if _should_ignore_name(name):
@@ -442,8 +429,9 @@ def materialize_local(source_directory: Path, staging_root: Path) -> Path:
             if entry.is_symlink():
                 raise Rejected(Problem("invalid", "本地插件目录不允许包含符号链接"))
 
+    plugin_id = _read_manifest_plugin_id(resolved)
     staging_root.mkdir(parents=True, exist_ok=True)
-    destination = staging_root / resolved.name
+    destination = staging_root / plugin_id
     if destination.exists():
         shutil.rmtree(destination, ignore_errors=True)
     ignore = shutil.ignore_patterns(

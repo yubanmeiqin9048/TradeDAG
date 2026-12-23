@@ -26,6 +26,7 @@ def _capability_service_status(
             checked_at=summary.checked_at,
             reason=summary.reason,
             plugin_state=summary.plugin_state,
+            terminal_session=summary.terminal_session if service == TERMINAL_CAPABILITY_ID else None,
         )
     return ServiceStatus(
         service=service,

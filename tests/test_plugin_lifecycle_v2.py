@@ -26,6 +26,7 @@ from app.plugin_api import (
     Plugin,
     PluginDescriptor,
     PluginManifest,
+    Problem,
     Quote,
     Rejected,
     Security,
@@ -527,7 +528,11 @@ def test_dependency_conflict_missing_install_loaded_restart_and_bootstrap_auto_r
         dep_pkg = next(p for p in overview["plugins"] if p["plugin_id"] == "dep_pkg")
         assert dep_pkg["version"] == "2.0.0"
         assert dep_pkg["state"] == "available"
+        assert inspector.installed["live-lib"] == "2.0"
         assert any("自动回退" in n["message"] for n in overview["upgrade_notices"])
+        cleared = http.delete("plugins/notices")
+        assert cleared.status_code == 200
+        assert cleared.json()["upgrade_notices"] == []
 
 
 def test_uninstall_keeps_or_deletes_config_preserves_references_and_distinguishes_empty_list(tmp_path: Path) -> None:
@@ -919,6 +924,43 @@ def test_launcher_restart_exit_code_75_loops_and_preserves_args_on_windows_and_l
     assert "TRADEDAG_LAUNCHER=1" in sh_text
     assert "75" in sh_text
     assert '"$@"' in sh_text
+    if sys.platform != "win32":
+        source = tmp_path / "sh_checkout"
+        source.mkdir()
+        launcher = source / "start-tradedag.sh"
+        shutil.copy2(ROOT / "start-tradedag.sh", launcher)
+        counter = tmp_path / "sh_runs.txt"
+        stub = (
+            "import sys\n"
+            "from pathlib import Path\n"
+            f"log = Path({str(counter)!r})\n"
+            "count = len(log.read_text(encoding='utf-8').splitlines()) if log.exists() else 0\n"
+            "with log.open('a', encoding='utf-8') as f:\n"
+            "    f.write(' '.join(sys.argv[1:]) + '\\n')\n"
+            "raise SystemExit(75 if count == 0 else 0)\n"
+        )
+        (source / "main.py").write_text(stub, encoding="utf-8")
+        from venv import EnvBuilder
+
+        EnvBuilder(with_pip=False).create(source / ".venv")
+        data_dir = tmp_path / "sh_data"
+        env = {
+            **os.environ,
+            "HOME": str(tmp_path / "sh_prof"),
+        }
+        completed = subprocess.run(
+            ["sh", str(launcher), "--data-dir", str(data_dir), "--port", "9124"],
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            encoding="utf-8",
+            timeout=15,
+            check=False,
+        )
+        assert completed.returncode == 0, completed.stdout + completed.stderr
+        lines = counter.read_text(encoding="utf-8").splitlines()
+        assert len(lines) == 2
+        assert lines[0] == lines[1] == f"--data-dir {data_dir} --port 9124"
 
 
 def test_main_releases_port_and_lock_and_returns_75_when_launcher_requests_restart(tmp_path: Path) -> None:
@@ -993,3 +1035,297 @@ raise SystemExit(main())
             if monotonic() >= deadline:
                 raise
             sleep(0.05)
+
+
+def test_restart_staged_first_install_failure_cleans_up_and_restores_previous_packages(tmp_path: Path) -> None:
+    store_root = tmp_path / "store"
+    data_dir = tmp_path / "data"
+    deps, inspector, _ = _make_deps(
+        tmp_path,
+        host_deps=(),
+        installed={"live-lib": "1.0.0"},
+        top_modules={"live-lib": frozenset({"live_lib"})},
+        loaded=frozenset({"live_lib"}),
+    )
+    broken_install_zip = _zip_b64(_source_plugin_files("new_bad", "1.0.0", deps=("live-lib>=2.0,<3",), fail_start=True))
+
+    with (
+        open_workbench(
+            data_dir,
+            port=9001,
+            clock=FakeClock(),
+            plugin_store_root=store_root,
+            dependency_manager=deps,
+            synchronous="OFF",
+        ) as app,
+        _client(app) as http,
+    ):
+        deferred = http.post("plugins/install", json={"source_kind": "zip", "content_base64": broken_install_zip})
+        assert deferred.status_code == 200
+        assert deferred.json()["status"] == "restart_required"
+
+    store = PluginStore(store_root, clock=SystemClock())
+    store.apply_pending_upgrades(deps)
+    assert inspector.installed["live-lib"] == "2.0"
+    assert store.list_entries()["new_bad"].verify_after_restart is True
+
+    broken_init = store_root / "new_bad" / "__init__.py"
+    broken_init.write_text("raise RuntimeError('boot_crash')\n", encoding="utf-8")
+
+    with (
+        open_workbench(
+            data_dir,
+            port=9001,
+            clock=FakeClock(),
+            plugin_store_root=store_root,
+            dependency_manager=deps,
+            synchronous="OFF",
+        ) as app,
+        _client(app) as http,
+    ):
+        overview = http.get("plugins").json()
+        assert all(p["plugin_id"] != "new_bad" for p in overview["plugins"])
+        assert not (store_root / "new_bad").exists()
+        assert "new_bad" not in store.list_entries()
+        assert inspector.installed["live-lib"] == "1.0.0"
+        assert any("已自动清理" in n["message"] for n in overview["upgrade_notices"])
+
+
+def test_boot_swap_oserror_restores_deps_records_notice_and_keeps_remaining_pending(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import app.plugin_store as plugin_store_mod
+
+    store_root = tmp_path / "store"
+    deps, inspector, _ = _make_deps(
+        tmp_path,
+        host_deps=(),
+        installed={"live-lib": "1.0.0"},
+        top_modules={"live-lib": frozenset({"live_lib"})},
+        loaded=frozenset({"live_lib"}),
+    )
+    store = PluginStore(store_root, clock=SystemClock())
+    src1 = _write_dir_plugin(tmp_path / "s1", "pkg_one", _source_plugin_files("pkg_one", "1.0.0"))
+    src2 = _write_dir_plugin(tmp_path / "s2", "pkg_two", _source_plugin_files("pkg_two", "1.0.0"))
+    m1 = plugin_store_mod.load_plugin_manifest(src1)
+    m2 = plugin_store_mod.load_plugin_manifest(src2)
+    store.stage_pending_upgrade(
+        src1,
+        m1,
+        operation="install",
+        source_kind="local",
+        source_location=None,
+        source_ref=None,
+        installed_commit=None,
+        packages=("live-lib>=2.0,<3",),
+        previous_packages={"live-lib": "1.0.0"},
+    )
+    store.stage_pending_upgrade(
+        src2,
+        m2,
+        operation="install",
+        source_kind="local",
+        source_location=None,
+        source_ref=None,
+        installed_commit=None,
+        packages=("live-lib>=2.0,<3",),
+        previous_packages={"live-lib": "1.0.0"},
+    )
+
+    real_move = plugin_store_mod._move_dir
+
+    def boom_move(src: Path, dst: Path) -> None:
+        if dst.name == "pkg_one":
+            raise OSError("simulated disk error")
+        real_move(src, dst)
+
+    monkeypatch.setattr(plugin_store_mod, "_move_dir", boom_move)
+    applied = store.apply_pending_upgrades(deps)
+    assert applied == ()
+    assert inspector.installed["live-lib"] == "1.0.0"
+    assert [p.plugin_id for p in store.pending_upgrades()] == ["pkg_two"]
+    assert any("失败" in n.message for n in store.upgrade_notices())
+
+
+def test_save_config_and_upgrade_veto_before_mutating_deps_files_or_starting_candidate(tmp_path: Path) -> None:
+    store_root = tmp_path / "store"
+    deps, inspector, installer = _make_deps(tmp_path, host_deps=())
+    start_marker = tmp_path / "started.txt"
+    files_v1 = _source_plugin_files("guard_src", "1.0.0", marker_text="v1")
+    files_v2 = _source_plugin_files("guard_src", "2.0.0", deps=("fresh-guard>=1.0",), marker_text="v2")
+    files_v2["__init__.py"] = files_v2["__init__.py"].replace(
+        "        self._src = _Src()",
+        f"        from pathlib import Path\n        Path({str(start_marker)!r}).write_text('started', encoding='utf-8')\n        self._src = _Src()",
+    )
+    src_v1 = _write_dir_plugin(tmp_path / "v1", "guard_src", files_v1)
+    src_v2 = _write_dir_plugin(tmp_path / "v2", "guard_src", files_v2)
+
+    from app.plugins import PluginManager
+    from tests.test_plugin_store import _MemorySettings
+
+    settings = _MemorySettings()
+    manager = PluginManager(settings, SystemClock(), install_root=store_root, dependency_manager=deps)
+    try:
+        manager.install_from_source("local", directory=str(src_v1))
+        manager.set_capability_selection("sources", ["guard_src"])
+
+        def veto(_plan: object) -> None:
+            raise Rejected(Problem("blocked", "终端忙"))
+
+        aborts: list[str] = []
+        manager.set_switch_hooks(before_switch=veto, on_switch_abort=lambda _plan: aborts.append("abort"))
+
+        with pytest.raises(Rejected) as cfg_exc:
+            manager.save_plugin_config("guard_src", {"endpoint": "https://changed.invalid"})
+        assert cfg_exc.value.problem.code == "blocked"
+        assert not start_marker.exists()
+
+        with pytest.raises(Rejected) as up_exc:
+            manager.upgrade_plugin("guard_src", "local", directory=str(src_v2))
+        assert up_exc.value.problem.code == "blocked"
+        assert installer.installed_calls == []
+        assert "fresh-guard" not in inspector.installed
+        guard_rec = manager.record("guard_src")
+        assert guard_rec is not None and guard_rec.version == "1.0.0"
+        assert not start_marker.exists()
+    finally:
+        manager.close()
+
+
+def test_install_and_upgrade_roll_back_applied_deps_when_commit_or_restart_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store_root = tmp_path / "store"
+    deps, inspector, _ = _make_deps(tmp_path, host_deps=(), installed={"shared-lib": "1.0.0"})
+    src_inst = _write_dir_plugin(
+        tmp_path / "inst",
+        "rb_inst",
+        _source_plugin_files("rb_inst", "1.0.0", deps=("new-inst-dep>=1.2",)),
+    )
+    src_v1 = _write_dir_plugin(
+        tmp_path / "v1",
+        "rb_up",
+        _source_plugin_files("rb_up", "1.0.0", deps=("shared-lib>=1.0",)),
+    )
+    src_v2_bad = _write_dir_plugin(
+        tmp_path / "v2",
+        "rb_up",
+        _source_plugin_files("rb_up", "2.0.0", deps=("shared-lib>=2.0", "new-up-dep>=1.5"), fail_start=True),
+    )
+
+    from app.plugins import PluginManager
+    from tests.test_plugin_store import _MemorySettings
+
+    settings = _MemorySettings()
+    manager = PluginManager(settings, SystemClock(), install_root=store_root, dependency_manager=deps)
+    try:
+        assert manager.store is not None
+        real_commit = manager.store.commit_install
+
+        def boom_commit(*args: object, **kwargs: object) -> object:
+            raise Rejected(Problem("read_failed", "disk full"))
+
+        monkeypatch.setattr(manager.store, "commit_install", boom_commit)
+        with pytest.raises(Rejected):
+            manager.install_from_source("local", directory=str(src_inst))
+        assert "new-inst-dep" not in inspector.installed
+
+        monkeypatch.setattr(manager.store, "commit_install", real_commit)
+        manager.install_from_source("local", directory=str(src_v1))
+        manager.set_capability_selection("sources", ["rb_up"])
+
+        with pytest.raises(Rejected):
+            manager.upgrade_plugin("rb_up", "local", directory=str(src_v2_bad))
+        assert "new-up-dep" not in inspector.installed
+        assert inspector.installed["shared-lib"] == "1.0.0"
+        rb_rec = manager.record("rb_up")
+        assert rb_rec is not None and rb_rec.version == "1.0.0"
+    finally:
+        manager.close()
+
+
+def test_same_version_upgrade_increments_reload_epoch_and_changes_digest(tmp_path: Path) -> None:
+    store_root = tmp_path / "store"
+    deps, _, _ = _make_deps(tmp_path, host_deps=())
+    src_a = _write_dir_plugin(tmp_path / "a", "same_ver", _source_plugin_files("same_ver", "1.0.0", marker_text="m1"))
+    src_b = _write_dir_plugin(tmp_path / "b", "same_ver", _source_plugin_files("same_ver", "1.0.0", marker_text="m2"))
+
+    from app.plugins import PluginManager
+    from tests.test_plugin_store import _MemorySettings
+
+    settings = _MemorySettings()
+    manager = PluginManager(settings, SystemClock(), install_root=store_root, dependency_manager=deps)
+    try:
+        manager.install_from_source("local", directory=str(src_a))
+        manager.set_capability_selection("sources", ["same_ver"])
+        epoch_before = manager.reload_epoch("same_ver")
+        digest_before = manager.config_digest("same_ver")
+
+        manager.upgrade_plugin("same_ver", "local", directory=str(src_b))
+        assert manager.reload_epoch("same_ver") == epoch_before + 1
+        assert manager.config_digest("same_ver") != digest_before
+    finally:
+        manager.close()
+
+
+def test_developer_mode_and_local_preview_allow_mismatched_folder_name(tmp_path: Path) -> None:
+    store_root = tmp_path / "store"
+    deps, _, _ = _make_deps(tmp_path, host_deps=())
+    checkout = _write_dir_plugin(
+        tmp_path / "dev",
+        "tradedag-custom_src",
+        _source_plugin_files("custom_src", "1.0.0", asset_text="asset-v1"),
+    )
+    wrong_installed = _write_dir_plugin(
+        store_root,
+        "wrong_folder_name",
+        _source_plugin_files("other_installed", "1.0.0"),
+    )
+    assert wrong_installed.is_dir()
+
+    from app.plugins import PluginManager
+    from tests.test_plugin_store import _MemorySettings
+
+    settings = _MemorySettings()
+    manager = PluginManager(settings, SystemClock(), install_root=store_root, dependency_manager=deps)
+    try:
+        wrong_rec = manager.record("wrong_folder_name")
+        assert wrong_rec is not None and wrong_rec.state == "load_failed"
+
+        preview = manager.preview_install_source("local", directory=str(checkout))
+        assert preview.plugin_id == "custom_src"
+        assert preview.can_install is True
+
+        manager.set_developer_mode(True)
+        loaded = manager.load_developer_source(checkout)
+        assert loaded.plugin_id == "custom_src"
+        assert loaded.state == "unselected"
+
+        (checkout / "assets" / "msg.txt").write_text("asset-v2", encoding="utf-8")
+        reloaded = manager.reload_plugin_sources("custom_src")
+        assert reloaded.plugin_id == "custom_src"
+    finally:
+        manager.close()
+
+
+def test_discover_directory_skips_import_when_zero_compatible_capabilities(tmp_path: Path) -> None:
+    store_root = tmp_path / "store"
+    canary = tmp_path / "imported_canary.txt"
+    files = _source_plugin_files("future_cap", "1.0.0", capabilities={"unknown_cap": 9})
+    files["__init__.py"] = (
+        f"from pathlib import Path\nPath({str(canary)!r}).write_text('ran', encoding='utf-8')\n" + files["__init__.py"]
+    )
+    _write_dir_plugin(store_root, "future_cap", files)
+
+    from app.plugins import PluginManager
+    from tests.test_plugin_store import _MemorySettings
+
+    settings = _MemorySettings()
+    manager = PluginManager(settings, SystemClock(), install_root=store_root)
+    try:
+        record = manager.record("future_cap")
+        assert record is not None
+        assert record.state == "incompatible"
+        assert not canary.exists()
+    finally:
+        manager.close()

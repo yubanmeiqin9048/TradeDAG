@@ -99,6 +99,8 @@ market = 3
 
 ### 离线检查工具说明
 
+`app/plugin_api` 仅依赖 Python 标准库（不引入 `packaging` 等第三方包），以确保离线契约检查在未安装额外依赖的环境中也能独立运行。
+
 `python -m app.plugin_api check <dir> [--config x.json]` 不调用 `start()`，也不连接外部系统或窗口。它会依次检查：
 
 1. `<dir>/plugin.toml` 存在、为合法 TOML、无未知顶层键且必填项完整；

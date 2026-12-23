@@ -896,8 +896,11 @@ def test_reexported_plugin_import_failure_preserves_dependencies_and_openapi_has
     schema = openapi_contract()
     paths = schema["paths"]
     assert "get" in paths["/api/workbench/plugins"]
-    assert "post" in paths["/api/workbench/plugins/install/local/preview"]
-    assert "post" in paths["/api/workbench/plugins/install/local"]
+    assert "post" in paths["/api/workbench/plugins/install/preview"]
+    assert "post" in paths["/api/workbench/plugins/install"]
+    assert "delete" in paths["/api/workbench/plugins/notices"]
+    assert "/api/workbench/plugins/install/local/preview" not in paths
+    assert "/api/workbench/plugins/install/local" not in paths
     assert "get" in paths["/api/workbench/plugins/{plugin_id}/config"]
     assert "put" in paths["/api/workbench/plugins/{plugin_id}/config"]
     assert "delete" in paths["/api/workbench/plugins/{plugin_id}/secrets/{field_key}"]

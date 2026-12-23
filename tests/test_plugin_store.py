@@ -183,7 +183,7 @@ def test_local_install_preview_and_install_copy_without_auto_select_or_start(tmp
         dependency_manager=_offline_deps(tmp_path),
     )
     try:
-        preview = manager.preview_local_install(source_dir)
+        preview = manager.preview_install_source("local", directory=str(source_dir))
         assert preview.plugin_id == "demo_local"
         assert preview.version == "1.2.0"
         assert preview.framework_version == 2
@@ -195,7 +195,9 @@ def test_local_install_preview_and_install_copy_without_auto_select_or_start(tmp
         assert not (store_root / "demo_local").exists()
         assert not marker.exists()
 
-        record = manager.install_local_plugin(source_dir)
+        outcome = manager.install_from_source("local", directory=str(source_dir))
+        assert outcome.status == "installed" and outcome.plugin is not None
+        record = outcome.plugin
         assert record.plugin_id == "demo_local"
         assert record.version == "1.2.0"
         assert record.framework_version == 2
@@ -216,8 +218,9 @@ def test_local_install_preview_and_install_copy_without_auto_select_or_start(tmp
         assert (source_dir / PLUGIN_MANIFEST_NAME).is_file()
         assert (source_dir / ".git").is_dir()
 
-        dup_preview = manager.preview_local_install(
-            _make_source_plugin(tmp_path / "downloads_v2", "demo_local", version="2.0.0")
+        dup_preview = manager.preview_install_source(
+            "local",
+            directory=str(_make_source_plugin(tmp_path / "downloads_v2", "demo_local", version="2.0.0")),
         )
         assert dup_preview.already_installed is True
         assert dup_preview.installed_version == "1.2.0"
@@ -225,7 +228,7 @@ def test_local_install_preview_and_install_copy_without_auto_select_or_start(tmp
         assert dup_preview.reason is not None and "升级" in dup_preview.reason
 
         with pytest.raises(Rejected) as conflict:
-            manager.install_local_plugin(tmp_path / "downloads_v2" / "demo_local")
+            manager.install_from_source("local", directory=str(tmp_path / "downloads_v2" / "demo_local"))
         assert conflict.value.problem.code == "reference_conflict"
         assert "升级" in conflict.value.problem.message
         existing_record = manager.record("demo_local")
@@ -252,17 +255,17 @@ def test_local_install_rejects_v1_incompatible_and_broken_plugins_without_pollut
 
     for invalid_dir in (v1_dir, broken_dir):
         with pytest.raises(Rejected) as exc:
-            store.install_local(invalid_dir, existing_ids={}, capability_versions=caps)
+            store.preview_staged(invalid_dir, source_kind="local", existing_ids={}, capability_versions=caps)
         assert exc.value.problem.code == "invalid"
         assert "CANARY_INSTALL_SECRET" not in exc.value.problem.message
 
     for incompatible_dir in (bad_fw_dir, bad_py_dir, bad_cap_dir):
-        preview = store.preview_local(incompatible_dir, existing_ids={}, capability_versions=caps)
+        preview = store.preview_staged(incompatible_dir, source_kind="local", existing_ids={}, capability_versions=caps)
         assert preview.compatible is False
         assert preview.can_install is False
         assert preview.reason is not None
         with pytest.raises(Rejected) as exc:
-            store.install_local(incompatible_dir, existing_ids={}, capability_versions=caps)
+            store.load_staged_manifest_and_descriptor(incompatible_dir, capability_versions=caps)
         assert exc.value.problem.code == "invalid"
 
     assert not (store_root / "legacy_v1").exists()
@@ -320,7 +323,17 @@ def test_store_recovers_interrupted_transaction_and_orphan_staging(tmp_path: Pat
     store_root = tmp_path / "store"
     src_v1 = _make_source_plugin(tmp_path / "src_v1", "rec_pkg", version="1.0.0")
     store = PluginStore(store_root, clock=SystemClock())
-    store.install_local(src_v1, existing_ids={}, capability_versions={"alpha": 1})
+    src_desc = store.load_staged_manifest_and_descriptor(src_v1, capability_versions={"alpha": 1})
+    store.commit_install(
+        src_v1,
+        src_desc.manifest,
+        source_kind="local",
+        source_location=None,
+        source_ref=None,
+        installed_commit=None,
+        existing_ids={},
+        capability_versions={"alpha": 1},
+    )
 
     backup_dir = store_root / ".rollback" / "rec_pkg"
     backup_dir.parent.mkdir(parents=True, exist_ok=True)

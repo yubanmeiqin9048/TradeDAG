@@ -720,6 +720,45 @@ class WorkbenchTerminal:
         except Rejected, ValueError:
             return self._e(order.order_id, day, ext, "unknown", "原单或成交未取得一致证据")
 
+    def _late_cancel_note(
+        self,
+        ref: ExternalOrderRef | None,
+        late_cancel: SendEvidence,
+        *,
+        terminal_fact: bool,
+    ) -> str:
+        if ref is None or late_cancel.reference != ref:
+            return "（迟到撤单回报与原单身份不一致，保留原单与预占）"
+        if late_cancel.status in ("accepted", "echo"):
+            return "（已收到迟到撤单回报）" if terminal_fact else "（已收到迟到撤单回报，不代表已撤余量）"
+        if late_cancel.status == "rejected":
+            return "（迟到撤单回报显示拒绝）"
+        return "（迟到撤单结果仍未确认）"
+
+    def _late_cancel_evidence(
+        self,
+        order_id: str,
+        day: date,
+        ext: str | None,
+        ref: ExternalOrderRef | None,
+        late_cancel: SendEvidence,
+        *,
+        require_match: bool,
+    ) -> OrderEvidence:
+        if ref is None or late_cancel.reference != ref:
+            if require_match:
+                raise Rejected(Problem("insufficient_evidence", "迟到撤单回报与原单身份不一致，保留原单与预占"))
+            return self._e(order_id, day, ext, "unknown", "迟到撤单回报与原单身份不一致，保留原单与预占")
+        if late_cancel.status in ("accepted", "echo"):
+            return self._e(order_id, day, ext, "accepted", "已收到迟到撤单回报，不代表已撤余量")
+        if late_cancel.status == "rejected":
+            if require_match:
+                raise Rejected(Problem("insufficient_evidence", "迟到撤单回报显示终端拒绝撤单，仍需核对原单"))
+            return self._e(order_id, day, ext, "unknown", "迟到撤单回报显示终端拒绝撤单，仍需核对原单")
+        if require_match:
+            raise Rejected(Problem("insufficient_evidence", "迟到撤单结果仍未确认，保留原单与预占"))
+        return self._e(order_id, day, ext, "unknown", "迟到撤单结果仍未确认，保留原单与预占")
+
     def order_evidence(
         self, order: Order, result: TerminalQueryResult, *, require_match: bool = False
     ) -> OrderEvidence:
@@ -738,6 +777,15 @@ class WorkbenchTerminal:
             query_ev = result.query
             original = query_ev.order
             if original is None or original.reference != ref or not self._matches(original, plan):
+                if result.late_cancel is not None:
+                    return self._late_cancel_evidence(
+                        order.order_id,
+                        day,
+                        ext,
+                        ref,
+                        result.late_cancel,
+                        require_match=require_match,
+                    )
                 if require_match:
                     if ref is None:
                         message = "原单缺少券商编号，且未取得可核实的迟到发送回报"
@@ -765,13 +813,20 @@ class WorkbenchTerminal:
                     )
                 )
             fact = _ORDER_STATUS_FACT[original.status]
+            source_reference = "终端委托及逐笔成交"
+            if result.late_cancel is not None:
+                source_reference += self._late_cancel_note(
+                    ref,
+                    result.late_cancel,
+                    terminal_fact=fact in ("filled", "remainder_cancelled", "rejected"),
+                )
             proof = OrderEvidence(
                 uuid4().hex,
                 order.order_id,
                 ext,
                 self.clock.now(),
                 day,
-                "终端委托及逐笔成交",
+                source_reference,
                 fact,
                 original.filled_quantity,
                 original.cancelled_quantity,

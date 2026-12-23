@@ -19,7 +19,7 @@ _PUBLICATION = TypeAdapter(Publication)
 
 def install_sources_tables(conn: Connection) -> None:
     """
-    在新工作台初始化事务内创建来源发布进度表，按 `plugin_id + 配置摘要 + 交易日 + 策略` 区分进度与快照。
+    在新工作台初始化事务内创建来源发布进度表，按 `plugin_id + 摘要(版本/重载代次/配置) + 交易日 + 策略` 区分进度与快照。
 
     :param conn: 初始化事务内的底层 SQLite 连接；本函数不提交事务。
     """
