@@ -15,7 +15,7 @@ from datetime import date, datetime
 from functools import partial
 from pathlib import Path
 from threading import Condition, Event, Lock, RLock, Thread
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, TypedDict, Unpack
 from uuid import uuid4
 
 from app.plugin_api import (
@@ -909,6 +909,14 @@ class _CandidateBuildFailure(RuntimeError):
         self.capability_statuses = capability_statuses
 
 
+class _SourceOptions(TypedDict, total=False):
+    directory: str | None
+    filename: str | None
+    content_base64: str | None
+    repo_url: str | None
+    ref: str | None
+
+
 class PluginManager:
     """
     通用插件管理器：以 `plugin.toml` 为唯一静态声明来源，支持整个插件为最小单位的原子热重载。
@@ -1131,6 +1139,7 @@ class PluginManager:
     ) -> None:
         if plugins is None:
             assert self.store is not None
+            disabled_checkouts, self._epochs = self.store.discovery_state()
             dev_entries = self.store.list_entries()
             for plugin_id, entry in sorted(dev_entries.items()):
                 if entry.source_kind != "dev_source" or not entry.source_location:
@@ -1162,7 +1171,7 @@ class PluginManager:
                 self.directory_error = "无法读取插件目录，请检查目录权限"
                 return
             for path in subdirs:
-                if path.name == "__pycache__" or path.name in self._records:
+                if path.name == "__pycache__" or path.name in self._records or path.name in disabled_checkouts:
                     continue
                 self._discover_directory(path)
         else:
@@ -1304,14 +1313,11 @@ class PluginManager:
         source_kind: ManagedSourceKind,
         *,
         staging_root: Path,
-        directory: str | None = None,
-        filename: str | None = None,
-        content_base64: str | None = None,
-        repo_url: str | None = None,
-        ref: str | None = None,
+        **source: Unpack[_SourceOptions],
     ) -> tuple[Path, str | None, str | None, str | None]:
         store = self._require_store()
         if source_kind == "local":
+            directory = source.get("directory")
             if not directory or not directory.strip():
                 raise Rejected(Problem("invalid", "插件源码目录不能为空"))
             resolved = Path(directory.strip()).expanduser()
@@ -1328,6 +1334,8 @@ class PluginManager:
             staged = materialize_local(resolved_abs, staging_root)
             return staged, None, None, None
         if source_kind == "zip":
+            filename = source.get("filename")
+            content_base64 = source.get("content_base64")
             if not content_base64:
                 raise Rejected(Problem("invalid", "ZIP 安装包内容不能为空"))
             raw_zip = decode_zip_base64(content_base64)
@@ -1335,6 +1343,8 @@ class PluginManager:
             safe_name = Path(filename).name if filename else None
             return staged, safe_name, None, None
         if source_kind == "git":
+            repo_url = source.get("repo_url")
+            ref = source.get("ref")
             if not repo_url or not repo_url.strip():
                 raise Rejected(Problem("invalid", "Git 仓库地址不能为空"))
             if not ref or not ref.strip():
@@ -1349,18 +1359,15 @@ class PluginManager:
         self,
         source_kind: ManagedSourceKind,
         *,
-        directory: str | None = None,
-        filename: str | None = None,
-        content_base64: str | None = None,
-        repo_url: str | None = None,
-        ref: str | None = None,
         upgrade_target: str | None = None,
+        **source: Unpack[_SourceOptions],
     ) -> LocalInstallPreview:
         """
         统一预览本地目录、ZIP 或 Git 来源的清单、兼容性、依赖冲突与重复安装状态；不修改运行环境。
         """
         store = self._require_store()
         if source_kind == "local" and upgrade_target is None:
+            directory = source.get("directory")
             if not directory or not directory.strip():
                 raise Rejected(Problem("invalid", "插件源码目录不能为空"))
             resolved = Path(directory.strip()).expanduser().resolve()
@@ -1386,11 +1393,7 @@ class PluginManager:
             staged, _, _, _ = self._materialize_source(
                 source_kind,
                 staging_root=staging_root,
-                directory=directory,
-                filename=filename,
-                content_base64=content_base64,
-                repo_url=repo_url,
-                ref=ref,
+                **source,
             )
             manifest_outcome = capture_untrusted(lambda: load_plugin_manifest(staged))
             if manifest_outcome.failure is not None:
@@ -1413,12 +1416,7 @@ class PluginManager:
     def install_from_source(
         self,
         source_kind: ManagedSourceKind,
-        *,
-        directory: str | None = None,
-        filename: str | None = None,
-        content_base64: str | None = None,
-        repo_url: str | None = None,
-        ref: str | None = None,
+        **source: Unpack[_SourceOptions],
     ) -> PluginOperationOutcome:
         """
         通过统一流程从本地目录、ZIP 或 Git 首次安装插件；不自动选用能力，已加载依赖需替换时等待重启。
@@ -1430,11 +1428,7 @@ class PluginManager:
                 staged, source_location, source_ref, commit = self._materialize_source(
                     source_kind,
                     staging_root=staging_root,
-                    directory=directory,
-                    filename=filename,
-                    content_base64=content_base64,
-                    repo_url=repo_url,
-                    ref=ref,
+                    **source,
                 )
                 descriptor = store.load_staged_manifest_and_descriptor(
                     staged,
@@ -1463,8 +1457,8 @@ class PluginManager:
                         source_location=source_location,
                         source_ref=source_ref,
                         installed_commit=commit,
-                        packages=dep_plan.restart_required,
-                        previous_packages=dep_plan.previous_versions,
+                        packages=dep_plan.restart_packages,
+                        previous_packages=dep_plan.rollback_versions,
                     )
                     joined = "、".join(dep_plan.restart_required)
                     return PluginOperationOutcome(
@@ -1521,6 +1515,8 @@ class PluginManager:
         if outcome.failure is None and outcome.value is not None:
             return True, False, dict(outcome.value)
         if _is_missing_required_secret(fields, saved):
+            if requested_caps and plugin_id in self._generations:
+                return False, True, None
             return True, True, None
         return False, False, None
 
@@ -1529,7 +1525,7 @@ class PluginManager:
         plugin_id: str,
         new_descriptor: PluginDescriptor,
         *,
-        increment_epoch: bool,
+        commit: Callable[[int], None],
         switch_already_paused: bool = False,
     ) -> tuple[PluginRecord, _PluginGeneration | None]:
         with self._lock:
@@ -1537,7 +1533,7 @@ class PluginManager:
             prev_class = self._classes.get(plugin_id)
             prev_epoch = self._epochs.get(plugin_id, 0)
             prev_generation = self._generations.get(plugin_id)
-            next_epoch = prev_epoch + 1 if increment_epoch else prev_epoch
+            next_epoch = prev_epoch + 1
             self._epochs[plugin_id] = next_epoch
             new_record = self._register_descriptor(new_descriptor, state="discovered")
 
@@ -1549,8 +1545,16 @@ class PluginManager:
                     self._records[plugin_id] = prev_record
                 self._epochs[plugin_id] = prev_epoch
 
+        def commit_switch() -> None:
+            try:
+                commit(next_epoch)
+            except BaseException:
+                restore_prev_metadata()
+                raise
+
         requested_caps = self._selected_capabilities_for(plugin_id)
         if not requested_caps:
+            commit_switch()
             unselected_caps = {
                 cap_id: (
                     replace(status, state="unselected", selected=False, reason=None)
@@ -1591,6 +1595,7 @@ class PluginManager:
                 except BaseException:
                     restore_prev_metadata()
                     raise
+            commit_switch()
             cap_statuses = dict(new_record.capabilities)
             for cap_id in requested_caps:
                 existing_cap = cap_statuses.get(cap_id)
@@ -1654,6 +1659,13 @@ class PluginManager:
             replaced_plugins=(plugin_id,),
             attached_capabilities={cap_id: (plugin_id,) for cap_id in candidate.selected_capabilities},
         )
+        try:
+            commit_switch()
+        except BaseException:
+            self._discard_candidate(candidate)
+            if paused_here:
+                self._run_on_switch_abort(plan)
+            raise
         promoted_prev = self._promote_generation(candidate, cap_statuses)
         self._run_on_switch(final_plan)
         with self._lock:
@@ -1663,12 +1675,7 @@ class PluginManager:
         self,
         plugin_id: str,
         source_kind: ManagedSourceKind,
-        *,
-        directory: str | None = None,
-        filename: str | None = None,
-        content_base64: str | None = None,
-        repo_url: str | None = None,
-        ref: str | None = None,
+        **source: Unpack[_SourceOptions],
     ) -> PluginOperationOutcome:
         """
         以同 `plugin_id` 升级已安装插件；校验配置与选用，失败自动恢复原版本，成功保留单步回退快照。
@@ -1688,11 +1695,7 @@ class PluginManager:
                 staged, source_location, source_ref, commit = self._materialize_source(
                     source_kind,
                     staging_root=staging_root,
-                    directory=directory,
-                    filename=filename,
-                    content_base64=content_base64,
-                    repo_url=repo_url,
-                    ref=ref,
+                    **source,
                 )
                 staged_descriptor = store.load_staged_manifest_and_descriptor(
                     staged,
@@ -1735,8 +1738,8 @@ class PluginManager:
                         source_location=source_location,
                         source_ref=source_ref,
                         installed_commit=commit,
-                        packages=dep_plan.restart_required,
-                        previous_packages=dep_plan.previous_versions,
+                        packages=dep_plan.restart_packages,
+                        previous_packages=dep_plan.rollback_versions,
                     )
                     joined = "、".join(dep_plan.restart_required)
                     return PluginOperationOutcome(
@@ -1753,8 +1756,6 @@ class PluginManager:
                 )
                 switch_paused = False
                 applied_deps: tuple[str, ...] = ()
-                committed = False
-                prev_entry: InstalledPluginEntry | None = None
                 final_descriptor: PluginDescriptor | None = None
                 try:
                     if requested_caps:
@@ -1764,7 +1765,7 @@ class PluginManager:
                     if dep_plan is not None and self._dependency_manager is not None:
                         applied_deps = self._dependency_manager.apply_plan(dep_plan)
 
-                    final_descriptor, _, prev_entry = store.commit_upgrade(
+                    with store.prepare_upgrade(
                         staged,
                         manifest,
                         source_kind=source_kind,
@@ -1772,21 +1773,18 @@ class PluginManager:
                         source_ref=source_ref,
                         installed_commit=commit,
                         capability_versions=self._capability_versions(),
-                    )
-                    committed = True
-                    updated_record, prev_generation = self._swap_descriptor_and_restart(
-                        plugin_id,
-                        final_descriptor,
-                        increment_epoch=True,
-                        switch_already_paused=switch_paused,
-                    )
+                    ) as (final_descriptor, commit_upgrade):
+                        updated_record, prev_generation = self._swap_descriptor_and_restart(
+                            plugin_id,
+                            final_descriptor,
+                            commit=commit_upgrade,
+                            switch_already_paused=switch_paused,
+                        )
                 except BaseException:
                     if final_descriptor is not None:
                         prefix = _module_prefix_for(final_descriptor.plugin_class)
                         if prefix:
                             cleanup_plugin_modules(prefix)
-                    if committed:
-                        store.restore_previous_version(plugin_id, prev_entry)
                     if applied_deps and dep_plan is not None and self._dependency_manager is not None:
                         self._dependency_manager.rollback_plan(dep_plan)
                     if switch_paused:
@@ -1795,9 +1793,8 @@ class PluginManager:
             finally:
                 if staging_root.exists():
                     shutil.rmtree(staging_root, ignore_errors=True)
-
-        if prev_generation is not None:
-            self._retire_generation(prev_generation)
+            if prev_generation is not None:
+                self._retire_generation(prev_generation)
         return PluginOperationOutcome(
             status="upgraded",
             plugin=updated_record,
@@ -1829,25 +1826,23 @@ class PluginManager:
             if not config_ok:
                 raise Rejected(Problem("invalid", "当前配置与上一版本不兼容，无法直接回退"))
 
-            final_descriptor, _, current_entry = store.commit_rollback(
+            with store.prepare_rollback(
                 plugin_id,
                 capability_versions=self._capability_versions(),
-            )
-            try:
-                updated_record, prev_generation = self._swap_descriptor_and_restart(
-                    plugin_id,
-                    final_descriptor,
-                    increment_epoch=True,
-                )
-            except BaseException:
-                prefix = _module_prefix_for(final_descriptor.plugin_class)
-                if prefix:
-                    cleanup_plugin_modules(prefix)
-                store.restore_previous_version(plugin_id, current_entry)
-                raise
-
-        if prev_generation is not None:
-            self._retire_generation(prev_generation)
+            ) as (final_descriptor, commit_rollback):
+                try:
+                    updated_record, prev_generation = self._swap_descriptor_and_restart(
+                        plugin_id,
+                        final_descriptor,
+                        commit=commit_rollback,
+                    )
+                except BaseException:
+                    prefix = _module_prefix_for(final_descriptor.plugin_class)
+                    if prefix:
+                        cleanup_plugin_modules(prefix)
+                    raise
+            if prev_generation is not None:
+                self._retire_generation(prev_generation)
         return PluginOperationOutcome(
             status="rolled_back",
             plugin=updated_record,
@@ -1896,6 +1891,7 @@ class PluginManager:
                         self._active_selections[cap_id] = remaining
 
             config_deleted = self.settings.delete_plugin_config(plugin_id) if delete_config else False
+            self._revoke_retiring_generations(plugin_id)
 
             with self._lock:
                 prev_generation = self._generations.pop(plugin_id, None)
@@ -1912,9 +1908,8 @@ class PluginManager:
             _, files_deleted = store.uninstall(plugin_id)
             if selected_caps:
                 self._run_on_switch(plan)
-
-        if prev_generation is not None:
-            self._retire_generation(prev_generation, revoke=True)
+            if prev_generation is not None:
+                self._retire_generation(prev_generation, revoke=True)
         return config_deleted, selected_caps, files_deleted
 
     def developer_mode(self) -> bool:
@@ -1968,15 +1963,15 @@ class PluginManager:
                 updated_record, prev_generation = self._swap_descriptor_and_restart(
                     plugin_id,
                     new_descriptor,
-                    increment_epoch=True,
+                    commit=partial(store.record_reload, plugin_id),
                 )
             except BaseException:
                 prefix = _module_prefix_for(new_descriptor.plugin_class)
                 if prefix:
                     cleanup_plugin_modules(prefix)
                 raise
-        if prev_generation is not None:
-            self._retire_generation(prev_generation)
+            if prev_generation is not None:
+                self._retire_generation(prev_generation)
         return updated_record
 
     def check_git_updates(self) -> dict[str, GitUpdateInfo | None]:
@@ -2508,6 +2503,12 @@ class PluginManager:
                     return True
         return False
 
+    def _revoke_retiring_generations(self, plugin_id: str) -> None:
+        with self._lock:
+            retiring = tuple(gen for gen in self._retiring_generations.values() if gen.plugin_id == plugin_id)
+        for generation in retiring:
+            self._revoke_generation(generation)
+
     def _revoke_generation(self, generation: _PluginGeneration) -> None:
         with generation.lock:
             if generation.revoked:
@@ -2936,8 +2937,8 @@ class PluginManager:
 
             previous = self._promote_generation(candidate, cap_statuses)
             self._run_on_switch(final_plan)
-        if previous is not None:
-            self._retire_generation(previous)
+            if previous is not None:
+                self._retire_generation(previous)
         return persisted
 
     def clear_plugin_secret(self, plugin_id: str, field_key: str) -> None:
@@ -2964,6 +2965,7 @@ class PluginManager:
                 raise Rejected(Problem("invalid", "指定字段不是可清空的敏感项"))
 
             self.settings.remove_plugin_config_key(plugin_id, field_key)
+            self._revoke_retiring_generations(plugin_id)
             requested_caps = self._selected_capabilities_for(plugin_id)
             if not requested_caps:
                 return
@@ -3020,6 +3022,26 @@ class PluginManager:
                 assert normalized_outcome.value is not None
                 normalized = dict(normalized_outcome.value)
                 try:
+                    self._run_before_switch(revoke_plan)
+                except Rejected as exc:
+                    with self._lock:
+                        self._active_configs[plugin_id] = copy.deepcopy(saved)
+                        self._records[plugin_id] = replace(
+                            record,
+                            state="start_failed",
+                            reason="敏感项已清空，" + exc.problem.message,
+                            capabilities={
+                                key: replace(status, state="unavailable", reason=exc.problem.message)
+                                if key in requested_caps
+                                else status
+                                for key, status in record.capabilities.items()
+                            },
+                        )
+                    self._run_on_switch(revoke_plan)
+                    if retired is not None:
+                        self._retire_generation(retired)
+                    raise
+                try:
                     candidate, cap_statuses = self._build_candidate(
                         plugin_id,
                         record,
@@ -3047,9 +3069,8 @@ class PluginManager:
                             attached_capabilities={cap_id: (plugin_id,) for cap_id in candidate.selected_capabilities},
                         )
                     )
-
-        if retired is not None:
-            self._retire_generation(retired, revoke=True)
+            if retired is not None:
+                self._retire_generation(retired, revoke=True)
 
     def _selection_ids_for(self, capability_id: str) -> tuple[str, ...]:
         spec = self.capabilities.get(capability_id)
@@ -3240,6 +3261,6 @@ class PluginManager:
                     lambda: self.settings.update_multiple_selection(capability_id, lambda _cur: requested),
                 )
 
-        for gen in to_retire:
-            self._retire_generation(gen)
+            for gen in to_retire:
+                self._retire_generation(gen)
         return result

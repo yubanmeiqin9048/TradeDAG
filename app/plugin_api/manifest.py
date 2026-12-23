@@ -267,10 +267,9 @@ def _clause_matches(candidate: _ParsedVersion, clause: _VersionClause) -> bool:
         return matched if op == "==" else not matched
     cand_key = _compare_key(candidate)
     targ_key = _compare_key(target)
-    if op == "==":
-        return cand_key == targ_key
-    if op == "!=":
-        return cand_key != targ_key
+    if op in ("==", "!="):
+        matched = cand_key == targ_key and (target.local is None or target.local == candidate.local)
+        return matched if op == "==" else not matched
     if op == "<":
         return cand_key < targ_key
     if op == "<=":

@@ -54,18 +54,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not 1 <= args.port <= 65535:
         parser.error("端口不合法")
 
+    default_store_root = Path(__file__).resolve().parent / "plugins"
+    try:
+        if apply_pending_plugin_upgrades(default_store_root):
+            if os.environ.get("TRADEDAG_LAUNCHER") == "1":
+                return RESTART_EXIT_CODE
+            _spawn_self(raw_argv)
+            return 0
+    except OSError, ValueError:
+        print("应用待重启插件更新失败，已继续尝试以原有版本启动。", file=sys.stderr)
+
     import uvicorn
 
     from app.events import ChangeFeed
     from app.host import open_workbench
     from contracts.errors import StorageUnavailable
     from storage.database import FormatError
-
-    default_store_root = Path(__file__).resolve().parent / "plugins"
-    try:
-        apply_pending_plugin_upgrades(default_store_root)
-    except OSError, ValueError:
-        print("应用待重启插件更新失败，已继续尝试以原有版本启动。", file=sys.stderr)
 
     feed = ChangeFeed()
     restart_requested = False

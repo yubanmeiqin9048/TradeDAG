@@ -259,6 +259,7 @@ def open_workbench(
         terminal = WorkbenchTerminal(db, clock, initial_terminal, store=ExecutionStore())
         stack.callback(terminal.close)
         paused_terminal_sessions: list[TerminalSession] = []
+        revoked_terminal: TerminalSession | None = None
 
         def _affects_terminal(plan: PluginSwitchPlan) -> bool:
             prev_term_id = active_terminal_state[0][0]
@@ -269,8 +270,13 @@ def open_workbench(
             )
 
         def before_plugin_switch(plan: PluginSwitchPlan) -> None:
+            nonlocal revoked_terminal
             if not _affects_terminal(plan):
                 return
+            if revoked_terminal is not None:
+                if revoked_terminal.has_in_flight_trade:
+                    raise Rejected(Problem("blocked", "原终端仍有未完成的下单或撤单调用，请等待原调用结束后重试"))
+                revoked_terminal = None
             current_session = terminal.session
             if current_session is None:
                 return
@@ -322,35 +328,42 @@ def open_workbench(
         reconciliation_wake = Event()
 
         def on_plugin_switch(plan: PluginSwitchPlan) -> None:
+            nonlocal revoked_terminal
             revoked = frozenset(plan.revoked_plugins)
-            current_sources = plugin_manager.active_selection(SOURCES_CAPABILITY_ID)
-            current_sources_ids = current_sources if isinstance(current_sources, tuple) else ()
-            if (
-                SOURCES_CAPABILITY_ID in plan.attached_capabilities
-                or SOURCES_CAPABILITY_ID in plan.removed_capabilities
-                or bool(revoked)
-                or current_sources_ids != active_sources_order[0]
-            ):
-                next_sources, next_releases, revoke_services = build_sources_snapshot(revoked_ids=revoked)
-                sources.swap(next_sources, releases=next_releases, revoke_services=revoke_services)
+            with sources.switch_lock:
+                current_sources = plugin_manager.active_selection(SOURCES_CAPABILITY_ID)
+                current_sources_ids = current_sources if isinstance(current_sources, tuple) else ()
+                if (
+                    SOURCES_CAPABILITY_ID in plan.attached_capabilities
+                    or SOURCES_CAPABILITY_ID in plan.removed_capabilities
+                    or bool(revoked)
+                    or current_sources_ids != active_sources_order[0]
+                ):
+                    next_sources, next_releases, revoke_services = build_sources_snapshot(revoked_ids=revoked)
+                    sources.swap(next_sources, releases=next_releases, revoke_services=revoke_services)
 
-            market_entry = plugin_manager.single_capability_entry(MARKET_CAPABILITY_ID)
-            next_market_id = market_entry[0] if market_entry is not None else None
-            next_market_gen = plugin_manager.active_generation(next_market_id) if next_market_id is not None else None
-            next_market_key = (next_market_id, next_market_gen.generation_id if next_market_gen is not None else None)
-            if (
-                MARKET_CAPABILITY_ID in plan.attached_capabilities
-                or MARKET_CAPABILITY_ID in plan.removed_capabilities
-                or next_market_key != active_market_state[0]
-            ):
-                prev_market_id = active_market_state[0][0]
-                next_market, next_acquire, resolved_key = build_market_service()
-                active_market_state[0] = resolved_key
-                market.swap(
-                    next_market,
-                    acquire=next_acquire,
-                    revoke_previous=(prev_market_id is not None and prev_market_id in revoked),
+                market_entry = plugin_manager.single_capability_entry(MARKET_CAPABILITY_ID)
+                next_market_id = market_entry[0] if market_entry is not None else None
+                next_market_gen = (
+                    plugin_manager.active_generation(next_market_id) if next_market_id is not None else None
                 )
+                next_market_key = (
+                    next_market_id,
+                    next_market_gen.generation_id if next_market_gen is not None else None,
+                )
+                if (
+                    MARKET_CAPABILITY_ID in plan.attached_capabilities
+                    or MARKET_CAPABILITY_ID in plan.removed_capabilities
+                    or next_market_key != active_market_state[0]
+                ):
+                    prev_market_id = active_market_state[0][0]
+                    next_market, next_acquire, resolved_key = build_market_service()
+                    active_market_state[0] = resolved_key
+                    market.swap(
+                        next_market,
+                        acquire=next_acquire,
+                        revoke_previous=(prev_market_id is not None and prev_market_id in revoked),
+                    )
 
             terminal_entry = plugin_manager.single_capability_entry(TERMINAL_CAPABILITY_ID)
             next_term_id = terminal_entry[0] if terminal_entry is not None else None
@@ -367,10 +380,12 @@ def open_workbench(
                 prev_term_id = active_terminal_state[0][0]
                 next_session, resolved_term_key = build_terminal_session()
                 active_terminal_state[0] = resolved_term_key
-                terminal.replace_session(
+                previous_session = terminal.replace_session(
                     next_session,
                     revoke_previous=(prev_term_id is not None and prev_term_id in revoked),
                 )
+                if previous_session is not None and previous_session.has_in_flight_trade:
+                    revoked_terminal = previous_session
                 collection.terminal_switched(
                     available=(next_session is not None),
                     was_connected=was_connected,

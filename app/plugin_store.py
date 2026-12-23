@@ -1,7 +1,3 @@
-"""
-工作台共享插件安装目录与登记表；管理多来源安装、升级、回退、卸载、待重启事务、恢复及开发者源码登记。
-"""
-
 from __future__ import annotations
 
 import contextlib
@@ -10,8 +6,9 @@ import json
 import os
 import shutil
 import sys
-from collections.abc import Generator, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from threading import RLock
 from time import monotonic, sleep
@@ -66,6 +63,7 @@ class InstalledPluginEntry:
     source_location: str | None = None
     source_ref: str | None = None
     installed_commit: str | None = None
+    backup_name: str | None = None
     previous_version: str | None = None
     previous_source_kind: InstallSourceKind | None = None
     previous_source_location: str | None = None
@@ -165,6 +163,8 @@ class _RegistryState:
     pending_upgrades: list[PendingPluginUpgrade]
     upgrade_notices: list[UpgradeNotice]
     active_transaction: ActiveTransaction | None
+    disabled_checkouts: set[str] = field(default_factory=set)
+    epochs: dict[str, int] = field(default_factory=dict)
 
 
 def _resolve_source_dir(source_directory: Path) -> Path:
@@ -254,6 +254,7 @@ def _parse_entry(plugin_id: str, item: Mapping[str, Any]) -> InstalledPluginEntr
         source_location=_opt_str(item, "source_location"),
         source_ref=_opt_str(item, "source_ref"),
         installed_commit=_opt_str(item, "installed_commit"),
+        backup_name=_opt_str(item, "backup_name"),
         previous_version=_opt_str(item, "previous_version"),
         previous_source_kind=_opt_source_kind(item, "previous_source_kind"),
         previous_source_location=_opt_str(item, "previous_source_location"),
@@ -276,6 +277,7 @@ def _serialize_entry(entry: InstalledPluginEntry) -> dict[str, Any]:
         "source_location": entry.source_location,
         "source_ref": entry.source_ref,
         "installed_commit": entry.installed_commit,
+        "backup_name": entry.backup_name,
         "previous_version": entry.previous_version,
         "previous_source_kind": entry.previous_source_kind,
         "previous_source_location": entry.previous_source_location,
@@ -415,8 +417,11 @@ class PluginStore:
     def _pending_root(self) -> Path:
         return self.root / _PENDING_DIR_NAME
 
-    def _rollback_path(self, plugin_id: str) -> Path:
-        return self._rollback_root() / plugin_id
+    def _rollback_path(self, name: str) -> Path:
+        return self._rollback_root() / name
+
+    def _new_backup(self, plugin_id: str) -> Path:
+        return self._rollback_root() / f"{uuid4().hex}_{plugin_id}"
 
     @contextlib.contextmanager
     def _store_lock(self, *, write: bool) -> Generator[None]:
@@ -481,7 +486,15 @@ class PluginStore:
                 parsed_notice = _parse_notice(item)
                 if parsed_notice is not None:
                     notices.append(parsed_notice)
+        disabled = raw.get("disabled_checkouts")
+        epochs = raw.get("epochs")
         return _RegistryState(
+            disabled_checkouts={key for key in disabled if isinstance(key, str)}
+            if isinstance(disabled, list)
+            else set(),
+            epochs={key: value for key, value in epochs.items() if type(value) is int and value >= 0}
+            if isinstance(epochs, dict)
+            else {},
             developer_mode=bool(raw.get("developer_mode", False)),
             entries=entries,
             pending_upgrades=pending_list,
@@ -494,6 +507,8 @@ class PluginStore:
         document = {
             "format": PLUGIN_REGISTRY_FORMAT,
             "developer_mode": state.developer_mode,
+            "disabled_checkouts": sorted(state.disabled_checkouts),
+            "epochs": state.epochs,
             "plugins": {pid: _serialize_entry(entry) for pid, entry in sorted(state.entries.items())},
             "pending_upgrades": [_serialize_pending(item) for item in state.pending_upgrades],
             "upgrade_notices": [
@@ -541,7 +556,11 @@ class PluginStore:
                         _remove_dir_if_exists(dest)
                 elif tx.kind in ("upgrade", "rollback") and backup is not None and backup.is_dir():
                     if dest.exists() and not _is_git_checkout(dest):
-                        _remove_dir_if_exists(dest)
+                        current = state.entries.get(tx.plugin_id)
+                        if tx.kind == "rollback" and current and tx.backup_name != tx.plugin_id:
+                            _move_dir(dest, self._rollback_path(current.backup_name or tx.plugin_id))
+                        else:
+                            _remove_dir_if_exists(dest)
                     if not dest.exists():
                         _move_dir(backup, dest)
                 state.active_transaction = None
@@ -561,8 +580,25 @@ class PluginStore:
                     if child.name not in active_pending_names and child.is_dir():
                         _remove_dir_if_exists(child)
 
+            backups = self._rollback_root()
+            if backups.is_dir():
+                retained = {entry.backup_name or key for key, entry in state.entries.items() if entry.previous_version}
+                for path in backups.iterdir():
+                    if path.name not in retained and path.is_dir() and not _is_git_checkout(path):
+                        _remove_dir_if_exists(path)
             if changed:
                 self._save_state_unlocked(state)
+
+    def discovery_state(self) -> tuple[set[str], dict[str, int]]:
+        with self._store_lock(write=False):
+            state = self._load_state_unlocked()
+            return state.disabled_checkouts, state.epochs
+
+    def record_reload(self, plugin_id: str, epoch: int) -> None:
+        with self._store_lock(write=True):
+            state = self._load_state_unlocked()
+            state.epochs[plugin_id] = epoch
+            self._save_state_unlocked(state)
 
     def developer_mode(self) -> bool:
         """
@@ -651,7 +687,7 @@ class PluginStore:
                 return False
             if entry.source_kind == "dev_source":
                 return False
-            return self._rollback_path(plugin_id).is_dir()
+            return self._rollback_path(entry.backup_name or plugin_id).is_dir()
 
     def plugin_directory(self, plugin_id: str) -> Path | None:
         """
@@ -920,8 +956,6 @@ class PluginStore:
 
             destination = self.root / manifest.plugin_id
             moved = False
-            registry_saved = False
-            previous_entries = dict(state.entries)
             state.active_transaction = ActiveTransaction(
                 kind="install",
                 plugin_id=manifest.plugin_id,
@@ -945,14 +979,6 @@ class PluginStore:
                     source_ref=source_ref,
                     installed_commit=installed_commit,
                 )
-                state.entries[manifest.plugin_id] = entry
-                state.active_transaction = None
-                try:
-                    self._save_state_unlocked(state)
-                    registry_saved = True
-                except OSError as exc:
-                    raise Rejected(Problem("read_failed", "保存插件安装登记表失败，请检查目录权限")) from exc
-
                 importlib.invalidate_caches()
                 final_outcome = capture_untrusted(
                     lambda: load_plugin_descriptor(
@@ -965,10 +991,17 @@ class PluginStore:
                     raise Rejected(Problem("invalid", format_plugin_failure(final_outcome.failure)))
                 descriptor = final_outcome.value
                 assert descriptor is not None
+                state.entries[manifest.plugin_id] = entry
+                state.disabled_checkouts.discard(manifest.plugin_id)
+                state.active_transaction = None
+                try:
+                    self._save_state_unlocked(state)
+                except OSError as exc:
+                    raise Rejected(Problem("read_failed", "保存插件安装登记表失败，请检查目录权限")) from exc
+
                 return descriptor, entry
             except BaseException:
-                if registry_saved:
-                    state.entries = previous_entries
+                state = self._load_state_unlocked()
                 state.active_transaction = None
                 with contextlib.suppress(OSError):
                     self._save_state_unlocked(state)
@@ -976,7 +1009,14 @@ class PluginStore:
                     _remove_dir_if_exists(destination)
                 raise
 
-    def commit_upgrade(
+    def _commit_version(self, state: _RegistryState, entry: InstalledPluginEntry, epoch: int) -> None:
+        state.entries[entry.plugin_id] = entry
+        state.epochs[entry.plugin_id] = epoch
+        state.active_transaction = None
+        self._save_state_unlocked(state)
+
+    @contextlib.contextmanager
+    def prepare_upgrade(
         self,
         staged_directory: Path,
         manifest: PluginManifest,
@@ -987,7 +1027,7 @@ class PluginStore:
         installed_commit: str | None,
         capability_versions: Mapping[str, int],
         python_version: tuple[int, int, int] | None = None,
-    ) -> tuple[PluginDescriptor, InstalledPluginEntry, InstalledPluginEntry | None]:
+    ) -> Generator[tuple[PluginDescriptor, Callable[[int], None]]]:
         """
         原子升级已安装插件并保留上一可用版本快照；若原为开发者直连源码或含独立 `.git`，绝不修改原目录。
         """
@@ -996,7 +1036,7 @@ class PluginStore:
             state = self._load_state_unlocked()
             prev_entry = state.entries.get(plugin_id)
             destination = self.root / plugin_id
-            backup_path = self._rollback_path(plugin_id)
+            backup_path = self._new_backup(plugin_id)
             old_dir_backed_up = False
             was_dev_or_git = (prev_entry is not None and prev_entry.source_kind == "dev_source") or _is_git_checkout(
                 destination
@@ -1015,13 +1055,12 @@ class PluginStore:
             state.active_transaction = ActiveTransaction(
                 kind="upgrade",
                 plugin_id=plugin_id,
-                backup_name=plugin_id if destination.is_dir() else None,
+                backup_name=backup_path.name if destination.is_dir() else None,
                 started_at=self._clock.now().isoformat(),
             )
             self._save_state_unlocked(state)
             try:
                 if destination.is_dir():
-                    _remove_dir_if_exists(backup_path)
                     _move_dir(destination, backup_path)
                     old_dir_backed_up = True
                 _move_dir(staged_directory, destination)
@@ -1033,6 +1072,7 @@ class PluginStore:
                     source_location=source_location,
                     source_ref=source_ref,
                     installed_commit=installed_commit,
+                    backup_name=backup_path.name,
                     previous_version=previous_version,
                     previous_source_kind=prev_entry.source_kind if prev_entry is not None else None,
                     previous_source_location=prev_entry.source_location if prev_entry is not None else None,
@@ -1044,9 +1084,6 @@ class PluginStore:
                     update_checked_at=prev_entry.update_checked_at if prev_entry is not None else None,
                     verify_after_restart=False,
                 )
-                state.entries[plugin_id] = entry
-                state.active_transaction = None
-                self._save_state_unlocked(state)
                 importlib.invalidate_caches()
                 final_descriptor = self.load_staged_manifest_and_descriptor(
                     destination,
@@ -1054,8 +1091,16 @@ class PluginStore:
                     capability_versions=capability_versions,
                     python_version=python_version,
                 )
-                return final_descriptor, entry, prev_entry
+
+                yield final_descriptor, partial(self._commit_version, state, entry)
+                if state.active_transaction is not None:
+                    raise RuntimeError("插件切换尚未验证")
+                if prev_entry and prev_entry.previous_version:
+                    _remove_dir_if_exists(self._rollback_path(prev_entry.backup_name or plugin_id))
             except BaseException:
+                state = self._load_state_unlocked()
+                if state.active_transaction is None:
+                    raise
                 if old_dir_backed_up and backup_path.is_dir():
                     _remove_dir_if_exists(destination)
                     _move_dir(backup_path, destination)
@@ -1077,7 +1122,9 @@ class PluginStore:
         将最近一次已提交升级或回退恢复至先前目录与登记记录；不修改数据目录配置与凭据。
         """
         with self._store_lock(write=True):
-            backup_path = self._rollback_path(plugin_id)
+            state = self._load_state_unlocked()
+            current = state.entries.get(plugin_id)
+            backup_path = self._rollback_path(current.backup_name if current and current.backup_name else plugin_id)
             destination = self.root / plugin_id
             if not backup_path.is_dir():
                 return False
@@ -1085,7 +1132,6 @@ class PluginStore:
                 _remove_dir_if_exists(destination)
             if not destination.exists():
                 _move_dir(backup_path, destination)
-            state = self._load_state_unlocked()
             if previous_entry is not None:
                 state.entries[plugin_id] = replace(previous_entry, verify_after_restart=False, previous_packages={})
             else:
@@ -1105,23 +1151,26 @@ class PluginStore:
         """
         在执行回退前加载并校验回退快照目录，不修改当前运行目录。
         """
-        backup_path = self._rollback_path(plugin_id)
+        entry = self.list_entries().get(plugin_id)
+        backup_path = self._rollback_path(entry.backup_name if entry and entry.backup_name else plugin_id)
         if not backup_path.is_dir():
             raise Rejected(Problem("not_found", "该插件没有可回退的上一可用版本"))
         return self.load_staged_manifest_and_descriptor(
             backup_path,
+            require_matching_dir_name=False,
             expected_plugin_id=plugin_id,
             capability_versions=capability_versions,
             python_version=python_version,
         )
 
-    def commit_rollback(
+    @contextlib.contextmanager
+    def prepare_rollback(
         self,
         plugin_id: str,
         *,
         capability_versions: Mapping[str, int],
         python_version: tuple[int, int, int] | None = None,
-    ) -> tuple[PluginDescriptor, InstalledPluginEntry, InstalledPluginEntry]:
+    ) -> Generator[tuple[PluginDescriptor, Callable[[int], None]]]:
         """
         将当前安装目录替换为保留的上一可用版本快照，并清除单步回退记录。
         """
@@ -1132,16 +1181,16 @@ class PluginStore:
                 raise Rejected(Problem("not_found", "该插件没有可回退的上一可用版本"))
             if current_entry.source_kind == "dev_source":
                 raise Rejected(Problem("unsupported", "开发者直连源码插件不支持托管回退"))
-            backup_path = self._rollback_path(plugin_id)
+            backup_path = self._rollback_path(current_entry.backup_name or plugin_id)
             destination = self.root / plugin_id
             if not backup_path.is_dir() or _is_git_checkout(destination):
                 raise Rejected(Problem("not_found", "未找到可回退的上一版本快照"))
 
-            temp_current = self.root / f".staging_rollback_{plugin_id}_{uuid4().hex}"
+            temp_current = self._new_backup(plugin_id)
             state.active_transaction = ActiveTransaction(
                 kind="rollback",
                 plugin_id=plugin_id,
-                backup_name=plugin_id,
+                backup_name=temp_current.name,
                 started_at=self._clock.now().isoformat(),
             )
             self._save_state_unlocked(state)
@@ -1161,10 +1210,6 @@ class PluginStore:
                     latest_commit=None,
                     update_checked_at=current_entry.update_checked_at,
                 )
-                state.entries[plugin_id] = rolled_entry
-                state.active_transaction = None
-                self._save_state_unlocked(state)
-                _remove_dir_if_exists(temp_current)
                 importlib.invalidate_caches()
                 final_descriptor = self.load_staged_manifest_and_descriptor(
                     destination,
@@ -1172,8 +1217,15 @@ class PluginStore:
                     capability_versions=capability_versions,
                     python_version=python_version,
                 )
-                return final_descriptor, rolled_entry, current_entry
+
+                yield final_descriptor, partial(self._commit_version, state, rolled_entry)
+                if state.active_transaction is not None:
+                    raise RuntimeError("插件切换尚未验证")
+                _remove_dir_if_exists(temp_current)
             except BaseException:
+                state = self._load_state_unlocked()
+                if state.active_transaction is None:
+                    raise
                 if temp_current.is_dir():
                     if destination.is_dir():
                         _move_dir(destination, backup_path)
@@ -1209,6 +1261,9 @@ class PluginStore:
             )
             plugin_id = descriptor.manifest.plugin_id
             already_installed, _ = self._existing_version(plugin_id, existing_ids, state.entries)
+            if plugin_id in state.disabled_checkouts and resolved == self.root / plugin_id:
+                state.disabled_checkouts.remove(plugin_id)
+                already_installed = False
             if already_installed:
                 _cleanup_descriptor(descriptor)
                 raise Rejected(Problem("reference_conflict", _DUPLICATE_ID_MESSAGE))
@@ -1244,7 +1299,13 @@ class PluginStore:
                     next_pending.append(item)
             state.pending_upgrades = next_pending
 
-            _remove_dir_if_exists(self._rollback_path(plugin_id))
+            if entry and entry.previous_version:
+                _remove_dir_if_exists(self._rollback_path(entry.backup_name or plugin_id))
+            if _is_git_checkout(self.root / plugin_id) or (
+                entry and entry.source_kind == "dev_source" and (self.root / plugin_id).is_dir()
+            ):
+                state.disabled_checkouts.add(plugin_id)
+                removed_entry = True
 
             deleted_files = False
             destination = self.root / plugin_id
@@ -1321,17 +1382,19 @@ class PluginStore:
                     continue
 
                 destination = self.root / item.plugin_id
-                backup_path = self._rollback_path(item.plugin_id)
+                backup_path = self._new_backup(item.plugin_id)
                 prev_entry = state.entries.get(item.plugin_id)
-                if item.operation == "upgrade" and (
-                    (prev_entry is not None and prev_entry.source_kind == "dev_source") or _is_git_checkout(destination)
+                if (
+                    (prev_entry is not None and prev_entry.source_kind == "dev_source")
+                    or _is_git_checkout(destination)
+                    or (item.operation == "install" and destination.exists())
                 ):
                     deps_manager.restore_packages(item.previous_packages)
                     state.upgrade_notices.append(
                         UpgradeNotice(
                             plugin_id=item.plugin_id,
                             version=item.version,
-                            message="目标插件属于开发者源码或独立版本库，已取消覆盖",
+                            message="目标目录已被占用或属于开发者源码，已取消覆盖",
                             created_at=self._clock.now().isoformat(),
                         )
                     )
@@ -1346,7 +1409,7 @@ class PluginStore:
                 state.active_transaction = ActiveTransaction(
                     kind=item.operation,
                     plugin_id=item.plugin_id,
-                    backup_name=(item.plugin_id if item.operation == "upgrade" and destination.is_dir() else None),
+                    backup_name=(backup_path.name if item.operation == "upgrade" and destination.is_dir() else None),
                     started_at=self._clock.now().isoformat(),
                 )
                 self._save_state_unlocked(state)
@@ -1358,7 +1421,6 @@ class PluginStore:
                             if old_manifest.failure is None and old_manifest.value is not None:
                                 prev_version = old_manifest.value.version
                         if destination.is_dir():
-                            _remove_dir_if_exists(backup_path)
                             _move_dir(destination, backup_path)
                             old_dir_backed_up = True
                         _move_dir(staged_dir, destination)
@@ -1371,6 +1433,7 @@ class PluginStore:
                             source_location=item.source_location,
                             source_ref=item.source_ref,
                             installed_commit=item.installed_commit,
+                            backup_name=backup_path.name,
                             previous_version=prev_version,
                             previous_source_kind=prev_entry.source_kind if prev_entry is not None else None,
                             previous_source_location=prev_entry.source_location if prev_entry is not None else None,
@@ -1421,6 +1484,9 @@ class PluginStore:
                     break
 
                 state.active_transaction = None
+                state.disabled_checkouts.discard(item.plugin_id)
+                if item.operation == "upgrade":
+                    state.epochs[item.plugin_id] = state.epochs.get(item.plugin_id, 0) + 1
                 applied.append(item.plugin_id)
                 state.pending_upgrades = [*remaining, *pending_items[idx + 1 :]]
                 state.upgrade_notices = state.upgrade_notices[-20:]

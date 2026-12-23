@@ -44,7 +44,9 @@ class WithoutOptionalPackages(importlib.abc.MetaPathFinder):
 
 sys.meta_path.insert(0, WithoutOptionalPackages())
 import app.host
-from main import main
+import main
+from pathlib import Path
+main.__file__ = str(Path.home() / "main.py")
 
 # 入口探针只验证宿主，不发现开发机本地插件；临时库关闭同步写盘。
 app.host.open_workbench = partial(app.host.open_workbench, plugins=(), synchronous="OFF")
@@ -57,7 +59,7 @@ def run_with_stop(server, *args, **kwargs):
     return run_server(server, *args, **kwargs)
 
 uvicorn.Server.run = run_with_stop
-sys.exit(main())
+sys.exit(main.main())
 """
     output_path = tmp_path / "server.log"
     with output_path.open("wb") as output:

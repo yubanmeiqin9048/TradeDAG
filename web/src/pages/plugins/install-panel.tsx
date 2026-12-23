@@ -17,7 +17,7 @@ import { Label } from "@/components/ui/label";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
 import { useAction } from "@/hooks/use-command";
-import { bytesToBase64 } from "@/lib/plugins";
+import { buildPluginRequest, bytesToBase64 } from "@/lib/plugins";
 
 type SourceTab = "zip" | "git" | "local";
 
@@ -47,23 +47,7 @@ export function PluginInstallCard({
   const installAction = useAction(api.installPlugin);
   const devLoadAction = useAction(api.loadDeveloperPluginSource);
 
-  const buildRequest = (): PluginInstallRequest | null => {
-    if (sourceTab === "zip") {
-      if (!zipFile) return null;
-      return { source_kind: "zip", filename: zipFile.filename, content_base64: zipFile.base64 };
-    }
-    if (sourceTab === "git") {
-      const url = repoUrl.trim();
-      const ref = gitRef.trim();
-      if (!url || !ref) return null;
-      return { source_kind: "git", repo_url: url, ref };
-    }
-    const dir = directory.trim();
-    if (!dir) return null;
-    return { source_kind: "local", directory: dir };
-  };
-
-  const request = buildRequest();
+  const request = buildPluginRequest({ sourceTab, zipFile, repoUrl, gitRef, directory });
   const requestKey = request ? JSON.stringify(request) : "";
   const activePreview = preview && previewKey === requestKey ? preview : null;
   const busy = previewAction.pending || installAction.pending || devLoadAction.pending;

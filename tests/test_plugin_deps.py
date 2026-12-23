@@ -252,6 +252,8 @@ def test_manifest_pep440_and_pep508_parity_with_packaging() -> None:
         "~=3.14.0",
         "==3.14.*",
         "!=3.14.10",
+        "==3.14.0+vendor",
+        "!=3.14.0+vendor",
         "===3.14.10",
         ">=3.14.10+local",
         "~=3",

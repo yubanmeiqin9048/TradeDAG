@@ -1,3 +1,4 @@
+from dataclasses import replace
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -231,7 +232,7 @@ def test_shared_store_isolates_data_dirs_and_backup_restore_handles_missing_plug
         )
         assert http.put("plugins/capabilities/sources", json={"plugin_ids": ["shared_src"]}).status_code == 200
 
-    db_a = WorkbenchDatabase.open(data_a)
+    db_a = replace(WorkbenchDatabase.open(data_a), synchronous="OFF")
     backups = Backups(db_a, Settings(db_a))
     backup = backups.create()
     backups.restore(backup.backup_id, str(restored_dir))

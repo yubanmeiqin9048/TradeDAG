@@ -427,3 +427,61 @@ def test_store_reads_legacy_v1_registry_and_protects_dev_source_worktree(tmp_pat
     assert (dev_dir / PLUGIN_MANIFEST_NAME).is_file()
     assert (dev_dir / ".git" / "HEAD").is_file()
     assert "dev_pkg" not in store.list_entries()
+
+
+@pytest.mark.parametrize("before_move", [True, False])
+def test_interrupted_third_version_restores_second_and_keeps_first_for_rollback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, before_move: bool
+) -> None:
+    import shutil
+
+    import app.plugin_store as storage
+    from app.plugin_api import load_plugin_manifest
+
+    root = tmp_path / "store"
+    snapshot = tmp_path / "crash"
+    manager = PluginManager(
+        _MemorySettings(),
+        SystemClock(),
+        capabilities=_registry(),
+        install_root=root,
+        dependency_manager=_offline_deps(tmp_path),
+    )
+    try:
+        first, second, third = [
+            _make_source_plugin(tmp_path / str(version), version=f"{version}.0.0") for version in (1, 2, 3)
+        ]
+        manager.install_from_source("local", directory=str(first))
+        manager.upgrade_plugin("demo_local", "local", directory=str(second))
+        move = storage._move_dir
+
+        def snapshot_move(src: Path, dst: Path) -> None:
+            if before_move and src == root / "demo_local":
+                shutil.copytree(root, snapshot, ignore=shutil.ignore_patterns(".store.lock"))
+            move(src, dst)
+
+        monkeypatch.setattr(storage, "_move_dir", snapshot_move)
+        assert manager.store is not None
+        staged = tmp_path / "stage" / "demo_local"
+        shutil.copytree(third, staged, ignore=shutil.ignore_patterns(".git"))
+        with manager.store.prepare_upgrade(
+            staged,
+            load_plugin_manifest(staged),
+            source_kind="local",
+            source_location=None,
+            source_ref=None,
+            installed_commit=None,
+            capability_versions={"alpha": 1},
+        ) as (_, commit):
+            if not before_move:
+                shutil.copytree(root, snapshot, ignore=shutil.ignore_patterns(".store.lock"))
+            commit(2)
+    finally:
+        manager.close()
+    recovered = PluginStore(snapshot)
+    recovered.recover_interrupted()
+    assert recovered.list_entries()["demo_local"].version == "2.0.0"
+    assert load_plugin_manifest(snapshot / "demo_local").version == "2.0.0"
+    assert (
+        recovered.load_rollback_descriptor("demo_local", capability_versions={"alpha": 1}).manifest.version == "1.0.0"
+    )

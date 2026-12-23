@@ -740,7 +740,10 @@ def test_terminal_in_flight_trade_vetoes_uninstall_and_multi_capability_memory_d
     class _ComboPlugin(Plugin):
         @classmethod
         def config_fields(cls) -> tuple[ConfigField, ...]:
-            return (ConfigField("account_id", "账户", "text", "账户", default="acc-1"),)
+            return (
+                ConfigField("account_id", "账户", "text", "账户", default="acc-1"),
+                ConfigField("token", "凭据", "secret", "访问凭据", required=False),
+            )
 
         @classmethod
         def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
@@ -792,6 +795,8 @@ def test_terminal_in_flight_trade_vetoes_uninstall_and_multi_capability_memory_d
         ) as app,
         _client(app) as http,
     ):
+        config_path = "plugins/combo_all/config"
+        assert http.put(config_path, json={"values": {"token": "old"}}).status_code == 200
         assert http.put("plugins/capabilities/terminal", json={"plugin_id": "combo_all"}).status_code == 200
         assert http.put("plugins/capabilities/market", json={"plugin_id": "combo_all"}).status_code == 200
         assert http.put("plugins/capabilities/sources", json={"plugin_ids": ["combo_all"]}).status_code == 200
@@ -817,9 +822,14 @@ def test_terminal_in_flight_trade_vetoes_uninstall_and_multi_capability_memory_d
             assert entered.wait(2)
             try:
                 assert http.put("plugins/capabilities/terminal", json={"plugin_id": None}).status_code == 409
+                assert http.delete("plugins/combo_all/secrets/token").status_code == 409
+                assert http.get(config_path).json()["secrets"]["token"] is False
+                assert app.state.execution.terminal.session is None
+                assert http.put(config_path, json={"values": {"token": "new"}}).status_code == 409
             finally:
                 release.set()
             assert fut.result(timeout=5).reference is not None
+            assert http.put(config_path, json={"values": {"token": "new"}}).status_code == 200
 
     store_dir = tmp_path / "term_store"
     term_zip = _zip_b64(
@@ -983,7 +993,9 @@ import time
 from threading import Event, Thread
 import uvicorn
 import app.host
-from main import main
+import main
+from pathlib import Path
+main.__file__ = str(Path.home() / "main.py")
 
 orig_open = app.host.open_workbench
 orig_run = uvicorn.Server.run
@@ -1010,7 +1022,7 @@ def wrapped_open(*args, **kwargs):
 
 uvicorn.Server.run = run_and_wait
 app.host.open_workbench = wrapped_open
-raise SystemExit(main())
+raise SystemExit(main.main())
 """
     proc = subprocess.run(
         [sys.executable, "-c", harness, "--data-dir", str(data_dir), "--port", str(port)],
@@ -1043,11 +1055,15 @@ def test_restart_staged_first_install_failure_cleans_up_and_restores_previous_pa
     deps, inspector, _ = _make_deps(
         tmp_path,
         host_deps=(),
-        installed={"live-lib": "1.0.0"},
+        installed={"live-lib": "1.0.0", "cold-lib": "1.0.0"},
         top_modules={"live-lib": frozenset({"live_lib"})},
         loaded=frozenset({"live_lib"}),
     )
-    broken_install_zip = _zip_b64(_source_plugin_files("new_bad", "1.0.0", deps=("live-lib>=2.0,<3",), fail_start=True))
+    broken_install_zip = _zip_b64(
+        _source_plugin_files(
+            "new_bad", "1.0.0", deps=("live-lib>=2.0,<3", "cold-lib>=2.0", "new-lib>=1.0"), fail_start=True
+        )
+    )
 
     with (
         open_workbench(
@@ -1066,7 +1082,7 @@ def test_restart_staged_first_install_failure_cleans_up_and_restores_previous_pa
 
     store = PluginStore(store_root, clock=SystemClock())
     store.apply_pending_upgrades(deps)
-    assert inspector.installed["live-lib"] == "2.0"
+    assert inspector.installed == {"live-lib": "2.0", "cold-lib": "2.0", "new-lib": "1.0"}
     assert store.list_entries()["new_bad"].verify_after_restart is True
 
     broken_init = store_root / "new_bad" / "__init__.py"
@@ -1087,7 +1103,7 @@ def test_restart_staged_first_install_failure_cleans_up_and_restores_previous_pa
         assert all(p["plugin_id"] != "new_bad" for p in overview["plugins"])
         assert not (store_root / "new_bad").exists()
         assert "new_bad" not in store.list_entries()
-        assert inspector.installed["live-lib"] == "1.0.0"
+        assert inspector.installed == {"live-lib": "1.0.0", "cold-lib": "1.0.0"}
         assert any("已自动清理" in n["message"] for n in overview["upgrade_notices"])
 
 
@@ -1263,7 +1279,18 @@ def test_same_version_upgrade_increments_reload_epoch_and_changes_digest(tmp_pat
 
         manager.upgrade_plugin("same_ver", "local", directory=str(src_b))
         assert manager.reload_epoch("same_ver") == epoch_before + 1
-        assert manager.config_digest("same_ver") != digest_before
+        after = manager.config_digest("same_ver")
+        assert after != digest_before
+        required = _zip_b64(_source_plugin_files("same_ver", "2.0.0", required_secret=True))
+        with pytest.raises(Rejected):
+            manager.upgrade_plugin("same_ver", "zip", content_base64=required)
+        assert manager.config_digest("same_ver") == after
+    finally:
+        manager.close()
+    manager = PluginManager(settings, SystemClock(), install_root=store_root, dependency_manager=deps)
+    try:
+        assert manager.config_digest("same_ver") == after
+        assert manager.reload_epoch("same_ver") == epoch_before + 1
     finally:
         manager.close()
 
@@ -1329,3 +1356,30 @@ def test_discover_directory_skips_import_when_zero_compatible_capabilities(tmp_p
         assert not canary.exists()
     finally:
         manager.close()
+
+
+def test_uninstall_git_checkout_survives_reopen(tmp_path: Path) -> None:
+    from app.plugins import PluginManager
+    from tests.test_plugin_store import _MemorySettings
+
+    checkout = _write_dir_plugin(tmp_path, "checkout", _source_plugin_files("checkout", "1.0.0"), with_git=True)
+    settings = _MemorySettings()
+    manager = PluginManager(settings, SystemClock(), install_root=tmp_path)
+    try:
+        manager.uninstall_plugin("checkout", delete_config=False)
+    finally:
+        manager.close()
+    manager = PluginManager(settings, SystemClock(), install_root=tmp_path)
+    try:
+        assert manager.record("checkout") is None
+        assert (checkout / ".git").exists()
+    finally:
+        manager.close()
+
+
+def test_main_hands_off_after_replacing_dependencies(monkeypatch: pytest.MonkeyPatch) -> None:
+    import main
+
+    monkeypatch.setenv("TRADEDAG_LAUNCHER", "1")
+    monkeypatch.setattr(main, "apply_pending_plugin_upgrades", lambda _: ("demo",))
+    assert main.main([]) == main.RESTART_EXIT_CODE

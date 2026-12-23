@@ -293,6 +293,10 @@ class SourcesRouter:
         self._lock = RLock()
         self._slot = _SourcesSlot(initial, tuple(releases))
 
+    @property
+    def switch_lock(self) -> RLock:
+        return self._lock
+
     def _acquire_slot(self) -> _SourcesSlot:
         with self._lock:
             slot = self._slot

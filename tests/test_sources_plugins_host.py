@@ -409,7 +409,7 @@ def test_version_bump_isolates_same_day_progress_while_same_version_and_config_r
         snap1 = _call(http, "GET", f"runs/{r1}/results")["items"][0]["inputs"][0]["input_id"]
         assert len(v1_calls) == 1
 
-    with WorkbenchDatabase.open(data_dir).read() as tx:
+    with replace(WorkbenchDatabase.open(data_dir), synchronous="OFF").read() as tx:
         publications = SourceStore().list_publications(tx)
     assert len(publications) == 1
     assert publications[0][0][0] == "alpha_src"
@@ -476,11 +476,11 @@ def test_version_bump_isolates_same_day_progress_while_same_version_and_config_r
         r1_history = _call(http, "GET", f"runs/{r1}/results")["items"][0]["inputs"][0]["input_id"]
         assert r1_history == snap1
 
-    with WorkbenchDatabase.open(data_dir).read() as tx:
+    with replace(WorkbenchDatabase.open(data_dir), synchronous="OFF").read() as tx:
         pubs_after_v2 = SourceStore().list_publications(tx)
     assert len(pubs_after_v2) == 2
 
-    Settings(WorkbenchDatabase.open(data_dir)).save_plugin_config(
+    Settings(replace(WorkbenchDatabase.open(data_dir), synchronous="OFF")).save_plugin_config(
         "alpha_src", {"mode": "standard", "token": "TOP_SECRET_ALPHA_V2"}
     )
     v2_new_cfg_calls: list[str] = []

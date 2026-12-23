@@ -1,7 +1,3 @@
-"""
-共享虚拟环境依赖解析模块：联合核对宿主与全部已安装插件约束，支持自动补齐、回滚与已加载库重启延后更新。
-"""
-
 from __future__ import annotations
 
 import contextlib
@@ -100,6 +96,14 @@ class DependencyPlan:
     restart_required: tuple[str, ...]
     conflicts: tuple[DependencyConflict, ...]
     previous_versions: Mapping[str, str]
+
+    @property
+    def restart_packages(self) -> tuple[str, ...]:
+        return (*self.to_install, *self.to_upgrade, *self.restart_required)
+
+    @property
+    def rollback_versions(self) -> dict[str, str]:
+        return {**self.previous_versions, **{_package_name_from_spec(spec): "" for spec in self.to_install}}
 
 
 @dataclass(frozen=True)
@@ -577,20 +581,13 @@ class DependencyManager:
         if plan.restart_required:
             joined = "、".join(plan.restart_required)
             raise Rejected(Problem("blocked", f"需要替换已加载的共享依赖（{joined}），请由用户发起重启以完成更新"))
-        installed_specs: list[str] = []
-        upgraded_pkgs: list[str] = []
         try:
             if plan.to_install:
                 self._installer.install(plan.to_install, upgrade=False)
-                installed_specs.extend(plan.to_install)
             if plan.to_upgrade:
                 self._installer.install(plan.to_upgrade, upgrade=True)
-                upgraded_pkgs.extend(_package_name_from_spec(spec) for spec in plan.to_upgrade)
         except BaseException:
-            self.restore_packages(
-                {pkg: plan.previous_versions[pkg] for pkg in upgraded_pkgs if pkg in plan.previous_versions},
-                remove_packages=[_package_name_from_spec(spec) for spec in installed_specs],
-            )
+            self.rollback_plan(plan)
             raise
         return (*plan.to_install, *plan.to_upgrade)
 
@@ -607,6 +604,7 @@ class DependencyManager:
         if restore_specs:
             with contextlib.suppress(Rejected):
                 self._installer.install(restore_specs, upgrade=True)
+        remove_packages = [*remove_packages, *(name for name, version in previous_packages.items() if not version)]
         if remove_packages:
             with contextlib.suppress(Rejected):
                 self._installer.uninstall(list(remove_packages))
@@ -615,15 +613,7 @@ class DependencyManager:
         """
         尽力回滚已按计划执行完成的共享依赖变更：将升级包恢复至先前版本，并卸载新增包。
         """
-        self.restore_packages(
-            {
-                pkg: plan.previous_versions[pkg]
-                for spec in plan.to_upgrade
-                for pkg in (_package_name_from_spec(spec),)
-                if pkg in plan.previous_versions
-            },
-            remove_packages=[_package_name_from_spec(spec) for spec in plan.to_install],
-        )
+        self.restore_packages(plan.rollback_versions)
 
     def apply_restart_packages(self, packages: Sequence[str], previous_packages: Mapping[str, str]) -> None:
         """

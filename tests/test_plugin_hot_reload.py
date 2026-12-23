@@ -416,10 +416,38 @@ def test_clear_required_secret_revokes_old_instance_enters_pending_config_and_au
         manager.close()
 
 
+@pytest.mark.parametrize("deselect", [True, False])
+def test_clear_revokes_all_pinned_generations_even_when_unselected(deselect: bool) -> None:
+    log: list[str] = []
+    settings = _MemorySettings(configs={"combo": {"mode": "v1", "token": "OLD"}}, singles={"alpha": "combo"})
+    manager = PluginManager(
+        settings,
+        SystemClock(),
+        capabilities=_registry(log),
+        plugins=(_desc(_make_combo_plugin(log), "combo", "1.0.0", {"alpha": 1}),),
+    )
+    handle = manager.active_generation("combo")
+    assert handle is not None
+    release = handle.acquire()
+    try:
+        pinned = manager.single_capability("alpha")
+        assert pinned is not None
+        manager.save_plugin_config("combo", {"mode": "v2"})
+        if deselect:
+            manager.set_capability_selection("alpha", None)
+        assert pinned.value() == "v1:OLD"
+        manager.clear_plugin_secret("combo", "token")
+        with pytest.raises(Rejected):
+            pinned.value()
+    finally:
+        release()
+        manager.close()
+
+
 def test_before_switch_veto_aborts_switch_and_cleans_candidate() -> None:
     log: list[str] = []
     seen_plans: list[PluginSwitchPlan] = []
-    cls = _make_combo_plugin(log)
+    cls = _make_combo_plugin(log, secret_required=False)
     settings = _MemorySettings(
         configs={"combo": {"mode": "v1", "token": "SEC"}},
         singles={"alpha": "combo"},
@@ -445,6 +473,14 @@ def test_before_switch_veto_aborts_switch_and_cleans_candidate() -> None:
         assert settings.plugin_config("combo") == {"mode": "v1", "token": "SEC"}
         assert "init:v2" not in log
         assert "start:v2" not in log
+        old = manager.single_capability("alpha")
+        assert old is not None
+        with pytest.raises(Rejected):
+            manager.clear_plugin_secret("combo", "token")
+        assert "token" not in settings.plugin_config("combo")
+        with pytest.raises(Rejected):
+            old.value()
+        assert log.count("start:v1") == 1
     finally:
         manager.close()
 

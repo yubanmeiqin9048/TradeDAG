@@ -4,6 +4,7 @@
 
 from collections import Counter
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import Decimal
@@ -342,14 +343,15 @@ def pin_providers(sources: Any, market: Any) -> tuple[Any, Any, Callable[[], Non
     """
     若来源或行情对象为路由器实例，固定当前代次实例并返回幂等释放回调。
     """
-    sources_lease = sources.pin() if isinstance(sources, SourcesRouter) else None
-    pinned_sources = sources_lease.value if sources_lease is not None else sources
-    try:
-        market_lease = market.pin() if isinstance(market, MarketRouter) else None
-    except BaseException:
-        if sources_lease is not None:
-            sources_lease.release()
-        raise
+    with sources.switch_lock if isinstance(sources, SourcesRouter) else nullcontext():
+        sources_lease = sources.pin() if isinstance(sources, SourcesRouter) else None
+        pinned_sources = sources_lease.value if sources_lease is not None else sources
+        try:
+            market_lease = market.pin() if isinstance(market, MarketRouter) else None
+        except BaseException:
+            if sources_lease is not None:
+                sources_lease.release()
+            raise
     pinned_market = market_lease.value if market_lease is not None else market
     released = False
     lock = Lock()

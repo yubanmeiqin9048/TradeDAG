@@ -1,7 +1,3 @@
-"""
-插件安装来源准备模块：统一将本地目录、ZIP 压缩包与 Git 仓库分支或标签物化至独立暂存目录。
-"""
-
 from __future__ import annotations
 
 import base64

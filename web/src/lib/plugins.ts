@@ -9,6 +9,7 @@ import type {
   PluginConfigUpdate,
   PluginConfigValue,
   PluginConfigView,
+  PluginInstallRequest,
   PluginView,
   ServiceStatus,
 } from "@/api/resources";
@@ -253,4 +254,32 @@ export function describeCapabilityService(service: ServiceStatus): {
   const pluginBadge = service.plugin_state ? CAPABILITY_PLUGIN_STATE[service.plugin_state] : null;
   const externalBadge = SERVICE_STATE[service.state];
   return { isPluginCapability, pluginBadge, externalBadge };
+}
+
+export function buildPluginRequest({
+  sourceTab,
+  zipFile,
+  repoUrl,
+  gitRef,
+  directory,
+}: {
+  sourceTab: PluginInstallRequest["source_kind"];
+  zipFile: { filename: string; base64: string } | null;
+  repoUrl: string;
+  gitRef: string;
+  directory: string;
+}): PluginInstallRequest | null {
+  if (sourceTab === "zip") {
+    if (!zipFile) return null;
+    return { source_kind: "zip", filename: zipFile.filename, content_base64: zipFile.base64 };
+  }
+  if (sourceTab === "git") {
+    const url = repoUrl.trim();
+    const ref = gitRef.trim();
+    if (!url || !ref) return null;
+    return { source_kind: "git", repo_url: url, ref };
+  }
+  const dir = directory.trim();
+  if (!dir) return null;
+  return { source_kind: "local", directory: dir };
 }
