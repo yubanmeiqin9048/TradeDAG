@@ -23,6 +23,8 @@ from app.plugin_api import PluginDescriptor, SystemClock
 from app.plugin_api.market import MARKET_CAPABILITY_ID, MarketCapability
 from app.plugin_api.sources import SOURCES_CAPABILITY_ID
 from app.plugin_api.terminal import TERMINAL_CAPABILITY_ID
+from app.plugin_deps import DependencyManager
+from app.plugin_sources import GitRunner
 from app.plugins import CapabilityRegistry, ManagedMarketReader, PluginManager, PluginSwitchPlan
 from contracts.boundaries import UntrustedBoundary, UntrustedFailure
 from contracts.common import BEIJING, Clock, Problem, Rejected
@@ -78,6 +80,11 @@ def open_workbench(
     plugin_directory: Path | None = None,
     plugin_store_root: Path | None = None,
     capabilities: CapabilityRegistry | None = None,
+    dependency_manager: DependencyManager | None = None,
+    git_runner: GitRunner | None = None,
+    on_restart_requested: Callable[[], None] | None = None,
+    auto_check_updates: bool = False,
+    update_check_interval: float = 3600.0,
     change_feed: ChangeFeed | None = None,
     scheduler_interval: float = 0.25,
     reconciliation_interval: float = 5.0,
@@ -105,6 +112,9 @@ def open_workbench(
             plugins=plugins,
             directory=plugin_directory,
             install_root=plugin_store_root,
+            dependency_manager=dependency_manager,
+            git_runner=git_runner,
+            on_restart_requested=on_restart_requested,
         )
         stack.callback(plugin_manager.close)
         source_store = SourceStore()
@@ -493,6 +503,24 @@ def open_workbench(
             stack.callback(worker.join)
             stack.callback(wake.set)
             stack.callback(stop.set)
+        if auto_check_updates and plugin_manager.store is not None:
+
+            def _check_updates_loop() -> None:
+                while not stop.is_set():
+                    with UntrustedBoundary(
+                        on_failure=lambda _: logger.warning("plugin.update_check_failed"),
+                        catch_system_exit=False,
+                    ):
+                        updates = plugin_manager.check_git_updates()
+                        if any(value is not None for value in updates.values()):
+                            feed.publish(("status",))
+                    stop.wait(update_check_interval)
+
+            updater = Thread(target=_check_updates_loop, name="workbench-plugin-updates", daemon=True)
+            updater.start()
+            stack.callback(updater.join, 1.0)
+            stack.callback(stop.set)
+
         app = create_app(
             workflows=workflows,
             watchlists=watchlists,

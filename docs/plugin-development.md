@@ -41,13 +41,17 @@ market = 3
 | `[capabilities]` | 是 | 非空表，键为能力 ID，值为非布尔正整数接口主版本 |
 | `dependencies` | 否 | PEP 508 依赖字符串数组（默认 `[]`），允许包含 `; sys_platform == 'win32'` 等环境标记 |
 
-## 安装、共享存储与数据目录隔离
+## 安装、升级、回退、卸载与共享存储
 
-安装记录与插件源码目录由工作台共享（位于 `plugins/<plugin_id>/` 与 `plugins/.registry.json`）；插件配置、敏感凭据、能力选用、工作流和交易数据按各数据目录独立保存（`workbench.json` 与 `workbench.sqlite3`）。切换数据目录或恢复备份时按 `plugin_id` 关联已安装插件，若对应插件未安装则保留引用并显示为 `not_found`（未发现／不可用）。
+安装记录、插件源码目录、单步回退快照、待重启升级队列及工作台级开发者模式开关由工作台共享（位于 `plugins/<plugin_id>/` 与 `plugins/.registry.json`）；插件配置、敏感凭据、能力选用、工作流和交易数据按各数据目录独立保存（`workbench.json` 与 `workbench.sqlite3`）。共享安装变更通过目录文件锁协调，启动时自动清理中断事务与无主暂存目录。切换数据目录或恢复备份时按 `plugin_id` 关联已安装插件，若对应插件未安装则保留引用并显示为 `not_found`（未发现／不可用）。
 
-### 从本地源码目录安装
+### 三种安装来源（ZIP / Git / 本地目录）
 
-1. 在宿主虚拟环境中安装插件所需依赖（如有），并先运行离线契约检查工具核验目录：
+三种来源共用同一套暂存物化、`plugin.toml` 静态清单与兼容性校验、联合依赖检查、安装与升级流程：
+
+1. **ZIP 上传**（`source_kind = "zip"`）：支持根层或单一顶层目录包含 `plugin.toml` 的压缩包；自动拒绝路径越界（zip-slip）、绝对路径、符号链接、加密条目、缺失 `plugin.toml` 与超限压缩包。
+2. **Git 仓库**（`source_kind = "git"`）：支持指定分支或标签，登记脱敏仓库地址、引用与完整提交 SHA；工作台定期自动检查语义化版本标签（`POST /api/workbench/plugins/updates/check`），升级始终由用户手动发起。
+3. **本地目录**（`source_kind = "local"`）：将本机插件源码目录复制到工作台共享目录 `plugins/<plugin_id>/`（保留原目录与 `.git` 不变）。离线检查命令如下：
 
    ```powershell
    .\.venv\Scripts\python.exe -m app.plugin_api check C:\路径\<plugin_id>
@@ -60,14 +64,30 @@ market = 3
    ./.venv/bin/python -m app.plugin_api check "/path/to/<plugin_id>" --config "/path/to/<plugin_id>.json"
    ```
 
-2. 打开 **设置 → 插件与终端**（`#/plugins`），在“安装本地插件”区域填写本机源码目录路径（目录名须与 `plugin.toml` 的 `plugin_id` 一致）：
-   - 点击 **预览检查**（`POST /api/workbench/plugins/install/local/preview`）：先校验清单、框架主版本、Python 要求、能力版本和重复安装状态，不复制文件、不调用 `start()`。
-   - 点击 **确认安装**（`POST /api/workbench/plugins/install/local`）：在暂存目录完成核验后复制到工作台共享目录 `plugins/<plugin_id>/`（保留原源码目录不变），登记为 **未选用**（`unselected`），不会自动接管任何能力。
-   - 若工作台已存在相同 `plugin_id`，安装请求将返回冲突（HTTP `409`）并引导使用同 ID 升级流程，原有版本、配置、选用与工作流引用保持不变。
-3. 首次安装完成后，即可提前编辑并保存插件共享配置；敏感项（`secret`）保存后仅显示“已设置／未设置”，留空或未提交保留原值，显式清空会立即移除已保存凭据并阻止后续调用继续使用旧值。
-4. 在对应能力（`terminal` 单选、`sources` 多选、`market` 单选）中显式选用该插件。保存配置、启用、停用与能力切换均立即以整个插件为单位原子生效；普通应用失败会恢复原配置与运行实例，缺少必需凭据的已选插件会进入 `pending_config`（待配置），补全保存后自动恢复。交易终端在人工登录后，可在终端运行区单击 **连接／重新连接**。
+4. 打开 **设置 → 插件与终端**（`#/plugins`），在“安装插件”区域选择来源并依次执行：
+   - **预览检查**（`POST /api/workbench/plugins/install/preview`）：校验清单、框架主版本、Python 要求、能力版本、联合依赖冲突、待重启依赖及重复安装状态，不写入安装目录、不调用 `start()`。
+   - **确认安装**（`POST /api/workbench/plugins/install`）：登记为 **未选用**（`unselected`），不会自动接管任何能力。
+   - 若工作台已存在相同 `plugin_id`，安装请求返回冲突（HTTP `409`）并引导转为同 ID 升级流程，原有版本、配置、选用与工作流引用保持不变。
 
-也可以直接将完整的插件目录放入 `plugins/<plugin_id>/` 后启动工作台，发现阶段使用与离线检查及本地安装完全一致的 v2 清单与导出校验。
+### 共享虚拟环境依赖与重启交接
+
+- 安装与升级前联合解析宿主 `pyproject.toml` 与全部已安装插件的 PEP 508 依赖约束（按当前平台计算环境标记）。
+- 发现冲突时立即拒绝变更并返回冲突双方来源与版本要求；已满足的依赖直接复用；缺少的依赖自动补齐，安装失败时回滚本次变更以保护现有环境。
+- 若更新需要替换当前进程已加载的第三方发行版模块，工作台不会就地篡改运行中模块，而是保留当前版本运行并将安装包暂存到待重启队列（响应 `status = "restart_required"`）。用户确认时机后点击 **重启并完成升级**（`POST /api/workbench/plugins/restart`），进程在关闭监听端口并释放数据目录锁后退出并返回专用重启退出码 `75`；`start-tradedag.cmd` / `start-tradedag.sh` 自动按原 `--data-dir` 与 `--port` 重新拉起工作台，并在导入任何插件代码前完成依赖替换与插件切换。
+
+### 升级、自动恢复、手动回退与卸载
+
+- **同 ID 升级**（`POST /api/workbench/plugins/{plugin_id}/upgrade`）：校验候选包 `plugin_id` 一致性、已有配置及已选能力（含终端在途原生交易保护）。升级或重启后启动核验失败时自动恢复原可用版本；升级成功后保留上一可用版本快照供 **单步手动回退**（`POST /api/workbench/plugins/{plugin_id}/rollback`）。
+- **回退与重装凭据保护**：版本回退与卸载保留配置后的重装均沿用当前数据目录的凭据状态，绝不恢复用户已显式清空的敏感项。
+- **卸载**（`DELETE /api/workbench/plugins/{plugin_id}?delete_config=false`）：停用该插件的全部能力、解除登记并移除工作台托管的安装文件与回退快照；默认保留当前数据目录配置（可通过 `delete_config=true` 显式删除）；始终保留工作流引用，调用已卸载或不可用来源时明确报错，不会与合法空名单混淆，也不会静默改用其他插件。
+
+### 开发者模式
+
+开发者模式是工作台级开关（`PUT /api/workbench/plugins/developer-mode`）。开启后：
+
+- 界面展示插件源码路径，并开放 **从本地源码直接加载**（`POST /api/workbench/plugins/developer/load`），直接在登记表中关联原目录而不复制文件。
+- 开放 **手动重载**（`POST /api/workbench/plugins/{plugin_id}/reload`）：即使版本号未变，也会绕过 `.pyc` 字节码缓存重新读取 `plugin.toml`、源码与资源文件，并以递增的重载代次切换运行实例，避免旧缓存掩盖修改。
+- 升级、回退与卸载均保护开发者直连源码目录及包含独立 `.git` 的目录，解除登记时绝不删除或覆盖开发者工作树。
 
 ## 热重载、隔离与生命周期
 

@@ -11,18 +11,25 @@ from pathlib import Path
 from typing import Any, Literal
 
 from app.plugin_api.terminal import TERMINAL_CAPABILITY_ID
-from app.plugins import CapabilitySpec, PluginManager, PluginRecord
+from app.plugin_store import LocalInstallPreview, PendingPluginUpgrade, UpgradeNotice
+from app.plugins import CapabilitySpec, PluginManager, PluginOperationOutcome, PluginRecord
 from contracts.common import Problem, Rejected
 from contracts.workbench import (
     CapabilitySummaryView,
     MultipleCapabilitySelection,
+    PendingPluginUpgradeView,
     PluginCapabilityView,
     PluginConfigFieldView,
     PluginConfigView,
     PluginInstallCapabilityView,
     PluginInstallPreview,
+    PluginInstallRequest,
+    PluginOperationResult,
     PluginsOverview,
+    PluginUninstallResult,
+    PluginUpgradeNoticeView,
     PluginView,
+    RestartRequestResult,
     SingleCapabilitySelection,
     TerminalCheckView,
     TerminalSessionStatus,
@@ -95,6 +102,29 @@ class PluginAdmin:
             for cap_id in ordered_ids
             for status in (record.capabilities[cap_id],)
         )
+        entry = self.manager.store_entry(record.plugin_id)
+        dev_mode = self.manager.developer_mode()
+        source_kind: Literal["local", "zip", "git", "dev_source", "directory", "memory"]
+        if entry is not None:
+            source_kind = entry.source_kind
+        elif self.manager.store is None:
+            source_kind = "memory"
+        else:
+            source_kind = "directory"
+        source_location: str | None = None
+        if source_kind == "git" and entry is not None:
+            source_location = entry.source_location
+        elif dev_mode:
+            if entry is not None and entry.source_location:
+                source_location = entry.source_location
+            elif self.manager.store is not None:
+                located = self.manager.store.plugin_directory(record.plugin_id)
+                source_location = str(located) if located is not None else None
+        checked_at = (
+            datetime.fromisoformat(entry.update_checked_at) if entry is not None and entry.update_checked_at else None
+        )
+        is_managed = source_kind in ("local", "zip", "git")
+        can_reload = dev_mode and self.manager.store is not None and record.state != "not_found"
         return PluginView(
             plugin_id=record.plugin_id,
             name=record.name,
@@ -106,6 +136,75 @@ class PluginAdmin:
             dependencies=record.dependencies,
             configurable=self.manager.is_configurable(record.plugin_id),
             capabilities=caps,
+            source_kind=source_kind,
+            source_location=source_location,
+            source_ref=entry.source_ref if entry is not None else None,
+            installed_commit=entry.installed_commit if entry is not None else None,
+            previous_version=entry.previous_version if entry is not None else None,
+            can_rollback=self.manager.has_rollback(record.plugin_id),
+            latest_version=entry.latest_version if entry is not None else None,
+            latest_tag=entry.latest_tag if entry is not None else None,
+            update_checked_at=checked_at,
+            can_reload=can_reload,
+            reload_epoch=self.manager.reload_epoch(record.plugin_id),
+            is_managed=is_managed,
+        )
+
+    def _pending_view(self, item: PendingPluginUpgrade) -> PendingPluginUpgradeView:
+        return PendingPluginUpgradeView(
+            plugin_id=item.plugin_id,
+            operation=item.operation,
+            version=item.version,
+            source_kind=item.source_kind,
+            packages=item.packages,
+            created_at=datetime.fromisoformat(item.created_at),
+        )
+
+    def _notice_view(self, item: UpgradeNotice) -> PluginUpgradeNoticeView:
+        return PluginUpgradeNoticeView(
+            plugin_id=item.plugin_id,
+            version=item.version,
+            message=item.message,
+            created_at=datetime.fromisoformat(item.created_at),
+        )
+
+    def _preview_view(self, preview: LocalInstallPreview) -> PluginInstallPreview:
+        return PluginInstallPreview(
+            plugin_id=preview.plugin_id,
+            name=preview.name,
+            version=preview.version,
+            framework_version=preview.framework_version,
+            requires_python=preview.requires_python,
+            capabilities=tuple(
+                PluginInstallCapabilityView(
+                    capability_id=cap.capability_id,
+                    declared_version=cap.declared_version,
+                    state=cap.state,
+                    reason=cap.reason,
+                )
+                for cap in preview.capabilities
+            ),
+            dependencies=preview.dependencies,
+            compatible=preview.compatible,
+            already_installed=preview.already_installed,
+            installed_version=preview.installed_version,
+            can_install=preview.can_install,
+            reason=preview.reason,
+            source_kind=preview.source_kind,
+            dependency_conflicts=preview.dependency_conflicts,
+            dependencies_to_install=preview.dependencies_to_install,
+            restart_packages=preview.restart_packages,
+        )
+
+    def _outcome_view(self, outcome: PluginOperationOutcome) -> PluginOperationResult:
+        return PluginOperationResult(
+            status=outcome.status,
+            plugin=self._plugin_view(outcome.plugin) if outcome.plugin is not None else None,
+            pending_upgrade=(
+                self._pending_view(outcome.pending_upgrade) if outcome.pending_upgrade is not None else None
+            ),
+            installed_dependencies=outcome.installed_dependencies,
+            message=outcome.message,
         )
 
     def _capability_summary(self, spec: CapabilitySpec[Any]) -> CapabilitySummaryView:
@@ -237,14 +336,19 @@ class PluginAdmin:
 
     def overview(self) -> PluginsOverview:
         """
-        返回全部已发现或已选用插件及已注册能力的完整管理快照。
+        返回全部已发现或已选用插件、能力汇总、开发者模式状态及待重启升级列表。
         """
         plugins = tuple(self._plugin_view(record) for record in self.manager.records())
         capabilities = tuple(self._capability_summary(spec) for spec in self.manager.capabilities.all())
+        pending = tuple(self._pending_view(item) for item in self.manager.pending_upgrades())
+        notices = tuple(self._notice_view(item) for item in self.manager.upgrade_notices())
         return PluginsOverview(
             plugins=plugins,
             capabilities=capabilities,
             directory_error=self.manager.directory_error,
+            developer_mode=self.manager.developer_mode(),
+            pending_upgrades=pending,
+            upgrade_notices=notices,
         )
 
     def capability_summary(self, capability_id: str) -> CapabilitySummaryView | None:
@@ -294,47 +398,128 @@ class PluginAdmin:
     def preview_local_install(self, directory: str) -> PluginInstallPreview:
         """
         核验本地源码目录的 `plugin.toml` 清单、兼容性与重复安装状态；不复制文件也不调用 `start()`。
-
-        :param directory: 本机插件源码目录路径字符串。
-        :return: 安装前预览结果视图。
         """
         if not directory.strip():
             raise Rejected(Problem("invalid", "插件源码目录不能为空"))
-        preview = self.manager.preview_local_install(Path(directory))
-        return PluginInstallPreview(
-            plugin_id=preview.plugin_id,
-            name=preview.name,
-            version=preview.version,
-            framework_version=preview.framework_version,
-            requires_python=preview.requires_python,
-            capabilities=tuple(
-                PluginInstallCapabilityView(
-                    capability_id=cap.capability_id,
-                    declared_version=cap.declared_version,
-                    state=cap.state,
-                    reason=cap.reason,
-                )
-                for cap in preview.capabilities
-            ),
-            dependencies=preview.dependencies,
-            compatible=preview.compatible,
-            already_installed=preview.already_installed,
-            installed_version=preview.installed_version,
-            can_install=preview.can_install,
-            reason=preview.reason,
-        )
+        return self._preview_view(self.manager.preview_local_install(Path(directory)))
 
     def install_local_plugin(self, directory: str) -> PluginView:
         """
         从本地源码目录安装插件到工作台共享存储；仅登记声明，不自动选用任何能力。
-
-        :param directory: 本机插件源码目录路径字符串。
-        :return: 安装后的插件视图。
         """
         if not directory.strip():
             raise Rejected(Problem("invalid", "插件源码目录不能为空"))
         record = self.manager.install_local_plugin(Path(directory))
         return self._plugin_view(record)
+
+    def preview_install(
+        self, request: PluginInstallRequest, *, upgrade_target: str | None = None
+    ) -> PluginInstallPreview:
+        """
+        统一预览本地目录、ZIP 或 Git 安装包的清单、兼容性、依赖冲突与重复安装状态。
+        """
+        preview = self.manager.preview_install_source(
+            request.source_kind,
+            directory=request.directory,
+            filename=request.filename,
+            content_base64=request.content_base64,
+            repo_url=request.repo_url,
+            ref=request.ref,
+            upgrade_target=upgrade_target,
+        )
+        return self._preview_view(preview)
+
+    def install_plugin(self, request: PluginInstallRequest) -> PluginOperationResult:
+        """
+        统一从本地目录、ZIP 或 Git 首次安装插件；不自动选用任何能力。
+        """
+        outcome = self.manager.install_from_source(
+            request.source_kind,
+            directory=request.directory,
+            filename=request.filename,
+            content_base64=request.content_base64,
+            repo_url=request.repo_url,
+            ref=request.ref,
+        )
+        return self._outcome_view(outcome)
+
+    def upgrade_plugin(self, plugin_id: str, request: PluginInstallRequest) -> PluginOperationResult:
+        """
+        统一从本地目录、ZIP 或 Git 升级同 `plugin_id` 插件；失败自动恢复原版本。
+        """
+        outcome = self.manager.upgrade_plugin(
+            plugin_id,
+            request.source_kind,
+            directory=request.directory,
+            filename=request.filename,
+            content_base64=request.content_base64,
+            repo_url=request.repo_url,
+            ref=request.ref,
+        )
+        return self._outcome_view(outcome)
+
+    def rollback_plugin(self, plugin_id: str) -> PluginOperationResult:
+        """
+        手动回退指定插件至上一可用版本，保留当前有效凭据且不恢复已删除敏感项。
+        """
+        return self._outcome_view(self.manager.rollback_plugin(plugin_id))
+
+    def uninstall_plugin(self, plugin_id: str, *, delete_config: bool = False) -> PluginUninstallResult:
+        """
+        卸载指定插件；默认保留配置与工作流引用，允许显式删除当前数据目录配置。
+        """
+        config_deleted, deactivated, files_deleted = self.manager.uninstall_plugin(
+            plugin_id, delete_config=delete_config
+        )
+        note = "已同时删除当前数据目录配置" if config_deleted else "已保留当前数据目录配置"
+        if not files_deleted:
+            note += "，已保留原源码目录或独立版本库"
+        return PluginUninstallResult(
+            plugin_id=plugin_id,
+            config_deleted=config_deleted,
+            files_deleted=files_deleted,
+            deactivated_capabilities=deactivated,
+            message=f"已卸载插件 {plugin_id}，{note}；工作流引用已保留",
+        )
+
+    def check_updates(self) -> PluginsOverview:
+        """
+        检查全部 Git 来源插件的新版本标签并返回刷新后的插件总览。
+        """
+        self.manager.check_git_updates()
+        return self.overview()
+
+    def set_developer_mode(self, enabled: bool) -> PluginsOverview:
+        """
+        开启或关闭工作台级开发者模式开关并返回刷新后的插件总览。
+        """
+        self.manager.set_developer_mode(enabled)
+        return self.overview()
+
+    def load_developer_source(self, directory: str) -> PluginView:
+        """
+        开发者模式下直接登记本地源码目录，不复制原工作树。
+        """
+        if not directory.strip():
+            raise Rejected(Problem("invalid", "插件源码目录不能为空"))
+        return self._plugin_view(self.manager.load_developer_source(Path(directory)))
+
+    def reload_plugin(self, plugin_id: str) -> PluginView:
+        """
+        开发者模式下手动重载指定插件的源码与资源，即使版本号相同也生效。
+        """
+        return self._plugin_view(self.manager.reload_plugin_sources(plugin_id))
+
+    def request_restart(self) -> RestartRequestResult:
+        """
+        由用户发起工作台重启以应用待处理的共享依赖替换。
+        """
+        count = self.manager.request_restart()
+        return RestartRequestResult(
+            scheduled=True,
+            pending_count=count,
+            message="正在重启工作台并完成共享依赖更新，完成后将恢复原端口与数据目录",
+        )
 
     def select_capability(
         self,

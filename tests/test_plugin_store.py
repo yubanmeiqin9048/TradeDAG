@@ -110,6 +110,9 @@ class _MemorySettings:
         del current[key]
         return True
 
+    def delete_plugin_config(self, plugin_id: str) -> bool:
+        return self._configs.pop(plugin_id, None) is not None
+
     def single_selection(self, capability_id: str) -> str | None:
         return self._singles.get(capability_id)
 
@@ -137,6 +140,34 @@ def _registry() -> CapabilityRegistry:
     return CapabilityRegistry((CapabilitySpec("alpha", "测试能力", 1, "single", _AlphaCap, wrap),))
 
 
+def _offline_deps(tmp_path: Path):
+    from app.plugin_deps import DependencyManager
+
+    class _Inspector:
+        def installed_distributions(self):
+            return {"demo-dep": "1.0.0"}
+
+        def distribution_top_modules(self, dist_name: str):
+            return frozenset()
+
+        def loaded_modules(self):
+            return frozenset()
+
+        def environment(self):
+            return {"sys_platform": "win32", "python_version": "3.14", "os_name": "nt"}
+
+    class _Installer:
+        def install(self, specs, *, upgrade: bool = False) -> None:
+            raise AssertionError("不应调用真实 pip")
+
+        def uninstall(self, packages) -> None:
+            raise AssertionError("不应调用真实 pip")
+
+    pyproject = tmp_path / "empty_pyproject.toml"
+    pyproject.write_text("[project]\ndependencies = []\n", encoding="utf-8")
+    return DependencyManager(inspector=_Inspector(), installer=_Installer(), host_pyproject=pyproject)
+
+
 def test_local_install_preview_and_install_copy_without_auto_select_or_start(tmp_path: Path) -> None:
     store_root = tmp_path / "store"
     src_root = tmp_path / "downloads"
@@ -144,7 +175,13 @@ def test_local_install_preview_and_install_copy_without_auto_select_or_start(tmp
     source_dir = _make_source_plugin(src_root, "demo_local", version="1.2.0", marker=marker)
 
     settings = _MemorySettings()
-    manager = PluginManager(settings, SystemClock(), capabilities=_registry(), install_root=store_root)
+    manager = PluginManager(
+        settings,
+        SystemClock(),
+        capabilities=_registry(),
+        install_root=store_root,
+        dependency_manager=_offline_deps(tmp_path),
+    )
     try:
         preview = manager.preview_local_install(source_dir)
         assert preview.plugin_id == "demo_local"
@@ -275,3 +312,105 @@ def test_memory_descriptor_plugin_manager_uses_manifest_only() -> None:
         assert isinstance(manager.single_capability("alpha"), _AlphaCap)
     finally:
         manager.close()
+
+
+def test_store_recovers_interrupted_transaction_and_orphan_staging(tmp_path: Path) -> None:
+    import json
+
+    store_root = tmp_path / "store"
+    src_v1 = _make_source_plugin(tmp_path / "src_v1", "rec_pkg", version="1.0.0")
+    store = PluginStore(store_root, clock=SystemClock())
+    store.install_local(src_v1, existing_ids={}, capability_versions={"alpha": 1})
+
+    backup_dir = store_root / ".rollback" / "rec_pkg"
+    backup_dir.parent.mkdir(parents=True, exist_ok=True)
+    (store_root / "rec_pkg").rename(backup_dir)
+    partial_dir = store_root / "rec_pkg"
+    partial_dir.mkdir()
+    (partial_dir / "broken.txt").write_text("partial", encoding="utf-8")
+    orphan = store_root / ".staging_rec_pkg_orphan"
+    orphan.mkdir()
+    (orphan / "junk.txt").write_text("junk", encoding="utf-8")
+    pending_keep = store_root / ".pending" / "keep_me"
+    pending_keep.mkdir(parents=True)
+    (pending_keep / "ok.txt").write_text("keep", encoding="utf-8")
+
+    registry_path = store_root / PLUGIN_REGISTRY_NAME
+    doc = json.loads(registry_path.read_text(encoding="utf-8"))
+    doc["active_transaction"] = {
+        "kind": "upgrade",
+        "plugin_id": "rec_pkg",
+        "backup_name": "rec_pkg",
+        "started_at": "2026-12-23T00:00:00+00:00",
+    }
+    doc["pending_upgrades"] = [
+        {
+            "plugin_id": "other_pkg",
+            "operation": "install",
+            "version": "1.0.0",
+            "source_kind": "zip",
+            "source_location": "other.zip",
+            "source_ref": None,
+            "installed_commit": None,
+            "staging_name": "keep_me",
+            "packages": ["live-lib>=2.0"],
+            "previous_packages": {"live-lib": "1.0.0"},
+            "created_at": "2026-12-23T00:00:00+00:00",
+        }
+    ]
+    registry_path.write_text(json.dumps(doc), encoding="utf-8")
+
+    recovered_store = PluginStore(store_root, clock=SystemClock())
+    recovered_store.recover_interrupted()
+
+    assert (store_root / "rec_pkg" / PLUGIN_MANIFEST_NAME).is_file()
+    assert not (store_root / "rec_pkg" / "broken.txt").exists()
+    assert not orphan.exists()
+    assert (pending_keep / "ok.txt").is_file()
+    after = json.loads(registry_path.read_text(encoding="utf-8"))
+    assert after["active_transaction"] is None
+
+
+def test_store_reads_legacy_v1_registry_and_protects_dev_source_worktree(tmp_path: Path) -> None:
+    import json
+
+    store_root = tmp_path / "store"
+    store_root.mkdir()
+    (store_root / PLUGIN_REGISTRY_NAME).write_text(
+        json.dumps(
+            {
+                "format": "trading.workbench.plugin_registry/1",
+                "plugins": {
+                    "old_local": {
+                        "version": "1.0.0",
+                        "source_kind": "local",
+                        "installed_at": "2026-12-20T00:00:00+00:00",
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    store = PluginStore(store_root, clock=SystemClock())
+    entries = store.list_entries()
+    assert entries["old_local"].version == "1.0.0"
+    assert store.developer_mode() is False
+
+    dev_dir = _make_source_plugin(tmp_path / "dev_worktree", "dev_pkg", version="0.1.0")
+    with pytest.raises(Rejected):
+        store.register_dev_source(dev_dir, existing_ids={}, capability_versions={"alpha": 1})
+
+    store.set_developer_mode(True)
+    assert store.developer_mode() is True
+    desc, entry = store.register_dev_source(dev_dir, existing_ids={}, capability_versions={"alpha": 1})
+    assert desc.manifest.plugin_id == "dev_pkg"
+    assert entry.source_kind == "dev_source"
+    assert Path(entry.source_location or "") == dev_dir.resolve()
+    assert not (store_root / "dev_pkg").exists()
+
+    removed, deleted_files = store.uninstall("dev_pkg")
+    assert removed is True
+    assert deleted_files is False
+    assert (dev_dir / PLUGIN_MANIFEST_NAME).is_file()
+    assert (dev_dir / ".git" / "HEAD").is_file()
+    assert "dev_pkg" not in store.list_entries()

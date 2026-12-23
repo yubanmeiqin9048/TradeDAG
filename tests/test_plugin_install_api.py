@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 
 from app.host import open_workbench
 from app.plugin_api import PLUGIN_MANIFEST_NAME
+from app.plugin_deps import DependencyManager
 from storage.backups import Backups
 from storage.database import WorkbenchDatabase
 from storage.settings import Settings
@@ -90,15 +91,49 @@ class Plugin(BasePlugin):
     return plugin_dir
 
 
+def _offline_deps(tmp_path: Path) -> DependencyManager:
+    class _Inspector:
+        def installed_distributions(self):
+            return {"demo-dep": "1.0.0"}
+
+        def distribution_top_modules(self, dist_name: str):
+            return frozenset()
+
+        def loaded_modules(self):
+            return frozenset()
+
+        def environment(self):
+            return {"sys_platform": "win32", "python_version": "3.14", "os_name": "nt"}
+
+    class _Installer:
+        def install(self, specs, *, upgrade: bool = False) -> None:
+            raise AssertionError("不应调用真实 pip")
+
+        def uninstall(self, packages) -> None:
+            raise AssertionError("不应调用真实 pip")
+
+    pyproject = tmp_path / "empty_pyproject.toml"
+    pyproject.write_text("[project]\ndependencies = []\n", encoding="utf-8")
+    return DependencyManager(inspector=_Inspector(), installer=_Installer(), host_pyproject=pyproject)
+
+
 def test_local_install_api_preview_presave_duplicate_and_reopen(tmp_path: Path) -> None:
     store_root = tmp_path / "shared_store"
     data_a = tmp_path / "data_a"
     src_v1 = _write_local_plugin(tmp_path / "src_v1", "alpha_src", version="1.2.3")
     src_v2 = _write_local_plugin(tmp_path / "src_v2", "alpha_src", version="2.0.0")
     legacy_v1 = _write_local_plugin(tmp_path / "src_legacy", "legacy_src", write_manifest=False)
+    deps = _offline_deps(tmp_path)
 
     with (
-        open_workbench(data_a, port=9001, clock=FakeClock(), plugin_store_root=store_root, synchronous="OFF") as app,
+        open_workbench(
+            data_a,
+            port=9001,
+            clock=FakeClock(),
+            plugin_store_root=store_root,
+            dependency_manager=deps,
+            synchronous="OFF",
+        ) as app,
         _client(app) as http,
     ):
         legacy = http.post("plugins/install/local", json={"directory": str(legacy_v1)})
@@ -173,9 +208,17 @@ def test_shared_store_isolates_data_dirs_and_backup_restore_handles_missing_plug
     data_b = tmp_path / "data_b"
     restored_dir = tmp_path / "restored"
     src = _write_local_plugin(tmp_path / "src", "shared_src", version="1.4.0")
+    deps = _offline_deps(tmp_path)
 
     with (
-        open_workbench(data_a, port=9001, clock=FakeClock(), plugin_store_root=store_root, synchronous="OFF") as app,
+        open_workbench(
+            data_a,
+            port=9001,
+            clock=FakeClock(),
+            plugin_store_root=store_root,
+            dependency_manager=deps,
+            synchronous="OFF",
+        ) as app,
         _client(app) as http,
     ):
         assert http.post("plugins/install/local", json={"directory": str(src)}).status_code == 200

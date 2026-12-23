@@ -102,6 +102,10 @@ class _MemorySettings:
             del raw[key]
             return True
 
+    def delete_plugin_config(self, plugin_id: str) -> bool:
+        with self._lock:
+            return self._configs.pop(plugin_id, None) is not None
+
     def single_selection(self, capability_id: str) -> str | None:
         with self._lock:
             return self._singles.get(capability_id)

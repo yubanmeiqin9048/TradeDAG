@@ -4,12 +4,15 @@
 
 from __future__ import annotations
 
+import importlib.abc
+import importlib.machinery
 import importlib.util
 import inspect
 import json
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Buffer, Mapping, Sequence
 from pathlib import Path
+from threading import Lock
 from types import MappingProxyType
 from typing import Any
 from uuid import uuid4
@@ -240,24 +243,104 @@ def normalize_config(plugin: type[Plugin], values: Mapping[str, Any]) -> dict[st
     return result
 
 
+_FRESH_LOCK = Lock()
+_FRESH_PREFIXES: dict[str, Path] = {}
+_FRESH_FINDER_INSTALLED = False
+
+
+class _FreshSourceLoader(importlib.machinery.SourceFileLoader):
+    def get_code(self, fullname: str) -> Any:
+        source_path = self.get_filename(fullname)
+        source_bytes = self.get_data(source_path)
+        return self.source_to_code(source_bytes, source_path)
+
+    def set_data(self, path: str, data: Buffer, *, _mode: int = 0o666) -> None:
+        return None
+
+
+class _FreshPackageFinder(importlib.abc.MetaPathFinder):
+    def find_spec(
+        self,
+        fullname: str,
+        path: Sequence[str] | None,
+        target: Any = None,
+    ) -> importlib.machinery.ModuleSpec | None:
+        if not fullname.startswith("_plugin_"):
+            return None
+        prefix = fullname.split(".", 1)[0]
+        with _FRESH_LOCK:
+            root = _FRESH_PREFIXES.get(prefix)
+        if root is None:
+            return None
+        parts = fullname.split(".")[1:]
+        if not parts:
+            init_file = root / "__init__.py"
+            if init_file.is_file():
+                return importlib.util.spec_from_file_location(
+                    fullname,
+                    init_file,
+                    loader=_FreshSourceLoader(fullname, str(init_file)),
+                    submodule_search_locations=[str(root)],
+                )
+            return None
+        rel = Path(*parts)
+        pkg_init = root / rel / "__init__.py"
+        if pkg_init.is_file():
+            return importlib.util.spec_from_file_location(
+                fullname,
+                pkg_init,
+                loader=_FreshSourceLoader(fullname, str(pkg_init)),
+                submodule_search_locations=[str(pkg_init.parent)],
+            )
+        mod_file = root / rel.with_suffix(".py")
+        if mod_file.is_file():
+            return importlib.util.spec_from_file_location(
+                fullname,
+                mod_file,
+                loader=_FreshSourceLoader(fullname, str(mod_file)),
+            )
+        return None
+
+
+def _register_fresh_prefix(prefix: str, directory: Path) -> None:
+    global _FRESH_FINDER_INSTALLED
+    with _FRESH_LOCK:
+        _FRESH_PREFIXES[prefix] = directory.resolve()
+        if not _FRESH_FINDER_INSTALLED:
+            sys.meta_path.insert(0, _FreshPackageFinder())
+            _FRESH_FINDER_INSTALLED = True
+
+
 def cleanup_plugin_modules(prefix: str) -> None:
     """
     清理以指定临时模块前缀注册在 `sys.modules` 中的插件模块及子模块。
 
     :param prefix: 临时插件包模块名前缀。
     """
+    with _FRESH_LOCK:
+        _FRESH_PREFIXES.pop(prefix, None)
     for name in tuple(sys.modules):
         if name == prefix or name.startswith(prefix + "."):
             del sys.modules[name]
 
 
-def _import_plugin_class(directory: Path, plugin_id: str) -> type[Plugin]:
+def _import_plugin_class(directory: Path, plugin_id: str, *, fresh_source: bool = False) -> type[Plugin]:
     init_file = directory / "__init__.py"
     if not init_file.is_file():
         raise PluginLoadError("插件目录缺少 __init__.py")
     module_name = f"_plugin_{plugin_id}_{uuid4().hex}"
-    spec = importlib.util.spec_from_file_location(module_name, init_file)
+    if fresh_source:
+        _register_fresh_prefix(module_name, directory)
+        spec = importlib.util.spec_from_file_location(
+            module_name,
+            init_file,
+            loader=_FreshSourceLoader(module_name, str(init_file)),
+            submodule_search_locations=[str(directory.resolve())],
+        )
+    else:
+        spec = importlib.util.spec_from_file_location(module_name, init_file)
     if spec is None or spec.loader is None:
+        cleanup_plugin_modules(module_name)
         raise PluginLoadError("无法解析插件入口模块")
     module = importlib.util.module_from_spec(spec)
     sys.modules[module_name] = module
@@ -286,6 +369,7 @@ def load_plugin_descriptor(
     *,
     capability_versions: Mapping[str, int] | None = None,
     python_version: tuple[int, int, int] | None = None,
+    fresh_source: bool = False,
 ) -> PluginDescriptor:
     """
     先读取并校验 `plugin.toml`，兼容通过后再导入 `__init__.py` 导出的 `Plugin` 类；不调用 `start()`。
@@ -293,6 +377,7 @@ def load_plugin_descriptor(
     :param directory: 插件源码目录路径。
     :param capability_versions: 可选宿主已注册能力接口主版本映射；为空时不在加载阶段逐项拒绝能力。
     :param python_version: 可选运行环境 Python `(major, minor, micro)`。
+    :param fresh_source: 为 True 时绕过 `.pyc` 字节码缓存并直接从源码编译导入。
     :return: 通过校验的插件描述符。
     :raises PluginLoadError: 清单缺失/无效、入口导入失败或类导出不合规时抛出。
     :raises PluginIncompatibleError: 框架主版本、Python 版本或能力接口主版本不兼容时抛出。
@@ -304,7 +389,7 @@ def load_plugin_descriptor(
         capability_versions=capability_versions,
         python_version=python_version,
     )
-    plugin_cls = _import_plugin_class(directory, manifest.plugin_id)
+    plugin_cls = _import_plugin_class(directory, manifest.plugin_id, fresh_source=fresh_source)
     return PluginDescriptor(manifest=manifest, plugin_class=plugin_cls)
 
 
