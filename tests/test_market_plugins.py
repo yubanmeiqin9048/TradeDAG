@@ -6,7 +6,7 @@ from decimal import Decimal
 from pathlib import Path
 from threading import Event, Thread
 from time import monotonic, sleep
-from typing import Any, ClassVar
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -24,6 +24,8 @@ from app.plugin_api import (
     InputSpec,
     Plugin,
     PluginContext,
+    PluginDescriptor,
+    PluginManifest,
     Problem,
     Quote,
     Rejected,
@@ -44,7 +46,7 @@ from app.plugin_api.terminal import TERMINAL_API_VERSION, TERMINAL_CAPABILITY_ID
 from contracts.common import BEIJING
 from storage.database import WorkbenchDatabase
 from storage.settings import Settings
-from tests.terminal_fake import Control, OfflinePlugin, OfflineTerminal, position_fact
+from tests.terminal_fake import Control, OfflinePlugin, OfflineTerminal, offline_descriptor, position_fact
 from tests.test_execution import Clock as FakeClock
 
 BASE = "http://127.0.0.1:9001"
@@ -160,14 +162,8 @@ def _make_market_plugin(
     price: Decimal,
     fail_start_secret: str | None = None,
     reader: MarketCapability | None = None,
-) -> type[Plugin]:
+) -> PluginDescriptor:
     class _MarketPlugin(Plugin):
-        plugin_id = pid
-        name = f"行情替身 {pid}"
-        version = "1.0.0"
-        framework_version = FRAMEWORK_VERSION
-        capabilities: ClassVar[dict[str, int]] = {MARKET_CAPABILITY_ID: MARKET_API_VERSION}
-
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context)
             self._cap: MarketCapability | None = None
@@ -191,10 +187,20 @@ def _make_market_plugin(
         def close(self) -> None:
             self._cap = None
 
-    return _MarketPlugin
+    return PluginDescriptor(
+        manifest=PluginManifest(
+            plugin_id=pid,
+            name=f"行情替身 {pid}",
+            version="1.0.0",
+            framework_version=FRAMEWORK_VERSION,
+            requires_python=">=3.14",
+            capabilities={MARKET_CAPABILITY_ID: MARKET_API_VERSION},
+        ),
+        plugin_class=_MarketPlugin,
+    )
 
 
-def _make_source_plugin(codes: list[str]) -> type[Plugin]:
+def _make_source_plugin(codes: list[str]) -> PluginDescriptor:
     members = tuple(Security("SH" if code.startswith(("6", "9")) else "SZ", code, name="样本") for code in codes)
 
     class _SourceCap(SourcesCapability):
@@ -220,12 +226,6 @@ def _make_source_plugin(codes: list[str]) -> type[Plugin]:
             )
 
     class _SourcePlugin(Plugin):
-        plugin_id: ClassVar[str] = "niulai"
-        name: ClassVar[str] = "Niulai"
-        version: ClassVar[str] = "1.0.0"
-        framework_version: ClassVar[int] = FRAMEWORK_VERSION
-        capabilities: ClassVar[dict[str, int]] = {SOURCES_CAPABILITY_ID: SOURCES_API_VERSION}
-
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context)
             self._cap: _SourceCap | None = None
@@ -247,7 +247,17 @@ def _make_source_plugin(codes: list[str]) -> type[Plugin]:
         def close(self) -> None:
             self._cap = None
 
-    return _SourcePlugin
+    return PluginDescriptor(
+        manifest=PluginManifest(
+            plugin_id="niulai",
+            name="Niulai",
+            version="1.0.0",
+            framework_version=FRAMEWORK_VERSION,
+            requires_python=">=3.14",
+            capabilities={SOURCES_CAPABILITY_ID: SOURCES_API_VERSION},
+        ),
+        plugin_class=_SourcePlugin,
+    )
 
 
 def _http_client(app: Any) -> TestClient:
@@ -478,7 +488,7 @@ def test_missing_or_failed_market_plugin_starts_workbench_and_rejects_reads_with
             live,
             port=9001,
             clock=clock,
-            plugins=(TermPlugin, _make_source_plugin(["000002"])),
+            plugins=(offline_descriptor(TermPlugin), _make_source_plugin(["000002"])),
             synchronous="OFF",
             scheduler_wake=scheduler_wake,
         ) as app,
@@ -519,7 +529,7 @@ def test_missing_or_failed_market_plugin_starts_workbench_and_rejects_reads_with
             live,
             port=9001,
             clock=clock,
-            plugins=(TermPlugin, _make_source_plugin(["000001"]), broken_market),
+            plugins=(offline_descriptor(TermPlugin), _make_source_plugin(["000001"]), broken_market),
             synchronous="OFF",
         ) as app,
         _http_client(app) as http,
@@ -561,7 +571,7 @@ def test_switching_market_plugin_updates_stamp_source_preserves_history_and_keep
             live,
             port=9001,
             clock=clock,
-            plugins=(TermPlugin, _make_source_plugin(["000002"]), alpha_cls, beta_cls),
+            plugins=(offline_descriptor(TermPlugin), _make_source_plugin(["000002"]), alpha_cls, beta_cls),
             synchronous="OFF",
             scheduler_wake=scheduler_wake,
         ) as app,
@@ -598,15 +608,21 @@ def test_switching_market_plugin_updates_stamp_source_preserves_history_and_keep
         assert alpha_plan_input_ids
 
         _call(http, "PUT", f"plugins/capabilities/{MARKET_CAPABILITY_ID}", {"plugin_id": "market_beta"})
-        restarting = {row["service"]: row for row in _call(http, "GET", "status")}
-        assert restarting["market"]["state"] == "limited"
+        switched = {row["service"]: row for row in _call(http, "GET", "status")}
+        assert switched["market"]["state"] == "unknown"
+        assert switched["calendar"]["state"] == "open"
+        trial_beta_live = _call(http, "POST", "formulas/trial-batch", _trial_payload("DYNAINFO(7)", stock_subject))
+        assert trial_beta_live["items"][0]["outputs"]["结果"] == 12.25
+        assert [stamp["source"] for stamp in trial_beta_live["stamps"]] == ["market_beta"]
+        switched_ok = {row["service"]: row for row in _call(http, "GET", "status")}
+        assert switched_ok["market"]["state"] == "available"
 
     with (
         open_workbench(
             live,
             port=9001,
             clock=clock,
-            plugins=(TermPlugin, _make_source_plugin(["000002"]), alpha_cls, beta_cls),
+            plugins=(offline_descriptor(TermPlugin), _make_source_plugin(["000002"]), alpha_cls, beta_cls),
             synchronous="OFF",
             scheduler_wake=scheduler_wake,
         ) as app,
@@ -654,15 +670,6 @@ def test_multi_capability_plugin_constructs_once_and_drains_in_flight_market_bef
             events.append("in_flight_finished")
 
     class ComboPlugin(Plugin):
-        plugin_id = "combo_tm"
-        name = "终端行情合一插件"
-        version = "1.0.0"
-        framework_version = FRAMEWORK_VERSION
-        capabilities: ClassVar[dict[str, int]] = {
-            TERMINAL_CAPABILITY_ID: TERMINAL_API_VERSION,
-            MARKET_CAPABILITY_ID: MARKET_API_VERSION,
-        }
-
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context)
             events.append("init")
@@ -692,11 +699,26 @@ def test_multi_capability_plugin_constructs_once_and_drains_in_flight_market_bef
         def close(self) -> None:
             events.append("close")
 
+    combo_descriptor = PluginDescriptor(
+        manifest=PluginManifest(
+            plugin_id="combo_tm",
+            name="终端行情合一插件",
+            version="1.0.0",
+            framework_version=FRAMEWORK_VERSION,
+            requires_python=">=3.14",
+            capabilities={
+                TERMINAL_CAPABILITY_ID: TERMINAL_API_VERSION,
+                MARKET_CAPABILITY_ID: MARKET_API_VERSION,
+            },
+        ),
+        plugin_class=ComboPlugin,
+    )
+
     settings = Settings(replace(WorkbenchDatabase.initialize(live), synchronous="OFF"))
     settings.set_single_selection(TERMINAL_CAPABILITY_ID, "combo_tm")
     settings.set_single_selection(MARKET_CAPABILITY_ID, "combo_tm")
 
-    cm = open_workbench(live, port=9001, clock=clock, plugins=(ComboPlugin,), synchronous="OFF")
+    cm = open_workbench(live, port=9001, clock=clock, plugins=(combo_descriptor,), synchronous="OFF")
     app = cm.__enter__()
     try:
         assert events == ["init", "start"]

@@ -8,11 +8,11 @@ import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import ClassVar, Literal, Protocol
+from typing import Literal, Protocol
 
 from contracts.common import Clock
 
-FRAMEWORK_VERSION = 1
+FRAMEWORK_VERSION = 2
 type ConfigValue = str | int | bool
 type ConfigFieldKind = Literal["text", "path", "integer", "boolean", "choice", "secret"]
 
@@ -80,15 +80,8 @@ class Plugin(ABC):
     插件目录 `__init__.py` 导出的插件容器基类。
 
     构造函数只保存配置和上下文，不连接外部系统或导入重型依赖；
-    资源申请放在 `start()`，按能力返回能力对象，释放放在 `close()`。
+    静态元数据统一由同目录 `plugin.toml` 声明，资源申请放在 `start()`，按能力返回能力对象，释放放在 `close()`。
     """
-
-    plugin_id: ClassVar[str]
-    name: ClassVar[str]
-    version: ClassVar[str]
-    framework_version: ClassVar[int]
-    capabilities: ClassVar[dict[str, int]]
-    dependencies: ClassVar[tuple[str, ...]] = ()
 
     def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
         self.config: dict[str, ConfigValue] = dict(config)

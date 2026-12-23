@@ -2,9 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import type {
-  CapabilitySummaryView,
   PluginConfigView,
-  PluginsOverview,
   PluginView,
   ServiceStatus,
 } from "@/api/resources";
@@ -15,7 +13,6 @@ import {
   createPluginConfigDraft,
   describeCapabilityService,
   formatSelectionSummary,
-  hasPendingRestart,
   isCapabilitySelectionDirty,
   isPluginConfigDirty,
   PLUGIN_CAPABILITY_STATE,
@@ -23,6 +20,9 @@ import {
   selectablePluginsForCapability,
   selectSingleCapability,
   toggleMultipleCapability,
+  hasPluginUpdate,
+  PLUGIN_SOURCE_LABEL,
+  bytesToBase64,
 } from "./plugins";
 
 const ALL_FIELDS_CONFIG: PluginConfigView = {
@@ -45,7 +45,6 @@ const ALL_FIELDS_CONFIG: PluginConfigView = {
   secrets: {
     token: true,
   },
-  restart_required: false,
 };
 
 describe("插件配置草稿与提交组装", () => {
@@ -130,7 +129,7 @@ describe("能力插件选择状态与提交组装", () => {
     expect(buildCapabilitySelectionBody("multiple", selected)).toEqual({ plugin_ids: [] });
   });
 
-  it("准确判定能力选择的未保存改动与重启需求状态", () => {
+  it("准确判定能力选择的未保存改动", () => {
     expect(isCapabilitySelectionDirty(["xiadan"], ["xiadan"], "single")).toBe(false);
     expect(isCapabilitySelectionDirty(["xiadan"], ["other"], "single")).toBe(true);
     expect(isCapabilitySelectionDirty(["xiadan"], [], "single")).toBe(true);
@@ -139,29 +138,6 @@ describe("能力插件选择状态与提交组装", () => {
     expect(isCapabilitySelectionDirty(["a", "b"], ["a", "b"], "multiple")).toBe(false);
     expect(isCapabilitySelectionDirty(["a", "b"], ["b", "a"], "multiple")).toBe(true);
     expect(isCapabilitySelectionDirty(["a"], [], "multiple")).toBe(true);
-
-    const capClean: CapabilitySummaryView = {
-      capability_id: "terminal",
-      name: "终端接入",
-      api_version: 8,
-      selection: "single",
-      active_selection: ["xiadan"],
-      configured_selection: ["xiadan"],
-      restart_required: false,
-      plugin_state: "available",
-      service_state: "available",
-      checked_at: null,
-      reason: null,
-    };
-    const overviewClean: PluginsOverview = {
-      plugins: [],
-      capabilities: [capClean],
-      restart_required: false,
-      directory_error: null,
-    };
-    expect(hasPendingRestart(overviewClean)).toBe(false);
-    expect(hasPendingRestart({ ...overviewClean, restart_required: true })).toBe(true);
-    expect(hasPendingRestart(undefined)).toBe(false);
   });
 
   it("仅忽略全空白 ID，保留带前导空格的已选插件", () => {
@@ -179,11 +155,17 @@ describe("能力插件选择状态与提交组装", () => {
         plugin_id: "combo",
         name: "全能插件",
         version: "1.0.0",
-        framework_version: 1,
+        framework_version: 2,
+        requires_python: ">=3.14",
         state: "available",
         reason: null,
         dependencies: [],
         configurable: true,
+        source_kind: "local",
+        can_rollback: false,
+        can_reload: false,
+        reload_epoch: 0,
+        is_managed: true,
         capabilities: [
           { capability_id: "sources", declared_version: 1, state: "available", selected: true, reason: null },
           { capability_id: "market", declared_version: 2, state: "incompatible", selected: false, reason: "能力版本不匹配" },
@@ -193,11 +175,17 @@ describe("能力插件选择状态与提交组装", () => {
         plugin_id: "unselected_src",
         name: "备用选股",
         version: "1.0.0",
-        framework_version: 1,
+        framework_version: 2,
+        requires_python: ">=3.14",
         state: "unselected",
         reason: null,
         dependencies: [],
         configurable: true,
+        source_kind: "zip",
+        can_rollback: false,
+        can_reload: false,
+        reload_epoch: 0,
+        is_managed: true,
         capabilities: [
           { capability_id: "sources", declared_version: 1, state: "unselected", selected: false, reason: null },
         ],
@@ -207,10 +195,16 @@ describe("能力插件选择状态与提交组装", () => {
         name: "损坏插件",
         version: null,
         framework_version: null,
+        requires_python: null,
         state: "load_failed",
         reason: "导入失败",
         dependencies: ["requests"],
         configurable: false,
+        source_kind: "directory",
+        can_rollback: false,
+        can_reload: false,
+        reload_epoch: 0,
+        is_managed: false,
         capabilities: [
           { capability_id: "sources", declared_version: null, state: "unavailable", selected: false, reason: "导入失败" },
         ],
@@ -226,7 +220,7 @@ describe("能力插件选择状态与提交组装", () => {
 });
 
 describe("插件与能力状态文案及汇总辅助", () => {
-  it("完整映射 9 种插件生命周期状态、5 种单项能力状态与 4 种能力插件汇总状态", () => {
+  it("完整映射 10 种插件生命周期状态、5 种单项能力状态与 4 种能力插件汇总状态", () => {
     expect(Object.keys(PLUGIN_STATE).sort()).toEqual([
       "available",
       "close_failed",
@@ -235,10 +229,12 @@ describe("插件与能力状态文案及汇总辅助", () => {
       "invalid_config",
       "load_failed",
       "not_found",
+      "pending_config",
       "start_failed",
       "unselected",
     ]);
     expect(PLUGIN_STATE.not_found[0]).toBe("未发现");
+    expect(PLUGIN_STATE.pending_config[0]).toBe("待配置");
     expect(PLUGIN_STATE.invalid_config[0]).toBe("配置无效");
     expect(PLUGIN_STATE.close_failed[0]).toBe("关闭失败");
 
@@ -290,5 +286,32 @@ describe("插件与能力状态文案及汇总辅助", () => {
     expect(calDesc.isPluginCapability).toBe(false);
     expect(calDesc.pluginBadge).toBeNull();
     expect(calDesc.externalBadge).toEqual(["交易日", "ok"]);
+  });
+
+  it("识别插件来源文案、Git 可用更新与 Base64 字节编码", () => {
+    expect(PLUGIN_SOURCE_LABEL.zip).toBe("ZIP 包");
+    expect(PLUGIN_SOURCE_LABEL.git).toBe("Git 仓库");
+    expect(PLUGIN_SOURCE_LABEL.dev_source).toBe("源码直连");
+    expect(bytesToBase64(new Uint8Array([80, 75, 3, 4]))).toBe("UEsDBA==");
+    const basePlugin: PluginView = {
+      plugin_id: "git_demo",
+      name: "Git 插件",
+      version: "1.0.0",
+      framework_version: 2,
+      state: "available",
+      reason: null,
+      dependencies: [],
+      configurable: true,
+      source_kind: "git",
+      latest_version: "1.2.0",
+      can_rollback: false,
+      can_reload: false,
+      reload_epoch: 0,
+      is_managed: true,
+      capabilities: [],
+    };
+    expect(hasPluginUpdate(basePlugin)).toBe(true);
+    expect(hasPluginUpdate({ ...basePlugin, latest_version: "1.0.0" })).toBe(false);
+    expect(hasPluginUpdate({ ...basePlugin, latest_version: null })).toBe(false);
   });
 });

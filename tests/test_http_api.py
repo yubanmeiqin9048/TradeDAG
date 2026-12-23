@@ -74,12 +74,15 @@ def test_legacy_connections_and_terminal_config_routes_are_removed(api: dict[str
         "selection",
         "active_selection",
         "configured_selection",
-        "restart_required",
         "plugin_state",
         "service_state",
         "checked_at",
         "reason",
     } <= cap_props
+    assert "restart_required" not in cap_props
+    assert "restart_required" not in models["PluginsOverview"]["properties"]
+    assert "restart_required" not in models["PluginConfigView"]["properties"]
+    assert "pending_config" in models["PluginView"]["properties"]["state"]["enum"]
     assert "configuration" not in cap_props
     assert "plugins" not in cap_props
 

@@ -6,7 +6,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import Decimal
 from threading import Lock
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, cast
 
 from contracts.common import BEIJING, PositionKey, Problem, Rejected, Security, Side, deadline_after
 from contracts.data import Stamp
@@ -83,7 +83,7 @@ from scheduler.condition_history import (
     rule_is_stateful,
 )
 from scheduler.graph import Step, entry_scopes, uses
-from scheduler.runner import PortDelivery, _input_total, _trade_intents
+from scheduler.runner import PinnedServiceView, PortDelivery, _input_total, _trade_intents, pin_providers
 from scheduler.store import dump, identity
 from scheduler.watchlists import WatchlistWriteEntry
 
@@ -1963,75 +1963,85 @@ def execute_dry_run(
     continuous_session = manager.get_or_create(workflow_id, session_id) if mode == "single" else None
     reports: list[DryRunEntryReport] = []
 
-    all_mode_baseline = (
-        _capture_formal_watchlist_baseline(service, graph, fetched_at) if mode == "all" else DryRunSession()
+    pinned_sources, pinned_market, release_pins = pin_providers(service.sources, service.market)
+    pinned_service = cast(
+        "WorkflowCommands",
+        PinnedServiceView(service, sources=pinned_sources, market=pinned_market),
     )
-
-    for entry_node in selected_entries:
-        eid = entry_node.node_id
-        assert isinstance(entry_node.config, TriggerNode)
-        partial_graph = _extract_partial_graph(graph, eid, target_node_id)
-        snapshots: dict[str, FormulaSnapshot] = {}
-        with service.uow.read() as tx:
-            ordered, _ = service._validate_with_signals(tx, workflow_id, partial_graph)
-            scopes = entry_scopes(partial_graph, ordered)
-            entry_steps_tuple = scopes[eid][1] if eid in scopes else ()
-            dry_snap_run_id = f"drysnap-{identity()}"
-            preview_snap_fn = getattr(service.formulas, "preview_snapshot", None)
-            for st in entry_steps_tuple:
-                for u in uses(st.node.config):
-                    key = dump(u)
-                    if key not in snapshots and callable(preview_snap_fn):
-                        snapshots[key] = preview_snap_fn(tx, dry_snap_run_id, u)
-        service._validate_sources(workflow_id, partial_graph)
-
-        sample_for_entry: DryRunEventSample | None = None
-        if is_event_schedule(entry_node.config.schedule):
-            sched = entry_node.config.schedule
-            assert isinstance(sched, (WatchlistEventSchedule, OrderEventSchedule))
-            provided = (
-                (event_samples or {}).get(eid) if mode == "all" else (event_sample or (event_samples or {}).get(eid))
-            )
-            try:
-                sample_for_entry = _resolve_event_sample_for_entry(
-                    service, workflow_id, eid, sched, provided, fetched_at
-                )
-            except Rejected as exc:
-                if mode == "all":
-                    reports.append(
-                        DryRunEntryReport(
-                            workflow_id=workflow_id,
-                            source_kind=source_kind,
-                            session_id=session_id,
-                            entry_id=eid,
-                            entry_name=_node_display_name(entry_node),
-                            target_node_id=target_node_id,
-                            covered_node_ids=tuple(st.node.node_id for st in entry_steps_tuple),
-                            status="failed",
-                            fetched_at=fetched_at,
-                            problem=exc.problem,
-                            ephemeral_state_updated=False,
-                        )
-                    )
-                    continue
-                raise
-
-        run_session = continuous_session if continuous_session is not None else all_mode_baseline.clone()
-        executor = _DryRunExecutor(
-            service=service,
-            workflow_id=workflow_id,
-            source_kind=source_kind,
-            session_id=session_id,
-            entry_node=entry_node,
-            target_node_id=target_node_id,
-            steps=entry_steps_tuple,
-            snapshots=snapshots,
-            session=run_session,
-            fetched_at=fetched_at,
-            ephemeral_state_updated=(mode == "single"),
-            event_sample=sample_for_entry,
+    try:
+        all_mode_baseline = (
+            _capture_formal_watchlist_baseline(pinned_service, graph, fetched_at) if mode == "all" else DryRunSession()
         )
-        reports.append(executor.execute())
+
+        for entry_node in selected_entries:
+            eid = entry_node.node_id
+            assert isinstance(entry_node.config, TriggerNode)
+            partial_graph = _extract_partial_graph(graph, eid, target_node_id)
+            snapshots: dict[str, FormulaSnapshot] = {}
+            with pinned_service.uow.read() as tx:
+                ordered, _ = pinned_service._validate_with_signals(tx, workflow_id, partial_graph)
+                scopes = entry_scopes(partial_graph, ordered)
+                entry_steps_tuple = scopes[eid][1] if eid in scopes else ()
+                dry_snap_run_id = f"drysnap-{identity()}"
+                preview_snap_fn = getattr(pinned_service.formulas, "preview_snapshot", None)
+                for st in entry_steps_tuple:
+                    for u in uses(st.node.config):
+                        key = dump(u)
+                        if key not in snapshots and callable(preview_snap_fn):
+                            snapshots[key] = preview_snap_fn(tx, dry_snap_run_id, u)
+            pinned_service._validate_sources(workflow_id, partial_graph)
+
+            sample_for_entry: DryRunEventSample | None = None
+            if is_event_schedule(entry_node.config.schedule):
+                sched = entry_node.config.schedule
+                assert isinstance(sched, (WatchlistEventSchedule, OrderEventSchedule))
+                provided = (
+                    (event_samples or {}).get(eid)
+                    if mode == "all"
+                    else (event_sample or (event_samples or {}).get(eid))
+                )
+                try:
+                    sample_for_entry = _resolve_event_sample_for_entry(
+                        pinned_service, workflow_id, eid, sched, provided, fetched_at
+                    )
+                except Rejected as exc:
+                    if mode == "all":
+                        reports.append(
+                            DryRunEntryReport(
+                                workflow_id=workflow_id,
+                                source_kind=source_kind,
+                                session_id=session_id,
+                                entry_id=eid,
+                                entry_name=_node_display_name(entry_node),
+                                target_node_id=target_node_id,
+                                covered_node_ids=tuple(st.node.node_id for st in entry_steps_tuple),
+                                status="failed",
+                                fetched_at=fetched_at,
+                                problem=exc.problem,
+                                ephemeral_state_updated=False,
+                            )
+                        )
+                        continue
+                    raise
+
+            run_session = continuous_session if continuous_session is not None else all_mode_baseline.clone()
+            executor = _DryRunExecutor(
+                service=pinned_service,
+                workflow_id=workflow_id,
+                source_kind=source_kind,
+                session_id=session_id,
+                entry_node=entry_node,
+                target_node_id=target_node_id,
+                steps=entry_steps_tuple,
+                snapshots=snapshots,
+                session=run_session,
+                fetched_at=fetched_at,
+                ephemeral_state_updated=(mode == "single"),
+                event_sample=sample_for_entry,
+            )
+            reports.append(executor.execute())
+    finally:
+        release_pins()
 
     return DryRunResponse(
         workflow_id=workflow_id,

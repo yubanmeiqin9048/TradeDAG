@@ -81,7 +81,7 @@ class SourcePublicationService:
         :param uow: 工作台事务工作单元，仅在短事务内读写来源进度表。
         :param reader: 负责目录与单次外部观测的原始来源读取对象。
         :param plugin_id: 提供该能力的选股来源插件标识。
-        :param context: 发布进度配置摘要（secret 单向摘要且不含插件版本）。
+        :param context: 发布进度配置摘要（包含插件版本、重载代次、排序字段及 secret 单向摘要）。
         :param plugin_name: 插件显示名称；缺省时回退为 `plugin_id`。
         :param wait_seconds: 单个调用者每次等待共享在途读取的最大切片秒数。
         :param default_retry_seconds: 原始读取未提供建议下次检查时刻时的默认等待秒数。
@@ -101,6 +101,7 @@ class SourcePublicationService:
         self._waiting_callers = 0
         self._ephemeral_in_flight = 0
         self._closed = False
+        self._closed_reason = "来源已经关闭。"
         self._observation: tuple[datetime, bool] | None = None
 
     def strategies(self) -> tuple[Strategy, ...]:
@@ -191,7 +192,7 @@ class SourcePublicationService:
         started_at, day_end, caller_cutoff, key = self._prepare_request(plugin_id, strategy_id, trading_date, deadline)
         with self._lock:
             if self._closed:
-                raise Rejected(Problem("read_failed", "来源已经关闭。"))
+                raise Rejected(Problem("read_failed", self._closed_reason))
             with self._uow.read() as tx:
                 state = self._store.get_publication(tx, key)
             now, cutoff, window_cutoff = self._effective_cutoff(state, caller_cutoff)
@@ -449,7 +450,7 @@ class SourcePublicationService:
         _, day_end, caller_cutoff, key = self._prepare_request(plugin_id, strategy_id, trading_date, deadline)
         with self._lock:
             if self._closed:
-                raise Rejected(Problem("read_failed", "来源已经关闭。"))
+                raise Rejected(Problem("read_failed", self._closed_reason))
             state = ephemeral.get(key)
             if state is None:
                 with self._uow.read() as tx:
@@ -491,6 +492,23 @@ class SourcePublicationService:
         """
         with self._lock:
             self._closed = True
+
+    def revoke(self, reason: str = "选股来源插件凭据已清空或已停用，无法继续读取。") -> None:
+        """
+        立即阻止新读取并置位底层协作停止信号，不阻塞等待在途观测结束。
+        """
+        with self._lock:
+            self._closed = True
+            self._closed_reason = reason
+        self.request_stop()
+
+    @property
+    def has_in_flight(self) -> bool:
+        """
+        返回当前是否存在在途正式或试运行外部观测。
+        """
+        with self._lock:
+            return self._active is not None or self._ephemeral_in_flight > 0
 
     def request_stop(self) -> None:
         """

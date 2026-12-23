@@ -55,7 +55,17 @@ export type PricingInput = S["Pricing-Input"];
 export type PluginsOverview = S["PluginsOverview"];
 export type PluginView = S["PluginView"];
 export type PluginCapabilityView = S["PluginCapabilityView"];
+export type PluginInstallPreview = S["PluginInstallPreview"];
+export type LocalPluginInstallRequest = S["LocalPluginInstallRequest"];
+export type PluginInstallRequest = S["PluginInstallRequest"];
+export type PluginOperationResult = S["PluginOperationResult"];
+export type PluginUninstallResult = S["PluginUninstallResult"];
+export type PendingPluginUpgradeView = S["PendingPluginUpgradeView"];
+export type PluginUpgradeNoticeView = S["PluginUpgradeNoticeView"];
+export type RestartRequestResult = S["RestartRequestResult"];
 export type CapabilitySummaryView = S["CapabilitySummaryView"];
+export type TerminalCheckView = S["TerminalCheckView"];
+export type TerminalSessionStatus = S["TerminalSessionStatus"];
 export type PluginConfigView = S["PluginConfigView"];
 export type PluginConfigFieldView = S["PluginConfigFieldView"];
 export type PluginConfigUpdate = S["PluginConfigUpdate"];
@@ -194,6 +204,30 @@ type Paging = { offset?: number; limit?: number };
 export const api = {
   connectTerminal: () => openapiCall("POST", "/api/workbench/terminal/connect"),
   listPlugins: (signal?: AbortSignal) => openapiCall("GET", "/api/workbench/plugins", { signal }),
+  previewPluginInstall: (body: PluginInstallRequest) =>
+    openapiCall("POST", "/api/workbench/plugins/install/preview", { body }),
+  installPlugin: (body: PluginInstallRequest) =>
+    openapiCall("POST", "/api/workbench/plugins/install", { body }),
+  previewPluginUpgrade: (pluginId: string, body: PluginInstallRequest) =>
+    openapiCall("POST", "/api/workbench/plugins/{plugin_id}/upgrade/preview", { path: { plugin_id: pluginId }, body }),
+  upgradePlugin: (pluginId: string, body: PluginInstallRequest) =>
+    openapiCall("POST", "/api/workbench/plugins/{plugin_id}/upgrade", { path: { plugin_id: pluginId }, body }),
+  rollbackPlugin: (pluginId: string) =>
+    openapiCall("POST", "/api/workbench/plugins/{plugin_id}/rollback", { path: { plugin_id: pluginId } }),
+  uninstallPlugin: (pluginId: string, deleteConfig = false) =>
+    openapiCall("DELETE", "/api/workbench/plugins/{plugin_id}", {
+      path: { plugin_id: pluginId },
+      query: { delete_config: deleteConfig },
+    }),
+  checkPluginUpdates: () => openapiCall("POST", "/api/workbench/plugins/updates/check"),
+  clearPluginUpgradeNotices: () => openapiCall("DELETE", "/api/workbench/plugins/notices"),
+  setPluginDeveloperMode: (enabled: boolean) =>
+    openapiCall("PUT", "/api/workbench/plugins/developer-mode", { body: { enabled } }),
+  loadDeveloperPluginSource: (directory: string) =>
+    openapiCall("POST", "/api/workbench/plugins/developer/load", { body: { directory } }),
+  reloadPlugin: (pluginId: string) =>
+    openapiCall("POST", "/api/workbench/plugins/{plugin_id}/reload", { path: { plugin_id: pluginId } }),
+  restartWorkbenchForPlugins: () => openapiCall("POST", "/api/workbench/plugins/restart"),
   getPluginConfig: (pluginId: string, signal?: AbortSignal) =>
     openapiCall("GET", "/api/workbench/plugins/{plugin_id}/config", { path: { plugin_id: pluginId }, signal }),
   savePluginConfig: (pluginId: string, values: PluginConfigUpdate["values"]) =>

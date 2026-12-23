@@ -10,6 +10,8 @@ from app.plugin_api import (
     ConfigValue,
     Plugin,
     PluginContext,
+    PluginDescriptor,
+    PluginManifest,
     Problem,
     Rejected,
 )
@@ -197,11 +199,6 @@ class _OfflinePluginTerminal(TerminalCapability):
 
 
 class OfflinePlugin(Plugin):
-    plugin_id = "xiadan"
-    name = "离线终端替身"
-    version = "2.0.0"
-    framework_version = FRAMEWORK_VERSION
-    capabilities: ClassVar[dict[str, int]] = {TERMINAL_CAPABILITY_ID: TERMINAL_API_VERSION}
     fields: ClassVar[tuple[ConfigField, ...]] = (
         ConfigField("path", "位置", "path", "离线位置"),
         ConfigField("account_id", "账户", "text", "核验身份"),
@@ -279,6 +276,28 @@ class OfflinePlugin(Plugin):
 
     def close(self) -> None:
         self._terminal = None
+
+
+def offline_descriptor(
+    plugin_cls: type[Plugin] = OfflinePlugin,
+    *,
+    plugin_id: str = "xiadan",
+    name: str = "离线终端替身",
+    version: str = "2.0.0",
+    framework_version: int = FRAMEWORK_VERSION,
+    capabilities: dict[str, int] | None = None,
+) -> PluginDescriptor:
+    return PluginDescriptor(
+        manifest=PluginManifest(
+            plugin_id=plugin_id,
+            name=name,
+            version=version,
+            framework_version=framework_version,
+            requires_python=">=3.14",
+            capabilities={TERMINAL_CAPABILITY_ID: TERMINAL_API_VERSION} if capabilities is None else capabilities,
+        ),
+        plugin_class=plugin_cls,
+    )
 
 
 def order_fact(

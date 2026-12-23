@@ -58,7 +58,11 @@ def test_refresh_persists_resource_basis_and_plain_reads_use_it(tmp_path: Path) 
     assert len(terminal_reads) == reads_after_refresh
     with scene.open():
         reopened = scene.call("POST", "terminal/connect")
-        assert reopened["service_state"] == "available"
+        assert reopened["service_state"] == "limited"
+        assert reopened["terminal_session"]["login"]["state"] == "verified"
+        assert reopened["terminal_session"]["identity"]["state"] == "verified"
+        assert reopened["terminal_session"]["reconciliation"]["state"] == "failed"
+        assert reopened["terminal_session"]["orders_blocked"] is True
         saved = scene.call("GET", "account/resources")
         assert saved["baseline"] == projected["baseline"] and saved["available_cash"] is None
         assert Decimal(scene.call("GET", f"units/{unit}")["cash"]) == 50000

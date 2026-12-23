@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from threading import Event, RLock, Thread
 from time import monotonic_ns
-from typing import Literal
+from typing import Literal, cast
 
 from contracts.boundaries import UntrustedBoundary
 from contracts.common import BEIJING, Clock, Problem, Rejected, Side, deadline_after
@@ -58,7 +58,7 @@ from scheduler.dry_run import (
     list_event_samples as _list_event_samples,
 )
 from scheduler.graph import analyze, entry_scopes, uses
-from scheduler.runner import Round
+from scheduler.runner import PinnedServiceView, Round, pin_providers
 from scheduler.schedules import slot_on_day
 from scheduler.store import dump, identity
 from scheduler.watchlists import WatchlistService, WatchlistWriteOrigin
@@ -230,7 +230,12 @@ class WorkflowService(WorkflowCommands):
         rid = runner.run.run_id
         worker = Thread(target=self._drive, args=(runner,), name=f"workbench-{rid[:8]}", daemon=True)
         self._workers[rid] = (worker, runner)
-        worker.start()
+        try:
+            worker.start()
+        except BaseException:
+            self._workers.pop(rid, None)
+            runner.release_pins()
+            raise
 
     def _new_round(
         self,
@@ -302,7 +307,21 @@ class WorkflowService(WorkflowCommands):
             )
             states[n] = state
             self.store.insert_result(tx, state)
-        return Round(self, r, steps, snapshots, states, Event(), event=event)
+        pinned_sources, pinned_market, release_pins = pin_providers(self.sources, self.market)
+        pinned_service = cast(
+            WorkflowService,
+            PinnedServiceView(self, sources=pinned_sources, market=pinned_market),
+        )
+        return Round(
+            pinned_service,
+            r,
+            steps,
+            snapshots,
+            states,
+            Event(),
+            event=event,
+            release_providers=release_pins,
+        )
 
     def _drive(self, runner: Round) -> None:
         run = runner.run
@@ -322,6 +341,7 @@ class WorkflowService(WorkflowCommands):
                 if boundary.failure is None:
                     logger.info("run.stopped", duration_ms=(monotonic_ns() - started) // 1_000_000)
         finally:
+            runner.release_pins()
             with self._lock:
                 self._workers.pop(runner.run.run_id, None)
             self.dispatch_queued_events()
@@ -721,6 +741,7 @@ class WorkflowService(WorkflowCommands):
                         continue
                     if self.store.find_active_run_id(tx, evt.workflow_id, evt.entry_id) is not None:
                         continue
+                    runner: Round | None = None
                     try:
                         with tx.savepoint(_ADMISSION_SAVEPOINT):
                             runner = self._new_round(
@@ -743,6 +764,8 @@ class WorkflowService(WorkflowCommands):
                                 ),
                             )
                     except Rejected as exc:
+                        if runner is not None:
+                            runner.release_pins()
                         self.store.update_entry_event(
                             tx,
                             replace(
@@ -753,6 +776,10 @@ class WorkflowService(WorkflowCommands):
                             ),
                         )
                         continue
+                    except BaseException:
+                        if runner is not None:
+                            runner.release_pins()
+                        raise
                     dispatched_entries.add(key)
                     pending.append(runner)
             for runner in pending:
@@ -790,6 +817,7 @@ class WorkflowService(WorkflowCommands):
         self, tx: WriteTx, w: Workflow, entry: SchedulableEntry, scheduled_iso: str, at: datetime, actual: datetime
     ) -> Round | None:
         wid, eid = w.workflow_id, entry.entry_id
+        runner: Round | None = None
         try:
             with tx.savepoint(_ADMISSION_SAVEPOINT):
                 runner = self._new_round(
@@ -804,8 +832,14 @@ class WorkflowService(WorkflowCommands):
                 )
                 self.store.record_schedule_admission(tx, wid, eid, scheduled_iso, runner.run.run_id)
         except Rejected as exc:
+            if runner is not None:
+                runner.release_pins()
             logger.warning("run.rejected", workflow_id=wid, entry_id=eid, error_code=exc.problem.code)
             return None
+        except BaseException:
+            if runner is not None:
+                runner.release_pins()
+            raise
         return runner
 
     def _scheduled_round(self, tx: WriteTx, entry: SchedulableEntry, at: datetime) -> Round | None:

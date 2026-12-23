@@ -6,24 +6,82 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
-from types import TracebackType
-from typing import Any, ClassVar
+from typing import Any
 
 import pytest
 
 from app.plugin_api import (
     FRAMEWORK_VERSION,
+    PLUGIN_MANIFEST_NAME,
     Clock,
     ConfigField,
     ConfigValue,
     Plugin,
     PluginContext,
+    PluginDescriptor,
+    PluginManifest,
     Rejected,
     SystemClock,
 )
 from app.plugins import CapabilityRegistry, CapabilitySpec, ManagedCapability, PluginManager
 from storage.database import CONFIG_NAME, WorkbenchDatabase
 from storage.settings import Settings
+
+
+def _desc(
+    plugin_cls: type[Plugin],
+    *,
+    plugin_id: str,
+    name: str,
+    version: str = "1.0.0",
+    capabilities: dict[str, int],
+    framework_version: int = FRAMEWORK_VERSION,
+    dependencies: tuple[str, ...] = (),
+    requires_python: str = ">=3.14",
+) -> PluginDescriptor:
+    return PluginDescriptor(
+        manifest=PluginManifest(
+            plugin_id=plugin_id,
+            name=name,
+            version=version,
+            framework_version=framework_version,
+            requires_python=requires_python,
+            capabilities=capabilities,
+            dependencies=dependencies,
+        ),
+        plugin_class=plugin_cls,
+    )
+
+
+def _write_dir_plugin(
+    root: Path,
+    directory_name: str,
+    init_source: str,
+    *,
+    plugin_id: str | None = None,
+    name: str = "示例插件",
+    version: str = "1.0.0",
+    framework_version: int = FRAMEWORK_VERSION,
+    requires_python: str = ">=3.14",
+    capabilities: str = "alpha = 1",
+    dependencies: str = "",
+) -> Path:
+    plugin_dir = root / directory_name
+    plugin_dir.mkdir(parents=True, exist_ok=True)
+    pid = directory_name if plugin_id is None else plugin_id
+    lines = [
+        f'plugin_id = "{pid}"',
+        f'name = "{name}"',
+        f'version = "{version}"',
+        f"framework_version = {framework_version}",
+        f'requires_python = "{requires_python}"',
+    ]
+    if dependencies:
+        lines.append(f"dependencies = {dependencies}")
+    lines.extend(["", "[capabilities]", capabilities])
+    (plugin_dir / PLUGIN_MANIFEST_NAME).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (plugin_dir / "__init__.py").write_text(init_source, encoding="utf-8")
+    return plugin_dir
 
 
 class FakeSingleCap(ABC):
@@ -79,6 +137,10 @@ class _MemorySettings:
             current.pop(key, None)
             return True
 
+    def delete_plugin_config(self, plugin_id: str) -> bool:
+        with self._lock:
+            return self._configs.pop(plugin_id, None) is not None
+
     def single_selection(self, capability_id: str) -> str | None:
         return self._singles.get(capability_id)
 
@@ -118,43 +180,16 @@ def _registry(events: list[str] | None = None) -> CapabilityRegistry:
 
 def test_discovery_isolates_broken_plugins_and_exposes_discovered_before_start(tmp_path: Path) -> None:
     plugins_dir = tmp_path / "plugins"
-    (plugins_dir / "broken_import").mkdir(parents=True)
-    (plugins_dir / "broken_import" / "__init__.py").write_text(
-        'raise RuntimeError("SECRET_IMPORT_DETAIL")\n', encoding="utf-8"
+    _write_dir_plugin(
+        plugins_dir,
+        "broken_import",
+        'raise RuntimeError("SECRET_IMPORT_DETAIL")\n',
     )
-    (plugins_dir / "wrong_id").mkdir(parents=True)
-    (plugins_dir / "wrong_id" / "__init__.py").write_text(
-        """from app.plugin_api import ConfigField, ConfigValue, FRAMEWORK_VERSION, Plugin
-class Plugin(Plugin):
-    plugin_id = "other_name"
-    name = "错名插件"
-    version = "1.0.0"
-    framework_version = FRAMEWORK_VERSION
-    capabilities = {"alpha": 1}
-    @classmethod
-    def config_fields(cls) -> tuple[ConfigField, ...]:
-        return ()
-    @classmethod
-    def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
-        return dict(config)
-    def start(self) -> None:
-        return None
-    def capability(self, capability_id: str) -> object | None:
-        return None
-    def close(self) -> None:
-        return None
-""",
-        encoding="utf-8",
-    )
-    (plugins_dir / "old_fw").mkdir(parents=True)
-    (plugins_dir / "old_fw" / "__init__.py").write_text(
+    _write_dir_plugin(
+        plugins_dir,
+        "wrong_id",
         """from app.plugin_api import ConfigField, ConfigValue, Plugin
 class Plugin(Plugin):
-    plugin_id = "old_fw"
-    name = "旧框架插件"
-    version = "0.9.0"
-    framework_version = 99
-    capabilities = {"alpha": 1}
     @classmethod
     def config_fields(cls) -> tuple[ConfigField, ...]:
         return ()
@@ -168,18 +203,23 @@ class Plugin(Plugin):
     def close(self) -> None:
         return None
 """,
-        encoding="utf-8",
+        plugin_id="other_name",
+        name="错名插件",
     )
-    (plugins_dir / "good").mkdir(parents=True)
-    (plugins_dir / "good" / "__init__.py").write_text(
-        """from app.plugin_api import ConfigField, ConfigValue, FRAMEWORK_VERSION, Plugin
+    old_fw_marker = tmp_path / "old_fw_imported.txt"
+    _write_dir_plugin(
+        plugins_dir,
+        "old_fw",
+        f'from pathlib import Path\nPath({str(old_fw_marker)!r}).write_text("yes", encoding="utf-8")\n',
+        name="旧框架插件",
+        version="0.9.0",
+        framework_version=99,
+    )
+    _write_dir_plugin(
+        plugins_dir,
+        "good",
+        """from app.plugin_api import ConfigField, ConfigValue, Plugin
 class Plugin(Plugin):
-    plugin_id = "good"
-    name = "正常插件"
-    version = "1.2.3"
-    framework_version = FRAMEWORK_VERSION
-    capabilities = {"alpha": 1}
-    dependencies = ("foo>=1.0",)
     @classmethod
     def config_fields(cls) -> tuple[ConfigField, ...]:
         return ()
@@ -193,7 +233,9 @@ class Plugin(Plugin):
     def close(self) -> None:
         return None
 """,
-        encoding="utf-8",
+        name="正常插件",
+        version="1.2.3",
+        dependencies='["foo>=1.0"]',
     )
 
     manager = PluginManager(
@@ -210,8 +252,10 @@ class Plugin(Plugin):
     assert by_id["wrong_id"].state == "load_failed"
     assert by_id["old_fw"].state == "incompatible"
     assert by_id["old_fw"].capabilities["alpha"].state == "incompatible"
+    assert not old_fw_marker.exists()
     assert by_id["good"].state == "discovered"
     assert by_id["good"].dependencies == ("foo>=1.0",)
+    assert by_id["good"].requires_python == ">=3.14"
 
     manager.start()
     good = manager.record("good")
@@ -225,12 +269,6 @@ def test_capability_version_mismatch_and_unknown_capability_only_affect_that_cap
             return "pong"
 
     class PartialPlugin(Plugin):
-        plugin_id = "partial"
-        name = "部分兼容插件"
-        version = "1.0.0"
-        framework_version = FRAMEWORK_VERSION
-        capabilities: ClassVar[dict[str, int]] = {"alpha": 1, "beta": 99, "mystery": 1}
-
         @classmethod
         def config_fields(cls) -> tuple[ConfigField, ...]:
             return ()
@@ -249,7 +287,13 @@ def test_capability_version_mismatch_and_unknown_capability_only_affect_that_cap
             return None
 
     settings = _MemorySettings(singles={"alpha": "partial"}, multiples={"beta": ("partial",)})
-    manager = PluginManager(settings, SystemClock(), capabilities=_registry(), plugins=(PartialPlugin,))
+    descriptor = _desc(
+        PartialPlugin,
+        plugin_id="partial",
+        name="部分兼容插件",
+        capabilities={"alpha": 1, "beta": 99, "mystery": 1},
+    )
+    manager = PluginManager(settings, SystemClock(), capabilities=_registry(), plugins=(descriptor,))
     try:
         record = manager.record("partial")
         assert record is not None
@@ -272,12 +316,6 @@ def test_declared_but_unprovided_capability_marks_only_that_capability_incompati
             return "ok"
 
     class MissingBetaPlugin(Plugin):
-        plugin_id = "half"
-        name = "缺能力对象"
-        version = "1.0.0"
-        framework_version = FRAMEWORK_VERSION
-        capabilities: ClassVar[dict[str, int]] = {"alpha": 1, "beta": 2}
-
         @classmethod
         def config_fields(cls) -> tuple[ConfigField, ...]:
             return ()
@@ -296,12 +334,6 @@ def test_declared_but_unprovided_capability_marks_only_that_capability_incompati
             events.append("close:half")
 
     class MissingOnlyPlugin(Plugin):
-        plugin_id = "empty_cap"
-        name = "全缺能力对象"
-        version = "1.0.0"
-        framework_version = FRAMEWORK_VERSION
-        capabilities: ClassVar[dict[str, int]] = {"beta": 2}
-
         @classmethod
         def config_fields(cls) -> tuple[ConfigField, ...]:
             return ()
@@ -321,7 +353,13 @@ def test_declared_but_unprovided_capability_marks_only_that_capability_incompati
 
     settings = _MemorySettings(singles={"alpha": "half"}, multiples={"beta": ("half", "empty_cap")})
     manager = PluginManager(
-        settings, SystemClock(), capabilities=_registry(events), plugins=(MissingBetaPlugin, MissingOnlyPlugin)
+        settings,
+        SystemClock(),
+        capabilities=_registry(events),
+        plugins=(
+            _desc(MissingBetaPlugin, plugin_id="half", name="缺能力对象", capabilities={"alpha": 1, "beta": 2}),
+            _desc(MissingOnlyPlugin, plugin_id="empty_cap", name="全缺能力对象", capabilities={"beta": 2}),
+        ),
     )
     try:
         half = manager.record("half")
@@ -353,11 +391,6 @@ def test_multi_capability_plugin_constructed_once_attached_per_capability_and_sh
             return "multi-tag"
 
     class ComboPlugin(Plugin):
-        plugin_id = "combo"
-        name = "组合插件"
-        version = "2.0.0"
-        framework_version = FRAMEWORK_VERSION
-        capabilities: ClassVar[dict[str, int]] = {"alpha": 1, "beta": 2}
         init_count = 0
 
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
@@ -392,7 +425,14 @@ def test_multi_capability_plugin_constructed_once_attached_per_capability_and_sh
         singles={"alpha": "combo"},
         multiples={"beta": ("combo",)},
     )
-    manager = PluginManager(settings, SystemClock(), capabilities=_registry(events), plugins=(ComboPlugin,))
+    combo_desc = _desc(
+        ComboPlugin,
+        plugin_id="combo",
+        name="组合插件",
+        version="2.0.0",
+        capabilities={"alpha": 1, "beta": 2},
+    )
+    manager = PluginManager(settings, SystemClock(), capabilities=_registry(events), plugins=(combo_desc,))
     assert ComboPlugin.init_count == 1
     alpha_cap = manager.single_capability("alpha")
     assert alpha_cap is not None and alpha_cap.ping() == "multi-ping"
@@ -426,12 +466,6 @@ def test_start_or_capability_exception_still_closes_instance_once(fail_at: str) 
             return "ok"
 
     class FailingPlugin(Plugin):
-        plugin_id = "boom"
-        name = "失败插件"
-        version = "1.0.0"
-        framework_version = FRAMEWORK_VERSION
-        capabilities: ClassVar[dict[str, int]] = {"alpha": 1, "beta": 2}
-
         @classmethod
         def config_fields(cls) -> tuple[ConfigField, ...]:
             return ()
@@ -455,7 +489,8 @@ def test_start_or_capability_exception_still_closes_instance_once(fail_at: str) 
             events.append("close")
 
     settings = _MemorySettings(singles={"alpha": "boom"}, multiples={"beta": ("boom",)})
-    manager = PluginManager(settings, SystemClock(), capabilities=_registry(events), plugins=(FailingPlugin,))
+    fail_desc = _desc(FailingPlugin, plugin_id="boom", name="失败插件", capabilities={"alpha": 1, "beta": 2})
+    manager = PluginManager(settings, SystemClock(), capabilities=_registry(events), plugins=(fail_desc,))
     record = manager.record("boom")
     assert record is not None
     assert record.state == "start_failed"
@@ -482,12 +517,6 @@ def test_close_failed_instance_remains_held_by_manager_and_not_closed_twice() ->
             return "ok"
 
     class StickyPlugin(Plugin):
-        plugin_id = "sticky"
-        name = "关闭失败插件"
-        version = "1.0.0"
-        framework_version = FRAMEWORK_VERSION
-        capabilities: ClassVar[dict[str, int]] = {"alpha": 1}
-
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context)
             refs.append(weakref.ref(self))
@@ -512,7 +541,8 @@ def test_close_failed_instance_remains_held_by_manager_and_not_closed_twice() ->
             raise RuntimeError("RAW_HANDLE_LEAK")
 
     settings = _MemorySettings(singles={"alpha": "sticky"})
-    manager = PluginManager(settings, SystemClock(), capabilities=_registry(), plugins=(StickyPlugin,))
+    sticky_desc = _desc(StickyPlugin, plugin_id="sticky", name="关闭失败插件", capabilities={"alpha": 1})
+    manager = PluginManager(settings, SystemClock(), capabilities=_registry(), plugins=(sticky_desc,))
     sticky_before = manager.record("sticky")
     assert sticky_before is not None and sticky_before.state == "available"
 
@@ -533,12 +563,6 @@ def test_not_found_invalid_config_and_secret_preservation_and_clear(tmp_path: Pa
             return "ok"
 
     class AuthPlugin(Plugin):
-        plugin_id = "auth"
-        name = "鉴权插件"
-        version = "1.0.0"
-        framework_version = FRAMEWORK_VERSION
-        capabilities: ClassVar[dict[str, int]] = {"alpha": 1}
-
         @classmethod
         def config_fields(cls) -> tuple[ConfigField, ...]:
             return (
@@ -561,10 +585,11 @@ def test_not_found_invalid_config_and_secret_preservation_and_clear(tmp_path: Pa
         def close(self) -> None:
             return None
 
+    auth_desc = _desc(AuthPlugin, plugin_id="auth", name="鉴权插件", capabilities={"alpha": 1})
     db = WorkbenchDatabase.initialize(tmp_path / "live")
     settings = Settings(db)
     settings.set_single_selection("alpha", "ghost")
-    manager = PluginManager(settings, SystemClock(), capabilities=_registry(), plugins=(AuthPlugin,))
+    manager = PluginManager(settings, SystemClock(), capabilities=_registry(), plugins=(auth_desc,))
     try:
         ghost = manager.record("ghost")
         assert ghost is not None and ghost.state == "not_found"
@@ -597,7 +622,7 @@ def test_not_found_invalid_config_and_secret_preservation_and_clear(tmp_path: Pa
     (db.directory / CONFIG_NAME).write_text(json.dumps(doc), encoding="utf-8")
 
     reopened = Settings(WorkbenchDatabase.open(db.directory))
-    manager2 = PluginManager(reopened, SystemClock(), capabilities=_registry(), plugins=(AuthPlugin,))
+    manager2 = PluginManager(reopened, SystemClock(), capabilities=_registry(), plugins=(auth_desc,))
     try:
         rec = manager2.record("auth")
         assert rec is not None and rec.state == "invalid_config"
@@ -715,15 +740,6 @@ def test_default_registry_market_single_selection_and_multi_capability_drain_ord
             raise NotImplementedError
 
     class ComboMarketTerminalPlugin(Plugin):
-        plugin_id = "combo_mt"
-        name = "终端行情合一"
-        version = "1.0.0"
-        framework_version = FRAMEWORK_VERSION
-        capabilities: ClassVar[dict[str, int]] = {
-            TERMINAL_CAPABILITY_ID: TERMINAL_API_VERSION,
-            MARKET_CAPABILITY_ID: MARKET_API_VERSION,
-        }
-
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context)
             events.append("init")
@@ -754,15 +770,28 @@ def test_default_registry_market_single_selection_and_multi_capability_drain_ord
             events.append("close")
 
     settings = _MemorySettings(singles={TERMINAL_CAPABILITY_ID: "combo_mt", MARKET_CAPABILITY_ID: "combo_mt"})
-    manager = PluginManager(settings, clock, plugins=(ComboMarketTerminalPlugin,))
+    combo_mt_desc = _desc(
+        ComboMarketTerminalPlugin,
+        plugin_id="combo_mt",
+        name="终端行情合一",
+        capabilities={
+            TERMINAL_CAPABILITY_ID: TERMINAL_API_VERSION,
+            MARKET_CAPABILITY_ID: MARKET_API_VERSION,
+        },
+    )
+    manager = PluginManager(settings, clock, plugins=(combo_mt_desc,))
 
     assert events == ["init", "start"]
     with pytest.raises(Rejected):
         manager.set_capability_selection(MARKET_CAPABILITY_ID, ["combo_mt", "other"])
-    assert manager.set_capability_selection(MARKET_CAPABILITY_ID, "other") == "other"
-    assert settings.single_selection(MARKET_CAPABILITY_ID) == "other"
-    assert manager.capability_restart_required(MARKET_CAPABILITY_ID) is True
+    with pytest.raises(Rejected):
+        manager.set_capability_selection(MARKET_CAPABILITY_ID, "other")
+    assert manager.active_selection(MARKET_CAPABILITY_ID) == "combo_mt"
+    assert manager.set_capability_selection(MARKET_CAPABILITY_ID, None) is None
+    assert manager.single_capability(MARKET_CAPABILITY_ID) is None
+    assert manager.single_capability(TERMINAL_CAPABILITY_ID) is not None
     assert manager.set_capability_selection(MARKET_CAPABILITY_ID, "combo_mt") == "combo_mt"
+    events.clear()
 
     reader = manager.single_capability(MARKET_CAPABILITY_ID)
     assert isinstance(reader, ManagedMarketReader)
@@ -790,7 +819,7 @@ def test_default_registry_market_single_selection_and_multi_capability_drain_ord
 
     assert close_done.is_set()
     assert stop_seen.is_set()
-    assert events == ["init", "start", "in_flight_finished", "close"]
+    assert events == ["in_flight_finished", "close"]
 
 
 def test_multiple_capabilities_preserves_configured_selection_order() -> None:
@@ -823,14 +852,8 @@ def test_multiple_capabilities_preserves_configured_selection_order() -> None:
         ) -> SourceObservation:
             return SourceObservation("complete", members=())
 
-    def _make_source_plugin(pid: str) -> type[Plugin]:
+    def _make_source_plugin(pid: str) -> PluginDescriptor:
         class _SourcePlugin(Plugin):
-            plugin_id = pid
-            name = pid
-            version = "1.0.0"
-            framework_version = 1
-            capabilities: ClassVar[dict[str, int]] = {"sources": 1}
-
             @classmethod
             def config_fields(cls) -> tuple[ConfigField, ...]:
                 return ()
@@ -848,7 +871,7 @@ def test_multiple_capabilities_preserves_configured_selection_order() -> None:
             def close(self) -> None:
                 return None
 
-        return _SourcePlugin
+        return _desc(_SourcePlugin, plugin_id=pid, name=pid, capabilities={"sources": 1})
 
     plugin_a = _make_source_plugin("a_src")
     plugin_z = _make_source_plugin("z_src")
@@ -881,12 +904,6 @@ def test_corrupt_single_plugin_config_isolated_as_invalid_config_without_blockin
             return "healthy"
 
     class _CorruptTarget(Plugin):
-        plugin_id = "corrupt_target"
-        name = "配置损坏插件"
-        version = "1.0.0"
-        framework_version = FRAMEWORK_VERSION
-        capabilities: ClassVar[dict[str, int]] = {"alpha": 1}
-
         @classmethod
         def config_fields(cls) -> tuple[ConfigField, ...]:
             return (
@@ -909,12 +926,6 @@ def test_corrupt_single_plugin_config_isolated_as_invalid_config_without_blockin
             return None
 
     class _HealthyPlugin(Plugin):
-        plugin_id = "healthy"
-        name = "健康插件"
-        version = "1.0.0"
-        framework_version = FRAMEWORK_VERSION
-        capabilities: ClassVar[dict[str, int]] = {"beta": 2}
-
         @classmethod
         def config_fields(cls) -> tuple[ConfigField, ...]:
             return ()
@@ -940,7 +951,15 @@ def test_corrupt_single_plugin_config_isolated_as_invalid_config_without_blockin
     config_path.write_text(json.dumps(doc), encoding="utf-8")
 
     settings = Settings(db)
-    manager = PluginManager(settings, SystemClock(), capabilities=_registry(), plugins=(_CorruptTarget, _HealthyPlugin))
+    manager = PluginManager(
+        settings,
+        SystemClock(),
+        capabilities=_registry(),
+        plugins=(
+            _desc(_CorruptTarget, plugin_id="corrupt_target", name="配置损坏插件", capabilities={"alpha": 1}),
+            _desc(_HealthyPlugin, plugin_id="healthy", name="健康插件", capabilities={"beta": 2}),
+        ),
+    )
     try:
         corrupt_rec = manager.record("corrupt_target")
         healthy_rec = manager.record("healthy")
@@ -954,17 +973,16 @@ def test_corrupt_single_plugin_config_isolated_as_invalid_config_without_blockin
         assert isinstance(public_values.get("path"), str)
         assert isinstance(public_values.get("retries"), int) and not isinstance(public_values.get("retries"), bool)
         assert isinstance(secrets.get("token"), bool)
-        assert manager.plugin_restart_required("corrupt_target") is False
 
         manager.save_plugin_config("corrupt_target", {"path": "repaired.exe", "retries": 3})
-        assert manager.plugin_restart_required("corrupt_target") is True
+        repaired_rec = manager.record("corrupt_target")
+        assert repaired_rec is not None and repaired_rec.state == "available"
+        assert manager.single_capability("alpha") is not None
     finally:
         manager.close()
 
 
-def test_concurrent_save_and_clear_secret_never_resurrects_cleared_secret(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_concurrent_save_and_clear_secret_never_resurrects_cleared_secret(tmp_path: Path) -> None:
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
@@ -973,12 +991,6 @@ def test_concurrent_save_and_clear_secret_never_resurrects_cleared_secret(
     pause_enabled = Event()
 
     class _RacePlugin(Plugin):
-        plugin_id = "race_auth"
-        name = "并发凭据测试插件"
-        version = "1.0.0"
-        framework_version = FRAMEWORK_VERSION
-        capabilities: ClassVar[dict[str, int]] = {"alpha": 1}
-
         @classmethod
         def config_fields(cls) -> tuple[ConfigField, ...]:
             return (
@@ -1002,24 +1014,10 @@ def test_concurrent_save_and_clear_secret_never_resurrects_cleared_secret(
         def close(self) -> None:
             return None
 
-    clear_blocked_on_lock = Event()
     db = replace(WorkbenchDatabase.initialize(tmp_path / "live"), synchronous="OFF")
     settings = Settings(db)
-    lock = settings.lock
-
-    class _ObservedLock:
-        def __enter__(self) -> None:
-            if not lock.acquire(blocking=False):
-                clear_blocked_on_lock.set()
-                lock.acquire()
-
-        def __exit__(
-            self, exc_type: type[BaseException] | None, exc: BaseException | None, traceback: TracebackType | None
-        ) -> None:
-            lock.release()
-
-    monkeypatch.setattr(settings, "lock", _ObservedLock())
-    manager = PluginManager(settings, SystemClock(), capabilities=_registry(), plugins=(_RacePlugin,))
+    race_desc = _desc(_RacePlugin, plugin_id="race_auth", name="并发凭据测试插件", capabilities={"alpha": 1})
+    manager = PluginManager(settings, SystemClock(), capabilities=_registry(), plugins=(race_desc,))
     try:
         manager.save_plugin_config("race_auth", {"host": "https://a.invalid", "token": "TOP_SECRET"})
         pause_enabled.set()
@@ -1029,7 +1027,6 @@ def test_concurrent_save_and_clear_secret_never_resurrects_cleared_secret(
             try:
                 assert entered_validate.wait(timeout=5.0)
                 clear_future = pool.submit(manager.clear_plugin_secret, "race_auth", "token")
-                assert clear_blocked_on_lock.wait(timeout=5.0)
                 assert not clear_future.done()
             finally:
                 proceed_validate.set()
@@ -1048,12 +1045,6 @@ def test_concurrent_save_and_clear_secret_never_resurrects_cleared_secret(
 @pytest.mark.parametrize("fail_stage", ["start", "capability"])
 def test_startup_failure_followed_by_close_failure_reports_close_failed_state(fail_stage: str) -> None:
     class _BrokenCleanupPlugin(Plugin):
-        plugin_id = "broken_cleanup"
-        name = "清理失败插件"
-        version = "1.0.0"
-        framework_version = FRAMEWORK_VERSION
-        capabilities: ClassVar[dict[str, int]] = {"alpha": 1}
-
         @classmethod
         def config_fields(cls) -> tuple[ConfigField, ...]:
             return ()
@@ -1075,7 +1066,10 @@ def test_startup_failure_followed_by_close_failure_reports_close_failed_state(fa
             raise RuntimeError("CLOSE_SECRET_CANARY")
 
     settings = _MemorySettings(singles={"alpha": "broken_cleanup"})
-    manager = PluginManager(settings, SystemClock(), capabilities=_registry(), plugins=(_BrokenCleanupPlugin,))
+    broken_desc = _desc(
+        _BrokenCleanupPlugin, plugin_id="broken_cleanup", name="清理失败插件", capabilities={"alpha": 1}
+    )
+    manager = PluginManager(settings, SystemClock(), capabilities=_registry(), plugins=(broken_desc,))
     try:
         record = manager.record("broken_cleanup")
         assert record is not None
@@ -1091,22 +1085,18 @@ def test_startup_failure_followed_by_close_failure_reports_close_failed_state(fa
 
 def test_discovery_isolates_system_exit_during_import_and_config_fields(tmp_path: Path) -> None:
     plugins_dir = tmp_path / "plugins"
-    (plugins_dir / "exit_on_import").mkdir(parents=True)
-    (plugins_dir / "exit_on_import" / "__init__.py").write_text(
-        'import sys\nsys.exit("CANARY_EXIT_IMPORT")\n', encoding="utf-8"
+    _write_dir_plugin(
+        plugins_dir,
+        "exit_on_import",
+        'import sys\nsys.exit("CANARY_EXIT_IMPORT")\n',
     )
-    (plugins_dir / "exit_on_fields").mkdir(parents=True)
-    (plugins_dir / "exit_on_fields" / "__init__.py").write_text(
+    _write_dir_plugin(
+        plugins_dir,
+        "exit_on_fields",
         """import sys
-from app.plugin_api import ConfigField, ConfigValue, FRAMEWORK_VERSION, Plugin
+from app.plugin_api import ConfigField, ConfigValue, Plugin
 
 class Plugin(Plugin):
-    plugin_id = "exit_on_fields"
-    name = "字段退出插件"
-    version = "1.0.0"
-    framework_version = FRAMEWORK_VERSION
-    capabilities = {"alpha": 1}
-
     @classmethod
     def config_fields(cls) -> tuple[ConfigField, ...]:
         sys.exit("CANARY_EXIT_FIELDS")
@@ -1124,19 +1114,14 @@ class Plugin(Plugin):
     def close(self) -> None:
         return None
 """,
-        encoding="utf-8",
+        name="字段退出插件",
     )
-    (plugins_dir / "good").mkdir(parents=True)
-    (plugins_dir / "good" / "__init__.py").write_text(
-        """from app.plugin_api import ConfigField, ConfigValue, FRAMEWORK_VERSION, Plugin
+    _write_dir_plugin(
+        plugins_dir,
+        "good",
+        """from app.plugin_api import ConfigField, ConfigValue, Plugin
 
 class Plugin(Plugin):
-    plugin_id = "good"
-    name = "健康插件"
-    version = "1.0.0"
-    framework_version = FRAMEWORK_VERSION
-    capabilities = {"alpha": 1}
-
     @classmethod
     def config_fields(cls) -> tuple[ConfigField, ...]:
         return ()
@@ -1154,7 +1139,7 @@ class Plugin(Plugin):
     def close(self) -> None:
         return None
 """,
-        encoding="utf-8",
+        name="健康插件",
     )
 
     manager = PluginManager(
@@ -1175,16 +1160,14 @@ class Plugin(Plugin):
 
 
 @pytest.mark.parametrize(("corrupt_bool", "repaired_bool"), [(1, True), (0, False)])
-def test_repairing_boolean_from_corrupt_int_marks_restart_required(
+def test_repairing_boolean_from_corrupt_int_activates_immediately(
     tmp_path: Path, corrupt_bool: int, repaired_bool: bool
 ) -> None:
-    class _BoolPlugin(Plugin):
-        plugin_id = "bool_cfg"
-        name = "布尔配置插件"
-        version = "1.0.0"
-        framework_version = FRAMEWORK_VERSION
-        capabilities: ClassVar[dict[str, int]] = {"alpha": 1}
+    class _CapImpl(FakeSingleCap):
+        def ping(self) -> str:
+            return "ok"
 
+    class _BoolPlugin(Plugin):
         @classmethod
         def config_fields(cls) -> tuple[ConfigField, ...]:
             return (ConfigField("enabled", "启用", "boolean", "布尔开关", default=True),)
@@ -1197,7 +1180,7 @@ def test_repairing_boolean_from_corrupt_int_marks_restart_required(
             return None
 
         def capability(self, capability_id: str) -> object | None:
-            return None
+            return _CapImpl() if capability_id == "alpha" else None
 
         def close(self) -> None:
             return None
@@ -1209,15 +1192,15 @@ def test_repairing_boolean_from_corrupt_int_marks_restart_required(
     doc["plugins"] = {"bool_cfg": {"enabled": corrupt_bool}}
     config_path.write_text(json.dumps(doc), encoding="utf-8")
 
-    manager = PluginManager(Settings(db), SystemClock(), capabilities=_registry(), plugins=(_BoolPlugin,))
+    bool_desc = _desc(_BoolPlugin, plugin_id="bool_cfg", name="布尔配置插件", capabilities={"alpha": 1})
+    manager = PluginManager(Settings(db), SystemClock(), capabilities=_registry(), plugins=(bool_desc,))
     try:
         record = manager.record("bool_cfg")
         assert record is not None and record.state == "invalid_config"
-        assert manager.plugin_restart_required("bool_cfg") is False
-        assert manager.capability_restart_required("alpha") is False
 
         manager.save_plugin_config("bool_cfg", {"enabled": repaired_bool})
-        assert manager.plugin_restart_required("bool_cfg") is True
-        assert manager.capability_restart_required("alpha") is True
+        repaired = manager.record("bool_cfg")
+        assert repaired is not None and repaired.state == "available"
+        assert manager.single_capability("alpha") is not None
     finally:
         manager.close()

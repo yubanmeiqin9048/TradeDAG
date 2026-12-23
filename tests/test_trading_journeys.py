@@ -10,7 +10,6 @@ from decimal import Decimal
 from pathlib import Path
 from threading import Event
 from time import monotonic, sleep
-from typing import ClassVar
 from uuid import uuid4
 
 import pytest
@@ -28,6 +27,8 @@ from app.plugin_api import (
     InputSpec,
     Plugin,
     PluginContext,
+    PluginDescriptor,
+    PluginManifest,
     Problem,
     Quote,
     Security,
@@ -49,7 +50,7 @@ from storage.database import DATABASE_NAME, WorkbenchDatabase
 from storage.execution import ExecutionStore
 from storage.settings import Settings
 from storage.sources import SourceStore
-from tests.terminal_fake import Control, OfflinePlugin, fill_fact, order_fact, position_fact
+from tests.terminal_fake import Control, OfflinePlugin, fill_fact, offline_descriptor, order_fact, position_fact
 from tests.test_execution import Clock
 
 BASE = "http://127.0.0.1:9001"
@@ -184,12 +185,6 @@ class Scene:
         market_capability = self.market_capability
 
         class SceneMarketPlugin(Plugin):
-            plugin_id: ClassVar[str] = "offline_market"
-            name: ClassVar[str] = "离线行情替身"
-            version: ClassVar[str] = "1.0.0"
-            framework_version: ClassVar[int] = FRAMEWORK_VERSION
-            capabilities: ClassVar[dict[str, int]] = {MARKET_CAPABILITY_ID: MARKET_API_VERSION}
-
             @classmethod
             def config_fields(cls) -> tuple[ConfigField, ...]:
                 return ()
@@ -207,7 +202,17 @@ class Scene:
             def close(self) -> None:
                 return None
 
-        self.market_plugin: type[Plugin] = SceneMarketPlugin
+        self.market_plugin: PluginDescriptor = PluginDescriptor(
+            manifest=PluginManifest(
+                plugin_id="offline_market",
+                name="离线行情替身",
+                version="1.0.0",
+                framework_version=FRAMEWORK_VERSION,
+                requires_python=">=3.14",
+                capabilities={MARKET_CAPABILITY_ID: MARKET_API_VERSION},
+            ),
+            plugin_class=SceneMarketPlugin,
+        )
         scene_ref = self
         catalog = (
             SourceStrategy("auction_long", "竞价长龙"),
@@ -233,12 +238,6 @@ class Scene:
                 return scene_ref.source(strategy_id, trading_date, deadline, observed)
 
         class SceneSourcesPlugin(Plugin):
-            plugin_id = "niulai"
-            name = "Niulai"
-            version = "1.0.0"
-            framework_version = FRAMEWORK_VERSION
-            capabilities: ClassVar[dict[str, int]] = {SOURCES_CAPABILITY_ID: SOURCES_API_VERSION}
-
             def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
                 super().__init__(config, context)
                 self._cap: _SceneSourcesCap | None = None
@@ -263,7 +262,17 @@ class Scene:
             def close(self) -> None:
                 self._cap = None
 
-        self.sources_plugin: type[Plugin] = SceneSourcesPlugin
+        self.sources_plugin: PluginDescriptor = PluginDescriptor(
+            manifest=PluginManifest(
+                plugin_id="niulai",
+                name="Niulai",
+                version="1.0.0",
+                framework_version=FRAMEWORK_VERSION,
+                requires_python=">=3.14",
+                capabilities={SOURCES_CAPABILITY_ID: SOURCES_API_VERSION},
+            ),
+            plugin_class=SceneSourcesPlugin,
+        )
         self.auction_codes = ["000001", "000002", "000001"]
         self.pending = set()
         self.requests = []
@@ -326,8 +335,8 @@ class Scene:
     @contextmanager
     def open(self, path=None, *, change_feed: ChangeFeed | None = None, plugin_available: bool = True):
         self.scheduler_wake.clear()
-        injected: tuple[type[Plugin], ...] = (
-            (self.plugin, self.sources_plugin, self.market_plugin)
+        injected: tuple[PluginDescriptor, ...] = (
+            (offline_descriptor(self.plugin), self.sources_plugin, self.market_plugin)
             if plugin_available
             else (self.sources_plugin, self.market_plugin)
         )

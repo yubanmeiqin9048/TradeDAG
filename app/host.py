@@ -19,21 +19,25 @@ from app.assembly import assemble
 from app.data_directory import DataDirectory
 from app.events import ChangeFeed
 from app.plugin_admin import PluginAdmin
-from app.plugin_api import Plugin, SystemClock
+from app.plugin_api import PluginDescriptor, SystemClock
 from app.plugin_api.market import MARKET_CAPABILITY_ID, MarketCapability
 from app.plugin_api.sources import SOURCES_CAPABILITY_ID
 from app.plugin_api.terminal import TERMINAL_CAPABILITY_ID
-from app.plugins import CapabilityRegistry, ManagedMarketReader, PluginManager
+from app.plugin_deps import DependencyManager
+from app.plugin_sources import GitRunner
+from app.plugins import CapabilityRegistry, ManagedMarketReader, PluginManager, PluginSwitchPlan
 from contracts.boundaries import UntrustedBoundary, UntrustedFailure
-from contracts.common import BEIJING, Clock, Rejected
+from contracts.common import BEIJING, Clock, Problem, Rejected
 from contracts.workbench import ServiceStatus
 from diagnostics import logger
 from diagnostics.writer import workbench_logs
+from execution_rules.session import TerminalSession
 from execution_rules.terminal import WorkbenchTerminal
 from factors.builtin_formulas import BUILTIN_FORMULAS
-from market.service import MarketService
+from market.service import MarketRouter, MarketService
 from market.updates import MarketUpdates
-from sources.service import MultiSourceService, SourcePluginEntry
+from sources.publication import SourcePublicationService
+from sources.service import MultiSourceService, SourcePluginEntry, SourcesRouter
 from storage.backups import Backups
 from storage.database import FormatError, WorkbenchDatabase
 from storage.execution import ExecutionStore
@@ -41,46 +45,11 @@ from storage.settings import Settings
 from storage.sources import SourceStore
 
 
-def _build_source_entries(plugin_manager: PluginManager) -> tuple[SourcePluginEntry, ...]:
-    selected = plugin_manager.active_selection(SOURCES_CAPABILITY_ID)
-    selected_ids = selected if isinstance(selected, tuple) else ()
-    active_readers = plugin_manager.multiple_capabilities(SOURCES_CAPABILITY_ID)
-    entries: list[SourcePluginEntry] = []
-    for plugin_id in selected_ids:
-        record = plugin_manager.record(plugin_id)
-        plugin_name = record.name if record is not None else plugin_id
-        reader = active_readers.get(plugin_id)
-        digest = plugin_manager.config_digest(plugin_id)
-        if reader is not None and digest is not None:
-            entries.append(
-                SourcePluginEntry(
-                    plugin_id=plugin_id,
-                    plugin_name=plugin_name,
-                    reader=reader,
-                    config_digest=digest,
-                )
-            )
-            continue
-        cap_status = record.capabilities.get(SOURCES_CAPABILITY_ID) if record is not None else None
-        reason = (
-            (cap_status.reason if cap_status is not None and cap_status.reason else None)
-            or (record.reason if record is not None and record.reason else None)
-            or "选股来源插件不可用"
-        )
-        entries.append(
-            SourcePluginEntry(
-                plugin_id=plugin_id,
-                plugin_name=plugin_name,
-                reader=None,
-                config_digest=None,
-                reason=reason,
-            )
-        )
-    return tuple(entries)
-
-
 def _is_database_busy(exc: OperationalError) -> bool:
     return (getattr(exc, "sqlite_errorcode", 0) & 255) in (SQLITE_BUSY, SQLITE_LOCKED)
+
+
+_TERMINAL_SWITCH_WAIT_SECONDS = 1.0
 
 
 def _worker_failure_status(
@@ -107,9 +76,15 @@ def open_workbench(
     *,
     port: int,
     clock: Clock | None = None,
-    plugins: tuple[type[Plugin], ...] | None = None,
+    plugins: tuple[PluginDescriptor, ...] | None = None,
     plugin_directory: Path | None = None,
+    plugin_store_root: Path | None = None,
     capabilities: CapabilityRegistry | None = None,
+    dependency_manager: DependencyManager | None = None,
+    git_runner: GitRunner | None = None,
+    on_restart_requested: Callable[[], None] | None = None,
+    auto_check_updates: bool = False,
+    update_check_interval: float = 3600.0,
     change_feed: ChangeFeed | None = None,
     scheduler_interval: float = 0.25,
     reconciliation_interval: float = 5.0,
@@ -136,26 +111,182 @@ def open_workbench(
             capabilities=capabilities,
             plugins=plugins,
             directory=plugin_directory,
+            install_root=plugin_store_root,
+            dependency_manager=dependency_manager,
+            git_runner=git_runner,
+            on_restart_requested=on_restart_requested,
         )
         stack.callback(plugin_manager.close)
-        sources = MultiSourceService(clock, db, _build_source_entries(plugin_manager), store=SourceStore())
+        source_store = SourceStore()
+        switch_lock = Lock()
+        active_source_pubs: dict[str, tuple[int, SourcePublicationService]] = {}
+        active_sources_order: list[tuple[str, ...]] = [()]
+        active_market_state: list[tuple[str | None, int | None]] = [(None, None)]
+        active_terminal_state: list[tuple[str | None, int | None]] = [(None, None)]
+
+        def build_sources_snapshot(
+            revoked_ids: frozenset[str] = frozenset(),
+        ) -> tuple[MultiSourceService, tuple[Callable[[], None], ...], tuple[SourcePublicationService, ...]]:
+            selected = plugin_manager.active_selection(SOURCES_CAPABILITY_ID)
+            selected_ids = selected if isinstance(selected, tuple) else ()
+            with switch_lock:
+                previous_by_plugin = dict(active_source_pubs)
+                next_by_plugin: dict[str, tuple[int, SourcePublicationService]] = {}
+                reused_services: dict[str, SourcePublicationService] = {}
+                entries: list[SourcePluginEntry] = []
+                releases: list[Callable[[], None]] = []
+                revokes: list[SourcePublicationService] = []
+                for plugin_id in selected_ids:
+                    record = plugin_manager.record(plugin_id)
+                    plugin_name = record.name if record is not None else plugin_id
+                    gen = plugin_manager.active_generation(plugin_id)
+                    reader = gen.capability(SOURCES_CAPABILITY_ID) if gen is not None else None
+                    if gen is not None and reader is not None:
+                        prev = previous_by_plugin.get(plugin_id)
+                        if prev is not None and prev[0] == gen.generation_id and plugin_id not in revoked_ids:
+                            pub_service = prev[1]
+                        else:
+                            pub_service = SourcePublicationService(
+                                clock,
+                                db,
+                                reader,
+                                plugin_id=plugin_id,
+                                plugin_name=plugin_name,
+                                context=gen.config_digest,
+                                store=source_store,
+                            )
+                            gen.add_resource_hooks(
+                                drain=pub_service.close,
+                                has_in_flight=lambda svc=pub_service: svc.has_in_flight,
+                                revoke=pub_service.revoke,
+                            )
+                        reused_services[plugin_id] = pub_service
+                        next_by_plugin[plugin_id] = (gen.generation_id, pub_service)
+                        releases.append(gen.acquire())
+                        entries.append(
+                            SourcePluginEntry(
+                                plugin_id=plugin_id,
+                                plugin_name=plugin_name,
+                                reader=reader,
+                                config_digest=gen.config_digest,
+                            )
+                        )
+                        continue
+                    cap_status = record.capabilities.get(SOURCES_CAPABILITY_ID) if record is not None else None
+                    reason = (
+                        (cap_status.reason if cap_status is not None and cap_status.reason else None)
+                        or (record.reason if record is not None and record.reason else None)
+                        or "选股来源插件不可用"
+                    )
+                    entries.append(
+                        SourcePluginEntry(
+                            plugin_id=plugin_id,
+                            plugin_name=plugin_name,
+                            reader=None,
+                            config_digest=None,
+                            reason=reason,
+                        )
+                    )
+                for plugin_id in revoked_ids:
+                    prev = previous_by_plugin.get(plugin_id)
+                    if prev is not None:
+                        revokes.append(prev[1])
+                active_source_pubs.clear()
+                active_source_pubs.update(next_by_plugin)
+                active_sources_order[0] = selected_ids
+            service = MultiSourceService(
+                clock,
+                db,
+                entries,
+                store=source_store,
+                existing_services=reused_services,
+            )
+            return service, tuple(releases), tuple(revokes)
+
+        def build_market_service() -> tuple[
+            MarketService, Callable[[], Callable[[], None]] | None, tuple[str | None, int | None]
+        ]:
+            entry = plugin_manager.single_capability_entry(MARKET_CAPABILITY_ID)
+            if entry is None:
+                return MarketService(clock, reader=None, source=""), None, (None, None)
+            plugin_id, attached_market = entry
+            gen = plugin_manager.active_generation(plugin_id)
+            if isinstance(attached_market, ManagedMarketReader):
+                svc = MarketService(clock, attached_market, source=attached_market.plugin_id)
+            elif isinstance(attached_market, MarketCapability):
+                svc = MarketService(clock, attached_market, source=plugin_id)
+            else:
+                return MarketService(clock, reader=None, source=""), None, (None, None)
+            if gen is not None:
+                svc_gen = gen
+                svc_gen.add_resource_hooks(
+                    drain=svc.drain,
+                    has_in_flight=lambda s=svc: s.in_flight > 0,
+                    revoke=svc.revoke,
+                )
+                return svc, svc_gen.acquire, (plugin_id, svc_gen.generation_id)
+            return svc, None, (plugin_id, None)
+
+        def build_terminal_session() -> tuple[TerminalSession | None, tuple[str | None, int | None]]:
+            entry = plugin_manager.single_capability_entry(TERMINAL_CAPABILITY_ID)
+            if entry is None:
+                return None, (None, None)
+            plugin_id, attached_terminal = entry
+            gen = plugin_manager.active_generation(plugin_id)
+            session = TerminalSession(attached_terminal, clock)
+            if gen is not None:
+                gen.add_resource_hooks(
+                    drain=session.close,
+                    has_in_flight=lambda s=session: s.has_in_flight,
+                    revoke=session.revoke,
+                )
+                return session, (plugin_id, gen.generation_id)
+            return session, (plugin_id, None)
+
+        initial_sources, initial_source_releases, _ = build_sources_snapshot()
+        sources = SourcesRouter(initial_sources, releases=initial_source_releases)
         stack.callback(sources.close)
         stack.callback(plugin_manager.drain)
         stack.callback(sources.stop_accepting)
-        attached_market = plugin_manager.single_capability(MARKET_CAPABILITY_ID)
-        if isinstance(attached_market, ManagedMarketReader):
-            market = MarketService(clock, attached_market, source=attached_market.plugin_id)
-        elif isinstance(attached_market, MarketCapability):
-            selected_market = plugin_manager.active_selection(MARKET_CAPABILITY_ID)
-            source_id = selected_market if isinstance(selected_market, str) else ""
-            market = MarketService(clock, attached_market, source=source_id)
-        else:
-            market = MarketService(clock, reader=None, source="")
+
+        initial_market, initial_market_acquire, initial_market_state = build_market_service()
+        active_market_state[0] = initial_market_state
+        market = MarketRouter(initial_market, acquire=initial_market_acquire)
         stack.callback(market.drain)
-        terminal = WorkbenchTerminal(
-            db, clock, plugin_manager.single_capability(TERMINAL_CAPABILITY_ID), store=ExecutionStore()
-        )
+
+        initial_terminal, initial_terminal_state = build_terminal_session()
+        active_terminal_state[0] = initial_terminal_state
+        terminal = WorkbenchTerminal(db, clock, initial_terminal, store=ExecutionStore())
         stack.callback(terminal.close)
+        paused_terminal_sessions: list[TerminalSession] = []
+
+        def _affects_terminal(plan: PluginSwitchPlan) -> bool:
+            prev_term_id = active_terminal_state[0][0]
+            return (
+                TERMINAL_CAPABILITY_ID in plan.attached_capabilities
+                or TERMINAL_CAPABILITY_ID in plan.removed_capabilities
+                or (prev_term_id is not None and prev_term_id in plan.replaced_plugins)
+            )
+
+        def before_plugin_switch(plan: PluginSwitchPlan) -> None:
+            if not _affects_terminal(plan):
+                return
+            current_session = terminal.session
+            if current_session is None:
+                return
+            if not current_session.begin_switch(_TERMINAL_SWITCH_WAIT_SECONDS):
+                raise Rejected(Problem("blocked", "终端仍有未完成的下单或撤单调用，暂不能切换，请等待原调用结束后重试"))
+            with switch_lock:
+                paused_terminal_sessions.append(current_session)
+
+        def on_plugin_switch_abort(plan: PluginSwitchPlan) -> None:
+            if not _affects_terminal(plan):
+                return
+            with switch_lock:
+                to_resume = list(paused_terminal_sessions)
+                paused_terminal_sessions.clear()
+            for session in to_resume:
+                session.resume_new_calls()
 
         def capability_observation(capability_id: str) -> tuple[datetime, bool] | None:
             if capability_id == SOURCES_CAPABILITY_ID:
@@ -189,6 +320,70 @@ def open_workbench(
         last_prune_day = clock.now().astimezone(BEIJING).date()
         stop = Event()
         reconciliation_wake = Event()
+
+        def on_plugin_switch(plan: PluginSwitchPlan) -> None:
+            revoked = frozenset(plan.revoked_plugins)
+            current_sources = plugin_manager.active_selection(SOURCES_CAPABILITY_ID)
+            current_sources_ids = current_sources if isinstance(current_sources, tuple) else ()
+            if (
+                SOURCES_CAPABILITY_ID in plan.attached_capabilities
+                or SOURCES_CAPABILITY_ID in plan.removed_capabilities
+                or bool(revoked)
+                or current_sources_ids != active_sources_order[0]
+            ):
+                next_sources, next_releases, revoke_services = build_sources_snapshot(revoked_ids=revoked)
+                sources.swap(next_sources, releases=next_releases, revoke_services=revoke_services)
+
+            market_entry = plugin_manager.single_capability_entry(MARKET_CAPABILITY_ID)
+            next_market_id = market_entry[0] if market_entry is not None else None
+            next_market_gen = plugin_manager.active_generation(next_market_id) if next_market_id is not None else None
+            next_market_key = (next_market_id, next_market_gen.generation_id if next_market_gen is not None else None)
+            if (
+                MARKET_CAPABILITY_ID in plan.attached_capabilities
+                or MARKET_CAPABILITY_ID in plan.removed_capabilities
+                or next_market_key != active_market_state[0]
+            ):
+                prev_market_id = active_market_state[0][0]
+                next_market, next_acquire, resolved_key = build_market_service()
+                active_market_state[0] = resolved_key
+                market.swap(
+                    next_market,
+                    acquire=next_acquire,
+                    revoke_previous=(prev_market_id is not None and prev_market_id in revoked),
+                )
+
+            terminal_entry = plugin_manager.single_capability_entry(TERMINAL_CAPABILITY_ID)
+            next_term_id = terminal_entry[0] if terminal_entry is not None else None
+            next_term_gen = plugin_manager.active_generation(next_term_id) if next_term_id is not None else None
+            next_term_key = (next_term_id, next_term_gen.generation_id if next_term_gen is not None else None)
+            if (
+                TERMINAL_CAPABILITY_ID in plan.attached_capabilities
+                or TERMINAL_CAPABILITY_ID in plan.removed_capabilities
+                or next_term_key != active_terminal_state[0]
+            ):
+                with switch_lock:
+                    paused_terminal_sessions.clear()
+                was_connected = collection.is_connected
+                prev_term_id = active_terminal_state[0][0]
+                next_session, resolved_term_key = build_terminal_session()
+                active_terminal_state[0] = resolved_term_key
+                terminal.replace_session(
+                    next_session,
+                    revoke_previous=(prev_term_id is not None and prev_term_id in revoked),
+                )
+                collection.terminal_switched(
+                    available=(next_session is not None),
+                    was_connected=was_connected,
+                )
+                if next_session is not None and was_connected:
+                    reconciliation_wake.set()
+                feed.publish(("status",))
+
+        plugin_manager.set_switch_hooks(
+            before_switch=before_plugin_switch,
+            on_switch=on_plugin_switch,
+            on_switch_abort=on_plugin_switch_abort,
+        )
 
         type Worker = Literal["scheduler", "reconciliation"]
         lock = Lock()
@@ -280,6 +475,8 @@ def open_workbench(
         def reconcile() -> datetime | Literal["idle"] | None:
             orchestrator.retry_simulated_plans()
             lifecycle = collection.run_lifecycle(clock.now())
+            if lifecycle is not None:
+                feed.publish(("status",))
             tracking = collection.tracking_due(clock.now())
             if not (tracking or execution.has_pending_work()):
                 return "idle" if lifecycle is None else lifecycle.checked_at
@@ -306,6 +503,24 @@ def open_workbench(
             stack.callback(worker.join)
             stack.callback(wake.set)
             stack.callback(stop.set)
+        if auto_check_updates and plugin_manager.store is not None:
+
+            def _check_updates_loop() -> None:
+                while not stop.is_set():
+                    with UntrustedBoundary(
+                        on_failure=lambda _: logger.warning("plugin.update_check_failed"),
+                        catch_system_exit=False,
+                    ):
+                        updates = plugin_manager.check_git_updates()
+                        if any(value is not None for value in updates.values()):
+                            feed.publish(("status",))
+                    stop.wait(update_check_interval)
+
+            updater = Thread(target=_check_updates_loop, name="workbench-plugin-updates", daemon=True)
+            updater.start()
+            stack.callback(updater.join, 1.0)
+            stack.callback(stop.set)
+
         app = create_app(
             workflows=workflows,
             watchlists=watchlists,
@@ -319,7 +534,11 @@ def open_workbench(
             backups=Backups(db, settings),
             calendar=market,
             clock=clock,
-            plugins=PluginAdmin(plugin_manager, capability_observation),
+            plugins=PluginAdmin(
+                plugin_manager,
+                capability_observation,
+                terminal_status=collection.terminal_session_status,
+            ),
             feed=feed,
             worker_status=worker_status,
             reconcile=collection.reconnect,

@@ -168,6 +168,22 @@ class Settings:
             self._plugins[plugin_id] = updated_entry
             return True
 
+    def delete_plugin_config(self, plugin_id: str) -> bool:
+        """
+        在同一进程锁内原子删除指定插件在当前数据目录中的全部配置与凭据。
+
+        :param plugin_id: 插件标识。
+        :return: 原本存在配置项并已删除时返回 True，否则返回 False。
+        """
+        with self.lock:
+            if plugin_id not in self._plugins:
+                return False
+            updated = copy.deepcopy(self.document)
+            updated["plugins"].pop(plugin_id, None)
+            self._save(updated)
+            self._plugins.pop(plugin_id, None)
+            return True
+
     def single_selection(self, capability_id: str) -> str | None:
         """
         读取单选能力当前保存的插件标识；未选择时返回 None。

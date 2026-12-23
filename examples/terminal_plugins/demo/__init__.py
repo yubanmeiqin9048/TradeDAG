@@ -3,7 +3,6 @@
 """
 
 from datetime import date, datetime
-from typing import ClassVar
 
 from app.plugin_api import ConfigField, ConfigValue, PluginContext, Problem, Rejected
 from app.plugin_api import Plugin as BasePlugin
@@ -88,12 +87,6 @@ class Plugin(BasePlugin):
     """
     最小终端插件容器示例；构造仅保存配置与上下文，在 start() 中创建终端能力对象。
     """
-
-    plugin_id = "demo"
-    name = "终端开发示例（离线）"
-    version = "2.0.0"
-    framework_version = 1
-    capabilities: ClassVar[dict[str, int]] = {"terminal": 2}
 
     def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
         super().__init__(config, context)

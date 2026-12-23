@@ -49,6 +49,7 @@ from scheduler.calculation import (
 from scheduler.collections import combine, order_key
 from scheduler.fields import BUILTIN_EXPRESSION_FIELD_MAP, MARKET_FIELDS_BY_NAME
 from scheduler.graph import DEFAULT_EXPRESSION_INPUT_SPEC, uses
+from scheduler.runner import PinnedServiceView, pin_providers
 from scheduler.service import WorkflowService
 from scheduler.store import dump
 
@@ -393,6 +394,57 @@ def run_batch_trial(
     """
     在单股、单份持仓或工作流草稿节点输入集合上执行只读批量试算，返回逐对象输入、输出与定位错误。
     """
+    raw_sources = workflows.sources if workflows is not None else None
+    pinned_sources, pinned_market, release_pins = pin_providers(raw_sources, market)
+    try:
+        return _run_batch_trial_pinned(
+            formulas,
+            cast(
+                WorkflowService | None,
+                PinnedServiceView(workflows, sources=pinned_sources, market=pinned_market)
+                if workflows is not None
+                else None,
+            ),
+            pinned_market,
+            ledger,
+            clock,
+            mode=mode,
+            security=security,
+            position=position,
+            securities=securities,
+            positions=positions,
+            graph=graph,
+            node_id=node_id,
+            field_index=field_index,
+            definition=definition,
+            use=use,
+            expression=expression,
+            value_spec=value_spec,
+        )
+    finally:
+        release_pins()
+
+
+def _run_batch_trial_pinned(
+    formulas: FormulaService,
+    workflows: WorkflowService | None,
+    market: MarketData,
+    ledger: Ledger,
+    clock: Clock,
+    *,
+    mode: Literal["security", "holding", "collection"],
+    security: Security | None = None,
+    position: PositionKey | None = None,
+    securities: tuple[Security, ...] = (),
+    positions: tuple[PositionKey, ...] = (),
+    graph: Graph | None = None,
+    node_id: str | None = None,
+    field_index: int | None = None,
+    definition: Definition | None = None,
+    use: FormulaUse | None = None,
+    expression: ExpressionValue | None = None,
+    value_spec: ValueSpec | None = None,
+) -> BatchTrialOutcome:
     now = clock.now()
     deadline = now + timedelta(seconds=60)
     evidence = Evidence(deadline)

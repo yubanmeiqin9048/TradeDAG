@@ -4,9 +4,10 @@
 
 from collections.abc import Callable
 from concurrent.futures import Future
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import date, datetime, time
-from threading import TIMEOUT_MAX, Condition, Event, Lock, Thread
+from threading import TIMEOUT_MAX, Condition, Event, Lock, RLock, Thread
 from typing import cast
 from uuid import uuid4
 
@@ -88,6 +89,7 @@ class MarketService(XshgCalendar):
         self._condition = Condition()
         self._stop = Event()
         self._closed = False
+        self._closed_reason = "行情服务已关闭。"
         self._in_flight = 0
         self._obs_lock = Lock()
         self._observation: tuple[datetime, bool] | None = None
@@ -309,7 +311,7 @@ class MarketService(XshgCalendar):
         done: Future[T] = Future()
         with self._condition:
             if self._closed:
-                raise Rejected(Problem("read_failed", "行情服务已关闭。"))
+                raise Rejected(Problem("read_failed", self._closed_reason))
             self._in_flight += 1
 
         def runner() -> None:
@@ -717,6 +719,15 @@ class MarketService(XshgCalendar):
         with self._condition:
             return self._in_flight
 
+    def revoke(self, reason: str = "行情插件凭据已清空或已停用，无法继续读取。") -> None:
+        """
+        立即阻止新的外部读取并置位协作停止信号，不阻塞等待在途调用结束。
+        """
+        with self._condition:
+            self._closed = True
+            self._closed_reason = reason
+            self._stop.set()
+
     def close(self) -> None:
         """
         停止接收新的外部读取，并阻塞等待全部在途调用（含调用方已超时者）结束。
@@ -730,5 +741,213 @@ class MarketService(XshgCalendar):
     def drain(self) -> None:
         """
         关闭并排空全部在途读取，与 close 语义一致。
+        """
+        self.close()
+
+
+class MarketLease:
+    """
+    单个行情服务代次的固定租约，支持上下文管理与幂等释放。
+    """
+
+    def __init__(self, value: MarketService, release: Callable[[], None]) -> None:
+        self.value = value
+        self._release = release
+        self._released = False
+        self._lock = Lock()
+
+    def release(self) -> None:
+        """
+        幂等释放本次固定租约。
+        """
+        with self._lock:
+            if self._released:
+                return
+            self._released = True
+        self._release()
+
+    def __enter__(self) -> MarketService:
+        return self.value
+
+    def __exit__(self, *_exc: object) -> None:
+        self.release()
+
+
+class _MarketSlot:
+    def __init__(self, service: MarketService, release: Callable[[], None] | None) -> None:
+        self.service = service
+        self._release = release
+        self._refs = 1
+        self._lock = Lock()
+
+    def retain(self) -> None:
+        with self._lock:
+            self._refs += 1
+
+    def release(self) -> None:
+        final: Callable[[], None] | None = None
+        with self._lock:
+            self._refs -= 1
+            if self._refs == 0:
+                final = self._release
+                self._release = None
+        if final is not None:
+            final()
+
+
+class MarketRouter(XshgCalendar):
+    """
+    稳定的行情路由代理：保留本地 XSHG 日历，将实时请求路由至当前代次并支持轮次固定与原子热切换。
+    """
+
+    def __init__(
+        self,
+        initial: MarketService,
+        *,
+        acquire: Callable[[], Callable[[], None]] | None = None,
+    ) -> None:
+        self.clock = initial.clock
+        self._lock = RLock()
+        self._slot = _MarketSlot(initial, acquire() if acquire is not None else None)
+
+    def _acquire_slot(self) -> _MarketSlot:
+        with self._lock:
+            slot = self._slot
+            slot.retain()
+            return slot
+
+    def pin(self) -> MarketLease:
+        """
+        固定当前活跃的行情服务实例与缓存，直到调用释放为止。
+        """
+        slot = self._acquire_slot()
+        return MarketLease(slot.service, slot.release)
+
+    @contextmanager
+    def _current(self):
+        slot = self._acquire_slot()
+        try:
+            yield slot.service
+        finally:
+            slot.release()
+
+    def swap(
+        self,
+        next_service: MarketService,
+        *,
+        acquire: Callable[[], Callable[[], None]] | None = None,
+        revoke_previous: bool = False,
+    ) -> None:
+        """
+        原子切换到新的行情服务代次；可选立即撤销旧代次的新读取许可，不影响无关能力。
+        """
+        new_release = acquire() if acquire is not None else None
+        new_slot = _MarketSlot(next_service, new_release)
+        with self._lock:
+            previous = self._slot
+            self._slot = new_slot
+        if revoke_previous:
+            previous.service.revoke()
+        previous.release()
+
+    def stop_accepting(self) -> None:
+        """
+        阻止当前活跃行情服务接收新的外部读取，不阻塞等待在途调用结束。
+        """
+        with self._lock:
+            service = self._slot.service
+        service.revoke("行情服务已停止。")
+
+    def limit_events(self, days: tuple[date, ...], as_of: datetime, deadline: datetime) -> LimitEvents:
+        with self._current() as service:
+            return service.limit_events(days, as_of, deadline)
+
+    def supplement_limit_events(
+        self, security: Security, events: LimitEvents, as_of: datetime, deadline: datetime
+    ) -> LimitEvents:
+        with self._current() as service:
+            return service.supplement_limit_events(security, events, as_of, deadline)
+
+    def dragon_boards(self, days: tuple[date, ...], as_of: datetime, deadline: datetime) -> tuple[DragonBoard, ...]:
+        with self._current() as service:
+            return service.dragon_boards(days, as_of, deadline)
+
+    def auction(self, security: Security, day: date, session: AuctionSession, deadline: datetime) -> AuctionResult:
+        with self._current() as service:
+            return service.auction(security, day, session, deadline)
+
+    def quote(self, security: Security, deadline: datetime) -> Quote:
+        with self._current() as service:
+            return service.quote(security, deadline)
+
+    def cached_quote(self, security: Security) -> Quote | None:
+        with self._current() as service:
+            return service.cached_quote(security)
+
+    def collect_quote(self, security: Security, deadline: datetime, *, refresh: bool = True) -> Quote:
+        with self._current() as service:
+            return service.collect_quote(security, deadline, refresh=refresh)
+
+    def quote_many(
+        self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...]
+    ) -> dict[Security, Quote | Problem]:
+        with self._current() as service:
+            return service.quote_many(securities, deadline, fields=fields)
+
+    def facts(self, security: Security, deadline: datetime, *, financial: bool = False) -> SecurityFacts:
+        with self._current() as service:
+            return service.facts(security, deadline, financial=financial)
+
+    def facts_many(
+        self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...]
+    ) -> dict[Security, SecurityFacts | Problem]:
+        with self._current() as service:
+            return service.facts_many(securities, deadline, fields=fields)
+
+    def history(
+        self,
+        security: Security,
+        spec: InputSpec,
+        as_of: datetime,
+        deadline: datetime,
+        *,
+        refresh: bool = False,
+    ) -> History:
+        with self._current() as service:
+            return service.history(security, spec, as_of, deadline, refresh=refresh)
+
+    def cached_name(self, security: Security) -> str | None:
+        with self._current() as service:
+            return service.cached_name(security)
+
+    @property
+    def observation(self) -> tuple[datetime, bool] | None:
+        """
+        返回当前活跃行情服务代次的最近读取观测；切换后未读取前为 None。
+        """
+        with self._lock:
+            service = self._slot.service
+        return service.observation
+
+    @property
+    def in_flight(self) -> int:
+        """
+        返回当前活跃行情服务代次的在途外部读取数。
+        """
+        with self._lock:
+            service = self._slot.service
+        return service.in_flight
+
+    def close(self) -> None:
+        """
+        排空当前活跃行情服务并释放槽位租约。
+        """
+        with self._lock:
+            slot = self._slot
+        slot.service.close()
+
+    def drain(self) -> None:
+        """
+        排空当前活跃行情服务。
         """
         self.close()

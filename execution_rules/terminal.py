@@ -8,6 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
+from threading import RLock
 from typing import Literal, cast
 from uuid import uuid4
 
@@ -40,7 +41,7 @@ from storage.execution import ExecutionStore
 
 from .evidence import validate_amounts
 from .rules import cancellable, phase_end
-from .session import TerminalCall, TerminalQueryResult, TerminalSession
+from .session import LateReplyStore, TerminalCall, TerminalQueryResult, TerminalSession
 
 CENT = Decimal("0.01")
 _READ_BUDGET_SECONDS = 120.0
@@ -192,38 +193,78 @@ class WorkbenchTerminal:
         store: ExecutionStore | None = None,
     ) -> None:
         self.uow, self.clock = uow, clock
-        self._session_instance: TerminalSession | None = (
+        self._late_replies = LateReplyStore()
+        initial_session = (
             session if isinstance(session, TerminalSession) or session is None else TerminalSession(session, clock)
         )
+        if initial_session is not None:
+            initial_session.attach_late_replies(self._late_replies)
+        self._session_instance: TerminalSession | None = initial_session
         self.store = store or ExecutionStore()
         self.observation: tuple[datetime, bool] | None = None
         self.submission_permit: Callable[[str, Plan], None] | None = None
         self.on_dispatch: Callable[[str], None] | None = None
         self.account_identity_failed: Callable[[], None] | None = None
+        self._lock = RLock()
         self._account_bound = False
 
     @property
+    def late_replies(self) -> LateReplyStore:
+        return self._late_replies
+
+    @property
     def session(self) -> TerminalSession | None:
-        return self._session_instance
+        with self._lock:
+            return self._session_instance
 
     @property
     def available(self) -> bool:
         """
-        返回当前启动是否已挂载可用终端会话。
+        返回当前是否已挂载可用终端会话。
         """
-        return self._session_instance is not None
+        with self._lock:
+            return self._session_instance is not None
+
+    def replace_session(
+        self,
+        session: TerminalSession | TerminalCapability | None,
+        *,
+        revoke_previous: bool = False,
+    ) -> TerminalSession | None:
+        """
+        原子替换当前终端会话、共享迟到回报缓存并重置账户绑定核验标志；可选立即撤销旧会话新调用许可。
+        """
+        next_session = (
+            session
+            if isinstance(session, TerminalSession) or session is None
+            else TerminalSession(session, self.clock, late_replies=self._late_replies)
+        )
+        if next_session is not None:
+            next_session.attach_late_replies(self._late_replies)
+        with self._lock:
+            previous = self._session_instance
+            self._session_instance = next_session
+            self._account_bound = False
+            self.observation = None
+        if revoke_previous and previous is not None:
+            previous.revoke()
+        return previous
 
     def close(self) -> None:
         """
         撤销新调用许可并等待在途终端调用退出；不关闭插件容器。
         """
-        if self._session_instance is not None:
-            self._session_instance.close()
+        with self._lock:
+            session = self._session_instance
+        if session is not None:
+            session.close()
 
     def _session(self) -> TerminalSession:
-        if self._session_instance is None:
+        with self._lock:
+            session = self._session_instance
+        if session is None:
             raise Rejected(Problem("read_failed", "终端插件不可用，请检查插件设置并连接"))
-        return self._session_instance
+        return session
 
     def _call(
         self,
@@ -254,9 +295,11 @@ class WorkbenchTerminal:
         """
         核验会话账户与本库绑定的账户一致；只有账户和活动读取可以在新库上建立绑定。
         """
-        if self._account_bound:
-            return
-        account_id = self._session().account_id
+        with self._lock:
+            if self._account_bound:
+                return
+            session = self._session()
+            account_id = session.account_id
         if establish:
             with self.uow.write() as tx:
                 if self.store.bind_account_id(tx, account_id) != account_id:
@@ -265,7 +308,9 @@ class WorkbenchTerminal:
             with self.uow.read() as tx:
                 if self.store.get_bound_account_id(tx) != account_id:
                     raise Rejected(Problem("blocked", "终端会话不属于本库已核验的账户"))
-        self._account_bound = True
+        with self._lock:
+            if self._session_instance is session:
+                self._account_bound = True
 
     def _origins(self) -> dict[tuple[date, str], tuple[str, Plan]]:
         with self.uow.read() as tx:
@@ -675,6 +720,45 @@ class WorkbenchTerminal:
         except Rejected, ValueError:
             return self._e(order.order_id, day, ext, "unknown", "原单或成交未取得一致证据")
 
+    def _late_cancel_note(
+        self,
+        ref: ExternalOrderRef | None,
+        late_cancel: SendEvidence,
+        *,
+        terminal_fact: bool,
+    ) -> str:
+        if ref is None or late_cancel.reference != ref:
+            return "（迟到撤单回报与原单身份不一致，保留原单与预占）"
+        if late_cancel.status in ("accepted", "echo"):
+            return "（已收到迟到撤单回报）" if terminal_fact else "（已收到迟到撤单回报，不代表已撤余量）"
+        if late_cancel.status == "rejected":
+            return "（迟到撤单回报显示拒绝）"
+        return "（迟到撤单结果仍未确认）"
+
+    def _late_cancel_evidence(
+        self,
+        order_id: str,
+        day: date,
+        ext: str | None,
+        ref: ExternalOrderRef | None,
+        late_cancel: SendEvidence,
+        *,
+        require_match: bool,
+    ) -> OrderEvidence:
+        if ref is None or late_cancel.reference != ref:
+            if require_match:
+                raise Rejected(Problem("insufficient_evidence", "迟到撤单回报与原单身份不一致，保留原单与预占"))
+            return self._e(order_id, day, ext, "unknown", "迟到撤单回报与原单身份不一致，保留原单与预占")
+        if late_cancel.status in ("accepted", "echo"):
+            return self._e(order_id, day, ext, "accepted", "已收到迟到撤单回报，不代表已撤余量")
+        if late_cancel.status == "rejected":
+            if require_match:
+                raise Rejected(Problem("insufficient_evidence", "迟到撤单回报显示终端拒绝撤单，仍需核对原单"))
+            return self._e(order_id, day, ext, "unknown", "迟到撤单回报显示终端拒绝撤单，仍需核对原单")
+        if require_match:
+            raise Rejected(Problem("insufficient_evidence", "迟到撤单结果仍未确认，保留原单与预占"))
+        return self._e(order_id, day, ext, "unknown", "迟到撤单结果仍未确认，保留原单与预占")
+
     def order_evidence(
         self, order: Order, result: TerminalQueryResult, *, require_match: bool = False
     ) -> OrderEvidence:
@@ -693,6 +777,15 @@ class WorkbenchTerminal:
             query_ev = result.query
             original = query_ev.order
             if original is None or original.reference != ref or not self._matches(original, plan):
+                if result.late_cancel is not None:
+                    return self._late_cancel_evidence(
+                        order.order_id,
+                        day,
+                        ext,
+                        ref,
+                        result.late_cancel,
+                        require_match=require_match,
+                    )
                 if require_match:
                     if ref is None:
                         message = "原单缺少券商编号，且未取得可核实的迟到发送回报"
@@ -720,13 +813,20 @@ class WorkbenchTerminal:
                     )
                 )
             fact = _ORDER_STATUS_FACT[original.status]
+            source_reference = "终端委托及逐笔成交"
+            if result.late_cancel is not None:
+                source_reference += self._late_cancel_note(
+                    ref,
+                    result.late_cancel,
+                    terminal_fact=fact in ("filled", "remainder_cancelled", "rejected"),
+                )
             proof = OrderEvidence(
                 uuid4().hex,
                 order.order_id,
                 ext,
                 self.clock.now(),
                 day,
-                "终端委托及逐笔成交",
+                source_reference,
                 fact,
                 original.filled_quantity,
                 original.cancelled_quantity,

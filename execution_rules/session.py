@@ -9,6 +9,8 @@ from concurrent.futures import Future
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from threading import Condition, Event, Lock, Thread
+from time import monotonic
+from typing import Literal
 
 from app.plugin_api.terminal import (
     AccountEvidence,
@@ -65,14 +67,64 @@ class TerminalCall:
     on_dispatch: Callable[[], None] | None = None
 
 
+class LateReplyStore:
+    """
+    跨终端会话切换保留的迟到发送与撤单回报缓存；按原请求键至多消费一次，避免丢失或重复关联。
+    """
+
+    def __init__(self) -> None:
+        self._lock = Lock()
+        self._sends: dict[str, SendEvidence] = {}
+        self._cancels: dict[str, SendEvidence] = {}
+
+    def record_send(self, request_id: str, evidence: SendEvidence) -> None:
+        if not request_id:
+            return
+        with self._lock:
+            self._sends[request_id] = evidence
+
+    def pop_send(self, request_id: str) -> SendEvidence | None:
+        if not request_id:
+            return None
+        with self._lock:
+            return self._sends.pop(request_id, None)
+
+    def record_cancel(self, request_id: str, evidence: SendEvidence) -> None:
+        if not request_id:
+            return
+        with self._lock:
+            self._cancels[request_id] = evidence
+
+    def pop_cancel(self, request_id: str) -> SendEvidence | None:
+        if not request_id:
+            return None
+        with self._lock:
+            return self._cancels.pop(request_id, None)
+
+    def merge_from(self, other: LateReplyStore) -> None:
+        if other is self:
+            return
+        with other._lock:
+            sends = dict(other._sends)
+            cancels = dict(other._cancels)
+            other._sends.clear()
+            other._cancels.clear()
+        with self._lock:
+            for key, value in sends.items():
+                self._sends.setdefault(key, value)
+            for key, value in cancels.items():
+                self._cancels.setdefault(key, value)
+
+
 @dataclass(frozen=True)
 class TerminalQueryResult:
     """
-    宿主终端查询结果：合并插件单笔查询证据与宿主缓存的迟到发送回报。
+    宿主终端查询结果：合并插件单笔查询证据与宿主保留的迟到发送或撤单回报。
     """
 
     query: QueryEvidence = field(default_factory=QueryEvidence)
     late_send: SendEvidence | None = None
+    late_cancel: SendEvidence | None = None
 
 
 class _SendGate:
@@ -176,16 +228,35 @@ class TerminalSession:
     `close()` 仅撤销新许可并排空在途调用，底层插件实例的关闭由插件管理器统一调用一次。
     """
 
-    def __init__(self, adapter: TerminalCapability, clock: Clock) -> None:
+    def __init__(
+        self,
+        adapter: TerminalCapability,
+        clock: Clock,
+        *,
+        late_replies: LateReplyStore | None = None,
+    ) -> None:
         self.adapter = adapter
         self.clock = clock
         self.account_id = adapter.account_id
         self._cond = Condition()
         self._in_flight = 0
+        self._in_flight_trades = 0
+        self._paused = False
         self._closed = False
         self._stop = Event()
         self._late_lock = Lock()
-        self._late: dict[str, SendEvidence] = {}
+        self._late_replies = late_replies if late_replies is not None else LateReplyStore()
+
+    def attach_late_replies(self, store: LateReplyStore) -> None:
+        """
+        将本会话的迟到回报接收器切换到宿主共享缓存，并迁移尚未消费的回报。
+        """
+        with self._late_lock:
+            previous = self._late_replies
+            if previous is store:
+                return
+            store.merge_from(previous)
+            self._late_replies = store
 
     def _call_read[T](self, call: TerminalCall, work: Callable[[StopSignal], T]) -> T:
         budget = call.budget_seconds
@@ -194,6 +265,8 @@ class TerminalSession:
         with self._cond:
             if self._closed:
                 raise Rejected(Problem("read_failed", "终端会话已关闭"))
+            if self._paused:
+                raise Rejected(Problem("busy", "终端正在切换，请稍后重试"))
             self._in_flight += 1
         call_stop = Event()
         combined = _CombinedStop(call_stop, call.stop, lambda: self._closed or self._stop.is_set())
@@ -246,7 +319,7 @@ class TerminalSession:
         work: Callable[[_SendGate], SendEvidence],
         reference: ExternalOrderRef | None = None,
         *,
-        remember: bool = False,
+        late_kind: Literal["send", "cancel"] | None = None,
     ) -> SendEvidence:
         budget = call.budget_seconds
         if budget <= 0:
@@ -254,7 +327,10 @@ class TerminalSession:
         with self._cond:
             if self._closed:
                 return SendEvidence("not_sent", reference, "终端会话已关闭，未发送")
+            if self._paused:
+                return SendEvidence("not_sent", reference, "终端正在切换，尚未发送")
             self._in_flight += 1
+            self._in_flight_trades += 1
         call_stop = Event()
         combined = _CombinedStop(call_stop, call.stop, lambda: self._closed or self._stop.is_set())
         gate = _SendGate(
@@ -326,13 +402,19 @@ class TerminalSession:
                     result.set_exception(RuntimeError("终端驱动未返回结果"))
                 with self._cond:
                     self._in_flight -= 1
-                    if self._in_flight == 0:
+                    self._in_flight_trades -= 1
+                    if self._in_flight == 0 or self._in_flight_trades == 0:
                         self._cond.notify_all()
 
         def collect(done: Future[SendEvidence]) -> None:
-            if done.exception() is None and call.request_id:
-                with self._late_lock:
-                    self._late[call.request_id] = done.result()
+            if done.exception() is not None or not call.request_id:
+                return
+            with self._late_lock:
+                store = self._late_replies
+            if late_kind == "send":
+                store.record_send(call.request_id, done.result())
+            elif late_kind == "cancel":
+                store.record_cancel(call.request_id, done.result())
 
         Thread(target=logger.wrap(run), name="terminal-call", daemon=True).start()
         outcome = capture_untrusted(
@@ -344,9 +426,9 @@ class TerminalSession:
             return outcome.value
         if isinstance(outcome.failure, TimeoutError):
             call_stop.set()
-            if remember:
-                result.add_done_callback(collect)
             dispatched = gate.expire()
+            if late_kind == "send" or (late_kind == "cancel" and dispatched):
+                result.add_done_callback(collect)
             logger.warning(
                 "terminal.timeout",
                 request_id=call.request_id,
@@ -381,26 +463,83 @@ class TerminalSession:
         """
         单次下单；迟到回报仅按原 request_id 提供给查询者。
         """
-        return self._call_action(call, lambda gate: self.adapter.send(request, gate), remember=True)
+        return self._call_action(call, lambda gate: self.adapter.send(request, gate), late_kind="send")
 
     def query(self, reference: ExternalOrderRef | None, call: TerminalCall) -> TerminalQueryResult:
         """
-        优先返回同一请求的迟到发送证据，缺少外部身份时不调用驱动猜配。
+        优先返回同一请求的迟到发送证据，缺少外部身份时不调用驱动猜配；同时附带至多一次迟到撤单回报。
         """
         with self._late_lock:
-            late = self._late.pop(call.request_id, None)
+            store = self._late_replies
+        late = store.pop_send(call.request_id)
         if late is not None:
             return TerminalQueryResult(late_send=late)
         if reference is None:
-            return TerminalQueryResult()
+            return TerminalQueryResult(late_cancel=store.pop_cancel(call.request_id))
         evidence = self._call_read(call, lambda stop: self.adapter.query(reference, call.deadline, stop=stop))
-        return TerminalQueryResult(query=evidence)
+        return TerminalQueryResult(query=evidence, late_cancel=store.pop_cancel(call.request_id))
 
     def cancel(self, request: OrderRequest, reference: ExternalOrderRef, call: TerminalCall) -> SendEvidence:
         """
-        单次撤单；超时后由原单查询核对，不自动补发。
+        单次撤单；超时后由原单查询核对，不自动补发，已过发送点的迟到回报保留于共享缓存。
         """
-        return self._call_action(call, lambda gate: self.adapter.cancel(request, reference, gate), reference)
+        return self._call_action(
+            call,
+            lambda gate: self.adapter.cancel(request, reference, gate),
+            reference,
+            late_kind="cancel",
+        )
+
+    @property
+    def has_in_flight(self) -> bool:
+        with self._cond:
+            return self._in_flight > 0
+
+    @property
+    def has_in_flight_trade(self) -> bool:
+        with self._cond:
+            return self._in_flight_trades > 0
+
+    def pause_new_calls(self) -> None:
+        """
+        暂停接收新的终端调用；已进入执行的在途调用继续完成。
+        """
+        with self._cond:
+            self._paused = True
+
+    def resume_new_calls(self) -> None:
+        """
+        恢复接收新的终端调用；已关闭会话不会重新打开。
+        """
+        with self._cond:
+            self._paused = False
+            self._cond.notify_all()
+
+    def begin_switch(self, timeout_seconds: float) -> bool:
+        """
+        暂停新调用并在宿主内部期限内等待在途原生调用结束；仍有未完成下单或撤单调用时恢复接单并返回 False。
+        """
+        deadline = monotonic() + max(0.0, timeout_seconds)
+        with self._cond:
+            self._paused = True
+            while self._in_flight > 0:
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    break
+                self._cond.wait(timeout=remaining)
+            if self._in_flight_trades > 0:
+                self._paused = False
+                self._cond.notify_all()
+                return False
+            return True
+
+    def revoke(self) -> None:
+        """
+        立即撤销新调用许可并置位协作停止信号，不阻塞等待在途调用退出。
+        """
+        with self._cond:
+            self._closed = True
+            self._stop.set()
 
     def close(self) -> None:
         """

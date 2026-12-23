@@ -35,7 +35,7 @@ it("备份页不读取或刷新插件目录，切回插件页时补读", async (
   vi.spyOn(api, "status").mockResolvedValue([]);
   vi.spyOn(api, "backups").mockResolvedValue({ items: [], total: 0, refreshed_at: "2026-12-09T02:00:00Z" });
   const plugins = vi.spyOn(api, "listPlugins").mockResolvedValue({
-    plugins: [], capabilities: [], restart_required: false, directory_error: null,
+    plugins: [], capabilities: [], directory_error: null, developer_mode: false, pending_upgrades: [], upgrade_notices: [],
   });
   const page = (tab: "plugins" | "backups") => <LiveProvider source={fakeEventSource}><PluginsPage tab={tab} /></LiveProvider>;
   const view = render(page("backups"));
@@ -60,14 +60,19 @@ function makeComboPlugin(overrides?: Partial<PluginView>): PluginView {
     plugin_id: "combo",
     name: "全能接入插件",
     version: "2.1.0",
-    framework_version: 1,
+    framework_version: 2,
     state: "available",
     reason: null,
     dependencies: ["httpx2"],
     configurable: true,
+    source_kind: "local",
+    can_rollback: false,
+    can_reload: false,
+    reload_epoch: 0,
+    is_managed: true,
     capabilities: [
       { capability_id: "sources", declared_version: 1, state: "available", selected: true, reason: null },
-      { capability_id: "market", declared_version: 1, state: "available", selected: true, reason: null },
+      { capability_id: "market", declared_version: 3, state: "available", selected: true, reason: null },
     ],
     ...overrides,
   };
@@ -78,11 +83,16 @@ function makeUnselectedPlugin(): PluginView {
     plugin_id: "alt_source",
     name: "备用选股插件",
     version: "1.0.3",
-    framework_version: 1,
+    framework_version: 2,
     state: "unselected",
     reason: null,
     dependencies: [],
     configurable: true,
+    source_kind: "local",
+    can_rollback: false,
+    can_reload: false,
+    reload_epoch: 0,
+    is_managed: true,
     capabilities: [
       { capability_id: "sources", declared_version: 1, state: "unselected", selected: false, reason: null },
     ],
@@ -99,6 +109,11 @@ function makeBrokenPlugin(): PluginView {
     reason: "插件导入失败，请检查第三方依赖",
     dependencies: ["pytdx>=1.7", "numpy>=2.0"],
     configurable: false,
+    source_kind: "directory",
+    can_rollback: false,
+    can_reload: false,
+    reload_epoch: 0,
+    is_managed: false,
     capabilities: [],
   };
 }
@@ -107,14 +122,19 @@ function makeTerminalPlugin(): PluginView {
   return {
     plugin_id: "xiadan",
     name: "同花顺终端",
-    version: "8.0.0",
-    framework_version: 1,
+    version: "2.0.0",
+    framework_version: 2,
     state: "available",
     reason: null,
     dependencies: ["pywinauto"],
     configurable: true,
+    source_kind: "local",
+    can_rollback: false,
+    can_reload: false,
+    reload_epoch: 0,
+    is_managed: true,
     capabilities: [
-      { capability_id: "terminal", declared_version: 8, state: "available", selected: true, reason: null },
+      { capability_id: "terminal", declared_version: 2, state: "available", selected: true, reason: null },
     ],
   };
 }
@@ -139,7 +159,6 @@ function makeComboConfig(overrides?: Partial<PluginConfigView>): PluginConfigVie
       channel: "主线",
     },
     secrets: { api_token: true },
-    restart_required: false,
     ...overrides,
   };
 }
@@ -152,27 +171,8 @@ function renderPluginsPage() {
   );
 }
 
-it("渲染全部 6 种配置字段，留空敏感项提交时省略以保留原值，显式清空发出 DELETE 并提示重启", async () => {
-  let overview: PluginsOverview = {
-    plugins: [makeComboPlugin()],
-    capabilities: [
-      {
-        capability_id: "sources",
-        name: "选股来源",
-        api_version: 1,
-        selection: "multiple",
-        active_selection: ["combo"],
-        configured_selection: ["combo"],
-        restart_required: false,
-        plugin_state: "available",
-        service_state: "available",
-        checked_at: "2026-12-05T02:00:00Z",
-        reason: null,
-      },
-    ],
-    restart_required: false,
-    directory_error: null,
-  };
+it("渲染全部 6 种配置字段，留空敏感项提交时省略以保留原值，显式清空发出 DELETE 并立即进入待配置", async () => {
+  let plugin = makeComboPlugin();
   let config = makeComboConfig();
   const savedBodies: unknown[] = [];
   const clearedSecrets: string[] = [];
@@ -187,22 +187,42 @@ it("渲染全部 6 种配置字段，留空敏感项提交时省略以保留原�
         config = {
           ...config,
           values: { ...config.values, ...body.values },
-          restart_required: true,
         };
         delete config.values.api_token;
-        overview = { ...overview, restart_required: true };
+        plugin = makeComboPlugin({ state: "available" });
         return new Response(JSON.stringify(config));
       }
       if (path.endsWith("/plugins/combo/secrets/api_token") && options?.method === "DELETE") {
         clearedSecrets.push("api_token");
-        config = { ...config, secrets: { api_token: false }, restart_required: true };
-        overview = { ...overview, restart_required: true };
+        config = { ...config, secrets: { api_token: false } };
+        plugin = makeComboPlugin({ state: "pending_config", reason: "缺少必需凭据，已进入待配置；请补全并保存后自动恢复" });
         return new Response(JSON.stringify(config));
       }
       if (path.endsWith("/plugins/combo/config")) {
         return new Response(JSON.stringify(config));
       }
       if (path.endsWith("/plugins")) {
+        const overview: PluginsOverview = {
+          plugins: [plugin],
+          capabilities: [
+            {
+              capability_id: "sources",
+              name: "选股来源",
+              api_version: 1,
+              selection: "multiple",
+              active_selection: ["combo"],
+              configured_selection: ["combo"],
+              plugin_state: plugin.state === "available" ? "available" : "unavailable",
+              service_state: plugin.state === "available" ? "available" : "limited",
+              checked_at: "2026-12-05T02:00:00Z",
+              reason: plugin.reason,
+            },
+          ],
+          directory_error: null,
+    developer_mode: false,
+    pending_upgrades: [],
+    upgrade_notices: [],
+        };
         return new Response(JSON.stringify(overview));
       }
       return new Response(JSON.stringify([]));
@@ -247,7 +267,7 @@ it("渲染全部 6 种配置字段，留空敏感项提交时省略以保留原�
     ]),
   );
   expect("api_token" in (savedBodies[0] as { values: Record<string, unknown> }).values).toBe(false);
-  expect(await screen.findByText(/需要重启工作台后才会生效/)).toBeInTheDocument();
+  expect(screen.queryByText(/需要重启工作台后才会生效/)).not.toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "清空凭据" }));
   expect(await screen.findByText("清空「访问令牌」凭据？")).toBeInTheDocument();
@@ -255,17 +275,17 @@ it("渲染全部 6 种配置字段，留空敏感项提交时省略以保留原�
 
   await waitFor(() => expect(clearedSecrets).toEqual(["api_token"]));
   expect(await screen.findByText("未设置")).toBeInTheDocument();
+  expect(await screen.findByText(/缺少必需凭据，已进入待配置；补全并保存后自动恢复/)).toBeInTheDocument();
 });
 
-it("支持单选替换与显式清空为 null，以及多选增删与显式清空为空列表", async () => {
+it("支持单选替换与显式清空为 null，以及多选增删与显式清空为空列表并立即生效", async () => {
   let terminalCap: CapabilitySummaryView = {
     capability_id: "terminal",
     name: "终端接入",
-    api_version: 8,
+    api_version: 2,
     selection: "single",
     active_selection: ["xiadan"],
     configured_selection: ["xiadan"],
-    restart_required: false,
     plugin_state: "available",
     service_state: "unknown",
     checked_at: null,
@@ -278,13 +298,11 @@ it("支持单选替换与显式清空为 null，以及多选增删与显式清�
     selection: "multiple",
     active_selection: ["combo"],
     configured_selection: ["combo", "missing_source"],
-    restart_required: true,
     plugin_state: "available",
     service_state: "failed",
     checked_at: "2026-12-05T02:10:00Z",
     reason: "插件已启动，但最近外部读取失败",
   };
-  let globalRestart = false;
   const sentCapabilities: Array<{ cap: string; body: unknown }> = [];
 
   vi.stubGlobal(
@@ -294,12 +312,13 @@ it("支持单选替换与显式清空为 null，以及多选增删与显式清�
       if (path.endsWith("/plugins/capabilities/terminal") && options?.method === "PUT") {
         const body = JSON.parse(String(options.body));
         sentCapabilities.push({ cap: "terminal", body });
+        const next = body.plugin_id ? [body.plugin_id] : [];
         terminalCap = {
           ...terminalCap,
-          configured_selection: body.plugin_id ? [body.plugin_id] : [],
-          restart_required: true,
+          active_selection: next,
+          configured_selection: next,
+          plugin_state: next.length ? "available" : "unselected",
         };
-        globalRestart = true;
         return new Response(JSON.stringify(terminalCap));
       }
       if (path.endsWith("/plugins/capabilities/sources") && options?.method === "PUT") {
@@ -307,10 +326,10 @@ it("支持单选替换与显式清空为 null，以及多选增删与显式清�
         sentCapabilities.push({ cap: "sources", body });
         sourcesCap = {
           ...sourcesCap,
+          active_selection: body.plugin_ids,
           configured_selection: body.plugin_ids,
-          restart_required: true,
+          plugin_state: body.plugin_ids.length ? "available" : "unselected",
         };
-        globalRestart = true;
         return new Response(JSON.stringify(sourcesCap));
       }
       if (path.endsWith("/plugins/xiadan/config")) {
@@ -321,7 +340,6 @@ it("支持单选替换与显式清空为 null，以及多选增删与显式清�
             fields: [],
             values: {},
             secrets: {},
-            restart_required: false,
           } satisfies PluginConfigView),
         );
       }
@@ -330,8 +348,10 @@ it("支持单选替换与显式清空为 null，以及多选增删与显式清�
           JSON.stringify({
             plugins: [makeTerminalPlugin(), makeComboPlugin(), makeUnselectedPlugin()],
             capabilities: [terminalCap, sourcesCap],
-            restart_required: globalRestart,
             directory_error: null,
+    developer_mode: false,
+    pending_upgrades: [],
+    upgrade_notices: [],
           } satisfies PluginsOverview),
         );
       }
@@ -386,18 +406,20 @@ it("支持单选替换与显式清空为 null，以及多选增删与显式清�
       body: { plugin_ids: [] },
     }),
   );
-  expect(await screen.findByText(/需要重启工作台后才会生效/)).toBeInTheDocument();
+  expect(screen.queryByText(/需要重启工作台后才会生效/)).not.toBeInTheDocument();
 });
 
-it("未选用插件可预编辑并清晰展示后端脱敏校验错误，加载失败插件展示依赖列表", async () => {
+it("未选用插件可预编辑并在保存失败时保留可修正输入，加载失败插件展示依赖列表", async () => {
   vi.useFakeTimers();
   let configGetCount = 0;
   let loseWriteResponse = false;
   const overview: PluginsOverview = {
     plugins: [makeUnselectedPlugin(), makeBrokenPlugin()],
     capabilities: [],
-    restart_required: false,
     directory_error: null,
+    developer_mode: false,
+    pending_upgrades: [],
+    upgrade_notices: [],
   };
   let unselectedConfig: PluginConfigView = {
     plugin_id: "alt_source",
@@ -407,7 +429,6 @@ it("未选用插件可预编辑并清晰展示后端脱敏校验错误，加载�
     ],
     values: { endpoint: "" },
     secrets: {},
-    restart_required: false,
   };
 
   vi.stubGlobal(
@@ -446,19 +467,14 @@ it("未选用插件可预编辑并清晰展示后端脱敏校验错误，加载�
   expect(endpoint).toHaveValue("not-a-url");
   expect(configGetCount).toBe(1);
 
-  unselectedConfig = { ...unselectedConfig, restart_required: true };
   await act(async () => vi.advanceTimersByTime(FALLBACK_POLL_MS));
-  expect(screen.getByText("需要重启生效")).toBeInTheDocument();
-  expect(screen.getByText("该插件配置或选用状态已变更，需要重启工作台后生效。")).toBeInTheDocument();
   expect(endpoint).toHaveValue("not-a-url");
   expect(configGetCount).toBe(2);
 
-  unselectedConfig = { ...unselectedConfig, values: { endpoint: "https://other-tab.example.invalid" }, restart_required: false };
+  unselectedConfig = { ...unselectedConfig, values: { endpoint: "https://other-tab.example.invalid" } };
   await act(async () => vi.advanceTimersByTime(FALLBACK_POLL_MS));
   expect(configGetCount).toBe(3);
   expect(endpoint).toHaveValue("not-a-url");
-  expect(screen.queryByText("需要重启生效")).not.toBeInTheDocument();
-  expect(screen.queryByText("该插件配置或选用状态已变更，需要重启工作台后生效。")).not.toBeInTheDocument();
 
   loseWriteResponse = true;
   fireEvent.change(endpoint, { target: { value: "https://saved.example.invalid" } });
@@ -473,85 +489,14 @@ it("未选用插件可预编辑并清晰展示后端脱敏校验错误，加载�
   expect(screen.getByText("numpy>=2.0")).toBeInTheDocument();
 });
 
-it("能力选用撤回最后一次变更后，即使总览读取失败也清除顶部重启提示", async () => {
-  let sourcesCap: CapabilitySummaryView = {
-    capability_id: "sources",
-    name: "选股来源",
-    api_version: 1,
-    selection: "multiple",
-    active_selection: ["combo"],
-    configured_selection: ["combo"],
-    restart_required: false,
-    plugin_state: "available",
-    service_state: "available",
-    checked_at: "2026-12-05T02:10:00Z",
-    reason: null,
-  };
-  let globalRestart = false;
-  let failOverview = false;
-
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: string, options?: RequestInit) => {
-      const path = new URL(input, "http://localhost").pathname;
-      if (path.endsWith("/plugins/capabilities/sources") && options?.method === "PUT") {
-        const body = JSON.parse(String(options.body)) as { plugin_ids: string[] };
-        const matchesActive =
-          body.plugin_ids.length === sourcesCap.active_selection.length &&
-          body.plugin_ids.every((id, index) => id === sourcesCap.active_selection[index]);
-        sourcesCap = {
-          ...sourcesCap,
-          configured_selection: body.plugin_ids,
-          restart_required: !matchesActive,
-        };
-        globalRestart = !matchesActive;
-        return new Response(JSON.stringify(sourcesCap));
-      }
-      if (path.endsWith("/plugins/combo/config")) {
-        return new Response(JSON.stringify(makeComboConfig({ restart_required: globalRestart })));
-      }
-      if (path.endsWith("/plugins")) {
-        if (failOverview) {
-          return new Response(JSON.stringify({ code: "read_failed", message: "暂时无法读取总览" }), { status: 503 });
-        }
-        return new Response(
-          JSON.stringify({
-            plugins: [makeComboPlugin(), makeUnselectedPlugin()],
-            capabilities: [sourcesCap],
-            restart_required: globalRestart,
-            directory_error: null,
-          } satisfies PluginsOverview),
-        );
-      }
-      return new Response(JSON.stringify([]));
-    }),
-  );
-
-  renderPluginsPage();
-
-  const sourcesSection = within(await screen.findByRole("region", { name: "选股来源能力选用" }));
-  fireEvent.click(sourcesSection.getByRole("checkbox", { name: /备用选股插件/ }));
-  fireEvent.click(sourcesSection.getByRole("button", { name: "保存选用" }));
-  expect(await screen.findByText(/需要重启工作台后才会生效/)).toBeInTheDocument();
-  await within(screen.getByRole("region", { name: "选股来源能力选用" })).findByText(
-    /全能接入插件.*备用选股插件/,
-  );
-
-  const updatedSection = within(screen.getByRole("region", { name: "选股来源能力选用" }));
-  failOverview = true;
-  fireEvent.click(updatedSection.getByRole("checkbox", { name: /备用选股插件/ }));
-  fireEvent.click(updatedSection.getByRole("button", { name: "保存选用" }));
-
-  expect(await screen.findByText("暂时无法读取总览")).toBeInTheDocument();
-  expect(screen.queryByText(/需要重启工作台后才会生效/)).not.toBeInTheDocument();
-});
-
 it("配置写入结果未知时禁止重发，核对失败可重读，读到不同值会保留草稿", async () => {
   const overview: PluginsOverview = {
     plugins: [makeComboPlugin()],
     capabilities: [],
-    restart_required: false,
     directory_error: null,
+    developer_mode: false,
+    pending_upgrades: [],
+    upgrade_notices: [],
   };
   const config = makeComboConfig();
   const pendingReads: Array<(response: Response) => void> = [];
@@ -605,8 +550,10 @@ it("清空凭据结果未知时，核对到凭据已清空后禁止再次确认"
   const overview: PluginsOverview = {
     plugins: [makeComboPlugin()],
     capabilities: [],
-    restart_required: false,
     directory_error: null,
+    developer_mode: false,
+    pending_upgrades: [],
+    upgrade_notices: [],
   };
   const config = makeComboConfig();
   const pendingReads: Array<(response: Response) => void> = [];
@@ -649,8 +596,10 @@ it.each([true, false])("切换插件后仍按原插件核对结果未知的写�
   const overview: PluginsOverview = {
     plugins: [makeComboPlugin(), makeUnselectedPlugin()],
     capabilities: [],
-    restart_required: false,
     directory_error: null,
+    developer_mode: false,
+    pending_upgrades: [],
+    upgrade_notices: [],
   };
   const config = makeComboConfig();
   const otherConfig = {
@@ -723,20 +672,20 @@ it("迟到的旧 GET /plugins 响应不会覆盖已保存的能力选择或后�
     selection: "multiple",
     active_selection: ["combo"],
     configured_selection: ["combo"],
-    restart_required: false,
     plugin_state: "available",
     service_state: "available",
     checked_at: "2026-12-05T02:10:00Z",
     reason: null,
   };
-  let globalRestart = false;
   let pluginsGetCount = 0;
   let resolveStalePluginsGet: ((res: Response) => void) | null = null;
   const staleSnapshot: PluginsOverview = {
     plugins: [makeComboPlugin(), makeUnselectedPlugin()],
     capabilities: [{ ...sourcesCap }],
-    restart_required: false,
     directory_error: null,
+    developer_mode: false,
+    pending_upgrades: [],
+    upgrade_notices: [],
   };
 
   vi.stubGlobal(
@@ -747,10 +696,9 @@ it("迟到的旧 GET /plugins 响应不会覆盖已保存的能力选择或后�
         const body = JSON.parse(String(options.body)) as { plugin_ids: string[] };
         sourcesCap = {
           ...sourcesCap,
+          active_selection: body.plugin_ids,
           configured_selection: body.plugin_ids,
-          restart_required: true,
         };
-        globalRestart = true;
         return Promise.resolve(new Response(JSON.stringify(sourcesCap)));
       }
       if (path.endsWith("/plugins/combo/config")) {
@@ -768,8 +716,10 @@ it("迟到的旧 GET /plugins 响应不会覆盖已保存的能力选择或后�
             JSON.stringify({
               plugins: [makeComboPlugin(), makeUnselectedPlugin()],
               capabilities: [sourcesCap],
-              restart_required: globalRestart,
               directory_error: null,
+    developer_mode: false,
+    pending_upgrades: [],
+    upgrade_notices: [],
             } satisfies PluginsOverview),
           ),
         );
@@ -806,8 +756,10 @@ it("迟到的旧 GET /plugins/{id}/config 响应不会覆盖已保存配置、�
   const overview: PluginsOverview = {
     plugins: [makeComboPlugin()],
     capabilities: [],
-    restart_required: false,
     directory_error: null,
+    developer_mode: false,
+    pending_upgrades: [],
+    upgrade_notices: [],
   };
   let config = makeComboConfig();
   const staleConfigSnapshot = makeComboConfig();
@@ -824,12 +776,11 @@ it("迟到的旧 GET /plugins/{id}/config 响应不会覆盖已保存配置、�
         config = {
           ...config,
           values: { ...config.values, ...body.values },
-          restart_required: true,
         };
         return Promise.resolve(new Response(JSON.stringify(config)));
       }
       if (path.endsWith("/plugins/combo/secrets/api_token") && options?.method === "DELETE") {
-        config = { ...config, secrets: { api_token: false }, restart_required: true };
+        config = { ...config, secrets: { api_token: false } };
         return Promise.resolve(new Response(JSON.stringify(config)));
       }
       if (path.endsWith("/plugins/combo/config")) {
@@ -878,25 +829,24 @@ it("迟到的旧 GET /plugins/{id}/config 响应不会覆盖已保存配置、�
   expect(screen.getByText("未设置")).toBeInTheDocument();
 });
 
-it("零字段插件磁盘配置损坏（invalid_config）时展示修复提示并允许保存空配置", async () => {
-  const zeroPlugin: PluginView = {
+it("零字段插件磁盘配置损坏（invalid_config）时展示修复提示并允许保存空配置立即生效", async () => {
+  let zeroPlugin: PluginView = {
     plugin_id: "zero_plugin",
     name: "零字段插件",
     version: "1.0.0",
-    framework_version: 1,
+    framework_version: 2,
     state: "invalid_config",
-    reason: "插件配置无效或不完整，请检查配置后重启",
+    reason: "插件配置无效或不完整，请修正并保存后自动恢复",
     dependencies: [],
     configurable: true,
+    source_kind: "local",
+    can_rollback: false,
+    can_reload: false,
+    reload_epoch: 0,
+    is_managed: true,
     capabilities: [
       { capability_id: "sources", declared_version: 1, state: "unavailable", selected: true, reason: "插件配置无效" },
     ],
-  };
-  let overview: PluginsOverview = {
-    plugins: [zeroPlugin],
-    capabilities: [],
-    restart_required: false,
-    directory_error: null,
   };
   let zeroConfig: PluginConfigView = {
     plugin_id: "zero_plugin",
@@ -904,7 +854,6 @@ it("零字段插件磁盘配置损坏（invalid_config）时展示修复提示�
     fields: [],
     values: {},
     secrets: {},
-    restart_required: false,
   };
   const savedBodies: unknown[] = [];
 
@@ -914,15 +863,14 @@ it("零字段插件磁盘配置损坏（invalid_config）时展示修复提示�
       const path = new URL(input, "http://localhost").pathname;
       if (path.endsWith("/plugins/zero_plugin/config") && options?.method === "PUT") {
         savedBodies.push(JSON.parse(String(options.body)));
-        zeroConfig = { ...zeroConfig, restart_required: true };
-        overview = { ...overview, restart_required: true };
+        zeroPlugin = { ...zeroPlugin, state: "available", reason: null };
         return new Response(JSON.stringify(zeroConfig));
       }
       if (path.endsWith("/plugins/zero_plugin/config")) {
         return new Response(JSON.stringify(zeroConfig));
       }
       if (path.endsWith("/plugins")) {
-        return new Response(JSON.stringify(overview));
+        return new Response(JSON.stringify({ plugins: [zeroPlugin], capabilities: [], directory_error: null, developer_mode: false, pending_upgrades: [], upgrade_notices: [] } satisfies PluginsOverview));
       }
       return new Response(JSON.stringify([]));
     }),
@@ -935,18 +883,17 @@ it("零字段插件磁盘配置损坏（invalid_config）时展示修复提示�
   fireEvent.click(saveButton);
 
   await waitFor(() => expect(savedBodies).toEqual([{ values: {} }]));
-  expect(await screen.findByText(/需要重启工作台后才会生效/)).toBeInTheDocument();
+  expect(screen.queryByText(/需要重启工作台后才会生效/)).not.toBeInTheDocument();
 });
 
-it("在插件页验证终端连接并启用插件能力，无需切换页面", async () => {
+it("在插件页验证终端连接并立即启用插件能力，无需切换页面", async () => {
   let terminalCap: CapabilitySummaryView = {
     capability_id: "terminal",
     name: "终端接入",
-    api_version: 8,
+    api_version: 2,
     selection: "single",
     active_selection: ["xiadan"],
     configured_selection: ["xiadan"],
-    restart_required: false,
     plugin_state: "available",
     service_state: "unknown",
     checked_at: null,
@@ -959,7 +906,6 @@ it("在插件页验证终端连接并启用插件能力，无需切换页面", a
     selection: "multiple",
     active_selection: [],
     configured_selection: [],
-    restart_required: false,
     plugin_state: "unselected",
     service_state: "limited",
     checked_at: null,
@@ -988,7 +934,12 @@ it("在插件页验证终端连接并启用插件能力，无需切换页面", a
       }
       if (path.endsWith("/plugins/capabilities/sources") && options?.method === "PUT") {
         const body = JSON.parse(String(options.body)) as { plugin_ids: string[] };
-        sourcesCap = { ...sourcesCap, configured_selection: body.plugin_ids, restart_required: true };
+        sourcesCap = {
+          ...sourcesCap,
+          active_selection: body.plugin_ids,
+          configured_selection: body.plugin_ids,
+          plugin_state: body.plugin_ids.length ? "available" : "unselected",
+        };
         return new Response(JSON.stringify(sourcesCap));
       }
       if (path.endsWith("/plugins/xiadan/config") || path.endsWith("/plugins/alt_source/config")) {
@@ -999,7 +950,6 @@ it("在插件页验证终端连接并启用插件能力，无需切换页面", a
             fields: [],
             values: {},
             secrets: {},
-            restart_required: false,
           } satisfies PluginConfigView),
         );
       }
@@ -1008,8 +958,10 @@ it("在插件页验证终端连接并启用插件能力，无需切换页面", a
           JSON.stringify({
             plugins: [makeTerminalPlugin(), makeUnselectedPlugin()],
             capabilities: [terminalCap, sourcesCap],
-            restart_required: sourcesCap.restart_required,
             directory_error: null,
+    developer_mode: false,
+    pending_upgrades: [],
+    upgrade_notices: [],
           } satisfies PluginsOverview),
         );
       }
@@ -1035,3 +987,566 @@ it("在插件页验证终端连接并启用插件能力，无需切换页面", a
   expect(await screen.findByRole("button", { name: "已保存选用（点击停用）" })).toBeInTheDocument();
 });
 
+it("分别展示终端登录、身份与完整核对结果，并在失败后提供对应恢复操作", async () => {
+  let step = 0;
+  let terminalCap: CapabilitySummaryView = {
+    capability_id: "terminal",
+    name: "终端接入",
+    api_version: 2,
+    selection: "single",
+    active_selection: ["xiadan"],
+    configured_selection: ["xiadan"],
+    plugin_state: "available",
+    service_state: "unknown",
+    checked_at: null,
+    reason: "终端当前离线，请确认已手动登录后点击连接",
+    terminal_session: {
+      connection_state: "offline",
+      login: { state: "unverified", reason: "尚未连接，请确认已手动登录终端" },
+      identity: { state: "unverified", reason: "待连接后核验绑定账户" },
+      reconciliation: { state: "unverified", reason: "完整核对未完成，已阻止新委托" },
+      orders_blocked: true,
+      checked_at: null,
+      recovery_action: "connect",
+      recovery_hint: "终端当前离线，请确认已手动登录后点击连接",
+    },
+  };
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, options?: RequestInit) => {
+      const path = new URL(input, "http://localhost").pathname;
+      if (path.endsWith("/terminal/connect") && options?.method === "POST") {
+        step += 1;
+        if (step === 1) {
+          terminalCap = {
+            ...terminalCap,
+            service_state: "failed",
+            checked_at: "2026-12-05T02:20:00Z",
+            reason: "未检测到已登录终端窗口",
+            terminal_session: {
+              connection_state: "offline",
+              login: { state: "failed", reason: "未检测到已登录终端窗口" },
+              identity: { state: "unverified", reason: "终端未登录或不可用，尚未核验账户身份" },
+              reconciliation: { state: "unverified", reason: "完整核对未完成，禁止将终端不可用视为空账户" },
+              orders_blocked: true,
+              checked_at: "2026-12-05T02:20:00Z",
+              recovery_action: "check_login",
+              recovery_hint: "请确认终端已手动启动并登录后重新连接",
+            },
+          };
+          return new Response(JSON.stringify({ code: "read_failed", message: "未检测到已登录终端窗口" }), {
+            status: 503,
+          });
+        }
+        if (step === 2) {
+          terminalCap = {
+            ...terminalCap,
+            service_state: "failed",
+            checked_at: "2026-12-05T02:21:00Z",
+            reason: "终端账户身份不一致",
+            terminal_session: {
+              connection_state: "blocked",
+              login: { state: "verified", reason: null },
+              identity: { state: "failed", reason: "终端账户身份不一致" },
+              reconciliation: { state: "unverified", reason: "身份核验未通过，已拒绝连接并阻止新委托" },
+              orders_blocked: true,
+              checked_at: "2026-12-05T02:21:00Z",
+              recovery_action: "verify_account",
+              recovery_hint: "请核对终端当前登录账户与配置账户一致后重新连接",
+            },
+          };
+          return new Response(JSON.stringify({ code: "blocked", message: "终端账户身份不一致" }), {
+            status: 409,
+          });
+        }
+        if (step === 3) {
+          terminalCap = {
+            ...terminalCap,
+            service_state: "limited",
+            checked_at: "2026-12-05T02:22:00Z",
+            reason: "历史委托读取失败",
+            terminal_session: {
+              connection_state: "blocked",
+              login: { state: "verified", reason: null },
+              identity: { state: "verified", reason: null },
+              reconciliation: { state: "failed", reason: "历史委托读取失败" },
+              orders_blocked: true,
+              checked_at: "2026-12-05T02:22:00Z",
+              recovery_action: "reconcile",
+              recovery_hint: "完整核对尚未通过，已阻止新委托；请在排除异常后重新核对",
+            },
+          };
+          return new Response(JSON.stringify(terminalCap));
+        }
+        terminalCap = {
+          ...terminalCap,
+          service_state: "available",
+          checked_at: "2026-12-05T02:23:00Z",
+          reason: null,
+          terminal_session: {
+            connection_state: "connected",
+            login: { state: "verified", reason: null },
+            identity: { state: "verified", reason: null },
+            reconciliation: { state: "verified", reason: null },
+            orders_blocked: false,
+            checked_at: "2026-12-05T02:23:00Z",
+            recovery_action: null,
+            recovery_hint: null,
+          },
+        };
+        return new Response(JSON.stringify(terminalCap));
+      }
+      if (path.endsWith("/plugins/xiadan/config")) {
+        return new Response(
+          JSON.stringify({
+            plugin_id: "xiadan",
+            name: "同花顺终端",
+            fields: [],
+            values: {},
+            secrets: {},
+          } satisfies PluginConfigView),
+        );
+      }
+      if (path.endsWith("/plugins")) {
+        return new Response(
+          JSON.stringify({
+            plugins: [makeTerminalPlugin()],
+            capabilities: [terminalCap],
+            directory_error: null,
+    developer_mode: false,
+    pending_upgrades: [],
+    upgrade_notices: [],
+          } satisfies PluginsOverview),
+        );
+      }
+      return new Response(JSON.stringify([]));
+    }),
+  );
+
+  renderPluginsPage();
+  const termSection = within(await screen.findByRole("region", { name: "终端接入能力选用" }));
+  expect(termSection.getByText("离线待连接")).toBeInTheDocument();
+  expect(termSection.getByText(/完整核对通过前已阻止新委托/)).toBeInTheDocument();
+
+  fireEvent.click(termSection.getByRole("button", { name: "连接／重新连接" }));
+  expect(await termSection.findByRole("button", { name: "检查登录后重试" })).toBeInTheDocument();
+  expect(termSection.getByText("人工登录")).toBeInTheDocument();
+  expect(termSection.getByText("账户身份")).toBeInTheDocument();
+  expect(termSection.getByText("完整核对")).toBeInTheDocument();
+
+  fireEvent.click(termSection.getByRole("button", { name: "检查登录后重试" }));
+  expect(await termSection.findByRole("button", { name: "核验账户后重连" })).toBeInTheDocument();
+  expect(termSection.getAllByText("终端账户身份不一致").length).toBeGreaterThanOrEqual(1);
+
+  fireEvent.click(termSection.getByRole("button", { name: "核验账户后重连" }));
+  expect(await termSection.findByRole("button", { name: "重新核对" })).toBeInTheDocument();
+  expect(termSection.getByText("历史委托读取失败")).toBeInTheDocument();
+
+  fireEvent.click(termSection.getByRole("button", { name: "重新核对" }));
+  expect(await termSection.findByText("已连接")).toBeInTheDocument();
+  expect(termSection.queryByText(/完整核对通过前已阻止新委托/)).not.toBeInTheDocument();
+});
+
+it("支持本地目录安装预览、重复 ID 升级引导、安装后查看版本能力并预保存配置", async () => {
+  let installed = false;
+  let savedEndpoint = "https://example.invalid";
+
+  const makeInstalledPlugin = (): PluginView => ({
+    plugin_id: "local_demo",
+    name: "本地演示插件",
+    version: "1.2.0",
+    framework_version: 2,
+    requires_python: ">=3.14",
+    state: "unselected",
+    reason: "已安装，尚未启用；请按需配置并在能力选用中启用",
+    dependencies: ["demo-sdk>=1.0"],
+    configurable: true,
+    source_kind: "local",
+    can_rollback: false,
+    can_reload: false,
+    reload_epoch: 0,
+    is_managed: true,
+    capabilities: [
+      { capability_id: "sources", declared_version: 1, state: "unselected", selected: false, reason: null },
+    ],
+  });
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, options?: RequestInit) => {
+      const path = new URL(input, "http://localhost").pathname;
+      if (path.endsWith("/plugins/install/preview") && options?.method === "POST") {
+        if (!installed) {
+          return new Response(
+            JSON.stringify({
+              plugin_id: "local_demo",
+              name: "本地演示插件",
+              version: "1.2.0",
+              framework_version: 2,
+              requires_python: ">=3.14",
+              capabilities: [
+                { capability_id: "sources", declared_version: 1, state: "discovered", reason: null },
+              ],
+              dependencies: ["demo-sdk>=1.0"],
+              compatible: true,
+              already_installed: false,
+              installed_version: null,
+              can_install: true,
+              reason: null,
+              source_kind: "local",
+              dependency_conflicts: [],
+              dependencies_to_install: [],
+              restart_packages: [],
+            }),
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            plugin_id: "local_demo",
+            name: "本地演示插件",
+            version: "2.0.0",
+            framework_version: 2,
+            requires_python: ">=3.14",
+            capabilities: [
+              { capability_id: "sources", declared_version: 1, state: "discovered", reason: null },
+            ],
+            dependencies: ["demo-sdk>=1.0"],
+            compatible: true,
+            already_installed: true,
+            installed_version: "1.2.0",
+            can_install: false,
+            reason: "插件已安装，请通过同 ID 升级流程更新版本",
+            source_kind: "local",
+            dependency_conflicts: [],
+            dependencies_to_install: [],
+            restart_packages: [],
+          }),
+        );
+      }
+      if (path.endsWith("/plugins/install") && options?.method === "POST") {
+        installed = true;
+        return new Response(
+          JSON.stringify({
+            status: "installed",
+            plugin: makeInstalledPlugin(),
+            pending_upgrade: null,
+            installed_dependencies: [],
+            message: "已安装本地演示插件 1.2.0",
+          }),
+        );
+      }
+      if (path.endsWith("/plugins/local_demo/config") && options?.method === "PUT") {
+        const body = JSON.parse(String(options.body)) as { values: { endpoint: string } };
+        savedEndpoint = body.values.endpoint;
+        return new Response(
+          JSON.stringify({
+            plugin_id: "local_demo",
+            name: "本地演示插件",
+            fields: [
+              { key: "endpoint", label: "来源地址", kind: "text", description: "服务地址", required: true, choices: [], default: "https://example.invalid" },
+            ],
+            values: { endpoint: savedEndpoint },
+            secrets: {},
+          } satisfies PluginConfigView),
+        );
+      }
+      if (path.endsWith("/plugins/local_demo/config")) {
+        return new Response(
+          JSON.stringify({
+            plugin_id: "local_demo",
+            name: "本地演示插件",
+            fields: [
+              { key: "endpoint", label: "来源地址", kind: "text", description: "服务地址", required: true, choices: [], default: "https://example.invalid" },
+            ],
+            values: { endpoint: savedEndpoint },
+            secrets: {},
+          } satisfies PluginConfigView),
+        );
+      }
+      if (path.endsWith("/plugins")) {
+        return new Response(
+          JSON.stringify({
+            plugins: installed ? [makeInstalledPlugin()] : [],
+            capabilities: [
+              {
+                capability_id: "sources",
+                name: "选股来源",
+                api_version: 1,
+                selection: "multiple",
+                active_selection: [],
+                configured_selection: [],
+                plugin_state: "unselected",
+                service_state: "limited",
+                checked_at: null,
+                reason: null,
+              },
+            ],
+            directory_error: null,
+    developer_mode: false,
+    pending_upgrades: [],
+    upgrade_notices: [],
+          } satisfies PluginsOverview),
+        );
+      }
+      return new Response(JSON.stringify([]));
+    }),
+  );
+
+  renderPluginsPage();
+
+  fireEvent.click(await screen.findByRole("tab", { name: "本地目录" }));
+  const dirInput = await screen.findByLabelText("本机源码目录路径");
+  fireEvent.change(dirInput, { target: { value: "C:\\src\\local_demo" } });
+  fireEvent.click(screen.getByRole("button", { name: "预览检查" }));
+  expect(await screen.findByText(/首次安装仅登记声明/)).toBeInTheDocument();
+  expect(screen.getByText("Python >=3.14")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "确认安装" }));
+  const endpointInput = await screen.findByLabelText(/来源地址/);
+  expect(screen.queryByText(/首次安装仅登记声明/)).not.toBeInTheDocument();
+  expect(screen.getByText("版本 1.2.0")).toBeInTheDocument();
+  expect(screen.getByText("框架 v2")).toBeInTheDocument();
+  expect(screen.getByText("Python >=3.14")).toBeInTheDocument();
+
+  fireEvent.change(endpointInput, { target: { value: "https://saved.example.invalid" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
+  await waitFor(() => expect(savedEndpoint).toBe("https://saved.example.invalid"));
+
+  fireEvent.change(dirInput, { target: { value: "C:\\src_v2\\local_demo" } });
+  fireEvent.click(screen.getByRole("button", { name: "预览检查" }));
+  expect(await screen.findByText(/请通过同 ID 升级流程更新版本/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "转为升级该插件" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "确认安装" })).toBeDisabled();
+});
+
+it("展示待重启依赖升级横幅、Git 更新提示、手动回退、卸载默认保留配置及开发者模式调试入口", async () => {
+  let developerMode = false;
+  let restartCalled = false;
+  let rollbackCalled = false;
+  let reloadCalled = false;
+  let uninstallQuery = "";
+
+  const gitPlugin: PluginView = {
+    plugin_id: "git_src",
+    name: "Git 选股插件",
+    version: "1.1.0",
+    framework_version: 2,
+    requires_python: ">=3.14",
+    state: "available",
+    reason: null,
+    dependencies: [],
+    configurable: true,
+    source_kind: "git",
+    source_location: "https://example.invalid/org/git_src.git",
+    source_ref: "v1.1.0",
+    installed_commit: "abcdef1234567890",
+    previous_version: "1.0.0",
+    can_rollback: true,
+    latest_version: "1.3.0",
+    latest_tag: "v1.3.0",
+    can_reload: false,
+    reload_epoch: 1,
+    is_managed: true,
+    capabilities: [
+      { capability_id: "sources", declared_version: 1, state: "available", selected: true, reason: null },
+    ],
+  };
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, options?: RequestInit) => {
+      const url = new URL(input, "http://localhost");
+      const path = url.pathname;
+      if (path.endsWith("/plugins/restart") && options?.method === "POST") {
+        restartCalled = true;
+        return new Response(
+          JSON.stringify({ scheduled: true, pending_count: 1, message: "正在重启工作台并完成共享依赖更新" }),
+        );
+      }
+      if (path.endsWith("/plugins/developer-mode") && options?.method === "PUT") {
+        developerMode = (JSON.parse(String(options.body)) as { enabled: boolean }).enabled;
+        return new Response(
+          JSON.stringify({
+            plugins: [{ ...gitPlugin, can_reload: developerMode }],
+            capabilities: [],
+            directory_error: null,
+            developer_mode: developerMode,
+            pending_upgrades: [],
+            upgrade_notices: [],
+          } satisfies PluginsOverview),
+        );
+      }
+      if (path.endsWith("/plugins/git_src/rollback") && options?.method === "POST") {
+        rollbackCalled = true;
+        return new Response(
+          JSON.stringify({
+            status: "rolled_back",
+            plugin: { ...gitPlugin, version: "1.0.0", can_rollback: false, previous_version: null },
+            pending_upgrade: null,
+            installed_dependencies: [],
+            message: "已回退至 1.0.0",
+          }),
+        );
+      }
+      if (path.endsWith("/plugins/git_src/reload") && options?.method === "POST") {
+        reloadCalled = true;
+        return new Response(JSON.stringify({ ...gitPlugin, can_reload: true, reload_epoch: 2 }));
+      }
+      if (path.endsWith("/plugins/git_src") && options?.method === "DELETE") {
+        uninstallQuery = url.search;
+        return new Response(
+          JSON.stringify({
+            plugin_id: "git_src",
+            config_deleted: false,
+            files_deleted: true,
+            deactivated_capabilities: ["sources"],
+            message: "已卸载",
+          }),
+        );
+      }
+      if (path.endsWith("/plugins/git_src/config")) {
+        return new Response(
+          JSON.stringify({
+            plugin_id: "git_src",
+            name: "Git 选股插件",
+            fields: [],
+            values: {},
+            secrets: {},
+          } satisfies PluginConfigView),
+        );
+      }
+      if (path.endsWith("/plugins")) {
+        return new Response(
+          JSON.stringify({
+            plugins: [{ ...gitPlugin, can_reload: developerMode }],
+            capabilities: [],
+            directory_error: null,
+            developer_mode: developerMode,
+            pending_upgrades: [
+              {
+                plugin_id: "git_src",
+                operation: "upgrade",
+                version: "1.3.0",
+                source_kind: "git",
+                packages: ["live-lib>=2.0"],
+                created_at: "2026-12-23T02:00:00Z",
+              },
+            ],
+            upgrade_notices: [],
+          } satisfies PluginsOverview),
+        );
+      }
+      return new Response(JSON.stringify([]));
+    }),
+  );
+
+  renderPluginsPage();
+
+  expect(await screen.findByText(/有新版本 v1.3.0/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "检查 Git 更新" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "手动重载" })).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "重启并完成升级" }));
+  await waitFor(() => expect(restartCalled).toBe(true));
+
+  fireEvent.click(screen.getByRole("switch", { name: "开发者模式" }));
+  expect(await screen.findByRole("button", { name: "手动重载" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "手动重载" }));
+  await waitFor(() => expect(reloadCalled).toBe(true));
+
+  fireEvent.click(screen.getByRole("button", { name: /回退至 1.0.0/ }));
+  const confirmRb = await screen.findByRole("button", { name: "确认回退" });
+  fireEvent.click(confirmRb);
+  await waitFor(() => expect(rollbackCalled).toBe(true));
+
+  fireEvent.click(screen.getByRole("button", { name: "卸载" }));
+  const dialog = await screen.findByRole("alertdialog");
+  const deleteCfgCheckbox = within(dialog).getByRole("checkbox");
+  expect(deleteCfgCheckbox).not.toBeChecked();
+  fireEvent.click(within(dialog).getByRole("button", { name: "确认卸载" }));
+  await waitFor(() => expect(uninstallQuery).toBe("?delete_config=false"));
+});
+
+it("已安装插件预览同时存在待重启依赖时仍提供转为升级按钮，并支持清除升级通知", async () => {
+  let clearedNotices = false;
+  const noticeOverview: PluginsOverview = {
+    plugins: [makeComboPlugin()],
+    capabilities: [],
+    directory_error: null,
+    developer_mode: false,
+    pending_upgrades: [],
+    upgrade_notices: [
+      {
+        plugin_id: "combo",
+        version: "2.2.0",
+        message: "重启后新版本启动失败，已自动回退",
+        created_at: "2026-12-23T03:00:00Z",
+      },
+    ],
+  };
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, options?: RequestInit) => {
+      const path = new URL(input, "http://localhost").pathname;
+      if (path.endsWith("/plugins/notices") && options?.method === "DELETE") {
+        clearedNotices = true;
+        return new Response(JSON.stringify({ ...noticeOverview, upgrade_notices: [] } satisfies PluginsOverview));
+      }
+      if (path.endsWith("/plugins/install/preview") && options?.method === "POST") {
+        return new Response(
+          JSON.stringify({
+            plugin_id: "combo",
+            name: "全能接入插件",
+            version: "2.2.0",
+            framework_version: 2,
+            requires_python: ">=3.14",
+            capabilities: [
+              { capability_id: "sources", declared_version: 1, state: "discovered", reason: null },
+            ],
+            dependencies: ["live-lib>=2.0"],
+            compatible: true,
+            already_installed: true,
+            installed_version: "2.1.0",
+            can_install: false,
+            reason: "插件已安装，请通过同 ID 升级流程更新版本",
+            source_kind: "local",
+            dependency_conflicts: [],
+            dependencies_to_install: [],
+            restart_packages: ["live-lib>=2.0"],
+          }),
+        );
+      }
+      if (path.endsWith("/plugins/combo/config")) {
+        return new Response(
+          JSON.stringify({
+            plugin_id: "combo",
+            name: "全能接入插件",
+            fields: [],
+            values: {},
+            secrets: {},
+          } satisfies PluginConfigView),
+        );
+      }
+      if (path.endsWith("/plugins")) {
+        return new Response(
+          JSON.stringify(clearedNotices ? { ...noticeOverview, upgrade_notices: [] } : noticeOverview),
+        );
+      }
+      return new Response(JSON.stringify([]));
+    }),
+  );
+
+  renderPluginsPage();
+
+  expect(await screen.findByText(/重启后新版本启动失败/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "清除通知" }));
+  await waitFor(() => expect(clearedNotices).toBe(true));
+
+  fireEvent.click(screen.getByRole("tab", { name: "本地目录" }));
+  fireEvent.change(screen.getByLabelText("本机源码目录路径"), { target: { value: "C:\\plugins\\combo" } });
+  fireEvent.click(screen.getByRole("button", { name: "预览检查" }));
+  expect(await screen.findByText(/需要替换已加载的共享依赖（live-lib>=2.0）/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "转为升级该插件" })).toBeInTheDocument();
+});

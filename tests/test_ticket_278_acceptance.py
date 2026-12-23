@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from threading import Event
 from time import monotonic, sleep
-from typing import Any, ClassVar
+from typing import Any
 
 from fastapi.testclient import TestClient
 
@@ -20,6 +20,8 @@ from app.plugin_api import (
     InputSpec,
     Plugin,
     PluginContext,
+    PluginDescriptor,
+    PluginManifest,
     Problem,
     Quote,
     Rejected,
@@ -44,7 +46,7 @@ from app.plugin_api.sources import (
 from contracts.common import BEIJING
 from storage.database import WorkbenchDatabase
 from storage.settings import Settings
-from tests.terminal_fake import Control, OfflinePlugin
+from tests.terminal_fake import Control, OfflinePlugin, offline_descriptor
 
 NOW = datetime(2026, 11, 20, 9, 35, tzinfo=BEIJING)
 SEC_A = Security("SH", "600519", "贵州茅台")
@@ -179,14 +181,8 @@ class MemoryMarketCapability(MarketCapability):
         return {sec: self.facts(sec, deadline, stop=stop) for sec in securities}
 
 
-def _make_market_plugin(capability: MemoryMarketCapability) -> type[Plugin]:
+def _make_market_plugin(capability: MemoryMarketCapability) -> PluginDescriptor:
     class MemoryMarketPlugin(Plugin):
-        plugin_id: ClassVar[str] = "memory_market"
-        name: ClassVar[str] = "内存行情替身"
-        version: ClassVar[str] = "1.0.0"
-        framework_version: ClassVar[int] = FRAMEWORK_VERSION
-        capabilities: ClassVar[dict[str, int]] = {MARKET_CAPABILITY_ID: MARKET_API_VERSION}
-
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context)
             self._cap: MemoryMarketCapability | None = None
@@ -208,7 +204,17 @@ def _make_market_plugin(capability: MemoryMarketCapability) -> type[Plugin]:
         def capability(self, capability_id: str) -> object | None:
             return self._cap if capability_id == MARKET_CAPABILITY_ID else None
 
-    return MemoryMarketPlugin
+    return PluginDescriptor(
+        manifest=PluginManifest(
+            plugin_id="memory_market",
+            name="内存行情替身",
+            version="1.0.0",
+            framework_version=FRAMEWORK_VERSION,
+            requires_python=">=3.14",
+            capabilities={MARKET_CAPABILITY_ID: MARKET_API_VERSION},
+        ),
+        plugin_class=MemoryMarketPlugin,
+    )
 
 
 class BatchSourcesCapability(SourcesCapability):
@@ -235,14 +241,8 @@ class BatchSourcesCapability(SourcesCapability):
         return replace(obs, received_at=self._clock.now())
 
 
-def _make_sources_plugin(capability: BatchSourcesCapability) -> type[Plugin]:
+def _make_sources_plugin(capability: BatchSourcesCapability) -> PluginDescriptor:
     class MemorySourcesPlugin(Plugin):
-        plugin_id: ClassVar[str] = "memory_sources"
-        name: ClassVar[str] = "内存选股替身"
-        version: ClassVar[str] = "1.0.0"
-        framework_version: ClassVar[int] = FRAMEWORK_VERSION
-        capabilities: ClassVar[dict[str, int]] = {SOURCES_CAPABILITY_ID: SOURCES_API_VERSION}
-
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context)
             self._cap: BatchSourcesCapability | None = None
@@ -264,7 +264,17 @@ def _make_sources_plugin(capability: BatchSourcesCapability) -> type[Plugin]:
         def capability(self, capability_id: str) -> object | None:
             return self._cap if capability_id == SOURCES_CAPABILITY_ID else None
 
-    return MemorySourcesPlugin
+    return PluginDescriptor(
+        manifest=PluginManifest(
+            plugin_id="memory_sources",
+            name="内存选股替身",
+            version="1.0.0",
+            framework_version=FRAMEWORK_VERSION,
+            requires_python=">=3.14",
+            capabilities={SOURCES_CAPABILITY_ID: SOURCES_API_VERSION},
+        ),
+        plugin_class=MemorySourcesPlugin,
+    )
 
 
 @contextmanager
@@ -318,7 +328,7 @@ def _open_env(
             plugins=(
                 _make_market_plugin(market_cap),
                 _make_sources_plugin(sources_cap),
-                BoundTerminalPlugin,
+                offline_descriptor(BoundTerminalPlugin),
             ),
             synchronous="OFF",
             scheduler_wake=scheduler_wake,

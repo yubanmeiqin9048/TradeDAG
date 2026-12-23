@@ -45,12 +45,14 @@ def _build_parser() -> _Parser:
         "check",
         usage=_CLI_USAGE,
         help="离线检查插件目录契约与可选配置文件，不调用 start()",
-        description="离线检查插件目录的 Plugin 导出、目录身份、版本、能力、配置字段与可选配置文件；不调用 start()，不连接外部服务。",
+        description="离线检查插件目录的 plugin.toml 清单、Plugin 导出、目录身份、版本、能力、配置字段与可选配置文件；不调用 start()，不连接外部服务。",
         add_help=False,
         allow_abbrev=False,
     )
     check_parser.add_argument("-h", "--help", action="help", help="显示此帮助信息并退出")
-    check_parser.add_argument("directory", metavar="插件目录", type=Path, help="包含 __init__.py 的插件源码目录")
+    check_parser.add_argument(
+        "directory", metavar="插件目录", type=Path, help="包含 plugin.toml 与 __init__.py 的插件源码目录"
+    )
     check_parser.add_argument("--config", metavar="配置文件", type=Path, help="可选的 JSON 配置文件路径")
     return parser
 

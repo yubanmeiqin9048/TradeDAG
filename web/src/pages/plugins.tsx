@@ -2,16 +2,18 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMatch, useNavigate } from "@tanstack/react-router";
 import {
   AlertTriangle,
-  ArrowRight,
+  ArrowUpCircle,
   Blocks,
   Check,
   DatabaseBackup,
   Eye,
   EyeOff,
+  History,
   Package,
   Puzzle,
   RefreshCw,
   RotateCcw,
+  RotateCw,
   Save,
   Trash2,
 } from "lucide-react";
@@ -25,6 +27,7 @@ import {
   type PluginConfigFieldView,
   type PluginConfigValue,
   type PluginConfigView,
+  type PluginInstallRequest,
   type PluginsOverview,
   type PluginView,
 } from "@/api/resources";
@@ -59,10 +62,11 @@ import {
   CAPABILITY_PLUGIN_STATE,
   createPluginConfigDraft,
   formatSelectionSummary,
-  hasPendingRestart,
+  hasPluginUpdate,
   isCapabilitySelectionDirty,
   isPluginConfigDirty,
   PLUGIN_CAPABILITY_STATE,
+  PLUGIN_SOURCE_LABEL,
   PLUGIN_STATE,
   selectablePluginsForCapability,
   selectSingleCapability,
@@ -72,7 +76,11 @@ import {
 import { cn } from "@/lib/utils";
 
 import { BackupsPanel } from "./plugins/backups-panel";
+import { DeveloperBar } from "./plugins/developer-bar";
+import { PluginInstallCard } from "./plugins/install-panel";
+import { PendingRestartBanner } from "./plugins/pending-restart-banner";
 import { TerminalSessionBar } from "./plugins/terminal-session";
+import { PluginUpgradeDialog } from "./plugins/upgrade-dialog";
 
 function capabilityDisplayName(
   capabilityId: string,
@@ -105,6 +113,10 @@ export function PluginsPage({
   const overviewEpochRef = useRef(0);
   const [checkingCapabilities, setCheckingCapabilities] = useState<ReadonlySet<string>>();
   const [configWrites, setConfigWrites] = useState<ReadonlyMap<string, ConfigWriteState>>(() => new Map());
+  const [upgradeTarget, setUpgradeTarget] = useState<{
+    plugin: PluginView;
+    initialRequest?: PluginInstallRequest | null;
+  } | null>(null);
   const overviewBase = pluginsOverviewQueryOptions({ enabled: activeTab === "plugins" });
   const overview = useQuery({
     ...overviewBase,
@@ -122,6 +134,10 @@ export function PluginsPage({
   const data = overview.data;
   const plugins = data?.plugins ?? [];
   const capabilities = data?.capabilities ?? [];
+  const developerMode = data?.developer_mode ?? false;
+  const pendingUpgrades = data?.pending_upgrades ?? [];
+  const upgradeNotices = data?.upgrade_notices ?? [];
+  const hasGitPlugins = plugins.some((item) => item.source_kind === "git");
 
   const pluginNames = useMemo(() => {
     const map = new Map<string, string>();
@@ -150,7 +166,6 @@ export function PluginsPage({
     return plugins[0];
   }, [plugins, selectedPluginId]);
 
-  const restartRequired = hasPendingRestart(data);
   const initialLoading = overview.isPending && !data;
 
   const cancelOverviewInFlight = () => {
@@ -174,7 +189,6 @@ export function PluginsPage({
       return {
         ...prev,
         capabilities: nextCapabilities,
-        restart_required: nextCapabilities.some((cap) => cap.restart_required),
       };
     });
     void overview.refetch();
@@ -245,13 +259,8 @@ export function PluginsPage({
       ) : (
         <section className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-4 sm:px-5 sm:py-5">
           <div className="mx-auto flex w-full max-w-[1520px] min-w-0 flex-col gap-4 pb-4">
-            {(restartRequired || data?.directory_error || (overview.error && data)) && (
+            {(data?.directory_error || (overview.error && data)) && (
               <div className="flex flex-none flex-col gap-2">
-                {restartRequired && (
-                  <Banner tone="warn" variant="inline" role="status">
-                    存在已保存的插件配置或能力选择变更，需要重启工作台后才会生效；重启前仍沿用本次启动时的插件与配置。
-                  </Banner>
-                )}
                 {data?.directory_error && (
                   <Banner tone="fail" variant="inline" role="alert">
                     插件目录读取受限：{data.directory_error}
@@ -292,8 +301,28 @@ export function PluginsPage({
                 />
               </Card>
             ) : (
-              <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,11fr)_minmax(0,13fr)]">
-                <div className="@container min-w-0">
+              <>
+                <PendingRestartBanner
+                  pendingUpgrades={pendingUpgrades}
+                  upgradeNotices={upgradeNotices}
+                  onNoticesCleared={(updated) => {
+                    overviewEpochRef.current += 1;
+                    commitQueryData<PluginsOverview>(queryClient, queryKeys.plugins.overview, updated);
+                  }}
+                />
+
+                <DeveloperBar
+                  developerMode={developerMode}
+                  hasGitPlugins={hasGitPlugins}
+                  onUpdated={(updated) => {
+                    overviewEpochRef.current += 1;
+                    commitQueryData<PluginsOverview>(queryClient, queryKeys.plugins.overview, updated);
+                    void status.refetch();
+                  }}
+                />
+
+                <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,11fr)_minmax(0,13fr)]">
+                <div className="@container flex min-w-0 flex-col gap-5">
                   <CapabilitiesCard
                     overview={data}
                     pluginNames={pluginNames}
@@ -325,18 +354,52 @@ export function PluginsPage({
                     }}
                     onSaved={handleCapabilitySaved}
                   />
+
+                  <PluginInstallCard
+                    capabilityNames={capabilityNames}
+                    developerMode={developerMode}
+                    onPendingRestart={handleChanged}
+                    onSwitchToUpgrade={(pluginId, req) => {
+                      const target = plugins.find((item) => item.plugin_id === pluginId);
+                      if (target) {
+                        setUpgradeTarget({ plugin: target, initialRequest: req });
+                      }
+                    }}
+                    onInstalled={(installed) => {
+                      overviewEpochRef.current += 1;
+                      commitQueryData<PluginsOverview>(queryClient, queryKeys.plugins.overview, (prev) => {
+                        if (!prev) return prev;
+                        const exists = prev.plugins.some((item) => item.plugin_id === installed.plugin_id);
+                        return {
+                          ...prev,
+                          plugins: exists
+                            ? prev.plugins.map((item) =>
+                                item.plugin_id === installed.plugin_id ? installed : item,
+                              )
+                            : [...prev.plugins, installed].sort((a, b) =>
+                                a.plugin_id.localeCompare(b.plugin_id),
+                              ),
+                        };
+                      });
+                      void overview.refetch();
+                      void status.refetch();
+                      selectPlugin(installed.plugin_id, true);
+                    }}
+                  />
                 </div>
 
                 <div ref={configSectionRef} className="@container min-w-0">
                   <PluginsConfigCard
                     plugins={plugins}
                     activePlugin={activePlugin}
+                    developerMode={developerMode}
                     capabilityNames={capabilityNames}
                     capabilityById={capabilityById}
                     checkingCapabilities={checkingCapabilities}
                     configWrites={configWrites}
                     setConfigWrites={setConfigWrites}
                     onSelectPlugin={(id) => selectPlugin(id)}
+                    onOpenUpgrade={(target) => setUpgradeTarget({ plugin: target, initialRequest: null })}
                     onCapabilityMutateStart={() => {
                       cancelOverviewInFlight();
                       if (checkingCapabilities?.size) void overview.refetch();
@@ -350,6 +413,21 @@ export function PluginsPage({
                   />
                 </div>
               </div>
+
+              <PluginUpgradeDialog
+                open={upgradeTarget !== null}
+                plugin={upgradeTarget?.plugin ?? null}
+                initialRequest={upgradeTarget?.initialRequest ?? null}
+                capabilityNames={capabilityNames}
+                onOpenChange={(next) => {
+                  if (!next) setUpgradeTarget(null);
+                }}
+                onPendingRestart={handleChanged}
+                onUpgraded={() => {
+                  handleChanged();
+                }}
+              />
+              </>
             )}
           </div>
         </section>
@@ -422,7 +500,7 @@ function CapabilitiesCard({
             <CountBadge value={overview.capabilities.length} />
           </>
         }
-        hint="选用变更重启后生效"
+        hint="保存即生效，同一插件全部已选能力共同切换"
         aside={refreshAction}
       />
 
@@ -515,10 +593,7 @@ function CapabilitySelectionRow({
       lastConfiguredKeyRef.current = JSON.stringify(updated.configured_selection);
       setSyncedSelection(updated.configured_selection);
       setDraft([...updated.configured_selection]);
-      toast.success(
-        `已保存${cap.name}选用`,
-        updated.restart_required ? "变更将在重启工作台后生效" : "已与当前运行配置一致",
-      );
+      toast.success(`已应用${cap.name}选用`, "变更已立即生效");
       onSaved(updated);
     }
   };
@@ -530,7 +605,6 @@ function CapabilitySelectionRow({
         <span className="font-mono text-2xs text-faint">
           {cap.capability_id} · v{cap.api_version}
         </span>
-        {cap.restart_required && <Badge tone="warn">待重启</Badge>}
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
           <Tip content="插件加载与启动汇总状态（不代表外部服务可达）">
             <Badge tone={pluginTone}>{pluginLabel}</Badge>
@@ -565,17 +639,13 @@ function CapabilitySelectionRow({
           </span>
         )}
         {selectionChanged && (
-          <>
-            <ArrowRight aria-hidden className="size-3 flex-none text-faint" />
-            <span className="flex-none text-body">重启后</span>
-            <span className="truncate font-medium text-foreground">
-              {formatSelectionSummary(cap.configured_selection, pluginNames)}
-            </span>
-          </>
+          <span className="truncate font-medium text-muted-foreground">
+            （已保存：{formatSelectionSummary(cap.configured_selection, pluginNames)}）
+          </span>
         )}
       </div>
 
-      {cap.reason && (
+      {cap.reason && (!isTerminal || !cap.terminal_session) && (
         <p
           className={cn(
             "text-2xs leading-relaxed break-words",
@@ -775,12 +845,14 @@ function CapabilitySelectionRow({
 function PluginsConfigCard({
   plugins,
   activePlugin,
+  developerMode,
   capabilityNames,
   capabilityById,
   checkingCapabilities,
   configWrites,
   setConfigWrites,
   onSelectPlugin,
+  onOpenUpgrade,
   onCapabilityMutateStart,
   onCapabilityUncertain,
   onCapabilitySaved,
@@ -788,12 +860,14 @@ function PluginsConfigCard({
 }: {
   plugins: readonly PluginView[];
   activePlugin: PluginView | null;
+  developerMode: boolean;
   capabilityNames: ReadonlyMap<string, string>;
   capabilityById: ReadonlyMap<string, CapabilitySummaryView>;
   checkingCapabilities: ReadonlySet<string> | undefined;
   configWrites: ReadonlyMap<string, ConfigWriteState>;
   setConfigWrites: React.Dispatch<React.SetStateAction<ReadonlyMap<string, ConfigWriteState>>>;
   onSelectPlugin: (pluginId: string) => void;
+  onOpenUpgrade: (plugin: PluginView) => void;
   onCapabilityMutateStart: () => void;
   onCapabilityUncertain: (capabilityId: string) => void;
   onCapabilitySaved: (updated: CapabilitySummaryView) => void;
@@ -823,7 +897,7 @@ function PluginsConfigCard({
         <EmptyState
           icon={Puzzle}
           title="尚未发现任何插件"
-          description="可将兼容插件源码目录放入 plugins/<plugin_id>/ 后重启工作台；未安装插件时仍可维护工作流、公式与账本。"
+          description="可在左侧“安装插件”中通过 ZIP、Git 或本地目录安装含 plugin.toml（框架 v2）的插件；未安装插件时仍可维护工作流、公式与账本。"
         />
       ) : (
         <>
@@ -884,6 +958,7 @@ function PluginsConfigCard({
                   <PluginDetailBody
                     plugin={plugin}
                     visible={visible}
+                    developerMode={developerMode}
                     capabilityNames={capabilityNames}
                     capabilityById={capabilityById}
                     checkingCapabilities={checkingCapabilities}
@@ -899,6 +974,7 @@ function PluginsConfigCard({
                         return updated;
                       })
                     }
+                    onOpenUpgrade={onOpenUpgrade}
                     onCapabilityMutateStart={onCapabilityMutateStart}
                     onCapabilityUncertain={onCapabilityUncertain}
                     onCapabilitySaved={onCapabilitySaved}
@@ -917,11 +993,13 @@ function PluginsConfigCard({
 function PluginDetailBody({
   plugin,
   visible,
+  developerMode,
   capabilityNames,
   capabilityById,
   checkingCapabilities,
   writeState,
   setWriteState,
+  onOpenUpgrade,
   onCapabilityMutateStart,
   onCapabilityUncertain,
   onCapabilitySaved,
@@ -929,11 +1007,13 @@ function PluginDetailBody({
 }: {
   plugin: PluginView;
   visible: boolean;
+  developerMode: boolean;
   capabilityNames: ReadonlyMap<string, string>;
   capabilityById: ReadonlyMap<string, CapabilitySummaryView>;
   checkingCapabilities: ReadonlySet<string> | undefined;
   writeState: ConfigWriteState | undefined;
   setWriteState: SetConfigWriteState;
+  onOpenUpgrade: (plugin: PluginView) => void;
   onCapabilityMutateStart: () => void;
   onCapabilityUncertain: (capabilityId: string) => void;
   onCapabilitySaved: (updated: CapabilitySummaryView) => void;
@@ -941,12 +1021,26 @@ function PluginDetailBody({
 }) {
   const [, stateTone] = PLUGIN_STATE[plugin.state];
   const [togglingCapId, setTogglingCapId] = useState<string | null>(null);
+  const [rollbackOpen, setRollbackOpen] = useState(false);
+  const [uninstallOpen, setUninstallOpen] = useState(false);
+  const [deleteConfig, setDeleteConfig] = useState(false);
   const quickSelect = useAction(
     api.selectCapabilityPlugins,
     () => {
       if (togglingCapId) onCapabilityUncertain(togglingCapId);
     },
   );
+  const rollbackAction = useAction(api.rollbackPlugin);
+  const uninstallAction = useAction(api.uninstallPlugin);
+  const reloadAction = useAction(api.reloadPlugin);
+  const hasUpdate = hasPluginUpdate(plugin);
+  const sourceLabel = plugin.source_kind ? PLUGIN_SOURCE_LABEL[plugin.source_kind] : null;
+  const canUpgrade =
+    plugin.source_kind !== "dev_source" &&
+    plugin.source_kind !== "memory" &&
+    plugin.state !== "not_found";
+  const canUninstall = plugin.source_kind !== "memory" && plugin.state !== "not_found";
+  const lifecycleBusy = rollbackAction.pending || uninstallAction.pending || reloadAction.pending;
 
   const handleQuickToggle = async (summary: CapabilitySummaryView, enable: boolean) => {
     setTogglingCapId(summary.capability_id);
@@ -961,7 +1055,7 @@ function PluginDetailBody({
     if (updated) {
       toast.success(
         enable ? `已为「${summary.name}」启用 ${plugin.name}` : `已从「${summary.name}」移出 ${plugin.name}`,
-        updated.restart_required ? "变更将在重启工作台后生效" : "已与当前运行配置一致",
+        "变更已立即生效",
       );
       onCapabilitySaved(updated);
     }
@@ -970,14 +1064,104 @@ function PluginDetailBody({
   return (
     <div className="flex min-w-0 flex-col">
       <div className="flex flex-col gap-3 border-b border-border-soft px-4 py-4">
-        <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5">
-          <h3 className="text-[13.5px] font-semibold tracking-[-0.01em] text-foreground">{plugin.name}</h3>
-          <span className="font-mono text-2xs text-faint">{plugin.plugin_id}</span>
-          <span className="font-mono text-2xs text-faint">版本 {plugin.version ?? "未知"}</span>
-          {plugin.framework_version !== null && (
-            <span className="font-mono text-2xs text-faint">框架 v{plugin.framework_version}</span>
-          )}
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5">
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5">
+            <h3 className="text-[13.5px] font-semibold tracking-[-0.01em] text-foreground">{plugin.name}</h3>
+            <span className="font-mono text-2xs text-faint">{plugin.plugin_id}</span>
+            <span className="font-mono text-2xs text-faint">版本 {plugin.version ?? "未知"}</span>
+            {plugin.framework_version !== null && (
+              <span className="font-mono text-2xs text-faint">框架 v{plugin.framework_version}</span>
+            )}
+            {plugin.requires_python && (
+              <span className="font-mono text-2xs text-faint">Python {plugin.requires_python}</span>
+            )}
+            {sourceLabel && <Badge tone="mute">{sourceLabel}</Badge>}
+            {hasUpdate && plugin.latest_version && (
+              <Badge tone="warn">有新版本 {plugin.latest_tag ?? plugin.latest_version}</Badge>
+            )}
+          </div>
+
+          <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            {developerMode && plugin.can_reload && (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={lifecycleBusy}
+                pending={reloadAction.pending}
+                pendingText="重载中…"
+                onClick={async () => {
+                  const reloaded = await reloadAction.run(plugin.plugin_id);
+                  if (reloaded) {
+                    toast.success(`已重载 ${reloaded.name}`, "已重新读取源码及资源文件");
+                    onChanged();
+                  }
+                }}
+              >
+                {!reloadAction.pending && <RotateCw />}
+                手动重载
+              </Button>
+            )}
+            {canUpgrade && (
+              <Button
+                type="button"
+                size="sm"
+                variant={hasUpdate ? "primary" : "secondary"}
+                disabled={lifecycleBusy}
+                onClick={() => onOpenUpgrade(plugin)}
+              >
+                <ArrowUpCircle />
+                升级
+              </Button>
+            )}
+            {plugin.can_rollback && (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={lifecycleBusy}
+                onClick={() => setRollbackOpen(true)}
+              >
+                <History />
+                回退至 {plugin.previous_version ?? "上一版本"}
+              </Button>
+            )}
+            {canUninstall && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={lifecycleBusy}
+                onClick={() => {
+                  setDeleteConfig(false);
+                  setUninstallOpen(true);
+                }}
+              >
+                <Trash2 />
+                卸载
+              </Button>
+            )}
+          </div>
         </div>
+
+        {(plugin.source_kind === "git" || (developerMode && plugin.source_location)) && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-2xs text-faint">
+            {plugin.source_location && (
+              <span className="font-mono break-all">
+                {plugin.source_kind === "git" ? `仓库：${plugin.source_location}` : `源码路径：${plugin.source_location}`}
+              </span>
+            )}
+            {plugin.source_ref && <span className="font-mono">引用：{plugin.source_ref}</span>}
+            {plugin.installed_commit && (
+              <span className="font-mono">提交：{plugin.installed_commit.slice(0, 8)}</span>
+            )}
+            {developerMode && (plugin.reload_epoch ?? 0) > 0 && (
+              <span className="font-mono">重载代次：{plugin.reload_epoch}</span>
+            )}
+          </div>
+        )}
+
+        <ErrorBanner error={reloadAction.error ?? rollbackAction.error ?? uninstallAction.error} />
 
         {plugin.reason && (plugin.configurable || plugin.state === "not_found") && (
           <Banner tone={stateTone === "fail" ? "fail" : stateTone === "warn" ? "warn" : "info"} variant="inline">
@@ -1110,11 +1294,64 @@ function PluginDetailBody({
           title="当前插件不可编辑配置"
           description={
             plugin.state === "not_found"
-              ? "未在 plugins/ 目录中发现该插件源码目录；若已移除，请在能力选用中取消勾选并重启。"
-              : (plugin.reason ?? "该插件加载失败或框架版本不兼容，修复后重启工作台方可编辑配置。")
+              ? "工作台共享安装目录中未找到该插件；已有工作流引用与选用记录已保留，请重新安装同 ID 插件或在能力选用中调整。"
+              : (plugin.reason ?? "该插件加载失败或框架版本不兼容，暂不可编辑配置。")
           }
         />
       )}
+      <ConfirmDialog
+        open={visible && rollbackOpen}
+        onOpenChange={(open) => {
+          if (!open) setRollbackOpen(false);
+        }}
+        tone="warn"
+        title={`回退「${plugin.name}」至 ${plugin.previous_version ?? "上一版本"}？`}
+        description="回退将切回上一可用版本并沿用当前有效凭据；用户已显式清空的敏感项不会被恢复。"
+        confirmLabel="确认回退"
+        pending={rollbackAction.pending}
+        onConfirm={async () => {
+          const result = await rollbackAction.run(plugin.plugin_id);
+          if (result) {
+            setRollbackOpen(false);
+            toast.success(`已回退 ${plugin.name}`, result.message);
+            onChanged();
+          }
+        }}
+      />
+
+      <ConfirmDialog
+        open={visible && uninstallOpen}
+        onOpenChange={(open) => {
+          if (!open) setUninstallOpen(false);
+        }}
+        tone="danger"
+        title={`卸载插件「${plugin.name}」？`}
+        description={
+          plugin.source_kind === "dev_source"
+            ? "将停用相关能力并解除工作台登记，原开发者源码目录与独立版本库将被保留。"
+            : "将停用相关能力并移除工作台托管的安装文件；已有工作流引用与历史记录将被保留。"
+        }
+        details={
+          <Label htmlFor={`uninstall-delete-cfg-${plugin.plugin_id}`} className="flex cursor-pointer items-center gap-2 text-2xs text-foreground">
+            <Checkbox
+              id={`uninstall-delete-cfg-${plugin.plugin_id}`}
+              checked={deleteConfig}
+              onCheckedChange={(checked) => setDeleteConfig(checked === true)}
+            />
+            <span>同时删除当前数据目录中的配置与凭据（默认保留）</span>
+          </Label>
+        }
+        confirmLabel="确认卸载"
+        pending={uninstallAction.pending}
+        onConfirm={async () => {
+          const result = await uninstallAction.run(plugin.plugin_id, deleteConfig);
+          if (result) {
+            setUninstallOpen(false);
+            toast.success(`已卸载 ${plugin.name}`, result.message);
+            onChanged();
+          }
+        }}
+      />
     </div>
   );
 }
@@ -1288,7 +1525,7 @@ function PluginConfigForm({
   if (syncedView.fields.length === 0 && plugin.state !== "invalid_config") {
     return (
       <div className="px-4 py-5 text-xs text-faint">
-        该插件未声明需要填写的配置项；启用对应能力并重启工作台即可生效。
+        该插件未声明需要填写的配置项；启用对应能力即可立即生效。
       </div>
     );
   }
@@ -1313,7 +1550,9 @@ function PluginConfigForm({
             setRevealedSecrets({});
             toast.success(
               `已保存 ${plugin.name} 配置`,
-              updated.restart_required ? "配置已校验保存，请重启工作台后生效" : "配置已校验保存",
+              plugin.state === "unselected" || plugin.state === "discovered"
+                ? "配置已预保存，启用能力后立即生效"
+                : "配置已校验并立即生效",
             );
             onUpdated(updated);
           }
@@ -1321,13 +1560,13 @@ function PluginConfigForm({
       >
         <div className="flex items-center gap-2">
           <span className="text-2xs font-semibold text-muted-foreground">共享配置</span>
-          {view.restart_required && <Badge tone="warn">需要重启生效</Badge>}
+          {plugin.state === "pending_config" && <Badge tone="warn">待配置</Badge>}
         </div>
 
         <div className="flex flex-col gap-3.5">
           {syncedView.fields.length === 0 && (
             <Banner tone="warn" variant="inline">
-              该插件未声明需要填写的配置项，但本机保存的配置格式已损坏；请点击“保存配置”重置为空配置，重启工作台后生效。
+              该插件未声明需要填写的配置项，但本机保存的配置格式已损坏；请点击“保存配置”重置为空配置并立即生效。
             </Banner>
           )}
           {syncedView.fields.map((field) => {
@@ -1498,12 +1737,12 @@ function PluginConfigForm({
         </div>
       </form>
 
-      {(checking || activeError || view.restart_required) && (
+      {(checking || activeError || plugin.state === "pending_config") && (
         <div className="flex flex-col gap-2 border-t border-border-soft px-4 py-3">
           {checking ? <WriteVerification error={readError} onRefresh={onRefresh} /> : <ErrorBanner error={activeError} />}
-          {view.restart_required && (
+          {plugin.state === "pending_config" && (
             <Banner tone="warn" variant="inline">
-              该插件配置或选用状态已变更，需要重启工作台后生效。
+              缺少必需凭据，已进入待配置；补全并保存后自动恢复。
             </Banner>
           )}
         </div>
@@ -1512,7 +1751,7 @@ function PluginConfigForm({
       <div className="flex items-center justify-between gap-3 border-t border-border-soft px-4 py-2.5">
         <span className="text-2xs text-faint">
           {plugin.state === "unselected" || plugin.state === "discovered"
-            ? "未选用插件仍可预保存配置，选用并重启后生效"
+            ? "未选用插件仍可预保存配置，启用能力后立即生效"
             : null}
         </span>
         <div className="flex flex-none items-center gap-2">
@@ -1553,7 +1792,7 @@ function PluginConfigForm({
         }}
         tone="danger"
         title={clearTarget ? `清空「${clearTarget.label}」凭据？` : "清空凭据？"}
-        description="清空后本机将移除该敏感项已保存的值，工作台重启后生效；依赖此凭据的能力在重新配置前可能不可用。"
+        description="清空后将立即移除该敏感项并阻止后续调用继续使用旧值；必需凭据缺失时已选插件将进入待配置，补全保存后自动恢复。"
         details={
           clearTarget && (
             <div className="flex flex-col gap-1">
@@ -1584,7 +1823,7 @@ function PluginConfigForm({
             setClearTarget(null);
             setSyncedView(updated);
             setDraft(createPluginConfigDraft(updated));
-            toast.success(`已清空 ${field.label}`, "变更将在重启工作台后生效");
+            toast.success(`已清空 ${field.label}`, field.required ? "已停止使用旧凭据，补全保存后自动恢复" : "已立即停止使用旧凭据");
             onUpdated(updated);
           }
         }}

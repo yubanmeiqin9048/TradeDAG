@@ -40,12 +40,12 @@ TradeDAG 是个人单账户 A 股交易工作台。你可以用有向无环图�
                     |  api          scheduler   execution_rules   factors   |
                     |  portfolio    account     market   sources  storage   |
                     +---------------------------+---------------------------+
-                                                | app.plugin_api (v1)
+                                                | app.plugin_api (v2)
                        +------------------------+------------------------+
                        |                        |                        |
              +---------v---------+    +---------v---------+    +---------v---------+
              | plugins/<id>/     |    | plugins/<id>/     |    | plugins/<id>/     |
-             | terminal (v1)     |    | sources (v1)      |    | market (v3)       |
+             | terminal (v2)     |    | sources (v1)      |    | market (v3)       |
              +-------------------+    +-------------------+    +-------------------+
 ```
 
@@ -133,15 +133,13 @@ TradeDAG 通过 `app.plugin_api` 统一发现并管理 `plugins/<plugin_id>/` �
 | `sources` | 选股来源 | `1` | 多选 | `app.plugin_api.sources` |
 | `market` | 行情来源 | `3` | 单选 | `app.plugin_api.market` |
 
-安装外部插件源码到 `plugins/<plugin_id>/` 后，可在启动前执行离线契约检查：
+外部插件均通过根目录 `plugin.toml` 声明身份、版本、依赖与能力，可通过工作台 **设置 → 插件与终端** 界面从 ZIP、Git 或本地目录安装、升级、回退与热重载，也可放入 `plugins/<plugin_id>/` 后执行离线契约检查：
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install plugins\<plugin_id>
 .\.venv\Scripts\python.exe -m app.plugin_api check plugins\<plugin_id>
 ```
 
 ```bash
-./.venv/bin/python -m pip install "plugins/<plugin_id>"
 ./.venv/bin/python -m app.plugin_api check "plugins/<plugin_id>"
 ```
 
