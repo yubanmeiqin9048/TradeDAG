@@ -577,30 +577,70 @@ def _terminal_cap(http: TestClient) -> dict[str, Any]:
     return next(item for item in overview["capabilities"] if item["capability_id"] == "terminal")
 
 
-def test_plugin_manager_calls_on_switch_abort_when_persist_fails(tmp_path: Path) -> None:
+def test_plugin_manager_calls_on_switch_abort_when_persist_fails() -> None:
     events: list[str] = []
     clock = SystemClock()
     control = Control(clock)
-    db = WorkbenchDatabase.initialize(tmp_path / "db")
-    settings = Settings(db)
-    settings.save_plugin_config("term_a", {"account_id": "test", "mode": "v1"})
-    settings.set_single_selection("terminal", "term_a")
+
+    class _FailingMemorySettings:
+        def __init__(self) -> None:
+            self.configs: dict[str, dict[str, ConfigValue]] = {"term_a": {"account_id": "test", "mode": "v1"}}
+            self.single: dict[str, str | None] = {"terminal": "term_a"}
+            self.multi: dict[str, tuple[str, ...]] = {}
+            self.fail_save = False
+
+        def plugin_config(self, plugin_id: str) -> Any:
+            return dict(self.configs.get(plugin_id, {}))
+
+        def save_plugin_config(self, plugin_id: str, values: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+            if self.fail_save:
+                raise OSError("disk full")
+            self.configs[plugin_id] = dict(values)
+            return dict(values)
+
+        def update_plugin_config(
+            self,
+            plugin_id: str,
+            updater: Callable[[Any], dict[str, ConfigValue]],
+        ) -> dict[str, ConfigValue]:
+            updated = updater(self.plugin_config(plugin_id))
+            return self.save_plugin_config(plugin_id, updated)
+
+        def remove_plugin_config_key(self, plugin_id: str, key: str) -> bool:
+            return self.configs.get(plugin_id, {}).pop(key, None) is not None
+
+        def delete_plugin_config(self, plugin_id: str) -> bool:
+            return self.configs.pop(plugin_id, None) is not None
+
+        def single_selection(self, capability_id: str) -> str | None:
+            return self.single.get(capability_id)
+
+        def multiple_selection(self, capability_id: str) -> tuple[str, ...]:
+            return self.multi.get(capability_id, ())
+
+        def set_single_selection(self, capability_id: str, plugin_id: str | None) -> str | None:
+            self.single[capability_id] = plugin_id
+            return plugin_id
+
+        def update_multiple_selection(
+            self, capability_id: str, updater: Callable[[tuple[str, ...]], Any]
+        ) -> tuple[str, ...]:
+            updated = tuple(updater(self.multiple_selection(capability_id)))
+            self.multi[capability_id] = updated
+            return updated
+
+    settings = _FailingMemorySettings()
     manager = PluginManager(
         settings,
         clock,
         plugins=(_make_scripted_terminal_plugin("term_a", control),),
     )
-
-    def fail_save(plugin_id: str, values: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
-        del plugin_id, values
-        raise OSError("disk full")
-
     manager.set_switch_hooks(
         before_switch=lambda plan: events.append(f"before:{plan.replaced_plugins}"),
         on_switch=lambda plan: events.append(f"on:{plan.replaced_plugins}"),
         on_switch_abort=lambda plan: events.append(f"abort:{plan.replaced_plugins}"),
     )
-    settings.save_plugin_config = fail_save  # type: ignore[method-assign]
+    settings.fail_save = True
     try:
         with pytest.raises(Rejected):
             manager.save_plugin_config("term_a", {"account_id": "test", "mode": "v2"})
@@ -625,7 +665,7 @@ def test_host_in_flight_trade_vetoes_multi_capability_switch_holistically(tmp_pa
     combo = _make_scripted_terminal_plugin("combo", control, with_sources=True, mode_state=state)
     alt = _make_scripted_terminal_plugin("alt", control)
     data_dir = tmp_path / "data"
-    settings = Settings(WorkbenchDatabase.initialize(data_dir))
+    settings = Settings(replace(WorkbenchDatabase.initialize(data_dir), synchronous="OFF"))
     settings.save_plugin_config("combo", {"account_id": "test", "mode": "v1"})
     settings.save_plugin_config("alt", {"account_id": "test", "mode": "v2"})
     settings.set_single_selection("terminal", "combo")
@@ -703,7 +743,7 @@ def test_host_secret_clear_still_revokes_immediately_during_in_flight_trade(tmp_
     }
     term = _make_scripted_terminal_plugin("term_sec", control, with_secret=True, mode_state=state)
     data_dir = tmp_path / "data"
-    settings = Settings(WorkbenchDatabase.initialize(data_dir))
+    settings = Settings(replace(WorkbenchDatabase.initialize(data_dir), synchronous="OFF"))
     settings.save_plugin_config("term_sec", {"account_id": "test", "mode": "v1", "token": "TOP_SECRET"})
     settings.set_single_selection("terminal", "term_sec")
 
@@ -755,7 +795,7 @@ def test_host_terminal_switch_preserves_orders_late_reply_permissions_and_handle
     term_incomplete = _make_scripted_terminal_plugin("term_incomplete", control, mode_state=state_incomplete)
 
     data_dir = tmp_path / "data"
-    settings = Settings(WorkbenchDatabase.initialize(data_dir))
+    settings = Settings(replace(WorkbenchDatabase.initialize(data_dir), synchronous="OFF"))
     for pid in ("term_a", "term_b", "term_offline", "term_bad_acct", "term_incomplete"):
         settings.save_plugin_config(pid, {"account_id": "test", "mode": pid})
     settings.set_single_selection("terminal", "term_a")
@@ -913,7 +953,7 @@ def test_host_late_send_callback_preserved_across_switch_with_zero_resend(tmp_pa
     term_a = _make_scripted_terminal_plugin("term_a", control, mode_state=state_a)
     term_b = _make_scripted_terminal_plugin("term_b", control)
     data_dir = tmp_path / "data"
-    settings = Settings(WorkbenchDatabase.initialize(data_dir))
+    settings = Settings(replace(WorkbenchDatabase.initialize(data_dir), synchronous="OFF"))
     settings.save_plugin_config("term_a", {"account_id": "test", "mode": "a"})
     settings.save_plugin_config("term_b", {"account_id": "test", "mode": "b"})
     settings.set_single_selection("terminal", "term_a")
@@ -982,5 +1022,134 @@ def test_host_late_send_callback_preserved_across_switch_with_zero_resend(tmp_pa
         assert queried.external_order_id == control.contract
         assert len(control.commands) == 1
         assert app.state.orchestrator.confirm_plan(plan_short.plan_id).order_id == order.order_id
+        with ledger.uow.read() as tx:
+            assert ledger.reservations(tx, (unit.unit_id,)) == reserves_before
+
+
+def test_host_late_cancel_callback_preserved_across_switch_and_surfaced_by_order_evidence(tmp_path: Path) -> None:
+    now = datetime(2026, 11, 20, 10, 0, tzinfo=BEIJING)
+    clock = _SwitchableClock(now)
+    control = Control(clock)
+    state_a: dict[str, Any] = {
+        "block_cancel": True,
+        "cancel_entered": Event(),
+        "cancel_release": Event(),
+    }
+    term_a = _make_scripted_terminal_plugin("term_a", control, mode_state=state_a)
+    term_b = _make_scripted_terminal_plugin("term_b", control)
+    data_dir = tmp_path / "data"
+    settings = Settings(replace(WorkbenchDatabase.initialize(data_dir), synchronous="OFF"))
+    settings.save_plugin_config("term_a", {"account_id": "test", "mode": "a"})
+    settings.save_plugin_config("term_b", {"account_id": "test", "mode": "b"})
+    settings.set_single_selection("terminal", "term_a")
+    settings.set_single_selection("market", "mkt")
+
+    with (
+        open_workbench(
+            data_dir,
+            port=9001,
+            clock=clock,
+            plugins=(term_a, term_b, _make_market_plugin(clock)),
+            scheduler_wake=clock.scheduler_wake,
+            synchronous="OFF",
+        ) as app,
+        _http_client(app) as http,
+    ):
+        _wait_until(
+            lambda: _terminal_cap(http)["terminal_session"]["connection_state"] == "connected",
+            message="初始终端未连接",
+        )
+        ledger = app.state.ledger
+        account = app.state.account
+        execution = app.state.execution
+        unit = ledger.create_unit(UnitConfig("实盘单元", 2))
+        ledger.set_fee_rule(RULE)
+        snapshot = account.latest_account()
+        alloc = Allocation(
+            unit_id=unit.unit_id,
+            account_snapshot_id=snapshot.account_snapshot_id,
+            cash=Decimal(60000),
+            lots=(),
+        )
+        app.state.orchestrator.confirm_allocation(account.preview_allocation(alloc).allocation_id)
+
+        wid, run_id = _create_live_run(http, "迟到撤单工作流")
+        scene = Scene()
+        intent = replace(
+            scene.intent("600001", "buy", 0, shares=100),
+            position=replace(scene.intent("600001", "buy", 0, shares=100).position, unit_id=unit.unit_id),
+            deadline=now + timedelta(minutes=10),
+        )
+        (plan,) = execution.plan_batch(Batch("b-late-cancel", wid, run_id, (intent,)))
+        order = app.state.orchestrator.confirm_plan(plan.plan_id)
+        assert order.external_order_id == control.contract
+        with ledger.uow.read() as tx:
+            reserves_before = ledger.reservations(tx, (unit.unit_id,))
+        assert reserves_before
+
+        commands_before_cancel = len(control.commands)
+        with pytest.raises((TimeoutError, Rejected)):
+            app.state.execution.terminal.cancel(order, now + timedelta(seconds=0.08))
+        assert state_a["cancel_entered"].wait(2)
+        state_a["cancel_release"].set()
+        _wait_until(
+            lambda: not app.state.execution.terminal.session.has_in_flight_trade,
+            message="在途撤单线程未结束",
+        )
+
+        _api_call(http, "PUT", "plugins/capabilities/terminal", {"plugin_id": "term_b"})
+        _wait_until(
+            lambda: _terminal_cap(http)["terminal_session"]["connection_state"] == "connected",
+            message="切换后未自动重连",
+        )
+
+        status_items = _api_call(http, "GET", "status")
+        term_status = next(item for item in status_items if item["service"] == "terminal")
+        assert term_status["terminal_session"]["connection_state"] == "connected"
+
+        terminal = app.state.execution.terminal
+        ref = ExternalOrderRef("test", now.date(), control.contract)
+        unmatched_res = terminal.session.query(None, _call(clock, 5, request_id=order.order_id))
+        assert unmatched_res.late_cancel is not None and unmatched_res.late_cancel.reference == ref
+        late_ev = terminal.order_evidence(order, unmatched_res, require_match=True)
+        assert late_ev.fact == "accepted"
+        assert late_ev.external_order_id == control.contract
+        assert "迟到撤单回报" in late_ev.source_reference
+        assert late_ev.cancelled_shares is None
+
+        terminal.late_replies.record_cancel(order.order_id, unmatched_res.late_cancel)
+        queried_ev = terminal.query(order, now + timedelta(seconds=5))
+        assert queried_ev.external_order_id == control.contract
+        assert "迟到撤单回报" in queried_ev.source_reference
+        with pytest.raises(Rejected) as second_exc:
+            terminal.query(order, now + timedelta(seconds=5))
+        assert second_exc.value.problem.code == "insufficient_evidence"
+
+        from execution_rules.session import TerminalQueryResult
+
+        matched_query = QueryEvidence(
+            order=OrderEvidence(
+                ref,
+                TerminalSecurity(plan.position.security.market, plan.position.security.code),
+                plan.side,
+                plan.shares,
+                plan.limit_price,
+                0,
+                Decimal(0),
+                "cancelled",
+                plan.shares,
+            ),
+            fills=(),
+            not_found=False,
+        )
+        matched_ev = terminal.order_evidence(
+            order,
+            TerminalQueryResult(query=matched_query, late_cancel=unmatched_res.late_cancel),
+            require_match=True,
+        )
+        assert matched_ev.fact == "remainder_cancelled"
+        assert "迟到撤单回报" in matched_ev.source_reference
+
+        assert len(control.commands) == commands_before_cancel + 1
         with ledger.uow.read() as tx:
             assert ledger.reservations(tx, (unit.unit_id,)) == reserves_before

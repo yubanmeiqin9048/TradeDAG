@@ -370,6 +370,7 @@ def load_plugin_descriptor(
     capability_versions: Mapping[str, int] | None = None,
     python_version: tuple[int, int, int] | None = None,
     fresh_source: bool = False,
+    require_matching_dir_name: bool = True,
 ) -> PluginDescriptor:
     """
     先读取并校验 `plugin.toml`，兼容通过后再导入 `__init__.py` 导出的 `Plugin` 类；不调用 `start()`。
@@ -378,14 +379,15 @@ def load_plugin_descriptor(
     :param capability_versions: 可选宿主已注册能力接口主版本映射；为空时不在加载阶段逐项拒绝能力。
     :param python_version: 可选运行环境 Python `(major, minor, micro)`。
     :param fresh_source: 为 True 时绕过 `.pyc` 字节码缓存并直接从源码编译导入。
+    :param require_matching_dir_name: 为真时要求 `plugin_id` 与目录名完全一致。
     :return: 通过校验的插件描述符。
     :raises PluginLoadError: 清单缺失/无效、入口导入失败或类导出不合规时抛出。
     :raises PluginIncompatibleError: 框架主版本、Python 版本或能力接口主版本不兼容时抛出。
     """
-    manifest = load_plugin_manifest(directory)
+    manifest = load_plugin_manifest(directory, require_matching_dir_name=require_matching_dir_name)
     validate_manifest(
         manifest,
-        expected_plugin_id=directory.name,
+        expected_plugin_id=directory.name if require_matching_dir_name else None,
         capability_versions=capability_versions,
         python_version=python_version,
     )

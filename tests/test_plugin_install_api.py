@@ -136,11 +136,11 @@ def test_local_install_api_preview_presave_duplicate_and_reopen(tmp_path: Path) 
         ) as app,
         _client(app) as http,
     ):
-        legacy = http.post("plugins/install/local", json={"directory": str(legacy_v1)})
+        legacy = http.post("plugins/install", json={"source_kind": "local", "directory": str(legacy_v1)})
         assert legacy.status_code == 422
         assert "plugin.toml" in legacy.json()["message"]
 
-        preview = http.post("plugins/install/local/preview", json={"directory": str(src_v1)})
+        preview = http.post("plugins/install/preview", json={"source_kind": "local", "directory": str(src_v1)})
         assert preview.status_code == 200
         preview_body = preview.json()
         assert preview_body["plugin_id"] == "alpha_src"
@@ -151,9 +151,9 @@ def test_local_install_api_preview_presave_duplicate_and_reopen(tmp_path: Path) 
         assert preview_body["already_installed"] is False
         assert preview_body["can_install"] is True
 
-        installed = http.post("plugins/install/local", json={"directory": str(src_v1)})
+        installed = http.post("plugins/install", json={"source_kind": "local", "directory": str(src_v1)})
         assert installed.status_code == 200
-        installed_body = installed.json()
+        installed_body = installed.json()["plugin"]
         assert installed_body["plugin_id"] == "alpha_src"
         assert installed_body["version"] == "1.2.3"
         assert installed_body["requires_python"] == ">=3.14"
@@ -174,14 +174,14 @@ def test_local_install_api_preview_presave_duplicate_and_reopen(tmp_path: Path) 
         assert saved.json()["secrets"]["token"] is True
         assert "SECRET_A" not in saved.text
 
-        dup_preview = http.post("plugins/install/local/preview", json={"directory": str(src_v2)})
+        dup_preview = http.post("plugins/install/preview", json={"source_kind": "local", "directory": str(src_v2)})
         assert dup_preview.status_code == 200
         assert dup_preview.json()["already_installed"] is True
         assert dup_preview.json()["installed_version"] == "1.2.3"
         assert dup_preview.json()["can_install"] is False
         assert "升级" in dup_preview.json()["reason"]
 
-        dup_install = http.post("plugins/install/local", json={"directory": str(src_v2)})
+        dup_install = http.post("plugins/install", json={"source_kind": "local", "directory": str(src_v2)})
         assert dup_install.status_code == 409
         assert "升级" in dup_install.json()["message"]
 
@@ -221,7 +221,7 @@ def test_shared_store_isolates_data_dirs_and_backup_restore_handles_missing_plug
         ) as app,
         _client(app) as http,
     ):
-        assert http.post("plugins/install/local", json={"directory": str(src)}).status_code == 200
+        assert http.post("plugins/install", json={"source_kind": "local", "directory": str(src)}).status_code == 200
         assert (
             http.put(
                 "plugins/shared_src/config",

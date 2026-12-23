@@ -1467,3 +1467,86 @@ it("展示待重启依赖升级横幅、Git 更新提示、手动回退、卸载
   fireEvent.click(within(dialog).getByRole("button", { name: "确认卸载" }));
   await waitFor(() => expect(uninstallQuery).toBe("?delete_config=false"));
 });
+
+it("已安装插件预览同时存在待重启依赖时仍提供转为升级按钮，并支持清除升级通知", async () => {
+  let clearedNotices = false;
+  const noticeOverview: PluginsOverview = {
+    plugins: [makeComboPlugin()],
+    capabilities: [],
+    directory_error: null,
+    developer_mode: false,
+    pending_upgrades: [],
+    upgrade_notices: [
+      {
+        plugin_id: "combo",
+        version: "2.2.0",
+        message: "重启后新版本启动失败，已自动回退",
+        created_at: "2026-12-23T03:00:00Z",
+      },
+    ],
+  };
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, options?: RequestInit) => {
+      const path = new URL(input, "http://localhost").pathname;
+      if (path.endsWith("/plugins/notices") && options?.method === "DELETE") {
+        clearedNotices = true;
+        return new Response(JSON.stringify({ ...noticeOverview, upgrade_notices: [] } satisfies PluginsOverview));
+      }
+      if (path.endsWith("/plugins/install/preview") && options?.method === "POST") {
+        return new Response(
+          JSON.stringify({
+            plugin_id: "combo",
+            name: "全能接入插件",
+            version: "2.2.0",
+            framework_version: 2,
+            requires_python: ">=3.14",
+            capabilities: [
+              { capability_id: "sources", declared_version: 1, state: "discovered", reason: null },
+            ],
+            dependencies: ["live-lib>=2.0"],
+            compatible: true,
+            already_installed: true,
+            installed_version: "2.1.0",
+            can_install: false,
+            reason: "插件已安装，请通过同 ID 升级流程更新版本",
+            source_kind: "local",
+            dependency_conflicts: [],
+            dependencies_to_install: [],
+            restart_packages: ["live-lib>=2.0"],
+          }),
+        );
+      }
+      if (path.endsWith("/plugins/combo/config")) {
+        return new Response(
+          JSON.stringify({
+            plugin_id: "combo",
+            name: "全能接入插件",
+            fields: [],
+            values: {},
+            secrets: {},
+          } satisfies PluginConfigView),
+        );
+      }
+      if (path.endsWith("/plugins")) {
+        return new Response(
+          JSON.stringify(clearedNotices ? { ...noticeOverview, upgrade_notices: [] } : noticeOverview),
+        );
+      }
+      return new Response(JSON.stringify([]));
+    }),
+  );
+
+  renderPluginsPage();
+
+  expect(await screen.findByText(/重启后新版本启动失败/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "清除通知" }));
+  await waitFor(() => expect(clearedNotices).toBe(true));
+
+  fireEvent.click(screen.getByRole("tab", { name: "本地目录" }));
+  fireEvent.change(screen.getByLabelText("本机源码目录路径"), { target: { value: "C:\\plugins\\combo" } });
+  fireEvent.click(screen.getByRole("button", { name: "预览检查" }));
+  expect(await screen.findByText(/需要替换已加载的共享依赖（live-lib>=2.0）/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "转为升级该插件" })).toBeInTheDocument();
+});

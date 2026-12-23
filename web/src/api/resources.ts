@@ -204,10 +204,6 @@ type Paging = { offset?: number; limit?: number };
 export const api = {
   connectTerminal: () => openapiCall("POST", "/api/workbench/terminal/connect"),
   listPlugins: (signal?: AbortSignal) => openapiCall("GET", "/api/workbench/plugins", { signal }),
-  previewLocalPluginInstall: (directory: string) =>
-    openapiCall("POST", "/api/workbench/plugins/install/local/preview", { body: { directory } }),
-  installLocalPlugin: (directory: string) =>
-    openapiCall("POST", "/api/workbench/plugins/install/local", { body: { directory } }),
   previewPluginInstall: (body: PluginInstallRequest) =>
     openapiCall("POST", "/api/workbench/plugins/install/preview", { body }),
   installPlugin: (body: PluginInstallRequest) =>
@@ -224,6 +220,7 @@ export const api = {
       query: { delete_config: deleteConfig },
     }),
   checkPluginUpdates: () => openapiCall("POST", "/api/workbench/plugins/updates/check"),
+  clearPluginUpgradeNotices: () => openapiCall("DELETE", "/api/workbench/plugins/notices"),
   setPluginDeveloperMode: (enabled: boolean) =>
     openapiCall("PUT", "/api/workbench/plugins/developer-mode", { body: { enabled } }),
   loadDeveloperPluginSource: (directory: string) =>

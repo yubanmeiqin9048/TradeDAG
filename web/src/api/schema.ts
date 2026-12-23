@@ -24,46 +24,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/workbench/plugins/install/local/preview": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Preview Local Plugin Install
-         * @description 预览本地插件源码目录的 plugin.toml 清单、兼容性、依赖与重复安装状态；不复制文件也不调用 start()。
-         */
-        post: operations["preview_local_plugin_install"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/workbench/plugins/install/local": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Install Local Plugin
-         * @description 从本地插件源码目录安装插件到工作台共享安装存储；仅登记并加载声明，不自动选用能力。
-         */
-        post: operations["install_local_plugin"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/workbench/plugins/install/preview": {
         parameters: {
             query?: never;
@@ -119,6 +79,26 @@ export interface paths {
          */
         post: operations["check_plugin_updates"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/plugins/notices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Clear Plugin Upgrade Notices
+         * @description 清空重启依赖更新或自动回退产生的通知并返回刷新后的插件总览。
+         */
+        delete: operations["clear_plugin_upgrade_notices"];
         options?: never;
         head?: never;
         patch?: never;
@@ -10462,6 +10442,8 @@ export interface components {
              * @description 能力对应的插件加载与启动汇总状态；内置服务或尚未插件化的能力为空
              */
             plugin_state?: ("unselected" | "unavailable" | "partial" | "available") | null;
+            /** @description 终端接入能力的登录、身份核验与完整核对细分状态；非终端能力或内置服务为空 */
+            terminal_session?: components["schemas"]["TerminalSessionStatus"] | null;
         };
         /**
          * SetNode
@@ -12641,180 +12623,6 @@ export interface operations {
             };
         };
     };
-    preview_local_plugin_install: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LocalPluginInstallRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PluginInstallPreview"];
-                };
-            };
-            /** @description 正文无法解析 */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 仅允许本机同源请求 */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 身份不存在 */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 请求方法不支持 */
-            405: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 状态或修订冲突 */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 输入或证据不合法 */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 读取失败或提交结果未知 */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-        };
-    };
-    install_local_plugin: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LocalPluginInstallRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PluginView"];
-                };
-            };
-            /** @description 正文无法解析 */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 仅允许本机同源请求 */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 身份不存在 */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 请求方法不支持 */
-            405: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 状态或修订冲突 */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 输入或证据不合法 */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-            /** @description 读取失败或提交结果未知 */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Problem-Output"];
-                };
-            };
-        };
-    };
     preview_plugin_install: {
         parameters: {
             query?: never;
@@ -12990,6 +12798,89 @@ export interface operations {
         };
     };
     check_plugin_updates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginsOverview"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    clear_plugin_upgrade_notices: {
         parameters: {
             query?: never;
             header?: never;

@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { useAction } from "@/hooks/use-command";
+import { hasPluginUpdate } from "@/lib/plugins";
 
 export function DeveloperBar({
   developerMode,
@@ -40,9 +41,7 @@ export function DeveloperBar({
               onClick={async () => {
                 const updated = await checkUpdates.run();
                 if (updated) {
-                  const count = updated.plugins.filter(
-                    (item) => item.latest_version && item.latest_version !== item.version,
-                  ).length;
+                  const count = updated.plugins.filter(hasPluginUpdate).length;
                   toast.success(
                     count > 0 ? `发现 ${count} 个 Git 插件有新版本` : "已检查 Git 更新",
                     count > 0 ? "请在对应插件详情中手动发起升级" : "当前 Git 插件均为最新版本",

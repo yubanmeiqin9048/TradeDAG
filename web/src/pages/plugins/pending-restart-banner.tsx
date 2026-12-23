@@ -1,8 +1,9 @@
-import { Power, RotateCw } from "lucide-react";
+import { Power, RotateCw, X } from "lucide-react";
 
 import {
   api,
   type PendingPluginUpgradeView,
+  type PluginsOverview,
   type PluginUpgradeNoticeView,
 } from "@/api/resources";
 import { Banner, ErrorBanner } from "@/components/ui/banner";
@@ -13,11 +14,14 @@ import { useAction } from "@/hooks/use-command";
 export function PendingRestartBanner({
   pendingUpgrades,
   upgradeNotices,
+  onNoticesCleared,
 }: {
   pendingUpgrades: readonly PendingPluginUpgradeView[];
   upgradeNotices: readonly PluginUpgradeNoticeView[];
+  onNoticesCleared?: (overview: PluginsOverview) => void;
 }) {
   const restart = useAction(api.restartWorkbenchForPlugins);
+  const clearNotices = useAction(api.clearPluginUpgradeNotices);
 
   if (pendingUpgrades.length === 0 && upgradeNotices.length === 0) {
     return null;
@@ -70,19 +74,43 @@ export function PendingRestartBanner({
         </Banner>
       )}
 
-      {upgradeNotices.map((notice) => (
-        <Banner
-          key={`${notice.plugin_id}-${notice.created_at}`}
-          tone="warn"
-          variant="inline"
-          role="alert"
-        >
-          <span className="font-mono font-medium text-foreground">{notice.plugin_id}</span>
-          {notice.version ? `（${notice.version}）` : ""}：{notice.message}
-        </Banner>
-      ))}
+      {upgradeNotices.length > 0 && (
+        <div className="flex flex-col gap-1.5">
+          {upgradeNotices.map((notice, index) => (
+            <Banner
+              key={`${notice.plugin_id}-${notice.created_at}-${index}`}
+              tone="warn"
+              variant="inline"
+              role="alert"
+              action={
+                index === 0 ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    pending={clearNotices.pending}
+                    pendingText="清除中…"
+                    onClick={async () => {
+                      const updated = await clearNotices.run();
+                      if (updated) {
+                        onNoticesCleared?.(updated);
+                      }
+                    }}
+                  >
+                    {!clearNotices.pending && <X />}
+                    清除通知
+                  </Button>
+                ) : undefined
+              }
+            >
+              <span className="font-mono font-medium text-foreground">{notice.plugin_id}</span>
+              {notice.version ? `（${notice.version}）` : ""}：{notice.message}
+            </Banner>
+          ))}
+        </div>
+      )}
 
-      <ErrorBanner error={restart.error} />
+      <ErrorBanner error={restart.error ?? clearNotices.error} />
     </div>
   );
 }

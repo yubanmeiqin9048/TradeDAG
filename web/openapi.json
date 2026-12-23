@@ -97,210 +97,6 @@
         }
       }
     },
-    "/api/workbench/plugins/install/local/preview": {
-      "post": {
-        "tags": [
-          "P08"
-        ],
-        "summary": "Preview Local Plugin Install",
-        "description": "预览本地插件源码目录的 plugin.toml 清单、兼容性、依赖与重复安装状态；不复制文件也不调用 start()。",
-        "operationId": "preview_local_plugin_install",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/LocalPluginInstallRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PluginInstallPreview"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "正文无法解析",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "仅允许本机同源请求",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "身份不存在",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "405": {
-            "description": "请求方法不支持",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "状态或修订冲突",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "输入或证据不合法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "读取失败或提交结果未知",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/workbench/plugins/install/local": {
-      "post": {
-        "tags": [
-          "P08"
-        ],
-        "summary": "Install Local Plugin",
-        "description": "从本地插件源码目录安装插件到工作台共享安装存储；仅登记并加载声明，不自动选用能力。",
-        "operationId": "install_local_plugin",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/LocalPluginInstallRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PluginView"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "正文无法解析",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "仅允许本机同源请求",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "身份不存在",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "405": {
-            "description": "请求方法不支持",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "状态或修订冲突",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "输入或证据不合法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "读取失败或提交结果未知",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/workbench/plugins/install/preview": {
       "post": {
         "tags": [
@@ -513,6 +309,98 @@
         "summary": "Check Plugin Updates",
         "description": "手动触发全部已安装 Git 来源插件的新版本标签检查；仅展示更新提示，不自动升级。",
         "operationId": "check_plugin_updates",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginsOverview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/plugins/notices": {
+      "delete": {
+        "tags": [
+          "P08"
+        ],
+        "summary": "Clear Plugin Upgrade Notices",
+        "description": "清空重启依赖更新或自动回退产生的通知并返回刷新后的插件总览。",
+        "operationId": "clear_plugin_upgrade_notices",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -31551,6 +31439,17 @@
             ],
             "title": "Plugin State",
             "description": "能力对应的插件加载与启动汇总状态；内置服务或尚未插件化的能力为空"
+          },
+          "terminal_session": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TerminalSessionStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "终端接入能力的登录、身份核验与完整核对细分状态；非终端能力或内置服务为空"
           }
         },
         "additionalProperties": false,

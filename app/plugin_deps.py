@@ -231,18 +231,27 @@ def _conflict_message(package: str, left_source: str, left_spec: str, right_sour
     return f"依赖冲突（{package}）：{left_source} 要求 {left_desc}，{right_source} 要求 {right_desc}"
 
 
-def _extract_bounds(
-    entry: _ActiveRequirement,
-) -> tuple[list[_Bound], list[_Bound], list[tuple[Version, str, str]], list[tuple[Version, str, str]]]:
+@dataclass(frozen=True)
+class _ExtractedBounds:
+    lowers: list[_Bound]
+    uppers: list[_Bound]
+    exacts: list[tuple[Version, str, str]]
+    exclusions: list[tuple[Version, str, str]]
+    arbitraries: list[tuple[str, str, str]]
+
+
+def _extract_bounds(entry: _ActiveRequirement) -> _ExtractedBounds:
     lowers: list[_Bound] = []
     uppers: list[_Bound] = []
     exacts: list[tuple[Version, str, str]] = []
     exclusions: list[tuple[Version, str, str]] = []
+    arbitraries: list[tuple[str, str, str]] = []
     spec_text = entry.spec_text or str(entry.specifier)
     for clause in entry.specifier:
         op = clause.operator
         raw_ver = clause.version
         if op == "===":
+            arbitraries.append((raw_ver, entry.source, spec_text))
             continue
         if raw_ver.endswith(".*"):
             base_text = raw_ver[:-2]
@@ -279,7 +288,13 @@ def _extract_bounds(
                 uppers.append(_Bound(compat_upper, False, entry.source, spec_text))
         elif op == "!=":
             exclusions.append((ver, entry.source, spec_text))
-    return lowers, uppers, exacts, exclusions
+    return _ExtractedBounds(
+        lowers=lowers,
+        uppers=uppers,
+        exacts=exacts,
+        exclusions=exclusions,
+        arbitraries=arbitraries,
+    )
 
 
 def _detect_group_conflict(package: str, entries: Sequence[_ActiveRequirement]) -> DependencyConflict | None:
@@ -293,12 +308,37 @@ def _detect_group_conflict(package: str, entries: Sequence[_ActiveRequirement]) 
     uppers: list[_Bound] = []
     exacts: list[tuple[Version, str, str]] = []
     exclusions: list[tuple[Version, str, str]] = []
+    arbitraries: list[tuple[str, str, str]] = []
     for entry in entries:
-        l_items, u_items, e_items, x_items = _extract_bounds(entry)
-        lowers.extend(l_items)
-        uppers.extend(u_items)
-        exacts.extend(e_items)
-        exclusions.extend(x_items)
+        extracted = _extract_bounds(entry)
+        lowers.extend(extracted.lowers)
+        uppers.extend(extracted.uppers)
+        exacts.extend(extracted.exacts)
+        exclusions.extend(extracted.exclusions)
+        arbitraries.extend(extracted.arbitraries)
+
+    if len(arbitraries) > 1:
+        first_raw, first_src, first_spec = arbitraries[0]
+        for other_raw, other_src, other_spec in arbitraries[1:]:
+            if other_raw != first_raw:
+                msg = _conflict_message(package, first_src, first_spec, other_src, other_spec)
+                return DependencyConflict(package, first_src, first_spec, other_src, other_spec, msg)
+
+    for arb_raw, arb_src, arb_spec in arbitraries:
+        try:
+            arb_ver = Version(arb_raw)
+        except InvalidVersion:
+            arb_ver = None
+        for entry in entries:
+            other_spec = entry.spec_text or str(entry.specifier)
+            if arb_ver is None:
+                if any(clause.operator != "===" for clause in entry.specifier):
+                    msg = _conflict_message(package, arb_src, arb_spec, entry.source, other_spec)
+                    return DependencyConflict(package, arb_src, arb_spec, entry.source, other_spec, msg)
+                continue
+            if not entry.specifier.contains(arb_ver, prereleases=True):
+                msg = _conflict_message(package, arb_src, arb_spec, entry.source, other_spec)
+                return DependencyConflict(package, arb_src, arb_spec, entry.source, other_spec, msg)
 
     if len(exacts) > 1:
         first_ver, first_src, first_spec = exacts[0]
@@ -547,16 +587,43 @@ class DependencyManager:
                 self._installer.install(plan.to_upgrade, upgrade=True)
                 upgraded_pkgs.extend(_package_name_from_spec(spec) for spec in plan.to_upgrade)
         except BaseException:
-            restore_specs = [
-                f"{pkg}=={plan.previous_versions[pkg]}" for pkg in upgraded_pkgs if pkg in plan.previous_versions
-            ]
-            if restore_specs:
-                with contextlib.suppress(Rejected):
-                    self._installer.install(restore_specs, upgrade=True)
-            if installed_specs:
-                self._installer.uninstall([_package_name_from_spec(spec) for spec in installed_specs])
+            self.restore_packages(
+                {pkg: plan.previous_versions[pkg] for pkg in upgraded_pkgs if pkg in plan.previous_versions},
+                remove_packages=[_package_name_from_spec(spec) for spec in installed_specs],
+            )
             raise
         return (*plan.to_install, *plan.to_upgrade)
+
+    def restore_packages(
+        self,
+        previous_packages: Mapping[str, str],
+        *,
+        remove_packages: Sequence[str] = (),
+    ) -> None:
+        """
+        尽力将已替换的共享依赖恢复至先前版本，并卸载本次新增安装的依赖包。
+        """
+        restore_specs = [f"{name}=={ver}" for name, ver in sorted(previous_packages.items()) if ver]
+        if restore_specs:
+            with contextlib.suppress(Rejected):
+                self._installer.install(restore_specs, upgrade=True)
+        if remove_packages:
+            with contextlib.suppress(Rejected):
+                self._installer.uninstall(list(remove_packages))
+
+    def rollback_plan(self, plan: DependencyPlan) -> None:
+        """
+        尽力回滚已按计划执行完成的共享依赖变更：将升级包恢复至先前版本，并卸载新增包。
+        """
+        self.restore_packages(
+            {
+                pkg: plan.previous_versions[pkg]
+                for spec in plan.to_upgrade
+                for pkg in (_package_name_from_spec(spec),)
+                if pkg in plan.previous_versions
+            },
+            remove_packages=[_package_name_from_spec(spec) for spec in plan.to_install],
+        )
 
     def apply_restart_packages(self, packages: Sequence[str], previous_packages: Mapping[str, str]) -> None:
         """
@@ -567,10 +634,7 @@ class DependencyManager:
         try:
             self._installer.install(packages, upgrade=True)
         except BaseException:
-            restore_specs = [f"{name}=={ver}" for name, ver in sorted(previous_packages.items()) if ver]
-            if restore_specs:
-                with contextlib.suppress(Rejected):
-                    self._installer.install(restore_specs, upgrade=True)
+            self.restore_packages(previous_packages)
             raise
 
 

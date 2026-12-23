@@ -378,12 +378,19 @@ export function InstallPreviewBox({
       )}
 
       {preview.dependency_conflicts && preview.dependency_conflicts.length > 0 ? (
-        <Banner tone="fail" variant="inline" role="alert">
+        <Banner
+          tone="fail"
+          variant="inline"
+          role="alert"
+          action={
+            preview.already_installed && onSwitchToUpgrade ? (
+              <Button type="button" size="sm" variant="secondary" onClick={onSwitchToUpgrade}>
+                转为升级该插件
+              </Button>
+            ) : undefined
+          }
+        >
           {preview.dependency_conflicts.join("；")}
-        </Banner>
-      ) : preview.restart_packages && preview.restart_packages.length > 0 ? (
-        <Banner tone="warn" variant="inline" role="status">
-          需要替换已加载的共享依赖（{preview.restart_packages.join("、")}），提交后将进入待重启状态，由您决定重启时机。
         </Banner>
       ) : preview.already_installed && onSwitchToUpgrade ? (
         <Banner
@@ -396,8 +403,19 @@ export function InstallPreviewBox({
             </Button>
           }
         >
-          {preview.reason ?? "插件已安装，请通过同 ID 升级流程更新版本"}
-          {preview.installed_version ? `（当前已安装版本 ${preview.installed_version}）` : ""}
+          <span>
+            {preview.reason ?? "插件已安装，请通过同 ID 升级流程更新版本"}
+            {preview.installed_version ? `（当前已安装版本 ${preview.installed_version}）` : ""}
+          </span>
+          {preview.restart_packages && preview.restart_packages.length > 0 && (
+            <span className="mt-1 block text-2xs">
+              需要替换已加载的共享依赖（{preview.restart_packages.join("、")}），升级提交后将进入待重启状态，由您决定重启时机。
+            </span>
+          )}
+        </Banner>
+      ) : preview.restart_packages && preview.restart_packages.length > 0 ? (
+        <Banner tone="warn" variant="inline" role="status">
+          需要替换已加载的共享依赖（{preview.restart_packages.join("、")}），提交后将进入待重启状态，由您决定重启时机。
         </Banner>
       ) : !preview.compatible ? (
         <Banner tone="fail" variant="inline" role="alert">
