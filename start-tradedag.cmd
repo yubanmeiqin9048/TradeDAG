@@ -10,9 +10,12 @@ if errorlevel 1 (
     echo 项目虚拟环境不可用，请确认使用 Python 3.14 或更新版本。
     goto failed
 )
+set "TRADEDAG_LAUNCHER=1"
+:run
 "%python%" -X utf8 "%~dp0main.py" %*
 set "exit_code=%errorlevel%"
 if "%exit_code%"=="0" exit /b 0
+if "%exit_code%"=="75" goto run
 
 :failed
 echo.

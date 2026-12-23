@@ -11,7 +11,7 @@
           "P08"
         ],
         "summary": "List Plugins",
-        "description": "列出全部已安装或已选用的插件与能力汇总状态。",
+        "description": "列出全部已安装或已选用的插件、能力汇总状态、开发者模式与待重启升级列表。",
         "operationId": "list_plugins",
         "responses": {
           "200": {
@@ -103,7 +103,7 @@
           "P08"
         ],
         "summary": "Preview Local Plugin Install",
-        "description": "预览本地插件源码目录的 plugin.toml 清单、兼容性与重复安装状态；不复制文件也不调用 start()。",
+        "description": "预览本地插件源码目录的 plugin.toml 清单、兼容性、依赖与重复安装状态；不复制文件也不调用 start()。",
         "operationId": "preview_local_plugin_install",
         "requestBody": {
           "content": {
@@ -301,6 +301,598 @@
         }
       }
     },
+    "/api/workbench/plugins/install/preview": {
+      "post": {
+        "tags": [
+          "P08"
+        ],
+        "summary": "Preview Plugin Install",
+        "description": "统一预览本地目录、ZIP 或 Git 来源的清单、兼容性、依赖冲突与重复安装状态。",
+        "operationId": "preview_plugin_install",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginInstallRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginInstallPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/plugins/install": {
+      "post": {
+        "tags": [
+          "P08"
+        ],
+        "summary": "Install Plugin",
+        "description": "统一从本地目录、ZIP 或 Git 首次安装插件；不自动选用能力，需替换已加载依赖时进入待重启状态。",
+        "operationId": "install_plugin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginInstallRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginOperationResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/plugins/updates/check": {
+      "post": {
+        "tags": [
+          "P08"
+        ],
+        "summary": "Check Plugin Updates",
+        "description": "手动触发全部已安装 Git 来源插件的新版本标签检查；仅展示更新提示，不自动升级。",
+        "operationId": "check_plugin_updates",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginsOverview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/plugins/developer-mode": {
+      "put": {
+        "tags": [
+          "P08"
+        ],
+        "summary": "Set Plugin Developer Mode",
+        "description": "开启或关闭工作台级开发者模式开关。",
+        "operationId": "set_plugin_developer_mode",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeveloperModeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginsOverview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/plugins/developer/load": {
+      "post": {
+        "tags": [
+          "P08"
+        ],
+        "summary": "Load Developer Plugin Source",
+        "description": "开发者模式下直接登记本地源码目录路径，不复制或修改原目录与版本库。",
+        "operationId": "load_developer_plugin_source",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalPluginInstallRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/plugins/restart": {
+      "post": {
+        "tags": [
+          "P08"
+        ],
+        "summary": "Restart Workbench For Plugins",
+        "description": "由用户确认发起工作台重启，并在重启引导期完成待处理的已加载共享依赖替换。",
+        "operationId": "restart_workbench_for_plugins",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestartRequestResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workbench/plugins/capabilities/{capability_id}": {
       "put": {
         "tags": [
@@ -345,6 +937,553 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CapabilitySummaryView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/plugins/{plugin_id}/upgrade/preview": {
+      "post": {
+        "tags": [
+          "P08"
+        ],
+        "summary": "Preview Plugin Upgrade",
+        "description": "统一预览同 ID 插件升级包的清单、兼容性与依赖冲突；不修改运行版本。",
+        "operationId": "preview_plugin_upgrade",
+        "parameters": [
+          {
+            "name": "plugin_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Plugin Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginInstallRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginInstallPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/plugins/{plugin_id}/upgrade": {
+      "post": {
+        "tags": [
+          "P08"
+        ],
+        "summary": "Upgrade Plugin",
+        "description": "从本地目录、ZIP 或 Git 升级同 ID 插件；校验配置与选用，失败自动恢复，成功保留单步回退快照。",
+        "operationId": "upgrade_plugin",
+        "parameters": [
+          {
+            "name": "plugin_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Plugin Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginInstallRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginOperationResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/plugins/{plugin_id}/rollback": {
+      "post": {
+        "tags": [
+          "P08"
+        ],
+        "summary": "Rollback Plugin",
+        "description": "手动回退指定插件至上一可用版本；沿用当前有效凭据，不恢复用户已清空的敏感项。",
+        "operationId": "rollback_plugin",
+        "parameters": [
+          {
+            "name": "plugin_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Plugin Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginOperationResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/plugins/{plugin_id}/reload": {
+      "post": {
+        "tags": [
+          "P08"
+        ],
+        "summary": "Reload Plugin",
+        "description": "开发者模式下手动重载指定插件的源码与资源文件，即使版本号相同也生效。",
+        "operationId": "reload_plugin",
+        "parameters": [
+          {
+            "name": "plugin_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Plugin Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/plugins/{plugin_id}": {
+      "delete": {
+        "tags": [
+          "P08"
+        ],
+        "summary": "Uninstall Plugin",
+        "description": "卸载插件并停用其全部能力；默认保留当前数据目录配置并始终保留工作流引用。",
+        "operationId": "uninstall_plugin",
+        "parameters": [
+          {
+            "name": "plugin_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Plugin Id"
+            }
+          },
+          {
+            "name": "delete_config",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "是否同时删除当前数据目录中的插件配置与凭据",
+              "default": false,
+              "title": "Delete Config"
+            },
+            "description": "是否同时删除当前数据目录中的插件配置与凭据"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginUninstallResult"
                 }
               }
             }
@@ -17499,6 +18638,22 @@
         "title": "Definition",
         "description": "当前且唯一可编辑的定义；无版本发布或升级标识。"
       },
+      "DeveloperModeRequest": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "description": "是否开启开发者模式"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "title": "DeveloperModeRequest",
+        "description": "工作台级开发者模式开关请求体。"
+      },
       "DifferenceCode": {
         "type": "string",
         "enum": [
@@ -26264,6 +27419,65 @@
         "title": "PendingOverview",
         "description": "待处理首屏的单事务一致快照；一次只读事务同时汇总计划、待核对原单、异常轮次、关联目录与完整范围统计，消除跨接口撕裂。"
       },
+      "PendingPluginUpgradeView": {
+        "properties": {
+          "plugin_id": {
+            "type": "string",
+            "title": "Plugin Id",
+            "description": "目标插件标识"
+          },
+          "operation": {
+            "type": "string",
+            "enum": [
+              "install",
+              "upgrade"
+            ],
+            "title": "Operation",
+            "description": "操作类型：首次安装或升级"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "description": "待应用的语义化版本号"
+          },
+          "source_kind": {
+            "type": "string",
+            "enum": [
+              "local",
+              "zip",
+              "git"
+            ],
+            "title": "Source Kind",
+            "description": "安装包来源类型"
+          },
+          "packages": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Packages",
+            "description": "需在重启期间更新的已加载共享依赖规范"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "进入待重启队列的时间"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "plugin_id",
+          "operation",
+          "version",
+          "source_kind",
+          "packages",
+          "created_at"
+        ],
+        "title": "PendingPluginUpgradeView",
+        "description": "因需要替换已加载的共享依赖而等待用户发起重启的插件安装或升级记录。"
+      },
       "Permission": {
         "properties": {
           "environment": {
@@ -27274,7 +28488,7 @@
           "can_install": {
             "type": "boolean",
             "title": "Can Install",
-            "description": "是否允许执行首次安装"
+            "description": "是否允许执行本次安装或升级（不含需重启冲突阻断）"
           },
           "reason": {
             "anyOf": [
@@ -27286,7 +28500,46 @@
               }
             ],
             "title": "Reason",
-            "description": "脱敏后的不兼容或重复安装升级指引"
+            "description": "脱敏后的不兼容、依赖冲突、需重启或重复安装升级指引"
+          },
+          "source_kind": {
+            "type": "string",
+            "enum": [
+              "local",
+              "zip",
+              "git",
+              "dev_source"
+            ],
+            "title": "Source Kind",
+            "description": "安装包来源类型",
+            "default": "local"
+          },
+          "dependency_conflicts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Dependency Conflicts",
+            "description": "联合依赖检查发现的冲突说明列表",
+            "default": []
+          },
+          "dependencies_to_install": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Dependencies To Install",
+            "description": "安装时将自动补齐或升级的依赖",
+            "default": []
+          },
+          "restart_packages": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Restart Packages",
+            "description": "因已加载而需用户重启后替换的依赖",
+            "default": []
           }
         },
         "additionalProperties": false,
@@ -27306,7 +28559,231 @@
           "reason"
         ],
         "title": "PluginInstallPreview",
-        "description": "本地插件目录安装前的静态清单与兼容性核验结果；不复制文件也不调用 start()。"
+        "description": "插件安装或升级前的静态清单、兼容性与依赖核验结果；不写入安装目录也不调用 start()。"
+      },
+      "PluginInstallRequest": {
+        "properties": {
+          "source_kind": {
+            "type": "string",
+            "enum": [
+              "local",
+              "zip",
+              "git"
+            ],
+            "title": "Source Kind",
+            "description": "安装包来源类型"
+          },
+          "directory": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Directory",
+            "description": "source_kind 为 local 时的本机目录路径"
+          },
+          "filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filename",
+            "description": "source_kind 为 zip 时的原始文件名"
+          },
+          "content_base64": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Base64",
+            "description": "source_kind 为 zip 时的 Base64 编码压缩包内容"
+          },
+          "repo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo Url",
+            "description": "source_kind 为 git 时的仓库地址"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref",
+            "description": "source_kind 为 git 时的分支或标签名称"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "source_kind"
+        ],
+        "title": "PluginInstallRequest",
+        "description": "统一插件安装或升级请求体，支持本地目录、ZIP（Base64）与 Git 分支或标签三种来源。"
+      },
+      "PluginOperationResult": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "installed",
+              "upgraded",
+              "rolled_back",
+              "restart_required"
+            ],
+            "title": "Status",
+            "description": "最终操作状态：已安装、已升级、已回退或待用户重启完成依赖替换"
+          },
+          "plugin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PluginView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "已生效或已登记的插件视图；待重启时为空"
+          },
+          "pending_upgrade": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PendingPluginUpgradeView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "待重启升级记录；仅 status 为 restart_required 时非空"
+          },
+          "installed_dependencies": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Installed Dependencies",
+            "description": "本次自动补齐或更新的依赖规范",
+            "default": []
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "面向用户的脱敏中文操作结果说明"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status",
+          "message"
+        ],
+        "title": "PluginOperationResult",
+        "description": "统一插件安装、升级或回退操作的结果视图。"
+      },
+      "PluginUninstallResult": {
+        "properties": {
+          "plugin_id": {
+            "type": "string",
+            "title": "Plugin Id",
+            "description": "已卸载的插件标识"
+          },
+          "config_deleted": {
+            "type": "boolean",
+            "title": "Config Deleted",
+            "description": "是否已删除当前数据目录中的插件配置与凭据"
+          },
+          "files_deleted": {
+            "type": "boolean",
+            "title": "Files Deleted",
+            "description": "是否删除了工作台托管的安装目录文件"
+          },
+          "deactivated_capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Deactivated Capabilities",
+            "description": "本次停用的能力标识列表"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "脱敏后的中文卸载结果说明"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "plugin_id",
+          "config_deleted",
+          "files_deleted",
+          "deactivated_capabilities",
+          "message"
+        ],
+        "title": "PluginUninstallResult",
+        "description": "插件卸载操作结果，明确是否删除配置以及停用的能力列表。"
+      },
+      "PluginUpgradeNoticeView": {
+        "properties": {
+          "plugin_id": {
+            "type": "string",
+            "title": "Plugin Id",
+            "description": "相关插件标识"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version",
+            "description": "相关目标版本号"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "脱敏后的中文恢复说明"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "通知记录时间"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "plugin_id",
+          "message",
+          "created_at"
+        ],
+        "title": "PluginUpgradeNoticeView",
+        "description": "重启更新依赖或启动核验失败时保留的脱敏恢复通知。"
       },
       "PluginView": {
         "properties": {
@@ -27405,6 +28882,129 @@
             "type": "array",
             "title": "Capabilities",
             "description": "插件声明或被选中的各项能力状态"
+          },
+          "source_kind": {
+            "type": "string",
+            "enum": [
+              "local",
+              "zip",
+              "git",
+              "dev_source",
+              "directory",
+              "memory"
+            ],
+            "title": "Source Kind",
+            "description": "插件安装来源类型；dev_source 表示开发者模式直连本地源码",
+            "default": "directory"
+          },
+          "source_location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Location",
+            "description": "Git 脱敏仓库地址，或开启开发者模式时展示的源码路径"
+          },
+          "source_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Ref",
+            "description": "Git 分支或标签引用"
+          },
+          "installed_commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Installed Commit",
+            "description": "Git 安装时的完整提交 SHA"
+          },
+          "previous_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Version",
+            "description": "可回退的上一可用语义化版本号"
+          },
+          "can_rollback": {
+            "type": "boolean",
+            "title": "Can Rollback",
+            "description": "是否存在可手动回退的上一可用版本快照",
+            "default": false
+          },
+          "latest_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Version",
+            "description": "Git 自动检查到的更高可用版本号"
+          },
+          "latest_tag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Tag",
+            "description": "Git 自动检查到的最新可用标签名"
+          },
+          "update_checked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Update Checked At",
+            "description": "最近一次检查 Git 更新的时间"
+          },
+          "can_reload": {
+            "type": "boolean",
+            "title": "Can Reload",
+            "description": "当前开发者模式下是否允许手动重载源码及资源",
+            "default": false
+          },
+          "reload_epoch": {
+            "type": "integer",
+            "title": "Reload Epoch",
+            "description": "当前运行代次的手动重载计数",
+            "default": 0
+          },
+          "is_managed": {
+            "type": "boolean",
+            "title": "Is Managed",
+            "description": "是否由工作台托管安装文件；直连源码与独立版本库受保护",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -27452,6 +29052,30 @@
             ],
             "title": "Directory Error",
             "description": "读取插件目录失败时的脱敏提示；正常时为空"
+          },
+          "developer_mode": {
+            "type": "boolean",
+            "title": "Developer Mode",
+            "description": "工作台级开发者模式开关状态",
+            "default": false
+          },
+          "pending_upgrades": {
+            "items": {
+              "$ref": "#/components/schemas/PendingPluginUpgradeView"
+            },
+            "type": "array",
+            "title": "Pending Upgrades",
+            "description": "因替换已加载依赖而等待用户发起重启的升级列表",
+            "default": []
+          },
+          "upgrade_notices": {
+            "items": {
+              "$ref": "#/components/schemas/PluginUpgradeNoticeView"
+            },
+            "type": "array",
+            "title": "Upgrade Notices",
+            "description": "重启后依赖更新或自动回退产生的脱敏通知",
+            "default": []
           }
         },
         "additionalProperties": false,
@@ -27461,7 +29085,7 @@
           "capabilities"
         ],
         "title": "PluginsOverview",
-        "description": "通用插件管理页的完整快照，包含全部插件与能力汇总。"
+        "description": "通用插件管理页的完整快照，包含全部插件、能力汇总、开发者模式与待重启升级列表。"
       },
       "PortDataType": {
         "type": "string",
@@ -28698,6 +30322,34 @@
         ],
         "title": "ResetSimulation",
         "description": "以指定的初始资金重开空仓模拟周期。"
+      },
+      "RestartRequestResult": {
+        "properties": {
+          "scheduled": {
+            "type": "boolean",
+            "title": "Scheduled",
+            "description": "是否已调度工作台退出并重启"
+          },
+          "pending_count": {
+            "type": "integer",
+            "title": "Pending Count",
+            "description": "待重启应用的升级项数量"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "面向用户的中文重启提示"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "scheduled",
+          "pending_count",
+          "message"
+        ],
+        "title": "RestartRequestResult",
+        "description": "用户发起重启并完成待处理依赖升级的响应结果。"
       },
       "RestoreTarget": {
         "properties": {

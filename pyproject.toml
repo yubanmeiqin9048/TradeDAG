@@ -10,6 +10,7 @@ requires-python = ">=3.14"
 license-files = ["third_party/*.txt"]
 dependencies = [
   "fastapi>=0.115,<1",
+  "packaging>=24,<27",
   "pydantic>=2.12,<3",
   "uvicorn>=0.34,<1",
   "tzdata>=2025.1",

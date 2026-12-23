@@ -2,15 +2,18 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMatch, useNavigate } from "@tanstack/react-router";
 import {
   AlertTriangle,
+  ArrowUpCircle,
   Blocks,
   Check,
   DatabaseBackup,
   Eye,
   EyeOff,
+  History,
   Package,
   Puzzle,
   RefreshCw,
   RotateCcw,
+  RotateCw,
   Save,
   Trash2,
 } from "lucide-react";
@@ -24,6 +27,7 @@ import {
   type PluginConfigFieldView,
   type PluginConfigValue,
   type PluginConfigView,
+  type PluginInstallRequest,
   type PluginsOverview,
   type PluginView,
 } from "@/api/resources";
@@ -58,9 +62,11 @@ import {
   CAPABILITY_PLUGIN_STATE,
   createPluginConfigDraft,
   formatSelectionSummary,
+  hasPluginUpdate,
   isCapabilitySelectionDirty,
   isPluginConfigDirty,
   PLUGIN_CAPABILITY_STATE,
+  PLUGIN_SOURCE_LABEL,
   PLUGIN_STATE,
   selectablePluginsForCapability,
   selectSingleCapability,
@@ -70,8 +76,11 @@ import {
 import { cn } from "@/lib/utils";
 
 import { BackupsPanel } from "./plugins/backups-panel";
-import { LocalPluginInstallCard } from "./plugins/local-install";
+import { DeveloperBar } from "./plugins/developer-bar";
+import { PluginInstallCard } from "./plugins/install-panel";
+import { PendingRestartBanner } from "./plugins/pending-restart-banner";
 import { TerminalSessionBar } from "./plugins/terminal-session";
+import { PluginUpgradeDialog } from "./plugins/upgrade-dialog";
 
 function capabilityDisplayName(
   capabilityId: string,
@@ -104,6 +113,10 @@ export function PluginsPage({
   const overviewEpochRef = useRef(0);
   const [checkingCapabilities, setCheckingCapabilities] = useState<ReadonlySet<string>>();
   const [configWrites, setConfigWrites] = useState<ReadonlyMap<string, ConfigWriteState>>(() => new Map());
+  const [upgradeTarget, setUpgradeTarget] = useState<{
+    plugin: PluginView;
+    initialRequest?: PluginInstallRequest | null;
+  } | null>(null);
   const overviewBase = pluginsOverviewQueryOptions({ enabled: activeTab === "plugins" });
   const overview = useQuery({
     ...overviewBase,
@@ -121,6 +134,10 @@ export function PluginsPage({
   const data = overview.data;
   const plugins = data?.plugins ?? [];
   const capabilities = data?.capabilities ?? [];
+  const developerMode = data?.developer_mode ?? false;
+  const pendingUpgrades = data?.pending_upgrades ?? [];
+  const upgradeNotices = data?.upgrade_notices ?? [];
+  const hasGitPlugins = plugins.some((item) => item.source_kind === "git");
 
   const pluginNames = useMemo(() => {
     const map = new Map<string, string>();
@@ -284,7 +301,23 @@ export function PluginsPage({
                 />
               </Card>
             ) : (
-              <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,11fr)_minmax(0,13fr)]">
+              <>
+                <PendingRestartBanner
+                  pendingUpgrades={pendingUpgrades}
+                  upgradeNotices={upgradeNotices}
+                />
+
+                <DeveloperBar
+                  developerMode={developerMode}
+                  hasGitPlugins={hasGitPlugins}
+                  onUpdated={(updated) => {
+                    overviewEpochRef.current += 1;
+                    commitQueryData<PluginsOverview>(queryClient, queryKeys.plugins.overview, updated);
+                    void status.refetch();
+                  }}
+                />
+
+                <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,11fr)_minmax(0,13fr)]">
                 <div className="@container flex min-w-0 flex-col gap-5">
                   <CapabilitiesCard
                     overview={data}
@@ -318,8 +351,16 @@ export function PluginsPage({
                     onSaved={handleCapabilitySaved}
                   />
 
-                  <LocalPluginInstallCard
+                  <PluginInstallCard
                     capabilityNames={capabilityNames}
+                    developerMode={developerMode}
+                    onPendingRestart={handleChanged}
+                    onSwitchToUpgrade={(pluginId, req) => {
+                      const target = plugins.find((item) => item.plugin_id === pluginId);
+                      if (target) {
+                        setUpgradeTarget({ plugin: target, initialRequest: req });
+                      }
+                    }}
                     onInstalled={(installed) => {
                       overviewEpochRef.current += 1;
                       commitQueryData<PluginsOverview>(queryClient, queryKeys.plugins.overview, (prev) => {
@@ -347,12 +388,14 @@ export function PluginsPage({
                   <PluginsConfigCard
                     plugins={plugins}
                     activePlugin={activePlugin}
+                    developerMode={developerMode}
                     capabilityNames={capabilityNames}
                     capabilityById={capabilityById}
                     checkingCapabilities={checkingCapabilities}
                     configWrites={configWrites}
                     setConfigWrites={setConfigWrites}
                     onSelectPlugin={(id) => selectPlugin(id)}
+                    onOpenUpgrade={(target) => setUpgradeTarget({ plugin: target, initialRequest: null })}
                     onCapabilityMutateStart={() => {
                       cancelOverviewInFlight();
                       if (checkingCapabilities?.size) void overview.refetch();
@@ -366,6 +409,21 @@ export function PluginsPage({
                   />
                 </div>
               </div>
+
+              <PluginUpgradeDialog
+                open={upgradeTarget !== null}
+                plugin={upgradeTarget?.plugin ?? null}
+                initialRequest={upgradeTarget?.initialRequest ?? null}
+                capabilityNames={capabilityNames}
+                onOpenChange={(next) => {
+                  if (!next) setUpgradeTarget(null);
+                }}
+                onPendingRestart={handleChanged}
+                onUpgraded={() => {
+                  handleChanged();
+                }}
+              />
+              </>
             )}
           </div>
         </section>
@@ -783,12 +841,14 @@ function CapabilitySelectionRow({
 function PluginsConfigCard({
   plugins,
   activePlugin,
+  developerMode,
   capabilityNames,
   capabilityById,
   checkingCapabilities,
   configWrites,
   setConfigWrites,
   onSelectPlugin,
+  onOpenUpgrade,
   onCapabilityMutateStart,
   onCapabilityUncertain,
   onCapabilitySaved,
@@ -796,12 +856,14 @@ function PluginsConfigCard({
 }: {
   plugins: readonly PluginView[];
   activePlugin: PluginView | null;
+  developerMode: boolean;
   capabilityNames: ReadonlyMap<string, string>;
   capabilityById: ReadonlyMap<string, CapabilitySummaryView>;
   checkingCapabilities: ReadonlySet<string> | undefined;
   configWrites: ReadonlyMap<string, ConfigWriteState>;
   setConfigWrites: React.Dispatch<React.SetStateAction<ReadonlyMap<string, ConfigWriteState>>>;
   onSelectPlugin: (pluginId: string) => void;
+  onOpenUpgrade: (plugin: PluginView) => void;
   onCapabilityMutateStart: () => void;
   onCapabilityUncertain: (capabilityId: string) => void;
   onCapabilitySaved: (updated: CapabilitySummaryView) => void;
@@ -831,7 +893,7 @@ function PluginsConfigCard({
         <EmptyState
           icon={Puzzle}
           title="尚未发现任何插件"
-          description="可在左侧“安装本地插件”中登记含 plugin.toml（框架 v2）的插件目录，或将其放入 plugins/<plugin_id>/；未安装插件时仍可维护工作流、公式与账本。"
+          description="可在左侧“安装插件”中通过 ZIP、Git 或本地目录安装含 plugin.toml（框架 v2）的插件；未安装插件时仍可维护工作流、公式与账本。"
         />
       ) : (
         <>
@@ -892,6 +954,7 @@ function PluginsConfigCard({
                   <PluginDetailBody
                     plugin={plugin}
                     visible={visible}
+                    developerMode={developerMode}
                     capabilityNames={capabilityNames}
                     capabilityById={capabilityById}
                     checkingCapabilities={checkingCapabilities}
@@ -907,6 +970,7 @@ function PluginsConfigCard({
                         return updated;
                       })
                     }
+                    onOpenUpgrade={onOpenUpgrade}
                     onCapabilityMutateStart={onCapabilityMutateStart}
                     onCapabilityUncertain={onCapabilityUncertain}
                     onCapabilitySaved={onCapabilitySaved}
@@ -925,11 +989,13 @@ function PluginsConfigCard({
 function PluginDetailBody({
   plugin,
   visible,
+  developerMode,
   capabilityNames,
   capabilityById,
   checkingCapabilities,
   writeState,
   setWriteState,
+  onOpenUpgrade,
   onCapabilityMutateStart,
   onCapabilityUncertain,
   onCapabilitySaved,
@@ -937,11 +1003,13 @@ function PluginDetailBody({
 }: {
   plugin: PluginView;
   visible: boolean;
+  developerMode: boolean;
   capabilityNames: ReadonlyMap<string, string>;
   capabilityById: ReadonlyMap<string, CapabilitySummaryView>;
   checkingCapabilities: ReadonlySet<string> | undefined;
   writeState: ConfigWriteState | undefined;
   setWriteState: SetConfigWriteState;
+  onOpenUpgrade: (plugin: PluginView) => void;
   onCapabilityMutateStart: () => void;
   onCapabilityUncertain: (capabilityId: string) => void;
   onCapabilitySaved: (updated: CapabilitySummaryView) => void;
@@ -949,12 +1017,26 @@ function PluginDetailBody({
 }) {
   const [, stateTone] = PLUGIN_STATE[plugin.state];
   const [togglingCapId, setTogglingCapId] = useState<string | null>(null);
+  const [rollbackOpen, setRollbackOpen] = useState(false);
+  const [uninstallOpen, setUninstallOpen] = useState(false);
+  const [deleteConfig, setDeleteConfig] = useState(false);
   const quickSelect = useAction(
     api.selectCapabilityPlugins,
     () => {
       if (togglingCapId) onCapabilityUncertain(togglingCapId);
     },
   );
+  const rollbackAction = useAction(api.rollbackPlugin);
+  const uninstallAction = useAction(api.uninstallPlugin);
+  const reloadAction = useAction(api.reloadPlugin);
+  const hasUpdate = hasPluginUpdate(plugin);
+  const sourceLabel = plugin.source_kind ? PLUGIN_SOURCE_LABEL[plugin.source_kind] : null;
+  const canUpgrade =
+    plugin.source_kind !== "dev_source" &&
+    plugin.source_kind !== "memory" &&
+    plugin.state !== "not_found";
+  const canUninstall = plugin.source_kind !== "memory" && plugin.state !== "not_found";
+  const lifecycleBusy = rollbackAction.pending || uninstallAction.pending || reloadAction.pending;
 
   const handleQuickToggle = async (summary: CapabilitySummaryView, enable: boolean) => {
     setTogglingCapId(summary.capability_id);
@@ -978,17 +1060,104 @@ function PluginDetailBody({
   return (
     <div className="flex min-w-0 flex-col">
       <div className="flex flex-col gap-3 border-b border-border-soft px-4 py-4">
-        <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5">
-          <h3 className="text-[13.5px] font-semibold tracking-[-0.01em] text-foreground">{plugin.name}</h3>
-          <span className="font-mono text-2xs text-faint">{plugin.plugin_id}</span>
-          <span className="font-mono text-2xs text-faint">版本 {plugin.version ?? "未知"}</span>
-          {plugin.framework_version !== null && (
-            <span className="font-mono text-2xs text-faint">框架 v{plugin.framework_version}</span>
-          )}
-          {plugin.requires_python && (
-            <span className="font-mono text-2xs text-faint">Python {plugin.requires_python}</span>
-          )}
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5">
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5">
+            <h3 className="text-[13.5px] font-semibold tracking-[-0.01em] text-foreground">{plugin.name}</h3>
+            <span className="font-mono text-2xs text-faint">{plugin.plugin_id}</span>
+            <span className="font-mono text-2xs text-faint">版本 {plugin.version ?? "未知"}</span>
+            {plugin.framework_version !== null && (
+              <span className="font-mono text-2xs text-faint">框架 v{plugin.framework_version}</span>
+            )}
+            {plugin.requires_python && (
+              <span className="font-mono text-2xs text-faint">Python {plugin.requires_python}</span>
+            )}
+            {sourceLabel && <Badge tone="mute">{sourceLabel}</Badge>}
+            {hasUpdate && plugin.latest_version && (
+              <Badge tone="warn">有新版本 {plugin.latest_tag ?? plugin.latest_version}</Badge>
+            )}
+          </div>
+
+          <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            {developerMode && plugin.can_reload && (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={lifecycleBusy}
+                pending={reloadAction.pending}
+                pendingText="重载中…"
+                onClick={async () => {
+                  const reloaded = await reloadAction.run(plugin.plugin_id);
+                  if (reloaded) {
+                    toast.success(`已重载 ${reloaded.name}`, "已重新读取源码及资源文件");
+                    onChanged();
+                  }
+                }}
+              >
+                {!reloadAction.pending && <RotateCw />}
+                手动重载
+              </Button>
+            )}
+            {canUpgrade && (
+              <Button
+                type="button"
+                size="sm"
+                variant={hasUpdate ? "primary" : "secondary"}
+                disabled={lifecycleBusy}
+                onClick={() => onOpenUpgrade(plugin)}
+              >
+                <ArrowUpCircle />
+                升级
+              </Button>
+            )}
+            {plugin.can_rollback && (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={lifecycleBusy}
+                onClick={() => setRollbackOpen(true)}
+              >
+                <History />
+                回退至 {plugin.previous_version ?? "上一版本"}
+              </Button>
+            )}
+            {canUninstall && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={lifecycleBusy}
+                onClick={() => {
+                  setDeleteConfig(false);
+                  setUninstallOpen(true);
+                }}
+              >
+                <Trash2 />
+                卸载
+              </Button>
+            )}
+          </div>
         </div>
+
+        {(plugin.source_kind === "git" || (developerMode && plugin.source_location)) && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-2xs text-faint">
+            {plugin.source_location && (
+              <span className="font-mono break-all">
+                {plugin.source_kind === "git" ? `仓库：${plugin.source_location}` : `源码路径：${plugin.source_location}`}
+              </span>
+            )}
+            {plugin.source_ref && <span className="font-mono">引用：{plugin.source_ref}</span>}
+            {plugin.installed_commit && (
+              <span className="font-mono">提交：{plugin.installed_commit.slice(0, 8)}</span>
+            )}
+            {developerMode && (plugin.reload_epoch ?? 0) > 0 && (
+              <span className="font-mono">重载代次：{plugin.reload_epoch}</span>
+            )}
+          </div>
+        )}
+
+        <ErrorBanner error={reloadAction.error ?? rollbackAction.error ?? uninstallAction.error} />
 
         {plugin.reason && (plugin.configurable || plugin.state === "not_found") && (
           <Banner tone={stateTone === "fail" ? "fail" : stateTone === "warn" ? "warn" : "info"} variant="inline">
@@ -1126,6 +1295,59 @@ function PluginDetailBody({
           }
         />
       )}
+      <ConfirmDialog
+        open={visible && rollbackOpen}
+        onOpenChange={(open) => {
+          if (!open) setRollbackOpen(false);
+        }}
+        tone="warn"
+        title={`回退「${plugin.name}」至 ${plugin.previous_version ?? "上一版本"}？`}
+        description="回退将切回上一可用版本并沿用当前有效凭据；用户已显式清空的敏感项不会被恢复。"
+        confirmLabel="确认回退"
+        pending={rollbackAction.pending}
+        onConfirm={async () => {
+          const result = await rollbackAction.run(plugin.plugin_id);
+          if (result) {
+            setRollbackOpen(false);
+            toast.success(`已回退 ${plugin.name}`, result.message);
+            onChanged();
+          }
+        }}
+      />
+
+      <ConfirmDialog
+        open={visible && uninstallOpen}
+        onOpenChange={(open) => {
+          if (!open) setUninstallOpen(false);
+        }}
+        tone="danger"
+        title={`卸载插件「${plugin.name}」？`}
+        description={
+          plugin.source_kind === "dev_source"
+            ? "将停用相关能力并解除工作台登记，原开发者源码目录与独立版本库将被保留。"
+            : "将停用相关能力并移除工作台托管的安装文件；已有工作流引用与历史记录将被保留。"
+        }
+        details={
+          <Label htmlFor={`uninstall-delete-cfg-${plugin.plugin_id}`} className="flex cursor-pointer items-center gap-2 text-2xs text-foreground">
+            <Checkbox
+              id={`uninstall-delete-cfg-${plugin.plugin_id}`}
+              checked={deleteConfig}
+              onCheckedChange={(checked) => setDeleteConfig(checked === true)}
+            />
+            <span>同时删除当前数据目录中的配置与凭据（默认保留）</span>
+          </Label>
+        }
+        confirmLabel="确认卸载"
+        pending={uninstallAction.pending}
+        onConfirm={async () => {
+          const result = await uninstallAction.run(plugin.plugin_id, deleteConfig);
+          if (result) {
+            setUninstallOpen(false);
+            toast.success(`已卸载 ${plugin.name}`, result.message);
+            onChanged();
+          }
+        }}
+      />
     </div>
   );
 }

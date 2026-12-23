@@ -20,6 +20,9 @@ import {
   selectablePluginsForCapability,
   selectSingleCapability,
   toggleMultipleCapability,
+  hasPluginUpdate,
+  PLUGIN_SOURCE_LABEL,
+  bytesToBase64,
 } from "./plugins";
 
 const ALL_FIELDS_CONFIG: PluginConfigView = {
@@ -158,6 +161,11 @@ describe("能力插件选择状态与提交组装", () => {
         reason: null,
         dependencies: [],
         configurable: true,
+        source_kind: "local",
+        can_rollback: false,
+        can_reload: false,
+        reload_epoch: 0,
+        is_managed: true,
         capabilities: [
           { capability_id: "sources", declared_version: 1, state: "available", selected: true, reason: null },
           { capability_id: "market", declared_version: 2, state: "incompatible", selected: false, reason: "能力版本不匹配" },
@@ -173,6 +181,11 @@ describe("能力插件选择状态与提交组装", () => {
         reason: null,
         dependencies: [],
         configurable: true,
+        source_kind: "zip",
+        can_rollback: false,
+        can_reload: false,
+        reload_epoch: 0,
+        is_managed: true,
         capabilities: [
           { capability_id: "sources", declared_version: 1, state: "unselected", selected: false, reason: null },
         ],
@@ -187,6 +200,11 @@ describe("能力插件选择状态与提交组装", () => {
         reason: "导入失败",
         dependencies: ["requests"],
         configurable: false,
+        source_kind: "directory",
+        can_rollback: false,
+        can_reload: false,
+        reload_epoch: 0,
+        is_managed: false,
         capabilities: [
           { capability_id: "sources", declared_version: null, state: "unavailable", selected: false, reason: "导入失败" },
         ],
@@ -268,5 +286,32 @@ describe("插件与能力状态文案及汇总辅助", () => {
     expect(calDesc.isPluginCapability).toBe(false);
     expect(calDesc.pluginBadge).toBeNull();
     expect(calDesc.externalBadge).toEqual(["交易日", "ok"]);
+  });
+
+  it("识别插件来源文案、Git 可用更新与 Base64 字节编码", () => {
+    expect(PLUGIN_SOURCE_LABEL.zip).toBe("ZIP 包");
+    expect(PLUGIN_SOURCE_LABEL.git).toBe("Git 仓库");
+    expect(PLUGIN_SOURCE_LABEL.dev_source).toBe("源码直连");
+    expect(bytesToBase64(new Uint8Array([80, 75, 3, 4]))).toBe("UEsDBA==");
+    const basePlugin: PluginView = {
+      plugin_id: "git_demo",
+      name: "Git 插件",
+      version: "1.0.0",
+      framework_version: 2,
+      state: "available",
+      reason: null,
+      dependencies: [],
+      configurable: true,
+      source_kind: "git",
+      latest_version: "1.2.0",
+      can_rollback: false,
+      can_reload: false,
+      reload_epoch: 0,
+      is_managed: true,
+      capabilities: [],
+    };
+    expect(hasPluginUpdate(basePlugin)).toBe(true);
+    expect(hasPluginUpdate({ ...basePlugin, latest_version: "1.0.0" })).toBe(false);
+    expect(hasPluginUpdate({ ...basePlugin, latest_version: null })).toBe(false);
   });
 });

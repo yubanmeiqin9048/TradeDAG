@@ -21,4 +21,13 @@ if ! "$python" -I -S -c "import sys; sys.exit(sys.version_info < (3, 14))"; then
     exit 1
 fi
 
-exec "$python" -X utf8 "$root/main.py" "$@"
+TRADEDAG_LAUNCHER=1
+export TRADEDAG_LAUNCHER
+while true; do
+    "$python" -X utf8 "$root/main.py" "$@"
+    exit_code=$?
+    if [ "$exit_code" -eq 75 ]; then
+        continue
+    fi
+    exit "$exit_code"
+done
