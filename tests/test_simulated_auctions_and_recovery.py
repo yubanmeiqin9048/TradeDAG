@@ -12,9 +12,10 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from app.host import open_workbench
-from app.plugin_api import Plugin
+from app.plugin_api import PluginDescriptor
 from contracts.common import Problem, Security
 from contracts.data import AuctionResult, AuctionSession, BookLevel, Stamp, auction_at
+from tests.terminal_fake import offline_descriptor
 from tests.test_mixed_workflows import _save_graph
 from tests.test_simulated_matching import MatchingMarketCapability, MatchingScene, _create_sim_unit
 from tests.test_trading_journeys import BASE, source
@@ -134,8 +135,8 @@ class AuctionScene(MatchingScene):
     @contextmanager
     def open_sim(self, *, plugin_available: bool = False):
         self.scheduler_wake.clear()
-        injected: tuple[type[Plugin], ...] = (
-            (self.plugin, self.sources_plugin, self.market_plugin)
+        injected: tuple[PluginDescriptor, ...] = (
+            (offline_descriptor(self.plugin), self.sources_plugin, self.market_plugin)
             if plugin_available
             else (self.sources_plugin, self.market_plugin)
         )

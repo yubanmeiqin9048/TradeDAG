@@ -72,6 +72,7 @@ import {
 import { cn } from "@/lib/utils";
 
 import { BackupsPanel } from "./plugins/backups-panel";
+import { LocalPluginInstallCard } from "./plugins/local-install";
 import { TerminalSessionBar } from "./plugins/terminal-session";
 
 function capabilityDisplayName(
@@ -293,7 +294,7 @@ export function PluginsPage({
               </Card>
             ) : (
               <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,11fr)_minmax(0,13fr)]">
-                <div className="@container min-w-0">
+                <div className="@container flex min-w-0 flex-col gap-5">
                   <CapabilitiesCard
                     overview={data}
                     pluginNames={pluginNames}
@@ -324,6 +325,30 @@ export function PluginsPage({
                       handleChanged();
                     }}
                     onSaved={handleCapabilitySaved}
+                  />
+
+                  <LocalPluginInstallCard
+                    capabilityNames={capabilityNames}
+                    onInstalled={(installed) => {
+                      overviewEpochRef.current += 1;
+                      commitQueryData<PluginsOverview>(queryClient, queryKeys.plugins.overview, (prev) => {
+                        if (!prev) return prev;
+                        const exists = prev.plugins.some((item) => item.plugin_id === installed.plugin_id);
+                        return {
+                          ...prev,
+                          plugins: exists
+                            ? prev.plugins.map((item) =>
+                                item.plugin_id === installed.plugin_id ? installed : item,
+                              )
+                            : [...prev.plugins, installed].sort((a, b) =>
+                                a.plugin_id.localeCompare(b.plugin_id),
+                              ),
+                        };
+                      });
+                      void overview.refetch();
+                      void status.refetch();
+                      selectPlugin(installed.plugin_id, true);
+                    }}
                   />
                 </div>
 
@@ -823,7 +848,7 @@ function PluginsConfigCard({
         <EmptyState
           icon={Puzzle}
           title="尚未发现任何插件"
-          description="可将兼容插件源码目录放入 plugins/<plugin_id>/ 后重启工作台；未安装插件时仍可维护工作流、公式与账本。"
+          description="可在左侧“安装本地插件”中登记含 plugin.toml（框架 v2）的插件目录，或将其放入 plugins/<plugin_id>/；未安装插件时仍可维护工作流、公式与账本。"
         />
       ) : (
         <>
@@ -977,6 +1002,9 @@ function PluginDetailBody({
           {plugin.framework_version !== null && (
             <span className="font-mono text-2xs text-faint">框架 v{plugin.framework_version}</span>
           )}
+          {plugin.requires_python && (
+            <span className="font-mono text-2xs text-faint">Python {plugin.requires_python}</span>
+          )}
         </div>
 
         {plugin.reason && (plugin.configurable || plugin.state === "not_found") && (
@@ -1110,7 +1138,7 @@ function PluginDetailBody({
           title="当前插件不可编辑配置"
           description={
             plugin.state === "not_found"
-              ? "未在 plugins/ 目录中发现该插件源码目录；若已移除，请在能力选用中取消勾选并重启。"
+              ? "工作台共享安装目录中未找到该插件；已有工作流引用与选用记录已保留，请重新安装同 ID 插件或在能力选用中调整。"
               : (plugin.reason ?? "该插件加载失败或框架版本不兼容，修复后重启工作台方可编辑配置。")
           }
         />

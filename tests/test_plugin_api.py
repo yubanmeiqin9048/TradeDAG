@@ -1,12 +1,12 @@
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import ClassVar
 
 import pytest
 
 from app.plugin_api import (
     FRAMEWORK_VERSION,
+    PLUGIN_MANIFEST_NAME,
     Bar,
     BookLevel,
     Clock,
@@ -17,6 +17,7 @@ from app.plugin_api import (
     Plugin,
     PluginConfigError,
     PluginContext,
+    PluginDescriptor,
     PluginIncompatibleError,
     PluginLoadError,
     Problem,
@@ -29,8 +30,10 @@ from app.plugin_api import (
     SystemClock,
     check_plugin,
     load_plugin,
-    load_plugin_class,
+    load_plugin_descriptor,
+    load_plugin_manifest,
     normalize_config,
+    validate_manifest,
 )
 from app.plugin_api.terminal import (
     TERMINAL_API_VERSION,
@@ -49,13 +52,6 @@ from execution_rules.session import TerminalCall, TerminalSession
 
 
 class _SamplePlugin(Plugin):
-    plugin_id = "sample"
-    name = "示例插件"
-    version = "1.0.0"
-    framework_version = FRAMEWORK_VERSION
-    capabilities: ClassVar[dict[str, int]] = {"terminal": TERMINAL_API_VERSION}
-    dependencies = ("demo-dep>=1.0",)
-
     @classmethod
     def config_fields(cls) -> tuple[ConfigField, ...]:
         return (
@@ -85,10 +81,46 @@ class _SamplePlugin(Plugin):
         return None
 
 
+def _write_manifest(
+    plugin_dir: Path,
+    *,
+    plugin_id: str,
+    name: str = "示例插件",
+    version: str = "1.0.0",
+    framework_version: int = 2,
+    requires_python: str = ">=3.14",
+    capabilities: dict[str, int] | None = None,
+    dependencies: list[str] | None = None,
+    extra: str = "",
+) -> None:
+    plugin_dir.mkdir(parents=True, exist_ok=True)
+    caps = {"terminal": 2} if capabilities is None else capabilities
+    lines = [
+        f'plugin_id = "{plugin_id}"',
+        f'name = "{name}"',
+        f'version = "{version}"',
+        f"framework_version = {framework_version}",
+        f'requires_python = "{requires_python}"',
+    ]
+    if dependencies is not None:
+        dep_items = ", ".join(f'"{item}"' for item in dependencies)
+        lines.append(f"dependencies = [{dep_items}]")
+    if extra:
+        lines.append(extra)
+    lines.append("")
+    lines.append("[capabilities]")
+    for cap_id, cap_ver in caps.items():
+        lines.append(f"{cap_id} = {cap_ver}")
+    (plugin_dir / PLUGIN_MANIFEST_NAME).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def test_plugin_api_exports_contracts_and_versions() -> None:
-    assert FRAMEWORK_VERSION == 1
+    assert FRAMEWORK_VERSION == 2
+    assert PLUGIN_MANIFEST_NAME == "plugin.toml"
     assert TERMINAL_CAPABILITY_ID == "terminal"
     assert TERMINAL_API_VERSION == 2
+    for legacy_attr in ("plugin_id", "name", "version", "framework_version", "capabilities", "dependencies"):
+        assert not hasattr(Plugin, legacy_attr)
     clock: Clock = SystemClock()
     context = PluginContext(clock=clock)
     assert context.clock.now().tzinfo is not None
@@ -105,8 +137,98 @@ def test_plugin_api_exports_contracts_and_versions() -> None:
         History,
         SecurityFacts,
         StopSignal,
+        PluginDescriptor,
     ):
         assert exported is not None
+
+
+def test_load_plugin_manifest_validates_strict_v2_schema_without_importing_code(tmp_path: Path) -> None:
+    plugin_dir = tmp_path / "plugins" / "alpha-1_ok"
+    _write_manifest(
+        plugin_dir,
+        plugin_id="alpha-1_ok",
+        name="Alpha",
+        version="2.1.0-rc.1+build.7",
+        requires_python=">=3.14,<3.16",
+        capabilities={"terminal": 2, "sources": 1},
+        dependencies=[
+            "pywinauto>=0.6.9,<0.7; sys_platform == 'win32'",
+            "numpy>=2,<3",
+            "pkg[extra]~=1.4.2; python_version >= '3.14' and os_name != 'java'",
+        ],
+    )
+    import_marker = tmp_path / "imported.txt"
+    (plugin_dir / "__init__.py").write_text(
+        f'from pathlib import Path\nPath({str(import_marker)!r}).write_text("yes", encoding="utf-8")\n',
+        encoding="utf-8",
+    )
+
+    manifest = load_plugin_manifest(plugin_dir)
+    assert manifest.plugin_id == "alpha-1_ok"
+    assert manifest.name == "Alpha"
+    assert manifest.version == "2.1.0-rc.1+build.7"
+    assert manifest.framework_version == 2
+    assert manifest.requires_python == ">=3.14,<3.16"
+    assert dict(manifest.capabilities) == {"terminal": 2, "sources": 1}
+    assert len(manifest.dependencies) == 3
+    validate_manifest(manifest, expected_plugin_id="alpha-1_ok", python_version=(3, 14, 10))
+    assert not import_marker.exists()
+
+    with pytest.raises(PluginIncompatibleError):
+        validate_manifest(manifest, python_version=(3, 13, 9))
+    with pytest.raises(PluginIncompatibleError):
+        validate_manifest(manifest, python_version=(3, 16, 0))
+    with pytest.raises(PluginIncompatibleError):
+        validate_manifest(manifest, capability_versions={"terminal": 3, "sources": 1})
+
+    legacy_dir = tmp_path / "plugins" / "legacy_v1"
+    legacy_dir.mkdir(parents=True)
+    legacy_marker = tmp_path / "legacy_imported.txt"
+    (legacy_dir / "__init__.py").write_text(
+        f'from pathlib import Path\nPath({str(legacy_marker)!r}).write_text("imported", encoding="utf-8")\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(PluginLoadError, match="plugin.toml"):
+        load_plugin_manifest(legacy_dir)
+    ok_legacy, msg_legacy = check_plugin(legacy_dir)
+    assert ok_legacy is False
+    assert "plugin.toml" in msg_legacy
+    assert not legacy_marker.exists()
+
+    unknown_key_dir = tmp_path / "plugins" / "extra_key"
+    _write_manifest(unknown_key_dir, plugin_id="extra_key", extra='unexpected = "value"')
+    with pytest.raises(PluginLoadError):
+        load_plugin_manifest(unknown_key_dir)
+
+    bad_semver_dir = tmp_path / "plugins" / "bad_ver"
+    _write_manifest(bad_semver_dir, plugin_id="bad_ver", version="01.2.3")
+    with pytest.raises(PluginLoadError):
+        load_plugin_manifest(bad_semver_dir)
+
+    bad_id_dir = tmp_path / "plugins" / "bad.id"
+    _write_manifest(bad_id_dir, plugin_id="bad.id")
+    with pytest.raises(PluginLoadError):
+        load_plugin_manifest(bad_id_dir)
+
+    bad_dep_dir = tmp_path / "plugins" / "bad_dep"
+    _write_manifest(bad_dep_dir, plugin_id="bad_dep", dependencies=["not valid dep!!!"])
+    with pytest.raises(PluginLoadError):
+        load_plugin_manifest(bad_dep_dir)
+
+    bad_py_dir = tmp_path / "plugins" / "bad_py"
+    _write_manifest(bad_py_dir, plugin_id="bad_py", requires_python=">=invalid")
+    with pytest.raises(PluginLoadError):
+        load_plugin_manifest(bad_py_dir)
+
+    bool_fw_dir = tmp_path / "plugins" / "bool_fw"
+    bool_fw_dir.mkdir(parents=True)
+    (bool_fw_dir / PLUGIN_MANIFEST_NAME).write_text(
+        'plugin_id = "bool_fw"\nname = "Bool"\nversion = "1.0.0"\n'
+        'framework_version = true\nrequires_python = ">=3.14"\n\n[capabilities]\nterminal = 2\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(PluginLoadError):
+        load_plugin_manifest(bool_fw_dir)
 
 
 def test_normalize_config_applies_defaults_validates_types_and_runs_plugin_validator() -> None:
@@ -141,19 +263,19 @@ def test_secret_field_cannot_declare_default() -> None:
 
 def test_load_plugin_and_offline_check_never_call_start(tmp_path: Path) -> None:
     plugin_dir = tmp_path / "plugins" / "alpha"
-    plugin_dir.mkdir(parents=True)
+    _write_manifest(
+        plugin_dir,
+        plugin_id="alpha",
+        name="Alpha",
+        version="2.0.0",
+        capabilities={"terminal": 2},
+    )
     marker = tmp_path / "started.txt"
     (plugin_dir / "__init__.py").write_text(
         f"""from pathlib import Path
-from app.plugin_api import ConfigField, ConfigValue, FRAMEWORK_VERSION, Plugin
+from app.plugin_api import ConfigField, ConfigValue, Plugin
 
 class Plugin(Plugin):
-    plugin_id = "alpha"
-    name = "Alpha"
-    version = "2.0.0"
-    framework_version = FRAMEWORK_VERSION
-    capabilities = {{"terminal": 2}}
-
     @classmethod
     def config_fields(cls) -> tuple[ConfigField, ...]:
         return (ConfigField("account_id", "账号", "text", "账号"),)
@@ -175,7 +297,9 @@ class Plugin(Plugin):
     )
 
     loaded = load_plugin(plugin_dir)
-    assert loaded.plugin_id == "alpha"
+    assert loaded.manifest.plugin_id == "alpha"
+    assert loaded.manifest.version == "2.0.0"
+    assert loaded.manifest.framework_version == 2
     config_file = tmp_path / "cfg.json"
     config_file.write_text('{"account_id": "10001"}', encoding="utf-8")
     ok, message = check_plugin(plugin_dir, config_path=config_file)
@@ -192,40 +316,27 @@ class Plugin(Plugin):
 
 def test_load_plugin_distinguishes_framework_incompatibility_from_load_error(tmp_path: Path) -> None:
     plugin_dir = tmp_path / "plugins" / "old_fw"
-    plugin_dir.mkdir(parents=True)
+    _write_manifest(
+        plugin_dir,
+        plugin_id="old_fw",
+        name="Old",
+        version="1.0.0",
+        framework_version=99,
+        capabilities={"terminal": 2},
+    )
+    import_marker = tmp_path / "old_fw_imported.txt"
     (plugin_dir / "__init__.py").write_text(
-        """from app.plugin_api import ConfigField, ConfigValue, Plugin
-
-class Plugin(Plugin):
-    plugin_id = "old_fw"
-    name = "Old"
-    version = "1.0.0"
-    framework_version = 99
-    capabilities = {"terminal": 2}
-
-    @classmethod
-    def config_fields(cls) -> tuple[ConfigField, ...]:
-        return ()
-
-    @classmethod
-    def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
-        return dict(config)
-
-    def start(self) -> None:
-        return None
-
-    def capability(self, capability_id: str) -> object | None:
-        return None
-
-    def close(self) -> None:
-        return None
-""",
+        f'from pathlib import Path\nPath({str(import_marker)!r}).write_text("imported", encoding="utf-8")\n',
         encoding="utf-8",
     )
-    cls = load_plugin_class(plugin_dir)
-    assert cls.framework_version == 99
+    manifest = load_plugin_manifest(plugin_dir)
+    assert manifest.framework_version == 99
+    with pytest.raises(PluginIncompatibleError):
+        load_plugin_descriptor(plugin_dir)
+    assert not import_marker.exists()
     with pytest.raises(PluginIncompatibleError):
         load_plugin(plugin_dir)
+    assert not import_marker.exists()
 
 
 def test_managed_session_close_drains_without_closing_terminal_capability() -> None:
@@ -356,18 +467,17 @@ def test_sources_capability_api_cli_and_default_registry(tmp_path: Path) -> None
     assert closed.value.problem.code == "read_failed"
 
     plugin_dir = tmp_path / "plugins" / "demo_src"
-    plugin_dir.mkdir(parents=True)
+    _write_manifest(
+        plugin_dir,
+        plugin_id="demo_src",
+        name="示例来源",
+        version="1.0.0",
+        capabilities={SOURCES_CAPABILITY_ID: SOURCES_API_VERSION},
+    )
     (plugin_dir / "__init__.py").write_text(
-        """from app.plugin_api import ConfigField, ConfigValue, FRAMEWORK_VERSION, Plugin
-from app.plugin_api.sources import SOURCES_API_VERSION, SOURCES_CAPABILITY_ID
+        """from app.plugin_api import ConfigField, ConfigValue, Plugin
 
 class Plugin(Plugin):
-    plugin_id = "demo_src"
-    name = "示例来源"
-    version = "1.0.0"
-    framework_version = FRAMEWORK_VERSION
-    capabilities = {SOURCES_CAPABILITY_ID: SOURCES_API_VERSION}
-
     @classmethod
     def config_fields(cls) -> tuple[ConfigField, ...]:
         return ()
@@ -412,18 +522,17 @@ def test_market_capability_exports_and_cli_check(tmp_path: Path) -> None:
     } <= set(MarketCapability.__abstractmethods__)
 
     good_dir = tmp_path / "plugins" / "quote_demo"
-    good_dir.mkdir(parents=True)
+    _write_manifest(
+        good_dir,
+        plugin_id="quote_demo",
+        name="行情演示",
+        version="1.0.0",
+        capabilities={MARKET_CAPABILITY_ID: MARKET_API_VERSION},
+    )
     (good_dir / "__init__.py").write_text(
-        """from app.plugin_api import ConfigField, ConfigValue, FRAMEWORK_VERSION, Plugin
-from app.plugin_api.market import MARKET_API_VERSION, MARKET_CAPABILITY_ID
+        """from app.plugin_api import ConfigField, ConfigValue, Plugin
 
 class Plugin(Plugin):
-    plugin_id = "quote_demo"
-    name = "行情演示"
-    version = "1.0.0"
-    framework_version = FRAMEWORK_VERSION
-    capabilities = {MARKET_CAPABILITY_ID: MARKET_API_VERSION}
-
     @classmethod
     def config_fields(cls) -> tuple[ConfigField, ...]:
         return ()
@@ -446,17 +555,17 @@ class Plugin(Plugin):
     assert cli_main(["check", str(good_dir)]) == 0
 
     bad_dir = tmp_path / "plugins" / "quote_old"
-    bad_dir.mkdir(parents=True)
+    _write_manifest(
+        bad_dir,
+        plugin_id="quote_old",
+        name="旧行情",
+        version="1.0.0",
+        capabilities={"market": 99},
+    )
     (bad_dir / "__init__.py").write_text(
-        """from app.plugin_api import ConfigField, ConfigValue, FRAMEWORK_VERSION, Plugin
+        """from app.plugin_api import ConfigField, ConfigValue, Plugin
 
 class Plugin(Plugin):
-    plugin_id = "quote_old"
-    name = "旧行情"
-    version = "1.0.0"
-    framework_version = FRAMEWORK_VERSION
-    capabilities = {"market": 99}
-
     @classmethod
     def config_fields(cls) -> tuple[ConfigField, ...]:
         return ()

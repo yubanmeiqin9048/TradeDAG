@@ -31,10 +31,7 @@ def test_empty_plugin_directory_keeps_workbench_available(tmp_path: Path) -> Non
 
 SOURCE = """from app.plugin_api import ConfigField
 from tests.terminal_fake import OfflinePlugin
-from .version import VERSION
 class Plugin(OfflinePlugin):
-    plugin_id = "demo"
-    version = VERSION
     fields = (
         ConfigField("account_id", "账户", "text", "完整身份"),
         ConfigField("count", "次数", "integer", "整次数", default=2),
@@ -44,11 +41,27 @@ class Plugin(OfflinePlugin):
 """
 
 
-def source_plugin(tmp_path: Path, source: str = SOURCE) -> Path:
+def source_plugin(
+    tmp_path: Path,
+    source: str = SOURCE,
+    *,
+    plugin_id: str = "demo",
+    framework_version: int = 2,
+    terminal_version: int = 2,
+) -> Path:
     directory = tmp_path / "plugins" / "demo"
     directory.mkdir(parents=True)
+    (directory / "plugin.toml").write_text(
+        f'plugin_id = "{plugin_id}"\n'
+        'name = "离线终端替身"\n'
+        'version = "3.4.5"\n'
+        f"framework_version = {framework_version}\n"
+        'requires_python = ">=3.14"\n\n'
+        "[capabilities]\n"
+        f"terminal = {terminal_version}\n",
+        encoding="utf-8",
+    )
     (directory / "__init__.py").write_text(source, encoding="utf-8")
-    (directory / "version.py").write_text('VERSION = "3.4.5"\n', encoding="utf-8")
     return directory.parent
 
 
@@ -89,16 +102,24 @@ def test_source_plugin_defaults_configuration_and_restart(tmp_path: Path) -> Non
 
 
 @pytest.mark.parametrize(
-    "change",
+    ("source", "plugin_id", "framework_version", "terminal_version"),
     [
-        'raise RuntimeError("private-configuration")',
-        SOURCE + "\n    framework_version = 99\n",
-        SOURCE + '\n    capabilities = {"terminal": 99}\n',
-        SOURCE + '\n    plugin_id = "wrong"\n',
+        ('raise RuntimeError("private-configuration")', "demo", 2, 2),
+        (SOURCE, "demo", 99, 2),
+        (SOURCE, "demo", 2, 99),
+        (SOURCE, "wrong", 2, 2),
     ],
 )
-def test_broken_source_is_isolated_without_leaking_import_error(tmp_path: Path, change: str) -> None:
-    directory = source_plugin(tmp_path, change)
+def test_broken_source_is_isolated_without_leaking_import_error(
+    tmp_path: Path, source: str, plugin_id: str, framework_version: int, terminal_version: int
+) -> None:
+    directory = source_plugin(
+        tmp_path,
+        source,
+        plugin_id=plugin_id,
+        framework_version=framework_version,
+        terminal_version=terminal_version,
+    )
     db = WorkbenchDatabase.initialize(tmp_path / "data")
     settings = Settings(db)
     settings.set_single_selection(TERMINAL_CAPABILITY_ID, "demo")

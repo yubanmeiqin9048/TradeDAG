@@ -11,7 +11,7 @@
           "P08"
         ],
         "summary": "List Plugins",
-        "description": "列出全部已发现或已选用的插件、能力汇总及是否需要重启生效。",
+        "description": "列出全部已安装或已选用的插件、能力汇总及是否需要重启生效。",
         "operationId": "list_plugins",
         "responses": {
           "200": {
@@ -20,6 +20,210 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PluginsOverview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/plugins/install/local/preview": {
+      "post": {
+        "tags": [
+          "P08"
+        ],
+        "summary": "Preview Local Plugin Install",
+        "description": "预览本地插件源码目录的 plugin.toml 清单、兼容性与重复安装状态；不复制文件也不调用 start()。",
+        "operationId": "preview_local_plugin_install",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalPluginInstallRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginInstallPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workbench/plugins/install/local": {
+      "post": {
+        "tags": [
+          "P08"
+        ],
+        "summary": "Install Local Plugin",
+        "description": "从本地插件源码目录安装插件到工作台共享安装存储；仅登记并加载声明，不自动选用能力。",
+        "operationId": "install_local_plugin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalPluginInstallRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginView"
                 }
               }
             }
@@ -20374,6 +20578,23 @@
         "title": "LimitBasis",
         "description": "收盘封板推算依据。价格为未复权元价，比例用百分数，参考价已处理当日权益变动。"
       },
+      "LocalPluginInstallRequest": {
+        "properties": {
+          "directory": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Directory",
+            "description": "本机插件源码目录路径"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "directory"
+        ],
+        "title": "LocalPluginInstallRequest",
+        "description": "从本机源码目录预览或安装插件的请求体。"
+      },
       "Lot": {
         "properties": {
           "lot_id": {
@@ -26941,12 +27162,159 @@
         "title": "PluginConfigView",
         "description": "同一插件的各项能力共用这份配置。敏感字段只显示是否已设置，不返回密文。"
       },
+      "PluginInstallCapabilityView": {
+        "properties": {
+          "capability_id": {
+            "type": "string",
+            "title": "Capability Id",
+            "description": "能力类型标识"
+          },
+          "declared_version": {
+            "type": "integer",
+            "title": "Declared Version",
+            "description": "插件声明的能力接口主版本"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "discovered",
+              "incompatible"
+            ],
+            "title": "State",
+            "description": "与当前宿主的兼容性状态"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "脱敏后的不兼容说明"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "capability_id",
+          "declared_version",
+          "state",
+          "reason"
+        ],
+        "title": "PluginInstallCapabilityView",
+        "description": "安装前预览中单项声明能力的兼容性判断结果。"
+      },
+      "PluginInstallPreview": {
+        "properties": {
+          "plugin_id": {
+            "type": "string",
+            "title": "Plugin Id",
+            "description": "plugin.toml 声明的插件唯一标识"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "插件展示名称"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "description": "plugin.toml 声明的语义化版本号"
+          },
+          "framework_version": {
+            "type": "integer",
+            "title": "Framework Version",
+            "description": "插件声明的框架主版本"
+          },
+          "requires_python": {
+            "type": "string",
+            "title": "Requires Python",
+            "description": "plugin.toml 声明的 Python 版本要求"
+          },
+          "capabilities": {
+            "items": {
+              "$ref": "#/components/schemas/PluginInstallCapabilityView"
+            },
+            "type": "array",
+            "title": "Capabilities",
+            "description": "声明的能力及兼容性列表"
+          },
+          "dependencies": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Dependencies",
+            "description": "声明的 PEP 508 依赖列表"
+          },
+          "compatible": {
+            "type": "boolean",
+            "title": "Compatible",
+            "description": "框架、Python 与全部声明能力是否均兼容当前宿主"
+          },
+          "already_installed": {
+            "type": "boolean",
+            "title": "Already Installed",
+            "description": "工作台是否已安装同 plugin_id 的插件"
+          },
+          "installed_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Installed Version",
+            "description": "已安装版本的语义化版本号；未安装或未知时为空"
+          },
+          "can_install": {
+            "type": "boolean",
+            "title": "Can Install",
+            "description": "是否允许执行首次安装"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "脱敏后的不兼容或重复安装升级指引"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "plugin_id",
+          "name",
+          "version",
+          "framework_version",
+          "requires_python",
+          "capabilities",
+          "dependencies",
+          "compatible",
+          "already_installed",
+          "installed_version",
+          "can_install",
+          "reason"
+        ],
+        "title": "PluginInstallPreview",
+        "description": "本地插件目录安装前的静态清单与兼容性核验结果；不复制文件也不调用 start()。"
+      },
       "PluginView": {
         "properties": {
           "plugin_id": {
             "type": "string",
             "title": "Plugin Id",
-            "description": "源码目录声明的插件唯一标识"
+            "description": "plugin.toml 声明的插件唯一标识"
           },
           "name": {
             "type": "string",
@@ -26963,7 +27331,7 @@
               }
             ],
             "title": "Version",
-            "description": "插件自身版本号；无法加载或未发现时为空"
+            "description": "plugin.toml 声明的语义化版本号；无法加载或未发现时为空"
           },
           "framework_version": {
             "anyOf": [
@@ -26976,6 +27344,18 @@
             ],
             "title": "Framework Version",
             "description": "插件声明的通用框架主版本；无法加载或未发现时为空"
+          },
+          "requires_python": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requires Python",
+            "description": "plugin.toml 声明的 Python 版本要求；无法解析或未发现时为空"
           },
           "state": {
             "type": "string",

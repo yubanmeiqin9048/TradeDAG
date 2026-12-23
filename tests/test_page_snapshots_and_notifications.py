@@ -24,7 +24,7 @@ from app.plugin_api.terminal import AccountEvidence, StopSignal
 from contracts.execution import Fill, OrderEvidence
 from contracts.runtime import ReadTx
 from storage.execution import ExecutionStore
-from tests.terminal_fake import OfflinePlugin, fill_fact, order_fact, position_fact
+from tests.terminal_fake import OfflinePlugin, fill_fact, offline_descriptor, order_fact, position_fact
 from tests.test_trading_journeys import BASE, Scene, _wait_sse_topics, source, trade
 
 
@@ -36,7 +36,7 @@ def _open_quiet_scene(scene: Scene, *, change_feed: ChangeFeed | None = None):
             scene.path,
             port=9001,
             clock=scene.clock,
-            plugins=(scene.plugin, scene.sources_plugin, scene.market_plugin),
+            plugins=(offline_descriptor(scene.plugin), scene.sources_plugin, scene.market_plugin),
             change_feed=change_feed,
             scheduler_interval=60.0,
             reconciliation_interval=60.0,
