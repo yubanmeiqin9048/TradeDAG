@@ -2,10 +2,11 @@
 聚合已选用插件的策略目录，按插件标识路由候选查询并隔离不可用的来源。
 """
 
-from collections.abc import Sequence
-from contextlib import suppress
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import date, datetime
+from threading import Lock, RLock
 
 from contracts.common import Clock, Problem, Rejected
 from contracts.runtime import UnitOfWork
@@ -45,6 +46,7 @@ class MultiSourceService:
         wait_seconds: float = DEFAULT_WAIT_SECONDS,
         default_retry_seconds: float = DEFAULT_RETRY_SECONDS,
         store: SourceStore | None = None,
+        existing_services: Mapping[str, SourcePublicationService] | None = None,
     ) -> None:
         """
         装配零个或多个选股来源插件的发布服务；构造阶段不发起任何外部读取。
@@ -55,13 +57,17 @@ class MultiSourceService:
         :param wait_seconds: 单个调用者每次等待共享在途读取的最大切片秒数。
         :param default_retry_seconds: 原始读取未提供建议下次检查时刻时的默认等待秒数。
         :param store: 类型化来源存储接口；缺省时由全部子来源共享一个默认 `SourceStore`。
+        :param existing_services: 可复用的未变更子来源发布服务映射，避免无关插件被重建或中断。
         """
         shared_store = store if store is not None else SourceStore()
+        reused = existing_services or {}
         self._entries: tuple[SourcePluginEntry, ...] = tuple(entries)
         self._services: dict[str, SourcePublicationService] = {}
         self._unavailable: dict[str, SourcePluginEntry] = {}
         for entry in self._entries:
-            if entry.reader is not None and entry.config_digest is not None:
+            if entry.plugin_id in reused and entry.reader is not None and entry.config_digest is not None:
+                self._services[entry.plugin_id] = reused[entry.plugin_id]
+            elif entry.reader is not None and entry.config_digest is not None:
                 self._services[entry.plugin_id] = SourcePublicationService(
                     clock,
                     uow,
@@ -75,6 +81,18 @@ class MultiSourceService:
                 )
             else:
                 self._unavailable[entry.plugin_id] = entry
+
+    def publication_service(self, plugin_id: str) -> SourcePublicationService | None:
+        """
+        返回指定插件当前挂载的发布服务实例；不可用或不存在时返回 None。
+        """
+        return self._services.get(plugin_id)
+
+    def publication_services(self) -> dict[str, SourcePublicationService]:
+        """
+        返回当前聚合内全部可用子来源的发布服务映射副本。
+        """
+        return dict(self._services)
 
     def strategies(self) -> tuple[Strategy, ...]:
         """
@@ -148,9 +166,9 @@ class MultiSourceService:
             return service.candidates(plugin_id, strategy_id, trading_date, deadline)
         unavailable = self._unavailable.get(plugin_id)
         if unavailable is not None:
-            detail = unavailable.reason or "请检查插件状态后重启"
+            detail = unavailable.reason or "请检查插件状态"
             raise Rejected(Problem("read_failed", f"选股来源插件 {plugin_id} 不可用：{detail}"))
-        raise Rejected(Problem("read_failed", f"未找到已启用的选股来源插件 {plugin_id}，请检查插件安装与选择后重启"))
+        raise Rejected(Problem("read_failed", f"未找到已启用的选股来源插件 {plugin_id}，请检查插件安装与选择"))
 
     def candidates_ephemeral(
         self,
@@ -168,9 +186,9 @@ class MultiSourceService:
             return service.candidates_ephemeral(plugin_id, strategy_id, trading_date, deadline, ephemeral)
         unavailable = self._unavailable.get(plugin_id)
         if unavailable is not None:
-            detail = unavailable.reason or "请检查插件状态后重启"
+            detail = unavailable.reason or "请检查插件状态"
             raise Rejected(Problem("read_failed", f"选股来源插件 {plugin_id} 不可用：{detail}"))
-        raise Rejected(Problem("read_failed", f"未找到已启用的选股来源插件 {plugin_id}，请检查插件安装与选择后重启"))
+        raise Rejected(Problem("read_failed", f"未找到已启用的选股来源插件 {plugin_id}，请检查插件安装与选择"))
 
     def stop_accepting(self) -> None:
         """
@@ -209,3 +227,159 @@ class MultiSourceService:
             if obs is not None and (latest is None or obs[0] >= latest[0]):
                 latest = obs
         return latest
+
+
+class SourcesLease:
+    """
+    单个选股来源聚合快照的固定租约，支持上下文管理与幂等释放。
+    """
+
+    def __init__(self, value: MultiSourceService, release: Callable[[], None]) -> None:
+        self.value = value
+        self._release = release
+        self._released = False
+        self._lock = Lock()
+
+    def release(self) -> None:
+        """
+        幂等释放本次固定租约。
+        """
+        with self._lock:
+            if self._released:
+                return
+            self._released = True
+        self._release()
+
+    def __enter__(self) -> MultiSourceService:
+        return self.value
+
+    def __exit__(self, *_exc: object) -> None:
+        self.release()
+
+
+class _SourcesSlot:
+    def __init__(self, service: MultiSourceService, releases: tuple[Callable[[], None], ...]) -> None:
+        self.service = service
+        self._releases = releases
+        self._refs = 1
+        self._lock = Lock()
+
+    def retain(self) -> None:
+        with self._lock:
+            self._refs += 1
+
+    def release(self) -> None:
+        pending: tuple[Callable[[], None], ...] = ()
+        with self._lock:
+            self._refs -= 1
+            if self._refs == 0:
+                pending = self._releases
+                self._releases = ()
+        for release_fn in pending:
+            release_fn()
+
+
+class SourcesRouter:
+    """
+    稳定的选股来源路由代理：支持按插件粒度原子切换快照与轮次固定，未变更插件保持原有服务实例。
+    """
+
+    def __init__(
+        self,
+        initial: MultiSourceService,
+        *,
+        releases: Sequence[Callable[[], None]] = (),
+    ) -> None:
+        self._lock = RLock()
+        self._slot = _SourcesSlot(initial, tuple(releases))
+
+    def _acquire_slot(self) -> _SourcesSlot:
+        with self._lock:
+            slot = self._slot
+            slot.retain()
+            return slot
+
+    def current_service(self) -> MultiSourceService:
+        """
+        返回当前活跃的聚合服务快照。
+        """
+        with self._lock:
+            return self._slot.service
+
+    def pin(self) -> SourcesLease:
+        """
+        固定当前活跃的选股来源聚合快照，直到调用释放为止。
+        """
+        slot = self._acquire_slot()
+        return SourcesLease(slot.service, slot.release)
+
+    @contextmanager
+    def _current(self):
+        slot = self._acquire_slot()
+        try:
+            yield slot.service
+        finally:
+            slot.release()
+
+    def swap(
+        self,
+        next_service: MultiSourceService,
+        *,
+        releases: Sequence[Callable[[], None]] = (),
+        revoke_services: Sequence[SourcePublicationService] = (),
+    ) -> None:
+        """
+        原子切换到新的选股来源聚合快照；被撤销的旧子服务立即阻止新读取。
+        """
+        new_slot = _SourcesSlot(next_service, tuple(releases))
+        with self._lock:
+            previous = self._slot
+            self._slot = new_slot
+        for pub in revoke_services:
+            pub.revoke()
+        previous.release()
+
+    def strategies(self) -> tuple[Strategy, ...]:
+        with self._current() as service:
+            return service.strategies()
+
+    def strategy_groups(self) -> tuple[StrategyGroup, ...]:
+        with self._current() as service:
+            return service.strategy_groups()
+
+    def candidates(self, plugin_id: str, strategy_id: str, trading_date: date, deadline: datetime) -> SourceResult:
+        with self._current() as service:
+            return service.candidates(plugin_id, strategy_id, trading_date, deadline)
+
+    def candidates_ephemeral(
+        self,
+        plugin_id: str,
+        strategy_id: str,
+        trading_date: date,
+        deadline: datetime,
+        ephemeral: EphemeralPublications,
+    ) -> SourceResult:
+        with self._current() as service:
+            return service.candidates_ephemeral(plugin_id, strategy_id, trading_date, deadline, ephemeral)
+
+    def stop_accepting(self) -> None:
+        with self._lock:
+            service = self._slot.service
+        service.stop_accepting()
+
+    def close(self) -> None:
+        with self._lock:
+            slot = self._slot
+        slot.service.close()
+
+    @property
+    def waiting_callers(self) -> int:
+        with self._lock:
+            service = self._slot.service
+        return service.waiting_callers
+
+    @property
+    def observation(self) -> tuple[datetime, bool] | None:
+        with self._lock:
+            service = self._slot.service
+        return service.observation

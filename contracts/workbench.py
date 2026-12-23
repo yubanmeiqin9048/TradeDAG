@@ -512,6 +512,7 @@ class PluginView(Form):
         "incompatible",
         "unselected",
         "load_failed",
+        "pending_config",
         "invalid_config",
         "start_failed",
         "available",
@@ -533,9 +534,8 @@ class CapabilitySummaryView(Form):
     name: str = Field(description="能力类型中文名")
     api_version: int = Field(description="宿主当前要求的能力接口主版本")
     selection: Literal["single", "multiple"] = Field(description="能力选择策略：单选或多选")
-    active_selection: tuple[str, ...] = Field(description="本次启动时生效的插件标识列表；单选未选时为空列表")
-    configured_selection: tuple[str, ...] = Field(description="已保存的插件标识列表；变更将在重启后生效")
-    restart_required: bool = Field(description="该能力的选择或所选插件配置是否需要重启生效")
+    active_selection: tuple[str, ...] = Field(description="当前生效的插件标识列表；单选未选时为空列表")
+    configured_selection: tuple[str, ...] = Field(description="已持久化的插件标识列表；保存后立即切换生效")
     plugin_state: Literal["unselected", "unavailable", "partial", "available"] = Field(
         description="所选插件的加载与启动汇总状态"
     )
@@ -543,17 +543,16 @@ class CapabilitySummaryView(Form):
         description="结合插件状态与最近外部观测的综合可用状态"
     )
     checked_at: datetime | None = Field(description="最近外部读取或核验时刻；尚无观测时为空")
-    reason: str | None = Field(description="脱敏后的能力可用性或重启提示")
+    reason: str | None = Field(description="脱敏后的能力可用性说明")
 
 
 class PluginsOverview(Form):
     """
-    通用插件管理页的完整快照，包含全部插件、能力汇总与全局重启提示。
+    通用插件管理页的完整快照，包含全部插件与能力汇总。
     """
 
     plugins: tuple[PluginView, ...] = Field(description="已发现或已选用的全部插件状态列表")
     capabilities: tuple[CapabilitySummaryView, ...] = Field(description="宿主已注册能力的汇总状态与选择")
-    restart_required: bool = Field(description="是否存在需重启工作台后才生效的插件配置或能力选择变更")
     directory_error: str | None = Field(default=None, description="读取插件目录失败时的脱敏提示；正常时为空")
 
 
@@ -583,7 +582,6 @@ class PluginConfigView(Form):
         description="已保存的非敏感字段当前值，已补全声明的默认值；不含 secret 字段"
     )
     secrets: dict[str, bool] = Field(description="各 secret 字段是否已设置，不含密文")
-    restart_required: bool = Field(description="该插件配置或选用状态相对启动时是否已变更，需要重启后生效")
 
 
 class SingleCapabilitySelection(Form):

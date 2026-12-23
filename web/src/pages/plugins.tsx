@@ -2,7 +2,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMatch, useNavigate } from "@tanstack/react-router";
 import {
   AlertTriangle,
-  ArrowRight,
   Blocks,
   Check,
   DatabaseBackup,
@@ -59,7 +58,6 @@ import {
   CAPABILITY_PLUGIN_STATE,
   createPluginConfigDraft,
   formatSelectionSummary,
-  hasPendingRestart,
   isCapabilitySelectionDirty,
   isPluginConfigDirty,
   PLUGIN_CAPABILITY_STATE,
@@ -151,7 +149,6 @@ export function PluginsPage({
     return plugins[0];
   }, [plugins, selectedPluginId]);
 
-  const restartRequired = hasPendingRestart(data);
   const initialLoading = overview.isPending && !data;
 
   const cancelOverviewInFlight = () => {
@@ -175,7 +172,6 @@ export function PluginsPage({
       return {
         ...prev,
         capabilities: nextCapabilities,
-        restart_required: nextCapabilities.some((cap) => cap.restart_required),
       };
     });
     void overview.refetch();
@@ -246,13 +242,8 @@ export function PluginsPage({
       ) : (
         <section className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-4 sm:px-5 sm:py-5">
           <div className="mx-auto flex w-full max-w-[1520px] min-w-0 flex-col gap-4 pb-4">
-            {(restartRequired || data?.directory_error || (overview.error && data)) && (
+            {(data?.directory_error || (overview.error && data)) && (
               <div className="flex flex-none flex-col gap-2">
-                {restartRequired && (
-                  <Banner tone="warn" variant="inline" role="status">
-                    存在已保存的插件配置或能力选择变更，需要重启工作台后才会生效；重启前仍沿用本次启动时的插件与配置。
-                  </Banner>
-                )}
                 {data?.directory_error && (
                   <Banner tone="fail" variant="inline" role="alert">
                     插件目录读取受限：{data.directory_error}
@@ -447,7 +438,7 @@ function CapabilitiesCard({
             <CountBadge value={overview.capabilities.length} />
           </>
         }
-        hint="选用变更重启后生效"
+        hint="保存即生效，同一插件全部已选能力共同切换"
         aside={refreshAction}
       />
 
@@ -540,10 +531,7 @@ function CapabilitySelectionRow({
       lastConfiguredKeyRef.current = JSON.stringify(updated.configured_selection);
       setSyncedSelection(updated.configured_selection);
       setDraft([...updated.configured_selection]);
-      toast.success(
-        `已保存${cap.name}选用`,
-        updated.restart_required ? "变更将在重启工作台后生效" : "已与当前运行配置一致",
-      );
+      toast.success(`已应用${cap.name}选用`, "变更已立即生效");
       onSaved(updated);
     }
   };
@@ -555,7 +543,6 @@ function CapabilitySelectionRow({
         <span className="font-mono text-2xs text-faint">
           {cap.capability_id} · v{cap.api_version}
         </span>
-        {cap.restart_required && <Badge tone="warn">待重启</Badge>}
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
           <Tip content="插件加载与启动汇总状态（不代表外部服务可达）">
             <Badge tone={pluginTone}>{pluginLabel}</Badge>
@@ -590,13 +577,9 @@ function CapabilitySelectionRow({
           </span>
         )}
         {selectionChanged && (
-          <>
-            <ArrowRight aria-hidden className="size-3 flex-none text-faint" />
-            <span className="flex-none text-body">重启后</span>
-            <span className="truncate font-medium text-foreground">
-              {formatSelectionSummary(cap.configured_selection, pluginNames)}
-            </span>
-          </>
+          <span className="truncate font-medium text-muted-foreground">
+            （已保存：{formatSelectionSummary(cap.configured_selection, pluginNames)}）
+          </span>
         )}
       </div>
 
@@ -986,7 +969,7 @@ function PluginDetailBody({
     if (updated) {
       toast.success(
         enable ? `已为「${summary.name}」启用 ${plugin.name}` : `已从「${summary.name}」移出 ${plugin.name}`,
-        updated.restart_required ? "变更将在重启工作台后生效" : "已与当前运行配置一致",
+        "变更已立即生效",
       );
       onCapabilitySaved(updated);
     }
@@ -1139,7 +1122,7 @@ function PluginDetailBody({
           description={
             plugin.state === "not_found"
               ? "工作台共享安装目录中未找到该插件；已有工作流引用与选用记录已保留，请重新安装同 ID 插件或在能力选用中调整。"
-              : (plugin.reason ?? "该插件加载失败或框架版本不兼容，修复后重启工作台方可编辑配置。")
+              : (plugin.reason ?? "该插件加载失败或框架版本不兼容，暂不可编辑配置。")
           }
         />
       )}
@@ -1316,7 +1299,7 @@ function PluginConfigForm({
   if (syncedView.fields.length === 0 && plugin.state !== "invalid_config") {
     return (
       <div className="px-4 py-5 text-xs text-faint">
-        该插件未声明需要填写的配置项；启用对应能力并重启工作台即可生效。
+        该插件未声明需要填写的配置项；启用对应能力即可立即生效。
       </div>
     );
   }
@@ -1341,7 +1324,9 @@ function PluginConfigForm({
             setRevealedSecrets({});
             toast.success(
               `已保存 ${plugin.name} 配置`,
-              updated.restart_required ? "配置已校验保存，请重启工作台后生效" : "配置已校验保存",
+              plugin.state === "unselected" || plugin.state === "discovered"
+                ? "配置已预保存，启用能力后立即生效"
+                : "配置已校验并立即生效",
             );
             onUpdated(updated);
           }
@@ -1349,13 +1334,13 @@ function PluginConfigForm({
       >
         <div className="flex items-center gap-2">
           <span className="text-2xs font-semibold text-muted-foreground">共享配置</span>
-          {view.restart_required && <Badge tone="warn">需要重启生效</Badge>}
+          {plugin.state === "pending_config" && <Badge tone="warn">待配置</Badge>}
         </div>
 
         <div className="flex flex-col gap-3.5">
           {syncedView.fields.length === 0 && (
             <Banner tone="warn" variant="inline">
-              该插件未声明需要填写的配置项，但本机保存的配置格式已损坏；请点击“保存配置”重置为空配置，重启工作台后生效。
+              该插件未声明需要填写的配置项，但本机保存的配置格式已损坏；请点击“保存配置”重置为空配置并立即生效。
             </Banner>
           )}
           {syncedView.fields.map((field) => {
@@ -1526,12 +1511,12 @@ function PluginConfigForm({
         </div>
       </form>
 
-      {(checking || activeError || view.restart_required) && (
+      {(checking || activeError || plugin.state === "pending_config") && (
         <div className="flex flex-col gap-2 border-t border-border-soft px-4 py-3">
           {checking ? <WriteVerification error={readError} onRefresh={onRefresh} /> : <ErrorBanner error={activeError} />}
-          {view.restart_required && (
+          {plugin.state === "pending_config" && (
             <Banner tone="warn" variant="inline">
-              该插件配置或选用状态已变更，需要重启工作台后生效。
+              缺少必需凭据，已进入待配置；补全并保存后自动恢复。
             </Banner>
           )}
         </div>
@@ -1540,7 +1525,7 @@ function PluginConfigForm({
       <div className="flex items-center justify-between gap-3 border-t border-border-soft px-4 py-2.5">
         <span className="text-2xs text-faint">
           {plugin.state === "unselected" || plugin.state === "discovered"
-            ? "未选用插件仍可预保存配置，选用并重启后生效"
+            ? "未选用插件仍可预保存配置，启用能力后立即生效"
             : null}
         </span>
         <div className="flex flex-none items-center gap-2">
@@ -1581,7 +1566,7 @@ function PluginConfigForm({
         }}
         tone="danger"
         title={clearTarget ? `清空「${clearTarget.label}」凭据？` : "清空凭据？"}
-        description="清空后本机将移除该敏感项已保存的值，工作台重启后生效；依赖此凭据的能力在重新配置前可能不可用。"
+        description="清空后将立即移除该敏感项并阻止后续调用继续使用旧值；必需凭据缺失时已选插件将进入待配置，补全保存后自动恢复。"
         details={
           clearTarget && (
             <div className="flex flex-col gap-1">
@@ -1612,7 +1597,7 @@ function PluginConfigForm({
             setClearTarget(null);
             setSyncedView(updated);
             setDraft(createPluginConfigDraft(updated));
-            toast.success(`已清空 ${field.label}`, "变更将在重启工作台后生效");
+            toast.success(`已清空 ${field.label}`, field.required ? "已停止使用旧凭据，补全保存后自动恢复" : "已立即停止使用旧凭据");
             onUpdated(updated);
           }
         }}

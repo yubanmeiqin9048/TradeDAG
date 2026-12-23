@@ -101,6 +101,7 @@ class SourcePublicationService:
         self._waiting_callers = 0
         self._ephemeral_in_flight = 0
         self._closed = False
+        self._closed_reason = "来源已经关闭。"
         self._observation: tuple[datetime, bool] | None = None
 
     def strategies(self) -> tuple[Strategy, ...]:
@@ -191,7 +192,7 @@ class SourcePublicationService:
         started_at, day_end, caller_cutoff, key = self._prepare_request(plugin_id, strategy_id, trading_date, deadline)
         with self._lock:
             if self._closed:
-                raise Rejected(Problem("read_failed", "来源已经关闭。"))
+                raise Rejected(Problem("read_failed", self._closed_reason))
             with self._uow.read() as tx:
                 state = self._store.get_publication(tx, key)
             now, cutoff, window_cutoff = self._effective_cutoff(state, caller_cutoff)
@@ -449,7 +450,7 @@ class SourcePublicationService:
         _, day_end, caller_cutoff, key = self._prepare_request(plugin_id, strategy_id, trading_date, deadline)
         with self._lock:
             if self._closed:
-                raise Rejected(Problem("read_failed", "来源已经关闭。"))
+                raise Rejected(Problem("read_failed", self._closed_reason))
             state = ephemeral.get(key)
             if state is None:
                 with self._uow.read() as tx:
@@ -491,6 +492,23 @@ class SourcePublicationService:
         """
         with self._lock:
             self._closed = True
+
+    def revoke(self, reason: str = "选股来源插件凭据已清空或已停用，无法继续读取。") -> None:
+        """
+        立即阻止新读取并置位底层协作停止信号，不阻塞等待在途观测结束。
+        """
+        with self._lock:
+            self._closed = True
+            self._closed_reason = reason
+        self.request_stop()
+
+    @property
+    def has_in_flight(self) -> bool:
+        """
+        返回当前是否存在在途正式或试运行外部观测。
+        """
+        with self._lock:
+            return self._active is not None or self._ephemeral_in_flight > 0
 
     def request_stop(self) -> None:
         """

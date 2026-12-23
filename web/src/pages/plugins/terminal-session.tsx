@@ -12,8 +12,7 @@ import { SERVICE_STATE } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
 function blockingGuidanceFor(capability: CapabilitySummaryView): string | null {
-  if (capability.restart_required) return "终端选择或配置已保存，请重启工作台后再连接";
-  if (capability.plugin_state !== "available") return "请先选用并配置兼容终端插件后重启工作台";
+  if (capability.plugin_state !== "available") return "请先选用并配置兼容终端插件";
   return null;
 }
 
@@ -26,7 +25,7 @@ export function TerminalSessionBar({
 }) {
   const connect = useAction(api.connectTerminal);
   const sessionReady = capability.plugin_state === "available";
-  const canConnect = !capability.restart_required && sessionReady && !connect.pending;
+  const canConnect = sessionReady && !connect.pending;
   const blockingGuidance = blockingGuidanceFor(capability);
 
   return (
@@ -48,7 +47,7 @@ export function TerminalSessionBar({
             )}
           </div>
           {blockingGuidance && (
-            <p className={cn("text-2xs leading-relaxed", capability.restart_required ? "text-body" : "text-muted-foreground")}>
+            <p className={cn("text-2xs leading-relaxed text-muted-foreground")}>
               {blockingGuidance}
             </p>
           )}

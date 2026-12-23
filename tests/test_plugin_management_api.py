@@ -199,7 +199,7 @@ class Plugin(BasePlugin):
         reply = http.get("plugins")
         assert reply.status_code == 200
         body = reply.json()
-        assert body["restart_required"] is False
+        assert "restart_required" not in body
         assert body["directory_error"] is None
 
         by_id = {item["plugin_id"]: item for item in body["plugins"]}
@@ -347,7 +347,7 @@ def test_plugin_config_read_validate_save_for_unselected_multi_capability_plugin
         }
         assert "token" not in cfg["values"]
         assert cfg["secrets"] == {"token": False}
-        assert cfg["restart_required"] is False
+        assert "restart_required" not in cfg
 
         bad = http.put(
             "plugins/dual/config",
@@ -446,13 +446,16 @@ def test_secret_preserved_on_omit_or_empty_and_cleared_only_explicitly(tmp_path:
         assert omitted.status_code == 200
         assert "ORIGINAL_SECRET" not in omitted.text
         assert omitted.json()["secrets"] == {"token": True}
-        assert omitted.json()["restart_required"] is True
-        assert http.get("plugins").json()["restart_required"] is True
+        assert "restart_required" not in omitted.json()
+        assert _DualCapabilityPlugin.seen_configs[-1]["endpoint"] == "https://b.invalid"
+        assert _DualCapabilityPlugin.seen_configs[-1]["token"] == "ORIGINAL_SECRET"
 
         empty = http.put("plugins/dual/config", json={"values": {"endpoint": "https://c.invalid", "token": ""}})
         assert empty.status_code == 200
         assert "ORIGINAL_SECRET" not in empty.text
         assert empty.json()["secrets"] == {"token": True}
+        assert _DualCapabilityPlugin.seen_configs[-1]["endpoint"] == "https://c.invalid"
+        assert _DualCapabilityPlugin.seen_configs[-1]["token"] == "ORIGINAL_SECRET"
 
     with (
         open_workbench(
@@ -475,8 +478,9 @@ def test_secret_preserved_on_omit_or_empty_and_cleared_only_explicitly(tmp_path:
         cleared = http.delete("plugins/dual/secrets/token")
         assert cleared.status_code == 200
         assert cleared.json()["secrets"] == {"token": False}
-        assert cleared.json()["restart_required"] is True
-        assert http.get("plugins").json()["restart_required"] is True
+        assert "restart_required" not in cleared.json()
+        dual_now = next(item for item in http.get("plugins").json()["plugins"] if item["plugin_id"] == "dual")
+        assert dual_now["state"] == "pending_config"
 
     with (
         open_workbench(
@@ -490,7 +494,7 @@ def test_secret_preserved_on_omit_or_empty_and_cleared_only_explicitly(tmp_path:
         _client(app) as http,
     ):
         dual = next(item for item in http.get("plugins").json()["plugins"] if item["plugin_id"] == "dual")
-        assert dual["state"] == "invalid_config"
+        assert dual["state"] == "pending_config"
         assert http.get("plugins/dual/config").json()["secrets"] == {"token": False}
 
 
@@ -567,32 +571,34 @@ def test_capability_selection_single_and_multiple_restart_and_single_instance(tm
 
         selected_market = http.put("plugins/capabilities/market", json={"plugin_id": "dual"})
         assert selected_market.status_code == 200
-        assert selected_market.json()["active_selection"] == []
+        assert selected_market.json()["active_selection"] == ["dual"]
         assert selected_market.json()["configured_selection"] == ["dual"]
-        assert selected_market.json()["restart_required"] is True
-        assert http.get("plugins").json()["restart_required"] is True
+        assert selected_market.json()["plugin_state"] == "available"
+        assert "restart_required" not in selected_market.json()
 
         cleared_market = http.put("plugins/capabilities/market", json={"plugin_id": None})
         assert cleared_market.status_code == 200
+        assert cleared_market.json()["active_selection"] == []
         assert cleared_market.json()["configured_selection"] == []
-        assert cleared_market.json()["restart_required"] is False
+        assert cleared_market.json()["plugin_state"] == "unselected"
 
         assert http.put("plugins/capabilities/market", json={"plugin_id": "dual"}).status_code == 200
 
         assert http.put("plugins/capabilities/sources", json={"plugin_id": "src_only"}).status_code == 422
         selected_sources = http.put("plugins/capabilities/sources", json={"plugin_ids": ["dual", "src_only", "dual"]})
         assert selected_sources.status_code == 200
-        assert selected_sources.json()["active_selection"] == []
+        assert selected_sources.json()["active_selection"] == ["dual", "src_only"]
         assert selected_sources.json()["configured_selection"] == ["dual", "src_only"]
-        assert selected_sources.json()["restart_required"] is True
+        assert selected_sources.json()["plugin_state"] == "available"
 
         cleared_sources = http.put("plugins/capabilities/sources", json={"plugin_ids": []})
         assert cleared_sources.status_code == 200
+        assert cleared_sources.json()["active_selection"] == []
         assert cleared_sources.json()["configured_selection"] == []
 
         assert http.put("plugins/capabilities/sources", json={"plugin_ids": ["dual", "src_only"]}).status_code == 200
-        assert events == []
 
+    events.clear()
     with (
         open_workbench(
             data_dir,
@@ -605,7 +611,7 @@ def test_capability_selection_single_and_multiple_restart_and_single_instance(tm
         _client(app) as http,
     ):
         overview = http.get("plugins").json()
-        assert overview["restart_required"] is False
+        assert "restart_required" not in overview
         caps = {cap["capability_id"]: cap for cap in overview["capabilities"]}
         assert caps["market"]["active_selection"] == ["dual"]
         assert caps["market"]["configured_selection"] == ["dual"]
@@ -638,9 +644,17 @@ def test_multiple_capability_selection_keeps_configured_missing_plugin(tmp_path:
         _client(app) as http,
     ):
         path = "plugins/capabilities/sources"
+        assert http.put(path, json={"plugin_ids": ["missing", "dual"]}).status_code == 422
+        assert (
+            http.put(
+                "plugins/dual/config", json={"values": {"endpoint": "https://ok.invalid", "token": "t"}}
+            ).status_code
+            == 200
+        )
         response = http.put(path, json={"plugin_ids": ["missing", "dual"]})
         assert response.status_code == 200
         assert response.json()["configured_selection"] == ["missing", "dual"]
+        assert response.json()["active_selection"] == ["missing", "dual"]
         assert http.put(path, json={"plugin_ids": ["missing", "dual", "unknown"]}).status_code == 422
         overview = http.get("plugins").json()
         sources = next(cap for cap in overview["capabilities"] if cap["capability_id"] == "sources")
@@ -983,7 +997,7 @@ def test_open_workbench_isolates_corrupt_single_plugin_config_and_allows_api_rep
         cfg_body = cfg_reply.json()
         assert cfg_body["values"]["endpoint"] == "https://default.invalid"
         assert cfg_body["values"]["timeout"] == 5
-        assert cfg_body["restart_required"] is False
+        assert "restart_required" not in cfg_body
 
         put_reply = http.put(
             "plugins/dual/config",
@@ -1001,7 +1015,8 @@ def test_open_workbench_isolates_corrupt_single_plugin_config_and_allows_api_rep
         repaired = put_reply.json()
         assert repaired["values"]["endpoint"] == "https://repaired.invalid"
         assert repaired["secrets"]["token"] is True
-        assert repaired["restart_required"] is True
+        by_id_after = {item["plugin_id"]: item for item in http.get("plugins").json()["plugins"]}
+        assert by_id_after["dual"]["state"] == "available"
 
 
 def test_plugins_api_reports_close_failed_when_startup_cleanup_close_fails(tmp_path: Path) -> None:
@@ -1128,14 +1143,16 @@ def test_plugins_api_repairing_corrupt_int_bool_and_null_zero_field_config_marks
             },
         )
         assert dual_put.status_code == 200
-        assert dual_put.json()["restart_required"] is True
+        by_id_after = {item["plugin_id"]: item for item in http.get("plugins").json()["plugins"]}
+        assert by_id_after["dual"]["state"] == "available"
 
         zero_get = http.get("plugins/zero_field_src/config")
         assert zero_get.status_code == 200
         assert zero_get.json()["fields"] == []
         assert zero_get.json()["values"] == {}
-        assert zero_get.json()["restart_required"] is False
+        assert "restart_required" not in zero_get.json()
 
         zero_put = http.put("plugins/zero_field_src/config", json={"values": {}})
         assert zero_put.status_code == 200
-        assert zero_put.json()["restart_required"] is True
+        by_id_final = {item["plugin_id"]: item for item in http.get("plugins").json()["plugins"]}
+        assert by_id_final["zero_field_src"]["state"] == "available"

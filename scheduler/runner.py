@@ -3,13 +3,14 @@
 """
 
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import Decimal
 from sqlite3 import SQLITE_BUSY, SQLITE_LOCKED, OperationalError
-from threading import Event
+from threading import Event, Lock
 from time import monotonic_ns
-from typing import Literal
+from typing import Any, Literal
 
 from contracts.common import BEIJING, PositionKey, Problem, Rejected, Security
 from contracts.data import Stamp
@@ -49,6 +50,7 @@ from contracts.workflows import (
 )
 from diagnostics import logger
 from market.calendar import closed_session_cutoff
+from market.service import MarketRouter
 from scheduler.calculation import (
     Evidence,
     RoundCache,
@@ -73,6 +75,7 @@ from scheduler.condition_history import (
 from scheduler.graph import Step
 from scheduler.store import SubmissionGate, dump, identity
 from scheduler.watchlists import WatchlistWriteEntry, WatchlistWriteOrigin
+from sources.service import SourcesRouter
 from storage.workflows import PortMemberBatch
 
 
@@ -321,6 +324,50 @@ def _sync_ports(
     return tuple(updated)
 
 
+class PinnedServiceView:
+    """
+    为单次工作流轮次、试运行或试算固定选股来源与行情服务实例的服务视图。
+    """
+
+    def __init__(self, target: Any, *, sources: Any, market: Any) -> None:
+        self._target = target
+        self.sources = sources
+        self.market = market
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._target, name)
+
+
+def pin_providers(sources: Any, market: Any) -> tuple[Any, Any, Callable[[], None]]:
+    """
+    若来源或行情对象为路由器实例，固定当前代次实例并返回幂等释放回调。
+    """
+    sources_lease = sources.pin() if isinstance(sources, SourcesRouter) else None
+    pinned_sources = sources_lease.value if sources_lease is not None else sources
+    try:
+        market_lease = market.pin() if isinstance(market, MarketRouter) else None
+    except BaseException:
+        if sources_lease is not None:
+            sources_lease.release()
+        raise
+    pinned_market = market_lease.value if market_lease is not None else market
+    released = False
+    lock = Lock()
+
+    def release() -> None:
+        nonlocal released
+        with lock:
+            if released:
+                return
+            released = True
+        if market_lease is not None:
+            market_lease.release()
+        if sources_lease is not None:
+            sources_lease.release()
+
+    return pinned_sources, pinned_market, release
+
+
 @dataclass
 class Round:
     """
@@ -335,6 +382,7 @@ class Round:
     stop: Event
     event: EntryEvent | None = None
     wake: Event = field(default_factory=Event)
+    release_providers: Callable[[], None] | None = None
     source_deadlines: dict[str, tuple[datetime, str]] = field(default_factory=dict)
     _rank_backed: dict[tuple[str, str], bool] = field(default_factory=dict)
     _source_snapshots: dict[str, frozenset[Security]] = field(default_factory=dict)
@@ -342,6 +390,14 @@ class Round:
     _trade_sizing: dict[str, dict[tuple[Security, str], tuple[Decimal | None, Decimal | None, str | None]]] = field(
         default_factory=dict
     )
+
+    def release_pins(self) -> None:
+        """
+        幂等释放本轮开始时固定的选股来源与行情实例租约。
+        """
+        callback, self.release_providers = self.release_providers, None
+        if callback is not None:
+            callback()
 
     def _port_status(self, node_id: str, port_id: str) -> ResultStatus:
         state = self.states[node_id]

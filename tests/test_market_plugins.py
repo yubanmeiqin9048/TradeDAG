@@ -608,8 +608,14 @@ def test_switching_market_plugin_updates_stamp_source_preserves_history_and_keep
         assert alpha_plan_input_ids
 
         _call(http, "PUT", f"plugins/capabilities/{MARKET_CAPABILITY_ID}", {"plugin_id": "market_beta"})
-        restarting = {row["service"]: row for row in _call(http, "GET", "status")}
-        assert restarting["market"]["state"] == "limited"
+        switched = {row["service"]: row for row in _call(http, "GET", "status")}
+        assert switched["market"]["state"] == "unknown"
+        assert switched["calendar"]["state"] == "open"
+        trial_beta_live = _call(http, "POST", "formulas/trial-batch", _trial_payload("DYNAINFO(7)", stock_subject))
+        assert trial_beta_live["items"][0]["outputs"]["结果"] == 12.25
+        assert [stamp["source"] for stamp in trial_beta_live["stamps"]] == ["market_beta"]
+        switched_ok = {row["service"]: row for row in _call(http, "GET", "status")}
+        assert switched_ok["market"]["state"] == "available"
 
     with (
         open_workbench(

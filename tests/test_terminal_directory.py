@@ -82,7 +82,7 @@ def test_source_plugin_defaults_configuration_and_restart(tmp_path: Path) -> Non
             if restarted:
                 assert view["active_selection"] == ["demo"]
                 assert view["plugin_state"] == "available"
-                assert not view["restart_required"]
+                assert "restart_required" not in view
                 assert http.get("plugins/demo/config").json()["values"] == expected_values
                 assert http.post("terminal/connect").json()["service_state"] == "available"
             else:
@@ -91,10 +91,11 @@ def test_source_plugin_defaults_configuration_and_restart(tmp_path: Path) -> Non
                 saved = http.put("plugins/demo/config", json={"values": {"account_id": "test"}})
                 assert saved.status_code == 200 and saved.json()["values"] == expected_values
                 selected = http.put("plugins/capabilities/terminal", json={"plugin_id": "demo"})
-                assert selected.status_code == 200 and selected.json()["restart_required"] is True
-                after = next(c for c in http.get("plugins").json()["capabilities"] if c["capability_id"] == "terminal")
-                assert after["restart_required"] is True
-                assert http.post("terminal/connect").status_code == 409
+                assert selected.status_code == 200
+                assert selected.json()["active_selection"] == ["demo"]
+                assert selected.json()["plugin_state"] == "available"
+                assert "restart_required" not in selected.json()
+                assert http.post("terminal/connect").json()["service_state"] == "available"
                 assert (
                     http.put("terminal", json={"plugin_id": "demo", "values": {"account_id": "test"}}).status_code
                     == 405

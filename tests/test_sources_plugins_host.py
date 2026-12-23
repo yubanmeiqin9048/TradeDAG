@@ -365,7 +365,7 @@ def test_two_workflows_share_inflight_read_and_completed_snapshot_across_host(tm
         assert res1["inputs"][0]["source"] == "alpha_src"
 
 
-def test_version_bump_reuses_same_day_progress_while_config_change_starts_fresh_without_storing_secret(
+def test_version_bump_isolates_same_day_progress_while_same_version_and_config_reuse_without_storing_secret(
     tmp_path: Path,
 ) -> None:
     data_dir = tmp_path / "live"
@@ -416,6 +416,35 @@ def test_version_bump_reuses_same_day_progress_while_config_change_starts_fresh_
     assert "TOP_SECRET_ALPHA_V1" not in str(publications)
     assert b"TOP_SECRET_ALPHA_V1" not in (data_dir / DATABASE_NAME).read_bytes()
 
+    v1_same_cfg_calls: list[str] = []
+    alpha_v1_again = _make_source_plugin(
+        "alpha_src",
+        "来源甲",
+        (SourceStrategy("top10", "精选十股"),),
+        lambda sid, day, deadline, observed, cfg: (
+            v1_same_cfg_calls.append(sid),
+            SourceObservation("complete", members=(Security("SZ", "000003"),), received_at=clock.now()),
+        )[1],
+        version_str="1.0.0",
+    )
+
+    with (
+        open_workbench(
+            data_dir,
+            port=9001,
+            clock=clock,
+            scheduler_wake=clock.scheduler_wake,
+            plugins=(alpha_v1_again,),
+            synchronous="OFF",
+        ) as app,
+        _http_client(app) as http,
+    ):
+        r1_again = _call(http, "POST", f"workflows/{wid}/entries/entry/runs", {"revision_id": rev})["run_id"]
+        _wait_run(http, clock, r1_again, "succeeded")
+        snap1_again = _call(http, "GET", f"runs/{r1_again}/results")["items"][0]["inputs"][0]["input_id"]
+        assert v1_same_cfg_calls == []
+        assert snap1_again == snap1
+
     v2_same_cfg_calls: list[str] = []
     alpha_v2 = _make_source_plugin(
         "alpha_src",
@@ -442,8 +471,14 @@ def test_version_bump_reuses_same_day_progress_while_config_change_starts_fresh_
         r2 = _call(http, "POST", f"workflows/{wid}/entries/entry/runs", {"revision_id": rev})["run_id"]
         _wait_run(http, clock, r2, "succeeded")
         snap2 = _call(http, "GET", f"runs/{r2}/results")["items"][0]["inputs"][0]["input_id"]
-        assert v2_same_cfg_calls == []
-        assert snap2 == snap1
+        assert len(v2_same_cfg_calls) == 1
+        assert snap2 != snap1
+        r1_history = _call(http, "GET", f"runs/{r1}/results")["items"][0]["inputs"][0]["input_id"]
+        assert r1_history == snap1
+
+    with WorkbenchDatabase.open(data_dir).read() as tx:
+        pubs_after_v2 = SourceStore().list_publications(tx)
+    assert len(pubs_after_v2) == 2
 
     Settings(WorkbenchDatabase.open(data_dir)).save_plugin_config(
         "alpha_src", {"mode": "standard", "token": "TOP_SECRET_ALPHA_V2"}
@@ -476,6 +511,7 @@ def test_version_bump_reuses_same_day_progress_while_config_change_starts_fresh_
         snap3 = _call(http, "GET", f"runs/{r3}/results")["items"][0]["inputs"][0]["input_id"]
         assert len(v2_new_cfg_calls) == 1
         assert snap3 != snap1
+        assert snap3 != snap2
 
 
 def test_missing_or_failed_source_plugin_fails_node_explicitly_never_empty_list(tmp_path: Path) -> None:

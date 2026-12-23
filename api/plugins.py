@@ -23,7 +23,7 @@ router = APIRouter(prefix="/api/workbench", tags=["P08"])
 @router.get("/plugins", operation_id="list_plugins")
 def list_plugins(admin: AdminDep) -> PluginsOverview:
     """
-    列出全部已安装或已选用的插件、能力汇总及是否需要重启生效。
+    列出全部已安装或已选用的插件与能力汇总状态。
     """
     return admin.plugins.overview()
 
@@ -53,7 +53,7 @@ def select_capability_plugins(
     body: SingleCapabilitySelection | MultipleCapabilitySelection,
 ) -> CapabilitySummaryView:
     """
-    按能力选择策略保存选用插件；单选使用 plugin_id，多选使用 plugin_ids，重启后生效。
+    按能力选择策略保存并立即切换选用插件；单选使用 plugin_id，多选使用 plugin_ids。
     """
     result = admin.plugins.select_capability(capability_id, body)
     admin.on_status_change()
@@ -71,7 +71,7 @@ def get_plugin_config(admin: AdminDep, plugin_id: str) -> PluginConfigView:
 @router.put("/plugins/{plugin_id}/config", operation_id="save_plugin_config")
 def save_plugin_config(admin: AdminDep, plugin_id: str, body: PluginConfigUpdate) -> PluginConfigView:
     """
-    立即调用插件校验并保存共享配置；未提交或留空的敏感项保留原值，变更重启后生效。
+    立即校验、保存并应用插件共享配置；未提交或留空的敏感项保留原值，失败时恢复原配置与实例。
     """
     result = admin.plugins.save_config(plugin_id, body.values)
     admin.on_status_change()
@@ -81,7 +81,7 @@ def save_plugin_config(admin: AdminDep, plugin_id: str, body: PluginConfigUpdate
 @router.delete("/plugins/{plugin_id}/secrets/{field_key}", operation_id="clear_plugin_secret")
 def clear_plugin_secret(admin: AdminDep, plugin_id: str, field_key: str) -> PluginConfigView:
     """
-    显式清空指定插件的一个敏感项字段；非敏感字段将被拒绝，变更重启后生效。
+    显式清空指定插件的一个敏感项字段并立即停止旧实例继续使用旧值；非敏感字段将被拒绝。
     """
     result = admin.plugins.clear_secret(plugin_id, field_key)
     admin.on_status_change()

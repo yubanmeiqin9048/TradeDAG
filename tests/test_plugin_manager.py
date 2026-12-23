@@ -6,7 +6,6 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
-from types import TracebackType
 from typing import Any
 
 import pytest
@@ -781,10 +780,14 @@ def test_default_registry_market_single_selection_and_multi_capability_drain_ord
     assert events == ["init", "start"]
     with pytest.raises(Rejected):
         manager.set_capability_selection(MARKET_CAPABILITY_ID, ["combo_mt", "other"])
-    assert manager.set_capability_selection(MARKET_CAPABILITY_ID, "other") == "other"
-    assert settings.single_selection(MARKET_CAPABILITY_ID) == "other"
-    assert manager.capability_restart_required(MARKET_CAPABILITY_ID) is True
+    with pytest.raises(Rejected):
+        manager.set_capability_selection(MARKET_CAPABILITY_ID, "other")
+    assert manager.active_selection(MARKET_CAPABILITY_ID) == "combo_mt"
+    assert manager.set_capability_selection(MARKET_CAPABILITY_ID, None) is None
+    assert manager.single_capability(MARKET_CAPABILITY_ID) is None
+    assert manager.single_capability(TERMINAL_CAPABILITY_ID) is not None
     assert manager.set_capability_selection(MARKET_CAPABILITY_ID, "combo_mt") == "combo_mt"
+    events.clear()
 
     reader = manager.single_capability(MARKET_CAPABILITY_ID)
     assert isinstance(reader, ManagedMarketReader)
@@ -812,7 +815,7 @@ def test_default_registry_market_single_selection_and_multi_capability_drain_ord
 
     assert close_done.is_set()
     assert stop_seen.is_set()
-    assert events == ["init", "start", "in_flight_finished", "close"]
+    assert events == ["in_flight_finished", "close"]
 
 
 def test_multiple_capabilities_preserves_configured_selection_order() -> None:
@@ -966,17 +969,16 @@ def test_corrupt_single_plugin_config_isolated_as_invalid_config_without_blockin
         assert isinstance(public_values.get("path"), str)
         assert isinstance(public_values.get("retries"), int) and not isinstance(public_values.get("retries"), bool)
         assert isinstance(secrets.get("token"), bool)
-        assert manager.plugin_restart_required("corrupt_target") is False
 
         manager.save_plugin_config("corrupt_target", {"path": "repaired.exe", "retries": 3})
-        assert manager.plugin_restart_required("corrupt_target") is True
+        repaired_rec = manager.record("corrupt_target")
+        assert repaired_rec is not None and repaired_rec.state == "available"
+        assert manager.single_capability("alpha") is not None
     finally:
         manager.close()
 
 
-def test_concurrent_save_and_clear_secret_never_resurrects_cleared_secret(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_concurrent_save_and_clear_secret_never_resurrects_cleared_secret(tmp_path: Path) -> None:
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
@@ -1008,23 +1010,8 @@ def test_concurrent_save_and_clear_secret_never_resurrects_cleared_secret(
         def close(self) -> None:
             return None
 
-    clear_blocked_on_lock = Event()
     db = replace(WorkbenchDatabase.initialize(tmp_path / "live"), synchronous="OFF")
     settings = Settings(db)
-    lock = settings.lock
-
-    class _ObservedLock:
-        def __enter__(self) -> None:
-            if not lock.acquire(blocking=False):
-                clear_blocked_on_lock.set()
-                lock.acquire()
-
-        def __exit__(
-            self, exc_type: type[BaseException] | None, exc: BaseException | None, traceback: TracebackType | None
-        ) -> None:
-            lock.release()
-
-    monkeypatch.setattr(settings, "lock", _ObservedLock())
     race_desc = _desc(_RacePlugin, plugin_id="race_auth", name="并发凭据测试插件", capabilities={"alpha": 1})
     manager = PluginManager(settings, SystemClock(), capabilities=_registry(), plugins=(race_desc,))
     try:
@@ -1036,7 +1023,6 @@ def test_concurrent_save_and_clear_secret_never_resurrects_cleared_secret(
             try:
                 assert entered_validate.wait(timeout=5.0)
                 clear_future = pool.submit(manager.clear_plugin_secret, "race_auth", "token")
-                assert clear_blocked_on_lock.wait(timeout=5.0)
                 assert not clear_future.done()
             finally:
                 proceed_validate.set()
@@ -1170,9 +1156,13 @@ class Plugin(Plugin):
 
 
 @pytest.mark.parametrize(("corrupt_bool", "repaired_bool"), [(1, True), (0, False)])
-def test_repairing_boolean_from_corrupt_int_marks_restart_required(
+def test_repairing_boolean_from_corrupt_int_activates_immediately(
     tmp_path: Path, corrupt_bool: int, repaired_bool: bool
 ) -> None:
+    class _CapImpl(FakeSingleCap):
+        def ping(self) -> str:
+            return "ok"
+
     class _BoolPlugin(Plugin):
         @classmethod
         def config_fields(cls) -> tuple[ConfigField, ...]:
@@ -1186,7 +1176,7 @@ def test_repairing_boolean_from_corrupt_int_marks_restart_required(
             return None
 
         def capability(self, capability_id: str) -> object | None:
-            return None
+            return _CapImpl() if capability_id == "alpha" else None
 
         def close(self) -> None:
             return None
@@ -1203,11 +1193,10 @@ def test_repairing_boolean_from_corrupt_int_marks_restart_required(
     try:
         record = manager.record("bool_cfg")
         assert record is not None and record.state == "invalid_config"
-        assert manager.plugin_restart_required("bool_cfg") is False
-        assert manager.capability_restart_required("alpha") is False
 
         manager.save_plugin_config("bool_cfg", {"enabled": repaired_bool})
-        assert manager.plugin_restart_required("bool_cfg") is True
-        assert manager.capability_restart_required("alpha") is True
+        repaired = manager.record("bool_cfg")
+        assert repaired is not None and repaired.state == "available"
+        assert manager.single_capability("alpha") is not None
     finally:
         manager.close()
