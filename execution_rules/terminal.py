@@ -41,7 +41,7 @@ from storage.execution import ExecutionStore
 
 from .evidence import validate_amounts
 from .rules import cancellable, phase_end
-from .session import TerminalCall, TerminalQueryResult, TerminalSession
+from .session import LateReplyStore, TerminalCall, TerminalQueryResult, TerminalSession
 
 CENT = Decimal("0.01")
 _READ_BUDGET_SECONDS = 120.0
@@ -193,9 +193,13 @@ class WorkbenchTerminal:
         store: ExecutionStore | None = None,
     ) -> None:
         self.uow, self.clock = uow, clock
-        self._session_instance: TerminalSession | None = (
+        self._late_replies = LateReplyStore()
+        initial_session = (
             session if isinstance(session, TerminalSession) or session is None else TerminalSession(session, clock)
         )
+        if initial_session is not None:
+            initial_session.attach_late_replies(self._late_replies)
+        self._session_instance: TerminalSession | None = initial_session
         self.store = store or ExecutionStore()
         self.observation: tuple[datetime, bool] | None = None
         self.submission_permit: Callable[[str, Plan], None] | None = None
@@ -203,6 +207,10 @@ class WorkbenchTerminal:
         self.account_identity_failed: Callable[[], None] | None = None
         self._lock = RLock()
         self._account_bound = False
+
+    @property
+    def late_replies(self) -> LateReplyStore:
+        return self._late_replies
 
     @property
     def session(self) -> TerminalSession | None:
@@ -224,11 +232,15 @@ class WorkbenchTerminal:
         revoke_previous: bool = False,
     ) -> TerminalSession | None:
         """
-        原子替换当前终端会话并重置账户绑定核验标志；可选立即撤销旧会话新调用许可。
+        原子替换当前终端会话、共享迟到回报缓存并重置账户绑定核验标志；可选立即撤销旧会话新调用许可。
         """
         next_session = (
-            session if isinstance(session, TerminalSession) or session is None else TerminalSession(session, self.clock)
+            session
+            if isinstance(session, TerminalSession) or session is None
+            else TerminalSession(session, self.clock, late_replies=self._late_replies)
         )
+        if next_session is not None:
+            next_session.attach_late_replies(self._late_replies)
         with self._lock:
             previous = self._session_instance
             self._session_instance = next_session

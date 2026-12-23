@@ -25,7 +25,7 @@ from app.plugin_api.sources import SOURCES_CAPABILITY_ID
 from app.plugin_api.terminal import TERMINAL_CAPABILITY_ID
 from app.plugins import CapabilityRegistry, ManagedMarketReader, PluginManager, PluginSwitchPlan
 from contracts.boundaries import UntrustedBoundary, UntrustedFailure
-from contracts.common import BEIJING, Clock, Rejected
+from contracts.common import BEIJING, Clock, Problem, Rejected
 from contracts.workbench import ServiceStatus
 from diagnostics import logger
 from diagnostics.writer import workbench_logs
@@ -45,6 +45,9 @@ from storage.sources import SourceStore
 
 def _is_database_busy(exc: OperationalError) -> bool:
     return (getattr(exc, "sqlite_errorcode", 0) & 255) in (SQLITE_BUSY, SQLITE_LOCKED)
+
+
+_TERMINAL_SWITCH_WAIT_SECONDS = 1.0
 
 
 def _worker_failure_status(
@@ -245,6 +248,68 @@ def open_workbench(
         active_terminal_state[0] = initial_terminal_state
         terminal = WorkbenchTerminal(db, clock, initial_terminal, store=ExecutionStore())
         stack.callback(terminal.close)
+        paused_terminal_sessions: list[TerminalSession] = []
+
+        def _affects_terminal(plan: PluginSwitchPlan) -> bool:
+            prev_term_id = active_terminal_state[0][0]
+            return (
+                TERMINAL_CAPABILITY_ID in plan.attached_capabilities
+                or TERMINAL_CAPABILITY_ID in plan.removed_capabilities
+                or (prev_term_id is not None and prev_term_id in plan.replaced_plugins)
+            )
+
+        def before_plugin_switch(plan: PluginSwitchPlan) -> None:
+            if not _affects_terminal(plan):
+                return
+            current_session = terminal.session
+            if current_session is None:
+                return
+            if not current_session.begin_switch(_TERMINAL_SWITCH_WAIT_SECONDS):
+                raise Rejected(Problem("blocked", "终端仍有未完成的下单或撤单调用，暂不能切换，请等待原调用结束后重试"))
+            with switch_lock:
+                paused_terminal_sessions.append(current_session)
+
+        def on_plugin_switch_abort(plan: PluginSwitchPlan) -> None:
+            if not _affects_terminal(plan):
+                return
+            with switch_lock:
+                to_resume = list(paused_terminal_sessions)
+                paused_terminal_sessions.clear()
+            for session in to_resume:
+                session.resume_new_calls()
+
+        def capability_observation(capability_id: str) -> tuple[datetime, bool] | None:
+            if capability_id == SOURCES_CAPABILITY_ID:
+                return sources.observation
+            if capability_id == MARKET_CAPABILITY_ID:
+                return market.observation
+            if capability_id == TERMINAL_CAPABILITY_ID:
+                return terminal.observation
+            return None
+
+        services = assemble(db, clock, sources, market, terminal)
+        workflows, watchlists, execution = services.workflows, services.watchlists, services.execution
+        ledger, account, formulas, collection, orchestrator = (
+            services.ledger,
+            services.account,
+            services.formulas,
+            services.collection,
+            services.orchestrator,
+        )
+        stack.callback(workflows.close)
+        market_updates = MarketUpdates(market, db)
+        market_updates.bind(execution.market_demands, execution.consume_market_update)
+        stack.callback(market_updates.close)
+        with db.write() as tx:
+            for builtin in BUILTIN_FORMULAS:
+                if formulas.store.get_definition(tx, builtin.formula_id) is None:
+                    formulas.store.save_definition(tx, builtin)
+        workflows.recover()
+        execution.recover()
+        workflows.prune_expired_details(clock.now())
+        last_prune_day = clock.now().astimezone(BEIJING).date()
+        stop = Event()
+        reconciliation_wake = Event()
 
         def on_plugin_switch(plan: PluginSwitchPlan) -> None:
             revoked = frozenset(plan.revoked_plugins)
@@ -286,6 +351,9 @@ def open_workbench(
                 or TERMINAL_CAPABILITY_ID in plan.removed_capabilities
                 or next_term_key != active_terminal_state[0]
             ):
+                with switch_lock:
+                    paused_terminal_sessions.clear()
+                was_connected = collection.is_connected
                 prev_term_id = active_terminal_state[0][0]
                 next_session, resolved_term_key = build_terminal_session()
                 active_terminal_state[0] = resolved_term_key
@@ -293,41 +361,19 @@ def open_workbench(
                     next_session,
                     revoke_previous=(prev_term_id is not None and prev_term_id in revoked),
                 )
+                collection.terminal_switched(
+                    available=(next_session is not None),
+                    was_connected=was_connected,
+                )
+                if next_session is not None and was_connected:
+                    reconciliation_wake.set()
+                feed.publish(("status",))
 
-        plugin_manager.set_switch_hooks(on_switch=on_plugin_switch)
-
-        def capability_observation(capability_id: str) -> tuple[datetime, bool] | None:
-            if capability_id == SOURCES_CAPABILITY_ID:
-                return sources.observation
-            if capability_id == MARKET_CAPABILITY_ID:
-                return market.observation
-            if capability_id == TERMINAL_CAPABILITY_ID:
-                return terminal.observation
-            return None
-
-        services = assemble(db, clock, sources, market, terminal)
-        workflows, watchlists, execution = services.workflows, services.watchlists, services.execution
-        ledger, account, formulas, collection, orchestrator = (
-            services.ledger,
-            services.account,
-            services.formulas,
-            services.collection,
-            services.orchestrator,
+        plugin_manager.set_switch_hooks(
+            before_switch=before_plugin_switch,
+            on_switch=on_plugin_switch,
+            on_switch_abort=on_plugin_switch_abort,
         )
-        stack.callback(workflows.close)
-        market_updates = MarketUpdates(market, db)
-        market_updates.bind(execution.market_demands, execution.consume_market_update)
-        stack.callback(market_updates.close)
-        with db.write() as tx:
-            for builtin in BUILTIN_FORMULAS:
-                if formulas.store.get_definition(tx, builtin.formula_id) is None:
-                    formulas.store.save_definition(tx, builtin)
-        workflows.recover()
-        execution.recover()
-        workflows.prune_expired_details(clock.now())
-        last_prune_day = clock.now().astimezone(BEIJING).date()
-        stop = Event()
-        reconciliation_wake = Event()
 
         type Worker = Literal["scheduler", "reconciliation"]
         lock = Lock()
@@ -419,6 +465,8 @@ def open_workbench(
         def reconcile() -> datetime | Literal["idle"] | None:
             orchestrator.retry_simulated_plans()
             lifecycle = collection.run_lifecycle(clock.now())
+            if lifecycle is not None:
+                feed.publish(("status",))
             tracking = collection.tracking_due(clock.now())
             if not (tracking or execution.has_pending_work()):
                 return "idle" if lifecycle is None else lifecycle.checked_at
@@ -458,7 +506,11 @@ def open_workbench(
             backups=Backups(db, settings),
             calendar=market,
             clock=clock,
-            plugins=PluginAdmin(plugin_manager, capability_observation),
+            plugins=PluginAdmin(
+                plugin_manager,
+                capability_observation,
+                terminal_status=collection.terminal_session_status,
+            ),
             feed=feed,
             worker_status=worker_status,
             reconcile=collection.reconnect,

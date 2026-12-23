@@ -932,6 +932,164 @@ it("在插件页验证终端连接并立即启用插件能力，无需切换页�
   expect(await screen.findByRole("button", { name: "已保存选用（点击停用）" })).toBeInTheDocument();
 });
 
+it("分别展示终端登录、身份与完整核对结果，并在失败后提供对应恢复操作", async () => {
+  let step = 0;
+  let terminalCap: CapabilitySummaryView = {
+    capability_id: "terminal",
+    name: "终端接入",
+    api_version: 2,
+    selection: "single",
+    active_selection: ["xiadan"],
+    configured_selection: ["xiadan"],
+    plugin_state: "available",
+    service_state: "unknown",
+    checked_at: null,
+    reason: "终端当前离线，请确认已手动登录后点击连接",
+    terminal_session: {
+      connection_state: "offline",
+      login: { state: "unverified", reason: "尚未连接，请确认已手动登录终端" },
+      identity: { state: "unverified", reason: "待连接后核验绑定账户" },
+      reconciliation: { state: "unverified", reason: "完整核对未完成，已阻止新委托" },
+      orders_blocked: true,
+      checked_at: null,
+      recovery_action: "connect",
+      recovery_hint: "终端当前离线，请确认已手动登录后点击连接",
+    },
+  };
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, options?: RequestInit) => {
+      const path = new URL(input, "http://localhost").pathname;
+      if (path.endsWith("/terminal/connect") && options?.method === "POST") {
+        step += 1;
+        if (step === 1) {
+          terminalCap = {
+            ...terminalCap,
+            service_state: "failed",
+            checked_at: "2026-12-05T02:20:00Z",
+            reason: "未检测到已登录终端窗口",
+            terminal_session: {
+              connection_state: "offline",
+              login: { state: "failed", reason: "未检测到已登录终端窗口" },
+              identity: { state: "unverified", reason: "终端未登录或不可用，尚未核验账户身份" },
+              reconciliation: { state: "unverified", reason: "完整核对未完成，禁止将终端不可用视为空账户" },
+              orders_blocked: true,
+              checked_at: "2026-12-05T02:20:00Z",
+              recovery_action: "check_login",
+              recovery_hint: "请确认终端已手动启动并登录后重新连接",
+            },
+          };
+          return new Response(JSON.stringify({ code: "read_failed", message: "未检测到已登录终端窗口" }), {
+            status: 503,
+          });
+        }
+        if (step === 2) {
+          terminalCap = {
+            ...terminalCap,
+            service_state: "failed",
+            checked_at: "2026-12-05T02:21:00Z",
+            reason: "终端账户身份不一致",
+            terminal_session: {
+              connection_state: "blocked",
+              login: { state: "verified", reason: null },
+              identity: { state: "failed", reason: "终端账户身份不一致" },
+              reconciliation: { state: "unverified", reason: "身份核验未通过，已拒绝连接并阻止新委托" },
+              orders_blocked: true,
+              checked_at: "2026-12-05T02:21:00Z",
+              recovery_action: "verify_account",
+              recovery_hint: "请核对终端当前登录账户与配置账户一致后重新连接",
+            },
+          };
+          return new Response(JSON.stringify({ code: "blocked", message: "终端账户身份不一致" }), {
+            status: 409,
+          });
+        }
+        if (step === 3) {
+          terminalCap = {
+            ...terminalCap,
+            service_state: "limited",
+            checked_at: "2026-12-05T02:22:00Z",
+            reason: "历史委托读取失败",
+            terminal_session: {
+              connection_state: "blocked",
+              login: { state: "verified", reason: null },
+              identity: { state: "verified", reason: null },
+              reconciliation: { state: "failed", reason: "历史委托读取失败" },
+              orders_blocked: true,
+              checked_at: "2026-12-05T02:22:00Z",
+              recovery_action: "reconcile",
+              recovery_hint: "完整核对尚未通过，已阻止新委托；请在排除异常后重新核对",
+            },
+          };
+          return new Response(JSON.stringify(terminalCap));
+        }
+        terminalCap = {
+          ...terminalCap,
+          service_state: "available",
+          checked_at: "2026-12-05T02:23:00Z",
+          reason: null,
+          terminal_session: {
+            connection_state: "connected",
+            login: { state: "verified", reason: null },
+            identity: { state: "verified", reason: null },
+            reconciliation: { state: "verified", reason: null },
+            orders_blocked: false,
+            checked_at: "2026-12-05T02:23:00Z",
+            recovery_action: null,
+            recovery_hint: null,
+          },
+        };
+        return new Response(JSON.stringify(terminalCap));
+      }
+      if (path.endsWith("/plugins/xiadan/config")) {
+        return new Response(
+          JSON.stringify({
+            plugin_id: "xiadan",
+            name: "同花顺终端",
+            fields: [],
+            values: {},
+            secrets: {},
+          } satisfies PluginConfigView),
+        );
+      }
+      if (path.endsWith("/plugins")) {
+        return new Response(
+          JSON.stringify({
+            plugins: [makeTerminalPlugin()],
+            capabilities: [terminalCap],
+            directory_error: null,
+          } satisfies PluginsOverview),
+        );
+      }
+      return new Response(JSON.stringify([]));
+    }),
+  );
+
+  renderPluginsPage();
+  const termSection = within(await screen.findByRole("region", { name: "终端接入能力选用" }));
+  expect(termSection.getByText("离线待连接")).toBeInTheDocument();
+  expect(termSection.getByText(/完整核对通过前已阻止新委托/)).toBeInTheDocument();
+
+  fireEvent.click(termSection.getByRole("button", { name: "连接／重新连接" }));
+  expect(await termSection.findByRole("button", { name: "检查登录后重试" })).toBeInTheDocument();
+  expect(termSection.getByText("人工登录")).toBeInTheDocument();
+  expect(termSection.getByText("账户身份")).toBeInTheDocument();
+  expect(termSection.getByText("完整核对")).toBeInTheDocument();
+
+  fireEvent.click(termSection.getByRole("button", { name: "检查登录后重试" }));
+  expect(await termSection.findByRole("button", { name: "核验账户后重连" })).toBeInTheDocument();
+  expect(termSection.getAllByText("终端账户身份不一致").length).toBeGreaterThanOrEqual(1);
+
+  fireEvent.click(termSection.getByRole("button", { name: "核验账户后重连" }));
+  expect(await termSection.findByRole("button", { name: "重新核对" })).toBeInTheDocument();
+  expect(termSection.getByText("历史委托读取失败")).toBeInTheDocument();
+
+  fireEvent.click(termSection.getByRole("button", { name: "重新核对" }));
+  expect(await termSection.findByText("已连接")).toBeInTheDocument();
+  expect(termSection.queryByText(/完整核对通过前已阻止新委托/)).not.toBeInTheDocument();
+});
+
 it("支持本地目录安装预览、重复 ID 升级引导、安装后查看版本能力并预保存配置", async () => {
   let installed = false;
   let savedEndpoint = "https://example.invalid";

@@ -280,6 +280,8 @@ class ManagedTerminalReader(TerminalCapability):
         self._capability = capability
         self._cond = Condition()
         self._in_flight = 0
+        self._in_flight_trades = 0
+        self._paused = False
         self._closed = False
         self._stop = Event()
 
@@ -292,10 +294,32 @@ class ManagedTerminalReader(TerminalCapability):
         with self._cond:
             return self._in_flight > 0
 
+    @property
+    def has_in_flight_trade(self) -> bool:
+        with self._cond:
+            return self._in_flight_trades > 0
+
+    def pause_new_calls(self) -> None:
+        """
+        暂停接收新的终端调用；已进入执行的在途调用不受影响。
+        """
+        with self._cond:
+            self._paused = True
+
+    def resume_new_calls(self) -> None:
+        """
+        恢复接收新的终端调用；已关闭的受管包装不会重新打开。
+        """
+        with self._cond:
+            self._paused = False
+            self._cond.notify_all()
+
     def _run_read[T](self, stop: StopSignal | None, work: Callable[[StopSignal], T]) -> T:
         with self._cond:
             if self._closed:
                 raise Rejected(Problem("read_failed", "终端插件已关闭或凭据已清空。"))
+            if self._paused:
+                raise Rejected(Problem("busy", "终端正在切换，请稍后重试。"))
             self._in_flight += 1
         combined: StopSignal = _CompositeStop(self._stop, stop) if stop is not None else self._stop
         try:
@@ -310,13 +334,17 @@ class ManagedTerminalReader(TerminalCapability):
         with self._cond:
             if self._closed:
                 raise Rejected(Problem("timeout", "终端插件已关闭或凭据已清空，尚未发送。"))
+            if self._paused:
+                raise Rejected(Problem("timeout", "终端正在切换，尚未发送。"))
             self._in_flight += 1
+            self._in_flight_trades += 1
         try:
             return work(_CompositeGate(gate, self._stop))
         finally:
             with self._cond:
                 self._in_flight -= 1
-                if self._in_flight == 0:
+                self._in_flight_trades -= 1
+                if self._in_flight == 0 or self._in_flight_trades == 0:
                     self._cond.notify_all()
 
     def account(self, deadline: datetime, *, stop: StopSignal | None = None) -> AccountEvidence:
@@ -899,6 +927,7 @@ class PluginManager:
         self._closing = False
         self._before_switch: Callable[[PluginSwitchPlan], None] | None = None
         self._on_switch: Callable[[PluginSwitchPlan], None] | None = None
+        self._on_switch_abort: Callable[[PluginSwitchPlan], None] | None = None
 
         self._discover(plugins=plugins, directory=directory)
         if auto_start:
@@ -909,13 +938,15 @@ class PluginManager:
         *,
         before_switch: Callable[[PluginSwitchPlan], None] | None = None,
         on_switch: Callable[[PluginSwitchPlan], None] | None = None,
+        on_switch_abort: Callable[[PluginSwitchPlan], None] | None = None,
     ) -> None:
         """
-        注册插件切换前校验钩子与切换后同步钩子；切换前抛出 `Rejected` 会中止切换并清理候选实例。
+        注册插件切换前校验钩子、切换后同步钩子与切换中止恢复钩子；切换前抛出 `Rejected` 会中止切换并清理候选实例。
         """
         with self._lock:
             self._before_switch = before_switch
             self._on_switch = on_switch
+            self._on_switch_abort = on_switch_abort
 
     def _capability_versions(self) -> dict[str, int]:
         return {spec.capability_id: spec.api_version for spec in self.capabilities.all()}
@@ -1674,6 +1705,15 @@ class PluginManager:
         if hook is not None:
             hook(plan)
 
+    def _run_on_switch_abort(self, plan: PluginSwitchPlan) -> None:
+        with self._lock:
+            hook = self._on_switch_abort
+        if hook is not None:
+            with UntrustedBoundary(
+                on_failure=_exception_recorder("plugin.switch_abort_failed"), catch_system_exit=False
+            ):
+                hook(plan)
+
     def active_generation(self, plugin_id: str) -> PluginGenerationHandle | None:
         """
         返回指定插件当前激活代次的租约句柄；插件未运行或已撤销时返回 None。
@@ -1947,6 +1987,7 @@ class PluginManager:
             try:
                 persisted = self.settings.save_plugin_config(plugin_id, normalized)
             except BaseException as exc:
+                self._run_on_switch_abort(plan)
                 self._discard_candidate(candidate)
                 if isinstance(exc, Rejected):
                     raise
@@ -2146,6 +2187,7 @@ class PluginManager:
         try:
             persisted = persist()
         except BaseException as exc:
+            self._run_on_switch_abort(plan)
             for candidate, _ in candidates.values():
                 self._discard_candidate(candidate)
             if isinstance(exc, Rejected):

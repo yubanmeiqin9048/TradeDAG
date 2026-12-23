@@ -15,7 +15,8 @@ router = APIRouter(prefix="/api/workbench", tags=["P08"])
 @router.post("/terminal/connect", operation_id="connect_terminal")
 def connect_terminal(admin: AdminDep) -> CapabilitySummaryView:
     """
-    使用当前生效的终端会话连接或重连已登录终端，并核验原账户身份。
+    使用当前生效的终端会话连接或重连已登录终端，核验原账户身份并执行完整账户核对。
+    身份不符返回 409，终端未登录或不可用返回 503；身份已通过但完整核对失败时返回 200 并标记 orders_blocked。
     """
     result = admin.reconcile()
     admin.on_status_change()
