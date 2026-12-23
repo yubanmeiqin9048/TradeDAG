@@ -2,9 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import type {
-  CapabilitySummaryView,
   PluginConfigView,
-  PluginsOverview,
   PluginView,
   ServiceStatus,
 } from "@/api/resources";
@@ -15,7 +13,6 @@ import {
   createPluginConfigDraft,
   describeCapabilityService,
   formatSelectionSummary,
-  hasPendingRestart,
   isCapabilitySelectionDirty,
   isPluginConfigDirty,
   PLUGIN_CAPABILITY_STATE,
@@ -45,7 +42,6 @@ const ALL_FIELDS_CONFIG: PluginConfigView = {
   secrets: {
     token: true,
   },
-  restart_required: false,
 };
 
 describe("插件配置草稿与提交组装", () => {
@@ -130,7 +126,7 @@ describe("能力插件选择状态与提交组装", () => {
     expect(buildCapabilitySelectionBody("multiple", selected)).toEqual({ plugin_ids: [] });
   });
 
-  it("准确判定能力选择的未保存改动与重启需求状态", () => {
+  it("准确判定能力选择的未保存改动", () => {
     expect(isCapabilitySelectionDirty(["xiadan"], ["xiadan"], "single")).toBe(false);
     expect(isCapabilitySelectionDirty(["xiadan"], ["other"], "single")).toBe(true);
     expect(isCapabilitySelectionDirty(["xiadan"], [], "single")).toBe(true);
@@ -139,29 +135,6 @@ describe("能力插件选择状态与提交组装", () => {
     expect(isCapabilitySelectionDirty(["a", "b"], ["a", "b"], "multiple")).toBe(false);
     expect(isCapabilitySelectionDirty(["a", "b"], ["b", "a"], "multiple")).toBe(true);
     expect(isCapabilitySelectionDirty(["a"], [], "multiple")).toBe(true);
-
-    const capClean: CapabilitySummaryView = {
-      capability_id: "terminal",
-      name: "终端接入",
-      api_version: 8,
-      selection: "single",
-      active_selection: ["xiadan"],
-      configured_selection: ["xiadan"],
-      restart_required: false,
-      plugin_state: "available",
-      service_state: "available",
-      checked_at: null,
-      reason: null,
-    };
-    const overviewClean: PluginsOverview = {
-      plugins: [],
-      capabilities: [capClean],
-      restart_required: false,
-      directory_error: null,
-    };
-    expect(hasPendingRestart(overviewClean)).toBe(false);
-    expect(hasPendingRestart({ ...overviewClean, restart_required: true })).toBe(true);
-    expect(hasPendingRestart(undefined)).toBe(false);
   });
 
   it("仅忽略全空白 ID，保留带前导空格的已选插件", () => {
@@ -229,7 +202,7 @@ describe("能力插件选择状态与提交组装", () => {
 });
 
 describe("插件与能力状态文案及汇总辅助", () => {
-  it("完整映射 9 种插件生命周期状态、5 种单项能力状态与 4 种能力插件汇总状态", () => {
+  it("完整映射 10 种插件生命周期状态、5 种单项能力状态与 4 种能力插件汇总状态", () => {
     expect(Object.keys(PLUGIN_STATE).sort()).toEqual([
       "available",
       "close_failed",
@@ -238,10 +211,12 @@ describe("插件与能力状态文案及汇总辅助", () => {
       "invalid_config",
       "load_failed",
       "not_found",
+      "pending_config",
       "start_failed",
       "unselected",
     ]);
     expect(PLUGIN_STATE.not_found[0]).toBe("未发现");
+    expect(PLUGIN_STATE.pending_config[0]).toBe("待配置");
     expect(PLUGIN_STATE.invalid_config[0]).toBe("配置无效");
     expect(PLUGIN_STATE.close_failed[0]).toBe("关闭失败");
 

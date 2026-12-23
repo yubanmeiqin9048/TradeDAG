@@ -127,7 +127,7 @@ it("隔离恢复通过弹窗执行，失败时不带幂等键，且深链直接�
       }
       if (path.endsWith("/plugins")) {
         return new Response(
-          JSON.stringify({ plugins: [], capabilities: [], restart_required: false, directory_error: null }),
+          JSON.stringify({ plugins: [], capabilities: [], directory_error: null }),
         );
       }
       if (path.endsWith("/plans")) {

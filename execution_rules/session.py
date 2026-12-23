@@ -402,6 +402,19 @@ class TerminalSession:
         """
         return self._call_action(call, lambda gate: self.adapter.cancel(request, reference, gate), reference)
 
+    @property
+    def has_in_flight(self) -> bool:
+        with self._cond:
+            return self._in_flight > 0
+
+    def revoke(self) -> None:
+        """
+        立即撤销新调用许可并置位协作停止信号，不阻塞等待在途调用退出。
+        """
+        with self._cond:
+            self._closed = True
+            self._stop.set()
+
     def close(self) -> None:
         """
         撤销新发送许可并等待在途调用退出；不调用插件容器的 close()，可重复调用。

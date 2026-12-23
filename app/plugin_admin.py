@@ -30,15 +30,13 @@ from contracts.workbench import (
 @dataclass(frozen=True)
 class _CapabilityCopy:
     unselected: str
-    restart: str
     unknown: str
     failed: str
 
 
 _CAPABILITY_COPY: dict[str, _CapabilityCopy] = {
     TERMINAL_CAPABILITY_ID: _CapabilityCopy(
-        unselected="未选择终端插件，请在插件页面选择兼容终端插件并重启",
-        restart="终端配置已保存，请重启工作台后连接",
+        unselected="未选择终端插件，请在插件页面选择兼容终端插件",
         unknown="请确认终端已就绪，再点击连接",
         failed="终端读取或原账户核验失败，请检查终端状态",
     ),
@@ -50,8 +48,7 @@ def _copy_for(spec: CapabilitySpec[Any]) -> _CapabilityCopy:
     if override is not None:
         return override
     return _CapabilityCopy(
-        unselected=f"未选择{spec.name}插件，请在插件页面选择兼容插件并重启",
-        restart=f"{spec.name}配置或插件选择已保存，重启后生效",
+        unselected=f"未选择{spec.name}插件，请在插件页面选择兼容插件",
         unknown="插件已启动，尚无可验证的外部读取证据",
         failed="插件已启动，但最近外部读取失败",
     )
@@ -109,7 +106,6 @@ class PluginAdmin:
     def _capability_summary(self, spec: CapabilitySpec[Any]) -> CapabilitySummaryView:
         active = _selection_tuple(self.manager.active_selection(spec.capability_id))
         configured = _selection_tuple(self.manager.configured_selection(spec.capability_id))
-        restart_required = self.manager.capability_restart_required(spec.capability_id)
         copy = _copy_for(spec)
 
         plugin_state: Literal["unselected", "unavailable", "partial", "available"]
@@ -132,7 +128,7 @@ class PluginAdmin:
                     failed_reasons.append(
                         (cap.reason if cap is not None and cap.reason else None)
                         or (record.reason if record is not None and record.reason else None)
-                        or f"{spec.name}插件当前不可用，请检查插件状态后重启"
+                        or f"{spec.name}插件当前不可用，请检查插件配置与状态"
                     )
             if available_count == len(active):
                 plugin_state = "available"
@@ -151,27 +147,23 @@ class PluginAdmin:
         if plugin_state in ("unselected", "unavailable"):
             service_state = "limited"
             checked_at = None
-            reason = copy.restart if restart_required else plugin_reason
+            reason = plugin_reason
         elif plugin_state == "partial":
             if evidence is not None and not evidence[1]:
                 service_state = "failed"
                 reason = f"部分{spec.name}插件不可用且最近外部读取失败"
             else:
                 service_state = "limited"
-                reason = copy.restart if restart_required else plugin_reason
+                reason = plugin_reason
+        elif evidence is None:
+            service_state = "unknown"
+            reason = copy.unknown
+        elif evidence[1]:
+            service_state = "available"
+            reason = None
         else:
-            if restart_required:
-                service_state = "limited"
-                reason = copy.restart
-            elif evidence is None:
-                service_state = "unknown"
-                reason = copy.unknown
-            elif evidence[1]:
-                service_state = "available"
-                reason = None
-            else:
-                service_state = "failed"
-                reason = copy.failed
+            service_state = "failed"
+            reason = copy.failed
 
         return CapabilitySummaryView(
             capability_id=spec.capability_id,
@@ -180,7 +172,6 @@ class PluginAdmin:
             selection=spec.selection,
             active_selection=active,
             configured_selection=configured,
-            restart_required=restart_required,
             plugin_state=plugin_state,
             service_state=service_state,
             checked_at=checked_at,
@@ -196,7 +187,6 @@ class PluginAdmin:
         return PluginsOverview(
             plugins=plugins,
             capabilities=capabilities,
-            restart_required=self.manager.restart_required(),
             directory_error=self.manager.directory_error,
         )
 
@@ -228,19 +218,18 @@ class PluginAdmin:
             fields=fields,
             values=public_values,
             secrets=secret_configured,
-            restart_required=self.manager.plugin_restart_required(plugin_id),
         )
 
     def save_config(self, plugin_id: str, values: Mapping[str, Any]) -> PluginConfigView:
         """
-        立即调用插件校验并保存共享配置，返回不含密文的最新配置视图。
+        立即校验、保存并切换插件配置，返回不含密文的最新配置视图。
         """
         self.manager.save_plugin_config(plugin_id, values)
         return self.config_view(plugin_id)
 
     def clear_secret(self, plugin_id: str, field_key: str) -> PluginConfigView:
         """
-        显式清空指定插件的一个敏感项字段，返回更新后的配置视图。
+        显式清空指定插件的一个敏感项字段并立即撤销旧实例使用权限，返回更新后的配置视图。
         """
         self.manager.clear_plugin_secret(plugin_id, field_key)
         return self.config_view(plugin_id)

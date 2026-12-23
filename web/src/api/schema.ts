@@ -13,7 +13,7 @@ export interface paths {
         };
         /**
          * List Plugins
-         * @description 列出全部已安装或已选用的插件、能力汇总及是否需要重启生效。
+         * @description 列出全部已安装或已选用的插件与能力汇总状态。
          */
         get: operations["list_plugins"];
         put?: never;
@@ -74,7 +74,7 @@ export interface paths {
         get?: never;
         /**
          * Select Capability Plugins
-         * @description 按能力选择策略保存选用插件；单选使用 plugin_id，多选使用 plugin_ids，重启后生效。
+         * @description 按能力选择策略保存并立即切换选用插件；单选使用 plugin_id，多选使用 plugin_ids。
          */
         put: operations["select_capability_plugins"];
         post?: never;
@@ -98,7 +98,7 @@ export interface paths {
         get: operations["get_plugin_config"];
         /**
          * Save Plugin Config
-         * @description 立即调用插件校验并保存共享配置；未提交或留空的敏感项保留原值，变更重启后生效。
+         * @description 立即校验、保存并应用插件共享配置；未提交或留空的敏感项保留原值，失败时恢复原配置与实例。
          */
         put: operations["save_plugin_config"];
         post?: never;
@@ -120,7 +120,7 @@ export interface paths {
         post?: never;
         /**
          * Clear Plugin Secret
-         * @description 显式清空指定插件的一个敏感项字段；非敏感字段将被拒绝，变更重启后生效。
+         * @description 显式清空指定插件的一个敏感项字段并立即停止旧实例继续使用旧值；非敏感字段将被拒绝。
          */
         delete: operations["clear_plugin_secret"];
         options?: never;
@@ -139,7 +139,7 @@ export interface paths {
         put?: never;
         /**
          * Connect Terminal
-         * @description 使用当前启动会话连接或重连已登录终端，并核验原账户身份。
+         * @description 使用当前生效的终端会话连接或重连已登录终端，并核验原账户身份。
          */
         post: operations["connect_terminal"];
         delete?: never;
@@ -2759,19 +2759,14 @@ export interface components {
             selection: "single" | "multiple";
             /**
              * Active Selection
-             * @description 本次启动时生效的插件标识列表；单选未选时为空列表
+             * @description 当前生效的插件标识列表；单选未选时为空列表
              */
             active_selection: string[];
             /**
              * Configured Selection
-             * @description 已保存的插件标识列表；变更将在重启后生效
+             * @description 已持久化的插件标识列表；保存后立即切换生效
              */
             configured_selection: string[];
-            /**
-             * Restart Required
-             * @description 该能力的选择或所选插件配置是否需要重启生效
-             */
-            restart_required: boolean;
             /**
              * Plugin State
              * @description 所选插件的加载与启动汇总状态
@@ -2791,7 +2786,7 @@ export interface components {
             checked_at: string | null;
             /**
              * Reason
-             * @description 脱敏后的能力可用性或重启提示
+             * @description 脱敏后的能力可用性说明
              */
             reason: string | null;
         };
@@ -8560,11 +8555,6 @@ export interface components {
             secrets: {
                 [key: string]: boolean;
             };
-            /**
-             * Restart Required
-             * @description 该插件配置或选用状态相对启动时是否已变更，需要重启后生效
-             */
-            restart_required: boolean;
         };
         /**
          * PluginInstallCapabilityView
@@ -8694,7 +8684,7 @@ export interface components {
              * @description 插件加载与启动生命周期状态
              * @enum {string}
              */
-            state: "discovered" | "incompatible" | "unselected" | "load_failed" | "invalid_config" | "start_failed" | "available" | "close_failed" | "not_found";
+            state: "discovered" | "incompatible" | "unselected" | "load_failed" | "pending_config" | "invalid_config" | "start_failed" | "available" | "close_failed" | "not_found";
             /**
              * Reason
              * @description 脱敏后的状态或失败说明
@@ -8718,7 +8708,7 @@ export interface components {
         };
         /**
          * PluginsOverview
-         * @description 通用插件管理页的完整快照，包含全部插件、能力汇总与全局重启提示。
+         * @description 通用插件管理页的完整快照，包含全部插件与能力汇总。
          */
         PluginsOverview: {
             /**
@@ -8731,11 +8721,6 @@ export interface components {
              * @description 宿主已注册能力的汇总状态与选择
              */
             capabilities: components["schemas"]["CapabilitySummaryView"][];
-            /**
-             * Restart Required
-             * @description 是否存在需重启工作台后才生效的插件配置或能力选择变更
-             */
-            restart_required: boolean;
             /**
              * Directory Error
              * @description 读取插件目录失败时的脱敏提示；正常时为空

@@ -23,7 +23,7 @@ from contracts.data import (
 from contracts.runtime import UnitOfWork, WriteTx
 from storage.market import MarketCursor, cursor, save_cursor
 
-from .service import MarketService
+from .service import MarketRouter, MarketService
 
 
 def _valid_side(levels: tuple[BookLevel, ...], *, bids: bool) -> bool:
@@ -104,7 +104,7 @@ class MarketUpdates:
     工作台唯一的撮合行情调度入口，同一轮按证券和场次合并需求。
     """
 
-    def __init__(self, market: MarketService, db: UnitOfWork) -> None:
+    def __init__(self, market: MarketService | MarketRouter, db: UnitOfWork) -> None:
         self.market = market
         self.db = db
         self._started_at = market.clock.now()
@@ -151,17 +151,32 @@ class MarketUpdates:
             self._pending = self._pool.submit(self._collect, required, now.astimezone(BEIJING))
 
     def _collect(self, required: tuple[MarketDemand, ...], scheduled: datetime) -> None:
+        if isinstance(self.market, MarketRouter):
+            lease = self.market.pin()
+            market = lease.value
+        else:
+            lease = None
+            market = self.market
+        try:
+            self._collect_with_market(market, required, scheduled)
+        finally:
+            if lease is not None:
+                lease.release()
+
+    def _collect_with_market(
+        self, market: MarketService, required: tuple[MarketDemand, ...], scheduled: datetime
+    ) -> None:
         for demand in required:
             if demand.session is not None:
-                self._collect_auction(demand, demand.session, scheduled)
+                self._collect_auction(market, demand, demand.session, scheduled)
                 continue
-            now = self.market.clock.now()
-            cached = self.market.cached_quote(demand.security)
+            now = market.clock.now()
+            cached = market.cached_quote(demand.security)
             quote = None
             problem = None
             try:
-                quote = self.market.collect_quote(demand.security, now + timedelta(seconds=5))
-                sec_facts = self.market.facts(demand.security, now + timedelta(seconds=5))
+                quote = market.collect_quote(demand.security, now + timedelta(seconds=5))
+                sec_facts = market.facts(demand.security, now + timedelta(seconds=5))
                 if sec_facts.suspended is True:
                     problem = Problem("blocked", "证券处于停牌状态。", subject=demand.security)
                 elif sec_facts.suspended is None:
@@ -169,7 +184,7 @@ class MarketUpdates:
             except Rejected as exc:
                 problem = exc.problem
             with self.db.write() as tx:
-                now = self.market.clock.now()
+                now = market.clock.now()
                 state = cursor(tx, demand.security)
                 stamp = quote.book_stamp if quote else None
                 missing = MarketUpdate(demand.security, now, "unavailable", None, stamp)
@@ -234,7 +249,7 @@ class MarketUpdates:
                 )
                 update = MarketUpdate(
                     demand.security,
-                    self.market.clock.now(),
+                    market.clock.now(),
                     "duplicate" if repeated else "new",
                     prior.update_id if prior and repeated else uuid4().hex,
                     stamp,
@@ -260,8 +275,10 @@ class MarketUpdates:
                     ),
                 )
 
-    def _collect_auction(self, demand: MarketDemand, session: AuctionSession, scheduled: datetime) -> None:
-        now = self.market.clock.now().astimezone(BEIJING)
+    def _collect_auction(
+        self, market: MarketService, demand: MarketDemand, session: AuctionSession, scheduled: datetime
+    ) -> None:
+        now = market.clock.now().astimezone(BEIJING)
         at = auction_at(scheduled.date(), session)
         collect_at = auction_collect_at(scheduled.date(), session)
         if scheduled < collect_at:
@@ -280,13 +297,13 @@ class MarketUpdates:
                 deadline = collect_at + timedelta(seconds=15)
                 if self._started_at > at or max(now, scheduled) >= deadline or demand.effective_at >= at:
                     raise Rejected(Problem("expired", "错过该场最终竞价，跳过撮合。", subject=security))
-                result = self.market.auction(security, scheduled.date(), session, deadline)
+                result = market.auction(security, scheduled.date(), session, deadline)
                 problem = _auction_problem(result, at)
             except Rejected as exc:
                 problem = exc.problem
             update = MarketUpdate(
                 security,
-                self.market.clock.now(),
+                market.clock.now(),
                 "unavailable" if problem else "new",
                 None if problem else f"{security.market}:{security.code}:{scheduled.date()}:{session}",
                 result.stamp if result else None,

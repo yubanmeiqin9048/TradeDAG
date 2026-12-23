@@ -8,6 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
+from threading import RLock
 from typing import Literal, cast
 from uuid import uuid4
 
@@ -200,30 +201,58 @@ class WorkbenchTerminal:
         self.submission_permit: Callable[[str, Plan], None] | None = None
         self.on_dispatch: Callable[[str], None] | None = None
         self.account_identity_failed: Callable[[], None] | None = None
+        self._lock = RLock()
         self._account_bound = False
 
     @property
     def session(self) -> TerminalSession | None:
-        return self._session_instance
+        with self._lock:
+            return self._session_instance
 
     @property
     def available(self) -> bool:
         """
-        返回当前启动是否已挂载可用终端会话。
+        返回当前是否已挂载可用终端会话。
         """
-        return self._session_instance is not None
+        with self._lock:
+            return self._session_instance is not None
+
+    def replace_session(
+        self,
+        session: TerminalSession | TerminalCapability | None,
+        *,
+        revoke_previous: bool = False,
+    ) -> TerminalSession | None:
+        """
+        原子替换当前终端会话并重置账户绑定核验标志；可选立即撤销旧会话新调用许可。
+        """
+        next_session = (
+            session if isinstance(session, TerminalSession) or session is None else TerminalSession(session, self.clock)
+        )
+        with self._lock:
+            previous = self._session_instance
+            self._session_instance = next_session
+            self._account_bound = False
+            self.observation = None
+        if revoke_previous and previous is not None:
+            previous.revoke()
+        return previous
 
     def close(self) -> None:
         """
         撤销新调用许可并等待在途终端调用退出；不关闭插件容器。
         """
-        if self._session_instance is not None:
-            self._session_instance.close()
+        with self._lock:
+            session = self._session_instance
+        if session is not None:
+            session.close()
 
     def _session(self) -> TerminalSession:
-        if self._session_instance is None:
+        with self._lock:
+            session = self._session_instance
+        if session is None:
             raise Rejected(Problem("read_failed", "终端插件不可用，请检查插件设置并连接"))
-        return self._session_instance
+        return session
 
     def _call(
         self,
@@ -254,9 +283,11 @@ class WorkbenchTerminal:
         """
         核验会话账户与本库绑定的账户一致；只有账户和活动读取可以在新库上建立绑定。
         """
-        if self._account_bound:
-            return
-        account_id = self._session().account_id
+        with self._lock:
+            if self._account_bound:
+                return
+            session = self._session()
+            account_id = session.account_id
         if establish:
             with self.uow.write() as tx:
                 if self.store.bind_account_id(tx, account_id) != account_id:
@@ -265,7 +296,9 @@ class WorkbenchTerminal:
             with self.uow.read() as tx:
                 if self.store.get_bound_account_id(tx) != account_id:
                     raise Rejected(Problem("blocked", "终端会话不属于本库已核验的账户"))
-        self._account_bound = True
+        with self._lock:
+            if self._session_instance is session:
+                self._account_bound = True
 
     def _origins(self) -> dict[tuple[date, str], tuple[str, Plan]]:
         with self.uow.read() as tx:

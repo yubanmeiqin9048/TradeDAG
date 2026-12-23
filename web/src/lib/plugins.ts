@@ -9,7 +9,6 @@ import type {
   PluginConfigUpdate,
   PluginConfigValue,
   PluginConfigView,
-  PluginsOverview,
   PluginView,
   ServiceStatus,
 } from "@/api/resources";
@@ -159,13 +158,6 @@ export function isCapabilitySelectionDirty(
 }
 
 /**
- * 判断是否存在需要重启工作台后才生效的插件配置或能力选择变更（直接消费后端汇总字段）。
- */
-export function hasPendingRestart(overview: PluginsOverview | undefined): boolean {
-  return Boolean(overview?.restart_required);
-}
-
-/**
  * 筛出可供指定能力选用的兼容插件（已加载通过框架校验且该能力未标为不兼容）。
  */
 export function selectablePluginsForCapability(
@@ -186,6 +178,7 @@ export const PLUGIN_STATE: Record<PluginView["state"], [string, Tone]> = {
   incompatible: ["不兼容", "fail"],
   unselected: ["未选用", "mute"],
   load_failed: ["加载失败", "fail"],
+  pending_config: ["待配置", "warn"],
   invalid_config: ["配置无效", "warn"],
   start_failed: ["启动失败", "fail"],
   available: ["可用", "ok"],
