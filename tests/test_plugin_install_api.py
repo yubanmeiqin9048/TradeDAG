@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from app.host import open_workbench
 from app.plugin_api import PLUGIN_MANIFEST_NAME
 from app.plugin_deps import DependencyManager
+from app.plugin_packages import IsolatedPackageBackend
 from storage.backups import Backups
 from storage.database import WorkbenchDatabase
 from storage.settings import Settings
@@ -33,27 +34,36 @@ def _write_local_plugin(
     capabilities: str = "sources = 1",
     write_manifest: bool = True,
 ) -> Path:
-    plugin_dir = root / plugin_id
-    plugin_dir.mkdir(parents=True, exist_ok=True)
+    plugin_dir = root / f"tradedag-{plugin_id}"
+    pkg_mod = f"pkg_{plugin_id}"
+    pkg_dir = plugin_dir / pkg_mod
+    pkg_dir.mkdir(parents=True, exist_ok=True)
     if write_manifest:
         (plugin_dir / PLUGIN_MANIFEST_NAME).write_text(
             "\n".join(
                 [
-                    f'plugin_id = "{plugin_id}"',
-                    f'name = "测试选股 {plugin_id}"',
+                    "[project]",
+                    f'name = "tradedag-{plugin_id}"',
                     f'version = "{version}"',
-                    f"framework_version = {framework_version}",
-                    f'requires_python = "{requires_python}"',
+                    f'requires-python = "{requires_python}"',
                     'dependencies = ["demo-dep>=1.0"]',
                     "",
-                    "[capabilities]",
+                    '[project.entry-points."tradedag.plugins"]',
+                    f'{plugin_id} = "{pkg_mod}:Plugin"',
+                    "",
+                    "[tool.tradedag]",
+                    f'plugin_id = "{plugin_id}"',
+                    f'name = "测试选股 {plugin_id}"',
+                    f"framework_version = {framework_version}",
+                    "",
+                    "[tool.tradedag.capabilities]",
                     capabilities,
                     "",
                 ]
             ),
             encoding="utf-8",
         )
-    (plugin_dir / "__init__.py").write_text(
+    (pkg_dir / "__init__.py").write_text(
         """from app.plugin_api import ConfigField, ConfigValue, Plugin as BasePlugin, Problem
 from app.plugin_api.sources import ObservedMember, SourceObservation, SourceStrategy, SourcesCapability
 
@@ -119,7 +129,8 @@ def _offline_deps(tmp_path: Path) -> DependencyManager:
 
 
 def test_local_install_api_preview_presave_duplicate_and_reopen(tmp_path: Path) -> None:
-    store_root = tmp_path / "shared_store"
+    state_root = tmp_path / "shared_state"
+    backend = IsolatedPackageBackend(tmp_path / "shared_site")
     data_a = tmp_path / "data_a"
     src_v1 = _write_local_plugin(tmp_path / "src_v1", "alpha_src", version="1.2.3")
     src_v2 = _write_local_plugin(tmp_path / "src_v2", "alpha_src", version="2.0.0")
@@ -131,7 +142,8 @@ def test_local_install_api_preview_presave_duplicate_and_reopen(tmp_path: Path) 
             data_a,
             port=9001,
             clock=FakeClock(),
-            plugin_store_root=store_root,
+            plugin_state_root=state_root,
+            package_backend=backend,
             dependency_manager=deps,
             synchronous="OFF",
         ) as app,
@@ -139,12 +151,13 @@ def test_local_install_api_preview_presave_duplicate_and_reopen(tmp_path: Path) 
     ):
         legacy = http.post("plugins/install", json={"source_kind": "local", "directory": str(legacy_v1)})
         assert legacy.status_code == 422
-        assert "plugin.toml" in legacy.json()["message"]
+        assert "pyproject.toml" in legacy.json()["message"]
 
         preview = http.post("plugins/install/preview", json={"source_kind": "local", "directory": str(src_v1)})
         assert preview.status_code == 200
         preview_body = preview.json()
         assert preview_body["plugin_id"] == "alpha_src"
+        assert preview_body["package_name"] == "tradedag-alpha_src"
         assert preview_body["version"] == "1.2.3"
         assert preview_body["framework_version"] == 2
         assert preview_body["requires_python"] == ">=3.14"
@@ -156,6 +169,7 @@ def test_local_install_api_preview_presave_duplicate_and_reopen(tmp_path: Path) 
         assert installed.status_code == 200
         installed_body = installed.json()["plugin"]
         assert installed_body["plugin_id"] == "alpha_src"
+        assert installed_body["package_name"] == "tradedag-alpha_src"
         assert installed_body["version"] == "1.2.3"
         assert installed_body["requires_python"] == ">=3.14"
         assert installed_body["state"] == "unselected"
@@ -190,7 +204,14 @@ def test_local_install_api_preview_presave_duplicate_and_reopen(tmp_path: Path) 
         assert selected.status_code == 200
 
     with (
-        open_workbench(data_a, port=9001, clock=FakeClock(), plugin_store_root=store_root, synchronous="OFF") as app,
+        open_workbench(
+            data_a,
+            port=9001,
+            clock=FakeClock(),
+            plugin_state_root=state_root,
+            package_backend=backend,
+            synchronous="OFF",
+        ) as app,
         _client(app) as http,
     ):
         overview = http.get("plugins").json()
@@ -202,9 +223,11 @@ def test_local_install_api_preview_presave_duplicate_and_reopen(tmp_path: Path) 
         assert cfg["secrets"]["token"] is True
 
 
-def test_shared_store_isolates_data_dirs_and_backup_restore_handles_missing_plugin(tmp_path: Path) -> None:
-    store_root = tmp_path / "shared_store"
-    empty_store = tmp_path / "empty_store"
+def test_shared_packages_isolate_data_dirs_and_backup_restore_handles_missing_plugin(tmp_path: Path) -> None:
+    state_root = tmp_path / "shared_state"
+    backend = IsolatedPackageBackend(tmp_path / "shared_site")
+    empty_state = tmp_path / "empty_state"
+    empty_backend = IsolatedPackageBackend(tmp_path / "empty_site")
     data_a = tmp_path / "data_a"
     data_b = tmp_path / "data_b"
     restored_dir = tmp_path / "restored"
@@ -216,7 +239,8 @@ def test_shared_store_isolates_data_dirs_and_backup_restore_handles_missing_plug
             data_a,
             port=9001,
             clock=FakeClock(),
-            plugin_store_root=store_root,
+            plugin_state_root=state_root,
+            package_backend=backend,
             dependency_manager=deps,
             synchronous="OFF",
         ) as app,
@@ -238,7 +262,14 @@ def test_shared_store_isolates_data_dirs_and_backup_restore_handles_missing_plug
     backups.restore(backup.backup_id, str(restored_dir))
 
     with (
-        open_workbench(data_b, port=9001, clock=FakeClock(), plugin_store_root=store_root, synchronous="OFF") as app,
+        open_workbench(
+            data_b,
+            port=9001,
+            clock=FakeClock(),
+            plugin_state_root=state_root,
+            package_backend=backend,
+            synchronous="OFF",
+        ) as app,
         _client(app) as http,
     ):
         overview = http.get("plugins").json()
@@ -251,7 +282,12 @@ def test_shared_store_isolates_data_dirs_and_backup_restore_handles_missing_plug
 
     with (
         open_workbench(
-            restored_dir, port=9001, clock=FakeClock(), plugin_store_root=empty_store, synchronous="OFF"
+            restored_dir,
+            port=9001,
+            clock=FakeClock(),
+            plugin_state_root=empty_state,
+            package_backend=empty_backend,
+            synchronous="OFF",
         ) as app,
         _client(app) as http,
     ):
@@ -264,7 +300,12 @@ def test_shared_store_isolates_data_dirs_and_backup_restore_handles_missing_plug
 
     with (
         open_workbench(
-            restored_dir, port=9001, clock=FakeClock(), plugin_store_root=store_root, synchronous="OFF"
+            restored_dir,
+            port=9001,
+            clock=FakeClock(),
+            plugin_state_root=state_root,
+            package_backend=backend,
+            synchronous="OFF",
         ) as app,
         _client(app) as http,
     ):

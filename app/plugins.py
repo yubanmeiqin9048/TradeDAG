@@ -8,7 +8,6 @@ import copy
 import hashlib
 import importlib
 import json
-import shutil
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
@@ -16,7 +15,6 @@ from functools import partial
 from pathlib import Path
 from threading import Condition, Event, Lock, RLock, Thread
 from typing import Any, Literal, Protocol, TypedDict, Unpack
-from uuid import uuid4
 
 from app.plugin_api import (
     Clock,
@@ -75,6 +73,16 @@ from app.plugin_api.terminal import (
     TerminalCapability,
 )
 from app.plugin_deps import DependencyManager, DependencyPlan
+from app.plugin_packages import (
+    DiscoveredPackage,
+    LocalInstallPreview,
+    ManagedInstallSource,
+    PendingPluginUpgrade,
+    PluginPackageBackend,
+    PluginPackageStore,
+    UpgradeNotice,
+    default_plugin_state_root,
+)
 from app.plugin_sources import (
     GitRunner,
     GitUpdateInfo,
@@ -87,14 +95,6 @@ from app.plugin_sources import (
     sanitize_repo_url,
     validate_git_ref,
     validate_git_repo_url,
-)
-from app.plugin_store import (
-    InstalledPluginEntry,
-    LocalInstallPreview,
-    ManagedSourceKind,
-    PendingPluginUpgrade,
-    PluginStore,
-    UpgradeNotice,
 )
 from contracts.boundaries import UntrustedBoundary, UntrustedFailure, capture_untrusted
 
@@ -919,7 +919,8 @@ class _SourceOptions(TypedDict, total=False):
 
 class PluginManager:
     """
-    通用插件管理器：以 `plugin.toml` 为唯一静态声明来源，支持整个插件为最小单位的原子热重载。
+    通用插件管理器：以标准 Python 包（`pyproject.toml` + `entry_points`）为唯一发现与声明来源，
+    支持整个插件为最小单位的原子热重载。
 
     同一插件即使同时提供多种能力也只构造一次、启动一次并在排空全部能力包装与租约后关闭一次；
     关闭失败的实例按代次继续由管理器持有并标记为 `close_failed`。
@@ -932,8 +933,8 @@ class PluginManager:
         *,
         capabilities: CapabilityRegistry | None = None,
         plugins: tuple[PluginDescriptor, ...] | None = None,
-        directory: Path | None = None,
-        install_root: Path | None = None,
+        state_root: Path | None = None,
+        package_backend: PluginPackageBackend | None = None,
         dependency_manager: DependencyManager | None = None,
         git_runner: GitRunner | None = None,
         on_restart_requested: Callable[[], None] | None = None,
@@ -943,12 +944,18 @@ class PluginManager:
         self.clock = clock
         self.capabilities = capabilities if capabilities is not None else default_capability_registry()
         self.directory_error: str | None = None
-        if install_root is not None:
-            self.store: PluginStore | None = PluginStore(install_root, clock=clock)
-        elif directory is not None:
-            self.store = PluginStore(directory, clock=clock)
-        elif plugins is None:
-            self.store = PluginStore(Path(__file__).resolve().parent.parent / "plugins", clock=clock)
+        if plugins is None:
+            self.store: PluginPackageStore | None = PluginPackageStore(
+                state_root=state_root or default_plugin_state_root(),
+                backend=package_backend,
+                clock=clock,
+            )
+        elif state_root is not None or package_backend is not None:
+            self.store = PluginPackageStore(
+                state_root=state_root or default_plugin_state_root(),
+                backend=package_backend,
+                clock=clock,
+            )
         else:
             self.store = None
         self._dependency_manager: DependencyManager | None = (
@@ -962,6 +969,7 @@ class PluginManager:
         self._lock = RLock()
         self._mutation_lock = RLock()
         self._records: dict[str, PluginRecord] = {}
+        self._discovered_packages: dict[str, DiscoveredPackage] = {}
         self._classes: dict[str, type[Plugin]] = {}
         self._epochs: dict[str, int] = {}
         self._active_selections: dict[str, str | None | tuple[str, ...]] = {}
@@ -982,11 +990,7 @@ class PluginManager:
         self._on_switch: Callable[[PluginSwitchPlan], None] | None = None
         self._on_switch_abort: Callable[[PluginSwitchPlan], None] | None = None
 
-        if self.store is not None and plugins is None:
-            with UntrustedBoundary(on_failure=_exception_recorder("plugin.recover_failed"), catch_system_exit=False):
-                self.store.recover_interrupted()
-
-        self._discover(plugins=plugins, directory=directory)
+        self._discover(plugins=plugins)
         if auto_start:
             self.start()
 
@@ -1021,32 +1025,26 @@ class PluginManager:
                 plugin_id: record.version for plugin_id, record in self._records.items() if record.state != "not_found"
             }
 
-    def _discover_directory(self, path: Path, *, registry_id: str | None = None) -> None:
-        key = registry_id if registry_id is not None else path.name
-        strict_dir_name = registry_id is None
-        manifest_outcome = capture_untrusted(
-            partial(load_plugin_manifest, path, require_matching_dir_name=strict_dir_name),
-            on_failure=_exception_recorder("plugin.manifest_failed", plugin_id=key),
-        )
-        if manifest_outcome.failure is not None:
+    def _discover_package(self, pkg: DiscoveredPackage) -> None:
+        key = pkg.plugin_id
+        self._discovered_packages[key] = pkg
+        if pkg.load_error is not None or pkg.manifest is None:
             self._records[key] = PluginRecord(
                 plugin_id=key,
-                name=key,
-                version=None,
+                name=pkg.package_name or key,
+                version=pkg.distribution.version,
                 framework_version=None,
                 state="load_failed",
-                reason=f"plugins/{key}：{format_plugin_failure(manifest_outcome.failure)}",
+                reason=f"{pkg.package_name}：{pkg.load_error or '无法读取 pyproject.toml 插件声明'}",
                 dependencies=(),
                 fields=(),
                 capabilities={},
                 requires_python=None,
             )
             return
-        manifest = manifest_outcome.value
-        assert manifest is not None
-        expected_id = path.name if strict_dir_name else registry_id
+        manifest = pkg.manifest
         env_check = capture_untrusted(
-            partial(validate_manifest, manifest, expected_plugin_id=expected_id),
+            partial(validate_manifest, manifest),
             on_failure=_exception_recorder("plugin.manifest_incompatible", plugin_id=key),
         )
         if env_check.failure is not None:
@@ -1069,7 +1067,7 @@ class PluginManager:
                 version=manifest.version,
                 framework_version=manifest.framework_version,
                 state=state,
-                reason=f"plugins/{key}：{reason}",
+                reason=f"{pkg.package_name}：{reason}",
                 dependencies=manifest.dependencies,
                 fields=(),
                 capabilities=cap_statuses if is_incompat else {},
@@ -1101,7 +1099,7 @@ class PluginManager:
                 version=manifest.version,
                 framework_version=manifest.framework_version,
                 state="incompatible",
-                reason=f"plugins/{key}：{first_reason}",
+                reason=f"{pkg.package_name}：{first_reason}",
                 dependencies=manifest.dependencies,
                 fields=(),
                 capabilities=cap_statuses,
@@ -1109,8 +1107,9 @@ class PluginManager:
             )
             return
 
+        assert self.store is not None
         loaded = capture_untrusted(
-            partial(load_plugin_descriptor, path, require_matching_dir_name=strict_dir_name),
+            partial(self.store.load_descriptor_for_package, pkg),
             on_failure=_exception_recorder("plugin.load_failed", plugin_id=key),
         )
         if loaded.failure is not None:
@@ -1120,7 +1119,7 @@ class PluginManager:
                 version=manifest.version,
                 framework_version=manifest.framework_version,
                 state="load_failed",
-                reason=f"plugins/{key}：{format_plugin_failure(loaded.failure)}",
+                reason=f"{pkg.package_name}：{format_plugin_failure(loaded.failure)}",
                 dependencies=manifest.dependencies,
                 fields=(),
                 capabilities={},
@@ -1131,49 +1130,16 @@ class PluginManager:
         assert descriptor is not None
         self._register_descriptor(descriptor)
 
-    def _discover(
-        self,
-        *,
-        plugins: tuple[PluginDescriptor, ...] | None,
-        directory: Path | None,
-    ) -> None:
+    def _discover(self, *, plugins: tuple[PluginDescriptor, ...] | None) -> None:
         if plugins is None:
             assert self.store is not None
-            disabled_checkouts, self._epochs = self.store.discovery_state()
-            dev_entries = self.store.list_entries()
-            for plugin_id, entry in sorted(dev_entries.items()):
-                if entry.source_kind != "dev_source" or not entry.source_location:
-                    continue
-                src_path = Path(entry.source_location)
-                if not src_path.is_dir():
-                    self._records[plugin_id] = PluginRecord(
-                        plugin_id=plugin_id,
-                        name=plugin_id,
-                        version=entry.version,
-                        framework_version=None,
-                        state="not_found",
-                        reason="开发者源码目录不存在或无法访问，请检查路径或解除登记",
-                        dependencies=(),
-                        fields=(),
-                        capabilities={},
-                        requires_python=None,
-                    )
-                    continue
-                self._discover_directory(src_path, registry_id=plugin_id)
-            root = directory.resolve() if directory is not None else self.store.root
             try:
-                subdirs = (
-                    sorted(path for path in root.iterdir() if path.is_dir() and not path.name.startswith("."))
-                    if root.exists()
-                    else []
-                )
+                packages = self.store.discover()
             except OSError:
-                self.directory_error = "无法读取插件目录，请检查目录权限"
+                self.directory_error = "无法扫描已安装的 Python 插件包，请检查虚拟环境权限"
                 return
-            for path in subdirs:
-                if path.name == "__pycache__" or path.name in self._records or path.name in disabled_checkouts:
-                    continue
-                self._discover_directory(path)
+            for pkg in packages:
+                self._discover_package(pkg)
         else:
             for descriptor in plugins:
                 if not isinstance(descriptor, PluginDescriptor):
@@ -1189,7 +1155,7 @@ class PluginManager:
         manifest: PluginManifest = descriptor.manifest
         plugin_cls = descriptor.plugin_class
         identity = manifest.plugin_id
-        env_check = capture_untrusted(partial(validate_manifest, manifest, expected_plugin_id=identity))
+        env_check = capture_untrusted(partial(validate_manifest, manifest))
         if env_check.failure is not None:
             is_incompat = isinstance(env_check.failure, PluginIncompatibleError)
             reason = format_plugin_failure(env_check.failure)
@@ -1209,7 +1175,7 @@ class PluginManager:
                 version=manifest.version,
                 framework_version=manifest.framework_version,
                 state="incompatible" if is_incompat else "load_failed",
-                reason=f"plugins/{identity}：{reason}",
+                reason=f"{manifest.package_name or identity}：{reason}",
                 dependencies=manifest.dependencies,
                 fields=(),
                 capabilities=cap_statuses if is_incompat else {},
@@ -1225,7 +1191,7 @@ class PluginManager:
                 version=manifest.version,
                 framework_version=manifest.framework_version,
                 state="load_failed",
-                reason=f"plugins/{identity}：插件配置字段声明无效",
+                reason=f"{manifest.package_name or identity}：插件配置字段声明无效",
                 dependencies=manifest.dependencies,
                 fields=(),
                 capabilities={},
@@ -1278,9 +1244,9 @@ class PluginManager:
         self._records[identity] = record
         return record
 
-    def _require_store(self) -> PluginStore:
+    def _require_store(self) -> PluginPackageStore:
         if self.store is None:
-            raise Rejected(Problem("unsupported", "当前运行环境未启用插件安装存储"))
+            raise Rejected(Problem("unsupported", "当前运行环境未启用 Python 插件包管理"))
         return self.store
 
     def _collect_plugin_dependencies(
@@ -1310,12 +1276,11 @@ class PluginManager:
 
     def _materialize_source(
         self,
-        source_kind: ManagedSourceKind,
+        source_kind: ManagedInstallSource,
         *,
         staging_root: Path,
         **source: Unpack[_SourceOptions],
     ) -> tuple[Path, str | None, str | None, str | None]:
-        store = self._require_store()
         if source_kind == "local":
             directory = source.get("directory")
             if not directory or not directory.strip():
@@ -1325,14 +1290,8 @@ class PluginManager:
                 resolved_abs = resolved.resolve()
             except OSError as exc:
                 raise Rejected(Problem("invalid", "插件源码目录不存在或无法访问")) from exc
-            if (
-                resolved_abs == store.root
-                or store.root.is_relative_to(resolved_abs)
-                or resolved_abs.is_relative_to(store.root)
-            ):
-                raise Rejected(Problem("invalid", "插件源目录不能与工作台安装目录重叠"))
             staged = materialize_local(resolved_abs, staging_root)
-            return staged, None, None, None
+            return staged, str(resolved_abs), None, None
         if source_kind == "zip":
             filename = source.get("filename")
             content_base64 = source.get("content_base64")
@@ -1357,149 +1316,131 @@ class PluginManager:
 
     def preview_install_source(
         self,
-        source_kind: ManagedSourceKind,
+        source_kind: ManagedInstallSource,
         *,
         upgrade_target: str | None = None,
         **source: Unpack[_SourceOptions],
     ) -> LocalInstallPreview:
         """
-        统一预览本地目录、ZIP 或 Git 来源的清单、兼容性、依赖冲突与重复安装状态；不修改运行环境。
+        统一预览本地目录、ZIP 或 Git 来源的 `pyproject.toml` 清单、兼容性、依赖冲突与重复安装状态；不修改虚拟环境。
         """
         store = self._require_store()
-        if source_kind == "local" and upgrade_target is None:
+        existing_deps = {pid: tuple(deps) for pid, deps in self._collect_plugin_dependencies().items()}
+        if source_kind == "local":
             directory = source.get("directory")
             if not directory or not directory.strip():
                 raise Rejected(Problem("invalid", "插件源码目录不能为空"))
             resolved = Path(directory.strip()).expanduser().resolve()
-            manifest_outcome = capture_untrusted(
-                lambda: load_plugin_manifest(resolved, require_matching_dir_name=False)
-            )
-            if manifest_outcome.failure is not None:
-                raise Rejected(Problem("invalid", format_plugin_failure(manifest_outcome.failure)))
-            manifest = manifest_outcome.value
-            assert manifest is not None
-            dep_plan = self._plan_dependencies(manifest.plugin_id, manifest.dependencies)
-            return store.preview_staged(
+            preview, _ = store.preview_source(
                 resolved,
                 source_kind="local",
-                existing_ids=self._existing_installed_versions(),
                 capability_versions=self._capability_versions(),
-                dependency_plan=dep_plan,
-                require_matching_dir_name=False,
+                dependency_manager=self._dependency_manager,
+                existing_dependencies=existing_deps,
+                upgrade_target=upgrade_target,
             )
+            return preview
 
-        staging_root = store.root / f".staging_{uuid4().hex[:12]}"
-        try:
+        with store.staging_area() as staging_root:
             staged, _, _, _ = self._materialize_source(
                 source_kind,
                 staging_root=staging_root,
                 **source,
             )
-            manifest_outcome = capture_untrusted(lambda: load_plugin_manifest(staged))
-            if manifest_outcome.failure is not None:
-                raise Rejected(Problem("invalid", format_plugin_failure(manifest_outcome.failure)))
-            manifest = manifest_outcome.value
-            assert manifest is not None
-            dep_plan = self._plan_dependencies(manifest.plugin_id, manifest.dependencies)
-            return store.preview_staged(
+            preview, _ = store.preview_source(
                 staged,
                 source_kind=source_kind,
-                existing_ids=self._existing_installed_versions(),
                 capability_versions=self._capability_versions(),
+                dependency_manager=self._dependency_manager,
+                existing_dependencies=existing_deps,
                 upgrade_target=upgrade_target,
-                dependency_plan=dep_plan,
             )
-        finally:
-            if staging_root.exists():
-                shutil.rmtree(staging_root, ignore_errors=True)
+            return preview
 
     def install_from_source(
         self,
-        source_kind: ManagedSourceKind,
+        source_kind: ManagedInstallSource,
         **source: Unpack[_SourceOptions],
     ) -> PluginOperationOutcome:
         """
-        通过统一流程从本地目录、ZIP 或 Git 首次安装插件；不自动选用能力，已加载依赖需替换时等待重启。
+        通过标准 Python 包流程从本地目录、ZIP 或 Git 首次安装插件；不自动选用能力，已加载依赖需替换时等待重启。
         """
         store = self._require_store()
-        with self._mutation_lock:
-            staging_root = store.root / f".staging_{uuid4().hex[:12]}"
-            try:
-                staged, source_location, source_ref, commit = self._materialize_source(
-                    source_kind,
-                    staging_root=staging_root,
-                    **source,
+        with self._mutation_lock, store.staging_area() as staging_root:
+            staged, source_location, source_ref, commit = self._materialize_source(
+                source_kind,
+                staging_root=staging_root,
+                **source,
+            )
+            existing_deps = {pid: tuple(deps) for pid, deps in self._collect_plugin_dependencies().items()}
+            preview, dep_plan = store.preview_source(
+                staged,
+                source_kind=source_kind,
+                capability_versions=self._capability_versions(),
+                dependency_manager=self._dependency_manager,
+                existing_dependencies=existing_deps,
+            )
+            if preview.already_installed:
+                raise Rejected(Problem("reference_conflict", "插件已安装，请通过同 ID 升级流程更新版本"))
+            if preview.dependency_conflicts:
+                raise Rejected(Problem("reference_conflict", "；".join(preview.dependency_conflicts)))
+            if not preview.compatible:
+                raise Rejected(Problem("invalid", preview.reason or "插件与当前宿主环境不兼容"))
+
+            manifest = load_plugin_manifest(staged)
+            if dep_plan is not None and dep_plan.restart_required:
+                pending = store.stage_pending_upgrade(
+                    plugin_id=manifest.plugin_id,
+                    operation="install",
+                    manifest=manifest,
+                    staged_directory=staged,
+                    source_kind=source_kind,
+                    source_location=source_location,
+                    source_ref=source_ref,
+                    installed_commit=commit,
+                    dep_plan=dep_plan,
                 )
-                descriptor = store.load_staged_manifest_and_descriptor(
+                joined = "、".join(dep_plan.restart_required)
+                return PluginOperationOutcome(
+                    status="restart_required",
+                    plugin=None,
+                    pending_upgrade=pending,
+                    installed_dependencies=(),
+                    message=f"需要替换已加载的共享依赖（{joined}），已暂存安装包，请点击「重启并完成升级」",
+                )
+
+            applied_deps: tuple[str, ...] = ()
+            if dep_plan is not None and self._dependency_manager is not None:
+                applied_deps = self._dependency_manager.apply_plan(dep_plan)
+
+            try:
+                installed_pkg = store.install_new(
                     staged,
+                    source_kind=source_kind,
+                    source_location=source_location,
+                    source_ref=source_ref,
+                    installed_commit=commit,
                     capability_versions=self._capability_versions(),
                 )
-                manifest = descriptor.manifest
-                prefix = _module_prefix_for(descriptor.plugin_class)
-                if prefix:
-                    cleanup_plugin_modules(prefix)
-
-                existing = self._existing_installed_versions()
-                if manifest.plugin_id in existing or manifest.plugin_id in store.list_entries():
-                    raise Rejected(Problem("reference_conflict", "插件已安装，请通过同 ID 升级流程更新版本"))
-
-                dep_plan = self._plan_dependencies(manifest.plugin_id, manifest.dependencies)
-                if dep_plan is not None and dep_plan.conflicts:
-                    raise Rejected(
-                        Problem("reference_conflict", "；".join(item.message for item in dep_plan.conflicts))
-                    )
-                if dep_plan is not None and dep_plan.restart_required:
-                    pending = store.stage_pending_upgrade(
-                        staged,
-                        manifest,
-                        operation="install",
-                        source_kind=source_kind,
-                        source_location=source_location,
-                        source_ref=source_ref,
-                        installed_commit=commit,
-                        packages=dep_plan.restart_packages,
-                        previous_packages=dep_plan.rollback_versions,
-                    )
-                    joined = "、".join(dep_plan.restart_required)
-                    return PluginOperationOutcome(
-                        status="restart_required",
-                        plugin=None,
-                        pending_upgrade=pending,
-                        installed_dependencies=(),
-                        message=f"需要替换已加载的共享依赖（{joined}），已暂存安装包，请点击「重启并完成升级」",
-                    )
-
-                applied_deps: tuple[str, ...] = ()
-                if dep_plan is not None and self._dependency_manager is not None:
-                    applied_deps = self._dependency_manager.apply_plan(dep_plan)
-
-                try:
-                    final_descriptor, _ = store.commit_install(
-                        staged,
-                        manifest,
-                        source_kind=source_kind,
-                        source_location=source_location,
-                        source_ref=source_ref,
-                        installed_commit=commit,
-                        existing_ids=existing,
-                        capability_versions=self._capability_versions(),
-                    )
-                    with self._lock:
-                        record = self._register_descriptor(final_descriptor, state="unselected")
-                except BaseException:
-                    if applied_deps and dep_plan is not None and self._dependency_manager is not None:
-                        self._dependency_manager.rollback_plan(dep_plan)
-                    raise
-                return PluginOperationOutcome(
-                    status="installed",
-                    plugin=record,
-                    pending_upgrade=None,
-                    installed_dependencies=applied_deps,
-                    message=f"已安装 {record.name} {record.version}，请按需配置并选用能力",
+                descriptor = store.load_descriptor_for_package(
+                    installed_pkg,
+                    capability_versions=self._capability_versions(),
+                    fresh_source=True,
                 )
-            finally:
-                if staging_root.exists():
-                    shutil.rmtree(staging_root, ignore_errors=True)
+                with self._lock:
+                    self._discovered_packages[installed_pkg.plugin_id] = installed_pkg
+                    record = self._register_descriptor(descriptor, state="unselected")
+            except BaseException:
+                if applied_deps and dep_plan is not None and self._dependency_manager is not None:
+                    self._dependency_manager.rollback_plan(dep_plan)
+                raise
+            return PluginOperationOutcome(
+                status="installed",
+                plugin=record,
+                pending_upgrade=None,
+                installed_dependencies=applied_deps,
+                message=f"已安装 {record.name} {record.version}，请按需配置并选用能力",
+            )
 
     def _validate_candidate_config(
         self,
@@ -1674,35 +1615,50 @@ class PluginManager:
     def upgrade_plugin(
         self,
         plugin_id: str,
-        source_kind: ManagedSourceKind,
+        source_kind: ManagedInstallSource,
         **source: Unpack[_SourceOptions],
     ) -> PluginOperationOutcome:
         """
-        以同 `plugin_id` 升级已安装插件；校验配置与选用，失败自动恢复原版本，成功保留单步回退快照。
+        以同 `plugin_id` 升级已安装插件包；校验配置与选用，失败自动恢复原版本，成功保留单步回退快照。
         """
         store = self._require_store()
         with self._mutation_lock:
             with self._lock:
                 current_record = self._records.get(plugin_id)
-            if current_record is None:
+                current_pkg = self._discovered_packages.get(plugin_id)
+            if current_record is None or current_pkg is None:
                 raise Rejected(Problem("not_found", "未找到指定插件"))
-            current_entry = store.list_entries().get(plugin_id)
-            if current_entry is not None and current_entry.source_kind == "dev_source":
-                raise Rejected(Problem("unsupported", "开发者直连源码插件不支持覆盖升级，请先解除登记"))
+            if current_pkg.editable:
+                raise Rejected(
+                    Problem(
+                        "unsupported", "可编辑本地源码插件不支持覆盖升级，请更新源码后手动重载，或先卸载再安装托管包"
+                    )
+                )
 
-            staging_root = store.root / f".staging_{uuid4().hex[:12]}"
-            try:
+            with store.staging_area() as staging_root:
                 staged, source_location, source_ref, commit = self._materialize_source(
                     source_kind,
                     staging_root=staging_root,
                     **source,
                 )
-                staged_descriptor = store.load_staged_manifest_and_descriptor(
-                    staged,
-                    expected_plugin_id=plugin_id,
-                    capability_versions=self._capability_versions(),
+                staged_probe = capture_untrusted(
+                    lambda: load_plugin_descriptor(
+                        staged,
+                        capability_versions=self._capability_versions(),
+                        fresh_source=True,
+                    )
                 )
+                if staged_probe.failure is not None:
+                    raise Rejected(Problem("invalid", format_plugin_failure(staged_probe.failure)))
+                staged_descriptor = staged_probe.value
+                assert staged_descriptor is not None
                 manifest = staged_descriptor.manifest
+                if manifest.plugin_id != plugin_id:
+                    staged_prefix = _module_prefix_for(staged_descriptor.plugin_class)
+                    if staged_prefix:
+                        cleanup_plugin_modules(staged_prefix)
+                    raise Rejected(Problem("reference_conflict", "升级包的 plugin_id 与目标插件不一致"))
+
                 requested_caps = self._selected_capabilities_for(plugin_id)
                 missing_caps = [cap_id for cap_id in requested_caps if cap_id not in manifest.capabilities]
                 staged_prefix = _module_prefix_for(staged_descriptor.plugin_class)
@@ -1731,15 +1687,15 @@ class PluginManager:
                     )
                 if dep_plan is not None and dep_plan.restart_required:
                     pending = store.stage_pending_upgrade(
-                        staged,
-                        manifest,
+                        plugin_id=plugin_id,
                         operation="upgrade",
+                        manifest=manifest,
+                        staged_directory=staged,
                         source_kind=source_kind,
                         source_location=source_location,
                         source_ref=source_ref,
                         installed_commit=commit,
-                        packages=dep_plan.restart_packages,
-                        previous_packages=dep_plan.rollback_versions,
+                        dep_plan=dep_plan,
                     )
                     joined = "、".join(dep_plan.restart_required)
                     return PluginOperationOutcome(
@@ -1765,21 +1721,28 @@ class PluginManager:
                     if dep_plan is not None and self._dependency_manager is not None:
                         applied_deps = self._dependency_manager.apply_plan(dep_plan)
 
-                    with store.prepare_upgrade(
+                    with store.upgrade_installed(
+                        plugin_id,
                         staged,
-                        manifest,
                         source_kind=source_kind,
                         source_location=source_location,
                         source_ref=source_ref,
                         installed_commit=commit,
                         capability_versions=self._capability_versions(),
-                    ) as (final_descriptor, commit_upgrade):
+                    ) as upgraded_pkg:
+                        final_descriptor = store.load_descriptor_for_package(
+                            upgraded_pkg,
+                            capability_versions=self._capability_versions(),
+                            fresh_source=True,
+                        )
                         updated_record, prev_generation = self._swap_descriptor_and_restart(
                             plugin_id,
                             final_descriptor,
-                            commit=commit_upgrade,
+                            commit=lambda _epoch: None,
                             switch_already_paused=switch_paused,
                         )
+                        with self._lock:
+                            self._discovered_packages[plugin_id] = upgraded_pkg
                 except BaseException:
                     if final_descriptor is not None:
                         prefix = _module_prefix_for(final_descriptor.plugin_class)
@@ -1790,9 +1753,6 @@ class PluginManager:
                     if switch_paused:
                         self._run_on_switch_abort(plan)
                     raise
-            finally:
-                if staging_root.exists():
-                    shutil.rmtree(staging_root, ignore_errors=True)
             if prev_generation is not None:
                 self._retire_generation(prev_generation)
         return PluginOperationOutcome(
@@ -1805,41 +1765,30 @@ class PluginManager:
 
     def rollback_plugin(self, plugin_id: str) -> PluginOperationOutcome:
         """
-        手动回退插件至保留的上一可用版本；沿用当前有效凭据，绝不恢复用户已删除的敏感项。
+        手动回退插件包至保留的上一可用版本快照；沿用当前有效凭据，绝不恢复用户已删除的敏感项。
         """
         store = self._require_store()
         with self._mutation_lock:
-            rollback_desc = store.load_rollback_descriptor(
-                plugin_id,
-                capability_versions=self._capability_versions(),
-            )
-            requested_caps = self._selected_capabilities_for(plugin_id)
-            config_ok, _, _ = self._validate_candidate_config(
-                plugin_id,
-                rollback_desc.plugin_class,
-                validate_config_fields(rollback_desc.plugin_class.config_fields()),
-                requested_caps,
-            )
-            rb_prefix = _module_prefix_for(rollback_desc.plugin_class)
-            if rb_prefix:
-                cleanup_plugin_modules(rb_prefix)
-            if not config_ok:
-                raise Rejected(Problem("invalid", "当前配置与上一版本不兼容，无法直接回退"))
-
-            with store.prepare_rollback(
-                plugin_id,
-                capability_versions=self._capability_versions(),
-            ) as (final_descriptor, commit_rollback):
+            final_descriptor: PluginDescriptor | None = None
+            with store.rollback_installed(plugin_id) as rolled_pkg:
                 try:
+                    final_descriptor = store.load_descriptor_for_package(
+                        rolled_pkg,
+                        capability_versions=self._capability_versions(),
+                        fresh_source=True,
+                    )
                     updated_record, prev_generation = self._swap_descriptor_and_restart(
                         plugin_id,
                         final_descriptor,
-                        commit=commit_rollback,
+                        commit=lambda _epoch: None,
                     )
+                    with self._lock:
+                        self._discovered_packages[plugin_id] = rolled_pkg
                 except BaseException:
-                    prefix = _module_prefix_for(final_descriptor.plugin_class)
-                    if prefix:
-                        cleanup_plugin_modules(prefix)
+                    if final_descriptor is not None:
+                        prefix = _module_prefix_for(final_descriptor.plugin_class)
+                        if prefix:
+                            cleanup_plugin_modules(prefix)
                     raise
             if prev_generation is not None:
                 self._retire_generation(prev_generation)
@@ -1853,17 +1802,16 @@ class PluginManager:
 
     def uninstall_plugin(self, plugin_id: str, *, delete_config: bool = False) -> tuple[bool, tuple[str, ...], bool]:
         """
-        卸载插件：停用相关能力、解除登记并按需删除配置，保留工作流引用并保护开发者原目录及版本库。
-
-        :return: `(是否已删除配置, 停用的能力标识元组, 是否删除了托管安装文件)`。
+        卸载插件包：停用相关能力、从虚拟环境卸载包并按需删除配置，保留工作流引用。
+        对可编辑本地源码链接仅移除虚拟环境链接，绝不删除原源码目录。
         """
         store = self._require_store()
         prev_generation: _PluginGeneration | None = None
         with self._mutation_lock:
             with self._lock:
                 record = self._records.get(plugin_id)
-                has_store_entry = plugin_id in store.list_entries()
-            if record is None and not has_store_entry:
+                has_pkg = plugin_id in self._discovered_packages
+            if record is None and not has_pkg and store.discover_one(plugin_id) is None:
                 raise Rejected(Problem("not_found", "未找到指定插件"))
 
             selected_caps = self._selected_capabilities_for(plugin_id)
@@ -1900,17 +1848,18 @@ class PluginManager:
                         if self._attached.get(cap_id, {}).get(plugin_id) is prev_generation.attached[cap_id]:
                             self._attached[cap_id].pop(plugin_id, None)
                 self._records.pop(plugin_id, None)
+                self._discovered_packages.pop(plugin_id, None)
                 self._classes.pop(plugin_id, None)
                 self._epochs.pop(plugin_id, None)
                 self._active_configs.pop(plugin_id, None)
                 self._normalized_configs.pop(plugin_id, None)
 
-            _, files_deleted = store.uninstall(plugin_id)
+            removed, was_managed = store.uninstall_installed(plugin_id)
             if selected_caps:
                 self._run_on_switch(plan)
             if prev_generation is not None:
                 self._retire_generation(prev_generation, revoke=True)
-        return config_deleted, selected_caps, files_deleted
+        return config_deleted, selected_caps, (removed and was_managed)
 
     def developer_mode(self) -> bool:
         """
@@ -1926,45 +1875,48 @@ class PluginManager:
 
     def load_developer_source(self, source_directory: Path) -> PluginRecord:
         """
-        开发者模式下直接登记本地源码目录路径，不复制或修改原工作树。
+        开发者模式下以标准可编辑方式（`pip install -e`）链接本机源码目录，不复制或修改原目录。
         """
         store = self._require_store()
         with self._mutation_lock:
-            descriptor, _ = store.register_dev_source(
+            installed_pkg = store.install_editable(
                 source_directory,
-                existing_ids=self._existing_installed_versions(),
                 capability_versions=self._capability_versions(),
             )
+            descriptor = store.load_descriptor_for_package(
+                installed_pkg,
+                capability_versions=self._capability_versions(),
+                fresh_source=True,
+            )
             with self._lock:
+                self._discovered_packages[installed_pkg.plugin_id] = installed_pkg
                 return self._register_descriptor(descriptor, state="unselected")
 
     def reload_plugin_sources(self, plugin_id: str) -> PluginRecord:
         """
-        开发者模式下重新读取 `plugin.toml` 并以全新模块命名空间重载源码与资源，即使版本号相同也生效。
+        开发者模式下重新读取 `pyproject.toml` 并以全新模块命名空间重载源码与资源，即使版本号相同也生效。
         """
         store = self._require_store()
         if not store.developer_mode():
             raise Rejected(Problem("unsupported", "请先开启开发者模式后再执行手动重载"))
         with self._mutation_lock:
-            plugin_dir = store.plugin_directory(plugin_id)
-            if plugin_dir is None or not plugin_dir.is_dir():
-                raise Rejected(Problem("not_found", "未找到可重载的插件源码目录"))
-            entry = store.list_entries().get(plugin_id)
-            strict_dir_name = entry is None or entry.source_kind != "dev_source"
             importlib.invalidate_caches()
-            new_descriptor = store.load_staged_manifest_and_descriptor(
-                plugin_dir,
-                expected_plugin_id=plugin_id,
+            pkg = store.discover_one(plugin_id)
+            if pkg is None:
+                raise Rejected(Problem("not_found", "未找到可重载的已安装插件包"))
+            new_descriptor = store.load_descriptor_for_package(
+                pkg,
                 capability_versions=self._capability_versions(),
                 fresh_source=True,
-                require_matching_dir_name=strict_dir_name,
             )
             try:
                 updated_record, prev_generation = self._swap_descriptor_and_restart(
                     plugin_id,
                     new_descriptor,
-                    commit=partial(store.record_reload, plugin_id),
+                    commit=lambda _epoch: None,
                 )
+                with self._lock:
+                    self._discovered_packages[plugin_id] = pkg
             except BaseException:
                 prefix = _module_prefix_for(new_descriptor.plugin_class)
                 if prefix:
@@ -1976,32 +1928,35 @@ class PluginManager:
 
     def check_git_updates(self) -> dict[str, GitUpdateInfo | None]:
         """
-        自动检查全部已安装 Git 来源插件的远端语义化版本标签更新；仅记录更新提示，不自动升级。
+        检查全部绑定了上游 Git 仓库地址的已安装插件的新版本标签；仅记录更新提示，不自动升级。
         """
         store = self._require_store()
         results: dict[str, GitUpdateInfo | None] = {}
-        checked_at = self.clock.now().isoformat()
-        for plugin_id, entry in sorted(store.list_entries().items()):
-            if entry.source_kind != "git" or not entry.source_location:
+        packages = store.discover()
+        for pkg in packages:
+            if not pkg.repository_url:
                 continue
+            current_version = pkg.manifest.version if pkg.manifest is not None else pkg.distribution.version
             outcome = capture_untrusted(
-                lambda url=entry.source_location, ver=entry.version: find_latest_git_update(self._git_runner, url, ver),
-                on_failure=_exception_recorder("plugin.git_update_check_failed", plugin_id=plugin_id),
+                lambda url=pkg.repository_url, ver=current_version: find_latest_git_update(self._git_runner, url, ver),
+                on_failure=_exception_recorder("plugin.git_update_check_failed", plugin_id=pkg.plugin_id),
             )
             if outcome.failure is not None:
-                results[plugin_id] = None
+                results[pkg.plugin_id] = None
                 continue
-            store.record_git_update(plugin_id, outcome.value, checked_at)
-            results[plugin_id] = outcome.value
+            store.record_git_update(pkg.plugin_id, outcome.value)
+            results[pkg.plugin_id] = outcome.value
+        refreshed = {pkg.plugin_id: pkg for pkg in store.discover()}
+        with self._lock:
+            self._discovered_packages.update(refreshed)
         return results
 
-    def store_entry(self, plugin_id: str) -> InstalledPluginEntry | None:
+    def discovered_package(self, plugin_id: str) -> DiscoveredPackage | None:
         """
-        返回指定插件在工作台共享安装登记表中的记录；未登记时返回 None。
+        返回指定插件的已安装 Python 包发现信息；内存替身模式返回 None。
         """
-        if self.store is None:
-            return None
-        return self.store.list_entries().get(plugin_id)
+        with self._lock:
+            return self._discovered_packages.get(plugin_id)
 
     def has_rollback(self, plugin_id: str) -> bool:
         """
@@ -2138,79 +2093,6 @@ class PluginManager:
                 with logger.bind(plugin_id=plugin_id):
                     self._activate_plugin_on_start(plugin_id, record, tuple(requested))
                     logger.info("plugin.activated", status=self._records[plugin_id].state)
-
-            if self.store is not None:
-                for plugin_id, entry in tuple(self.store.list_entries().items()):
-                    if not entry.verify_after_restart:
-                        continue
-                    current = self._records.get(plugin_id)
-                    if current is not None and current.state in ("available", "pending_config", "unselected"):
-                        self.store.mark_restart_verified(plugin_id)
-                        continue
-                    if entry.previous_packages and self._dependency_manager is not None:
-                        self._dependency_manager.restore_packages(entry.previous_packages)
-                    if self.store.has_rollback(plugin_id):
-                        prev_entry = (
-                            InstalledPluginEntry(
-                                plugin_id=plugin_id,
-                                version=entry.previous_version,
-                                source_kind=entry.previous_source_kind or entry.source_kind,
-                                installed_at=entry.installed_at,
-                                source_location=entry.previous_source_location,
-                                source_ref=entry.previous_source_ref,
-                                installed_commit=entry.previous_commit,
-                            )
-                            if entry.previous_version
-                            else None
-                        )
-                        restored = self.store.restore_previous_version(plugin_id, prev_entry)
-                        if restored:
-                            self.store.record_upgrade_notice(
-                                plugin_id,
-                                entry.version,
-                                f"重启后新版本 {entry.version} 启动或加载失败，已自动回退至上一可用版本",
-                            )
-                            restored_dir = self.store.plugin_directory(plugin_id)
-                            if restored_dir is not None:
-                                self._discover_directory(restored_dir, registry_id=plugin_id)
-                                requested = selected_by_plugin.get(plugin_id, [])
-                                if requested and plugin_id in self._classes:
-                                    self._activate_plugin_on_start(
-                                        plugin_id, self._records[plugin_id], tuple(requested)
-                                    )
-                    else:
-                        self.store.uninstall(plugin_id)
-                        self.store.record_upgrade_notice(
-                            plugin_id,
-                            entry.version,
-                            f"重启后新安装的插件 {entry.version} 启动或加载失败，已自动清理",
-                        )
-                        self._classes.pop(plugin_id, None)
-                        self._epochs.pop(plugin_id, None)
-                        requested = selected_by_plugin.get(plugin_id, [])
-                        if requested:
-                            self._records[plugin_id] = PluginRecord(
-                                plugin_id=plugin_id,
-                                name=plugin_id,
-                                version=None,
-                                framework_version=None,
-                                state="not_found",
-                                reason=f"重启后新安装的插件 {entry.version} 启动或加载失败，已自动清理",
-                                dependencies=(),
-                                fields=(),
-                                capabilities={
-                                    cap_id: CapabilityStatus(
-                                        capability_id=cap_id,
-                                        declared_version=None,
-                                        state="unavailable",
-                                        selected=True,
-                                        reason="重启后新安装的插件加载或启动失败，已自动清理",
-                                    )
-                                    for cap_id in requested
-                                },
-                            )
-                        else:
-                            self._records.pop(plugin_id, None)
 
     def _build_candidate(
         self,

@@ -80,7 +80,7 @@ class Plugin(ABC):
     插件目录 `__init__.py` 导出的插件容器基类。
 
     构造函数只保存配置和上下文，不连接外部系统或导入重型依赖；
-    静态元数据统一由同目录 `plugin.toml` 声明，资源申请放在 `start()`，按能力返回能力对象，释放放在 `close()`。
+    静态元数据统一由根目录 `pyproject.toml` 声明，资源申请放在 `start()`，按能力返回能力对象，释放放在 `close()`。
     """
 
     def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:

@@ -203,11 +203,11 @@ export const CAPABILITY_PLUGIN_STATE: Record<CapabilitySummaryView["plugin_state
 };
 
 export const PLUGIN_SOURCE_LABEL: Record<NonNullable<PluginView["source_kind"]>, string> = {
-  local: "本地安装",
-  zip: "ZIP 包",
   git: "Git 仓库",
-  dev_source: "源码直连",
-  directory: "目录发现",
+  zip: "ZIP 包",
+  local: "本地安装",
+  editable: "本地源码",
+  package: "Python 包",
   memory: "内存替身",
 };
 

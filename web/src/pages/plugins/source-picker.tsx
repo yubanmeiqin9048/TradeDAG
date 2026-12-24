@@ -179,7 +179,7 @@ export function ZipFileDropzone({
               <span className="text-xs font-medium text-foreground">
                 {dragging ? "松开以导入此 ZIP 文件" : "点击选择或拖拽 .zip 安装包"}
               </span>
-              <span className="text-2xs text-faint">须包含框架 v2 的 plugin.toml 清单</span>
+              <span className="text-2xs text-faint">须包含声明 [tool.tradedag] 的 pyproject.toml</span>
             </div>
           </label>
         )}
@@ -311,7 +311,7 @@ export function PluginSourceFields({
               onChange={(event) => onDirectoryChange(event.target.value)}
             />
             <p className="text-2xs leading-relaxed text-faint">
-              目录须包含框架 v2 的 plugin.toml 且目录名与 plugin_id 一致。
+              目录须包含标准 pyproject.toml（声明 [tool.tradedag] 与 tradedag.plugins 入口点）。
             </p>
           </div>
 
@@ -355,8 +355,8 @@ export function PluginSourceFields({
               </div>
               <p className="text-2xs leading-relaxed text-faint">
                 {localMode === "dev_source"
-                  ? "直接加载原目录供开发调试，保护原源码与 .git 版本库，不复制也不删除。"
-                  : "复制源码到工作台共享插件目录，后续可统一升级与回退。"}
+                  ? "以可编辑方式（pip install -e）链接原目录供开发调试，卸载仅移除链接，不修改本地目录。"
+                  : "构建并安装为项目虚拟环境中的标准 Python 插件包，支持统一升级与回退。"}
               </p>
             </div>
           )}

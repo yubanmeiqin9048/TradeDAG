@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tradedag-demo-market"
+version = "1.0.0"
+requires-python = ">=3.14"
+dependencies = []
+
+[project.entry-points."tradedag.plugins"]
+demo = "tradedag_demo_market:Plugin"
+
+[tool.tradedag]
+plugin_id = "demo"
+name = "行情来源开发示例（离线）"
+framework_version = 2
+
+[tool.tradedag.capabilities]
+market = 3
+
+[tool.setuptools]
+packages = ["tradedag_demo_market"]
+
+[tool.setuptools.package-dir]
+tradedag_demo_market = "."

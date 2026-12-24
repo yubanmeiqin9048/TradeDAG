@@ -80,15 +80,16 @@ export function PluginUpgradeDialog({
       }
       return;
     }
-    if (plugin.source_kind === "git") {
+    const repo = plugin.repository_url ?? (plugin.source_kind === "git" ? plugin.source_location : null);
+    if (repo) {
       setSourceTab("git");
-      setRepoUrl(plugin.source_location ?? "");
+      setRepoUrl(repo);
       setGitRef(plugin.latest_tag ?? plugin.source_ref ?? "main");
       setDirectory("");
       setZipFile(null);
     } else if (plugin.source_kind === "local") {
       setSourceTab("local");
-      setDirectory("");
+      setDirectory(plugin.source_location ?? "");
       setRepoUrl("");
       setGitRef("");
       setZipFile(null);

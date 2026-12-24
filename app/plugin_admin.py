@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from app.plugin_api.terminal import TERMINAL_CAPABILITY_ID
-from app.plugin_store import LocalInstallPreview, PendingPluginUpgrade, UpgradeNotice
+from app.plugin_packages import LocalInstallPreview, PendingPluginUpgrade, UpgradeNotice
 from app.plugins import CapabilitySpec, PluginManager, PluginOperationOutcome, PluginRecord
 from contracts.common import Problem, Rejected
 from contracts.workbench import (
@@ -102,31 +102,29 @@ class PluginAdmin:
             for cap_id in ordered_ids
             for status in (record.capabilities[cap_id],)
         )
-        entry = self.manager.store_entry(record.plugin_id)
+        pkg = self.manager.discovered_package(record.plugin_id)
         dev_mode = self.manager.developer_mode()
-        source_kind: Literal["local", "zip", "git", "dev_source", "directory", "memory"]
-        if entry is not None:
-            source_kind = entry.source_kind
+        source_kind: Literal["git", "zip", "local", "editable", "package", "memory"]
+        if pkg is not None:
+            source_kind = pkg.source_kind
         elif self.manager.store is None:
             source_kind = "memory"
         else:
-            source_kind = "directory"
+            source_kind = "package"
+
         source_location: str | None = None
-        if source_kind == "git" and entry is not None:
-            source_location = entry.source_location
-        elif dev_mode:
-            if entry is not None and entry.source_location:
-                source_location = entry.source_location
-            elif self.manager.store is not None:
-                located = self.manager.store.plugin_directory(record.plugin_id)
-                source_location = str(located) if located is not None else None
-        checked_at = (
-            datetime.fromisoformat(entry.update_checked_at) if entry is not None and entry.update_checked_at else None
-        )
-        is_managed = source_kind in ("local", "zip", "git")
+        if pkg is not None and (pkg.source_kind == "git" or dev_mode or pkg.editable):
+            source_location = pkg.source_location
+
+        update = pkg.update if pkg is not None else None
+        checked_at = datetime.fromisoformat(update.checked_at) if update is not None and update.checked_at else None
+        rollback = pkg.rollback if pkg is not None else None
+        editable = pkg.editable if pkg is not None else False
+        is_managed = pkg is not None and not editable
         can_reload = dev_mode and self.manager.store is not None and record.state != "not_found"
         return PluginView(
             plugin_id=record.plugin_id,
+            package_name=pkg.package_name if pkg is not None else None,
             name=record.name,
             version=record.version,
             framework_version=record.framework_version,
@@ -138,12 +136,14 @@ class PluginAdmin:
             capabilities=caps,
             source_kind=source_kind,
             source_location=source_location,
-            source_ref=entry.source_ref if entry is not None else None,
-            installed_commit=entry.installed_commit if entry is not None else None,
-            previous_version=entry.previous_version if entry is not None else None,
+            source_ref=pkg.source_ref if pkg is not None else None,
+            installed_commit=pkg.installed_commit if pkg is not None else None,
+            repository_url=pkg.repository_url if pkg is not None else None,
+            editable=editable,
+            previous_version=rollback.version if rollback is not None else None,
             can_rollback=self.manager.has_rollback(record.plugin_id),
-            latest_version=entry.latest_version if entry is not None else None,
-            latest_tag=entry.latest_tag if entry is not None else None,
+            latest_version=update.latest_version if update is not None else None,
+            latest_tag=update.latest_tag if update is not None else None,
             update_checked_at=checked_at,
             can_reload=can_reload,
             reload_epoch=self.manager.reload_epoch(record.plugin_id),
@@ -171,18 +171,19 @@ class PluginAdmin:
     def _preview_view(self, preview: LocalInstallPreview) -> PluginInstallPreview:
         return PluginInstallPreview(
             plugin_id=preview.plugin_id,
+            package_name=preview.package_name,
             name=preview.name,
             version=preview.version,
             framework_version=preview.framework_version,
             requires_python=preview.requires_python,
             capabilities=tuple(
                 PluginInstallCapabilityView(
-                    capability_id=cap.capability_id,
-                    declared_version=cap.declared_version,
-                    state=cap.state,
-                    reason=cap.reason,
+                    capability_id=cap_id,
+                    declared_version=declared_ver,
+                    state=cap_state,
+                    reason=cap_reason,
                 )
-                for cap in preview.capabilities
+                for cap_id, declared_ver, cap_state, cap_reason in preview.capabilities
             ),
             dependencies=preview.dependencies,
             compatible=preview.compatible,
@@ -456,7 +457,7 @@ class PluginAdmin:
         )
         note = "已同时删除当前数据目录配置" if config_deleted else "已保留当前数据目录配置"
         if not files_deleted:
-            note += "，已保留原源码目录或独立版本库"
+            note += "，已解除虚拟环境链接并保留本地源码目录"
         return PluginUninstallResult(
             plugin_id=plugin_id,
             config_deleted=config_deleted,

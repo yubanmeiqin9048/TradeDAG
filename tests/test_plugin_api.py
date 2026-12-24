@@ -92,31 +92,50 @@ def _write_manifest(
     capabilities: dict[str, int] | None = None,
     dependencies: list[str] | None = None,
     extra: str = "",
-) -> None:
-    plugin_dir.mkdir(parents=True, exist_ok=True)
+    package_name: str | None = None,
+    entry_point: str | None = None,
+    repository_url: str | None = None,
+) -> Path:
+    pkg_mod = f"pkg_{plugin_id.replace('-', '_').replace('.', '_')}"
+    pkg_dir = plugin_dir / pkg_mod
+    pkg_dir.mkdir(parents=True, exist_ok=True)
     caps = {"terminal": 2} if capabilities is None else capabilities
     lines = [
-        f'plugin_id = "{plugin_id}"',
-        f'name = "{name}"',
+        "[project]",
+        f'name = "{package_name or f"tradedag-{plugin_id}"}"',
         f'version = "{version}"',
-        f"framework_version = {framework_version}",
-        f'requires_python = "{requires_python}"',
+        f'requires-python = "{requires_python}"',
     ]
     if dependencies is not None:
         dep_items = ", ".join(f'"{item}"' for item in dependencies)
         lines.append(f"dependencies = [{dep_items}]")
+    if repository_url is not None:
+        lines.extend(["", "[project.urls]", f'Repository = "{repository_url}"'])
+    lines.extend(
+        [
+            "",
+            '[project.entry-points."tradedag.plugins"]',
+            f'{plugin_id} = "{entry_point or f"{pkg_mod}:Plugin"}"',
+            "",
+            "[tool.tradedag]",
+            f'plugin_id = "{plugin_id}"',
+            f'name = "{name}"',
+            f"framework_version = {framework_version}",
+        ]
+    )
     if extra:
         lines.append(extra)
     lines.append("")
-    lines.append("[capabilities]")
+    lines.append("[tool.tradedag.capabilities]")
     for cap_id, cap_ver in caps.items():
         lines.append(f"{cap_id} = {cap_ver}")
     (plugin_dir / PLUGIN_MANIFEST_NAME).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return pkg_dir
 
 
 def test_plugin_api_exports_contracts_and_versions() -> None:
     assert FRAMEWORK_VERSION == 2
-    assert PLUGIN_MANIFEST_NAME == "plugin.toml"
+    assert PLUGIN_MANIFEST_NAME == "pyproject.toml"
     assert TERMINAL_CAPABILITY_ID == "terminal"
     assert TERMINAL_API_VERSION == 2
     for legacy_attr in ("plugin_id", "name", "version", "framework_version", "capabilities", "dependencies"):
@@ -143,12 +162,12 @@ def test_plugin_api_exports_contracts_and_versions() -> None:
 
 
 def test_load_plugin_manifest_validates_strict_v2_schema_without_importing_code(tmp_path: Path) -> None:
-    plugin_dir = tmp_path / "plugins" / "alpha-1_ok"
-    _write_manifest(
+    plugin_dir = tmp_path / "plugins" / "custom-repo-folder"
+    pkg_dir = _write_manifest(
         plugin_dir,
         plugin_id="alpha-1_ok",
         name="Alpha",
-        version="2.1.0-rc.1+build.7",
+        version="2.1.0rc1",
         requires_python=">=3.14,<3.16",
         capabilities={"terminal": 2, "sources": 1},
         dependencies=[
@@ -156,9 +175,10 @@ def test_load_plugin_manifest_validates_strict_v2_schema_without_importing_code(
             "numpy>=2,<3",
             "pkg[extra]~=1.4.2; python_version >= '3.14' and os_name != 'java'",
         ],
+        repository_url="https://user:secret@github.com/org/alpha.git",
     )
     import_marker = tmp_path / "imported.txt"
-    (plugin_dir / "__init__.py").write_text(
+    (pkg_dir / "__init__.py").write_text(
         f'from pathlib import Path\nPath({str(import_marker)!r}).write_text("yes", encoding="utf-8")\n',
         encoding="utf-8",
     )
@@ -166,12 +186,15 @@ def test_load_plugin_manifest_validates_strict_v2_schema_without_importing_code(
     manifest = load_plugin_manifest(plugin_dir)
     assert manifest.plugin_id == "alpha-1_ok"
     assert manifest.name == "Alpha"
-    assert manifest.version == "2.1.0-rc.1+build.7"
+    assert manifest.version == "2.1.0rc1"
+    assert manifest.package_name == "tradedag-alpha-1_ok"
+    assert manifest.entry_point == "pkg_alpha_1_ok:Plugin"
+    assert manifest.repository_url == "https://github.com/org/alpha.git"
     assert manifest.framework_version == 2
     assert manifest.requires_python == ">=3.14,<3.16"
     assert dict(manifest.capabilities) == {"terminal": 2, "sources": 1}
     assert len(manifest.dependencies) == 3
-    validate_manifest(manifest, expected_plugin_id="alpha-1_ok", python_version=(3, 14, 10))
+    validate_manifest(manifest, python_version=(3, 14, 10))
     assert not import_marker.exists()
 
     with pytest.raises(PluginIncompatibleError):
@@ -188,11 +211,11 @@ def test_load_plugin_manifest_validates_strict_v2_schema_without_importing_code(
         f'from pathlib import Path\nPath({str(legacy_marker)!r}).write_text("imported", encoding="utf-8")\n',
         encoding="utf-8",
     )
-    with pytest.raises(PluginLoadError, match="plugin.toml"):
+    with pytest.raises(PluginLoadError, match="pyproject.toml"):
         load_plugin_manifest(legacy_dir)
     ok_legacy, msg_legacy = check_plugin(legacy_dir)
     assert ok_legacy is False
-    assert "plugin.toml" in msg_legacy
+    assert "pyproject.toml" in msg_legacy
     assert not legacy_marker.exists()
 
     unknown_key_dir = tmp_path / "plugins" / "extra_key"
@@ -200,10 +223,10 @@ def test_load_plugin_manifest_validates_strict_v2_schema_without_importing_code(
     with pytest.raises(PluginLoadError):
         load_plugin_manifest(unknown_key_dir)
 
-    bad_semver_dir = tmp_path / "plugins" / "bad_ver"
-    _write_manifest(bad_semver_dir, plugin_id="bad_ver", version="01.2.3")
+    bad_ver_dir = tmp_path / "plugins" / "bad_ver"
+    _write_manifest(bad_ver_dir, plugin_id="bad_ver", version="not-a-version")
     with pytest.raises(PluginLoadError):
-        load_plugin_manifest(bad_semver_dir)
+        load_plugin_manifest(bad_ver_dir)
 
     bad_id_dir = tmp_path / "plugins" / "bad.id"
     _write_manifest(bad_id_dir, plugin_id="bad.id")
@@ -223,8 +246,10 @@ def test_load_plugin_manifest_validates_strict_v2_schema_without_importing_code(
     bool_fw_dir = tmp_path / "plugins" / "bool_fw"
     bool_fw_dir.mkdir(parents=True)
     (bool_fw_dir / PLUGIN_MANIFEST_NAME).write_text(
-        'plugin_id = "bool_fw"\nname = "Bool"\nversion = "1.0.0"\n'
-        'framework_version = true\nrequires_python = ">=3.14"\n\n[capabilities]\nterminal = 2\n',
+        '[project]\nname = "tradedag-bool"\nversion = "1.0.0"\nrequires-python = ">=3.14"\n'
+        '[project.entry-points."tradedag.plugins"]\nbool_fw = "pkg_bool:Plugin"\n'
+        '[tool.tradedag]\nplugin_id = "bool_fw"\nname = "Bool"\n'
+        "framework_version = true\n\n[tool.tradedag.capabilities]\nterminal = 2\n",
         encoding="utf-8",
     )
     with pytest.raises(PluginLoadError):
@@ -263,7 +288,7 @@ def test_secret_field_cannot_declare_default() -> None:
 
 def test_load_plugin_and_offline_check_never_call_start(tmp_path: Path) -> None:
     plugin_dir = tmp_path / "plugins" / "alpha"
-    _write_manifest(
+    pkg_dir = _write_manifest(
         plugin_dir,
         plugin_id="alpha",
         name="Alpha",
@@ -271,7 +296,7 @@ def test_load_plugin_and_offline_check_never_call_start(tmp_path: Path) -> None:
         capabilities={"terminal": 2},
     )
     marker = tmp_path / "started.txt"
-    (plugin_dir / "__init__.py").write_text(
+    (pkg_dir / "__init__.py").write_text(
         f"""from pathlib import Path
 from app.plugin_api import ConfigField, ConfigValue, Plugin
 
@@ -316,7 +341,7 @@ class Plugin(Plugin):
 
 def test_load_plugin_distinguishes_framework_incompatibility_from_load_error(tmp_path: Path) -> None:
     plugin_dir = tmp_path / "plugins" / "old_fw"
-    _write_manifest(
+    pkg_dir = _write_manifest(
         plugin_dir,
         plugin_id="old_fw",
         name="Old",
@@ -325,7 +350,7 @@ def test_load_plugin_distinguishes_framework_incompatibility_from_load_error(tmp
         capabilities={"terminal": 2},
     )
     import_marker = tmp_path / "old_fw_imported.txt"
-    (plugin_dir / "__init__.py").write_text(
+    (pkg_dir / "__init__.py").write_text(
         f'from pathlib import Path\nPath({str(import_marker)!r}).write_text("imported", encoding="utf-8")\n',
         encoding="utf-8",
     )
@@ -467,14 +492,14 @@ def test_sources_capability_api_cli_and_default_registry(tmp_path: Path) -> None
     assert closed.value.problem.code == "read_failed"
 
     plugin_dir = tmp_path / "plugins" / "demo_src"
-    _write_manifest(
+    pkg_dir = _write_manifest(
         plugin_dir,
         plugin_id="demo_src",
         name="示例来源",
         version="1.0.0",
         capabilities={SOURCES_CAPABILITY_ID: SOURCES_API_VERSION},
     )
-    (plugin_dir / "__init__.py").write_text(
+    (pkg_dir / "__init__.py").write_text(
         """from app.plugin_api import ConfigField, ConfigValue, Plugin
 
 class Plugin(Plugin):
@@ -522,14 +547,14 @@ def test_market_capability_exports_and_cli_check(tmp_path: Path) -> None:
     } <= set(MarketCapability.__abstractmethods__)
 
     good_dir = tmp_path / "plugins" / "quote_demo"
-    _write_manifest(
+    good_pkg = _write_manifest(
         good_dir,
         plugin_id="quote_demo",
         name="行情演示",
         version="1.0.0",
         capabilities={MARKET_CAPABILITY_ID: MARKET_API_VERSION},
     )
-    (good_dir / "__init__.py").write_text(
+    (good_pkg / "__init__.py").write_text(
         """from app.plugin_api import ConfigField, ConfigValue, Plugin
 
 class Plugin(Plugin):
@@ -555,14 +580,14 @@ class Plugin(Plugin):
     assert cli_main(["check", str(good_dir)]) == 0
 
     bad_dir = tmp_path / "plugins" / "quote_old"
-    _write_manifest(
+    bad_pkg = _write_manifest(
         bad_dir,
         plugin_id="quote_old",
         name="旧行情",
         version="1.0.0",
         capabilities={"market": 99},
     )
-    (bad_dir / "__init__.py").write_text(
+    (bad_pkg / "__init__.py").write_text(
         """from app.plugin_api import ConfigField, ConfigValue, Plugin
 
 class Plugin(Plugin):

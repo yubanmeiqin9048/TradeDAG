@@ -8838,14 +8838,20 @@ export interface components {
         };
         /**
          * PluginInstallPreview
-         * @description 插件安装或升级前的静态清单、兼容性与依赖核验结果；不写入安装目录也不调用 start()。
+         * @description 插件安装或升级前的静态清单、兼容性与依赖核验结果；不修改虚拟环境也不调用 start()。
          */
         PluginInstallPreview: {
             /**
              * Plugin Id
-             * @description plugin.toml 声明的插件唯一标识
+             * @description pyproject.toml 声明的插件唯一标识
              */
             plugin_id: string;
+            /**
+             * Package Name
+             * @description Python 发行版包名（[project].name）
+             * @default
+             */
+            package_name: string;
             /**
              * Name
              * @description 插件展示名称
@@ -8853,7 +8859,7 @@ export interface components {
             name: string;
             /**
              * Version
-             * @description plugin.toml 声明的语义化版本号
+             * @description pyproject.toml 声明的版本号
              */
             version: string;
             /**
@@ -8863,7 +8869,7 @@ export interface components {
             framework_version: number;
             /**
              * Requires Python
-             * @description plugin.toml 声明的 Python 版本要求
+             * @description pyproject.toml 声明的 Python 版本要求
              */
             requires_python: string;
             /**
@@ -8883,12 +8889,12 @@ export interface components {
             compatible: boolean;
             /**
              * Already Installed
-             * @description 工作台是否已安装同 plugin_id 的插件
+             * @description 当前环境是否已安装同 plugin_id 的插件包
              */
             already_installed: boolean;
             /**
              * Installed Version
-             * @description 已安装版本的语义化版本号；未安装或未知时为空
+             * @description 已安装版本号；未安装或未知时为空
              */
             installed_version: string | null;
             /**
@@ -8907,7 +8913,7 @@ export interface components {
              * @default local
              * @enum {string}
              */
-            source_kind: "local" | "zip" | "git" | "dev_source";
+            source_kind: "local" | "zip" | "git";
             /**
              * Dependency Conflicts
              * @description 联合依赖检查发现的冲突说明列表
@@ -9051,14 +9057,19 @@ export interface components {
         };
         /**
          * PluginView
-         * @description 通用插件目录中的单个插件快照；状态仅反映加载与启动结果，不代表外部服务可达。
+         * @description 通用插件目录中的单个已安装 Python 插件包快照；状态仅反映加载与启动结果，不代表外部服务可达。
          */
         PluginView: {
             /**
              * Plugin Id
-             * @description plugin.toml 声明的插件唯一标识
+             * @description pyproject.toml [tool.tradedag] 声明的插件唯一标识
              */
             plugin_id: string;
+            /**
+             * Package Name
+             * @description Python 发行版包名（[project].name）
+             */
+            package_name?: string | null;
             /**
              * Name
              * @description 插件展示名称
@@ -9066,7 +9077,7 @@ export interface components {
             name: string;
             /**
              * Version
-             * @description plugin.toml 声明的语义化版本号；无法加载或未发现时为空
+             * @description pyproject.toml 声明的版本号；无法加载或未发现时为空
              */
             version: string | null;
             /**
@@ -9076,7 +9087,7 @@ export interface components {
             framework_version: number | null;
             /**
              * Requires Python
-             * @description plugin.toml 声明的 Python 版本要求；无法解析或未发现时为空
+             * @description pyproject.toml 声明的 Python 版本要求；无法解析或未发现时为空
              */
             requires_python?: string | null;
             /**
@@ -9092,7 +9103,7 @@ export interface components {
             reason: string | null;
             /**
              * Dependencies
-             * @description 插件声明的第三方依赖列表，仅作安装提示
+             * @description 插件声明的第三方依赖列表
              */
             dependencies: string[];
             /**
@@ -9107,14 +9118,14 @@ export interface components {
             capabilities: components["schemas"]["PluginCapabilityView"][];
             /**
              * Source Kind
-             * @description 插件安装来源类型；dev_source 表示开发者模式直连本地源码
-             * @default directory
+             * @description 插件包安装来源类型；editable 表示可编辑本地源码链接（pip install -e）
+             * @default package
              * @enum {string}
              */
-            source_kind: "local" | "zip" | "git" | "dev_source" | "directory" | "memory";
+            source_kind: "git" | "zip" | "local" | "editable" | "package" | "memory";
             /**
              * Source Location
-             * @description Git 脱敏仓库地址，或开启开发者模式时展示的源码路径
+             * @description Git 脱敏仓库地址，或开启开发者模式/本地源码时展示的路径
              */
             source_location?: string | null;
             /**
@@ -9128,8 +9139,19 @@ export interface components {
              */
             installed_commit?: string | null;
             /**
+             * Repository Url
+             * @description 自动绑定的上游 Git 仓库地址（来自 Git 安装源或 pyproject.toml [project.urls].Repository）
+             */
+            repository_url?: string | null;
+            /**
+             * Editable
+             * @description 是否为可编辑本地源码链接（卸载仅解除链接，不删原目录）
+             * @default false
+             */
+            editable: boolean;
+            /**
              * Previous Version
-             * @description 可回退的上一可用语义化版本号
+             * @description 可回退的上一可用版本号
              */
             previous_version?: string | null;
             /**
@@ -9140,17 +9162,17 @@ export interface components {
             can_rollback: boolean;
             /**
              * Latest Version
-             * @description Git 自动检查到的更高可用版本号
+             * @description 自动检查到的更高可用版本号
              */
             latest_version?: string | null;
             /**
              * Latest Tag
-             * @description Git 自动检查到的最新可用标签名
+             * @description 自动检查到的最新可用标签名
              */
             latest_tag?: string | null;
             /**
              * Update Checked At
-             * @description 最近一次检查 Git 更新的时间
+             * @description 最近一次检查上游更新的时间
              */
             update_checked_at?: string | null;
             /**
@@ -9167,7 +9189,7 @@ export interface components {
             reload_epoch: number;
             /**
              * Is Managed
-             * @description 是否由工作台托管安装文件；直连源码与独立版本库受保护
+             * @description 是否由工作台托管安装（非可编辑本地源码且非内存替身）
              * @default false
              */
             is_managed: boolean;

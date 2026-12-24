@@ -22,14 +22,20 @@ from contracts.common import Rejected
 
 
 def _manifest_text(plugin_id: str = "demo_pkg", version: str = "1.0.0") -> str:
+    pkg_mod = f"pkg_{plugin_id.replace('-', '_')}"
     return (
+        "[project]\n"
+        f'name = "tradedag-{plugin_id}"\n'
+        f'version = "{version}"\n'
+        'requires-python = ">=3.14"\n'
+        "dependencies = []\n\n"
+        '[project.entry-points."tradedag.plugins"]\n'
+        f'{plugin_id} = "{pkg_mod}:Plugin"\n\n'
+        "[tool.tradedag]\n"
         f'plugin_id = "{plugin_id}"\n'
         f'name = "示例 {plugin_id}"\n'
-        f'version = "{version}"\n'
-        "framework_version = 2\n"
-        'requires_python = ">=3.14"\n'
-        "dependencies = []\n\n"
-        "[capabilities]\n"
+        "framework_version = 2\n\n"
+        "[tool.tradedag.capabilities]\n"
         "sources = 1\n"
     )
 
@@ -52,7 +58,7 @@ def test_materialize_zip_supports_flat_and_single_wrapper_directory(tmp_path: Pa
     flat_zip = _build_zip(
         {
             PLUGIN_MANIFEST_NAME: _manifest_text("flat_pkg", "1.0.0").encode("utf-8"),
-            "__init__.py": b"x = 1\n",
+            "pkg_flat_pkg/__init__.py": b"x = 1\n",
             "assets/info.txt": b"flat-asset",
         }
     )
@@ -64,7 +70,7 @@ def test_materialize_zip_supports_flat_and_single_wrapper_directory(tmp_path: Pa
     wrapped_zip = _build_zip(
         {
             f"tradedag-wrap_pkg-1.1.0/{PLUGIN_MANIFEST_NAME}": _manifest_text("wrap_pkg", "1.1.0").encode("utf-8"),
-            "tradedag-wrap_pkg-1.1.0/__init__.py": b"x = 2\n",
+            "tradedag-wrap_pkg-1.1.0/pkg_wrap_pkg/__init__.py": b"x = 2\n",
             "__MACOSX/._junk": b"junk",
         }
     )
@@ -84,7 +90,7 @@ def test_materialize_zip_rejects_traversal_symlink_missing_manifest_and_oversize
             "link.txt": (b"../outside", stat.S_IFLNK | 0o777),
         }
     )
-    missing_manifest = _build_zip({"__init__.py": b"x = 1\n"})
+    missing_manifest = _build_zip({"pkg_demo/__init__.py": b"x = 1\n"})
     valid_zip = _build_zip(
         {
             PLUGIN_MANIFEST_NAME: _manifest_text().encode("utf-8"),
@@ -112,20 +118,16 @@ def test_materialize_zip_rejects_traversal_symlink_missing_manifest_and_oversize
 
 def test_materialize_local_copies_cleanly_and_rejects_symlinks(tmp_path: Path) -> None:
     src = tmp_path / "src" / "tradedag-local_pkg"
-    src.mkdir(parents=True)
+    (src / "pkg_local_pkg").mkdir(parents=True)
     (src / PLUGIN_MANIFEST_NAME).write_text(_manifest_text("local_pkg"), encoding="utf-8")
-    (src / "__init__.py").write_text("x = 1\n", encoding="utf-8")
-    (src / ".git").mkdir()
-    (src / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (src / "pkg_local_pkg" / "__init__.py").write_text("x = 1\n", encoding="utf-8")
     (src / "__pycache__").mkdir()
     (src / "__pycache__" / "a.pyc").write_bytes(b"pyc")
 
     staged = materialize_local(src, tmp_path / "staging")
     assert staged.name == "local_pkg"
     assert (staged / PLUGIN_MANIFEST_NAME).is_file()
-    assert not (staged / ".git").exists()
     assert not (staged / "__pycache__").exists()
-    assert (src / ".git" / "HEAD").is_file()
 
     target = tmp_path / "outside.txt"
     target.write_text("secret", encoding="utf-8")
@@ -174,7 +176,7 @@ def test_compare_semver_and_find_latest_git_update_respects_prerelease_rules() -
 def test_subprocess_git_runner_installs_branch_and_tag_and_checks_updates(tmp_path: Path) -> None:
     work = tmp_path / "upstream_work"
     bare = tmp_path / "upstream.git"
-    work.mkdir()
+    (work / "pkg_git_pkg").mkdir(parents=True)
 
     def git(*args: str, cwd: Path = work) -> str:
         result = subprocess.run(
@@ -191,14 +193,14 @@ def test_subprocess_git_runner_installs_branch_and_tag_and_checks_updates(tmp_pa
     git("config", "user.email", "test@example.invalid")
     git("config", "user.name", "Test Author")
     (work / PLUGIN_MANIFEST_NAME).write_text(_manifest_text("git_pkg", "1.0.0"), encoding="utf-8")
-    (work / "__init__.py").write_text("VER = '1.0.0'\n", encoding="utf-8")
+    (work / "pkg_git_pkg" / "__init__.py").write_text("VER = '1.0.0'\n", encoding="utf-8")
     git("add", ".")
     git("commit", "-m", "v1.0.0")
     git("tag", "-a", "v1.0.0", "-m", "release 1.0.0")
     v1_commit = git("rev-parse", "HEAD")
 
     (work / PLUGIN_MANIFEST_NAME).write_text(_manifest_text("git_pkg", "1.1.0"), encoding="utf-8")
-    (work / "__init__.py").write_text("VER = '1.1.0'\n", encoding="utf-8")
+    (work / "pkg_git_pkg" / "__init__.py").write_text("VER = '1.1.0'\n", encoding="utf-8")
     git("add", ".")
     git("commit", "-m", "v1.1.0")
     git("tag", "-a", "v1.1.0", "-m", "release 1.1.0")
@@ -211,8 +213,7 @@ def test_subprocess_git_runner_installs_branch_and_tag_and_checks_updates(tmp_pa
     staged_tag, commit_v1 = materialize_git(runner, bare.as_uri(), "v1.0.0", tmp_path / "stage_tag")
     assert staged_tag.name == "git_pkg"
     assert commit_v1 == v1_commit
-    assert not (staged_tag / ".git").exists()
-    assert "1.0.0" in (staged_tag / "__init__.py").read_text(encoding="utf-8")
+    assert "1.0.0" in (staged_tag / "pkg_git_pkg" / "__init__.py").read_text(encoding="utf-8")
 
     update = find_latest_git_update(runner, bare.as_uri(), "1.0.0")
     assert update is not None
@@ -223,7 +224,7 @@ def test_subprocess_git_runner_installs_branch_and_tag_and_checks_updates(tmp_pa
     staged_branch, commit_main = materialize_git(runner, bare.as_uri(), "main", tmp_path / "stage_branch")
     assert staged_branch.name == "git_pkg"
     assert commit_main == v2_commit
-    assert "1.1.0" in (staged_branch / "__init__.py").read_text(encoding="utf-8")
+    assert "1.1.0" in (staged_branch / "pkg_git_pkg" / "__init__.py").read_text(encoding="utf-8")
 
     with pytest.raises(Rejected) as bad_url:
         materialize_git(runner, "--upload-pack=evil", "main", tmp_path / "stage_bad")

@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tradedag-demo-terminal"
+version = "2.0.0"
+requires-python = ">=3.14"
+dependencies = []
+
+[project.entry-points."tradedag.plugins"]
+demo = "tradedag_demo_terminal:Plugin"
+
+[tool.tradedag]
+plugin_id = "demo"
+name = "终端开发示例（离线）"
+framework_version = 2
+
+[tool.tradedag.capabilities]
+terminal = 2
+
+[tool.setuptools]
+packages = ["tradedag_demo_terminal"]
+
+[tool.setuptools.package-dir]
+tradedag_demo_terminal = "."

@@ -1,11 +1,13 @@
 """
-框架 v2 插件清单与类导入、配置归一化及作者离线检查入口。
+框架 v2 标准 Python 包插件清单与类导入、配置归一化及作者离线检查入口。
 """
 
 from __future__ import annotations
 
+import importlib
 import importlib.abc
 import importlib.machinery
+import importlib.metadata
 import importlib.util
 import inspect
 import json
@@ -20,13 +22,21 @@ from uuid import uuid4
 from contracts.boundaries import capture_untrusted
 
 from .manifest import (
+    PLUGIN_ENTRY_POINT_GROUP,
     PLUGIN_MANIFEST_NAME,
+    DirectUrlInfo,
     PluginDescriptor,
     PluginIncompatibleError,
     PluginLoadError,
     PluginManifest,
+    PluginSourceKind,
+    canonicalize_package_name,
+    compare_version_strings,
+    load_distribution_manifest,
     load_plugin_manifest,
     parse_plugin_manifest,
+    parse_pyproject_text,
+    read_direct_url,
     validate_manifest,
 )
 from .market import MARKET_API_VERSION, MARKET_CAPABILITY_ID
@@ -44,25 +54,32 @@ KNOWN_CAPABILITY_VERSIONS: Mapping[str, int] = MappingProxyType(
 )
 _LOAD_DIAGNOSTICS: Mapping[str, str] = MappingProxyType(
     {
-        "插件目录缺少 plugin.toml，框架 v2 仅支持通过 plugin.toml 声明插件元数据": (
-            "检查失败：插件目录缺少 plugin.toml，框架 v2 仅支持通过 plugin.toml 声明插件元数据。"
+        "插件目录缺少 pyproject.toml": "检查失败：插件目录缺少 pyproject.toml。",
+        "无法读取 pyproject.toml": "检查失败：无法读取 pyproject.toml。",
+        "pyproject.toml 不是有效的 TOML 文件": "检查失败：pyproject.toml 不是有效的 TOML 文件。",
+        "pyproject.toml 顶层结构无效": "检查失败：pyproject.toml 顶层结构无效。",
+        "pyproject.toml 缺少 [project] 声明": "检查失败：pyproject.toml 缺少 [project] 声明。",
+        "pyproject.toml [project] 缺少必填字段": "检查失败：pyproject.toml 的 [project] 缺少必填字段（name、version、requires-python）。",
+        "pyproject.toml 缺少有效的 [project].name 包名": "检查失败：pyproject.toml 缺少有效的 [project].name 包名。",
+        "pyproject.toml 缺少 [tool.tradedag] 插件声明": "检查失败：pyproject.toml 缺少 [tool.tradedag] 插件声明。",
+        "[tool.tradedag] 包含未定义的字段": "检查失败：[tool.tradedag] 包含未定义的字段。",
+        "[tool.tradedag] 缺少必填字段": "检查失败：[tool.tradedag] 缺少必填字段。",
+        'pyproject.toml 须在 [project.entry-points."tradedag.plugins"] 声明唯一且与 plugin_id 一致的入口点': (
+            '检查失败：pyproject.toml 须在 [project.entry-points."tradedag.plugins"] 声明唯一且与 plugin_id 一致的入口点。'
         ),
-        "无法读取 plugin.toml": "检查失败：无法读取 plugin.toml。",
-        "plugin.toml 不是有效的 TOML 文件": "检查失败：plugin.toml 不是有效的 TOML 文件。",
-        "plugin.toml 顶层结构无效": "检查失败：plugin.toml 顶层结构无效。",
-        "plugin.toml 包含未定义的字段": "检查失败：plugin.toml 包含未定义的字段。",
-        "plugin.toml 缺少必填字段": "检查失败：plugin.toml 缺少必填字段。",
-        "插件目录缺少 __init__.py": "检查失败：插件目录缺少 __init__.py。",
+        "pyproject.toml 缺少有效的 tradedag.plugins 入口点声明": "检查失败：pyproject.toml 缺少有效的 tradedag.plugins 入口点声明。",
+        "已安装插件包缺少 pyproject.toml 插件声明": "检查失败：已安装插件包缺少 pyproject.toml 插件声明。",
+        "已安装插件包的 entry_points 与 pyproject.toml 声明不一致": "检查失败：已安装插件包的 entry_points 与 pyproject.toml 声明不一致。",
+        "无法定位插件入口模块源码": "检查失败：无法根据 entry-point 定位插件入口模块源码。",
         "无法解析插件入口模块": "检查失败：无法解析插件入口模块。",
         "导入插件模块失败": "检查失败：导入插件模块失败。",
-        "须导出继承自 Plugin 的类": "检查失败：须在 __init__.py 中导出继承自 Plugin 的类。",
+        "须导出继承自 Plugin 的类": "检查失败：入口点须导出继承自 Plugin 的类。",
         "须导出实现全部抽象方法的 Plugin 类": "检查失败：须导出实现全部抽象方法的 Plugin 类。",
         "插件身份格式无效": "检查失败：插件 plugin_id 格式无效。",
-        "插件身份须与目录名一致": "检查失败：插件 plugin_id 须与目录名一致。",
         "插件名称不能为空": "检查失败：插件名称不能为空。",
-        "插件版本须为有效的语义化版本号": "检查失败：插件版本须为有效的语义化版本号。",
+        "插件版本须为有效的版本号": "检查失败：插件版本须为有效的版本号。",
         "插件框架主版本须为正整数": "检查失败：插件框架主版本须为正整数。",
-        "插件 Python 版本要求格式无效": "检查失败：插件 requires_python 格式无效。",
+        "插件 Python 版本要求格式无效": "检查失败：插件 requires-python 格式无效。",
         "插件须声明至少一项能力及接口主版本": "检查失败：插件须声明至少一项能力及接口主版本。",
         "插件能力声明格式无效": "检查失败：插件能力声明格式无效。",
         "插件依赖声明须为有效的 PEP 508 字符串序列": "检查失败：插件 dependencies 须为有效的 PEP 508 字符串序列。",
@@ -128,10 +145,6 @@ def _validate_value_type(field: ConfigField, value: Any) -> None:
 def validate_config_fields(fields: Sequence[ConfigField]) -> tuple[ConfigField, ...]:
     """
     检查插件配置字段的键名是否唯一、类型是否合法、默认值是否与类型匹配。
-
-    :param fields: 插件类返回的字段序列。
-    :return: 校验通过的字段元组。
-    :raises PluginLoadError: 字段序列结构、键名、类型、选项或默认值不合法时抛出。
     """
     if isinstance(fields, (str, bytes)) or not isinstance(fields, Sequence):
         raise PluginLoadError("配置字段声明须为序列")
@@ -174,10 +187,7 @@ def validate_config_fields(fields: Sequence[ConfigField]) -> tuple[ConfigField, 
 
 def validate_plugin(plugin: type[Plugin]) -> None:
     """
-    检查插件类导出形态与配置字段声明；静态元数据统一由 `plugin.toml` 提供。
-
-    :param plugin: 待校验的插件类。
-    :raises PluginLoadError: 类为抽象、缺少必要方法或配置字段声明无效时抛出。
+    检查插件类导出形态与配置字段声明；静态元数据统一由 `pyproject.toml` 提供。
     """
     if inspect.isabstract(plugin):
         raise PluginLoadError("须导出实现全部抽象方法的 Plugin 类")
@@ -194,14 +204,6 @@ def validate_plugin(plugin: type[Plugin]) -> None:
 def normalize_config(plugin: type[Plugin], values: Mapping[str, Any]) -> dict[str, ConfigValue]:
     """
     按插件字段声明检查未知键、补全默认值、校验类型与必填，再调用插件专属校验。
-
-    不修改传入字典，也不连接外部系统。
-
-    :param plugin: 已通过清单与类校验的插件类。
-    :param values: 待校验的配置值映射。
-    :return: 经宿主与插件共同归一化后的配置字典。
-    :raises PluginLoadError: 插件自身的字段声明无效时抛出。
-    :raises PluginConfigError: 配置存在未知字段、缺必填项、类型错误或插件专属校验不通过时抛出。
     """
     if not isinstance(values, Mapping):
         raise PluginConfigError("配置须为键值映射")
@@ -314,8 +316,6 @@ def _register_fresh_prefix(prefix: str, directory: Path) -> None:
 def cleanup_plugin_modules(prefix: str) -> None:
     """
     清理以指定临时模块前缀注册在 `sys.modules` 中的插件模块及子模块。
-
-    :param prefix: 临时插件包模块名前缀。
     """
     with _FRESH_LOCK:
         _FRESH_PREFIXES.pop(prefix, None)
@@ -324,44 +324,161 @@ def cleanup_plugin_modules(prefix: str) -> None:
             del sys.modules[name]
 
 
-def _import_plugin_class(directory: Path, plugin_id: str, *, fresh_source: bool = False) -> type[Plugin]:
-    init_file = directory / "__init__.py"
-    if not init_file.is_file():
-        raise PluginLoadError("插件目录缺少 __init__.py")
-    module_name = f"_plugin_{plugin_id}_{uuid4().hex}"
-    if fresh_source:
-        _register_fresh_prefix(module_name, directory)
-        spec = importlib.util.spec_from_file_location(
-            module_name,
-            init_file,
-            loader=_FreshSourceLoader(module_name, str(init_file)),
-            submodule_search_locations=[str(directory.resolve())],
-        )
-    else:
-        spec = importlib.util.spec_from_file_location(module_name, init_file)
-    if spec is None or spec.loader is None:
-        cleanup_plugin_modules(module_name)
-        raise PluginLoadError("无法解析插件入口模块")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[module_name] = module
+def _resolve_package_location(
+    directory: Path,
+    top_module: str,
+    pyproject_data: Mapping[str, Any] | None = None,
+) -> tuple[Path, bool] | None:
+    """
+    在插件项目根目录下定位顶层包目录或单文件模块，返回 `(路径, 是否为包目录)`。
+    """
+    if pyproject_data is not None:
+        tool = pyproject_data.get("tool")
+        setuptools_cfg = tool.get("setuptools") if isinstance(tool, Mapping) else None
+        pkg_dir = setuptools_cfg.get("package-dir") if isinstance(setuptools_cfg, Mapping) else None
+        if isinstance(pkg_dir, Mapping):
+            explicit = pkg_dir.get(top_module)
+            if isinstance(explicit, str):
+                candidate = (directory / explicit).resolve()
+                if (candidate / "__init__.py").is_file():
+                    return candidate, True
+            root_map = pkg_dir.get("")
+            if isinstance(root_map, str):
+                base = (directory / root_map).resolve()
+                if (base / top_module / "__init__.py").is_file():
+                    return base / top_module, True
+                if (base / f"{top_module}.py").is_file():
+                    return base / f"{top_module}.py", False
+
+    for base in (directory, directory / "src"):
+        pkg_candidate = base / top_module
+        if (pkg_candidate / "__init__.py").is_file():
+            return pkg_candidate.resolve(), True
+        file_candidate = base / f"{top_module}.py"
+        if file_candidate.is_file():
+            return file_candidate.resolve(), False
+
+    if (directory / "__init__.py").is_file() and directory.name == top_module:
+        return directory.resolve(), True
+    return None
+
+
+def _resolve_attr(obj: Any, attr_path: str) -> Any:
+    current = obj
+    for part in attr_path.split("."):
+        current = getattr(current, part, None)
+        if current is None:
+            return None
+    return current
+
+
+def _import_from_package_location(
+    location: Path,
+    is_package: bool,
+    submodules: Sequence[str],
+    attr_path: str,
+    plugin_id: str,
+    *,
+    fresh_source: bool = False,
+) -> type[Plugin]:
+    prefix = f"_plugin_{plugin_id}_{uuid4().hex}"
     try:
-        try:
-            spec.loader.exec_module(module)
-        except (Exception, SystemExit) as exc:
-            raise PluginLoadError("导入插件模块失败") from exc
-        plugin = getattr(module, "Plugin", None)
+        if is_package:
+            init_file = location / "__init__.py"
+            if not init_file.is_file():
+                raise PluginLoadError("无法定位插件入口模块源码")
+            _register_fresh_prefix(prefix, location)
+            if fresh_source:
+                spec = importlib.util.spec_from_file_location(
+                    prefix,
+                    init_file,
+                    loader=_FreshSourceLoader(prefix, str(init_file)),
+                    submodule_search_locations=[str(location.resolve())],
+                )
+            else:
+                spec = importlib.util.spec_from_file_location(
+                    prefix,
+                    init_file,
+                    submodule_search_locations=[str(location.resolve())],
+                )
+            if spec is None or spec.loader is None:
+                raise PluginLoadError("无法解析插件入口模块")
+            root_mod = importlib.util.module_from_spec(spec)
+            sys.modules[prefix] = root_mod
+            try:
+                spec.loader.exec_module(root_mod)
+                target_mod = root_mod
+                if submodules:
+                    target_name = ".".join((prefix, *submodules))
+                    target_mod = importlib.import_module(target_name)
+            except (Exception, SystemExit) as exc:
+                raise PluginLoadError("导入插件模块失败") from exc
+        else:
+            if submodules:
+                raise PluginLoadError("无法定位插件入口模块源码")
+            loader = _FreshSourceLoader(prefix, str(location)) if fresh_source else None
+            spec = importlib.util.spec_from_file_location(prefix, location, loader=loader)
+            if spec is None or spec.loader is None:
+                raise PluginLoadError("无法解析插件入口模块")
+            target_mod = importlib.util.module_from_spec(spec)
+            sys.modules[prefix] = target_mod
+            try:
+                spec.loader.exec_module(target_mod)
+            except (Exception, SystemExit) as exc:
+                raise PluginLoadError("导入插件模块失败") from exc
+
+        plugin = _resolve_attr(target_mod, attr_path)
         if not isinstance(plugin, type) or not issubclass(plugin, Plugin):
             raise PluginLoadError("须导出继承自 Plugin 的类")
         validate_plugin(plugin)
         return plugin
     except PluginLoadError:
-        cleanup_plugin_modules(module_name)
+        cleanup_plugin_modules(prefix)
         raise
     except BaseException as exc:
-        cleanup_plugin_modules(module_name)
+        cleanup_plugin_modules(prefix)
         if isinstance(exc, (Exception, SystemExit)):
             raise PluginLoadError("导入插件模块失败") from exc
         raise
+
+
+def _parse_entry_point_value(entry_point: str) -> tuple[str, tuple[str, ...], str]:
+    module_part, _, attr_part = entry_point.partition(":")
+    if not module_part or not attr_part:
+        raise PluginLoadError("pyproject.toml 缺少有效的 tradedag.plugins 入口点声明")
+    parts = module_part.split(".")
+    return parts[0], tuple(parts[1:]), attr_part
+
+
+def _locate_distribution_package(
+    dist: importlib.metadata.Distribution,
+    top_module: str,
+) -> tuple[Path, bool] | None:
+    direct = read_direct_url(dist)
+    if direct.local_path is not None and direct.local_path.is_dir():
+        pyproject_path = direct.local_path / PLUGIN_MANIFEST_NAME
+        pyproject_data: Mapping[str, Any] | None = None
+        if pyproject_path.is_file():
+            try:
+                _, pyproject_data = parse_pyproject_text(pyproject_path.read_text(encoding="utf-8"))
+            except PluginLoadError, OSError, UnicodeDecodeError:
+                pyproject_data = None
+        found = _resolve_package_location(direct.local_path, top_module, pyproject_data)
+        if found is not None:
+            return found
+
+    if dist.files:
+        for file in dist.files:
+            parts = file.parts
+            if parts == (top_module, "__init__.py"):
+                located = Path(str(dist.locate_file(file))).parent
+                if located.is_dir():
+                    return located.resolve(), True
+            if parts == (f"{top_module}.py",):
+                located = Path(str(dist.locate_file(file)))
+                if located.is_file():
+                    return located.resolve(), False
+    return None
 
 
 def load_plugin_descriptor(
@@ -370,39 +487,87 @@ def load_plugin_descriptor(
     capability_versions: Mapping[str, int] | None = None,
     python_version: tuple[int, int, int] | None = None,
     fresh_source: bool = False,
-    require_matching_dir_name: bool = True,
 ) -> PluginDescriptor:
     """
-    先读取并校验 `plugin.toml`，兼容通过后再导入 `__init__.py` 导出的 `Plugin` 类；不调用 `start()`。
-
-    :param directory: 插件源码目录路径。
-    :param capability_versions: 可选宿主已注册能力接口主版本映射；为空时不在加载阶段逐项拒绝能力。
-    :param python_version: 可选运行环境 Python `(major, minor, micro)`。
-    :param fresh_source: 为 True 时绕过 `.pyc` 字节码缓存并直接从源码编译导入。
-    :param require_matching_dir_name: 为真时要求 `plugin_id` 与目录名完全一致。
-    :return: 通过校验的插件描述符。
-    :raises PluginLoadError: 清单缺失/无效、入口导入失败或类导出不合规时抛出。
-    :raises PluginIncompatibleError: 框架主版本、Python 版本或能力接口主版本不兼容时抛出。
+    先读取并校验 `<directory>/pyproject.toml`，兼容通过后再按 `tradedag.plugins` 入口点导入 `Plugin` 类；不调用 `start()`。
     """
-    manifest = load_plugin_manifest(directory, require_matching_dir_name=require_matching_dir_name)
+    manifest_path = directory / PLUGIN_MANIFEST_NAME
+    if not manifest_path.is_file():
+        raise PluginLoadError("插件目录缺少 pyproject.toml")
+    try:
+        raw_text = manifest_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise PluginLoadError("无法读取 pyproject.toml") from exc
+    manifest, raw_toml = parse_pyproject_text(raw_text)
     validate_manifest(
         manifest,
-        expected_plugin_id=directory.name if require_matching_dir_name else None,
         capability_versions=capability_versions,
         python_version=python_version,
     )
-    plugin_cls = _import_plugin_class(directory, manifest.plugin_id, fresh_source=fresh_source)
+    top_module, submodules, attr_path = _parse_entry_point_value(manifest.entry_point)
+    located = _resolve_package_location(directory, top_module, raw_toml)
+    if located is None:
+        raise PluginLoadError("无法定位插件入口模块源码")
+    plugin_cls = _import_from_package_location(
+        located[0],
+        located[1],
+        submodules,
+        attr_path,
+        manifest.plugin_id,
+        fresh_source=fresh_source,
+    )
     return PluginDescriptor(manifest=manifest, plugin_class=plugin_cls)
+
+
+def load_distribution_plugin(
+    dist: importlib.metadata.Distribution,
+    *,
+    capability_versions: Mapping[str, int] | None = None,
+    python_version: tuple[int, int, int] | None = None,
+    fresh_source: bool = False,
+    cached_pyproject_texts: Mapping[tuple[str, str], str] | None = None,
+) -> PluginDescriptor:
+    """
+    从已安装的 Python 发行版静态校验 `pyproject.toml`，兼容通过后再导入 `Plugin` 类；不调用 `start()`。
+    """
+    manifest = load_distribution_manifest(dist, cached_pyproject_texts=cached_pyproject_texts)
+    validate_manifest(
+        manifest,
+        capability_versions=capability_versions,
+        python_version=python_version,
+    )
+    top_module, submodules, attr_path = _parse_entry_point_value(manifest.entry_point)
+    located = _locate_distribution_package(dist, top_module)
+    if located is not None:
+        plugin_cls = _import_from_package_location(
+            located[0],
+            located[1],
+            submodules,
+            attr_path,
+            manifest.plugin_id,
+            fresh_source=fresh_source,
+        )
+        return PluginDescriptor(manifest=manifest, plugin_class=plugin_cls)
+
+    # 兜底：当发行版使用非标准文件加载器时直接通过 entry_point 加载。
+    dist_eps = [
+        ep for ep in dist.entry_points if ep.group == PLUGIN_ENTRY_POINT_GROUP and ep.name == manifest.plugin_id
+    ]
+    if not dist_eps:
+        raise PluginLoadError("无法定位插件入口模块源码")
+    try:
+        loaded_obj = dist_eps[0].load()
+    except (Exception, SystemExit) as exc:
+        raise PluginLoadError("导入插件模块失败") from exc
+    if not isinstance(loaded_obj, type) or not issubclass(loaded_obj, Plugin):
+        raise PluginLoadError("须导出继承自 Plugin 的类")
+    validate_plugin(loaded_obj)
+    return PluginDescriptor(manifest=manifest, plugin_class=loaded_obj)
 
 
 def load_plugin(directory: Path) -> PluginDescriptor:
     """
-    加载并校验插件描述符，不实例化插件也不调用 `start()`。
-
-    :param directory: 插件源码目录路径。
-    :return: 兼容当前框架的插件描述符。
-    :raises PluginLoadError: 清单或导出不合规时抛出。
-    :raises PluginIncompatibleError: 框架主版本或 Python 版本不兼容时抛出。
+    加载并校验本地插件包目录的描述符，不实例化插件也不调用 `start()`。
     """
     return load_plugin_descriptor(directory)
 
@@ -410,19 +575,17 @@ def load_plugin(directory: Path) -> PluginDescriptor:
 def format_plugin_failure(failure: BaseException) -> str:
     """
     将插件清单、兼容性或配置异常转换为固定脱敏中文说明。
-
-    :param failure: 插件校验或加载阶段捕获的异常。
-    :return: 脱敏后的中文诊断文案。
     """
     if isinstance(failure, PluginIncompatibleError):
         return _INCOMPATIBLE_DIAGNOSTICS.get(str(failure), "检查失败：插件与当前宿主环境不兼容。")
     if isinstance(failure, PluginLoadError):
         return _LOAD_DIAGNOSTICS.get(
-            str(failure), "检查失败：请检查 plugin.toml 清单、Plugin 导出、目录身份、能力声明与配置字段定义。"
+            str(failure),
+            "检查失败：请检查 pyproject.toml 清单、tradedag.plugins 入口点、Plugin 导出与配置字段定义。",
         )
     if isinstance(failure, PluginConfigError):
         return _CONFIG_DIAGNOSTICS.get(str(failure), "检查失败：配置文件未通过插件配置校验。")
-    return "检查失败：请检查 plugin.toml 清单、Plugin 导出、目录身份、能力声明与配置字段定义。"
+    return "检查失败：请检查 pyproject.toml 清单、tradedag.plugins 入口点、Plugin 导出与配置字段定义。"
 
 
 def check_plugin(
@@ -433,15 +596,7 @@ def check_plugin(
     python_version: tuple[int, int, int] | None = None,
 ) -> tuple[bool, str]:
     """
-    离线检查插件目录的 `plugin.toml` 清单、导出类及可选配置，不构造实例也不调用 `start()`。
-
-    所有失败返回固定脱敏诊断，不输出配置值或底层异常细节。
-
-    :param directory: 插件目录路径。
-    :param config_path: 可选的 JSON 配置文件路径。
-    :param capability_versions: 可选的宿主已注册能力主版本映射；为空时默认使用 `KNOWN_CAPABILITY_VERSIONS`。
-    :param python_version: 可选运行环境 Python `(major, minor, micro)`。
-    :return: `(是否通过, 脱敏后的中文结果说明)`。
+    离线检查插件包目录的 `pyproject.toml` 清单、入口点导出类及可选配置，不构造实例也不调用 `start()`。
     """
     try:
         resolved = directory.resolve()
@@ -451,7 +606,7 @@ def check_plugin(
     if not is_dir:
         return False, "检查失败：插件目录不存在或不是有效目录。"
     if not (resolved / PLUGIN_MANIFEST_NAME).is_file():
-        return False, _LOAD_DIAGNOSTICS["插件目录缺少 plugin.toml，框架 v2 仅支持通过 plugin.toml 声明插件元数据"]
+        return False, _LOAD_DIAGNOSTICS["插件目录缺少 pyproject.toml"]
 
     expected_capabilities = KNOWN_CAPABILITY_VERSIONS if capability_versions is None else capability_versions
     descriptor: PluginDescriptor | None = None
@@ -489,8 +644,9 @@ def check_plugin(
         config_note = "，配置校验通过" if config_path is not None else ""
         summary = (
             f"检查通过：{manifest.plugin_id}（{manifest.name}）{manifest.version}，"
-            f"框架 v{manifest.framework_version}，Python {manifest.requires_python}，"
-            f"能力 {caps_summary}{config_note}；未调用 start()，尚未验证真实外部操作。"
+            f"包 {manifest.package_name}，框架 v{manifest.framework_version}，"
+            f"Python {manifest.requires_python}，能力 {caps_summary}{config_note}；"
+            "未调用 start()，尚未验证真实外部操作。"
         )
         return True, summary
     finally:
@@ -502,20 +658,29 @@ def check_plugin(
 
 __all__ = [
     "KNOWN_CAPABILITY_VERSIONS",
+    "PLUGIN_ENTRY_POINT_GROUP",
     "PLUGIN_MANIFEST_NAME",
+    "DirectUrlInfo",
     "PluginConfigError",
     "PluginDescriptor",
     "PluginIncompatibleError",
     "PluginLoadError",
     "PluginManifest",
+    "PluginSourceKind",
+    "canonicalize_package_name",
     "check_plugin",
     "cleanup_plugin_modules",
+    "compare_version_strings",
     "format_plugin_failure",
+    "load_distribution_manifest",
+    "load_distribution_plugin",
     "load_plugin",
     "load_plugin_descriptor",
     "load_plugin_manifest",
     "normalize_config",
     "parse_plugin_manifest",
+    "parse_pyproject_text",
+    "read_direct_url",
     "validate_config_fields",
     "validate_manifest",
     "validate_plugin",

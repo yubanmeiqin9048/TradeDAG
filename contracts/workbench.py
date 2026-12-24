@@ -530,16 +530,17 @@ class PluginCapabilityView(Form):
 
 class PluginView(Form):
     """
-    通用插件目录中的单个插件快照；状态仅反映加载与启动结果，不代表外部服务可达。
+    通用插件目录中的单个已安装 Python 插件包快照；状态仅反映加载与启动结果，不代表外部服务可达。
     """
 
-    plugin_id: str = Field(description="plugin.toml 声明的插件唯一标识")
+    plugin_id: str = Field(description="pyproject.toml [tool.tradedag] 声明的插件唯一标识")
+    package_name: str | None = Field(default=None, description="Python 发行版包名（[project].name）")
     name: str = Field(description="插件展示名称")
-    version: str | None = Field(description="plugin.toml 声明的语义化版本号；无法加载或未发现时为空")
+    version: str | None = Field(description="pyproject.toml 声明的版本号；无法加载或未发现时为空")
     framework_version: int | None = Field(description="插件声明的通用框架主版本；无法加载或未发现时为空")
     requires_python: str | None = Field(
         default=None,
-        description="plugin.toml 声明的 Python 版本要求；无法解析或未发现时为空",
+        description="pyproject.toml 声明的 Python 版本要求；无法解析或未发现时为空",
     )
     state: Literal[
         "discovered",
@@ -554,27 +555,32 @@ class PluginView(Form):
         "not_found",
     ] = Field(description="插件加载与启动生命周期状态")
     reason: str | None = Field(description="脱敏后的状态或失败说明")
-    dependencies: tuple[str, ...] = Field(description="插件声明的第三方依赖列表，仅作安装提示")
+    dependencies: tuple[str, ...] = Field(description="插件声明的第三方依赖列表")
     configurable: bool = Field(description="当前插件是否允许查看与保存配置")
     capabilities: tuple[PluginCapabilityView, ...] = Field(description="插件声明或被选中的各项能力状态")
-    source_kind: Literal["local", "zip", "git", "dev_source", "directory", "memory"] = Field(
-        default="directory",
-        description="插件安装来源类型；dev_source 表示开发者模式直连本地源码",
+    source_kind: Literal["git", "zip", "local", "editable", "package", "memory"] = Field(
+        default="package",
+        description="插件包安装来源类型；editable 表示可编辑本地源码链接（pip install -e）",
     )
     source_location: str | None = Field(
         default=None,
-        description="Git 脱敏仓库地址，或开启开发者模式时展示的源码路径",
+        description="Git 脱敏仓库地址，或开启开发者模式/本地源码时展示的路径",
     )
     source_ref: str | None = Field(default=None, description="Git 分支或标签引用")
     installed_commit: str | None = Field(default=None, description="Git 安装时的完整提交 SHA")
-    previous_version: str | None = Field(default=None, description="可回退的上一可用语义化版本号")
+    repository_url: str | None = Field(
+        default=None,
+        description="自动绑定的上游 Git 仓库地址（来自 Git 安装源或 pyproject.toml [project.urls].Repository）",
+    )
+    editable: bool = Field(default=False, description="是否为可编辑本地源码链接（卸载仅解除链接，不删原目录）")
+    previous_version: str | None = Field(default=None, description="可回退的上一可用版本号")
     can_rollback: bool = Field(default=False, description="是否存在可手动回退的上一可用版本快照")
-    latest_version: str | None = Field(default=None, description="Git 自动检查到的更高可用版本号")
-    latest_tag: str | None = Field(default=None, description="Git 自动检查到的最新可用标签名")
-    update_checked_at: datetime | None = Field(default=None, description="最近一次检查 Git 更新的时间")
+    latest_version: str | None = Field(default=None, description="自动检查到的更高可用版本号")
+    latest_tag: str | None = Field(default=None, description="自动检查到的最新可用标签名")
+    update_checked_at: datetime | None = Field(default=None, description="最近一次检查上游更新的时间")
     can_reload: bool = Field(default=False, description="当前开发者模式下是否允许手动重载源码及资源")
     reload_epoch: int = Field(default=0, description="当前运行代次的手动重载计数")
-    is_managed: bool = Field(default=False, description="是否由工作台托管安装文件；直连源码与独立版本库受保护")
+    is_managed: bool = Field(default=False, description="是否由工作台托管安装（非可编辑本地源码且非内存替身）")
 
 
 class CapabilitySummaryView(Form):
@@ -769,22 +775,23 @@ class PluginInstallCapabilityView(Form):
 
 class PluginInstallPreview(Form):
     """
-    插件安装或升级前的静态清单、兼容性与依赖核验结果；不写入安装目录也不调用 start()。
+    插件安装或升级前的静态清单、兼容性与依赖核验结果；不修改虚拟环境也不调用 start()。
     """
 
-    plugin_id: str = Field(description="plugin.toml 声明的插件唯一标识")
+    plugin_id: str = Field(description="pyproject.toml 声明的插件唯一标识")
+    package_name: str = Field(default="", description="Python 发行版包名（[project].name）")
     name: str = Field(description="插件展示名称")
-    version: str = Field(description="plugin.toml 声明的语义化版本号")
+    version: str = Field(description="pyproject.toml 声明的版本号")
     framework_version: int = Field(description="插件声明的框架主版本")
-    requires_python: str = Field(description="plugin.toml 声明的 Python 版本要求")
+    requires_python: str = Field(description="pyproject.toml 声明的 Python 版本要求")
     capabilities: tuple[PluginInstallCapabilityView, ...] = Field(description="声明的能力及兼容性列表")
     dependencies: tuple[str, ...] = Field(description="声明的 PEP 508 依赖列表")
     compatible: bool = Field(description="框架、Python 与全部声明能力是否均兼容当前宿主")
-    already_installed: bool = Field(description="工作台是否已安装同 plugin_id 的插件")
-    installed_version: str | None = Field(description="已安装版本的语义化版本号；未安装或未知时为空")
+    already_installed: bool = Field(description="当前环境是否已安装同 plugin_id 的插件包")
+    installed_version: str | None = Field(description="已安装版本号；未安装或未知时为空")
     can_install: bool = Field(description="是否允许执行本次安装或升级（不含需重启冲突阻断）")
     reason: str | None = Field(description="脱敏后的不兼容、依赖冲突、需重启或重复安装升级指引")
-    source_kind: Literal["local", "zip", "git", "dev_source"] = Field(default="local", description="安装包来源类型")
+    source_kind: Literal["local", "zip", "git"] = Field(default="local", description="安装包来源类型")
     dependency_conflicts: tuple[str, ...] = Field(default=(), description="联合依赖检查发现的冲突说明列表")
     dependencies_to_install: tuple[str, ...] = Field(default=(), description="安装时将自动补齐或升级的依赖")
     restart_packages: tuple[str, ...] = Field(default=(), description="因已加载而需用户重启后替换的依赖")

@@ -22,15 +22,14 @@ class _Parser(argparse.ArgumentParser):
         self.exit(2, "参数非法，请使用 --help 查看启动选项。\n")
 
 
-def apply_pending_plugin_upgrades(store_root: Path) -> tuple[str, ...]:
+def apply_pending_plugin_upgrades(state_root: Path | None = None) -> tuple[str, ...]:
     """
     在导入任何插件运行代码前应用待重启的共享依赖替换与暂存插件包。
     """
     from app.plugin_deps import DependencyManager
-    from app.plugin_store import PluginStore
+    from app.plugin_packages import PluginPackageStore
 
-    store = PluginStore(store_root)
-    store.recover_interrupted()
+    store = PluginPackageStore(state_root=state_root)
     return store.apply_pending_upgrades(DependencyManager())
 
 
@@ -54,9 +53,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not 1 <= args.port <= 65535:
         parser.error("端口不合法")
 
-    default_store_root = Path(__file__).resolve().parent / "plugins"
     try:
-        if apply_pending_plugin_upgrades(default_store_root):
+        if apply_pending_plugin_upgrades():
             if os.environ.get("TRADEDAG_LAUNCHER") == "1":
                 return RESTART_EXIT_CODE
             _spawn_self(raw_argv)

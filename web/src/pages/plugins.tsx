@@ -139,7 +139,7 @@ export function PluginsPage({
   const developerMode = data?.developer_mode ?? false;
   const pendingUpgrades = data?.pending_upgrades ?? [];
   const upgradeNotices = data?.upgrade_notices ?? [];
-  const hasGitPlugins = plugins.some((item) => item.source_kind === "git");
+  const hasGitPlugins = plugins.some((item) => Boolean(item.repository_url) || item.source_kind === "git");
 
   const pluginNames = useMemo(() => {
     const map = new Map<string, string>();
@@ -906,7 +906,7 @@ function PluginsConfigCard({
         <EmptyState
           icon={Puzzle}
           title="尚未发现任何插件"
-          description="可通过 ZIP 安装包、Git 仓库或本地目录安装含 plugin.toml（框架 v2）的插件；未安装插件时仍可维护工作流、公式与账本。"
+          description="可通过 ZIP 安装包、Git 仓库或本地目录安装标准 Python 插件包（pyproject.toml）；未安装插件时仍可维护工作流、公式与账本。"
           action={
             <Button type="button" size="sm" variant="primary" onClick={onOpenInstall}>
               <Plus />
@@ -1051,7 +1051,8 @@ function PluginDetailBody({
   const hasUpdate = hasPluginUpdate(plugin);
   const sourceLabel = plugin.source_kind ? PLUGIN_SOURCE_LABEL[plugin.source_kind] : null;
   const canUpgrade =
-    plugin.source_kind !== "dev_source" &&
+    !plugin.editable &&
+    plugin.source_kind !== "editable" &&
     plugin.source_kind !== "memory" &&
     plugin.state !== "not_found";
   const canUninstall = plugin.source_kind !== "memory" && plugin.state !== "not_found";
@@ -1159,12 +1160,14 @@ function PluginDetailBody({
           </div>
         </div>
 
-        {(plugin.source_kind === "git" || (developerMode && plugin.source_location)) && (
+        {(plugin.repository_url || plugin.source_kind === "git" || ((developerMode || plugin.editable) && plugin.source_location)) && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-2xs text-faint">
-            {plugin.source_location && (
-              <span className="font-mono break-all">
-                {plugin.source_kind === "git" ? `仓库：${plugin.source_location}` : `源码路径：${plugin.source_location}`}
-              </span>
+            {plugin.package_name && <span className="font-mono">包：{plugin.package_name}</span>}
+            {plugin.repository_url && (
+              <span className="font-mono break-all">仓库：{plugin.repository_url}</span>
+            )}
+            {(developerMode || plugin.editable) && plugin.source_location && plugin.source_location !== plugin.repository_url && (
+              <span className="font-mono break-all">源码路径：{plugin.source_location}</span>
             )}
             {plugin.source_ref && <span className="font-mono">引用：{plugin.source_ref}</span>}
             {plugin.installed_commit && (
@@ -1342,9 +1345,9 @@ function PluginDetailBody({
         tone="danger"
         title={`卸载插件「${plugin.name}」？`}
         description={
-          plugin.source_kind === "dev_source"
-            ? "将停用相关能力并解除工作台登记，原开发者源码目录与独立版本库将被保留。"
-            : "将停用相关能力并移除工作台托管的安装文件；已有工作流引用与历史记录将被保留。"
+          plugin.editable || plugin.source_kind === "editable"
+            ? "将停用相关能力并移除项目虚拟环境的可编辑链接，本地源码目录不受影响；工作流引用与历史记录将被保留。"
+            : "将停用相关能力并从项目虚拟环境卸载该 Python 插件包；已有工作流引用与历史记录将被保留。"
         }
         details={
           <Label htmlFor={`uninstall-delete-cfg-${plugin.plugin_id}`} className="flex cursor-pointer items-center gap-2 text-2xs text-foreground">

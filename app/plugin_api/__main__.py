@@ -44,14 +44,17 @@ def _build_parser() -> _Parser:
     check_parser = subparsers.add_parser(
         "check",
         usage=_CLI_USAGE,
-        help="离线检查插件目录契约与可选配置文件，不调用 start()",
-        description="离线检查插件目录的 plugin.toml 清单、Plugin 导出、目录身份、版本、能力、配置字段与可选配置文件；不调用 start()，不连接外部服务。",
+        help="离线检查标准 Python 插件包目录契约与可选配置文件，不调用 start()",
+        description=(
+            "离线检查插件目录的 pyproject.toml 清单、tradedag.plugins 入口点、"
+            "Plugin 导出、版本、能力、配置字段与可选配置文件；不调用 start()，不连接外部服务。"
+        ),
         add_help=False,
         allow_abbrev=False,
     )
     check_parser.add_argument("-h", "--help", action="help", help="显示此帮助信息并退出")
     check_parser.add_argument(
-        "directory", metavar="插件目录", type=Path, help="包含 plugin.toml 与 __init__.py 的插件源码目录"
+        "directory", metavar="插件目录", type=Path, help="包含 pyproject.toml 的标准 Python 插件包目录"
     )
     check_parser.add_argument("--config", metavar="配置文件", type=Path, help="可选的 JSON 配置文件路径")
     return parser
@@ -59,10 +62,7 @@ def _build_parser() -> _Parser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """
-    离线检查插件导出、目录身份、框架与能力主版本及可选配置，不调用 `start()`。
-
-    :param argv: 可选命令行参数序列；为空时读取进程参数。
-    :return: 0 表示检查通过，1 表示检查失败。
+    离线检查插件包清单、入口点导出、框架与能力主版本及可选配置，不调用 `start()`。
     """
     parser = _build_parser()
     args = parser.parse_args(argv)

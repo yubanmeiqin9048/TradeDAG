@@ -16,7 +16,11 @@ from typing import Protocol
 from urllib.parse import urlparse, urlunparse
 from uuid import uuid4
 
-from app.plugin_api import PLUGIN_MANIFEST_NAME, parse_plugin_manifest
+from app.plugin_api import (
+    PLUGIN_MANIFEST_NAME,
+    compare_version_strings,
+    parse_plugin_manifest,
+)
 from app.plugin_api.manifest import parse_semver
 from contracts.common import Problem, Rejected
 
@@ -24,7 +28,7 @@ DEFAULT_MAX_ZIP_BYTES = 50 * 1024 * 1024
 DEFAULT_MAX_ZIP_UNCOMPRESSED_BYTES = 100 * 1024 * 1024
 DEFAULT_MAX_ZIP_ENTRIES = 5000
 
-_IGNORE_NAMES = frozenset({"__pycache__", ".git", ".pytest_cache", ".ruff_cache", ".mypy_cache"})
+_IGNORE_NAMES = frozenset({"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache"})
 _IGNORE_SUFFIXES = (".pyc", ".pyo")
 _ALLOWED_GIT_SCHEMES = frozenset({"https", "http", "ssh", "git", "file"})
 _SCP_STYLE_RE = re.compile(r"^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[A-Za-z0-9._/\-]+$")
@@ -52,7 +56,7 @@ class GitRunner(Protocol):
 @dataclass(frozen=True)
 class GitUpdateInfo:
     """
-    Git 来源自动检查到的更高语义化版本标签信息。
+    Git 来源自动检查到的更高版本标签信息。
     """
 
     latest_tag: str
@@ -60,49 +64,16 @@ class GitUpdateInfo:
     latest_commit: str
 
 
-def _compare_prerelease(left: tuple[str, ...] | None, right: tuple[str, ...] | None) -> int:
-    if left is None and right is None:
-        return 0
-    if left is None:
-        return 1
-    if right is None:
-        return -1
-    for l_part, r_part in zip(left, right, strict=False):
-        if l_part == r_part:
-            continue
-        l_num = l_part.isdigit()
-        r_num = r_part.isdigit()
-        if l_num and r_num:
-            return -1 if int(l_part) < int(r_part) else 1
-        if l_num:
-            return -1
-        if r_num:
-            return 1
-        return -1 if l_part < r_part else 1
-    if len(left) == len(right):
-        return 0
-    return -1 if len(left) < len(right) else 1
-
-
 def compare_semver(left: str, right: str) -> int:
     """
-    按 SemVer 2.0.0 规则比较两个语义化版本字符串，忽略构建元数据。
-
-    :return: `left < right` 返回 `-1`，相等返回 `0`，`left > right` 返回 `1`。
-    :raises ValueError: 任一版本不符合 SemVer 2.0.0 格式时抛出。
+    比较两个版本号字符串（兼容 SemVer 2.0.0 与 PEP 440）。
     """
-    parsed_left = parse_semver(left)
-    parsed_right = parse_semver(right)
-    if parsed_left is None or parsed_right is None:
-        raise ValueError("版本号不符合语义化版本规范")
-    if parsed_left[0] != parsed_right[0]:
-        return -1 if parsed_left[0] < parsed_right[0] else 1
-    return _compare_prerelease(parsed_left[1], parsed_right[1])
+    return compare_version_strings(left, right)
 
 
 def sanitize_repo_url(repo_url: str) -> str:
     """
-    去除 Git 仓库地址中的凭据信息，供登记表和接口响应安全展示。
+    去除 Git 仓库地址中的凭据信息，供状态展示和接口响应安全返回。
     """
     stripped = repo_url.strip()
     parsed = urlparse(stripped)
@@ -119,8 +90,6 @@ def sanitize_repo_url(repo_url: str) -> str:
 def validate_git_repo_url(repo_url: str) -> str:
     """
     校验 Git 仓库地址并拒绝选项注入与不支持的协议。
-
-    :raises Rejected: 地址为空、含控制字符、以 `-` 开头或协议不受支持时抛出。
     """
     cleaned = repo_url.strip()
     if not cleaned or any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
@@ -230,33 +199,42 @@ class SubprocessGitRunner:
         return tuple(sorted(merged, key=lambda item: item[0]))
 
 
+def _is_prerelease_version(version: str) -> bool:
+    sem = parse_semver(version)
+    if sem is not None:
+        return sem[1] is not None
+    return bool(re.search(r"(?:a|alpha|b|beta|c|rc|pre|preview|dev)\d*", version, re.IGNORECASE))
+
+
 def find_latest_git_update(
     runner: GitRunner,
     repo_url: str,
     current_version: str | None,
 ) -> GitUpdateInfo | None:
     """
-    比较远端仓库中的语义化版本标签与当前已安装版本，返回最高可用更新；无更新时返回 None。
+    比较远端仓库中的版本标签与当前已安装版本，返回最高可用更新；无更新时返回 None。
 
     当前为正式版时忽略预发布标签；当前为预发布版时同时参与比较。
     """
     if not current_version:
         return None
-    parsed_current = parse_semver(current_version)
-    if parsed_current is None:
+    try:
+        compare_version_strings(current_version, current_version)
+    except ValueError:
         return None
-    include_prerelease = parsed_current[1] is not None
+    include_prerelease = _is_prerelease_version(current_version)
     best: GitUpdateInfo | None = None
     for tag_name, commit in runner.ls_remote_tags(repo_url):
         candidate_version = tag_name.removeprefix("v")
-        parsed_candidate = parse_semver(candidate_version)
-        if parsed_candidate is None:
+        try:
+            cmp_cur = compare_version_strings(candidate_version, current_version)
+        except ValueError:
             continue
-        if parsed_candidate[1] is not None and not include_prerelease:
+        if _is_prerelease_version(candidate_version) and not include_prerelease:
             continue
-        if compare_semver(candidate_version, current_version) <= 0:
+        if cmp_cur <= 0:
             continue
-        if best is None or compare_semver(candidate_version, best.latest_version) > 0:
+        if best is None or compare_version_strings(candidate_version, best.latest_version) > 0:
             best = GitUpdateInfo(latest_tag=tag_name, latest_version=candidate_version, latest_commit=commit)
     return best
 
@@ -282,11 +260,11 @@ def decode_zip_base64(content_base64: str, *, max_bytes: int = DEFAULT_MAX_ZIP_B
 def _read_manifest_plugin_id(directory: Path) -> str:
     manifest_path = directory / PLUGIN_MANIFEST_NAME
     if not manifest_path.is_file():
-        raise Rejected(Problem("invalid", "插件目录缺少 plugin.toml，框架 v2 仅支持通过 plugin.toml 声明插件元数据"))
+        raise Rejected(Problem("invalid", "插件目录缺少 pyproject.toml"))
     try:
         raw = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
-        raise Rejected(Problem("invalid", "plugin.toml 无法读取或不是有效的 TOML 文件")) from exc
+        raise Rejected(Problem("invalid", "pyproject.toml 无法读取或不是有效的 TOML 文件")) from exc
     try:
         manifest = parse_plugin_manifest(raw)
     except ValueError as exc:
@@ -323,9 +301,7 @@ def materialize_zip(
     max_entries: int = DEFAULT_MAX_ZIP_ENTRIES,
 ) -> Path:
     """
-    安全校验并解压 ZIP 插件包到暂存目录；支持根层清单或单层同名目录布局。
-
-    拒绝路径越界、绝对路径、符号链接、加密条目、缺失 `plugin.toml` 及超限压缩包。
+    安全校验并解压 ZIP 插件包到暂存目录；支持根层或单一顶层目录包含 `pyproject.toml`。
     """
     if not zip_bytes or len(zip_bytes) > max_bytes:
         raise Rejected(Problem("invalid", "ZIP 安装包为空或超出大小上限"))
@@ -388,10 +364,10 @@ def materialize_zip(
 
         non_empty_roots = [name for name in sorted(top_levels) if (extract_root / name).is_dir()]
         if len(non_empty_roots) != 1:
-            raise Rejected(Problem("invalid", "ZIP 插件包须在根目录或单一顶层目录中包含 plugin.toml"))
+            raise Rejected(Problem("invalid", "ZIP 插件包须在根目录或单一顶层目录中包含 pyproject.toml"))
         wrapper = extract_root / non_empty_roots[0]
         if not (wrapper / PLUGIN_MANIFEST_NAME).is_file():
-            raise Rejected(Problem("invalid", "ZIP 插件包缺少 plugin.toml"))
+            raise Rejected(Problem("invalid", "ZIP 插件包缺少 pyproject.toml"))
         plugin_id = _read_manifest_plugin_id(wrapper)
         plugin_dir = staging_root / plugin_id
         if plugin_dir.exists():
@@ -405,7 +381,7 @@ def materialize_zip(
 
 def materialize_local(source_directory: Path, staging_root: Path) -> Path:
     """
-    校验并复制本地插件源码目录至暂存目录；拒绝符号链接且排除 `.git` 与缓存文件。
+    校验本地插件包目录的 `pyproject.toml` 并拒绝符号链接，返回解析后的源码目录副本供预览与打包安装。
     """
     try:
         resolved = source_directory.expanduser().resolve()
@@ -417,9 +393,9 @@ def materialize_local(source_directory: Path, staging_root: Path) -> Path:
 
     raw_source = source_directory.expanduser()
     for root_path, dirnames, filenames in raw_source.walk(follow_symlinks=False):
-        dirnames[:] = [name for name in dirnames if not _should_ignore_name(name)]
+        dirnames[:] = [name for name in dirnames if name != ".git" and not _should_ignore_name(name)]
         for name in (*dirnames, *filenames):
-            if _should_ignore_name(name):
+            if name == ".git" or _should_ignore_name(name):
                 continue
             entry = root_path / name
             if entry.is_symlink():
@@ -436,7 +412,7 @@ def materialize_local(source_directory: Path, staging_root: Path) -> Path:
     try:
         shutil.copytree(resolved, destination, ignore=ignore)
     except OSError as exc:
-        raise Rejected(Problem("read_failed", "复制插件目录失败，请检查权限与磁盘空间")) from exc
+        raise Rejected(Problem("read_failed", "复制插件暂存内容失败，请检查权限与磁盘空间")) from exc
     return destination
 
 
@@ -447,7 +423,7 @@ def materialize_git(
     staging_root: Path,
 ) -> tuple[Path, str]:
     """
-    通过 `GitRunner` 克隆指定分支或标签到暂存目录并去除 `.git`，返回 `(暂存插件目录, 提交 SHA)`。
+    通过 `GitRunner` 浅克隆指定分支或标签到暂存目录并校验 `pyproject.toml`，返回 `(暂存目录, 提交 SHA)`。
     """
     safe_url = validate_git_repo_url(repo_url)
     safe_ref = validate_git_ref(ref)
@@ -465,7 +441,7 @@ def materialize_git(
         try:
             shutil.copytree(clone_dir, destination, ignore=ignore)
         except OSError as exc:
-            raise Rejected(Problem("read_failed", "复制 Git 插件内容失败，请检查权限与磁盘空间")) from exc
+            raise Rejected(Problem("read_failed", "复制 Git 插件暂存内容失败，请检查权限与磁盘空间")) from exc
         return destination, commit
     finally:
         if clone_dir.exists():

@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 from app.host import open_workbench
 from app.plugin_api.terminal import TERMINAL_CAPABILITY_ID
+from app.plugin_packages import IsolatedPackageBackend
 from app.plugins import PluginManager
 from factors.builtin_formulas import BUILTIN_FORMULAS
 from storage.database import WorkbenchDatabase
@@ -12,9 +13,16 @@ from storage.settings import Settings
 from tests.test_execution import Clock
 
 
-def test_empty_plugin_directory_keeps_workbench_available(tmp_path: Path) -> None:
+def test_empty_plugin_environment_keeps_workbench_available(tmp_path: Path) -> None:
+    backend = IsolatedPackageBackend(tmp_path / "site")
     with (
-        open_workbench(tmp_path / "data", port=9001, plugin_directory=tmp_path / "plugins", synchronous="OFF") as app,
+        open_workbench(
+            tmp_path / "data",
+            port=9001,
+            plugin_state_root=tmp_path / "state",
+            package_backend=backend,
+            synchronous="OFF",
+        ) as app,
         TestClient(app, base_url="http://127.0.0.1:9001", client=("127.0.0.1", 3214)) as http,
     ):
         overview = http.get("/api/workbench/plugins").json()
@@ -41,43 +49,59 @@ class Plugin(OfflinePlugin):
 """
 
 
-def source_plugin(
+def _install_demo_package(
     tmp_path: Path,
     source: str = SOURCE,
     *,
     plugin_id: str = "demo",
     framework_version: int = 2,
     terminal_version: int = 2,
-) -> Path:
-    directory = tmp_path / "plugins" / "demo"
-    directory.mkdir(parents=True)
-    (directory / "plugin.toml").write_text(
+) -> IsolatedPackageBackend:
+    src = tmp_path / "pkg_src" / "tradedag-demo"
+    pkg_dir = src / "tradedag_demo"
+    pkg_dir.mkdir(parents=True)
+    (src / "pyproject.toml").write_text(
+        "[project]\n"
+        'name = "tradedag-demo"\n'
+        'version = "3.4.5"\n'
+        'requires-python = ">=3.14"\n\n'
+        '[project.entry-points."tradedag.plugins"]\n'
+        f'{plugin_id} = "tradedag_demo:Plugin"\n\n'
+        "[tool.tradedag]\n"
         f'plugin_id = "{plugin_id}"\n'
         'name = "离线终端替身"\n'
-        'version = "3.4.5"\n'
-        f"framework_version = {framework_version}\n"
-        'requires_python = ">=3.14"\n\n'
-        "[capabilities]\n"
+        f"framework_version = {framework_version}\n\n"
+        "[tool.tradedag.capabilities]\n"
         f"terminal = {terminal_version}\n",
         encoding="utf-8",
     )
-    (directory / "__init__.py").write_text(source, encoding="utf-8")
-    return directory.parent
+    (pkg_dir / "__init__.py").write_text(source, encoding="utf-8")
+    backend = IsolatedPackageBackend(tmp_path / "site")
+    backend.install(src, editable=False)
+    return backend
 
 
-def test_source_plugin_defaults_configuration_and_restart(tmp_path: Path) -> None:
-    directory = source_plugin(tmp_path)
+def test_installed_package_defaults_configuration_and_restart(tmp_path: Path) -> None:
+    backend = _install_demo_package(tmp_path)
+    state_root = tmp_path / "state"
     base = "http://127.0.0.1:9001"
     expected_values = {"account_id": "test", "count": 2, "enabled": False, "mode": "A"}
     for restarted in (False, True):
         with (
-            open_workbench(tmp_path / "data", port=9001, plugin_directory=directory, synchronous="OFF") as app,
+            open_workbench(
+                tmp_path / "data",
+                port=9001,
+                plugin_state_root=state_root,
+                package_backend=backend,
+                synchronous="OFF",
+            ) as app,
             TestClient(
                 app, base_url=base + "/api/workbench/", client=("127.0.0.1", 3214), headers={"Origin": base}
             ) as http,
         ):
             overview = http.get("plugins").json()
             assert overview["plugins"][0]["version"] == "3.4.5"
+            assert overview["plugins"][0]["package_name"] == "tradedag-demo"
             view = next(c for c in overview["capabilities"] if c["capability_id"] == "terminal")
             if restarted:
                 assert view["active_selection"] == ["demo"]
@@ -108,13 +132,12 @@ def test_source_plugin_defaults_configuration_and_restart(tmp_path: Path) -> Non
         ('raise RuntimeError("private-configuration")', "demo", 2, 2),
         (SOURCE, "demo", 99, 2),
         (SOURCE, "demo", 2, 99),
-        (SOURCE, "wrong", 2, 2),
     ],
 )
-def test_broken_source_is_isolated_without_leaking_import_error(
+def test_broken_package_is_isolated_without_leaking_import_error(
     tmp_path: Path, source: str, plugin_id: str, framework_version: int, terminal_version: int
 ) -> None:
-    directory = source_plugin(
+    backend = _install_demo_package(
         tmp_path,
         source,
         plugin_id=plugin_id,
@@ -125,7 +148,7 @@ def test_broken_source_is_isolated_without_leaking_import_error(
     settings = Settings(db)
     settings.set_single_selection(TERMINAL_CAPABILITY_ID, "demo")
     clock = Clock()
-    manager = PluginManager(settings, clock, directory=directory)
+    manager = PluginManager(settings, clock, state_root=tmp_path / "state", package_backend=backend)
     try:
         record = manager.records()[0]
         assert (

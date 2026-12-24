@@ -162,6 +162,7 @@ describe("能力插件选择状态与提交组装", () => {
         dependencies: [],
         configurable: true,
         source_kind: "local",
+        editable: false,
         can_rollback: false,
         can_reload: false,
         reload_epoch: 0,
@@ -182,6 +183,7 @@ describe("能力插件选择状态与提交组装", () => {
         dependencies: [],
         configurable: true,
         source_kind: "zip",
+        editable: false,
         can_rollback: false,
         can_reload: false,
         reload_epoch: 0,
@@ -200,7 +202,8 @@ describe("能力插件选择状态与提交组装", () => {
         reason: "导入失败",
         dependencies: ["requests"],
         configurable: false,
-        source_kind: "directory",
+        source_kind: "package",
+        editable: false,
         can_rollback: false,
         can_reload: false,
         reload_epoch: 0,
@@ -291,7 +294,7 @@ describe("插件与能力状态文案及汇总辅助", () => {
   it("识别插件来源文案、Git 可用更新与 Base64 字节编码", () => {
     expect(PLUGIN_SOURCE_LABEL.zip).toBe("ZIP 包");
     expect(PLUGIN_SOURCE_LABEL.git).toBe("Git 仓库");
-    expect(PLUGIN_SOURCE_LABEL.dev_source).toBe("源码直连");
+    expect(PLUGIN_SOURCE_LABEL.editable).toBe("本地源码");
     expect(bytesToBase64(new Uint8Array([80, 75, 3, 4]))).toBe("UEsDBA==");
     const basePlugin: PluginView = {
       plugin_id: "git_demo",
@@ -303,6 +306,7 @@ describe("插件与能力状态文案及汇总辅助", () => {
       dependencies: [],
       configurable: true,
       source_kind: "git",
+      editable: false,
       latest_version: "1.2.0",
       can_rollback: false,
       can_reload: false,

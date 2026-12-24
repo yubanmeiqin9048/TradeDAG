@@ -24,6 +24,7 @@ from app.plugin_api.market import MARKET_CAPABILITY_ID, MarketCapability
 from app.plugin_api.sources import SOURCES_CAPABILITY_ID
 from app.plugin_api.terminal import TERMINAL_CAPABILITY_ID
 from app.plugin_deps import DependencyManager
+from app.plugin_packages import PluginPackageBackend
 from app.plugin_sources import GitRunner
 from app.plugins import CapabilityRegistry, ManagedMarketReader, PluginManager, PluginSwitchPlan
 from contracts.boundaries import UntrustedBoundary, UntrustedFailure
@@ -77,8 +78,8 @@ def open_workbench(
     port: int,
     clock: Clock | None = None,
     plugins: tuple[PluginDescriptor, ...] | None = None,
-    plugin_directory: Path | None = None,
-    plugin_store_root: Path | None = None,
+    plugin_state_root: Path | None = None,
+    package_backend: PluginPackageBackend | None = None,
     capabilities: CapabilityRegistry | None = None,
     dependency_manager: DependencyManager | None = None,
     git_runner: GitRunner | None = None,
@@ -110,8 +111,8 @@ def open_workbench(
             clock,
             capabilities=capabilities,
             plugins=plugins,
-            directory=plugin_directory,
-            install_root=plugin_store_root,
+            state_root=plugin_state_root,
+            package_backend=package_backend,
             dependency_manager=dependency_manager,
             git_runner=git_runner,
             on_restart_requested=on_restart_requested,

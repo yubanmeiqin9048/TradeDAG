@@ -22,27 +22,42 @@ def _write_plugin(
     dependencies: str = '["demo-sdk>=1.0"]',
     extra: str = "",
     write_manifest: bool = True,
+    entry_point_id: str | None = None,
 ) -> Path:
     plugin_dir = root / directory_name
-    plugin_dir.mkdir(parents=True, exist_ok=True)
+    pid = directory_name if plugin_id is None else plugin_id
+    pkg_mod = f"pkg_{directory_name.replace('-', '_')}"
+    pkg_dir = plugin_dir / pkg_mod
+    pkg_dir.mkdir(parents=True, exist_ok=True)
     if write_manifest:
-        pid = directory_name if plugin_id is None else plugin_id
+        ep_id = pid if entry_point_id is None else entry_point_id
         lines = [
-            f'plugin_id = "{pid}"',
-            f'name = "{name}"',
+            "[project]",
+            f'name = "tradedag-{directory_name}"',
             f'version = "{version}"',
-            f"framework_version = {framework_version}",
-            f'requires_python = "{requires_python}"',
+            f'requires-python = "{requires_python}"',
         ]
         if dependencies:
             lines.append(f"dependencies = {dependencies}")
+        lines.extend(
+            [
+                "",
+                '[project.entry-points."tradedag.plugins"]',
+                f'{ep_id} = "{pkg_mod}:Plugin"',
+                "",
+                "[tool.tradedag]",
+                f'plugin_id = "{pid}"',
+                f'name = "{name}"',
+                f"framework_version = {framework_version}",
+            ]
+        )
         if extra:
             lines.append(extra)
         if capabilities is not None:
-            lines.extend(["", "[capabilities]", capabilities])
+            lines.extend(["", "[tool.tradedag.capabilities]", capabilities])
         (plugin_dir / PLUGIN_MANIFEST_NAME).write_text("\n".join(lines) + "\n", encoding="utf-8")
     if source is not None:
-        (plugin_dir / "__init__.py").write_text(source, encoding="utf-8")
+        (pkg_dir / "__init__.py").write_text(source, encoding="utf-8")
     return plugin_dir
 
 
@@ -158,19 +173,19 @@ def test_check_plugin_rejects_missing_dir_file_and_missing_manifest(tmp_path: Pa
     empty_dir.mkdir()
     ok_empty, msg_empty = check_plugin(empty_dir)
     assert ok_empty is False
-    assert "plugin.toml" in msg_empty
+    assert "pyproject.toml" in msg_empty
 
     legacy_v1_dir = _write_plugin(tmp_path, "legacy_v1", _valid_plugin_source(), write_manifest=False)
     ok_v1, msg_v1 = check_plugin(legacy_v1_dir)
     assert ok_v1 is False
-    assert "plugin.toml" in msg_v1
+    assert "pyproject.toml" in msg_v1
 
     no_init_dir = tmp_path / "no_init"
     _write_plugin(tmp_path, "no_init", _valid_plugin_source())
-    (no_init_dir / "__init__.py").unlink()
+    (no_init_dir / "pkg_no_init" / "__init__.py").unlink()
     ok_ni, msg_ni = check_plugin(no_init_dir)
     assert ok_ni is False
-    assert "__init__.py" in msg_ni
+    assert "入口模块" in msg_ni
 
 
 def test_check_plugin_sanitizes_import_and_export_and_manifest_failures(tmp_path: Path) -> None:
@@ -209,10 +224,16 @@ def test_check_plugin_sanitizes_import_and_export_and_manifest_failures(tmp_path
     assert ok_abs is False
     assert "抽象方法" in msg_abs
 
-    mismatch_dir = _write_plugin(tmp_path, "expected_id", _valid_plugin_source(), plugin_id="CANARY_OTHER_ID")
+    mismatch_dir = _write_plugin(
+        tmp_path,
+        "expected_id",
+        _valid_plugin_source(),
+        plugin_id="expected_id",
+        entry_point_id="CANARY_OTHER_ID",
+    )
     ok_mm, msg_mm = check_plugin(mismatch_dir)
     assert ok_mm is False
-    assert "plugin_id" in msg_mm or "目录名" in msg_mm
+    assert "入口点" in msg_mm or "plugin_id" in msg_mm
     assert "CANARY_OTHER_ID" not in msg_mm
 
     bad_fw_dir = _write_plugin(tmp_path, "bad_fw", _valid_plugin_source(), framework_version=99)
@@ -509,7 +530,7 @@ def test_check_plugin_rejects_bad_manifest_fields_and_non_callable_methods(tmp_p
     )
     cases: tuple[tuple[Path, str], ...] = (
         (_write_plugin(tmp_path, "empty_name", _valid_plugin_source(), name="   "), "名称"),
-        (_write_plugin(tmp_path, "empty_ver", _valid_plugin_source(), version=""), "语义化版本"),
+        (_write_plugin(tmp_path, "empty_ver", _valid_plugin_source(), version=""), "版本号"),
         (_write_plugin(tmp_path, "bool_fw", _valid_plugin_source(), framework_version="true"), "框架主版本"),
         (_write_plugin(tmp_path, "empty_caps", _valid_plugin_source(), capabilities=""), "能力"),
         (_write_plugin(tmp_path, "bool_cap_ver", _valid_plugin_source(), capabilities="market = true"), "能力"),
@@ -553,7 +574,7 @@ class Plugin(Plugin):
         version="0.1.0",
         capabilities="sources = 1",
     )
-    (helper_dir / "helper.py").write_text('DEFAULT_LABEL = "密钥"\n', encoding="utf-8")
+    (helper_dir / "pkg_rel_pkg" / "helper.py").write_text('DEFAULT_LABEL = "密钥"\n', encoding="utf-8")
 
     missing_req = tmp_path / "missing_req.json"
     missing_req.write_text("{}", encoding="utf-8")

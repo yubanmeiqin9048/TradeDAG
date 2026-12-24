@@ -23,6 +23,7 @@ from app.plugin_api import (
     Rejected,
     SystemClock,
 )
+from app.plugin_packages import IsolatedPackageBackend
 from app.plugins import CapabilityRegistry, CapabilitySpec, ManagedCapability, PluginManager
 from storage.database import CONFIG_NAME, WorkbenchDatabase
 from storage.settings import Settings
@@ -53,7 +54,8 @@ def _desc(
     )
 
 
-def _write_dir_plugin(
+def _install_pkg(
+    backend: IsolatedPackageBackend,
     root: Path,
     directory_name: str,
     init_source: str,
@@ -67,20 +69,36 @@ def _write_dir_plugin(
     dependencies: str = "",
 ) -> Path:
     plugin_dir = root / directory_name
-    plugin_dir.mkdir(parents=True, exist_ok=True)
     pid = directory_name if plugin_id is None else plugin_id
+    pkg_mod = f"pkg_{directory_name.replace('-', '_')}"
+    pkg_dir = plugin_dir / pkg_mod
+    pkg_dir.mkdir(parents=True, exist_ok=True)
     lines = [
-        f'plugin_id = "{pid}"',
-        f'name = "{name}"',
+        "[project]",
+        f'name = "tradedag-{directory_name}"',
         f'version = "{version}"',
-        f"framework_version = {framework_version}",
-        f'requires_python = "{requires_python}"',
+        f'requires-python = "{requires_python}"',
     ]
     if dependencies:
         lines.append(f"dependencies = {dependencies}")
-    lines.extend(["", "[capabilities]", capabilities])
+    lines.extend(
+        [
+            "",
+            '[project.entry-points."tradedag.plugins"]',
+            f'{pid} = "{pkg_mod}:Plugin"',
+            "",
+            "[tool.tradedag]",
+            f'plugin_id = "{pid}"',
+            f'name = "{name}"',
+            f"framework_version = {framework_version}",
+            "",
+            "[tool.tradedag.capabilities]",
+            capabilities,
+        ]
+    )
     (plugin_dir / PLUGIN_MANIFEST_NAME).write_text("\n".join(lines) + "\n", encoding="utf-8")
-    (plugin_dir / "__init__.py").write_text(init_source, encoding="utf-8")
+    (pkg_dir / "__init__.py").write_text(init_source, encoding="utf-8")
+    backend.install(plugin_dir, editable=False)
     return plugin_dir
 
 
@@ -179,35 +197,17 @@ def _registry(events: list[str] | None = None) -> CapabilityRegistry:
 
 
 def test_discovery_isolates_broken_plugins_and_exposes_discovered_before_start(tmp_path: Path) -> None:
-    plugins_dir = tmp_path / "plugins"
-    _write_dir_plugin(
+    plugins_dir = tmp_path / "plugins_src"
+    backend = IsolatedPackageBackend(tmp_path / "site")
+    _install_pkg(
+        backend,
         plugins_dir,
         "broken_import",
         'raise RuntimeError("SECRET_IMPORT_DETAIL")\n',
     )
-    _write_dir_plugin(
-        plugins_dir,
-        "wrong_id",
-        """from app.plugin_api import ConfigField, ConfigValue, Plugin
-class Plugin(Plugin):
-    @classmethod
-    def config_fields(cls) -> tuple[ConfigField, ...]:
-        return ()
-    @classmethod
-    def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
-        return dict(config)
-    def start(self) -> None:
-        return None
-    def capability(self, capability_id: str) -> object | None:
-        return None
-    def close(self) -> None:
-        return None
-""",
-        plugin_id="other_name",
-        name="错名插件",
-    )
     old_fw_marker = tmp_path / "old_fw_imported.txt"
-    _write_dir_plugin(
+    _install_pkg(
+        backend,
         plugins_dir,
         "old_fw",
         f'from pathlib import Path\nPath({str(old_fw_marker)!r}).write_text("yes", encoding="utf-8")\n',
@@ -215,7 +215,8 @@ class Plugin(Plugin):
         version="0.9.0",
         framework_version=99,
     )
-    _write_dir_plugin(
+    _install_pkg(
+        backend,
         plugins_dir,
         "good",
         """from app.plugin_api import ConfigField, ConfigValue, Plugin
@@ -242,14 +243,14 @@ class Plugin(Plugin):
         _MemorySettings(),
         SystemClock(),
         capabilities=_registry(),
-        directory=plugins_dir,
+        state_root=tmp_path / "state",
+        package_backend=backend,
         auto_start=False,
     )
     by_id = {rec.plugin_id: rec for rec in manager.records()}
     assert by_id["broken_import"].state == "load_failed"
     assert by_id["broken_import"].reason is not None
     assert "SECRET_IMPORT_DETAIL" not in by_id["broken_import"].reason
-    assert by_id["wrong_id"].state == "load_failed"
     assert by_id["old_fw"].state == "incompatible"
     assert by_id["old_fw"].capabilities["alpha"].state == "incompatible"
     assert not old_fw_marker.exists()
@@ -1084,13 +1085,16 @@ def test_startup_failure_followed_by_close_failure_reports_close_failed_state(fa
 
 
 def test_discovery_isolates_system_exit_during_import_and_config_fields(tmp_path: Path) -> None:
-    plugins_dir = tmp_path / "plugins"
-    _write_dir_plugin(
+    plugins_dir = tmp_path / "plugins_src"
+    backend = IsolatedPackageBackend(tmp_path / "site")
+    _install_pkg(
+        backend,
         plugins_dir,
         "exit_on_import",
         'import sys\nsys.exit("CANARY_EXIT_IMPORT")\n',
     )
-    _write_dir_plugin(
+    _install_pkg(
+        backend,
         plugins_dir,
         "exit_on_fields",
         """import sys
@@ -1116,7 +1120,8 @@ class Plugin(Plugin):
 """,
         name="字段退出插件",
     )
-    _write_dir_plugin(
+    _install_pkg(
+        backend,
         plugins_dir,
         "good",
         """from app.plugin_api import ConfigField, ConfigValue, Plugin
@@ -1146,7 +1151,8 @@ class Plugin(Plugin):
         _MemorySettings(),
         SystemClock(),
         capabilities=_registry(),
-        directory=plugins_dir,
+        state_root=tmp_path / "state",
+        package_backend=backend,
     )
     try:
         by_id = {rec.plugin_id: rec for rec in manager.records()}

@@ -22,6 +22,7 @@ from app.plugin_api import (
     PluginDescriptor,
     PluginManifest,
 )
+from app.plugin_packages import IsolatedPackageBackend
 from app.plugins import CapabilityRegistry, CapabilitySpec, ManagedCapability, terminal_capability_spec
 from storage.change_tracking import ChangeTopic
 from storage.database import WorkbenchDatabase
@@ -56,8 +57,9 @@ def _desc(
     )
 
 
-def _write_dir_plugin(
-    root: Path,
+def _install_pkg_plugin(
+    backend: IsolatedPackageBackend,
+    src_root: Path,
     plugin_id: str,
     init_source: str,
     *,
@@ -66,21 +68,40 @@ def _write_dir_plugin(
     framework_version: int = FRAMEWORK_VERSION,
     capabilities: str,
     dependencies: str = "",
+    extra_files: dict[str, str] | None = None,
 ) -> Path:
-    plugin_dir = root / plugin_id
-    plugin_dir.mkdir(parents=True, exist_ok=True)
+    plugin_dir = src_root / f"tradedag-{plugin_id}"
+    pkg_mod = f"pkg_{plugin_id}"
+    pkg_dir = plugin_dir / pkg_mod
+    pkg_dir.mkdir(parents=True, exist_ok=True)
     lines = [
-        f'plugin_id = "{plugin_id}"',
-        f'name = "{name}"',
+        "[project]",
+        f'name = "tradedag-{plugin_id}"',
         f'version = "{version}"',
-        f"framework_version = {framework_version}",
-        'requires_python = ">=3.14"',
+        'requires-python = ">=3.14"',
     ]
     if dependencies:
         lines.append(f"dependencies = {dependencies}")
-    lines.extend(["", "[capabilities]", capabilities])
+    lines.extend(
+        [
+            "",
+            '[project.entry-points."tradedag.plugins"]',
+            f'{plugin_id} = "{pkg_mod}:Plugin"',
+            "",
+            "[tool.tradedag]",
+            f'plugin_id = "{plugin_id}"',
+            f'name = "{name}"',
+            f"framework_version = {framework_version}",
+            "",
+            "[tool.tradedag.capabilities]",
+            capabilities,
+        ]
+    )
     (plugin_dir / PLUGIN_MANIFEST_NAME).write_text("\n".join(lines) + "\n", encoding="utf-8")
-    (plugin_dir / "__init__.py").write_text(init_source, encoding="utf-8")
+    (pkg_dir / "__init__.py").write_text(init_source, encoding="utf-8")
+    for rel_name, content in (extra_files or {}).items():
+        (pkg_dir / rel_name).write_text(content, encoding="utf-8")
+    backend.install(plugin_dir, editable=False)
     return plugin_dir
 
 
@@ -129,9 +150,11 @@ def _client(app) -> TestClient:
 
 def test_list_plugins_exposes_states_capabilities_and_import_failure_dependencies(tmp_path: Path) -> None:
     data_dir = tmp_path / "data"
-    plugins_dir = tmp_path / "plugins"
+    plugins_dir = tmp_path / "plugins_src"
+    backend = IsolatedPackageBackend(tmp_path / "site")
 
-    _write_dir_plugin(
+    _install_pkg_plugin(
+        backend,
         plugins_dir,
         "combo",
         """from app.plugin_api import ConfigField, ConfigValue, Plugin as BasePlugin
@@ -160,7 +183,8 @@ class Plugin(BasePlugin):
         dependencies='["demo-sdk>=1.0"]',
     )
 
-    _write_dir_plugin(
+    _install_pkg_plugin(
+        backend,
         plugins_dir,
         "broken_dep",
         'raise ModuleNotFoundError("RAW_SECRET_IMPORT_ERR: missing_pkg")\n',
@@ -170,7 +194,8 @@ class Plugin(BasePlugin):
         dependencies='["missing-pkg>=2.0", "extra-lib"]',
     )
 
-    _write_dir_plugin(
+    _install_pkg_plugin(
+        backend,
         plugins_dir,
         "old_fw",
         'raise AssertionError("incompatible plugin must not be imported")\n',
@@ -190,7 +215,8 @@ class Plugin(BasePlugin):
             data_dir,
             port=9001,
             clock=FakeClock(),
-            plugin_directory=plugins_dir,
+            plugin_state_root=tmp_path / "state",
+            package_backend=backend,
             capabilities=_test_registry(),
             synchronous="OFF",
         ) as app,
@@ -315,9 +341,15 @@ def _dual_desc(plugin_cls: type[Plugin] = _DualCapabilityPlugin) -> PluginDescri
 
 def test_plugin_config_read_validate_save_for_unselected_multi_capability_plugin(tmp_path: Path) -> None:
     data_dir = tmp_path / "data"
-    plugins_dir = tmp_path / "plugins"
-    (plugins_dir / "broken").mkdir(parents=True)
-    (plugins_dir / "broken" / "__init__.py").write_text('raise RuntimeError("boom")\n', encoding="utf-8")
+    broken_backend = IsolatedPackageBackend(tmp_path / "broken_site")
+    _install_pkg_plugin(
+        broken_backend,
+        tmp_path / "broken_src",
+        "broken",
+        'raise RuntimeError("boom")\n',
+        name="损坏插件",
+        capabilities="market = 3",
+    )
 
     with (
         open_workbench(
@@ -411,7 +443,8 @@ def test_plugin_config_read_validate_save_for_unselected_multi_capability_plugin
             tmp_path / "broken_data",
             port=9001,
             clock=FakeClock(),
-            plugin_directory=plugins_dir,
+            plugin_state_root=tmp_path / "broken_state",
+            package_backend=broken_backend,
             capabilities=_test_registry(),
             synchronous="OFF",
         ) as app,
@@ -863,18 +896,17 @@ def test_status_aggregates_capabilities_and_distinguishes_plugin_available_from_
 def test_reexported_plugin_import_failure_preserves_dependencies_and_openapi_has_chinese_descriptions(
     tmp_path: Path,
 ) -> None:
-    plugins_dir = tmp_path / "plugins"
-    _write_dir_plugin(
+    plugins_dir = tmp_path / "plugins_src"
+    backend = IsolatedPackageBackend(tmp_path / "site")
+    _install_pkg_plugin(
+        backend,
         plugins_dir,
         "reexport_fail",
         "from .impl import CustomPlugin as Plugin\n",
         name="子模块失败插件",
         capabilities="market = 3",
         dependencies='["submod-dep>=3.1"]',
-    )
-    (plugins_dir / "reexport_fail" / "impl.py").write_text(
-        'raise ImportError("PRIVATE_SUBMODULE_TOKEN")\n',
-        encoding="utf-8",
+        extra_files={"impl.py": 'raise ImportError("PRIVATE_SUBMODULE_TOKEN")\n'},
     )
 
     with (
@@ -882,7 +914,8 @@ def test_reexported_plugin_import_failure_preserves_dependencies_and_openapi_has
             tmp_path / "data",
             port=9001,
             clock=FakeClock(),
-            plugin_directory=plugins_dir,
+            plugin_state_root=tmp_path / "state",
+            package_backend=backend,
             capabilities=_test_registry(),
             synchronous="OFF",
         ) as app,

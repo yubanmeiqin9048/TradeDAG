@@ -1,6 +1,6 @@
 # 通用插件安装与开发指南
 
-工作台通过 [`app.plugin_api`](../app/plugin_api/) 加载符合 **框架 v2** 的源码插件。框架主版本为 `2`，静态清单 `plugin.toml` 是插件身份、语义化版本、框架主版本、Python 版本要求、依赖与能力的唯一声明来源。宿主当前注册了以下能力：
+工作台通过 [`app.plugin_api`](../app/plugin_api/) 与标准 Python 包机制（`pyproject.toml` + `entry_points`）发现并加载符合 **框架 v2** 的插件。框架主版本为 `2`，根目录 `pyproject.toml` 是插件包身份、版本、Python 要求、依赖、入口点与能力的唯一声明来源。宿主当前注册了以下能力：
 
 | 能力 ID | 中文名称 | 接口主版本 | 选择策略 | 对应子包 |
 | --- | --- | --- | --- | --- |
@@ -8,66 +8,83 @@
 | `sources` | 选股来源 | `1` | 多选 | `app.plugin_api.sources` |
 | `market` | 行情来源 | `3` | 单选 | `app.plugin_api.market` |
 
-外部插件均作为独立仓库维护，安装时由工作台统一登记到共享安装目录 `plugins/<plugin_id>/`（仓库已忽略该目录）。本仓库不内置也不绑定任何外部接入实现；未安装任何插件时工作台仍可启动，对应能力显示为“未选择/不可用”。架构边界见 [ADR-0012](adr/0012-generic-plugin-framework.md) 与 [ADR-0032](adr/0032-plugin-hot-reload.md)。
+外部插件均作为标准 Python 包独立维护，工作台通过 `importlib.metadata.entry_points(group="tradedag.plugins")` 自动发现当前虚拟环境中已安装的插件包，不要求固定目录名，也不读写任何 `.git` 目录。本仓库不内置也不绑定任何外部接入实现；未安装任何插件时工作台仍可启动，对应能力显示为“未选择/不可用”。架构边界见 [ADR-0012](adr/0012-generic-plugin-framework.md) 与 [ADR-0032](adr/0032-plugin-hot-reload.md)。
 
-## 静态清单 `plugin.toml`（唯一声明来源）
+## 静态清单 `pyproject.toml`（唯一声明来源）
 
-每个插件目录根下必须提供 UTF-8 编码的 `plugin.toml`，宿主在导入任何 Python 代码之前先读取并严格校验该文件。框架 v2 已移除仅靠 Python 类属性声明元数据的 v1 加载路径；缺少 `plugin.toml` 的目录会被直接拒绝。
+每个插件包根目录必须提供 UTF-8 编码的 `pyproject.toml`，宿主在导入任何 Python 代码之前先静态读取并校验 `[project]`、`[project.entry-points."tradedag.plugins"]` 与 `[tool.tradedag]`。
 
 ```toml
-plugin_id = "demo"
-name = "示例插件"
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tradedag-demo"
 version = "1.0.0"
-framework_version = 2
-requires_python = ">=3.14"
+requires-python = ">=3.14"
 dependencies = [
     "example-sdk>=1.0,<2",
     "platform-only-pkg>=0.6,<0.7; sys_platform == 'win32'",
 ]
 
-[capabilities]
+[project.urls]
+Repository = "https://github.com/owner/tradedag-demo.git"  # 可选：用于自动绑定上游更新源
+
+[project.entry-points."tradedag.plugins"]
+demo = "tradedag_demo:Plugin"
+
+[tool.tradedag]
+plugin_id = "demo"
+name = "示例插件"
+framework_version = 2
+
+[tool.tradedag.capabilities]
 market = 3
 ```
 
-字段约束（拒绝未定义的顶层键）：
+字段约束（`[tool.tradedag]` 拒绝未定义的键）：
 
 | 字段 | 必填 | 类型与规则 |
 | --- | --- | --- |
-| `plugin_id` | 是 | 非空字符串，匹配 `^[A-Za-z0-9][A-Za-z0-9_-]*$`，与所在目录名完全一致 |
-| `name` | 是 | 非空展示名称字符串 |
-| `version` | 是 | 严格语义化版本（SemVer 2.0.0，如 `1.0.0`、`2.1.0-rc.1+build.7`） |
-| `framework_version` | 是 | 非布尔正整数，必须等于当前宿主框架主版本 `2` |
-| `requires_python` | 是 | 有效的 PEP 440 版本约束（如 `">=3.14"`、`">=3.14,<3.15"`），导入前与当前运行解释器核对 |
-| `[capabilities]` | 是 | 非空表，键为能力 ID，值为非布尔正整数接口主版本 |
-| `dependencies` | 否 | PEP 508 依赖字符串数组（默认 `[]`），允许包含 `; sys_platform == 'win32'` 等环境标记 |
+| `[project].name` | 是 | 标准 PEP 508 Python 发行版包名（如 `tradedag-demo`） |
+| `[project].version` | 是 | 有效 PEP 440 / SemVer 版本号（如 `1.0.0`） |
+| `[project].requires-python` | 是 | 有效 PEP 440 版本约束（如 `">=3.14"`），导入前与当前运行解释器核对 |
+| `[project].dependencies` | 否 | PEP 508 依赖字符串数组（默认 `[]`），允许包含 `; sys_platform == 'win32'` 等环境标记 |
+| `[project.urls].Repository` | 否 | 可选上游 Git 仓库地址；用于自动检查新版本标签与升级预填 |
+| `[project.entry-points."tradedag.plugins"]` | 是 | 唯一入口点，键必须等于 `plugin_id`，值为 `module.path:AttrName` |
+| `[tool.tradedag].plugin_id` | 是 | 非空字符串，匹配 `^[A-Za-z0-9][A-Za-z0-9_-]*$`（不要求与目录名一致） |
+| `[tool.tradedag].name` | 是 | 非空展示名称字符串 |
+| `[tool.tradedag].framework_version` | 是 | 非布尔正整数，必须等于当前宿主框架主版本 `2` |
+| `[tool.tradedag.capabilities]` | 是 | 非空表，键为能力 ID，值为非布尔正整数接口主版本 |
 
-## 安装、升级、回退、卸载与共享存储
+## 安装、升级、回退、卸载与发现
 
-安装记录、插件源码目录、单步回退快照、待重启升级队列及工作台级开发者模式开关由工作台共享（位于 `plugins/<plugin_id>/` 与 `plugins/.registry.json`）；插件配置、敏感凭据、能力选用、工作流和交易数据按各数据目录独立保存（`workbench.json` 与 `workbench.sqlite3`）。共享安装变更通过目录文件锁协调，启动时自动清理中断事务与无主暂存目录。切换数据目录或恢复备份时按 `plugin_id` 关联已安装插件，若对应插件未安装则保留引用并显示为 `not_found`（未发现／不可用）。
+插件发现完全依托当前虚拟环境的标准 `entry_points(group="tradedag.plugins")` 与 PEP 610 `direct_url.json`；工作台仅在独立状态目录保存开发者开关、上游更新检查缓存、单步回退快照与待重启队列，不再与插件源码目录混用。插件配置、敏感凭据、能力选用、工作流和交易数据仍按各数据目录独立保存（`workbench.json` 与 `workbench.sqlite3`）。切换数据目录或恢复备份时按 `plugin_id` 关联已安装插件，若对应插件未安装则保留引用并显示为 `not_found`（未发现／不可用）。
 
 ### 三种安装来源（ZIP / Git / 本地目录）
 
-三种来源共用同一套暂存物化、`plugin.toml` 静态清单与兼容性校验、联合依赖检查、安装与升级流程：
+三种来源共用同一套暂存校验、`pyproject.toml` 静态兼容性检查、联合依赖检查与标准 `pip` 安装/升级流程：
 
-1. **ZIP 上传**（`source_kind = "zip"`）：支持根层或单一顶层目录包含 `plugin.toml` 的压缩包；自动拒绝路径越界（zip-slip）、绝对路径、符号链接、加密条目、缺失 `plugin.toml` 与超限压缩包。
-2. **Git 仓库**（`source_kind = "git"`）：支持指定分支或标签，登记脱敏仓库地址、引用与完整提交 SHA；工作台定期自动检查语义化版本标签（`POST /api/workbench/plugins/updates/check`），升级始终由用户手动发起。
-3. **本地目录**（`source_kind = "local"`）：将本机插件源码目录复制到工作台共享目录 `plugins/<plugin_id>/`（保留原目录与 `.git` 不变）。离线检查命令如下：
+1. **ZIP 上传**（`source_kind = "zip"`）：支持根层或单一顶层目录包含 `pyproject.toml` 的压缩包；自动拒绝路径越界（zip-slip）、绝对路径、符号链接、加密条目、缺失 `pyproject.toml` 与超限压缩包。
+2. **Git 仓库**（`source_kind = "git"`）：支持指定分支或标签，登记脱敏仓库地址、引用与完整提交 SHA；工作台可自动检查绑定了上游仓库地址插件的版本标签（`POST /api/workbench/plugins/updates/check`），升级始终由用户手动发起。
+3. **本地目录**（`source_kind = "local"` / 开发者可编辑链接 `editable`）：常规安装构建并装入虚拟环境；开发者模式下支持标准可编辑安装（`pip install -e`），只写入虚拟环境链接，不复制、不修改也不删除本地源码目录。离线检查命令如下：
 
    ```powershell
-   .\.venv\Scripts\python.exe -m app.plugin_api check C:\路径\<plugin_id>
+   .\.venv\Scripts\python.exe -m app.plugin_api check C:\路径\tradedag-demo
    # 可选配置文件为扁平 JSON 对象（字段键到值），不带 plugin_id 外层。
-   .\.venv\Scripts\python.exe -m app.plugin_api check C:\路径\<plugin_id> --config C:\本机配置\<plugin_id>.json
+   .\.venv\Scripts\python.exe -m app.plugin_api check C:\路径\tradedag-demo --config C:\本机配置\demo.json
    ```
 
    ```bash
-   ./.venv/bin/python -m app.plugin_api check "/path/to/<plugin_id>"
-   ./.venv/bin/python -m app.plugin_api check "/path/to/<plugin_id>" --config "/path/to/<plugin_id>.json"
+   ./.venv/bin/python -m app.plugin_api check "/path/to/tradedag-demo"
+   ./.venv/bin/python -m app.plugin_api check "/path/to/tradedag-demo" --config "/path/to/demo.json"
    ```
 
-4. 打开 **设置 → 插件与终端**（`#/plugins`），在“安装插件”区域选择来源并依次执行：
-   - **预览检查**（`POST /api/workbench/plugins/install/preview`）：校验清单、框架主版本、Python 要求、能力版本、联合依赖冲突、待重启依赖及重复安装状态，不写入安装目录、不调用 `start()`。
+4. 打开 **设置 → 插件与接入**（`#/plugins`），点击顶部 **安装插件**，选择来源并执行：
+   - **预览检查**（`POST /api/workbench/plugins/install/preview`）：校验 `pyproject.toml` 清单、框架主版本、Python 要求、能力版本、联合依赖冲突、待重启依赖及重复安装状态，不修改虚拟环境、不调用 `start()`；选择 ZIP 后自动触发预览检查。
    - **确认安装**（`POST /api/workbench/plugins/install`）：登记为 **未选用**（`unselected`），不会自动接管任何能力。
-   - 若工作台已存在相同 `plugin_id`，安装请求返回冲突（HTTP `409`）并引导转为同 ID 升级流程，原有版本、配置、选用与工作流引用保持不变。
+   - 若环境中已存在相同 `plugin_id`，安装请求返回冲突（HTTP `409`）并引导转为同 ID 升级流程，原有版本、配置、选用与工作流引用保持不变。
 
 ### 共享虚拟环境依赖与重启交接
 
@@ -85,9 +102,9 @@ market = 3
 
 开发者模式是工作台级开关（`PUT /api/workbench/plugins/developer-mode`）。开启后：
 
-- 界面展示插件源码路径，并开放 **从本地源码直接加载**（`POST /api/workbench/plugins/developer/load`），直接在登记表中关联原目录而不复制文件。
-- 开放 **手动重载**（`POST /api/workbench/plugins/{plugin_id}/reload`）：即使版本号未变，也会绕过 `.pyc` 字节码缓存重新读取 `plugin.toml`、源码与资源文件，并以递增的重载代次切换运行实例，避免旧缓存掩盖修改。
-- 升级、回退与卸载均保护开发者直连源码目录及包含独立 `.git` 的目录，解除登记时绝不删除或覆盖开发者工作树。
+- 界面展示插件源码路径，并开放 **从本地源码直接加载**（`POST /api/workbench/plugins/developer/load`），通过标准可编辑安装（`pip install -e`）直接关联原目录而不复制文件。
+- 开放 **手动重载**（`POST /api/workbench/plugins/{plugin_id}/reload`）：即使版本号未变，也会绕过 `.pyc` 字节码缓存重新读取 `pyproject.toml`、源码与资源文件，并以递增的重载代次切换运行实例，避免旧缓存掩盖修改。
+- 卸载可编辑源码包仅移除项目虚拟环境中的链接，绝不删除或修改开发者本地源码目录。
 
 ## 热重载、隔离与生命周期
 
@@ -103,13 +120,13 @@ market = 3
 
 `python -m app.plugin_api check <dir> [--config x.json]` 不调用 `start()`，也不连接外部系统或窗口。它会依次检查：
 
-1. `<dir>/plugin.toml` 存在、为合法 TOML、无未知顶层键且必填项完整；
-2. `plugin_id` 格式合法且与 `<dir>` 目录名一致；
-3. `version` 为有效 SemVer 2.0.0；
-4. `framework_version == 2` 且 `requires_python` 兼容当前运行 Python；
-5. `capabilities` 中全部能力标识均已注册且接口主版本与宿主匹配；
-6. `dependencies` 每项均为合法 PEP 508 规范（含可选环境标记）；
-7. `<dir>/__init__.py` 导出的 `Plugin` 是 `app.plugin_api.Plugin` 的非抽象子类，且 `config_fields()` 返回合法字段定义；
+1. `<dir>/pyproject.toml` 存在、为合法 TOML，包含 `[project]`、`[project.entry-points."tradedag.plugins"]` 与 `[tool.tradedag]`（无未知插件键）且必填项完整；
+2. `plugin_id` 格式合法且与 `tradedag.plugins` 入口点键名一致；
+3. `[project].version` 为有效版本号，`[project].name` 为合法 Python 包名；
+4. `framework_version == 2` 且 `[project].requires-python` 兼容当前运行 Python；
+5. `[tool.tradedag.capabilities]` 中全部能力标识均已注册且接口主版本与宿主匹配；
+6. `[project].dependencies` 每项均为合法 PEP 508 规范（含可选环境标记）；
+7. 入口点导出的 `Plugin` 是 `app.plugin_api.Plugin` 的非抽象子类，且 `config_fields()` 返回合法字段定义；
 8. 提供 `--config` 时，调用宿主基础类型校验与插件的 `validate_config()`。
 
 检查失败时只输出固定的脱敏诊断信息，不在终端输出中回显配置值、底层异常文本或敏感凭据。
@@ -118,19 +135,19 @@ market = 3
 
 插件只能从 `app.plugin_api` 及其子包（`app.plugin_api.terminal`、`app.plugin_api.sources`、`app.plugin_api.market`）导入契约与公共数据模型（含重新导出的 `Security`、`Problem`、`Rejected`、`contracts.data` 模型等），不得导入宿主内部业务、存储或管理模块。可从对应能力的最小离线示例起步：
 
-- 终端接入：[plugin.toml](../examples/terminal_plugins/demo/plugin.toml) / [__init__.py](../examples/terminal_plugins/demo/__init__.py)
-- 选股来源：[plugin.toml](../examples/source_plugins/demo/plugin.toml) / [__init__.py](../examples/source_plugins/demo/__init__.py)
-- 行情来源：[plugin.toml](../examples/market_plugins/demo/plugin.toml) / [__init__.py](../examples/market_plugins/demo/__init__.py)
+- 终端接入：[pyproject.toml](../examples/terminal_plugins/demo/pyproject.toml) / [__init__.py](../examples/terminal_plugins/demo/__init__.py)
+- 选股来源：[pyproject.toml](../examples/source_plugins/demo/pyproject.toml) / [__init__.py](../examples/source_plugins/demo/__init__.py)
+- 行情来源：[pyproject.toml](../examples/market_plugins/demo/pyproject.toml) / [__init__.py](../examples/market_plugins/demo/__init__.py)
 
 ### 导入插件与加载依赖
 
-- 宿主先解析校验 `plugin.toml`，仅在清单兼容时才导入 `__init__.py`。插件模块顶层不得连接网络、读写外部状态、拉起窗口或执行耗时初始化。
+- 宿主先解析校验 `pyproject.toml`，仅在清单兼容时才导入入口点模块。插件模块顶层不得连接网络、读写外部状态、拉起窗口或执行耗时初始化。
 - GUI 自动化驱动、推理引擎、外部行情 SDK 或网络客户端等重型第三方依赖，必须在 `start()` 内按需导入，避免拖慢宿主发现流程或因未选用插件缺少依赖而产生无关报错。
-- 单个插件清单错误、不兼容或导入失败只隔离该插件本身，不影响宿主或其他插件；面向用户的失败原因均脱敏处理，并在插件页面展示 `plugin.toml` 中声明的 `dependencies` 作为安装提示。
+- 单个插件清单错误、不兼容或导入失败只隔离该插件本身，不影响宿主或其他插件；面向用户的失败原因均脱敏处理，并在插件页面展示 `pyproject.toml` 中声明的 `dependencies`。
 
 ### Python `Plugin` 类接口
 
-`plugins/<plugin_id>/__init__.py` 导出 `Plugin` 类（继承 `app.plugin_api.Plugin`）。静态元数据均在 `plugin.toml` 中声明，Python 类仅实现运行期配置、生命周期与能力接口：
+插件包通过 `[project.entry-points."tradedag.plugins"]` 导出 `Plugin` 类（继承 `app.plugin_api.Plugin`）。静态元数据均在 `pyproject.toml` 中声明，Python 类仅实现运行期配置、生命周期与能力接口：
 
 - `config_fields(cls) -> tuple[ConfigField, ...]`：声明本插件的全部配置字段。支持 `text`、`path`、`integer`、`boolean`、`choice`、`secret` 六种控件类型；其中 `secret` 字段不得设置非空 `default`；
 - `validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]`：在宿主完成类型、必填、默认值与未知字段校验后，执行插件专属校验并返回归一化后的配置字典。不得连接外部服务，也不得在异常消息中回显配置值或凭据；
