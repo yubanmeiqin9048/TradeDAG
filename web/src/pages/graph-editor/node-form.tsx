@@ -1415,11 +1415,9 @@ function WatchlistWriteForm({
 
 const SIZING_MODE_LABEL: Record<TradeSizing["mode"], string> = {
   fixed_shares: "固定股数",
-  fixed_amount: "固定金额",
-  available_cash_pct: "可用资金比例",
-  total_assets_pct: "总资产比例",
+  fixed_amount: "单股金额",
+  total_assets_pct: "单股仓位比例",
   equal_batch: "本批等额分配",
-  remaining_quota: "按剩余名额分配",
   all: "全部卖出",
   position_pct: "持仓比例",
   sellable_pct: "可卖比例",
@@ -1452,12 +1450,10 @@ function sizingValueMeta(mode: TradeSizing["mode"]): { label: string; hint: stri
       return { label: "买入股数", hint: "在当前持仓基础上增量买入，允许给已有持仓加仓。" };
     case "fixed_amount":
       return { label: "买入预算", hint: "含预计买入费用，按委托限价换算股数；停牌股票不重分预算。" };
-    case "available_cash_pct":
-      return { label: "可用资金比例", hint: "同批次按同一可用资金基准逐股计算预算。" };
     case "total_assets_pct":
-      return { label: "总资产比例", hint: "同批次按同一单元总资产基准逐股计算预算。" };
+      return { label: "单股仓位比例", hint: "同批次按同一单元总资产基准逐股计算预算，受可增持预算约束。" };
     case "equal_batch":
-      return { label: "分配可用资金比例", hint: "平分指定比例的可用资金给本批可买入股票。" };
+      return { label: "分配可增持预算比例", hint: "平分指定比例的可增持预算给本批可买入股票。" };
     case "position_pct":
       return { label: "持仓比例", hint: "按当前实际持仓股数比例减持，受可卖量约束。" };
     case "sellable_pct":
@@ -1470,8 +1466,8 @@ function sizingValueMeta(mode: TradeSizing["mode"]): { label: string; hint: stri
       return { label: "目标仓位", hint: "按单元总资产与当前有效估值换算目标仓位。" };
     case "equal_weight_batch":
       return {
-        label: "总仓位比例",
-        hint: "将指定总资产比例平分为每只输入股票的目标权重；资金不足时按差额同比例缩减。",
+        label: "生效上限比例",
+        hint: "将当前生效总仓位上限的指定比例（默认 100%）平分为本批输入股票的目标仓位；可增持预算不足时按差额同比例缩减。",
       };
     default:
       return { label: "数值", hint: "" };
@@ -1502,7 +1498,7 @@ function TradeForm({
 
   const modeOptions = sizingOptionsForAction(c.action);
   const modeLabel = c.action === "buy" ? "买入方式" : c.action === "sell" ? "卖出方式" : "调仓方式";
-  const needsValue = sizing.mode !== "all" && sizing.mode !== "remaining_quota";
+  const needsValue = sizing.mode !== "all";
   const sizingUnit = sizingDefaultUnit(sizing.mode);
   const currentValue = sizing.value ?? constantOperand(0, sizingUnit);
   const valueMeta =
@@ -1677,14 +1673,7 @@ function TradeForm({
             needsValue && !isSizingDynamic && "grid-cols-2 items-start",
           )}
         >
-          <Field
-            label={modeLabel}
-            tip={
-              sizing.mode === "remaining_quota"
-                ? "按单元可用资金除以剩余持股名额计算预算，仅为新开仓股票分配，已有持仓跳过。"
-                : undefined
-            }
-          >
+          <Field label={modeLabel}>
             <Select
               ariaLabel={modeLabel}
               value={sizing.mode}

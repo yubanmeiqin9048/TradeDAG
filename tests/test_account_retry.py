@@ -90,10 +90,10 @@ def test_resource_revision_race_keeps_fixed_plan_retryable(tmp_path: Path) -> No
     class RacingBooks(Books):
         busy = True
 
-        def reserve(self, tx, order_id, plan, account):
+        def reserve(self, tx, order_id, plan, account, *, valuation_prices=None):
             if self.busy:
                 raise Rejected(Problem("busy", "账户证据之后有资源变化"))
-            return super().reserve(tx, order_id, plan, account)
+            return super().reserve(tx, order_id, plan, account, valuation_prices=valuation_prices)
 
     scene = Scene(tmp_path / "db")
     books = RacingBooks()

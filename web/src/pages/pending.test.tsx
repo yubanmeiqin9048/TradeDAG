@@ -713,3 +713,54 @@ it("被替换失效的计划保留原价量、显示定价依据与失效原因�
   expect(screen.getByText("实时盘口/行情")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /查看替代计划/ })).toBeInTheDocument();
 });
+
+it("单元切入只减不增后未发送买入计划展示风控失效原因且不可确认，卖出计划仍可确认", async () => {
+  const INVALIDATED_BUY: Plan = {
+    ...WAITING,
+    plan_id: "risk-invalid-buy",
+    side: "buy",
+    status: "invalid",
+    reason: "交易单元已切入只减不增模式，未发送买入计划已失效",
+  };
+  const PENDING_SELL: Plan = {
+    ...WAITING,
+    plan_id: "keep-pending-sell",
+    side: "sell",
+    action: "sell",
+    status: "pending",
+    reason: null,
+  };
+  mockQueue([INVALIDATED_BUY, PENDING_SELL]);
+  renderPending();
+
+  const detail = within(await screen.findByRole("complementary"));
+  expect(await detail.findByRole("button", { name: "确认实盘卖出" })).toBeEnabled();
+
+  fireEvent.click(screen.getByRole("button", { name: /最近失效/ }));
+  fireEvent.click(await screen.findByRole("row", { name: /交易单元已切入只减不增模式/ }));
+  expect(await detail.findByText("失效原因：交易单元已切入只减不增模式，未发送买入计划已失效")).toBeInTheDocument();
+  expect(detail.queryByRole("button", { name: /确认(实盘|模拟)买入/ })).not.toBeInTheDocument();
+  expect(detail.queryByRole("button", { name: "取消计划" })).not.toBeInTheDocument();
+});
+
+it("确认待处理买入计划遇到生效总仓位上限超限复核拦截时展示明确错误", async () => {
+  const PENDING_BUY: Plan = {
+    ...WAITING,
+    plan_id: "cap-blocked-buy",
+    side: "buy",
+    status: "pending",
+    reason: null,
+  };
+  mockQueue([PENDING_BUY]);
+  vi.spyOn(api, "confirmPlan").mockRejectedValue(
+    new ApiError(409, {
+      code: "blocked",
+      message: "超过单元生效总仓位上限（可增持预算 28000.00 元，本次需 40000.00 元）",
+    }),
+  );
+  renderPending();
+
+  const detail = within(await screen.findByRole("complementary"));
+  fireEvent.click(await detail.findByRole("button", { name: "确认实盘买入" }));
+  expect(await detail.findByText(/超过单元生效总仓位上限（可增持预算 28000\.00 元，本次需 40000\.00 元）/)).toBeInTheDocument();
+});

@@ -226,8 +226,32 @@ describe("node-preview helpers", () => {
 
   it("完整格式化买入、卖出与调仓的仓位/数量配置", () => {
     expect(
-      formatTradeSizingDetail("buy", { mode: "remaining_quota", direction: "both", min_delta_unit: "amount" }, 2, FORMULAS),
-    ).toEqual(["按剩余持股名额分配可用资金", "本次买入上限：最多 2 只"]);
+      formatTradeSizingDetail(
+        "buy",
+        {
+          mode: "equal_batch",
+          value: { kind: "constant", value: 0.8, unit: "percent" },
+          direction: "both",
+          min_delta_unit: "amount",
+        },
+        2,
+        FORMULAS,
+      ),
+    ).toEqual(["本批等额分配可增持预算：80%", "本次买入上限：最多 2 只"]);
+
+    expect(
+      formatTradeSizingDetail(
+        "rebalance",
+        {
+          mode: "equal_weight_batch",
+          value: { kind: "constant", value: 1.0, unit: "percent" },
+          direction: "both",
+          min_delta_unit: "amount",
+        },
+        null,
+        FORMULAS,
+      ),
+    ).toEqual(["本批等权（占生效总仓位上限）：100%"]);
 
     expect(
       formatTradeSizingDetail("sell", { mode: "all", direction: "both", min_delta_unit: "amount" }, null, FORMULAS),

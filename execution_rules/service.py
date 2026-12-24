@@ -12,7 +12,7 @@ from typing import Literal, Protocol
 from uuid import uuid4
 
 from contracts.boundaries import capture_untrusted
-from contracts.common import BEIJING, Clock, Problem, Rejected, Side
+from contracts.common import BEIJING, Clock, Problem, Rejected, Security, Side
 from contracts.data import MarketData, MarketDemand, MarketUpdate, Quote, SecurityFacts
 from contracts.dry_run import DryRunPreviewSkip
 from contracts.execution import (
@@ -56,7 +56,7 @@ from .matching import (
     matching_demands,
     recover_simulated_orders,
 )
-from .planning import EXPIRED_REASON, PLANNED_REASON, Planner
+from .planning import EXPIRED_REASON, PLANNED_REASON, Planner, _valuation_price
 from .rules import (
     cancel_rejection_reason,
     cancellable,
@@ -1203,6 +1203,34 @@ class WorkbenchExecution(Planner):
         finally:
             self._finish_order_action(attempt.order.order_id)
 
+    def _prepare_holding_valuation_prices(
+        self, plan: Plan, target_quote: Quote | None = None
+    ) -> dict[Security, Decimal] | None:
+        if plan.side != "buy":
+            return None
+        with self.uow.read() as tx:
+            units = self.ledger.units(tx, (plan.position.unit_id,))
+            if not units or units[0].effective_total_position_pct >= Decimal(1):
+                return None
+            held = tuple(
+                pos.position.security for pos in self.ledger.positions(tx, (plan.position.unit_id,)) if pos.shares > 0
+            )
+        if not held:
+            return {}
+        prices: dict[Security, Decimal] = {}
+        target_price = _valuation_price(target_quote)
+        for sec in held:
+            if target_quote is not None and sec == plan.position.security and target_price is not None:
+                prices[sec] = target_price
+                continue
+            try:
+                quote = self.market.quote(sec, plan.deadline)
+            except Rejected, TimeoutError, OSError:
+                continue
+            if (px := _valuation_price(quote)) is not None:
+                prices[sec] = px
+        return prices
+
     def attempt_stage_plan(self, plan_id: str, *, allow_refresh: bool = False) -> StagedOrder | ResourceCheckDemand:
         """
         校验固定计划、读取行情并在短写事务内创建原单与预占；遇到可按需核对的资产不足或读取阻断时，
@@ -1233,6 +1261,13 @@ class WorkbenchExecution(Planner):
                     self.gate.require_submission(
                         tx, batch.workflow_id, batch.run_id, self.clock.now(), environment="live"
                     )
+            with self.uow.read() as tx:
+                units = self.ledger.units(tx, (p.position.unit_id,))
+                if units:
+                    if units[0].effective_trading_mode == "paused":
+                        raise Rejected(Problem("blocked", "交易单元当前处于暂停委托模式"))
+                    if p.side == "buy" and units[0].effective_trading_mode == "reduce_only":
+                        raise Rejected(Problem("blocked", "交易单元当前处于只减不增模式，禁止买入"))
             waiting_for_account = True
             try:
                 with self.uow.read() as tx:
@@ -1246,9 +1281,10 @@ class WorkbenchExecution(Planner):
                 raise Rejected(Problem("read_failed", "等待按需账户证据重试"))
             waiting_for_account = False
             data = self._market_inputs(p.position.security, p.deadline)
+            val_prices = self._prepare_holding_valuation_prices(p, data[0])
             waiting_for_account = True
             try:
-                order, p, staged = self._stage(plan_id, data)
+                order, p, staged = self._stage(plan_id, data, valuation_prices=val_prices)
             except Rejected as exc:
                 if allow_refresh and (
                     exc.problem.code == "insufficient_assets" or isinstance(exc, AccountRefreshNeeded)
@@ -1289,13 +1325,20 @@ class WorkbenchExecution(Planner):
                 if p.side == "buy" and units[0].effective_trading_mode == "reduce_only":
                     raise Rejected(Problem("blocked", "交易单元当前处于只减不增模式，禁止买入"))
             data = self._market_inputs(p.position.security, p.deadline)
-            order, saved_plan = self._stage_simulated(plan_id, data)
+            val_prices = self._prepare_holding_valuation_prices(p, data[0])
+            order, saved_plan = self._stage_simulated(plan_id, data, valuation_prices=val_prices)
             return StagedOrder(order, saved_plan, False)
         except (Rejected, TimeoutError, OSError) as exc:
             existing_order = self.finalize_confirm_failure(plan_id, exc, waiting_for_account=False)
             return StagedOrder(existing_order, p, False)
 
-    def _stage_simulated(self, plan_id: str, data: tuple[Quote, SecurityFacts]) -> tuple[Order, Plan]:
+    def _stage_simulated(
+        self,
+        plan_id: str,
+        data: tuple[Quote, SecurityFacts],
+        *,
+        valuation_prices: Mapping[Security, Decimal] | None = None,
+    ) -> tuple[Order, Plan]:
         try:
             with self.uow.write() as tx:
                 p = self.store.get_plan(tx, plan_id)
@@ -1343,7 +1386,7 @@ class WorkbenchExecution(Planner):
                     remaining_shares=p.shares,
                     waiting_reason=initial_waiting_reason(now),
                 )
-                self.ledger.reserve(tx, order.order_id, p, None)
+                self.ledger.reserve(tx, order.order_id, p, None, valuation_prices=valuation_prices)
                 self.store.save_order(tx, order)
                 self.store.insert_origin(tx, order.order_id, now.astimezone(BEIJING).date())
                 quote = data[0]
@@ -1435,10 +1478,24 @@ class WorkbenchExecution(Planner):
         )
         return outcome.value
 
-    def _reserve_live_submission(self, tx: WriteTx, order_id: str, plan: Plan, account: AccountResources) -> None:
-        self.ledger.reserve(tx, order_id, plan, account)
+    def _reserve_live_submission(
+        self,
+        tx: WriteTx,
+        order_id: str,
+        plan: Plan,
+        account: AccountResources,
+        *,
+        valuation_prices: Mapping[Security, Decimal] | None = None,
+    ) -> None:
+        self.ledger.reserve(tx, order_id, plan, account, valuation_prices=valuation_prices)
 
-    def _stage(self, plan_id: str, data: tuple[Quote, SecurityFacts]) -> tuple[Order, Plan, bool]:
+    def _stage(
+        self,
+        plan_id: str,
+        data: tuple[Quote, SecurityFacts],
+        *,
+        valuation_prices: Mapping[Security, Decimal] | None = None,
+    ) -> tuple[Order, Plan, bool]:
         staged = False
         try:
             with self.uow.write() as tx:
@@ -1465,7 +1522,7 @@ class WorkbenchExecution(Planner):
                     "needs_evidence",
                     environment="live",
                 )
-                self._reserve_live_submission(tx, order.order_id, p, account)
+                self._reserve_live_submission(tx, order.order_id, p, account, valuation_prices=valuation_prices)
                 self.store.save_order(tx, order)
                 self.store.insert_origin(tx, order.order_id, now.astimezone(BEIJING).date())
                 self.store.save_plan(tx, replace(p, status="submitted", reason=None))
@@ -1489,6 +1546,7 @@ class WorkbenchExecution(Planner):
         原单先前已提交，跨发送点后只能核对，不持数据库锁等待外部窗口响应。
         """
         try:
+            val_prices = self._prepare_holding_valuation_prices(plan)
             with self.uow.read() as tx:
                 now = self.clock.now()
                 current = self.store.get_plan(tx, plan.plan_id)
@@ -1500,7 +1558,9 @@ class WorkbenchExecution(Planner):
                 self.account_submission_check(tx, plan)
                 phase_end(now, plan.rule)
                 account = self.submission_resources(tx, exclude_order_id=order_id)
-                account = self.ledger.check_reserved_submission(tx, order_id, plan, account)
+                account = self.ledger.check_reserved_submission(
+                    tx, order_id, plan, account, valuation_prices=val_prices
+                )
                 self._require_execution_quantity_rule(plan, account)
         except DatabaseError as exc:
             raise Rejected(Problem("read_failed", "发送许可已失效，未发送")) from exc

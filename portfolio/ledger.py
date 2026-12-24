@@ -6,13 +6,14 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import date, datetime
-from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
+from decimal import Decimal
 from uuid import uuid4
 
 from contracts.common import BEIJING, ChangeTopic, Clock, PositionKey, Problem, Rejected, Security, market_for
 from contracts.data import MarketData
 from contracts.execution import Plan
 from contracts.ledger import (
+    MISSING_VALUATION,
     TRADING_MODE_STRICTNESS,
     AccountHolding,
     AccountResources,
@@ -22,7 +23,6 @@ from contracts.ledger import (
     DifferenceCode,
     FeeRule,
     Lot,
-    Position,
     Reservation,
     SimulationCycle,
     TradingEnvironment,
@@ -31,7 +31,7 @@ from contracts.ledger import (
     UnitBlocker,
     UnitConfig,
     UnitManualRiskOverride,
-    UnitRiskMetrics,
+    compute_unit_risk_metrics,
     difference_blocker,
     submission_blockers,
     synthesize_unit_risk,
@@ -48,95 +48,8 @@ from .valuation import compute_unit_pnl_and_drawdown
 
 DEFAULT_SIMULATION_FEE = FeeRule(Decimal("0.00025"), Decimal(5), Decimal("0.00001"), Decimal("0.0005"))
 _ONE = Decimal(1)
-_RATIO_QUANT = Decimal("0.000001")
 _SIM_RESET_PAUSE_NOTE = "模拟重置后暂停委托"
-
-
-def compute_unit_risk_metrics(
-    unit: Unit,
-    positions: Sequence[Position],
-    prices: Mapping[Security, Decimal],
-    *,
-    fallback_reason: str | None = None,
-) -> UnitRiskMetrics:
-    """
-    依据交易单元账本现金、预占、持仓与尽力获取的最新价计算估值与风控指标。
-    生效总仓位上限为 100% 时，可增持预算恒等于可用资金，不依赖持仓估值。
-    """
-    available_cash = max(ZERO, unit.cash - unit.reserved_cash)
-    effective_cap = unit.effective_total_position_pct
-    if not positions:
-        total_assets = unit.cash
-        if total_assets > ZERO:
-            current_pct: Decimal | None = ZERO
-            with_open_pct: Decimal | None = (unit.reserved_cash / total_assets).quantize(
-                _RATIO_QUANT, rounding=ROUND_HALF_UP
-            )
-            overweight: Decimal | None = ZERO
-        else:
-            current_pct = with_open_pct = overweight = None
-        budget = (
-            available_cash
-            if effective_cap == _ONE
-            else max(ZERO, min(available_cash, total_assets * effective_cap - unit.reserved_cash)).quantize(
-                CENT, rounding=ROUND_DOWN
-            )
-        )
-        return UnitRiskMetrics(
-            market_value=ZERO,
-            total_assets=total_assets,
-            current_position_pct=current_pct,
-            position_with_open_orders_pct=with_open_pct,
-            incrementable_budget=budget,
-            overweight_pct=overweight,
-            valuation_reason=None,
-        )
-
-    missing = [
-        p.position.security
-        for p in positions
-        if (price := prices.get(p.position.security)) is None or not price.is_finite() or price <= ZERO
-    ]
-    if missing:
-        reason = fallback_reason or "缺少持仓估值：" + "、".join(f"{s.market}{s.code}" for s in missing)
-        return UnitRiskMetrics(
-            market_value=None,
-            total_assets=None,
-            current_position_pct=None,
-            position_with_open_orders_pct=None,
-            incrementable_budget=available_cash if effective_cap == _ONE else None,
-            overweight_pct=None,
-            valuation_reason=reason,
-        )
-
-    market_value = sum((Decimal(p.shares) * prices[p.position.security] for p in positions), ZERO).quantize(
-        CENT, rounding=ROUND_HALF_UP
-    )
-    total_assets = unit.cash + market_value
-    if total_assets > ZERO:
-        current_pct = (market_value / total_assets).quantize(_RATIO_QUANT, rounding=ROUND_HALF_UP)
-        with_open_pct = ((market_value + unit.reserved_cash) / total_assets).quantize(
-            _RATIO_QUANT, rounding=ROUND_HALF_UP
-        )
-        overweight = max(ZERO, current_pct - effective_cap)
-    else:
-        current_pct = with_open_pct = overweight = None
-    budget = (
-        available_cash
-        if effective_cap == _ONE
-        else max(ZERO, min(available_cash, total_assets * effective_cap - market_value - unit.reserved_cash)).quantize(
-            CENT, rounding=ROUND_DOWN
-        )
-    )
-    return UnitRiskMetrics(
-        market_value=market_value,
-        total_assets=total_assets,
-        current_position_pct=current_pct,
-        position_with_open_orders_pct=with_open_pct,
-        incrementable_budget=budget,
-        overweight_pct=overweight,
-        valuation_reason=None,
-    )
+__all__ = ["DEFAULT_SIMULATION_FEE", "MISSING_VALUATION", "WorkbenchLedger", "compute_unit_risk_metrics"]
 
 
 def _check_config(config: UnitConfig) -> None:
@@ -171,6 +84,7 @@ class WorkbenchLedger(ExternalSettlement):
         store: PortfolioStore | None = None,
         unit_references: Callable[[ReadTx, str], tuple[str, ...]] | None = None,
         end_simulation_cycle: Callable[[WriteTx, str, str], None] | None = None,
+        on_unit_risk_mode_changed: Callable[[WriteTx, str, TradingMode], None] | None = None,
     ) -> None:
         self.uow = uow
         self.market = market
@@ -178,6 +92,7 @@ class WorkbenchLedger(ExternalSettlement):
         self.store = store or PortfolioStore()
         self.unit_references = unit_references
         self.end_simulation_cycle = end_simulation_cycle
+        self.on_unit_risk_mode_changed = on_unit_risk_mode_changed
 
     def units(
         self, tx: ReadTx, unit_ids: tuple[str, ...], *, environment: TradingEnvironment | None = None
@@ -417,6 +332,18 @@ class WorkbenchLedger(ExternalSettlement):
             )
             return self.get_unit(tx, unit_id)
 
+    def _invalidate_for_mode_change(
+        self,
+        tx: WriteTx,
+        unit_id: str,
+        previous_mode: TradingMode,
+        updated_mode: TradingMode,
+    ) -> None:
+        if updated_mode == previous_mode or updated_mode == "allow_all":
+            return
+        if self.on_unit_risk_mode_changed is not None:
+            self.on_unit_risk_mode_changed(tx, unit_id, updated_mode)
+
     def set_unit_risk_override(
         self,
         unit_id: str,
@@ -447,29 +374,39 @@ class WorkbenchLedger(ExternalSettlement):
                 unit_id,
                 UnitManualRiskOverride(trading_mode, total_position_pct, today, locked_today, at, note),
             )
-            return self.get_unit(tx, unit_id)
+            updated = self.get_unit(tx, unit_id)
+            self._invalidate_for_mode_change(tx, unit_id, unit.effective_trading_mode, updated.effective_trading_mode)
+            return updated
 
     def clear_unit_risk_override(self, unit_id: str) -> Unit:
         """
         清除指定交易单元的人工风控覆写，使其立即回落至有效工作流约束或日初默认状态。
         """
         with self.uow.write() as tx:
-            self.get_unit(tx, unit_id)
+            previous = self.get_unit(tx, unit_id)
             today = self.clock.now().astimezone(BEIJING).date()
             self.store.prune_expired_unit_risk_state(tx, today)
             self.store.delete_unit_risk_override(tx, unit_id)
-            return self.get_unit(tx, unit_id)
+            updated = self.get_unit(tx, unit_id)
+            self._invalidate_for_mode_change(
+                tx, unit_id, previous.effective_trading_mode, updated.effective_trading_mode
+            )
+            return updated
 
     def clear_unit_risk_constraint(self, unit_id: str, workflow_id: str, entry_id: str) -> Unit:
         """
         手动移除指定触发入口对该交易单元写入的风控约束。
         """
         with self.uow.write() as tx:
-            self.get_unit(tx, unit_id)
+            previous = self.get_unit(tx, unit_id)
             today = self.clock.now().astimezone(BEIJING).date()
             self.store.prune_expired_unit_risk_state(tx, today)
             self.store.delete_unit_risk_constraint(tx, unit_id, workflow_id, entry_id)
-            return self.get_unit(tx, unit_id)
+            updated = self.get_unit(tx, unit_id)
+            self._invalidate_for_mode_change(
+                tx, unit_id, previous.effective_trading_mode, updated.effective_trading_mode
+            )
+            return updated
 
     def adjust_cash(self, unit_id: str, cycle_id: str, amount: Decimal) -> Unit:
         """
@@ -512,7 +449,9 @@ class WorkbenchLedger(ExternalSettlement):
             if unit.archived or config.max_holdings < unit.occupied_holding_quota:
                 raise Rejected(Problem("blocked", "单元已归档或名额小于已有占用"))
             self.store.update_unit_config(tx, unit_id, config)
-            return self.get_unit(tx, unit_id)
+            updated = self.get_unit(tx, unit_id)
+            self._invalidate_for_mode_change(tx, unit_id, unit.effective_trading_mode, updated.effective_trading_mode)
+            return updated
 
     def archive_unit(self, unit_id: str) -> Unit:
         """
@@ -900,14 +839,22 @@ class WorkbenchLedger(ExternalSettlement):
             self.store.save_fee_rule(tx, rule)
         return rule
 
-    def reserve(self, tx: WriteTx, order_id: str, plan: Plan, account: AccountResources | None) -> Reservation:
+    def reserve(
+        self,
+        tx: WriteTx,
+        order_id: str,
+        plan: Plan,
+        account: AccountResources | None,
+        *,
+        valuation_prices: Mapping[Security, Decimal] | None = None,
+    ) -> Reservation:
         """
         在发送方事务中按最新账本重验资产约束，再按本地原单身份预占，不自行提交。
         计划的价格、数量、证券和预估费用已在规划时固定，调用方保证同一计划只预占一次。
         模拟计划须携带当前周期身份并传入空账户，实盘计划须传入真实账户推算资源。
         """
         pos = plan.position
-        cash, shares = self._check_submission(tx, plan, account)
+        cash, shares = self._check_submission(tx, plan, account, valuation_prices=valuation_prices)
         reservation = Reservation(uuid4().hex, order_id, pos, cash, shares, "active")
         self.store.create_reservation(tx, reservation, plan)
         return reservation
@@ -918,6 +865,8 @@ class WorkbenchLedger(ExternalSettlement):
         order_id: str,
         plan: Plan,
         account: AccountResources,
+        *,
+        valuation_prices: Mapping[Security, Decimal] | None = None,
     ) -> AccountResources:
         """
         复查已预占的固定计划。其他原单的占用仍须扣除，本原单占用须与原计划相符。
@@ -926,9 +875,10 @@ class WorkbenchLedger(ExternalSettlement):
         :param order_id: 本地原单身份。
         :param plan: 固定交易计划。
         :param account: 由账户模块在同一事务内推算并已排除本原单自身占用的账户资源。
+        :param valuation_prices: 可选持仓估值价格映射；生效总仓位上限低于 100% 且买入时用于校验可增持预算。
         :return: 参与本次复查的账户推算资源。
         """
-        cash, shares = self._check_submission(tx, plan, account, order_id=order_id)
+        cash, shares = self._check_submission(tx, plan, account, order_id=order_id, valuation_prices=valuation_prices)
         reserved = self.store.get_active_reservation_for_plan(tx, order_id, plan.plan_id)
         if reserved is None or reserved != (cash, shares):
             raise Rejected(Problem("blocked", "原单的固定资源预占已变化"))
@@ -941,6 +891,7 @@ class WorkbenchLedger(ExternalSettlement):
         account: AccountResources | None,
         *,
         order_id: str | None = None,
+        valuation_prices: Mapping[Security, Decimal] | None = None,
     ) -> tuple[Decimal, int]:
         pos, side = plan.position, plan.side
         key = pos.unit_id
@@ -968,7 +919,8 @@ class WorkbenchLedger(ExternalSettlement):
             )
         if any(r.position == pos for r in rs):
             raise Rejected(Problem("blocked", "本单元同股已有在途委托占用"))
-        holding = next((p for p in self.positions(tx, (key,)) if p.position == pos), None)
+        holding_positions = self.positions(tx, (key,))
+        holding = next((p for p in holding_positions if p.position == pos), None)
         cash, shares = ZERO, 0
         if side == "buy":
             if not holding:
@@ -979,8 +931,24 @@ class WorkbenchLedger(ExternalSettlement):
             available_cash = account.available_cash if account is not None else unit.cash
             if available_cash is None:
                 raise Rejected(Problem("read_failed", "买入等待有效现金证据"))
-            if min(unit.cash - unit.reserved_cash + (own.cash if own else ZERO), available_cash) < cash:
+            other_reserved = max(ZERO, unit.reserved_cash - (own.cash if own else ZERO))
+            if min(unit.cash - other_reserved, available_cash) < cash:
                 raise Rejected(Problem("insufficient_assets", "单元或账户可用现金不足"))
+            if unit.effective_total_position_pct < _ONE:
+                metrics = compute_unit_risk_metrics(
+                    replace(unit, reserved_cash=other_reserved),
+                    holding_positions,
+                    valuation_prices or {},
+                )
+                if metrics.incrementable_budget is None:
+                    raise Rejected(Problem("missing_input", MISSING_VALUATION))
+                if metrics.incrementable_budget < cash:
+                    raise Rejected(
+                        Problem(
+                            "blocked",
+                            f"超过单元生效总仓位上限（可增持预算 {metrics.incrementable_budget} 元，本次需 {cash} 元）",
+                        )
+                    )
         else:
             shares = plan.shares
             available_shares = (
