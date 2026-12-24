@@ -2,6 +2,7 @@ import {
   Archive,
   Copy,
   Ellipsis,
+  Eye,
   History,
   Pause,
   PenLine,
@@ -498,15 +499,21 @@ export function WorkflowListPage({
 
                       <DataTableCell className="py-3 pr-4 text-right" onClick={(e) => e.stopPropagation()}>
                         <div className="inline-flex items-center justify-end gap-1">
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            className="h-7 px-2.5 text-2xs"
-                            onClick={() => openStudio(w.workflow_id, "edit")}
-                          >
-                            <Pencil className="size-3" />
-                            {w.archived ? "查看" : "编排"}
-                          </Button>
+                          <Tip content={w.archived ? "查看工作流" : "编排工作流"}>
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="size-7"
+                              aria-label={w.archived ? `查看 ${w.name}` : `编排 ${w.name}`}
+                              onClick={() => openStudio(w.workflow_id, "edit")}
+                            >
+                              {w.archived ? (
+                                <Eye className="size-3.5" />
+                              ) : (
+                                <Pencil className="size-3.5" />
+                              )}
+                            </Button>
+                          </Tip>
                           <Tip content="查看运行记录">
                             <Button
                               size="icon"

@@ -91,11 +91,15 @@ it("工作流列表总览页支持搜索、置顶、快捷暂停与二次确认�
   await user.click(archivedFilterBtn);
   expect(archivedFilterBtn).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByText("历史策略")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "查看 历史策略" })).toBeInTheDocument();
   expect(screen.queryByText("尾盘低吸")).not.toBeInTheDocument();
 
   await user.click(activeFilterBtn);
   expect(activeFilterBtn).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByText("阿尔法·双因子")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "编排 阿尔法·双因子" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "查看 阿尔法·双因子 的运行记录" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "更多操作：阿尔法·双因子" })).toBeInTheDocument();
 
   const search = screen.getByLabelText("搜索工作流");
   await user.type(search, "北向");
