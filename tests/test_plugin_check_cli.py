@@ -18,7 +18,7 @@ def _write_plugin(
     version: str = "1.2.3",
     framework_version: int | str = 2,
     requires_python: str = ">=3.14",
-    capabilities: str = "terminal = 2\nsources = 1\nmarket = 3",
+    capabilities: str = "terminal = 2\nsources = 1\nmarket = 4",
     dependencies: str = '["demo-sdk>=1.0"]',
     extra: str = "",
     write_manifest: bool = True,
@@ -119,7 +119,7 @@ def test_check_plugin_passes_for_all_known_capabilities_without_calling_lifecycl
     assert ">=3.14" in message
     assert "terminal:v2" in message
     assert "sources:v1" in message
-    assert "market:v3" in message
+    assert "market:v4" in message
     assert "尚未验证真实外部操作" in message
     assert not marker.exists()
 
@@ -315,7 +315,7 @@ class Plugin(Plugin):
     def close(self) -> None:
         return None
 """,
-        capabilities="market = 3",
+        capabilities="market = 4",
     )
     ok_bf, msg_bf = check_plugin(bad_fields_dir)
     assert ok_bf is False
@@ -495,7 +495,7 @@ def test_cli_main_checks_all_capabilities_and_optional_config(
     assert "demo_multi" in out_no_cfg
     assert "综合示例插件" in out_no_cfg
     assert "sources:v1" in out_no_cfg
-    assert "market:v3" in out_no_cfg
+    assert "market:v4" in out_no_cfg
     assert "terminal:v2" in out_no_cfg
     assert "尚未验证真实外部操作" in out_no_cfg
     assert not marker.exists()
@@ -616,7 +616,7 @@ class Plugin(Plugin):
     def close(self) -> None:
         return None
 """,
-        capabilities="market = 3",
+        capabilities="market = 4",
     )
     ret_cfg = tmp_path / "ret.json"
     ret_cfg.write_text('{"host": "127.0.0.1"}', encoding="utf-8")

@@ -22,6 +22,7 @@ from contracts.formulas import (
 )
 
 from .language import (
+    BREADTH_FIELDS,
     CURRENT,
     EVENT_FIELDS,
     FACTS,
@@ -106,7 +107,7 @@ def _compile(
             or any(r for _, _, r in children)
         )
         where = replace(problem, line=node.token.line, column=node.token.column, function=node.op, output=parser.output)
-        if node.op in HISTORY or node.op in EVENT_FIELDS:
+        if node.op in HISTORY or node.op in EVENT_FIELDS or node.op in BREADTH_FIELDS:
             shape, bars = "series", 1
         elif node.op == "FINANCE(42)":
             shape = "snapshot"
@@ -170,23 +171,74 @@ def _compile(
     return outputs, info
 
 
-def _requirement_for_root(root: Expr, info: dict[Expr, tuple[str, int, bool]]) -> FormulaInputRequirement:
+def _collect_ast_spans(
+    root: Expr, info: dict[Expr, tuple[str, int, bool]]
+) -> tuple[set[str], bool, bool, int, bool, int, bool]:
     ops: set[str] = set()
-    seen: set[Expr] = set()
-    todo = [root]
-    while todo:
-        node = todo.pop()
-        if node not in seen:
-            seen.add(node)
-            ops.add(node.op)
-            todo.extend(node.args)
-    uses_history = any(op in HISTORY or op in SERIES_FUNCTIONS for op in ops)
+    breadth_in_series = False
+    breadth_bars = 0
+    breadth_recursive = False
+    stock_bars = 0
+    stock_recursive = False
+    uses_stock = False
+    subtree_flags: dict[Expr, tuple[bool, bool]] = {}
+
+    def walk_flags(node: Expr) -> tuple[bool, bool]:
+        if node in subtree_flags:
+            return subtree_flags[node]
+        has_stock = node.op in HISTORY or node.op in EVENT_FIELDS
+        has_breadth = node.op in BREADTH_FIELDS
+        for arg in node.args:
+            child_stock, child_breadth = walk_flags(arg)
+            has_stock |= child_stock
+            has_breadth |= child_breadth
+        if node.op in {"BARSCOUNT", "BARSLASTCOUNT"} and not has_breadth:
+            has_stock = True
+        subtree_flags[node] = (has_stock, has_breadth)
+        return has_stock, has_breadth
+
+    walk_flags(root)
+
+    def walk(node: Expr, in_series: bool, *, skip_stock_bars: bool = False) -> None:
+        nonlocal breadth_in_series, breadth_bars, breadth_recursive, stock_bars, stock_recursive, uses_stock
+        ops.add(node.op)
+        _, node_bars, node_rec = info[node]
+        has_stock, has_breadth = subtree_flags[node]
+        if not skip_stock_bars and (node.op in HISTORY or node.op in EVENT_FIELDS):
+            uses_stock = True
+            stock_bars = max(stock_bars, node_bars)
+            stock_recursive |= node_rec
+        elif node.op in BREADTH_FIELDS and in_series:
+            breadth_in_series = True
+        if node.op in SERIES_FUNCTIONS:
+            if has_breadth:
+                breadth_in_series = True
+                breadth_bars = max(breadth_bars, node_bars)
+                breadth_recursive |= node_rec
+            if not skip_stock_bars and (has_stock or not has_breadth):
+                uses_stock = True
+                stock_bars = max(stock_bars, node_bars)
+                stock_recursive |= node_rec
+        child_in_series = in_series or node.op in SERIES_FUNCTIONS
+        child_skip_stock = skip_stock_bars or node.op == "BARSCOUNT"
+        for arg in node.args:
+            walk(arg, child_in_series, skip_stock_bars=child_skip_stock)
+
+    walk(root, False)
+    return ops, uses_stock, breadth_in_series, stock_bars, stock_recursive, breadth_bars, breadth_recursive
+
+
+def _requirement_for_root(root: Expr, info: dict[Expr, tuple[str, int, bool]]) -> FormulaInputRequirement:
+    ops, uses_stock, breadth_in_series, stock_bars, _, breadth_bars, _ = _collect_ast_spans(root, info)
     event_fields = {EVENT_FIELDS[op] for op in ops if op in EVENT_FIELDS}
     uses_event_fields = bool(event_fields)
     uses_dragon_board = "dragon_board" in event_fields
     uses_position_fields = any(op in POSITION for op in ops)
-    mode: FormulaInputMode = "closed_day" if uses_event_fields else "kline" if uses_history else "none"
-    _, bars, _ = info[root]
+    uses_history = uses_stock and not uses_event_fields
+    mode: FormulaInputMode = (
+        "closed_day" if uses_event_fields else "kline" if (uses_history or breadth_in_series) else "none"
+    )
+    bars = max(stock_bars, breadth_bars if breadth_in_series else 0)
     return FormulaInputRequirement(
         mode=mode,
         uses_history=uses_history,
@@ -208,7 +260,9 @@ def enrich_definition(definition: Definition) -> Definition:
     uses_event_fields = any(r.uses_event_fields for r in all_reqs)
     uses_dragon_board = any(r.uses_dragon_board for r in all_reqs)
     uses_position_fields = any(r.uses_position_fields for r in all_reqs)
-    mode: FormulaInputMode = "closed_day" if uses_event_fields else "kline" if uses_history else "none"
+    mode: FormulaInputMode = (
+        "closed_day" if uses_event_fields else "kline" if any(r.mode == "kline" for r in all_reqs) else "none"
+    )
     overall = FormulaInputRequirement(
         mode=mode,
         uses_history=uses_history,
@@ -299,6 +353,9 @@ def dependencies(plans: dict[str | None, Selection]) -> Dependencies:
         event_days=max(d.event_days for d in deps),
         board_days=max(d.board_days for d in deps),
         needs_sealed=any(d.needs_sealed for d in deps),
+        breadth_fields=tuple(sorted({f for d in deps for f in d.breadth_fields})),
+        breadth_days=max(d.breadth_days for d in deps),
+        breadth_live=any(d.breadth_live for d in deps),
         constant_only=all(d.constant_only for d in deps),
         constant_outputs=tuple(
             sorted(name for name, plan in plans.items() if name is not None and plan.deps.constant_only)
@@ -328,41 +385,42 @@ def _select(
     if use.formula_id != definition.formula_id or name not in outputs or spec.window < 1:
         raise Rejected(where)
     root = outputs[name]
-    _, bars, recursive = info[root]
-    if spec.window < bars:
+    ops, uses_stock, breadth_in_series, stock_bars, stock_recursive, breadth_bars, breadth_recursive = (
+        _collect_ast_spans(root, info)
+    )
+    required_window = max(stock_bars if uses_stock else 0, breadth_bars if breadth_in_series else 0)
+    if spec.window < required_window:
         raise Rejected(
             replace(
                 where,
-                message=f"输入窗口至少需要 {bars} 根",
+                message=f"输入窗口至少需要 {required_window} 根",
                 parameter="window",
                 function=root.op,
                 line=root.token.line,
                 column=root.token.column,
             )
         )
-    ops = set()
-    seen = set()
-    todo = [root]
-    while todo:
-        node = todo.pop()
-        if node not in seen:
-            seen.add(node)
-            ops.add(node.op)
-            todo.extend(node.args)
     hist = {HISTORY[op] for op in ops if op in HISTORY}
     cur = {CURRENT[op] for op in ops if op in CURRENT}
     pos = {POSITION[op] for op in ops if op in POSITION}
     facts = {FACTS[op] for op in ops if op in FACTS}
     event_fields = {EVENT_FIELDS[op] for op in ops if op in EVENT_FIELDS}
+    breadth_fields = {BREADTH_FIELDS[op] for op in ops if op in BREADTH_FIELDS}
     if event_fields and (spec.period != "day" or spec.include_in_progress):
         raise Rejected(replace(where, message="逐日事件字段仅支持已收盘日线输入", field="inputs"))
+    if breadth_in_series and spec.period != "day":
+        raise Rejected(replace(where, message="市场广度历史序列仅支持日线输入", field="inputs"))
     if any(op.startswith(("NAMELIKE:", "NAMEINCLUDE:")) for op in ops):
         facts.add("name")
     if any(op.startswith("INBLOCK:") for op in ops):
         facts.add("industry")
     if "return_pct" in pos:
         cur.add("last")
-    min_bars = spec.window if recursive else bars
+    min_bars = (spec.window if stock_recursive else stock_bars) if uses_stock else 0
+    breadth_days = (spec.window if breadth_recursive else breadth_bars) if breadth_in_series else 0
+    if breadth_in_series and breadth_recursive:
+        breadth_days = spec.window
+    breadth_live = bool(breadth_fields) and (not breadth_in_series or spec.include_in_progress)
     board_days = min_bars if "dragon_board" in event_fields else 0
     if board_days > 60:
         raise Rejected(replace(where, message="龙虎榜最多回看 60 个交易日", field="inputs"))
@@ -375,9 +433,10 @@ def _select(
         or pos
         or facts
         or event_days
+        or breadth_fields
         or variable_fields
         or dynamic_parameters
-        or ops & {"BARSCOUNT", "BARSLASTCOUNT"}
+        or (ops & {"BARSCOUNT", "BARSLASTCOUNT"})
     ) or any(op.startswith("CODELIKE:") for op in ops)
     is_constant = not (has_member_data or board_days)
     is_signal = name is not None and any(o.name == name and o.kind == "signal" for o in definition.outputs)
@@ -390,13 +449,16 @@ def _select(
         event_days=event_days,
         board_days=board_days,
         needs_sealed="sealed" in event_fields,
+        breadth_fields=tuple(sorted(breadth_fields)),
+        breadth_days=breadth_days,
+        breadth_live=breadth_live,
         constant_only=is_constant,
         constant_outputs=(name,) if (is_constant and name is not None) else (),
         signal_outputs=(name,) if (is_signal and name is not None) else (),
         variable_fields=variable_fields,
         dynamic_parameters=dynamic_parameters,
     )
-    return Selection(root, deps, bars)
+    return Selection(root, deps, stock_bars if uses_stock else 0)
 
 
 def validate_parameters(definition: Definition, parameters: dict[str, float]) -> None:

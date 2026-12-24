@@ -74,6 +74,7 @@ from scheduler.diagnostics import diagnose_graph, diagnose_route_rules
 from scheduler.fields import (
     BUILTIN_EXPRESSION_FIELD_MAP,
     EVENT_FIELDS_BY_NAME,
+    MARKET_BREADTH_FIELDS_BY_NAME,
     MARKET_FIELDS_BY_NAME,
     OPEN_ORDER_FIELDS_BY_NAME,
     POSITION_EXPRESSION_TOKENS,
@@ -681,6 +682,15 @@ def _validate_operand(
                 invalid("行情字段不支持指定固定单元", "comparisons", node_id, port=port_id)
             if op.input_spec is not None and op.input_spec.window < 1:
                 invalid("历史行情字段 K 线窗口至少为 1 根", "inputs", node_id, port=port_id)
+        elif op.namespace == "market_breadth":
+            if op.field not in MARKET_BREADTH_FIELDS_BY_NAME:
+                invalid(f"不支持的市场广度字段 {op.field}", "field", node_id, port=port_id)
+            if op.unit_scope != "current" or op.unit_id is not None:
+                invalid("市场广度字段不支持指定固定单元", "comparisons", node_id, port=port_id)
+            if op.security is not None:
+                invalid("市场广度字段不支持指定参考证券", "security", node_id, port=port_id)
+            if op.input_spec is not None and op.input_spec.window < 1:
+                invalid("市场广度历史窗口至少为 1 根", "inputs", node_id, port=port_id)
         elif op.namespace == "source":
             if op.field not in SOURCE_FIELDS_BY_NAME:
                 invalid(f"不支持的来源字段 {op.field}", "field", node_id, port=port_id)

@@ -59,6 +59,18 @@ POSITION = {
     "买入以来最高价": "holding_high",
 }
 EVENT_FIELDS = {"收盘封板": "sealed", "开板次数": "broken_count", "收盘封单额": "seal_amount", "上榜": "dragon_board"}
+BREADTH_FIELDS = {
+    "全市场上涨家数": "up_count",
+    "全市场下跌家数": "down_count",
+    "全市场平盘家数": "flat_count",
+    "全市场上涨占比": "up_ratio",
+    "全市场涨停家数": "limit_up_count",
+    "全市场跌停家数": "limit_down_count",
+    "全市场炸板家数": "broken_limit_count",
+    "全市场封板率": "seal_rate",
+    "全市场最高连板数": "highest_board",
+    "全市场成交额": "total_amount",
+}
 WINDOWS: frozenset[str] = frozenset({"REF", "MA", "SUM", "COUNT", "HHV", "LLV", "EMA", "SMA", "STD"})
 SERIES_FUNCTIONS: frozenset[str] = WINDOWS | frozenset({"CROSS", "LONGCROSS", "BARSCOUNT", "BARSLASTCOUNT"})
 VARIADIC_MIN_ARITY = {"COALESCE": 2}
@@ -185,6 +197,26 @@ FIELD_SPECS: tuple[FieldSpecMeta, ...] = (
     FieldSpecMeta("持仓成本价", "position", "含费成本（元/股），仅持仓上下文"),
     FieldSpecMeta("持仓收益率", "position", "比例口径（0.05 表示 5%，可用 5% 直接比较），仅持仓上下文"),
     FieldSpecMeta("持有交易日数", "position", "买入当天为 0，仅持仓上下文"),
+    FieldSpecMeta("全市场上涨家数", "market_breadth", "全市场上涨家数", ("上涨家数", "广度", "涨跌")),
+    FieldSpecMeta("全市场下跌家数", "market_breadth", "全市场下跌家数", ("下跌家数", "广度", "涨跌")),
+    FieldSpecMeta("全市场平盘家数", "market_breadth", "全市场平盘家数", ("平盘家数", "广度", "涨跌")),
+    FieldSpecMeta(
+        "全市场上涨占比",
+        "market_breadth",
+        "全市场上涨占比（0..1 比例口径）",
+        ("上涨占比", "广度", "涨跌"),
+    ),
+    FieldSpecMeta("全市场涨停家数", "market_breadth", "全市场涨停家数", ("涨停家数", "涨停", "广度")),
+    FieldSpecMeta("全市场跌停家数", "market_breadth", "全市场跌停家数", ("跌停家数", "跌停", "广度")),
+    FieldSpecMeta("全市场炸板家数", "market_breadth", "全市场炸板家数", ("炸板家数", "炸板", "广度")),
+    FieldSpecMeta(
+        "全市场封板率",
+        "market_breadth",
+        "全市场封板率（0..1 比例口径）",
+        ("封板率", "封板", "广度"),
+    ),
+    FieldSpecMeta("全市场最高连板数", "market_breadth", "全市场最高连板数", ("最高连板", "连板", "广度")),
+    FieldSpecMeta("全市场成交额", "market_breadth", "全市场累计成交额（元）", ("市场成交额", "成交额", "广度")),
 )
 KEYWORD_SPECS: tuple[tuple[str, str], ...] = (
     ("AND", "且"),
@@ -192,7 +224,11 @@ KEYWORD_SPECS: tuple[tuple[str, str], ...] = (
     ("NOT", "非"),
 )
 PRIORITY = {"OR": 1, "AND": 2, ">": 3, "=": 3, "<>": 3, "<": 3, ">=": 3, "<=": 3, "+": 4, "-": 4, "*": 5, "/": 5}
-RESERVED = set(HISTORY | EVENT_FIELDS | CURRENT | FACTS | POSITION | ARITY | PRIORITY) | TEXT_FUNCTIONS | {"NOT"}
+RESERVED = (
+    set(HISTORY | EVENT_FIELDS | BREADTH_FIELDS | CURRENT | FACTS | POSITION | ARITY | PRIORITY)
+    | TEXT_FUNCTIONS
+    | {"NOT"}
+)
 
 
 def language_catalog() -> dict[str, Any]:
@@ -205,6 +241,7 @@ def language_catalog() -> dict[str, Any]:
         "fact_symbols": [name for name in FACTS if not name.startswith("FINANCE(")],
         "position": list(POSITION),
         "event_fields": list(EVENT_FIELDS),
+        "breadth_fields": list(BREADTH_FIELDS),
         "dynainfo_codes": _dynainfo_codes(),
         "finance_codes": _finance_codes(),
         "arity": dict(ARITY),
@@ -390,7 +427,14 @@ class _Parser:
             node = Expr(token, f"PARAM:{self.dynamic_parameters[word]}")
         elif word in self.external_variables:
             node = Expr(token, f"VAR:{self.external_variables[word]}")
-        elif word in HISTORY or word in EVENT_FIELDS or word in CURRENT or word in FACTS or word in POSITION:
+        elif (
+            word in HISTORY
+            or word in EVENT_FIELDS
+            or word in BREADTH_FIELDS
+            or word in CURRENT
+            or word in FACTS
+            or word in POSITION
+        ):
             node = Expr(token, word)
         else:
             raise self.fail(token, "不支持的符号、语句或引用", unsupported=True)

@@ -5,12 +5,22 @@
 import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 from typing import cast
 
 from contracts.common import BEIJING, PositionKey, Problem, Rejected, Security, Subject, deadline_after
-from contracts.data import DragonBoard, History, InputSpec, LimitEvents, Quote, SecurityFacts, Stamp
+from contracts.data import (
+    DragonBoard,
+    History,
+    InputSpec,
+    LimitEvents,
+    MarketBreadth,
+    MarketBreadthHistory,
+    Quote,
+    SecurityFacts,
+    Stamp,
+)
 from contracts.execution import FillRecord, OpenOrderSnapshot
 from contracts.formulas import (
     ConstantValue,
@@ -58,6 +68,7 @@ from scheduler.commands import WorkflowCommands
 from scheduler.condition_history import RawRouteDecision, RouteGatingInput
 from scheduler.fields import (
     BUILTIN_EXPRESSION_FIELD_MAP,
+    MARKET_BREADTH_FIELDS_BY_NAME,
     MARKET_FIELDS_BY_NAME,
     OPEN_ORDER_FIELDS_BY_NAME,
     POSITION_FIELDS_BY_NAME,
@@ -119,6 +130,8 @@ class RoundCache:
         self._limit_events: dict[tuple[date, ...], LimitEvents] = {}
         self._closing_events: dict[tuple[Security, tuple[date, ...]], LimitEvents] = {}
         self._boards: dict[date, DragonBoard] = {}
+        self._market_breadth: MarketBreadth | None = None
+        self._market_breadth_history: dict[tuple[date, ...], MarketBreadthHistory] = {}
         self._unit_positions: dict[str, tuple[dict[Security, Position], Stamp]] = {}
         self._units: dict[str, tuple[Unit | None, Stamp]] = {}
         self._unit_day_start: dict[tuple[str, date], tuple[dict[Security, int], Stamp]] = {}
@@ -275,6 +288,32 @@ class RoundCache:
                 raise Rejected(Problem("read_failed", "龙虎榜交易日不完整。"))
             self._boards.update(zip(needed, batch, strict=True))
         return tuple(self._boards[day] for day in days)
+
+    def get_market_breadth(self, loader: Callable[[], MarketBreadth]) -> MarketBreadth:
+        """
+        复用本轮已采集的当日全市场广度实时截面。
+        """
+        if self._market_breadth is None:
+            self._market_breadth = loader()
+        return self._market_breadth
+
+    def cached_market_breadth(self) -> MarketBreadth | None:
+        """
+        只读返回本轮已采集的全市场广度实时截面，未采集时返回 None。
+        """
+        return self._market_breadth
+
+    def get_market_breadth_history(
+        self, days: tuple[date, ...], loader: Callable[[], MarketBreadthHistory]
+    ) -> MarketBreadthHistory:
+        """
+        按交易日序列复用本轮已采集的已收盘全市场广度日线历史窗口。
+        """
+        cached = self._market_breadth_history.get(days)
+        if cached is None:
+            cached = loader()
+            self._market_breadth_history[days] = cached
+        return cached
 
     def get_context(
         self,
@@ -682,6 +721,9 @@ class _BatchEvaluator:
             inputs.facts,
             inputs.limit_events.stamp.input_id if inputs.limit_events else None,
             tuple(board.stamp.input_id for board in inputs.dragon_boards),
+            inputs.market_breadth.stamp.input_id if inputs.market_breadth else None,
+            inputs.market_breadth_history.stamp.input_id if inputs.market_breadth_history else None,
+            inputs.market_breadth_days,
         )
 
     def _lookup_facts(self, sec: Security, need: frozenset[str]) -> SecurityFacts | Problem | None:
@@ -977,7 +1019,38 @@ class _BatchEvaluator:
             )
             for board in boards:
                 proof.add(board.stamp)
-        return FormulaInputs(sub, h, None, None, f, events, boards)
+        breadth_history: MarketBreadthHistory | None = None
+        breadth_days: tuple[date, ...] = ()
+        if dep.breadth_days > 0:
+            now_bj = self.now.astimezone(BEIJING)
+            today = now_bj.date()
+            in_progress_session = (
+                spec.include_in_progress
+                and self.service.market.trading_day(today) == "open"
+                and now_bj.time() < time(15, 0)
+            )
+            closed_count = dep.breadth_days - 1 if in_progress_session else dep.breadth_days
+            closed_days: tuple[date, ...] = ()
+            if closed_count > 0:
+                cutoff = closed_session_cutoff(now_bj)
+                closed_days = self.service.market.previous_trading_days(cutoff, closed_count)
+                breadth_history = self.round_cache.get_market_breadth_history(
+                    closed_days,
+                    lambda: self.service.market.market_breadth_history(closed_days, self.now, self.evidence.deadline),
+                )
+                proof.add(breadth_history.stamp)
+            breadth_days = (*closed_days, today) if in_progress_session else closed_days
+        return FormulaInputs(
+            sub,
+            h,
+            None,
+            None,
+            f,
+            events,
+            boards,
+            market_breadth_history=breadth_history,
+            market_breadth_days=breadth_days,
+        )
 
     def _fetch_quotes_batch(
         self,
@@ -1066,7 +1139,18 @@ class _BatchEvaluator:
                     ),
                 )
                 proof.add(peak_stamp, self.ttl)
-        return replace(base, current=q, position=p)
+        breadth: MarketBreadth | None = None
+        if dep.breadth_live:
+            need_live = dep.breadth_days == 0 or (
+                self.service.market.trading_day(self.day) == "open"
+                and self.now.astimezone(BEIJING).time() < time(15, 0)
+            )
+            if need_live:
+                breadth = self.round_cache.get_market_breadth(
+                    lambda: self.service.market.market_breadth(self.evidence.deadline)
+                )
+                proof.add(breadth.stamp, self.ttl)
+        return replace(base, current=q, position=p, market_breadth=breadth)
 
     def resolved_member(self, member: Member) -> Member:
         """
@@ -1803,6 +1887,73 @@ def _evaluate_field_ref(
                 out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
             else:
                 out[m.subject] = _OperandResult(updated, value=float(cv.value), data_backed=True)
+        return out
+
+    if op.namespace == "market_breadth":
+        spec = MARKET_BREADTH_FIELDS_BY_NAME.get(op.field)
+        if spec is None:
+            raise Rejected(
+                Problem("invalid", f"不支持的市场广度字段 {op.field}", node_id=evaluator.node_id, field=op.field)
+            )
+        use_closed = op.input_spec is not None and not op.input_spec.include_in_progress
+        breadth_record: MarketBreadth | None = None
+        if use_closed:
+            cutoff = closed_session_cutoff(evaluator.now.astimezone(BEIJING))
+            closed_days = evaluator.service.market.previous_trading_days(cutoff, 1)
+            hist = evaluator.round_cache.get_market_breadth_history(
+                closed_days,
+                lambda: evaluator.service.market.market_breadth_history(
+                    closed_days, evaluator.now, evaluator.evidence.deadline
+                ),
+            )
+            breadth_record = next((item for item in hist.records if item.trading_date == closed_days[0]), None)
+            stamp_to_add = hist.stamp
+            ttl_to_add: int | None = None
+        else:
+            breadth_record = evaluator.round_cache.get_market_breadth(
+                lambda: evaluator.service.market.market_breadth(evaluator.evidence.deadline)
+            )
+            stamp_to_add = breadth_record.stamp
+            ttl_to_add = evaluator.ttl
+        for m in members:
+            updated = evaluator.resolved_member(m)
+            if breadth_record is None:
+                out[m.subject] = _OperandResult(
+                    updated,
+                    problem=Problem(
+                        "missing_input",
+                        f"市场广度字段 {spec.label} 缺失",
+                        node_id=evaluator.node_id,
+                        subject=m.subject,
+                        field=op.field,
+                    ),
+                )
+                continue
+            field_problem = next((p for p in breadth_record.problems if p.field == op.field), None)
+            if field_problem is not None:
+                if field_problem.code not in _MEMBER_EVAL_ERROR_CODES:
+                    raise Rejected(replace(field_problem, node_id=evaluator.node_id, subject=m.subject, field=op.field))
+                out[m.subject] = _OperandResult(
+                    updated,
+                    problem=replace(field_problem, node_id=evaluator.node_id, subject=m.subject, field=op.field),
+                )
+                continue
+            v = getattr(breadth_record, op.field)
+            if v is None or not math.isfinite(v):
+                out[m.subject] = _OperandResult(
+                    updated,
+                    problem=Problem(
+                        "missing_input",
+                        f"市场广度字段 {spec.label} 缺失",
+                        node_id=evaluator.node_id,
+                        subject=m.subject,
+                        field=op.field,
+                    ),
+                )
+                continue
+            proof = evaluator.member_evidence[m.subject]
+            proof.add(stamp_to_add, ttl_to_add)
+            out[m.subject] = _OperandResult(updated, value=float(v), data_backed=True)
         return out
 
     if op.namespace == "market":

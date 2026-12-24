@@ -7,7 +7,17 @@ from typing import Literal
 import pytest
 
 from contracts.common import PositionKey, Problem, Rejected, Security, Side
-from contracts.data import BookLevel, DragonBoard, LimitEvents, MarketData, Quote, SecurityFacts, Stamp
+from contracts.data import (
+    BookLevel,
+    DragonBoard,
+    LimitEvents,
+    MarketBreadth,
+    MarketBreadthHistory,
+    MarketData,
+    Quote,
+    SecurityFacts,
+    Stamp,
+)
 from contracts.execution import Batch, Fill, Intent, Order, OrderEvidence, Plan
 from contracts.formulas import ConstantValue
 from contracts.ledger import (
@@ -107,6 +117,27 @@ class Market(MarketData):
         self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...]
     ) -> dict[Security, SecurityFacts | Problem]:
         return {security: self.facts(security, deadline) for security in securities}
+
+    def market_breadth(self, deadline: datetime) -> MarketBreadth:
+        return MarketBreadth(
+            trading_date=self.clock.at.date(),
+            stamp=self.stamp("广度"),
+            up_count=None,
+            down_count=None,
+            flat_count=None,
+            up_ratio=None,
+            limit_up_count=None,
+            limit_down_count=None,
+            broken_limit_count=None,
+            seal_rate=None,
+            highest_board=None,
+            total_amount=None,
+        )
+
+    def market_breadth_history(
+        self, days: tuple[date, ...], as_of: datetime, deadline: datetime
+    ) -> MarketBreadthHistory:
+        return MarketBreadthHistory(stamp=self.stamp("广度历史"), records=())
 
 
 class Books(Ledger):

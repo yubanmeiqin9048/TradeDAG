@@ -28,7 +28,17 @@ from contracts.workflows import (
 from factors.language import POSITION
 
 type FieldCategory = Literal[
-    "market", "source", "watchlist", "unit", "position", "trade", "open_order", "sort", "event", "computed"
+    "market",
+    "market_breadth",
+    "source",
+    "watchlist",
+    "unit",
+    "position",
+    "trade",
+    "open_order",
+    "sort",
+    "event",
+    "computed",
 ]
 UNIT_SCOPED_NAMESPACES: frozenset[FieldNamespace] = frozenset({"unit", "position", "trade", "open_order"})
 
@@ -760,7 +770,121 @@ EVENT_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
     ),
 )
 
+MARKET_BREADTH_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
+    StaticFieldSpec(
+        "market_breadth",
+        "up_count",
+        "全市场上涨家数",
+        "market_breadth",
+        "number",
+        "全市场上涨家数",
+        False,
+        "全市场上涨家数；缺失时不可计算，不补零",
+        keywords=("上涨家数", "广度", "涨跌"),
+    ),
+    StaticFieldSpec(
+        "market_breadth",
+        "down_count",
+        "全市场下跌家数",
+        "market_breadth",
+        "number",
+        "全市场下跌家数",
+        False,
+        "全市场下跌家数；缺失时不可计算，不补零",
+        keywords=("下跌家数", "广度", "涨跌"),
+    ),
+    StaticFieldSpec(
+        "market_breadth",
+        "flat_count",
+        "全市场平盘家数",
+        "market_breadth",
+        "number",
+        "全市场平盘家数",
+        False,
+        "全市场平盘家数；缺失时不可计算，不补零",
+        keywords=("平盘家数", "广度", "涨跌"),
+    ),
+    StaticFieldSpec(
+        "market_breadth",
+        "up_ratio",
+        "全市场上涨占比",
+        "market_breadth",
+        "percent",
+        "全市场上涨占比",
+        False,
+        "全市场上涨占比（0..1 比例口径，如 0.6 表示 60%）；缺失时不可计算，不补零",
+        keywords=("上涨占比", "广度", "涨跌"),
+    ),
+    StaticFieldSpec(
+        "market_breadth",
+        "limit_up_count",
+        "全市场涨停家数",
+        "market_breadth",
+        "number",
+        "全市场涨停家数",
+        False,
+        "全市场涨停家数；缺失时不可计算，不补零",
+        keywords=("涨停家数", "涨停", "广度"),
+    ),
+    StaticFieldSpec(
+        "market_breadth",
+        "limit_down_count",
+        "全市场跌停家数",
+        "market_breadth",
+        "number",
+        "全市场跌停家数",
+        False,
+        "全市场跌停家数；缺失时不可计算，不补零",
+        keywords=("跌停家数", "跌停", "广度"),
+    ),
+    StaticFieldSpec(
+        "market_breadth",
+        "broken_limit_count",
+        "全市场炸板家数",
+        "market_breadth",
+        "number",
+        "全市场炸板家数",
+        False,
+        "全市场炸板家数；缺失时不可计算，不补零",
+        keywords=("炸板家数", "炸板", "广度"),
+    ),
+    StaticFieldSpec(
+        "market_breadth",
+        "seal_rate",
+        "全市场封板率",
+        "market_breadth",
+        "percent",
+        "全市场封板率",
+        False,
+        "全市场封板率（0..1 比例口径，如 0.75 表示 75%）；缺失时不可计算，不补零",
+        keywords=("封板率", "封板", "广度"),
+    ),
+    StaticFieldSpec(
+        "market_breadth",
+        "highest_board",
+        "全市场最高连板数",
+        "market_breadth",
+        "number",
+        "全市场最高连板数",
+        False,
+        "全市场最高连板数；缺失时不可计算，不补零",
+        keywords=("最高连板", "连板", "广度"),
+    ),
+    StaticFieldSpec(
+        "market_breadth",
+        "total_amount",
+        "全市场成交额",
+        "market_breadth",
+        "yuan",
+        "全市场成交额",
+        False,
+        "全市场累计成交额（元）；缺失时不可计算，不补零",
+        keywords=("市场成交额", "成交额", "广度"),
+    ),
+)
+
 MARKET_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in MARKET_FIELD_SPECS}
+MARKET_BREADTH_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in MARKET_BREADTH_FIELD_SPECS}
 SOURCE_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in SOURCE_FIELD_SPECS}
 WATCHLIST_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in WATCHLIST_FIELD_SPECS}
 UNIT_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in UNIT_FIELD_SPECS}
@@ -842,6 +966,7 @@ def static_field_catalog() -> dict[str, list[dict[str, Any]]]:
     """
     return {
         "market": _serialize_static_specs(MARKET_FIELD_SPECS),
+        "market_breadth": _serialize_static_specs(MARKET_BREADTH_FIELD_SPECS),
         "source": _serialize_static_specs(SOURCE_FIELD_SPECS),
         "watchlist": _serialize_static_specs(WATCHLIST_FIELD_SPECS),
         "unit": _serialize_static_specs(UNIT_FIELD_SPECS),
@@ -1121,7 +1246,24 @@ def collect_available_fields(
             description=spec.description,
         )
 
+    keyword_index: dict[tuple[FieldNamespace, str], tuple[str, ...]] = {
+        (spec.namespace, spec.field): spec.keywords
+        for spec in (
+            *MARKET_FIELD_SPECS,
+            *MARKET_BREADTH_FIELD_SPECS,
+            *SOURCE_FIELD_SPECS,
+            *WATCHLIST_FIELD_SPECS,
+            *UNIT_FIELD_SPECS,
+            *POSITION_FIELD_SPECS,
+            *TRADE_FIELD_SPECS,
+            *OPEN_ORDER_FIELD_SPECS,
+            *SORT_FIELD_SPECS,
+            *EVENT_FIELD_SPECS,
+        )
+    }
+
     fields: list[AvailableFieldInfo] = [_static_info(spec) for spec in MARKET_FIELD_SPECS]
+    fields.extend(_static_info(spec) for spec in MARKET_BREADTH_FIELD_SPECS)
     if has_source:
         fields.extend(_static_info(spec) for spec in SOURCE_FIELD_SPECS)
     if has_watchlist:
@@ -1187,5 +1329,6 @@ def collect_available_fields(
             or needle in f.expression_token.lower()
             or (f.source_label is not None and needle in f.source_label.lower())
             or needle in f.description.lower()
+            or any(needle in kw.lower() for kw in keyword_index.get((f.namespace, f.field), ()))
         ]
     return tuple(fields)

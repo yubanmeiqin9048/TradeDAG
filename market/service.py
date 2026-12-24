@@ -24,6 +24,8 @@ from contracts.data import (
     LimitBasis,
     LimitEvent,
     LimitEvents,
+    MarketBreadth,
+    MarketBreadthHistory,
     Quote,
     SecurityFacts,
     Stamp,
@@ -673,6 +675,104 @@ class MarketService(XshgCalendar):
         with self._coalescer.acquire(key, self.clock, deadline):
             return self._read_history(security, spec, as_of, deadline, refresh)
 
+    def market_breadth(self, deadline: datetime) -> MarketBreadth:
+        """
+        读取当日全市场广度实时截面并按五秒新鲜度缓存复用；字段级缺失保持 None，公共读取失败抛 Rejected。
+        """
+        self._remaining(deadline)
+        cached = self._cache.fresh_market_breadth()
+        if cached is not None:
+            return cached
+        with self._coalescer.acquire(("market_breadth",), self.clock, deadline):
+            cached = self._cache.fresh_market_breadth()
+            if cached is not None:
+                return cached
+
+            def read(reader: MarketCapability, stop: StopSignal) -> MarketBreadth:
+                raw = reader.market_breadth(deadline, stop=stop)
+                retagged = _retag_stamp(raw.stamp, self._source)
+                if raw.trading_date != retagged.trading_date:
+                    raise Rejected(Problem("invalid", "市场广度交易日与采集依据不符。"))
+                if not fresh(self.clock, retagged):
+                    raise Rejected(Problem("expired", "市场广度已过期。"))
+                return replace(raw, stamp=retagged)
+
+            result = self._call(deadline, read)
+            self._cache.store_market_breadth(result)
+            return result
+
+    def market_breadth_history(
+        self, days: tuple[date, ...], as_of: datetime, deadline: datetime
+    ) -> MarketBreadthHistory:
+        """
+        按交易日升序缓存并读取已收盘全市场广度日线历史窗口；未收盘交易日不向插件拉取，缺失日期不补零。
+        """
+        self._remaining(deadline)
+        if not days:
+            return MarketBreadthHistory(self._local_stamp(), ())
+        unique_days = tuple(sorted(dict.fromkeys(days)))
+        resolved: dict[date, MarketBreadth] = {}
+        skipped_unclosed: set[date] = set()
+        attempted: set[date] = set()
+        latest_stamp: Stamp | None = None
+
+        while True:
+            missing_days: list[date] = []
+            for day in unique_days:
+                if day in resolved or day in skipped_unclosed or day in attempted:
+                    continue
+                cached, unclosed = self._cache.lookup_breadth_day(day, as_of)
+                if unclosed:
+                    skipped_unclosed.add(day)
+                elif cached is not None:
+                    resolved[day] = cached
+                else:
+                    missing_days.append(day)
+            if not missing_days:
+                break
+
+            keys = tuple(("breadth_day", day) for day in missing_days)
+            claimed_keys, waiting_events, batch_event = self._coalescer.claim_available(keys)
+            try:
+                if claimed_keys:
+                    claimed_days = tuple(sorted(key[1] for key in claimed_keys))
+                    fetched = self._call(
+                        deadline,
+                        lambda reader, stop, batch=claimed_days: reader.market_breadth_history(
+                            batch, as_of, deadline, stop=stop
+                        ),
+                    )
+                    retagged_batch_stamp = _retag_stamp(fetched.stamp, self._source)
+                    latest_stamp = (
+                        retagged_batch_stamp
+                        if latest_stamp is None or retagged_batch_stamp.received_at >= latest_stamp.received_at
+                        else latest_stamp
+                    )
+                    seen_dates: set[date] = set()
+                    claimed_set = set(claimed_days)
+                    for record in fetched.records:
+                        if record.trading_date in seen_dates:
+                            raise Rejected(Problem("read_failed", "市场广度历史返回重复交易日。"))
+                        seen_dates.add(record.trading_date)
+                        if record.trading_date not in claimed_set:
+                            continue
+                        normalized = replace(record, stamp=_retag_stamp(record.stamp, self._source))
+                        self._cache.store_breadth_day(normalized.trading_date, normalized)
+                        resolved[normalized.trading_date] = normalized
+                    attempted.update(claimed_days)
+            finally:
+                self._coalescer.release(claimed_keys, batch_event)
+
+            if waiting_events:
+                self._coalescer.wait_all(waiting_events, self.clock, deadline)
+
+        ordered = tuple(resolved[day] for day in unique_days if day in resolved)
+        if latest_stamp is None:
+            latest_stamp = (
+                max((item.stamp for item in ordered), key=lambda s: s.received_at) if ordered else self._local_stamp()
+            )
+        return MarketBreadthHistory(stamp=latest_stamp, records=ordered)
+
     def _read_history(
         self, security: Security, spec: InputSpec, as_of: datetime, deadline: datetime, refresh: bool
     ) -> History:
@@ -915,6 +1015,16 @@ class MarketRouter(XshgCalendar):
     ) -> History:
         with self._current() as service:
             return service.history(security, spec, as_of, deadline, refresh=refresh)
+
+    def market_breadth(self, deadline: datetime) -> MarketBreadth:
+        with self._current() as service:
+            return service.market_breadth(deadline)
+
+    def market_breadth_history(
+        self, days: tuple[date, ...], as_of: datetime, deadline: datetime
+    ) -> MarketBreadthHistory:
+        with self._current() as service:
+            return service.market_breadth_history(days, as_of, deadline)
 
     def cached_name(self, security: Security) -> str | None:
         with self._current() as service:

@@ -15,7 +15,7 @@ export interface FunctionSpec {
   summary: string;
 }
 
-export type FieldGroup = "history" | "position" | "facts" | "extension";
+export type FieldGroup = "history" | "position" | "facts" | "extension" | "market_breadth";
 
 export interface FieldSpec {
   name: string;
@@ -45,6 +45,7 @@ export const FIELD_GROUP_LABELS: Record<FieldGroup, string> = {
   position: "持仓上下文",
   facts: "证券资料",
   extension: "扩展行情",
+  market_breadth: "市场广度",
 };
 
 export interface FieldSnippet {

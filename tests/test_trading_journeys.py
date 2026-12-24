@@ -25,6 +25,8 @@ from app.plugin_api import (
     ConfigValue,
     History,
     InputSpec,
+    MarketBreadth,
+    MarketBreadthHistory,
     Plugin,
     PluginContext,
     PluginDescriptor,
@@ -66,6 +68,9 @@ class OfflineMarketCapability(MarketCapability):
     def __init__(self, clock: Clock) -> None:
         self.clock = clock
         self.calls: list[tuple[str, object]] = []
+        self.breadth_live: MarketBreadth | None = None
+        self.breadth_history: tuple[MarketBreadth, ...] = ()
+        self.breadth_error: Exception | None = None
 
     def _stamp(self) -> Stamp:
         now = self.clock.now()
@@ -163,6 +168,45 @@ class OfflineMarketCapability(MarketCapability):
             for offset in range(spec.window, 0, -1)
         )
         return History(security=security, spec=spec, stamp=self._stamp(), bars=bars)
+
+    def market_breadth(self, deadline: datetime, *, stop: StopSignal | None = None) -> MarketBreadth:
+        self.calls.append(("market_breadth", None))
+        if self.breadth_error is not None:
+            raise self.breadth_error
+        if self.breadth_live is not None:
+            return self.breadth_live
+        now = self.clock.now()
+        return MarketBreadth(
+            trading_date=now.astimezone(BEIJING).date(),
+            stamp=self._stamp(),
+            up_count=None,
+            down_count=None,
+            flat_count=None,
+            up_ratio=None,
+            limit_up_count=None,
+            limit_down_count=None,
+            broken_limit_count=None,
+            seal_rate=None,
+            highest_board=None,
+            total_amount=None,
+        )
+
+    def market_breadth_history(
+        self,
+        days: tuple[date, ...],
+        as_of: datetime,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> MarketBreadthHistory:
+        self.calls.append(("market_breadth_history", days))
+        if self.breadth_error is not None:
+            raise self.breadth_error
+        wanted = set(days)
+        records = tuple(
+            sorted((r for r in self.breadth_history if r.trading_date in wanted), key=lambda r: r.trading_date)
+        )
+        return MarketBreadthHistory(stamp=self._stamp(), records=records)
 
 
 class Scene:

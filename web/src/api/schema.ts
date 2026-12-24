@@ -2623,7 +2623,7 @@ export interface components {
              * @description 业务分组
              * @enum {string}
              */
-            category: "market" | "source" | "watchlist" | "unit" | "position" | "trade" | "open_order" | "sort" | "event" | "computed";
+            category: "market" | "market_breadth" | "source" | "watchlist" | "unit" | "position" | "trade" | "open_order" | "sort" | "event" | "computed";
             /** @description 展示与输入单位提示 */
             unit: components["schemas"]["ValueUnit"];
             /**
@@ -4478,6 +4478,11 @@ export interface components {
              */
             market: components["schemas"]["StaticFieldItem"][];
             /**
+             * Market Breadth
+             * @description 全市场广度统计字段
+             */
+            market_breadth: components["schemas"]["StaticFieldItem"][];
+            /**
              * Source
              * @description 选股来源字段
              */
@@ -4550,7 +4555,7 @@ export interface components {
             node_templates: components["schemas"]["NodeTemplatesCatalog"];
         };
         /** @enum {string} */
-        FieldNamespace: "market" | "source" | "watchlist" | "watchlist_field" | "unit" | "position" | "trade" | "open_order" | "event" | "computed" | "sort";
+        FieldNamespace: "market" | "market_breadth" | "source" | "watchlist" | "watchlist_field" | "unit" | "position" | "trade" | "open_order" | "event" | "computed" | "sort";
         /**
          * FieldRefValue
          * @description 直接引用行情、持仓、来源、排序或上游命名计算字段；行情字段可指定其他证券或指数。
@@ -4794,7 +4799,7 @@ export interface components {
              * @description 字段分组
              * @enum {string}
              */
-            group: "history" | "position" | "facts" | "extension";
+            group: "history" | "position" | "facts" | "extension" | "market_breadth";
             /**
              * Summary
              * @description 字段中文口径说明
@@ -4922,6 +4927,11 @@ export interface components {
              * @description 逐日事件序列字段名
              */
             event_fields: string[];
+            /**
+             * Breadth Fields
+             * @description 全市场广度字段名
+             */
+            breadth_fields: string[];
             /**
              * Dynainfo Codes
              * @description 受支持的 DYNAINFO 整数编码
@@ -11073,7 +11083,7 @@ export interface components {
              * @description 业务分组
              * @enum {string}
              */
-            category: "market" | "source" | "watchlist" | "unit" | "position" | "trade" | "open_order" | "sort" | "event" | "computed";
+            category: "market" | "market_breadth" | "source" | "watchlist" | "unit" | "position" | "trade" | "open_order" | "sort" | "event" | "computed";
             /** @description 展示与输入单位提示 */
             unit: components["schemas"]["ValueUnit"];
             /**
