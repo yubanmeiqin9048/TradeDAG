@@ -17604,10 +17604,8 @@
         "enum": [
           "fixed_shares",
           "fixed_amount",
-          "available_cash_pct",
           "total_assets_pct",
-          "equal_batch",
-          "remaining_quota"
+          "equal_batch"
         ]
       },
       "CancelActionOutcome": {
@@ -33734,7 +33732,7 @@
         "properties": {
           "mode": {
             "$ref": "#/components/schemas/TradeSizingMode",
-            "description": "数量方式：买入支持 fixed_shares/fixed_amount/available_cash_pct/total_assets_pct/equal_batch/remaining_quota；卖出支持 all/fixed_shares/fixed_amount/position_pct/sellable_pct；调仓支持 target_shares/target_value/target_weight_pct/equal_weight_batch"
+            "description": "数量方式：买入支持 fixed_shares/fixed_amount/total_assets_pct/equal_batch；卖出支持 all/fixed_shares/fixed_amount/position_pct/sellable_pct；调仓支持 target_shares/target_value/target_weight_pct/equal_weight_batch"
           },
           "value": {
             "anyOf": [
@@ -33745,7 +33743,7 @@
                 "type": "null"
               }
             ],
-            "description": "数量、金额或比例值来源（固定值、字段、表达式或公式输出）；all 与 remaining_quota 为空"
+            "description": "数量、金额或比例值来源（固定值、字段、表达式或公式输出）；all 为空"
           },
           "direction": {
             "$ref": "#/components/schemas/RebalanceDirection",
@@ -33781,7 +33779,7 @@
         "properties": {
           "mode": {
             "$ref": "#/components/schemas/TradeSizingMode",
-            "description": "数量方式：买入支持 fixed_shares/fixed_amount/available_cash_pct/total_assets_pct/equal_batch/remaining_quota；卖出支持 all/fixed_shares/fixed_amount/position_pct/sellable_pct；调仓支持 target_shares/target_value/target_weight_pct/equal_weight_batch"
+            "description": "数量方式：买入支持 fixed_shares/fixed_amount/total_assets_pct/equal_batch；卖出支持 all/fixed_shares/fixed_amount/position_pct/sellable_pct；调仓支持 target_shares/target_value/target_weight_pct/equal_weight_batch"
           },
           "value": {
             "anyOf": [
@@ -33792,7 +33790,7 @@
                 "type": "null"
               }
             ],
-            "description": "数量、金额或比例值来源（固定值、字段、表达式或公式输出）；all 与 remaining_quota 为空"
+            "description": "数量、金额或比例值来源（固定值、字段、表达式或公式输出）；all 为空"
           },
           "direction": {
             "$ref": "#/components/schemas/RebalanceDirection",

@@ -4,13 +4,16 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from decimal import Decimal as D
 
+import pytest
+from pydantic import TypeAdapter, ValidationError
+
 from contracts.common import PositionKey, Problem, Rejected, Security, Side
 from contracts.data import BookLevel, Quote, SecurityFacts
 from contracts.execution import Batch, Intent
 from contracts.formulas import ConstantValue
 from contracts.ledger import FeeRule, Position, UnitConfig
 from contracts.runtime import ReadTx
-from contracts.workflows import Pricing, TradeAction, TradeRule, TradeSizing
+from contracts.workflows import BUY_SIZING_MODES, Pricing, TradeAction, TradeRule, TradeSizing, default_trade_sizing
 from execution_rules import WorkbenchExecution
 from tests.test_execution import Books, Clock, Market, Scene
 
@@ -154,29 +157,14 @@ def test_buy_fixed_amount_fee_inclusive_and_budget_immutable_on_suspension() -> 
     assert "预算" in skips[intents[2].intent_id] or "不足" in skips[intents[2].intent_id]
 
 
-def test_buy_available_cash_pct_and_total_assets_pct_use_unified_batch_baseline() -> None:
+def test_buy_sizing_modes_converged_and_total_assets_pct_uses_unified_batch_baseline() -> None:
+    assert BUY_SIZING_MODES == ("fixed_shares", "fixed_amount", "total_assets_pct", "equal_batch")
+    ew_default = default_trade_sizing("rebalance", "equal_weight_batch")
+    assert ew_default.value is not None and ew_default.value.kind == "constant" and ew_default.value.value == 1.0
+
     scene = _SizingScene(zero_fee=True)
-    scene.books.cash = D(100_000)
-    scene.books.config = UnitConfig("主仓", max_holdings=5)
-
-    intents = tuple(
-        _intent(
-            scene,
-            code,
-            "n_pct",
-            sizing=TradeSizing("available_cash_pct", value=ConstantValue(0.2, "percent")),
-            sequence=idx,
-        )
-        for idx, code in enumerate(("600001", "600002", "600003"), 1)
-    )
-    plans = scene.execution.plan_batch(Batch("b-cash-pct", "w", "r1", intents))
-    assert len(plans) == 3
-    assert [p.shares for p in plans] == [2000, 2000, 2000]
-    assert [p.planned_budget for p in plans] == [D(20_000), D(20_000), D(20_000)]
-    for p in plans:
-        scene.execution.cancel_plan(p.plan_id)
-
     scene.books.cash = D(60_000)
+    scene.books.config = UnitConfig("主仓", max_holdings=5)
     scene.books.holdings = (Position(PositionKey("u", Security("SH", "600009")), 4000, 4000, 0, D(10)),)
     (plan_assets,) = scene.execution.plan_batch(
         Batch(
@@ -196,6 +184,123 @@ def test_buy_available_cash_pct_and_total_assets_pct_use_unified_batch_baseline(
     )
     assert plan_assets.shares == 2500
     assert plan_assets.planned_budget == D(25_000)
+
+    sizing_adapter = TypeAdapter(TradeSizing)
+    for removed_mode in ("available_cash_pct", "remaining_quota"):
+        with pytest.raises(ValidationError):
+            sizing_adapter.validate_python({"mode": removed_mode})
+
+
+def test_missing_holding_valuation_under_cap_skips_buy_and_rebalance_buy_allows_sell(monkeypatch) -> None:
+    scene = _SizingScene(zero_fee=True)
+    scene.books.cash = D(60_000)
+    scene.books.config = UnitConfig("控仓单元", max_holdings=10, max_total_position_pct=D("0.50"))
+    scene.books.holdings = (
+        Position(PositionKey("u", Security("SH", "600009")), 2000, 2000, 0, D(10)),
+        Position(PositionKey("u", Security("SH", "600002")), 500, 500, 0, D(10)),
+        Position(PositionKey("u", Security("SH", "600005")), 500, 500, 0, D(10)),
+    )
+    scene.missing_quote_codes.add("600009")
+    base_units = scene.books.units
+    monkeypatch.setattr(
+        scene.books,
+        "units",
+        lambda tx, ids: (replace(base_units(tx, ())[0], effective_total_position_pct=D("0.50")),),
+    )
+
+    intents = (
+        _intent(scene, "600001", "b_shares", sizing=TradeSizing("fixed_shares", ConstantValue(100.0, "shares"))),
+        _intent(scene, "600003", "b_amt", sizing=TradeSizing("fixed_amount", ConstantValue(2000.0, "yuan"))),
+        _intent(scene, "600004", "b_pct", sizing=TradeSizing("total_assets_pct", ConstantValue(0.1, "percent"))),
+        _intent(scene, "600006", "b_eq", sizing=TradeSizing("equal_batch", ConstantValue(1.0, "percent"))),
+        _intent(
+            scene,
+            "600007",
+            "rb_shares",
+            action="rebalance",
+            sizing=TradeSizing("target_shares", ConstantValue(200.0, "shares")),
+        ),
+        _intent(
+            scene,
+            "600008",
+            "rb_val",
+            action="rebalance",
+            sizing=TradeSizing("target_value", ConstantValue(2000.0, "yuan")),
+        ),
+        _intent(scene, "600002", "s_all", action="sell", sizing=TradeSizing("all")),
+        _intent(
+            scene,
+            "600005",
+            "rb_sell",
+            action="rebalance",
+            sizing=TradeSizing("target_shares", ConstantValue(200.0, "shares")),
+        ),
+    )
+    plans = scene.execution.plan_batch(Batch("b-cap-missing-val", "w", "r1", intents))
+    assert {(p.position.security.code, p.side, p.shares) for p in plans} == {
+        ("600002", "sell", 500),
+        ("600005", "sell", 300),
+    }
+    with scene.db.read() as tx:
+        skips = {s.intent_id: s.reason for s in scene.execution.batch_skips_in_tx(tx, "b-cap-missing-val")}
+    assert {i.intent_id for i in intents[:6]} == {k for k, v in skips.items() if "缺少有效估值" in v}
+
+
+def test_effective_trading_mode_blocks_buys_in_reduce_only_and_all_in_paused(monkeypatch) -> None:
+    scene = _SizingScene(zero_fee=True)
+    scene.books.cash = D(50_000)
+    scene.books.config = UnitConfig("风控单元", max_holdings=10, max_total_position_pct=D("0.50"))
+    scene.books.holdings = (
+        Position(PositionKey("u", Security("SH", "600001")), 4000, 4000, 0, D(10)),
+        Position(PositionKey("u", Security("SH", "600002")), 1000, 1000, 0, D(10)),
+    )
+    base_units = scene.books.units
+    monkeypatch.setattr(
+        scene.books,
+        "units",
+        lambda tx, ids: (
+            replace(
+                base_units(tx, ())[0],
+                effective_trading_mode="reduce_only",
+                effective_total_position_pct=D("0.50"),
+            ),
+        ),
+    )
+
+    ew = TradeSizing("equal_weight_batch", ConstantValue(1.0, "percent"))
+    ro_intents = (
+        _intent(scene, "600003", "b1", sizing=TradeSizing("fixed_shares", ConstantValue(100.0, "shares"))),
+        _intent(scene, "600001", "rb_ew", action="rebalance", sizing=ew, sequence=1, batch_size=2),
+        _intent(scene, "600002", "rb_ew", action="rebalance", sizing=ew, sequence=2, batch_size=2),
+        _intent(
+            scene, "600002", "s1", action="sell", sizing=TradeSizing("fixed_shares", ConstantValue(200.0, "shares"))
+        ),
+    )
+    ro_plans = scene.execution.plan_batch(Batch("b-reduce-only", "w", "r1", ro_intents))
+    assert {(p.position.security.code, p.side, p.shares) for p in ro_plans} == {
+        ("600001", "sell", 1500),
+        ("600002", "sell", 200),
+    }
+    with scene.db.read() as tx:
+        skips = {s.intent_id: s.reason for s in scene.execution.batch_skips_in_tx(tx, "b-reduce-only")}
+    assert "只减不增" in skips[ro_intents[0].intent_id]
+    assert "只减不增" in skips[ro_intents[2].intent_id]
+    for p in ro_plans:
+        scene.execution.cancel_plan(p.plan_id)
+
+    monkeypatch.setattr(
+        scene.books,
+        "units",
+        lambda tx, ids: (replace(base_units(tx, ())[0], effective_trading_mode="paused"),),
+    )
+    paused_intents = (
+        _intent(scene, "600003", "b2", sizing=TradeSizing("fixed_shares", ConstantValue(100.0, "shares"))),
+        _intent(scene, "600001", "s2", action="sell", sizing=TradeSizing("all")),
+    )
+    assert scene.execution.plan_batch(Batch("b-paused", "w", "r2", paused_intents)) == ()
+    with scene.db.read() as tx:
+        paused_skips = {s.intent_id: s.reason for s in scene.execution.batch_skips_in_tx(tx, "b-paused")}
+    assert all("暂停委托" in paused_skips[i.intent_id] for i in paused_intents)
 
 
 def test_missing_holding_valuation_blocks_total_asset_planning_instead_of_using_cost_price() -> None:
@@ -262,11 +367,18 @@ def test_missing_valuation_blocks_capped_increases_but_not_independent_sales() -
     assert {skip.intent_id for skip in skips if "缺少有效估值" in skip.reason} == {buy.intent_id, increase.intent_id}
 
 
-def test_buy_equal_batch_and_remaining_quota_new_opening_only() -> None:
+def test_buy_equal_batch_splits_incrementable_budget_under_cap_and_full_cap(monkeypatch) -> None:
     scene = _SizingScene(zero_fee=True)
     scene.books.cash = D(100_000)
-    scene.books.config = UnitConfig("主仓", max_holdings=5)
+    scene.books.holdings = (Position(PositionKey("u", Security("SH", "600009")), 2000, 2000, 0, D(10)),)
+    scene.books.config = UnitConfig("主仓", max_holdings=5, max_total_position_pct=D("0.50"))
+    base_units = scene.books.units
 
+    def capped_units(tx, ids):
+        (one,) = base_units(tx, ())
+        return (replace(one, effective_total_position_pct=D("0.50")),)
+
+    monkeypatch.setattr(scene.books, "units", capped_units)
     eq_intents = (
         _intent(
             scene,
@@ -283,28 +395,46 @@ def test_buy_equal_batch_and_remaining_quota_new_opening_only() -> None:
             sequence=2,
         ),
     )
-    eq_plans = scene.execution.plan_batch(Batch("b-eq", "w", "r1", eq_intents))
+    eq_plans = scene.execution.plan_batch(Batch("b-eq-cap", "w", "r1", eq_intents))
     assert [(p.position.security.code, p.shares, p.planned_budget) for p in eq_plans] == [
-        ("600001", 4000, D(40_000)),
-        ("600002", 4000, D(40_000)),
+        ("600001", 1600, D(16_000)),
+        ("600002", 1600, D(16_000)),
     ]
     for p in eq_plans:
         scene.execution.cancel_plan(p.plan_id)
 
-    scene.books.holdings = (Position(PositionKey("u", Security("SH", "600001")), 500, 500, 0, D(10)),)
-    rq_intents = (
-        _intent(scene, "600001", "n_rq", sizing=TradeSizing("remaining_quota"), sequence=1),
-        _intent(scene, "600002", "n_rq", sizing=TradeSizing("remaining_quota"), sequence=2),
-        _intent(scene, "600003", "n_rq", sizing=TradeSizing("remaining_quota"), sequence=3),
-    )
-    rq_plans = scene.execution.plan_batch(Batch("b-rq", "w", "r2", rq_intents))
-    assert [(p.position.security.code, p.shares, p.planned_budget) for p in rq_plans] == [
-        ("600002", 2500, D(25_000)),
-        ("600003", 2500, D(25_000)),
+    monkeypatch.setattr(scene.books, "units", base_units)
+    scene.books.config = UnitConfig("主仓", max_holdings=5)
+    scene.missing_quote_codes.add("600009")
+    full_plans = scene.execution.plan_batch(Batch("b-eq-full", "w", "r2", eq_intents))
+    assert [(p.position.security.code, p.shares, p.planned_budget) for p in full_plans] == [
+        ("600001", 4000, D(40_000)),
+        ("600002", 4000, D(40_000)),
     ]
-    with scene.db.read() as tx:
-        skips = {s.intent_id: s.reason for s in scene.execution.batch_skips_in_tx(tx, "b-rq")}
-    assert "新开仓" in skips[rq_intents[0].intent_id]
+
+
+def test_rebalance_equal_weight_batch_scales_by_effective_total_position_pct(monkeypatch) -> None:
+    scene = _SizingScene(zero_fee=True)
+    scene.books.cash = D(60_000)
+    scene.books.holdings = (Position(PositionKey("u", Security("SH", "600009")), 4000, 4000, 0, D(10)),)
+    scene.books.config = UnitConfig("调仓单元", max_holdings=5, max_total_position_pct=D("0.80"))
+    base_units = scene.books.units
+
+    def capped_units(tx, ids):
+        (one,) = base_units(tx, ())
+        return (replace(one, effective_total_position_pct=D("0.80")),)
+
+    monkeypatch.setattr(scene.books, "units", capped_units)
+    sizing = TradeSizing("equal_weight_batch", value=ConstantValue(1.0, "percent"))
+    intents = (
+        _intent(scene, "600001", "n_ew", action="rebalance", sizing=sizing, sequence=1, batch_size=2),
+        _intent(scene, "600002", "n_ew", action="rebalance", sizing=sizing, sequence=2, batch_size=2),
+    )
+    plans = scene.execution.plan_batch(Batch("b-ew-cap", "w", "r1", intents))
+    by_code = {p.position.security.code: p for p in plans}
+    assert set(by_code) == {"600001", "600002"}
+    assert by_code["600001"].shares == 2000
+    assert by_code["600002"].shares == 2000
 
 
 def test_sell_fixed_amount_position_pct_sellable_pct_and_oddlot() -> None:

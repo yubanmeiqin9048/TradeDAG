@@ -1327,19 +1327,18 @@ it("交易节点支持切换全部数量方式、调仓方向与最小差额，�
   fireEvent.click(screen.getByRole("button", { name: "改为固定值" }));
   expect(screen.queryByRole("combobox", { name: "交易数量 值来源" })).not.toBeInTheDocument();
 
-  await selectOption(screen.getByRole("combobox", { name: "买入方式" }), "本批等额分配");
+  const modeCombo = screen.getByRole("combobox", { name: "买入方式" });
+  fireEvent.click(modeCombo);
+  const buyOptions = await screen.findAllByRole("option");
+  expect(buyOptions.map((o) => o.textContent)).toEqual(["固定股数", "单股金额", "单股仓位比例", "本批等额分配"]);
+  fireEvent.keyDown(modeCombo, { key: "Escape" });
+  await selectOption(modeCombo, "本批等额分配");
   expect(latest).toMatchObject({
     kind: "trade",
     action: "buy",
     sizing: { mode: "equal_batch", value: { kind: "constant", unit: "percent" } },
   });
-
-  await selectOption(screen.getByRole("combobox", { name: "买入方式" }), "按剩余名额分配");
-  expect(latest).toMatchObject({
-    kind: "trade",
-    action: "buy",
-    sizing: { mode: "remaining_quota", value: null },
-  });
+  expect(screen.getByText("分配可增持预算比例")).toBeInTheDocument();
 
   const moreTrigger = screen.getByRole("button", { name: /更多设置/ });
   expect(moreTrigger).toHaveTextContent("默认");

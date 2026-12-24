@@ -159,10 +159,8 @@ function tradeSizingSummaryParts(
   const val = sizing?.value ?? null;
   if (action === "buy") {
     if (mode === "fixed_amount") parts.push(`买入 ${shortValueSpecLabel(val, "yuan")}`);
-    else if (mode === "available_cash_pct") parts.push(`可用资金 ${shortValueSpecLabel(val, "percent")}`);
     else if (mode === "total_assets_pct") parts.push(`总资产 ${shortValueSpecLabel(val, "percent")}`);
-    else if (mode === "equal_batch") parts.push(`等额分配可用资金 ${shortValueSpecLabel(val, "percent")}`);
-    else if (mode === "remaining_quota") parts.push("按剩余名额分配");
+    else if (mode === "equal_batch") parts.push(`等额分配可增持预算 ${shortValueSpecLabel(val, "percent")}`);
     else parts.push(`买 ${shortValueSpecLabel(val, "shares")}`);
     if (maxBuyCount != null) parts.push(`限买 ${maxBuyCount} 只`);
   } else if (action === "sell") {
@@ -174,7 +172,7 @@ function tradeSizingSummaryParts(
   } else {
     if (mode === "target_value") parts.push(`目标市值 ${shortValueSpecLabel(val, "yuan")}`);
     else if (mode === "target_weight_pct") parts.push(`目标仓位 ${shortValueSpecLabel(val, "percent")}`);
-    else if (mode === "equal_weight_batch") parts.push(`本批等权 ${shortValueSpecLabel(val, "percent")}`);
+    else if (mode === "equal_weight_batch") parts.push(`本批等权（上限 ${shortValueSpecLabel(val, "percent")}）`);
     else parts.push(`目标 ${shortValueSpecLabel(val, "shares")}`);
     if (sizing?.direction === "buy_only") parts.push("仅买入");
     else if (sizing?.direction === "sell_only") parts.push("仅卖出");

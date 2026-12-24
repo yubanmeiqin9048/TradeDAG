@@ -3354,7 +3354,12 @@ it("未选轮次时点击任意非入口节点打开只读节点检视栏，高�
             action: "buy",
             unit_scope: "fixed",
             unit_ids: ["u-main"],
-            sizing: { mode: "remaining_quota", direction: "both", min_delta_unit: "amount" },
+            sizing: {
+              mode: "equal_batch",
+              value: { kind: "constant", value: 1.0, unit: "percent" },
+              direction: "both",
+              min_delta_unit: "amount",
+            },
             max_buy_count: 2,
             rule: RULE,
           },
@@ -3402,7 +3407,7 @@ it("未选轮次时点击任意非入口节点打开只读节点检视栏，高�
 
   const inspector = within(await screen.findByRole("complementary", { name: "节点检视栏" }));
   expect(inspector.getByText("主仓开仓")).toBeInTheDocument();
-  expect(inspector.getByText("按剩余持股名额分配可用资金")).toBeInTheDocument();
+  expect(inspector.getByText("本批等额分配可增持预算：100%")).toBeInTheDocument();
   expect(inspector.getByText("本次买入上限：最多 2 只")).toBeInTheDocument();
   expect(inspector.getByText("实盘主仓")).toBeInTheDocument();
   expect(inspector.getByText("可用 80,000.00 元")).toBeInTheDocument();

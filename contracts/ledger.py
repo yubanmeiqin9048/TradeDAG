@@ -4,10 +4,10 @@ P05 资产归属与账本合同。账户快照是外部证据而非单元余额�
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING, Annotated, Literal, Protocol
 
 from pydantic import ConfigDict, Field, with_config
@@ -33,6 +33,12 @@ type DifferenceCode = Literal["cash_unavailable", "cash_deficit", "holding_short
 type TradingEnvironment = Literal["live", "simulated"]
 type TradingMode = Literal["allow_all", "reduce_only", "paused"]
 type RiskConstraintValidity = Literal["trading_day", "permanent"]
+
+MISSING_VALUATION = "持仓缺少有效估值，无法确定单元总资产"
+_ZERO = Decimal(0)
+_ONE = Decimal(1)
+_CENT = Decimal("0.01")
+_RATIO_QUANT = Decimal("0.000001")
 
 TRADING_MODE_STRICTNESS: dict[TradingMode, int] = {
     "allow_all": 0,
@@ -214,6 +220,94 @@ def synthesize_unit_risk(
         return mode, min(hard_cap, raw_cap), active_override, active_constraints
 
     return config.default_trading_mode, min(hard_cap, default_cap), None, ()
+
+
+def compute_unit_risk_metrics(
+    unit: Unit,
+    positions: Sequence[Position],
+    prices: Mapping[Security, Decimal],
+    *,
+    fallback_reason: str | None = None,
+) -> UnitRiskMetrics:
+    """
+    依据交易单元账本现金、预占、持仓与尽力获取的最新价计算估值与风控指标。
+    生效总仓位上限为 100% 时，可增持预算恒等于可用资金，不依赖持仓估值。
+    """
+    available_cash = max(_ZERO, unit.cash - unit.reserved_cash)
+    effective_cap = unit.effective_total_position_pct
+    active_positions = [p for p in positions if p.shares > 0]
+    if not active_positions:
+        total_assets = unit.cash
+        if total_assets > _ZERO:
+            current_pct: Decimal | None = _ZERO
+            with_open_pct: Decimal | None = (unit.reserved_cash / total_assets).quantize(
+                _RATIO_QUANT, rounding=ROUND_HALF_UP
+            )
+            overweight: Decimal | None = _ZERO
+        else:
+            current_pct = with_open_pct = overweight = None
+        budget = (
+            available_cash
+            if effective_cap == _ONE
+            else max(_ZERO, min(available_cash, total_assets * effective_cap - unit.reserved_cash)).quantize(
+                _CENT, rounding=ROUND_DOWN
+            )
+        )
+        return UnitRiskMetrics(
+            market_value=_ZERO,
+            total_assets=total_assets,
+            current_position_pct=current_pct,
+            position_with_open_orders_pct=with_open_pct,
+            incrementable_budget=budget,
+            overweight_pct=overweight,
+            valuation_reason=None,
+        )
+
+    missing = [
+        p.position.security
+        for p in active_positions
+        if (price := prices.get(p.position.security)) is None or not price.is_finite() or price <= _ZERO
+    ]
+    if missing:
+        reason = fallback_reason or "缺少持仓估值：" + "、".join(f"{s.market}{s.code}" for s in missing)
+        return UnitRiskMetrics(
+            market_value=None,
+            total_assets=None,
+            current_position_pct=None,
+            position_with_open_orders_pct=None,
+            incrementable_budget=available_cash if effective_cap == _ONE else None,
+            overweight_pct=None,
+            valuation_reason=reason,
+        )
+
+    market_value = sum((Decimal(p.shares) * prices[p.position.security] for p in active_positions), _ZERO).quantize(
+        _CENT, rounding=ROUND_HALF_UP
+    )
+    total_assets = unit.cash + market_value
+    if total_assets > _ZERO:
+        current_pct = (market_value / total_assets).quantize(_RATIO_QUANT, rounding=ROUND_HALF_UP)
+        with_open_pct = ((market_value + unit.reserved_cash) / total_assets).quantize(
+            _RATIO_QUANT, rounding=ROUND_HALF_UP
+        )
+        overweight = max(_ZERO, current_pct - effective_cap)
+    else:
+        current_pct = with_open_pct = overweight = None
+    budget = (
+        available_cash
+        if effective_cap == _ONE
+        else max(_ZERO, min(available_cash, total_assets * effective_cap - market_value - unit.reserved_cash)).quantize(
+            _CENT, rounding=ROUND_DOWN
+        )
+    )
+    return UnitRiskMetrics(
+        market_value=market_value,
+        total_assets=total_assets,
+        current_position_pct=current_pct,
+        position_with_open_orders_pct=with_open_pct,
+        incrementable_budget=budget,
+        overweight_pct=overweight,
+        valuation_reason=None,
+    )
 
 
 @dataclass(frozen=True)
@@ -572,9 +666,23 @@ class Ledger(Protocol):
     ) -> PositionContext: ...
     def fee_rule(self, tx: ReadTx) -> FeeRule: ...
     def cumulative_fee(self, rule: FeeRule, side: Literal["buy", "sell"], amount: Decimal) -> Decimal: ...
-    def reserve(self, tx: WriteTx, order_id: str, plan: Plan, account: AccountResources | None) -> Reservation: ...
+    def reserve(
+        self,
+        tx: WriteTx,
+        order_id: str,
+        plan: Plan,
+        account: AccountResources | None,
+        *,
+        valuation_prices: Mapping[Security, Decimal] | None = None,
+    ) -> Reservation: ...
     def check_reserved_submission(
-        self, tx: ReadTx, order_id: str, plan: Plan, account: AccountResources
+        self,
+        tx: ReadTx,
+        order_id: str,
+        plan: Plan,
+        account: AccountResources,
+        *,
+        valuation_prices: Mapping[Security, Decimal] | None = None,
     ) -> AccountResources:
         """
         在同步原生发送前重验固定计划。调用方须先排除本原单占用再传入账户推算资源；

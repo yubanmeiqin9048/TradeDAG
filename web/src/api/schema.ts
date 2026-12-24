@@ -2951,7 +2951,7 @@ export interface components {
             occurred_at?: string | null;
         };
         /** @enum {string} */
-        BuySizingMode: "fixed_shares" | "fixed_amount" | "available_cash_pct" | "total_assets_pct" | "equal_batch" | "remaining_quota";
+        BuySizingMode: "fixed_shares" | "fixed_amount" | "total_assets_pct" | "equal_batch";
         /** @enum {string} */
         CancelActionOutcome: "preview" | "requested" | "confirmed" | "already_requested" | "rejected" | "unknown";
         /**
@@ -11661,9 +11661,9 @@ export interface components {
          *     百分比统一以比例口径存储（如 0.2 表示 20%），金额单位为元，股数单位为股。
          */
         "TradeSizing-Input": {
-            /** @description 数量方式：买入支持 fixed_shares/fixed_amount/available_cash_pct/total_assets_pct/equal_batch/remaining_quota；卖出支持 all/fixed_shares/fixed_amount/position_pct/sellable_pct；调仓支持 target_shares/target_value/target_weight_pct/equal_weight_batch */
+            /** @description 数量方式：买入支持 fixed_shares/fixed_amount/total_assets_pct/equal_batch；卖出支持 all/fixed_shares/fixed_amount/position_pct/sellable_pct；调仓支持 target_shares/target_value/target_weight_pct/equal_weight_batch */
             mode: components["schemas"]["TradeSizingMode"];
-            /** @description 数量、金额或比例值来源（固定值、字段、表达式或公式输出）；all 与 remaining_quota 为空 */
+            /** @description 数量、金额或比例值来源（固定值、字段、表达式或公式输出）；all 为空 */
             value?: components["schemas"]["ValueSpec-Input"] | null;
             /**
              * @description 调仓方向：both（双向，默认）、buy_only（仅买入）、sell_only（仅卖出）
@@ -11684,9 +11684,9 @@ export interface components {
          *     百分比统一以比例口径存储（如 0.2 表示 20%），金额单位为元，股数单位为股。
          */
         "TradeSizing-Output": {
-            /** @description 数量方式：买入支持 fixed_shares/fixed_amount/available_cash_pct/total_assets_pct/equal_batch/remaining_quota；卖出支持 all/fixed_shares/fixed_amount/position_pct/sellable_pct；调仓支持 target_shares/target_value/target_weight_pct/equal_weight_batch */
+            /** @description 数量方式：买入支持 fixed_shares/fixed_amount/total_assets_pct/equal_batch；卖出支持 all/fixed_shares/fixed_amount/position_pct/sellable_pct；调仓支持 target_shares/target_value/target_weight_pct/equal_weight_batch */
             mode: components["schemas"]["TradeSizingMode"];
-            /** @description 数量、金额或比例值来源（固定值、字段、表达式或公式输出）；all 与 remaining_quota 为空 */
+            /** @description 数量、金额或比例值来源（固定值、字段、表达式或公式输出）；all 为空 */
             value?: components["schemas"]["ValueSpec-Output"] | null;
             /**
              * @description 调仓方向：both（双向，默认）、buy_only（仅买入）、sell_only（仅卖出）
