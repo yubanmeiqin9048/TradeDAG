@@ -21,7 +21,7 @@ from contracts.formulas import (
     ValueSpec,
     ValueUnit,
 )
-from contracts.ledger import TradingEnvironment, Unit
+from contracts.ledger import TradingEnvironment, TradingMode, Unit
 from contracts.workbench import (
     Form,
     OverviewDailyPnl,
@@ -479,7 +479,7 @@ class CopyUnit(Name):
 
 class CreateUnit(CopyUnit):
     """
-    新建单元时指定最大持股数与可选单股最大仓位上限。
+    新建单元时指定最大持股数、可选单股最大仓位上限以及整体风控默认值。
     """
 
     max_holdings: int = Field(ge=1, description="最大持股数")
@@ -489,6 +489,44 @@ class CreateUnit(CopyUnit):
         le=1,
         description="可选单股最大仓位比例（0 < pct <= 1，如 0.30 表示 30%）；为空表示不限",
     )
+    max_total_position_pct: Decimal = Field(
+        default=Decimal(1),
+        gt=0,
+        le=1,
+        description="永久总仓位硬顶（0 < pct <= 1，如 0.80 表示 80%）；默认 1.0 表示 100%",
+    )
+    default_trading_mode: TradingMode = Field(
+        default="allow_all",
+        description="跨日自动回落或无有效约束/覆写时的日初默认交易模式",
+    )
+    default_total_position_pct: Decimal | None = Field(
+        default=None,
+        gt=0,
+        le=1,
+        description="日初默认总仓位上限（0 < pct <= 最大总仓位）；为空表示沿用最大总仓位",
+    )
+
+
+class SetUnitRiskOverride(Form):
+    """
+    盘中人工覆写交易单元风控状态的请求正文。
+    """
+
+    trading_mode: TradingMode | None = Field(
+        default=None,
+        description="人工设定的交易模式；为空表示沿用日初默认交易模式",
+    )
+    total_position_pct: Decimal | None = Field(
+        default=None,
+        gt=0,
+        le=1,
+        description="人工设定的总仓位上限（0 < pct <= 1，合成时受最大总仓位封顶）；为空表示沿用日初默认上限",
+    )
+    locked_today: StrictBool = Field(
+        default=True,
+        description="是否锁定至当日收盘；锁定时屏蔽自动控仓写入，次交易日自动解除",
+    )
+    note: str = Field(default="", description="可选的人工修改备注说明")
 
 
 class CurrentCycle(Form):

@@ -4,6 +4,7 @@ P05 资产归属与账本合同。账户快照是外部证据而非单元余额�
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -30,6 +31,22 @@ class AccountRefreshNeeded(Rejected):
 
 type DifferenceCode = Literal["cash_unavailable", "cash_deficit", "holding_shortfall"]
 type TradingEnvironment = Literal["live", "simulated"]
+type TradingMode = Literal["allow_all", "reduce_only", "paused"]
+type RiskConstraintValidity = Literal["trading_day", "permanent"]
+
+TRADING_MODE_STRICTNESS: dict[TradingMode, int] = {
+    "allow_all": 0,
+    "reduce_only": 1,
+    "paused": 2,
+}
+
+
+def strictest_trading_mode(modes: Iterable[TradingMode]) -> TradingMode:
+    """
+    按严格度（暂停委托 > 只减不增 > 允许买卖）返回最严格的交易模式。
+    """
+    return max(modes, key=TRADING_MODE_STRICTNESS.__getitem__)
+
 
 # 现金类差异只限制买入；卖出的证据依赖见 ADR-0010。
 CASH_DIFFERENCES: frozenset[DifferenceCode] = frozenset(("cash_unavailable", "cash_deficit"))
@@ -73,7 +90,8 @@ def submission_blockers(blockers: tuple[UnitBlocker, ...], side: Side, security:
 @dataclass(frozen=True)
 class UnitConfig:
     """
-    持股名额按不同证券计；可选单股最大仓位上限（0 到 1 之间比例，如 0.30 表示 30%）仅约束主动增持。
+    交易单元永久风控配置：持股名额按不同证券计；可选单股最大仓位上限仅约束主动增持；
+    最大总仓位为永久硬顶（默认 100%），日初默认状态用于跨交易日回落。
     """
 
     name: str
@@ -82,6 +100,120 @@ class UnitConfig:
         Decimal | None,
         Field(description="可选单股最大仓位比例（0 < pct <= 1，例如 0.30 表示 30%）；为空表示不限"),
     ] = None
+    max_total_position_pct: Annotated[
+        Decimal,
+        Field(description="永久总仓位硬顶（0 < pct <= 1，例如 0.80 表示 80%）；默认 1.0 表示 100%"),
+    ] = Decimal(1)
+    default_trading_mode: Annotated[
+        TradingMode,
+        Field(description="跨日自动回落或无有效约束/覆写时的日初默认交易模式"),
+    ] = "allow_all"
+    default_total_position_pct: Annotated[
+        Decimal | None,
+        Field(description="日初默认总仓位上限（0 < pct <= 最大总仓位）；为空表示沿用最大总仓位"),
+    ] = None
+
+
+@dataclass(frozen=True)
+class UnitManualRiskOverride:
+    """
+    盘中人工风控覆写记录；仅在 trading_date 等于当前北京交易日时生效，locked_today 为真时屏蔽自动控仓覆盖。
+    """
+
+    trading_mode: Annotated[TradingMode | None, Field(description="人工设定的交易模式；为空表示沿用日初默认交易模式")]
+    total_position_pct: Annotated[
+        Decimal | None,
+        Field(description="人工设定的总仓位上限（0 < pct <= 1，合成时受最大总仓位封顶）；为空表示沿用日初默认上限"),
+    ]
+    trading_date: Annotated[date, Field(description="该人工覆写所属的北京时间交易日")]
+    locked_today: Annotated[bool, Field(description="是否锁定至当日收盘；锁定时屏蔽自动控仓写入")]
+    updated_at: Annotated[datetime, Field(description="最近一次人工修改时间")]
+    note: Annotated[str, Field(description="人工修改备注说明")] = ""
+
+
+@dataclass(frozen=True)
+class UnitRiskConstraint:
+    """
+    由某个工作流触发入口写入交易单元的风控约束；同一入口按轮次替换，不同入口取最严合成。
+    """
+
+    unit_id: Annotated[str, Field(description="受约束的交易单元身份")]
+    workflow_id: Annotated[str, Field(description="来源工作流身份")]
+    entry_id: Annotated[str, Field(description="来源触发入口身份")]
+    trading_mode: Annotated[TradingMode, Field(description="本入口要求的交易模式")]
+    total_position_pct: Annotated[
+        Decimal | None,
+        Field(description="本入口要求的总仓位上限（0 < pct <= 1）；为空表示不额外收紧仓位上限"),
+    ]
+    validity: Annotated[RiskConstraintValidity, Field(description="有效期：trading_day 仅当日有效，permanent 持续有效")]
+    trading_date: Annotated[date, Field(description="写入时所属的北京时间交易日")]
+    run_id: Annotated[str | None, Field(description="产生本次约束的工作流轮次身份")]
+    updated_at: Annotated[datetime, Field(description="约束更新时间")]
+    label: Annotated[str, Field(description="面向用户的来源说明或标签")] = ""
+
+
+@dataclass(frozen=True)
+class UnitRiskMetrics:
+    """
+    交易单元实时估值与风控指标快照；金额单位为元，比例为 0..1 小数。
+    生效总仓位上限为 100% 时，可增持预算恒等于单元可用资金（cash - reserved_cash），不依赖持仓估值。
+    """
+
+    market_value: Annotated[Decimal | None, Field(description="当前持仓市值（元）；任一持仓缺有效估值时为空")]
+    total_assets: Annotated[Decimal | None, Field(description="单元总资产（现金 + 持仓市值，元）；缺有效估值时为空")]
+    current_position_pct: Annotated[
+        Decimal | None,
+        Field(description="当前总仓位（持仓市值 / 单元总资产）；缺有效估值或总资产为 0 时为空"),
+    ]
+    position_with_open_orders_pct: Annotated[
+        Decimal | None,
+        Field(description="含在途总仓位（(持仓市值 + 买入资金预占) / 单元总资产）；缺有效估值或总资产为 0 时为空"),
+    ]
+    incrementable_budget: Annotated[
+        Decimal | None,
+        Field(description="可增持预算（元）；上限为 100% 时恒等于可用资金，低于 100% 且缺估值时为空"),
+    ]
+    overweight_pct: Annotated[
+        Decimal | None,
+        Field(description="超仓比例（max(0, 当前总仓位 - 生效总仓位上限)）；当前总仓位不可计算时为空"),
+    ]
+    valuation_reason: Annotated[str | None, Field(description="持仓估值缺失原因；估值完整时为空")] = None
+
+
+def synthesize_unit_risk(
+    config: UnitConfig,
+    override: UnitManualRiskOverride | None,
+    constraints: tuple[UnitRiskConstraint, ...],
+    today: date,
+) -> tuple[TradingMode, Decimal, UnitManualRiskOverride | None, tuple[UnitRiskConstraint, ...]]:
+    """
+    按当前北京时间交易日合成交易单元最终生效的交易模式、总仓位上限，以及仍有效的覆写与约束集合。
+    """
+    hard_cap = config.max_total_position_pct
+    default_cap = (
+        hard_cap if config.default_total_position_pct is None else min(hard_cap, config.default_total_position_pct)
+    )
+    active_constraints = tuple(c for c in constraints if c.validity == "permanent" or c.trading_date == today)
+    active_override = override if override is not None and override.trading_date == today else None
+
+    if active_override is not None and active_override.locked_today:
+        mode = active_override.trading_mode or config.default_trading_mode
+        raw_cap = active_override.total_position_pct if active_override.total_position_pct is not None else default_cap
+        return mode, min(hard_cap, raw_cap), active_override, active_constraints
+
+    if active_constraints:
+        mode = strictest_trading_mode(c.trading_mode for c in active_constraints)
+        cap = min(
+            (hard_cap, *(c.total_position_pct for c in active_constraints if c.total_position_pct is not None)),
+        )
+        return mode, cap, active_override, active_constraints
+
+    if active_override is not None:
+        mode = active_override.trading_mode or config.default_trading_mode
+        raw_cap = active_override.total_position_pct if active_override.total_position_pct is not None else default_cap
+        return mode, min(hard_cap, raw_cap), active_override, active_constraints
+
+    return config.default_trading_mode, min(hard_cap, default_cap), None, ()
 
 
 @dataclass(frozen=True)
@@ -100,7 +232,22 @@ class Unit:
     environment: Annotated[TradingEnvironment, Field(description="创建时确定的交易环境，实盘或模拟")] = "live"
     fee_rule: Annotated[FeeRule | None, Field(description="虚拟单元独立费用规则，实盘统一使用账户规则")] = None
     cycle_id: Annotated[str | None, Field(description="当前模拟周期身份，实盘为空")] = None
-    submission_paused: Annotated[bool, Field(description="重置后暂停本单元新委托，直至主动恢复")] = False
+    effective_trading_mode: Annotated[TradingMode, Field(description="合成后的当前生效交易模式")] = "allow_all"
+    effective_total_position_pct: Annotated[
+        Decimal, Field(description="合成后的当前生效总仓位上限（0 < pct <= 1）")
+    ] = Decimal(1)
+    manual_override: Annotated[
+        UnitManualRiskOverride | None,
+        Field(description="当日有效的人工风控覆写；跨交易日或未设置时为空"),
+    ] = None
+    risk_constraints: Annotated[
+        tuple[UnitRiskConstraint, ...],
+        Field(description="当前生效的各触发入口风控约束列表"),
+    ] = ()
+    risk_metrics: Annotated[
+        UnitRiskMetrics | None,
+        Field(description="基于尽力实时报价估算的仓位与可增持预算指标；未做估值计算时为空"),
+    ] = None
 
 
 @dataclass(frozen=True)

@@ -101,7 +101,7 @@ export function SimulationPanel({
     }),
     placeholderData: keepPreviousData,
   });
-  const resume = useAction(api.resumeSimulation);
+  const clearOverride = useAction(api.clearUnitRiskOverride);
 
   const items = cycles.data?.items ?? [];
   const totalCycles = cycles.data?.total ?? 0;
@@ -109,6 +109,7 @@ export function SimulationPanel({
   const historyCycles = currentCycle ? items.filter((c) => c.cycle_id !== cycleId) : items;
   const historyTotal = Math.max(historyCycles.length, totalCycles - (offset === 0 && currentCycle ? 1 : 0));
   const showHistoryExpanded = offset > 0 || historyOpen;
+  const resetPaused = unit.effective_trading_mode === "paused" && unit.manual_override?.trading_mode === "paused";
 
   return (
     <Card className="overflow-hidden text-xs">
@@ -117,34 +118,34 @@ export function SimulationPanel({
           <>
             <span>模拟周期</span>
             {totalCycles > 0 && <CountBadge value={totalCycles} />}
-            {unit.submission_paused && (
-              <Badge tone="warn" dot>
-                已暂停提交
+            {resetPaused && (
+              <Badge tone="fail" dot>
+                暂停委托
               </Badge>
             )}
           </>
         }
         hint={
-          unit.submission_paused
-            ? "重置后默认暂停新委托，准备就绪后点击「恢复模拟提交」"
+          resetPaused
+            ? "重置后已进入暂停委托（当日锁定），解除覆写后恢复至日初默认状态"
             : "已实现盈亏扣除交易费用，资金增减单独记录"
         }
         aside={
           !unit.archived && (
             <div className="flex flex-wrap items-center gap-2">
-              {unit.submission_paused && (
+              {resetPaused && (
                 <Button
                   size="sm"
                   variant="primary"
-                  pending={resume.pending}
+                  pending={clearOverride.pending}
                   onClick={async () => {
-                    if (await resume.run(id, { cycle_id: cycleId })) {
-                      toast.success("已恢复模拟提交", unit.config.name);
+                    if (await clearOverride.run(id)) {
+                      toast.success("已解除暂停覆写", unit.config.name);
                       onChanged();
                     }
                   }}
                 >
-                  恢复模拟提交
+                  解除暂停覆写
                 </Button>
               )}
               <Button size="sm" variant="secondary" onClick={() => setAdjustOpen(true)}>
@@ -160,8 +161,8 @@ export function SimulationPanel({
         }
       />
 
-      {(resume.error || cycles.error) && (
-        <ErrorBanner error={resume.error ?? cycles.error} className="mx-4 mt-3" />
+      {(clearOverride.error || cycles.error) && (
+        <ErrorBanner error={clearOverride.error ?? cycles.error} className="mx-4 mt-3" />
       )}
 
       {cycles.isPending && !cycles.data ? (
@@ -669,7 +670,7 @@ function ResetCycleDialog({
         <DialogHeader>
           <DialogTitle>重置虚拟单元「{unit.config.name}」</DialogTitle>
           <DialogDescription>
-            结束当前周期并终止余单，释放预占。旧计划失效，交易记录保留。新周期开启后空仓，需主动恢复模拟提交。
+            结束当前周期并终止余单，释放预占。旧计划失效，交易记录保留。新周期开启后空仓并进入暂停委托（当日锁定），可通过解除覆写或调整风控恢复。
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">

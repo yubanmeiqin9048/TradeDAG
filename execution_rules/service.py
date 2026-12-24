@@ -1284,8 +1284,10 @@ class WorkbenchExecution(Planner):
                     raise Rejected(Problem("blocked", "模拟单元不存在、已归档或类型不符"))
                 if units[0].cycle_id != p.cycle_id:
                     raise Rejected(Problem("blocked", "计划交易环境或模拟周期与单元不符"))
-                if units[0].submission_paused:
-                    raise Rejected(Problem("blocked", "模拟单元重置后尚未恢复提交"))
+                if units[0].effective_trading_mode == "paused":
+                    raise Rejected(Problem("blocked", "交易单元当前处于暂停委托模式"))
+                if p.side == "buy" and units[0].effective_trading_mode == "reduce_only":
+                    raise Rejected(Problem("blocked", "交易单元当前处于只减不增模式，禁止买入"))
             data = self._market_inputs(p.position.security, p.deadline)
             order, saved_plan = self._stage_simulated(plan_id, data)
             return StagedOrder(order, saved_plan, False)

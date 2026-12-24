@@ -17,13 +17,13 @@ const CATALOG: SummaryCatalog = {
     {
       unit_id: "u-live",
       environment: "live",
-      config: { name: "主仓", max_holdings: 5, max_single_position_pct: null },
+      config: { name: "主仓", max_holdings: 5, max_single_position_pct: null, max_total_position_pct: "1", default_trading_mode: "allow_all", default_total_position_pct: null },
       archived: false,
       cash: "100000",
       reserved_cash: "0",
       occupied_holding_quota: 0,
       blockers: [],
-      submission_paused: false,
+      effective_trading_mode: "allow_all", effective_total_position_pct: "1", risk_constraints: [],
     },
   ],
 };

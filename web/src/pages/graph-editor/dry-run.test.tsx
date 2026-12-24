@@ -159,7 +159,7 @@ function stubCatalog() {
     items: [
       {
         unit_id: "u-1",
-        config: { name: "模拟一", max_holdings: 5, max_single_position_pct: null },
+        config: { name: "模拟一", max_holdings: 5, max_single_position_pct: null, max_total_position_pct: "1", default_trading_mode: "allow_all", default_total_position_pct: null },
         environment: "simulated",
         archived: false,
         cash: "100000",
@@ -168,7 +168,7 @@ function stubCatalog() {
         cycle_id: "c-1",
         fee_rule: null,
         blockers: [],
-        submission_paused: false,
+        effective_trading_mode: "allow_all", effective_total_position_pct: "1", risk_constraints: [],
       },
     ],
     total: 1,

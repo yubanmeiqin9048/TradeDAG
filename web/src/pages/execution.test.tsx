@@ -63,12 +63,12 @@ const SAMPLE_PLAN: Plan = {
 
 const SAMPLE_UNIT: Unit = {
   unit_id: "unit-alpha-01",
-  config: { name: "动量主仓", max_holdings: 5, max_single_position_pct: null },
+  config: { name: "动量主仓", max_holdings: 5, max_single_position_pct: null, max_total_position_pct: "1", default_trading_mode: "allow_all", default_total_position_pct: null },
   archived: false,
   cash: "50000.00",
   reserved_cash: "0.00",
   environment: "live",
-  submission_paused: false,
+  effective_trading_mode: "allow_all", effective_total_position_pct: "1", risk_constraints: [],
   occupied_holding_quota: 1,
   blockers: [],
 };
@@ -530,13 +530,13 @@ it("模拟原单详情展示撮合依据、竞价跳过与不可用行情时间�
   const reveal = mockIntersectionObserver();
   const simUnit: Unit = {
     unit_id: "unit-sim-01",
-    config: { name: "五档模拟仓", max_holdings: 3, max_single_position_pct: null },
+    config: { name: "五档模拟仓", max_holdings: 3, max_single_position_pct: null, max_total_position_pct: "1", default_trading_mode: "allow_all", default_total_position_pct: null },
     archived: false,
     cash: "80000.00",
     reserved_cash: "12000.00",
     environment: "simulated",
     cycle_id: "cycle-sim-01",
-    submission_paused: false,
+    effective_trading_mode: "allow_all", effective_total_position_pct: "1", risk_constraints: [],
     occupied_holding_quota: 1,
     blockers: [],
   };

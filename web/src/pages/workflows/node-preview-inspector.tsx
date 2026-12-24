@@ -169,7 +169,8 @@ function UnitSummaryList({
                 </PeekLink>
                 <EnvironmentPill environment={unit.environment} />
                 {unit.archived && <Badge tone="mute">已归档</Badge>}
-                {unit.submission_paused && <Badge tone="warn">暂停提交</Badge>}
+                {unit.effective_trading_mode === "paused" && <Badge tone="fail">暂停委托</Badge>}
+                {unit.effective_trading_mode === "reduce_only" && <Badge tone="warn">只减不增</Badge>}
               </div>
               <PeekLink
                 target={{ kind: "unit", id: unit.unit_id }}
