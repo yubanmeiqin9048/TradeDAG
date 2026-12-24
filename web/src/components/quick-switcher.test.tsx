@@ -118,13 +118,11 @@ it("工作流列表总览页支持搜索、置顶、快捷暂停与二次确认�
   expect(screen.queryByText("历史策略")).not.toBeInTheDocument();
   expect(screen.getByText("2/3 入口")).toBeInTheDocument();
 
-  // 入口明细芯片异步加载后，无需展开即可一眼看清每个入口的启动状态
-  expect(await screen.findByRole("button", { name: "入口 早盘选股：调度中" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "入口 午盘调仓：已暂停" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "入口 尾盘风控：仅手动" })).toBeInTheDocument();
-
-  // 展开入口明细面板，可直接对单个暂停入口执行恢复
+  // 展开入口明细面板，可查看各入口状态并对单个暂停入口执行恢复
   await user.click(screen.getByRole("button", { name: "展开 阿尔法·双因子 的入口明细" }));
+  expect(await screen.findByRole("button", { name: "早盘选股" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "午盘调仓" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "尾盘风控" })).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "恢复入口 午盘调仓" }));
   await waitFor(() => {
     expect(entryActionSpy).toHaveBeenCalledWith("w1", "e2", "resume");

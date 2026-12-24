@@ -53,9 +53,7 @@ import { useAction } from "@/hooks/use-command";
 import { useWorkflowQuickControl } from "@/hooks/use-workflow-quick-control";
 import {
   formatScheduleCompact,
-  formatScheduleFull,
   summarizeWorkflowEntries,
-  type EntryStateDescriptor,
   type WorkflowTriggerSummary,
 } from "@/lib/entry-summary";
 import { shortId } from "@/lib/format";
@@ -65,43 +63,6 @@ import { rankWorkflows, useWorkflowPrefs } from "@/lib/workflow-prefs";
 import { workflowScheduleState, workflowSubmissionSummary } from "@/lib/workflow-summary";
 
 type ListFilter = "active" | "running" | "paused" | "archived";
-
-const MAX_INLINE_ENTRY_CHIPS = 5;
-
-function entryChipTag(entry: EntryOverview, state: EntryStateDescriptor): string {
-  switch (state.kind) {
-    case "running":
-      return "执行中";
-    case "paused":
-      return "已暂停";
-    case "blocked":
-      return "受阻";
-    case "manual":
-      return "手动";
-    case "archived":
-      return "归档";
-    case "scheduled":
-      if (state.next) return state.next.short;
-      if ((entry.loop_blocked_event_count ?? 0) > 0) return `阻断 ${entry.loop_blocked_event_count}`;
-      if ((entry.queued_event_count ?? 0) > 0) return `排队 ${entry.queued_event_count}`;
-      return "事件";
-  }
-}
-
-function entryChipTooltip(entry: EntryOverview, state: EntryStateDescriptor, archived: boolean): string {
-  const parts = [
-    `${entry.name} · ${state.statusLabel}`,
-    `规则：${formatScheduleFull(entry.schedule)}`,
-    state.triggerLine,
-  ];
-  if (!archived) {
-    parts.push(`实盘${entry.live_authorized ? "允许" : "禁止"} · 模拟${entry.simulated_authorized ? "允许" : "禁止"}`);
-  }
-  if (entry.skip_count > 0) {
-    parts.push(`累计跳过 ${entry.skip_count} 次`);
-  }
-  return parts.join(" ｜ ");
-}
 
 function workflowPulseText(
   entries: readonly EntryOverview[],
@@ -534,11 +495,6 @@ export function WorkflowListPage({
                       : null;
                   const pulse = entrySummary ? workflowPulseText(entries, entrySummary) : null;
                   const sortedItems = entrySummary?.items ?? [];
-                  const visibleChips =
-                    sortedItems.length > MAX_INLINE_ENTRY_CHIPS
-                      ? sortedItems.slice(0, MAX_INLINE_ENTRY_CHIPS - 1)
-                      : sortedItems;
-                  const overflowCount = sortedItems.length - visibleChips.length;
 
                   return (
                     <Fragment key={w.workflow_id}>
@@ -549,8 +505,8 @@ export function WorkflowListPage({
                         )}
                         onClick={() => openStudio(w.workflow_id, "edit")}
                       >
-                        <DataTableCell className="py-3 pl-4 align-top">
-                          <div className="flex items-start gap-2">
+                        <DataTableCell className="py-3 pl-4">
+                          <div className="flex items-center gap-2">
                             <Tip content={pinned ? "取消置顶" : "置顶工作流"}>
                               <button
                                 type="button"
@@ -561,7 +517,7 @@ export function WorkflowListPage({
                                   togglePin(w.workflow_id);
                                 }}
                                 className={cn(
-                                  "mt-0.5 grid size-6 flex-none place-items-center rounded-md transition-colors hover:bg-accent",
+                                  "grid size-6 flex-none place-items-center rounded-md transition-colors hover:bg-accent",
                                   pinned
                                     ? "text-primary opacity-100"
                                     : "text-faint opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100",
@@ -596,7 +552,7 @@ export function WorkflowListPage({
                           </div>
                         </DataTableCell>
 
-                        <DataTableCell className="py-3 align-top" onClick={(e) => e.stopPropagation()}>
+                        <DataTableCell className="py-3" onClick={(e) => e.stopPropagation()}>
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                             <div className="flex items-center gap-1.5">
                               <StatusDot
@@ -664,61 +620,9 @@ export function WorkflowListPage({
                               </span>
                             )}
                           </div>
-
-                          {/* 各触发入口一目了然的实时状态芯片带 */}
-                          {visibleChips.length > 0 ? (
-                            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                              {visibleChips.map(({ entry, state }) => {
-                                const tag = entryChipTag(entry, state);
-                                return (
-                                  <Tip
-                                    key={entry.entry_id}
-                                    content={entryChipTooltip(entry, state, w.archived)}
-                                  >
-                                    <button
-                                      type="button"
-                                      aria-label={`入口 ${entry.name}：${state.statusLabel}`}
-                                      onClick={() => openStudio(w.workflow_id, "edit", entry.entry_id)}
-                                      className={cn(
-                                        "inline-flex h-5 max-w-[190px] cursor-pointer items-center gap-1.5 rounded-md border px-1.5 text-[11px] transition-colors",
-                                        state.kind === "running"
-                                          ? "border-primary/30 bg-primary/[0.07] text-info-fg hover:bg-primary/15"
-                                          : state.tone === "warn"
-                                            ? "border-warn-border bg-warn-surface/80 text-warn-fg hover:bg-warn-surface"
-                                            : state.kind === "scheduled"
-                                              ? "border-border-soft bg-inset/65 text-body hover:border-border hover:bg-inset"
-                                              : "border-border-soft/80 bg-inset/40 text-muted-foreground hover:border-border",
-                                      )}
-                                    >
-                                      <StatusDot tone={state.tone} pulse={state.pulse} />
-                                      <span className="truncate font-medium">{entry.name}</span>
-                                      <span className="flex-none font-mono text-[10px] opacity-75 tabular-nums">
-                                        {tag}
-                                      </span>
-                                    </button>
-                                  </Tip>
-                                );
-                              })}
-                              {overflowCount > 0 && (
-                                <button
-                                  type="button"
-                                  onClick={() => toggleExpand(w.workflow_id)}
-                                  className="inline-flex h-5 cursor-pointer items-center rounded-md border border-dashed border-border px-1.5 font-mono text-[10px] text-muted-foreground transition-colors hover:border-ring/50 hover:text-foreground"
-                                >
-                                  +{overflowCount} 展开
-                                </button>
-                              )}
-                            </div>
-                          ) : entryMeta?.loading ? (
-                            <div className="mt-1.5 flex items-center gap-1.5">
-                              {Array.from({ length: Math.min(w.entry_count, 3) }).map((_, i) => (
-                                <Skeleton key={i} className="h-5 w-20 rounded-md" />
-                              ))}
-                            </div>
-                          ) : null}
                         </DataTableCell>
 
-                        <DataTableCell className="py-3 align-top" onClick={(e) => e.stopPropagation()}>
+                        <DataTableCell className="py-3" onClick={(e) => e.stopPropagation()}>
                           {w.archived ? (
                             <span className="text-2xs text-faint">已归档不可提交</span>
                           ) : (
@@ -801,7 +705,7 @@ export function WorkflowListPage({
                         </DataTableCell>
 
                         <DataTableCell
-                          className="py-3 pr-4 text-right align-top"
+                          className="py-3 pr-4 text-right"
                           onClick={(e) => e.stopPropagation()}
                         >
                           <div className="inline-flex items-center justify-end gap-1">
