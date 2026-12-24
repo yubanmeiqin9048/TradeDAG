@@ -15,7 +15,7 @@ import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { RESULT_STATUS, type Tone } from "@/lib/labels";
+import { RESULT_STATUS, RISK_VALIDITY_LABEL, TRADING_MODE_LABEL, UNIT_RISK_OUTCOME_LABEL, type Tone } from "@/lib/labels";
 import { ROUTE_INCOMPUTABLE_PORT_ID, type DraftNode, type Graph } from "@/lib/graph";
 import { cn } from "@/lib/utils";
 
@@ -447,7 +447,7 @@ export function DryRunResultDrawer({
   onClose: () => void;
 }) {
   const report = response.reports[activeReportIndex] ?? response.reports[0];
-  const [tab, setTab] = useState<"nodes" | "watchlists" | "trades" | "cancels">("nodes");
+  const [tab, setTab] = useState<"nodes" | "watchlists" | "trades" | "cancels" | "unit_risks">("nodes");
 
   if (!report) return null;
 
@@ -512,6 +512,7 @@ export function DryRunResultDrawer({
                 ["watchlists", `股票池差异 (${report.watchlist_diffs.length})`],
                 ["trades", `预览交易 (${report.preview_plans.length}/${report.preview_skips.length})`],
                 ["cancels", `预览撤单 (${report.preview_cancels.length})`],
+                ["unit_risks", `预览控仓 (${report.preview_unit_risks?.length ?? 0})`],
               ] as const
             ).map(([key, label]) => (
               <button
@@ -674,6 +675,43 @@ export function DryRunResultDrawer({
             ))}
             {tab === "cancels" && report.preview_cancels.length === 0 && (
               <p className="text-2xs text-faint">本次试运行无匹配到的待撤在途委托。</p>
+            )}
+          </div>
+        )}
+
+        {(tab === "unit_risks" || (tab === "nodes" && (report.preview_unit_risks?.length ?? 0) > 0)) && (
+          <div className={cn("space-y-1.5", tab === "nodes" && "mt-3 border-t border-border-soft pt-2")}>
+            {(report.preview_unit_risks ?? []).map((item, idx) => {
+              const [outcomeLabel, outcomeTone] = UNIT_RISK_OUTCOME_LABEL[item.outcome] ?? [item.outcome, "mute" as Tone];
+              const capText =
+                item.total_position_pct != null
+                  ? `上限 ${(Number(item.total_position_pct) * 100).toFixed(2).replace(/\.?0+$/, "")}%`
+                  : "不收紧上限";
+              const effCapText =
+                item.effective_total_position_pct != null
+                  ? `${(Number(item.effective_total_position_pct) * 100).toFixed(2).replace(/\.?0+$/, "")}%`
+                  : "—";
+              return (
+                <div
+                  key={`${item.node_id}-${item.unit_id}-${idx}`}
+                  className="flex flex-wrap items-center gap-2 rounded-md border border-border-soft px-2.5 py-1.5"
+                >
+                  <Badge tone={outcomeTone}>{outcomeLabel}</Badge>
+                  <span className="font-mono text-foreground">{item.unit_id}</span>
+                  <span>
+                    拟写入：{TRADING_MODE_LABEL[item.trading_mode]} / {capText} / {RISK_VALIDITY_LABEL[item.validity]}
+                  </span>
+                  {item.effective_trading_mode && (
+                    <span className="text-2xs text-muted-foreground">
+                      预计生效：{TRADING_MODE_LABEL[item.effective_trading_mode]} / {effCapText}
+                    </span>
+                  )}
+                  {item.reason && <span className="text-2xs text-faint">{item.reason}</span>}
+                </div>
+              );
+            })}
+            {tab === "unit_risks" && (report.preview_unit_risks?.length ?? 0) === 0 && (
+              <p className="text-2xs text-faint">本次试运行无单元控仓预览记录。</p>
             )}
           </div>
         )}

@@ -19069,6 +19069,15 @@
             "description": "本次试运行撤单节点匹配到的预览撤单明细（不发送真实撤单）",
             "default": []
           },
+          "preview_unit_risks": {
+            "items": {
+              "$ref": "#/components/schemas/UnitRiskAction"
+            },
+            "type": "array",
+            "title": "Preview Unit Risks",
+            "description": "本次试运行单元控仓节点拟写入的约束与预计合成生效状态（不落盘）",
+            "default": []
+          },
           "ephemeral_state_updated": {
             "type": "boolean",
             "title": "Ephemeral State Updated",
@@ -23118,6 +23127,9 @@
           },
           {
             "$ref": "#/components/schemas/CancelNode"
+          },
+          {
+            "$ref": "#/components/schemas/UnitRiskNode-Input"
           }
         ]
       },
@@ -23164,6 +23176,9 @@
           },
           {
             "$ref": "#/components/schemas/CancelNode"
+          },
+          {
+            "$ref": "#/components/schemas/UnitRiskNode-Output"
           }
         ]
       },
@@ -23280,6 +23295,15 @@
             "type": "array",
             "title": "Set Stats",
             "description": "本节点求值产生的集合统计汇总（含有效样本数、缺失数与分母）",
+            "default": []
+          },
+          "unit_risk_actions": {
+            "items": {
+              "$ref": "#/components/schemas/UnitRiskAction"
+            },
+            "type": "array",
+            "title": "Unit Risk Actions",
+            "description": "单元控仓节点针对各目标单元产生的执行或预览记录",
             "default": []
           }
         },
@@ -34368,6 +34392,130 @@
         "title": "UnitManualRiskOverride",
         "description": "盘中人工风控覆写记录；仅在 trading_date 等于当前北京交易日时生效，locked_today 为真时屏蔽自动控仓覆盖。"
       },
+      "UnitRiskAction": {
+        "properties": {
+          "node_id": {
+            "type": "string",
+            "title": "Node Id",
+            "description": "来源单元控仓节点标识"
+          },
+          "unit_id": {
+            "type": "string",
+            "title": "Unit Id",
+            "description": "目标交易单元标识"
+          },
+          "environment": {
+            "$ref": "#/components/schemas/TradingEnvironment",
+            "description": "目标交易单元环境：live 或 simulated"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/UnitRiskOutcome",
+            "description": "处理结果：applied 已生效、preview 仅预览未落盘、locked 当日人工锁定未覆盖、skipped 跳过、error 求值失败保留原约束"
+          },
+          "trading_mode": {
+            "$ref": "#/components/schemas/TradingMode",
+            "description": "拟写入或合并后的交易模式"
+          },
+          "total_position_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Position Pct",
+            "description": "拟写入或合并后的总仓位上限（0 < pct <= 1）；为空表示不额外收紧上限"
+          },
+          "validity": {
+            "$ref": "#/components/schemas/RiskConstraintValidity",
+            "description": "拟写入或合并后的约束有效期",
+            "default": "trading_day"
+          },
+          "previous_effective_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TradingMode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "执行前的单元生效交易模式"
+          },
+          "previous_effective_cap": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Effective Cap",
+            "description": "执行前的单元生效总仓位上限"
+          },
+          "effective_trading_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TradingMode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "写入或预计合成后的生效交易模式"
+          },
+          "effective_total_position_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Total Position Pct",
+            "description": "写入或预计合成后的生效总仓位上限"
+          },
+          "authorized": {
+            "type": "boolean",
+            "title": "Authorized",
+            "description": "目标环境交易许可是否开启",
+            "default": false
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "预览、锁定、跳过或失败原因说明"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "约束备注标签",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "node_id",
+          "unit_id",
+          "environment",
+          "outcome",
+          "trading_mode"
+        ],
+        "title": "UnitRiskAction",
+        "description": "单元控仓节点针对单个目标交易单元产生的执行或预览记录。"
+      },
       "UnitRiskConstraint": {
         "properties": {
           "unit_id": {
@@ -34551,6 +34699,122 @@
         ],
         "title": "UnitRiskMetrics",
         "description": "交易单元实时估值与风控指标快照；金额单位为元，比例为 0..1 小数。\n生效总仓位上限为 100% 时，可增持预算恒等于单元可用资金（cash - reserved_cash），不依赖持仓估值。"
+      },
+      "UnitRiskNode-Input": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "unit_risk",
+            "title": "Kind",
+            "description": "单元控仓动作节点类型标记"
+          },
+          "unit_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unit Ids",
+            "description": "目标交易单元标识列表，至少选择一个",
+            "default": []
+          },
+          "trading_mode": {
+            "$ref": "#/components/schemas/TradingMode",
+            "description": "目标交易模式：allow_all 允许买卖、reduce_only 只减不增、paused 暂停委托",
+            "default": "allow_all"
+          },
+          "total_position_pct": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ValueSpec-Input"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "可选总仓位上限（0 < pct <= 1，支持固定值、字段、表达式或公式输出）；为空表示不额外收紧上限"
+          },
+          "validity": {
+            "$ref": "#/components/schemas/RiskConstraintValidity",
+            "description": "约束有效期：trading_day 仅当日有效（默认），permanent 持续有效",
+            "default": "trading_day"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "可选约束备注标签，便于在单元管理页追溯来源",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "UnitRiskNode",
+        "description": "单元控仓动作节点；按触发入口（workflow_id + entry_id）写入目标交易单元风控约束。\n同入口单轮并行激活多路写同一单元时先取严合成再整体替换该入口此前约束；不同入口各自保留并取最严生效。"
+      },
+      "UnitRiskNode-Output": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "unit_risk",
+            "title": "Kind",
+            "description": "单元控仓动作节点类型标记"
+          },
+          "unit_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unit Ids",
+            "description": "目标交易单元标识列表，至少选择一个",
+            "default": []
+          },
+          "trading_mode": {
+            "$ref": "#/components/schemas/TradingMode",
+            "description": "目标交易模式：allow_all 允许买卖、reduce_only 只减不增、paused 暂停委托",
+            "default": "allow_all"
+          },
+          "total_position_pct": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ValueSpec-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "可选总仓位上限（0 < pct <= 1，支持固定值、字段、表达式或公式输出）；为空表示不额外收紧上限"
+          },
+          "validity": {
+            "$ref": "#/components/schemas/RiskConstraintValidity",
+            "description": "约束有效期：trading_day 仅当日有效（默认），permanent 持续有效",
+            "default": "trading_day"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "可选约束备注标签，便于在单元管理页追溯来源",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "UnitRiskNode",
+        "description": "单元控仓动作节点；按触发入口（workflow_id + entry_id）写入目标交易单元风控约束。\n同入口单轮并行激活多路写同一单元时先取严合成再整体替换该入口此前约束；不同入口各自保留并取最严生效。"
+      },
+      "UnitRiskOutcome": {
+        "type": "string",
+        "enum": [
+          "applied",
+          "preview",
+          "locked",
+          "skipped",
+          "error"
+        ]
       },
       "UnitTradeTrace": {
         "properties": {

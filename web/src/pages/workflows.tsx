@@ -161,12 +161,15 @@ import {
   pipelineStepLabel,
   pricingText,
   RESULT_STATUS,
+  RISK_VALIDITY_LABEL,
   ROUTE_STOP_REASON,
   RUN_STATUS,
   resultCountText,
   sessionsText,
   SIDE,
   TRADE_ACTION_LABEL,
+  TRADING_MODE_LABEL,
+  UNIT_RISK_OUTCOME_LABEL,
   type Tone,
 } from "@/lib/labels";
 import { cn } from "@/lib/utils";
@@ -2998,6 +3001,20 @@ function nodeConfigDetails(
         ],
       };
     }
+    case "unit_risk": {
+      const unitDesc = (c.unit_ids ?? []).length
+        ? (c.unit_ids ?? []).map((id) => unitLabelWithType(id, catalog)).join("、")
+        : "未选单元";
+      return {
+        heading: "控仓规则",
+        items: [
+          `单元：${unitDesc}`,
+          `模式：${TRADING_MODE_LABEL[c.trading_mode ?? "allow_all"]}`,
+          `有效期：${RISK_VALIDITY_LABEL[c.validity ?? "trading_day"]}`,
+          ...(c.label?.trim() ? [`标签：${c.label.trim()}`] : []),
+        ],
+      };
+    }
   }
 }
 
@@ -4805,6 +4822,7 @@ function memberTabLabel(
     watchlist_write: "写入股票池",
     trade: "交易意图",
     cancel: "撤单",
+    unit_risk: "控仓目标",
   };
   return `${nodeKind ? noun[nodeKind] : "保留"} ${result.total}`;
 }
@@ -5281,6 +5299,45 @@ function Members({
             <span className="font-medium">股票池写入未生效：</span>
             {result.problem.message}
           </Banner>
+        </div>
+      )}
+      {!traceExpanded && (result.unit_risk_actions?.length ?? 0) > 0 && (
+        <div
+          data-testid="unit-risk-actions"
+          className="flex flex-none flex-col gap-1.5 border-b border-border-soft px-3 py-2 text-2xs sm:px-5"
+        >
+          {(result.unit_risk_actions ?? []).map((action, idx) => {
+            const [outcomeLabel, outcomeTone] = UNIT_RISK_OUTCOME_LABEL[action.outcome] ?? [
+              action.outcome,
+              "mute" as Tone,
+            ];
+            const capLabel =
+              action.total_position_pct != null
+                ? `上限 ${(Number(action.total_position_pct) * 100).toFixed(2).replace(/\.?0+$/, "")}%`
+                : "不收紧上限";
+            const effCapLabel =
+              action.effective_total_position_pct != null
+                ? `${(Number(action.effective_total_position_pct) * 100).toFixed(2).replace(/\.?0+$/, "")}%`
+                : "—";
+            return (
+              <div
+                key={`${action.node_id}-${action.unit_id}-${idx}`}
+                className="flex flex-wrap items-center gap-2 rounded-md border border-border-soft bg-inset/35 px-2.5 py-1.5"
+              >
+                <Badge tone={outcomeTone}>{outcomeLabel}</Badge>
+                <span className="font-medium text-foreground">{action.unit_id}</span>
+                <span>
+                  {TRADING_MODE_LABEL[action.trading_mode]} · {capLabel} · {RISK_VALIDITY_LABEL[action.validity]}
+                </span>
+                {action.effective_trading_mode && (
+                  <span className="text-muted-foreground">
+                    生效：{TRADING_MODE_LABEL[action.effective_trading_mode]} / {effCapLabel}
+                  </span>
+                )}
+                {action.reason && <span className="text-faint">{action.reason}</span>}
+              </div>
+            );
+          })}
         </div>
       )}
       {!traceExpanded && (

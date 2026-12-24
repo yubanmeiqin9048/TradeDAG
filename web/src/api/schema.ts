@@ -3748,6 +3748,12 @@ export interface components {
              */
             preview_cancels: components["schemas"]["DryRunPreviewCancel"][];
             /**
+             * Preview Unit Risks
+             * @description 本次试运行单元控仓节点拟写入的约束与预计合成生效状态（不落盘）
+             * @default []
+             */
+            preview_unit_risks: components["schemas"]["UnitRiskAction"][];
+            /**
              * Ephemeral State Updated
              * @description 本次试运行是否写回连续调试临时状态；全部入口预览时恒为 False
              * @default false
@@ -5916,8 +5922,8 @@ export interface components {
              */
             name: string;
         };
-        "NodeConfig-Input": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["WatchlistNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["OpenOrdersNode"] | components["schemas"]["SecuritiesNode-Input"] | components["schemas"]["ComputeNode-Input"] | components["schemas"]["RouteNode-Input"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Input"] | components["schemas"]["TakeNode"] | components["schemas"]["WatchlistWriteNode"] | components["schemas"]["TradeNode-Input"] | components["schemas"]["CancelNode"];
-        "NodeConfig-Output": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["WatchlistNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["OpenOrdersNode"] | components["schemas"]["SecuritiesNode-Output"] | components["schemas"]["ComputeNode-Output"] | components["schemas"]["RouteNode-Output"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Output"] | components["schemas"]["TakeNode"] | components["schemas"]["WatchlistWriteNode"] | components["schemas"]["TradeNode-Output"] | components["schemas"]["CancelNode"];
+        "NodeConfig-Input": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["WatchlistNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["OpenOrdersNode"] | components["schemas"]["SecuritiesNode-Input"] | components["schemas"]["ComputeNode-Input"] | components["schemas"]["RouteNode-Input"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Input"] | components["schemas"]["TakeNode"] | components["schemas"]["WatchlistWriteNode"] | components["schemas"]["TradeNode-Input"] | components["schemas"]["CancelNode"] | components["schemas"]["UnitRiskNode-Input"];
+        "NodeConfig-Output": components["schemas"]["TriggerNode"] | components["schemas"]["SourceNode"] | components["schemas"]["WatchlistNode"] | components["schemas"]["PositionsNode"] | components["schemas"]["OpenOrdersNode"] | components["schemas"]["SecuritiesNode-Output"] | components["schemas"]["ComputeNode-Output"] | components["schemas"]["RouteNode-Output"] | components["schemas"]["SetNode"] | components["schemas"]["SortNode-Output"] | components["schemas"]["TakeNode"] | components["schemas"]["WatchlistWriteNode"] | components["schemas"]["TradeNode-Output"] | components["schemas"]["CancelNode"] | components["schemas"]["UnitRiskNode-Output"];
         /**
          * NodeResult
          * @description 节点单轮计算结果与全部输出端口的原子交付汇总；每轮每个节点至多计算一次。
@@ -5977,6 +5983,12 @@ export interface components {
              * @default []
              */
             set_stats: components["schemas"]["SetStatSummary"][];
+            /**
+             * Unit Risk Actions
+             * @description 单元控仓节点针对各目标单元产生的执行或预览记录
+             * @default []
+             */
+            unit_risk_actions: components["schemas"]["UnitRiskAction"][];
         };
         /**
          * NodeTemplatesCatalog
@@ -12005,6 +12017,69 @@ export interface components {
             note: string;
         };
         /**
+         * UnitRiskAction
+         * @description 单元控仓节点针对单个目标交易单元产生的执行或预览记录。
+         */
+        UnitRiskAction: {
+            /**
+             * Node Id
+             * @description 来源单元控仓节点标识
+             */
+            node_id: string;
+            /**
+             * Unit Id
+             * @description 目标交易单元标识
+             */
+            unit_id: string;
+            /** @description 目标交易单元环境：live 或 simulated */
+            environment: components["schemas"]["TradingEnvironment"];
+            /** @description 处理结果：applied 已生效、preview 仅预览未落盘、locked 当日人工锁定未覆盖、skipped 跳过、error 求值失败保留原约束 */
+            outcome: components["schemas"]["UnitRiskOutcome"];
+            /** @description 拟写入或合并后的交易模式 */
+            trading_mode: components["schemas"]["TradingMode"];
+            /**
+             * Total Position Pct
+             * @description 拟写入或合并后的总仓位上限（0 < pct <= 1）；为空表示不额外收紧上限
+             */
+            total_position_pct?: string | null;
+            /**
+             * @description 拟写入或合并后的约束有效期
+             * @default trading_day
+             */
+            validity: components["schemas"]["RiskConstraintValidity"];
+            /** @description 执行前的单元生效交易模式 */
+            previous_effective_mode?: components["schemas"]["TradingMode"] | null;
+            /**
+             * Previous Effective Cap
+             * @description 执行前的单元生效总仓位上限
+             */
+            previous_effective_cap?: string | null;
+            /** @description 写入或预计合成后的生效交易模式 */
+            effective_trading_mode?: components["schemas"]["TradingMode"] | null;
+            /**
+             * Effective Total Position Pct
+             * @description 写入或预计合成后的生效总仓位上限
+             */
+            effective_total_position_pct?: string | null;
+            /**
+             * Authorized
+             * @description 目标环境交易许可是否开启
+             * @default false
+             */
+            authorized: boolean;
+            /**
+             * Reason
+             * @description 预览、锁定、跳过或失败原因说明
+             */
+            reason?: string | null;
+            /**
+             * Label
+             * @description 约束备注标签
+             * @default
+             */
+            label: string;
+        };
+        /**
          * UnitRiskConstraint
          * @description 由某个工作流触发入口写入交易单元的风控约束；同一入口按轮次替换，不同入口取最严合成。
          */
@@ -12099,6 +12174,82 @@ export interface components {
              */
             valuation_reason?: string | null;
         };
+        /**
+         * UnitRiskNode
+         * @description 单元控仓动作节点；按触发入口（workflow_id + entry_id）写入目标交易单元风控约束。
+         *     同入口单轮并行激活多路写同一单元时先取严合成再整体替换该入口此前约束；不同入口各自保留并取最严生效。
+         */
+        "UnitRiskNode-Input": {
+            /**
+             * Kind
+             * @description 单元控仓动作节点类型标记
+             * @constant
+             */
+            kind: "unit_risk";
+            /**
+             * Unit Ids
+             * @description 目标交易单元标识列表，至少选择一个
+             * @default []
+             */
+            unit_ids: string[];
+            /**
+             * @description 目标交易模式：allow_all 允许买卖、reduce_only 只减不增、paused 暂停委托
+             * @default allow_all
+             */
+            trading_mode: components["schemas"]["TradingMode"];
+            /** @description 可选总仓位上限（0 < pct <= 1，支持固定值、字段、表达式或公式输出）；为空表示不额外收紧上限 */
+            total_position_pct?: components["schemas"]["ValueSpec-Input"] | null;
+            /**
+             * @description 约束有效期：trading_day 仅当日有效（默认），permanent 持续有效
+             * @default trading_day
+             */
+            validity: components["schemas"]["RiskConstraintValidity"];
+            /**
+             * Label
+             * @description 可选约束备注标签，便于在单元管理页追溯来源
+             * @default
+             */
+            label: string;
+        };
+        /**
+         * UnitRiskNode
+         * @description 单元控仓动作节点；按触发入口（workflow_id + entry_id）写入目标交易单元风控约束。
+         *     同入口单轮并行激活多路写同一单元时先取严合成再整体替换该入口此前约束；不同入口各自保留并取最严生效。
+         */
+        "UnitRiskNode-Output": {
+            /**
+             * Kind
+             * @description 单元控仓动作节点类型标记
+             * @constant
+             */
+            kind: "unit_risk";
+            /**
+             * Unit Ids
+             * @description 目标交易单元标识列表，至少选择一个
+             * @default []
+             */
+            unit_ids: string[];
+            /**
+             * @description 目标交易模式：allow_all 允许买卖、reduce_only 只减不增、paused 暂停委托
+             * @default allow_all
+             */
+            trading_mode: components["schemas"]["TradingMode"];
+            /** @description 可选总仓位上限（0 < pct <= 1，支持固定值、字段、表达式或公式输出）；为空表示不额外收紧上限 */
+            total_position_pct?: components["schemas"]["ValueSpec-Output"] | null;
+            /**
+             * @description 约束有效期：trading_day 仅当日有效（默认），permanent 持续有效
+             * @default trading_day
+             */
+            validity: components["schemas"]["RiskConstraintValidity"];
+            /**
+             * Label
+             * @description 可选约束备注标签，便于在单元管理页追溯来源
+             * @default
+             */
+            label: string;
+        };
+        /** @enum {string} */
+        UnitRiskOutcome: "applied" | "preview" | "locked" | "skipped" | "error";
         /**
          * UnitTradeTrace
          * @description 单只证券在单个交易单元下与本轮关联的完整交易证据链：计划、跳过裁决、原单及成交。

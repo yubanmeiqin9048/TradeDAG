@@ -29,7 +29,7 @@ from .formulas import (
     iter_conditions,
     iter_value_spec_uses,
 )
-from .ledger import TradingEnvironment
+from .ledger import RiskConstraintValidity, TradingEnvironment, TradingMode
 from .runtime import ReadTx
 from .watchlists import WatchlistDiff, WatchlistMember, WatchlistWriteOperation
 
@@ -760,6 +760,67 @@ class CancelNode:
     ] = "current_workflow"
 
 
+type UnitRiskOutcome = Literal["applied", "preview", "locked", "skipped", "error"]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class UnitRiskNode:
+    """
+    单元控仓动作节点；按触发入口（workflow_id + entry_id）写入目标交易单元风控约束。
+    同入口单轮并行激活多路写同一单元时先取严合成再整体替换该入口此前约束；不同入口各自保留并取最严生效。
+    """
+
+    kind: Annotated[Literal["unit_risk"], Field(description="单元控仓动作节点类型标记")]
+    unit_ids: Annotated[tuple[str, ...], Field(description="目标交易单元标识列表，至少选择一个")] = ()
+    trading_mode: Annotated[
+        TradingMode,
+        Field(description="目标交易模式：allow_all 允许买卖、reduce_only 只减不增、paused 暂停委托"),
+    ] = "allow_all"
+    total_position_pct: Annotated[
+        ValueSpec | None,
+        Field(description="可选总仓位上限（0 < pct <= 1，支持固定值、字段、表达式或公式输出）；为空表示不额外收紧上限"),
+    ] = None
+    validity: Annotated[
+        RiskConstraintValidity,
+        Field(description="约束有效期：trading_day 仅当日有效（默认），permanent 持续有效"),
+    ] = "trading_day"
+    label: Annotated[str, Field(description="可选约束备注标签，便于在单元管理页追溯来源")] = ""
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class UnitRiskAction:
+    """
+    单元控仓节点针对单个目标交易单元产生的执行或预览记录。
+    """
+
+    node_id: Annotated[str, Field(description="来源单元控仓节点标识")]
+    unit_id: Annotated[str, Field(description="目标交易单元标识")]
+    environment: Annotated[TradingEnvironment, Field(description="目标交易单元环境：live 或 simulated")]
+    outcome: Annotated[
+        UnitRiskOutcome,
+        Field(
+            description="处理结果：applied 已生效、preview 仅预览未落盘、locked 当日人工锁定未覆盖、skipped 跳过、error 求值失败保留原约束"
+        ),
+    ]
+    trading_mode: Annotated[TradingMode, Field(description="拟写入或合并后的交易模式")]
+    total_position_pct: Annotated[
+        Decimal | None,
+        Field(description="拟写入或合并后的总仓位上限（0 < pct <= 1）；为空表示不额外收紧上限"),
+    ] = None
+    validity: Annotated[RiskConstraintValidity, Field(description="拟写入或合并后的约束有效期")] = "trading_day"
+    previous_effective_mode: Annotated[TradingMode | None, Field(description="执行前的单元生效交易模式")] = None
+    previous_effective_cap: Annotated[Decimal | None, Field(description="执行前的单元生效总仓位上限")] = None
+    effective_trading_mode: Annotated[TradingMode | None, Field(description="写入或预计合成后的生效交易模式")] = None
+    effective_total_position_pct: Annotated[Decimal | None, Field(description="写入或预计合成后的生效总仓位上限")] = (
+        None
+    )
+    authorized: Annotated[bool, Field(description="目标环境交易许可是否开启")] = False
+    reason: Annotated[str | None, Field(description="预览、锁定、跳过或失败原因说明")] = None
+    label: Annotated[str, Field(description="约束备注标签")] = ""
+
+
 type NodeConfig = (
     TriggerNode
     | SourceNode
@@ -775,6 +836,7 @@ type NodeConfig = (
     | WatchlistWriteNode
     | TradeNode
     | CancelNode
+    | UnitRiskNode
 )
 
 _STOCKS_DATA_TYPES: tuple[PortDataType, ...] = ("stocks",)
@@ -901,6 +963,8 @@ def node_ports(config: NodeConfig) -> tuple[PortDescriptor, ...]:
             PortDescriptor("in", "in", "data", "输入", _STOCKS_DATA_TYPES, min_edges=1, max_edges=1),
             PortDescriptor("out", "out", "data", "输出", _STOCKS_DATA_TYPES, min_edges=0, max_edges=None),
         )
+    if isinstance(config, UnitRiskNode):
+        return (PortDescriptor("start", "in", "start", "启动", (), min_edges=1, max_edges=None),)
     return (PortDescriptor("in", "in", "data", "股票输入", _STOCKS_DATA_TYPES, min_edges=1, max_edges=1),)
 
 
@@ -1300,6 +1364,10 @@ class NodeResult:
     set_stats: Annotated[
         tuple[SetStatSummary, ...],
         Field(description="本节点求值产生的集合统计汇总（含有效样本数、缺失数与分母）"),
+    ] = ()
+    unit_risk_actions: Annotated[
+        tuple[UnitRiskAction, ...],
+        Field(description="单元控仓节点针对各目标单元产生的执行或预览记录"),
     ] = ()
 
 

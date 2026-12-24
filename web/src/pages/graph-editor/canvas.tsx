@@ -29,6 +29,7 @@ import {
   Minus,
   Plus,
   Scissors,
+  ShieldAlert,
   Trash2,
   Zap,
   type LucideIcon,
@@ -454,6 +455,7 @@ const KIND_VISUAL: Record<string, { icon: LucideIcon; tone: string }> = {
   rebalance: { icon: CircleEqual, tone: "bg-primary/10 text-primary" },
   trade: { icon: ArrowLeftRight, tone: NEUTRAL },
   cancel: { icon: CircleX, tone: "bg-sell/10 text-sell-fg" },
+  unit_risk: { icon: ShieldAlert, tone: "bg-warn/15 text-warn-fg" },
 };
 
 /** 节点类别图标块，画布、节点面板与结果表共用同一套视觉。 */

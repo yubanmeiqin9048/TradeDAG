@@ -17,6 +17,7 @@ from .workflows import (
     OrderEventFacts,
     OrderScope,
     TradeAction,
+    UnitRiskAction,
     WatchlistEventFacts,
 )
 
@@ -155,6 +156,10 @@ class DryRunEntryReport:
     preview_cancels: Annotated[
         tuple[DryRunPreviewCancel, ...],
         Field(description="本次试运行撤单节点匹配到的预览撤单明细（不发送真实撤单）"),
+    ] = ()
+    preview_unit_risks: Annotated[
+        tuple[UnitRiskAction, ...],
+        Field(description="本次试运行单元控仓节点拟写入的约束与预计合成生效状态（不落盘）"),
     ] = ()
     ephemeral_state_updated: Annotated[
         bool,

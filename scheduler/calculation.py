@@ -60,6 +60,7 @@ from contracts.workflows import (
     RuleEvaluation,
     SortNode,
     TradeNode,
+    UnitRiskNode,
     iter_conditions,
 )
 from factors.engine import evaluate_expression
@@ -4325,3 +4326,48 @@ def evaluate_trade_sizing(
             problems[m.subject],
         )
     return results
+
+
+def evaluate_unit_risk_cap(
+    service: WorkflowCommands,
+    node_id: str,
+    config: UnitRiskNode,
+    scalars: tuple[ComputedValue, ...],
+    snapshots: dict[str, FormulaSnapshot],
+    cache: RoundCache,
+    evidence: Evidence,
+    ttl: int,
+    check: Callable[[], None],
+    *,
+    order_event: OrderEventFacts | None = None,
+) -> tuple[Decimal | None, Problem | None]:
+    """
+    在全局控制流上下文中求值单元控仓节点的可选 total_position_pct。
+    公共读取失败直接抛出 Rejected；缺值、非有限或超出 (0, 1] 时返回字段级错误原因而不覆写原约束。
+    """
+    spec = config.total_position_pct
+    if spec is None:
+        return None, None
+    member = global_control_member(scalars, order_event=order_event)
+    evaluator = _BatchEvaluator(service, node_id, (member,), cache, evidence, ttl, check)
+    evaluated = _evaluate_operand(spec, [member], evaluator, snapshots, rank_data_backed=False)
+    res = evaluated[member.subject]
+    if res.problem is not None:
+        return None, replace(res.problem, node_id=node_id, field="total_position_pct")
+    if res.value is None or not math.isfinite(res.value):
+        return None, Problem(
+            "missing_input",
+            "总仓位上限求值结果缺失或非有限数值",
+            node_id=node_id,
+            field="total_position_pct",
+        )
+    cap = Decimal(str(res.value))
+    if not cap.is_finite() or cap <= 0 or cap > 1:
+        return None, Problem(
+            "invalid",
+            f"总仓位上限 {cap} 超出 (0, 1] 范围",
+            node_id=node_id,
+            field="total_position_pct",
+        )
+    evaluator.finalize_evidence((member.subject,))
+    return cap, None

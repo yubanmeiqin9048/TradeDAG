@@ -17,6 +17,7 @@ from contracts.common import BEIJING, PositionKey, Problem, Rejected, Security
 from contracts.data import Stamp
 from contracts.execution import Batch, Intent
 from contracts.formulas import ConstantValue, Dependencies, FormulaOutputValue, FormulaSnapshot, SetStatSummary
+from contracts.ledger import UnitRiskConstraint, merge_unit_risk_constraints
 from contracts.sources import SourceResult
 from contracts.watchlists import WatchlistDiff, WatchlistSkippedMember, WatchlistSnapshotField
 from contracts.workflows import (
@@ -47,6 +48,8 @@ from contracts.workflows import (
     TakeNode,
     TradeNode,
     TriggerNode,
+    UnitRiskAction,
+    UnitRiskNode,
     WatchlistNode,
     WatchlistWriteNode,
 )
@@ -63,6 +66,7 @@ from scheduler.calculation import (
     calculate_sort,
     calculate_trade_pricing,
     evaluate_trade_sizing,
+    evaluate_unit_risk_cap,
     global_control_member,
     trade_member_units,
 )
@@ -211,6 +215,7 @@ class NodeExecution:
     gating: RouteGatingInput | None = None
     watchlist_diff: WatchlistDiff | None = None
     set_stats: tuple[SetStatSummary, ...] = ()
+    unit_risk_actions: tuple[UnitRiskAction, ...] = ()
 
 
 def _has_problem(condition: ConditionEvaluation) -> bool:
@@ -432,6 +437,9 @@ class Round:
     )
     _start_scalars: dict[tuple[str, str], tuple[ComputedValue, ...]] = field(default_factory=dict)
     _start_order_events: dict[tuple[str, str], OrderEventFacts] = field(default_factory=dict)
+    _pending_risk_candidates: dict[str, list[UnitRiskConstraint]] = field(default_factory=dict)
+    _pending_risk_node_actions: dict[str, list[UnitRiskAction]] = field(default_factory=dict)
+    _error_risk_units: set[str] = field(default_factory=set)
 
     def release_pins(self) -> None:
         """
@@ -468,6 +476,9 @@ class Round:
         self._source_snapshots.clear()
         self._start_scalars.clear()
         self._start_order_events.clear()
+        self._pending_risk_candidates.clear()
+        self._pending_risk_node_actions.clear()
+        self._error_risk_units.clear()
         cache = RoundCache()
         plans = _RoundPlans(self.steps)
         next_read: dict[str, datetime] = {}
@@ -623,7 +634,7 @@ class Round:
                             else:
                                 delivery = deliveries_by_port.get("", PortDelivery(""))
                                 deliveries_by_port[""] = delivery
-                                total = len(delivery.delivered)
+                                total = outcome.total if outcome.total is not None else len(delivery.delivered)
                                 skipped_total = (
                                     outcome.skipped_total
                                     if outcome.skipped_total is not None
@@ -645,8 +656,11 @@ class Round:
                                 ports=next_ports,
                                 watchlist_diff=outcome.watchlist_diff,
                                 set_stats=outcome.set_stats,
+                                unit_risk_actions=outcome.unit_risk_actions,
                             )
                         except Rejected as exc:
+                            if isinstance(step.node.config, UnitRiskNode):
+                                self._error_risk_units.update(step.node.config.unit_ids)
                             p = replace(exc.problem, workflow_id=r.workflow_id, node_id=nid)
                             code = p.code
                             status: ResultStatus = (
@@ -736,6 +750,8 @@ class Round:
             if svc.clock.now() >= r.deadline:
                 self._finish("timed_out")
                 return
+            if self._pending_risk_candidates:
+                self._commit_pending_unit_risk_constraints()
             statuses = {s.status for s in self.states.values()}
             active_statuses = statuses - {"skipped"}
             self._finish(
@@ -1210,6 +1226,8 @@ class Round:
             return self._execute_watchlist_write(s, rows, e)
         if isinstance(s.node.config, CancelNode):
             return self._execute_cancel(s, rows, e)
+        if isinstance(s.node.config, UnitRiskNode):
+            return self._execute_unit_risk(s, cache, e)
         fetched = self._execute(s, rows, cache, e)
         if isinstance(fetched, SourceResult):
             return fetched
@@ -1639,6 +1657,243 @@ class Round:
             None,
             skipped_total=len(skipped),
         )
+
+    def _execute_unit_risk(self, s: Step, cache: RoundCache, e: Evidence) -> NodeExecution:
+        svc, r = self.service, self.run
+        cfg = s.node.config
+        assert isinstance(cfg, UnitRiskNode)
+        scalars, order_event = self._collect_start_context(s)
+        cap, cap_problem = evaluate_unit_risk_cap(
+            svc,
+            s.node.node_id,
+            cfg,
+            scalars,
+            self.snapshots,
+            cache,
+            e,
+            self.run.result_seconds,
+            lambda: self._check(e),
+            order_event=order_event,
+        )
+        self._check(e)
+        now = svc.clock.now()
+        today = now.astimezone(BEIJING).date()
+        with svc.uow.read() as tx:
+            units_by_id = {u.unit_id: u for u in svc.ledger.units(tx, cfg.unit_ids)}
+        if cap_problem is not None:
+            self._error_risk_units.update(cfg.unit_ids)
+            err_actions = tuple(
+                UnitRiskAction(
+                    node_id=s.node.node_id,
+                    unit_id=uid,
+                    environment=units_by_id[uid].environment if uid in units_by_id else "live",
+                    outcome="error",
+                    trading_mode=cfg.trading_mode,
+                    total_position_pct=None,
+                    validity=cfg.validity,
+                    previous_effective_mode=units_by_id[uid].effective_trading_mode if uid in units_by_id else None,
+                    previous_effective_cap=units_by_id[uid].effective_total_position_pct
+                    if uid in units_by_id
+                    else None,
+                    effective_trading_mode=units_by_id[uid].effective_trading_mode if uid in units_by_id else None,
+                    effective_total_position_pct=units_by_id[uid].effective_total_position_pct
+                    if uid in units_by_id
+                    else None,
+                    authorized=False,
+                    reason=cap_problem.message,
+                    label=cfg.label,
+                )
+                for uid in cfg.unit_ids
+            )
+            return NodeExecution(
+                "not_computable",
+                (PortDelivery("", ()),),
+                problem=cap_problem,
+                total=0,
+                skipped_total=len(err_actions),
+                unit_risk_actions=err_actions,
+            )
+
+        provisional: list[UnitRiskAction] = []
+        for uid in cfg.unit_ids:
+            unit = units_by_id.get(uid)
+            if unit is None:
+                self._error_risk_units.add(uid)
+                provisional.append(
+                    UnitRiskAction(
+                        node_id=s.node.node_id,
+                        unit_id=uid,
+                        environment="live",
+                        outcome="error",
+                        trading_mode=cfg.trading_mode,
+                        total_position_pct=cap,
+                        validity=cfg.validity,
+                        reason="目标交易单元不存在",
+                        label=cfg.label,
+                    )
+                )
+                continue
+            self._pending_risk_candidates.setdefault(uid, []).append(
+                UnitRiskConstraint(
+                    unit_id=uid,
+                    workflow_id=r.workflow_id,
+                    entry_id=r.entry_id,
+                    trading_mode=cfg.trading_mode,
+                    total_position_pct=cap,
+                    validity=cfg.validity,
+                    trading_date=today,
+                    run_id=r.run_id,
+                    updated_at=now,
+                    label=cfg.label,
+                )
+            )
+            provisional.append(
+                UnitRiskAction(
+                    node_id=s.node.node_id,
+                    unit_id=uid,
+                    environment=unit.environment,
+                    outcome="preview",
+                    trading_mode=cfg.trading_mode,
+                    total_position_pct=cap,
+                    validity=cfg.validity,
+                    previous_effective_mode=unit.effective_trading_mode,
+                    previous_effective_cap=unit.effective_total_position_pct,
+                    effective_trading_mode=unit.effective_trading_mode,
+                    effective_total_position_pct=unit.effective_total_position_pct,
+                    label=cfg.label,
+                )
+            )
+        self._pending_risk_node_actions[s.node.node_id] = provisional
+        e.add(Stamp(identity(), now, None, today, "workflow.unit_risk"), self.run.result_seconds)
+        err_count = sum(1 for a in provisional if a.outcome == "error")
+        status: Literal["succeeded", "partial", "not_computable"] = (
+            "not_computable" if err_count == len(provisional) else "partial" if err_count else "succeeded"
+        )
+        return NodeExecution(
+            status,
+            (PortDelivery("", ()),),
+            total=len(provisional) - err_count,
+            skipped_total=err_count,
+            unit_risk_actions=tuple(provisional),
+        )
+
+    def _commit_pending_unit_risk_constraints(self) -> None:
+        svc, r = self.service, self.run
+        if not self._pending_risk_node_actions:
+            return
+        now = svc.clock.now()
+        apply_fn = getattr(svc.ledger, "apply_entry_unit_risk_constraints_in_tx", None)
+        merged_by_unit: dict[str, UnitRiskConstraint] = {
+            uid: merge_unit_risk_constraints(items)
+            for uid, items in self._pending_risk_candidates.items()
+            if uid not in self._error_risk_units and items
+        }
+        transitions: dict[str, tuple[Any, Any]] = {}
+        final_outcome_by_unit: dict[str, tuple[Literal["applied", "preview", "locked", "error"], bool, str | None]] = {}
+        deferred_problem: Problem | None = None
+        with svc.uow.write() as tx:
+            if self.stop.is_set() or not svc.store.is_run_active(tx, r.run_id):
+                raise _Interrupted
+            units = {u.unit_id: u for u in svc.ledger.units(tx, tuple(self._pending_risk_candidates))}
+            try:
+                perms = SubmissionGate(svc.store).require_planning(tx, r.workflow_id, r.run_id, now)
+            except Rejected as exc:
+                if exc.problem.code not in _DEFERRED_CONTROL_REJECTIONS:
+                    raise
+                deferred_problem = replace(exc.problem, workflow_id=r.workflow_id)
+                perms = None
+
+            to_apply: dict[str, UnitRiskConstraint] = {}
+            for uid, merged in merged_by_unit.items():
+                unit = units.get(uid)
+                if unit is None:
+                    final_outcome_by_unit[uid] = ("error", False, "目标交易单元不存在")
+                    continue
+                if perms is None:
+                    msg = deferred_problem.message if deferred_problem is not None else "当前入口暂不可写入风控约束"
+                    final_outcome_by_unit[uid] = ("preview", False, msg)
+                    continue
+                if not perms.allows(unit.environment):
+                    env_name = "实盘" if unit.environment == "live" else "模拟"
+                    final_outcome_by_unit[uid] = ("preview", False, f"入口未开启{env_name}交易许可，仅供预览")
+                    continue
+                to_apply[uid] = merged
+
+            if to_apply and callable(apply_fn):
+                transitions = apply_fn(
+                    tx,
+                    workflow_id=r.workflow_id,
+                    entry_id=r.entry_id,
+                    run_id=r.run_id,
+                    constraints=to_apply,
+                )
+                for uid in to_apply:
+                    _, updated = transitions[uid]
+                    if updated.manual_override is not None and updated.manual_override.locked_today:
+                        final_outcome_by_unit[uid] = (
+                            "locked",
+                            True,
+                            "当日人工锁定生效，未覆盖人工设定；已记录最新约束供解除锁定后生效",
+                        )
+                    else:
+                        final_outcome_by_unit[uid] = ("applied", True, None)
+
+            for node_id, actions in self._pending_risk_node_actions.items():
+                updated_actions: list[UnitRiskAction] = []
+                for action in actions:
+                    uid = action.unit_id
+                    if action.outcome == "error":
+                        updated_actions.append(action)
+                        continue
+                    if uid in self._error_risk_units:
+                        updated_actions.append(
+                            replace(action, outcome="error", reason="同轮另有控仓节点针对该单元求值失败，已保留原约束")
+                        )
+                        continue
+                    outcome, authorized, reason = final_outcome_by_unit.get(uid, ("preview", False, None))
+                    if uid in transitions:
+                        prev_u, next_u = transitions[uid]
+                        updated_actions.append(
+                            replace(
+                                action,
+                                outcome=outcome,
+                                authorized=authorized,
+                                reason=reason,
+                                previous_effective_mode=prev_u.effective_trading_mode,
+                                previous_effective_cap=prev_u.effective_total_position_pct,
+                                effective_trading_mode=next_u.effective_trading_mode,
+                                effective_total_position_pct=next_u.effective_total_position_pct,
+                            )
+                        )
+                    else:
+                        cur = units.get(uid)
+                        updated_actions.append(
+                            replace(
+                                action,
+                                outcome=outcome,
+                                authorized=authorized,
+                                reason=reason,
+                                previous_effective_mode=cur.effective_trading_mode
+                                if cur
+                                else action.previous_effective_mode,
+                                previous_effective_cap=cur.effective_total_position_pct
+                                if cur
+                                else action.previous_effective_cap,
+                                effective_trading_mode=cur.effective_trading_mode
+                                if cur
+                                else action.effective_trading_mode,
+                                effective_total_position_pct=cur.effective_total_position_pct
+                                if cur
+                                else action.effective_total_position_pct,
+                            )
+                        )
+                next_state = replace(
+                    self.states[node_id],
+                    unit_risk_actions=tuple(updated_actions),
+                    submission_problem=deferred_problem,
+                )
+                svc.store.publish_node_result(tx, next_state, ())
+                self.states[node_id] = next_state
 
     def _apply_source_fetch_deadline(self, node_id: str, evidence: Evidence) -> tuple[datetime, str]:
         result_bound = (evidence.deadline, evidence.deadline_reason)

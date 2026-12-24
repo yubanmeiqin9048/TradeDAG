@@ -56,9 +56,11 @@ import {
   INPUT_PERIOD_LABEL,
   ORDER_SCOPE_LABEL,
   RESULT_STATUS,
+  RISK_VALIDITY_LABEL,
   RUN_STATUS,
   SIDE,
   TRADE_ACTION_LABEL,
+  TRADING_MODE_LABEL,
   WATCHLIST_LIFETIME_LABEL,
   WATCHLIST_OPERATION_LABEL,
   pricingText,
@@ -806,6 +808,27 @@ export function NodePreviewInspector({
               ) : (
                 <UnitSummaryList unitIds={c.unit_ids ?? []} units={catalog.units} />
               )}
+            </div>
+          </div>
+        );
+      }
+      case "unit_risk": {
+        return (
+          <div className="space-y-2.5">
+            <DetailList
+              items={[
+                { label: "目标交易模式", value: TRADING_MODE_LABEL[c.trading_mode ?? "allow_all"] },
+                {
+                  label: "总仓位上限",
+                  value: c.total_position_pct ? operandText(c.total_position_pct, catalog.formulas) : "不额外收紧上限",
+                },
+                { label: "约束有效期", value: RISK_VALIDITY_LABEL[c.validity ?? "trading_day"] },
+                ...(c.label?.trim() ? [{ label: "备注标签", value: c.label.trim() }] : []),
+              ]}
+            />
+            <div className="space-y-1.5">
+              <div className="text-2xs text-faint">目标交易单元</div>
+              <UnitSummaryList unitIds={c.unit_ids ?? []} units={catalog.units} />
             </div>
           </div>
         );

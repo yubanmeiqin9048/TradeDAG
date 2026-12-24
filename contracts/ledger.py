@@ -159,6 +159,52 @@ class UnitRiskConstraint:
 
 
 @dataclass(frozen=True)
+class UnitRiskChange:
+    """
+    交易单元最终生效风控状态变更事实，供事务内监听方消费。
+    """
+
+    unit_id: str
+    previous_mode: TradingMode
+    new_mode: TradingMode
+    previous_cap: Decimal
+    new_cap: Decimal
+    active_constraints: tuple[UnitRiskConstraint, ...]
+    workflow_id: str | None = None
+    entry_id: str | None = None
+    run_id: str | None = None
+
+
+def merge_unit_risk_constraints(constraints: Sequence[UnitRiskConstraint]) -> UnitRiskConstraint:
+    """
+    将同一触发入口（unit_id, workflow_id, entry_id）在单轮并行激活的多条控仓约束取严合并为一条。
+    模式按暂停委托 > 只减不增 > 允许买卖，总仓位上限取非空最小值，有效期若任一为持续有效则取持续有效。
+    """
+    if not constraints:
+        raise ValueError("待合并的风控约束不能为空")
+    first = constraints[0]
+    mode = strictest_trading_mode(c.trading_mode for c in constraints)
+    caps = [c.total_position_pct for c in constraints if c.total_position_pct is not None]
+    cap = min(caps) if caps else None
+    validity: RiskConstraintValidity = (
+        "permanent" if any(c.validity == "permanent" for c in constraints) else "trading_day"
+    )
+    labels = tuple(dict.fromkeys(c.label.strip() for c in constraints if c.label.strip()))
+    return UnitRiskConstraint(
+        unit_id=first.unit_id,
+        workflow_id=first.workflow_id,
+        entry_id=first.entry_id,
+        trading_mode=mode,
+        total_position_pct=cap,
+        validity=validity,
+        trading_date=first.trading_date,
+        run_id=first.run_id,
+        updated_at=max(c.updated_at for c in constraints),
+        label="；".join(labels),
+    )
+
+
+@dataclass(frozen=True)
 class UnitRiskMetrics:
     """
     交易单元实时估值与风控指标快照；金额单位为元，比例为 0..1 小数。

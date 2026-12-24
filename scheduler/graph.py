@@ -26,6 +26,7 @@ from contracts.formulas import (
     ValueSpec,
     iter_value_spec_uses,
 )
+from contracts.ledger import TRADING_MODE_STRICTNESS
 from contracts.workflows import (
     BUY_SIZING_MODES,
     REBALANCE_SIZING_MODES,
@@ -60,6 +61,7 @@ from contracts.workflows import (
     TakeNode,
     TradeNode,
     TriggerNode,
+    UnitRiskNode,
     WatchlistEventSchedule,
     WatchlistNode,
     WatchlistWriteNode,
@@ -431,6 +433,8 @@ def uses(config: NodeConfig) -> tuple[FormulaUse, ...]:
         if config.rule.pricing.value is not None:
             found.extend(iter_value_spec_uses(config.rule.pricing.value))
         return tuple(found)
+    if isinstance(config, UnitRiskNode) and config.total_position_pct is not None:
+        return tuple(iter_value_spec_uses(config.total_position_pct))
     return ()
 
 
@@ -479,6 +483,11 @@ def unit_ids(config: NodeConfig) -> tuple[str, ...]:
         return config.unit_ids
     if isinstance(config, CancelNode):
         return config.unit_ids if config.unit_scope == "fixed" else ()
+    if isinstance(config, UnitRiskNode):
+        found = list(config.unit_ids)
+        if config.total_position_pct is not None:
+            found.extend(_iter_value_spec_unit_ids(config.total_position_pct))
+        return tuple(dict.fromkeys(found))
     if isinstance(config, TradeNode):
         found: list[str] = list(config.unit_ids) if config.unit_scope == "fixed" else []
         if config.rule.pricing.value is not None:
@@ -1434,7 +1443,9 @@ def _analyze_impl(
                 if src_port.has_order_event:
                     start_has_order_event = True
         start_scalars = deduplicate_computed_meta(tuple(start_scalars_list))
-        is_control_node = isinstance(c, (ComputeNode, RouteNode)) and c.flow_mode == "control"
+        is_control_node = (isinstance(c, (ComputeNode, RouteNode)) and c.flow_mode == "control") or isinstance(
+            c, UnitRiskNode
+        )
 
         prev_binding: InputBinding | None = None
         prev_port: PortState | None = None
@@ -1551,7 +1562,7 @@ def _analyze_impl(
                     rank_data_backed = prev_port.rank_data_backed
                     target_port = declared_in[prev_binding.target_port_id]
                 else:
-                    target_port = next(iter(declared_in.values()), next(iter(declared_out.values())))
+                    target_port = next(iter(declared_in.values()), None) or next(iter(declared_out.values()))
                 if isinstance(c, ComputeNode):
                     if not c.fields:
                         invalid("计算节点至少需要定义一个命名字段或公式输出", "fields", k)
@@ -2012,6 +2023,38 @@ def _analyze_impl(
                         or any(not u.strip() for u in c.unit_ids)
                     ):
                         invalid("须明确选择不同的交易单元", "unit_ids", k)
+                elif isinstance(c, UnitRiskNode):
+                    if (
+                        not c.unit_ids
+                        or len(c.unit_ids) != len(set(c.unit_ids))
+                        or any(not u.strip() for u in c.unit_ids)
+                    ):
+                        invalid("须明确选择不同的交易单元", "unit_ids", k)
+                    if c.trading_mode not in TRADING_MODE_STRICTNESS:
+                        invalid("目标交易模式无效", "trading_mode", k)
+                    if c.validity not in ("trading_day", "permanent"):
+                        invalid("约束有效期无效", "validity", k)
+                    if c.total_position_pct is not None:
+                        _validate_operand(
+                            c.total_position_pct,
+                            k,
+                            None,
+                            ranked=False,
+                            scored=False,
+                            has_holdings=False,
+                            has_strategy_hit_count=False,
+                            has_watchlist=False,
+                            has_order_event=has_order_event,
+                            computed_fields=computed_fields,
+                            signal_outputs=signal_outputs,
+                            allow_signal=False,
+                            control_flow=True,
+                            known_global_uses=known_global_uses,
+                        )
+                        if isinstance(c.total_position_pct, ConstantValue):
+                            v = c.total_position_pct.value
+                            if isinstance(v, bool) or not isfinite(v) or v <= 0 or v > 1:
+                                invalid("总仓位上限须在 0% 到 100% 之间（不含 0%）", "total_position_pct", k)
         except Rejected as exc:
             _record(exc.problem)
 

@@ -69,6 +69,7 @@ from contracts.workflows import (
     TradeAction,
     TradeSizingMode,
     TriggerNode,
+    UnitRiskNode,
     WatchlistEventChange,
     WatchlistEventSchedule,
     WatchlistNode,
@@ -207,6 +208,7 @@ def node_types() -> tuple[NodeType, ...]:
         ("watchlist_write", "写入股票池", "action", stocks, WatchlistWriteNode("watchlist_write", "", "add")),
         ("trade", "交易", "action", stocks, default_trade_node("buy")),
         ("cancel", "撤单", "action", stocks, CancelNode("cancel", "inherit", (), None, "current_workflow")),
+        ("unit_risk", "单元控仓", "action", (), UnitRiskNode("unit_risk", (), "allow_all")),
     )
     return tuple(
         NodeType(kind=k, name=n, category=cat, input_types=ins, ports=node_ports(cfg), default_config=cfg)

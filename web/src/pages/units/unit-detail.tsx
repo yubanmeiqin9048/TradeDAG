@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import {
   Archive,
   ArrowDownToLine,
@@ -630,6 +631,23 @@ export function UnitDetail({
                     </span>
                     <Badge>{RISK_VALIDITY_LABEL[c.validity]}</Badge>
                     <span className="text-faint">{c.label || `${c.workflow_id} / ${c.entry_id}`}</span>
+                    {c.run_id ? (
+                      <Link
+                        to="/workflows/$workflowId/runs/$runId"
+                        params={{ workflowId: c.workflow_id, runId: c.run_id }}
+                        className="text-2xs font-medium text-primary hover:underline"
+                      >
+                        追溯轮次
+                      </Link>
+                    ) : (
+                      <Link
+                        to="/workflows/$workflowId"
+                        params={{ workflowId: c.workflow_id }}
+                        className="text-2xs font-medium text-muted-foreground hover:text-foreground hover:underline"
+                      >
+                        查看工作流
+                      </Link>
+                    )}
                   </div>
                   {!unit.archived && (
                     <Button
