@@ -491,10 +491,8 @@ type TradeUnitScope = Literal["inherit", "fixed"]
 type BuySizingMode = Literal[
     "fixed_shares",
     "fixed_amount",
-    "available_cash_pct",
     "total_assets_pct",
     "equal_batch",
-    "remaining_quota",
 ]
 type SellSizingMode = Literal[
     "all",
@@ -517,10 +515,8 @@ type ShortagePolicy = Literal["best_effort", "skip"]
 BUY_SIZING_MODES: tuple[BuySizingMode, ...] = (
     "fixed_shares",
     "fixed_amount",
-    "available_cash_pct",
     "total_assets_pct",
     "equal_batch",
-    "remaining_quota",
 )
 SELL_SIZING_MODES: tuple[SellSizingMode, ...] = (
     "all",
@@ -572,15 +568,15 @@ class TradeSizing:
         TradeSizingMode,
         Field(
             description=(
-                "数量方式：买入支持 fixed_shares/fixed_amount/available_cash_pct/total_assets_pct/"
-                "equal_batch/remaining_quota；卖出支持 all/fixed_shares/fixed_amount/position_pct/sellable_pct；"
+                "数量方式：买入支持 fixed_shares/fixed_amount/total_assets_pct/equal_batch；"
+                "卖出支持 all/fixed_shares/fixed_amount/position_pct/sellable_pct；"
                 "调仓支持 target_shares/target_value/target_weight_pct/equal_weight_batch"
             )
         ),
     ]
     value: Annotated[
         ValueSpec | None,
-        Field(description="数量、金额或比例值来源（固定值、字段、表达式或公式输出）；all 与 remaining_quota 为空"),
+        Field(description="数量、金额或比例值来源（固定值、字段、表达式或公式输出）；all 为空"),
     ] = None
     direction: Annotated[
         RebalanceDirection,
@@ -607,14 +603,10 @@ def default_trade_sizing(action: TradeAction, mode: TradeSizingMode | None = Non
         resolved = mode
     if resolved == "all":
         return TradeSizing("all")
-    if resolved == "remaining_quota":
-        return TradeSizing("remaining_quota")
     if resolved == "fixed_shares":
         return TradeSizing("fixed_shares", value=ConstantValue(100.0, "shares"))
     if resolved == "fixed_amount":
         return TradeSizing("fixed_amount", value=ConstantValue(10000.0, "yuan"))
-    if resolved == "available_cash_pct":
-        return TradeSizing("available_cash_pct", value=ConstantValue(0.2, "percent"))
     if resolved == "total_assets_pct":
         return TradeSizing("total_assets_pct", value=ConstantValue(0.1, "percent"))
     if resolved == "equal_batch":
@@ -628,7 +620,7 @@ def default_trade_sizing(action: TradeAction, mode: TradeSizingMode | None = Non
     if resolved == "target_value":
         return TradeSizing("target_value", value=ConstantValue(10000.0, "yuan"))
     if resolved == "equal_weight_batch":
-        return TradeSizing("equal_weight_batch", value=ConstantValue(0.8, "percent"))
+        return TradeSizing("equal_weight_batch", value=ConstantValue(1.0, "percent"))
     return TradeSizing("target_weight_pct", value=ConstantValue(0.1, "percent"))
 
 

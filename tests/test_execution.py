@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal as D
@@ -163,7 +164,15 @@ class Books(Ledger):
     def cumulative_fee(self, rule: FeeRule, side: Side, amount: D) -> D:
         return max(D(5), (amount * D(".001")).quantize(D(".01"))) if amount else D(0)
 
-    def reserve(self, tx: WriteTx, order_id: str, plan: Plan, account: AccountResources | None) -> Reservation:
+    def reserve(
+        self,
+        tx: WriteTx,
+        order_id: str,
+        plan: Plan,
+        account: AccountResources | None,
+        *,
+        valuation_prices: Mapping[Security, D] | None = None,
+    ) -> Reservation:
         assert account is not None
         if plan.side == "buy" and account.available_cash is None:
             raise Rejected(Problem("read_failed", "现金证据不可用"))
@@ -182,7 +191,13 @@ class Books(Ledger):
             raise RuntimeError("模拟记账中断")
 
     def check_reserved_submission(
-        self, tx: ReadTx, order_id: str, plan: Plan, account: AccountResources
+        self,
+        tx: ReadTx,
+        order_id: str,
+        plan: Plan,
+        account: AccountResources,
+        *,
+        valuation_prices: Mapping[Security, D] | None = None,
     ) -> AccountResources:
         return account
 

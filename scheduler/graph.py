@@ -1605,9 +1605,9 @@ def _analyze_impl(
                         invalid("调仓节点不支持当前数量方式", "sizing", k)
 
                     val_spec = s.value
-                    if s.mode in ("all", "remaining_quota"):
+                    if s.mode == "all":
                         if val_spec is not None:
-                            invalid("全部卖出与按剩余名额分配无需填写数值", "sizing", k)
+                            invalid("全部卖出无需填写数值", "sizing", k)
                     else:
                         if val_spec is None:
                             invalid("请填写交易数量、金额或比例", "sizing", k)
@@ -1635,7 +1635,6 @@ def _analyze_impl(
                             elif s.mode == "fixed_amount" and v <= 0:
                                 invalid("固定金额须大于 0", "sizing", k)
                             elif s.mode in (
-                                "available_cash_pct",
                                 "total_assets_pct",
                                 "equal_batch",
                                 "position_pct",
