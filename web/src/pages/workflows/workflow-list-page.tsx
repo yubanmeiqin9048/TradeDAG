@@ -22,7 +22,7 @@ import { Fragment, useMemo, useState } from "react";
 
 import type { ApiError } from "@/api/client";
 import { queryKeys, workflowEntriesQueryOptions } from "@/api/queries";
-import { api, type EntryOverview, type Workflow } from "@/api/resources";
+import { api, type EntryOverview, type TradingEnvironment, type Workflow } from "@/api/resources";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -57,7 +57,7 @@ import {
   type WorkflowTriggerSummary,
 } from "@/lib/entry-summary";
 import { shortId } from "@/lib/format";
-import type { Tone } from "@/lib/labels";
+import { ENVIRONMENT_LABEL, type Tone } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 import { rankWorkflows, useWorkflowPrefs } from "@/lib/workflow-prefs";
 import { workflowScheduleState, workflowSubmissionSummary } from "@/lib/workflow-summary";
@@ -116,6 +116,11 @@ export function WorkflowListPage({
   const [archiveTarget, setArchiveTarget] = useState<Workflow | null>(null);
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [busyEntryKey, setBusyEntryKey] = useState<string | null>(null);
+  const [entryAuthTarget, setEntryAuthTarget] = useState<{
+    workflow: Workflow;
+    entry: EntryOverview;
+    environment: TradingEnvironment;
+  } | null>(null);
 
   const handleWorkflowMutated = () => {
     void queryClient.invalidateQueries({ queryKey: ["workflows"] });
@@ -250,6 +255,48 @@ export function WorkflowListPage({
     } finally {
       setBusyEntryKey(null);
     }
+  };
+
+  const applyEntryAuthorize = async (
+    wf: Workflow,
+    entry: EntryOverview,
+    environment: TradingEnvironment,
+    next: boolean,
+  ) => {
+    const key = `${wf.workflow_id}:${entry.entry_id}`;
+    if (busyEntryKey) return;
+    setBusyEntryKey(key);
+    try {
+      await api.authorizeEntry(wf.workflow_id, entry.entry_id, environment, next);
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.workflows.entries(wf.workflow_id, wf.revision_id),
+      });
+      onChanged();
+      const envName = ENVIRONMENT_LABEL[environment];
+      toast.success(
+        next ? `已允许入口${envName}提交` : `已禁止入口${envName}提交`,
+        `${wf.name} · ${entry.name}`,
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "操作失败，请重试";
+      toast.error(`修改入口${ENVIRONMENT_LABEL[environment]}提交许可失败`, msg);
+    } finally {
+      setBusyEntryKey(null);
+    }
+  };
+
+  const requestEntryAuthorize = (
+    wf: Workflow,
+    entry: EntryOverview,
+    environment: TradingEnvironment,
+    next: boolean,
+  ) => {
+    if (busyEntryKey || wf.archived) return;
+    if (next) {
+      setEntryAuthTarget({ workflow: wf, entry, environment });
+      return;
+    }
+    void applyEntryAuthorize(wf, entry, environment, false);
   };
 
   const handleArchiveConfirm = async () => {
@@ -857,26 +904,63 @@ export function WorkflowListPage({
 
                                       {!w.archived && (
                                         <div className="ml-auto flex items-center gap-1.5">
-                                          <span
-                                            className={cn(
-                                              "inline-flex h-5 items-center rounded border px-1.5 text-[10px] font-medium",
+                                          <Tip
+                                            content={
                                               entry.live_authorized
-                                                ? "border-primary/30 bg-primary/[0.08] text-info-fg"
-                                                : "border-border-soft bg-inset/60 text-faint",
-                                            )}
+                                                ? `点击立即禁止「${entry.name}」实盘提交`
+                                                : `点击允许「${entry.name}」实盘提交（需确认）`
+                                            }
                                           >
-                                            实盘：{entry.live_authorized ? "允许" : "禁止"}
-                                          </span>
-                                          <span
-                                            className={cn(
-                                              "inline-flex h-5 items-center rounded border px-1.5 text-[10px] font-medium",
+                                            <button
+                                              type="button"
+                                              disabled={Boolean(busyEntryKey)}
+                                              aria-pressed={entry.live_authorized}
+                                              aria-label={`入口 ${entry.name} 实盘：${entry.live_authorized ? "允许" : "禁止"}`}
+                                              onClick={() =>
+                                                requestEntryAuthorize(w, entry, "live", !entry.live_authorized)
+                                              }
+                                              className={cn(
+                                                "inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-2xs font-medium transition-colors disabled:pointer-events-none disabled:opacity-45",
+                                                entry.live_authorized
+                                                  ? "border-primary/35 bg-primary/[0.08] text-info-fg hover:bg-primary/15"
+                                                  : "border-border-soft bg-inset/60 text-muted-foreground hover:border-border hover:text-foreground",
+                                              )}
+                                            >
+                                              <StatusDot tone={entry.live_authorized ? "live" : "mute"} />
+                                              实盘：{entry.live_authorized ? "允许" : "禁止"}
+                                            </button>
+                                          </Tip>
+                                          <Tip
+                                            content={
                                               entry.simulated_authorized
-                                                ? "border-warn-border bg-warn-surface text-warn-fg"
-                                                : "border-border-soft bg-inset/60 text-faint",
-                                            )}
+                                                ? `点击立即禁止「${entry.name}」模拟提交`
+                                                : `点击允许「${entry.name}」模拟提交（需确认）`
+                                            }
                                           >
-                                            模拟：{entry.simulated_authorized ? "允许" : "禁止"}
-                                          </span>
+                                            <button
+                                              type="button"
+                                              disabled={Boolean(busyEntryKey)}
+                                              aria-pressed={entry.simulated_authorized}
+                                              aria-label={`入口 ${entry.name} 模拟：${entry.simulated_authorized ? "允许" : "禁止"}`}
+                                              onClick={() =>
+                                                requestEntryAuthorize(
+                                                  w,
+                                                  entry,
+                                                  "simulated",
+                                                  !entry.simulated_authorized,
+                                                )
+                                              }
+                                              className={cn(
+                                                "inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-2xs font-medium transition-colors disabled:pointer-events-none disabled:opacity-45",
+                                                entry.simulated_authorized
+                                                  ? "border-warn-border bg-warn-surface text-warn-fg hover:bg-warn-surface/80"
+                                                  : "border-border-soft bg-inset/60 text-muted-foreground hover:border-border hover:text-foreground",
+                                              )}
+                                            >
+                                              <StatusDot tone={entry.simulated_authorized ? "warn" : "mute"} />
+                                              模拟：{entry.simulated_authorized ? "允许" : "禁止"}
+                                            </button>
+                                          </Tip>
                                           <Tip content={entry.paused ? "恢复该入口调度" : "暂停该入口调度"}>
                                             <Button
                                               size="icon"
@@ -918,6 +1002,38 @@ export function WorkflowListPage({
       </div>
 
       {quick.confirmDialog}
+
+      <ConfirmDialog
+        open={Boolean(entryAuthTarget)}
+        onOpenChange={(open) => {
+          if (!open) setEntryAuthTarget(null);
+        }}
+        tone={entryAuthTarget?.environment === "live" ? "danger" : "default"}
+        title={
+          entryAuthTarget
+            ? `允许入口「${entryAuthTarget.entry.name}」${ENVIRONMENT_LABEL[entryAuthTarget.environment]}提交？`
+            : ""
+        }
+        description={
+          entryAuthTarget
+            ? entryAuthTarget.environment === "live"
+              ? `将为「${entryAuthTarget.workflow.name}」的入口「${entryAuthTarget.entry.name}」开启实盘提交许可；之后该入口触发的新轮次将允许生成或提交真实证券委托，不影响其他入口或模拟提交许可。`
+              : `将为「${entryAuthTarget.workflow.name}」的入口「${entryAuthTarget.entry.name}」开启模拟提交许可；仅影响虚拟交易单元，不影响其他入口或实盘提交许可。`
+            : undefined
+        }
+        confirmLabel={
+          entryAuthTarget
+            ? `确认允许入口${ENVIRONMENT_LABEL[entryAuthTarget.environment]}提交`
+            : "确认"
+        }
+        pending={Boolean(busyEntryKey)}
+        onConfirm={async () => {
+          if (!entryAuthTarget) return;
+          const target = entryAuthTarget;
+          setEntryAuthTarget(null);
+          await applyEntryAuthorize(target.workflow, target.entry, target.environment, true);
+        }}
+      />
 
       <ConfirmDialog
         open={Boolean(archiveTarget)}

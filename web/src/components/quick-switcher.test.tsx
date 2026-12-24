@@ -67,6 +67,14 @@ it("工作流列表总览页支持搜索、置顶、快捷暂停与二次确认�
   const entryActionSpy = vi
     .spyOn(api, "entryAction")
     .mockResolvedValue(makeEntry("e2", "午盘调仓", { paused: false }));
+  const entryAuthSpy = vi
+    .spyOn(api, "authorizeEntry")
+    .mockImplementation(async (_wfId, entryId, env, authorized) =>
+      makeEntry(entryId, entryId === "e1" ? "早盘选股" : "午盘调仓", {
+        live_authorized: env === "live" ? authorized : false,
+        simulated_authorized: env === "simulated" ? authorized : false,
+      }),
+    );
   vi.spyOn(api, "entries").mockImplementation(async (id) => {
     if (id === "w1") {
       return {
@@ -118,7 +126,7 @@ it("工作流列表总览页支持搜索、置顶、快捷暂停与二次确认�
   expect(screen.queryByText("历史策略")).not.toBeInTheDocument();
   expect(screen.getByText("2/3 入口")).toBeInTheDocument();
 
-  // 展开入口明细面板，可查看各入口状态并对单个暂停入口执行恢复
+  // 展开入口明细面板，可查看各入口状态、单入口启停及单独操作交易许可
   await user.click(screen.getByRole("button", { name: "展开 阿尔法·双因子 的入口明细" }));
   expect(await screen.findByRole("button", { name: "早盘选股" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "午盘调仓" })).toBeInTheDocument();
@@ -126,6 +134,15 @@ it("工作流列表总览页支持搜索、置顶、快捷暂停与二次确认�
   await user.click(screen.getByRole("button", { name: "恢复入口 午盘调仓" }));
   await waitFor(() => {
     expect(entryActionSpy).toHaveBeenCalledWith("w1", "e2", "resume");
+  });
+  await user.click(screen.getByRole("button", { name: "入口 早盘选股 实盘：允许" }));
+  await waitFor(() => {
+    expect(entryAuthSpy).toHaveBeenCalledWith("w1", "e1", "live", false);
+  });
+  await user.click(screen.getByRole("button", { name: "入口 午盘调仓 实盘：禁止" }));
+  await user.click(await screen.findByRole("button", { name: "确认允许入口实盘提交" }));
+  await waitFor(() => {
+    expect(entryAuthSpy).toHaveBeenCalledWith("w1", "e2", "live", true);
   });
   await user.click(screen.getByRole("button", { name: "收起 阿尔法·双因子 的入口明细" }));
 
