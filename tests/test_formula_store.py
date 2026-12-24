@@ -330,7 +330,7 @@ def draft_trial(library):
     from contracts.data import MarketData
     from contracts.execution import Execution
     from contracts.formulas import ConstantValue
-    from contracts.ledger import UnitRiskLedger
+    from contracts.ledger import Ledger
     from contracts.workflows import Edge, Graph, Node, SetNode, TakeNode
     from scheduler.service import WorkflowService
     from scheduler.trial import run_batch_trial
@@ -341,7 +341,7 @@ def draft_trial(library):
 
     clock = Clock()
     market = Mock(spec_set=MarketData)
-    ledger = Mock(spec_set=UnitRiskLedger)
+    ledger = Mock(spec_set=Ledger)
     observations: list[SourceObservation] = []
     reader = FakeSourceReader(lambda *_args: observations.pop(0))
     sources = MultiSourceService(clock, library.uow, [SourcePluginEntry("sample", "测试来源", reader, "ctx")])
@@ -554,7 +554,7 @@ def test_formula_save_preset_and_snapshot_rollback_and_post_commit_notifications
     from contracts.data import MarketData
     from contracts.execution import Execution
     from contracts.formulas import Definition, FormulaUse, Output, Parameter
-    from contracts.ledger import UnitRiskLedger
+    from contracts.ledger import Ledger
     from contracts.runtime import UnitOfWork
     from contracts.sources import SourceResult, Sources, Strategy
     from contracts.workbench import Preset
@@ -598,7 +598,7 @@ def test_formula_save_preset_and_snapshot_rollback_and_post_commit_notifications
     service_ref.append(formulas)
 
     sources, market, ledger, execution, clock = (
-        create_autospec(t, instance=True) for t in (Sources, MarketData, UnitRiskLedger, Execution, Clock)
+        create_autospec(t, instance=True) for t in (Sources, MarketData, Ledger, Execution, Clock)
     )
     clock.now.return_value = datetime(2026, 11, 20, 9, 30, tzinfo=timezone(timedelta(hours=8)))
     sources.strategies.return_value = (Strategy("niulai", "s1", "策略1"),)

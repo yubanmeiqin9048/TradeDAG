@@ -8729,38 +8729,6 @@
             }
           },
           {
-            "name": "change_kind",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "$ref": "#/components/schemas/UnitRiskEventChangeKind"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Change Kind"
-            }
-          },
-          {
-            "name": "only_when_overweight",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Only When Overweight"
-            }
-          },
-          {
             "name": "limit",
             "in": "query",
             "required": false,
@@ -11373,13 +11341,13 @@
         }
       }
     },
-    "/api/workbench/units/{unit_id}/risk": {
-      "put": {
+    "/api/workbench/units/{unit_id}/reset": {
+      "post": {
         "tags": [
           "P05"
         ],
-        "summary": "Set Unit Risk Override",
-        "operationId": "set_unit_risk_override",
+        "summary": "Reset Simulation",
+        "operationId": "reset_simulation",
         "parameters": [
           {
             "name": "unit_id",
@@ -11396,7 +11364,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SetUnitRiskOverride"
+                "$ref": "#/components/schemas/ResetSimulation"
               }
             }
           }
@@ -11485,235 +11453,13 @@
         }
       }
     },
-    "/api/workbench/units/{unit_id}/risk/override": {
-      "delete": {
-        "tags": [
-          "P05"
-        ],
-        "summary": "Clear Unit Risk Override",
-        "operationId": "clear_unit_risk_override",
-        "parameters": [
-          {
-            "name": "unit_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Unit Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Unit"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "正文无法解析",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "仅允许本机同源请求",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "身份不存在",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "405": {
-            "description": "请求方法不支持",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "状态或修订冲突",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "输入或证据不合法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "读取失败或提交结果未知",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/workbench/units/{unit_id}/risk/constraints/{workflow_id}/{entry_id}": {
-      "delete": {
-        "tags": [
-          "P05"
-        ],
-        "summary": "Clear Unit Risk Constraint",
-        "operationId": "clear_unit_risk_constraint",
-        "parameters": [
-          {
-            "name": "unit_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Unit Id"
-            }
-          },
-          {
-            "name": "workflow_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Workflow Id"
-            }
-          },
-          {
-            "name": "entry_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Entry Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Unit"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "正文无法解析",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "仅允许本机同源请求",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "身份不存在",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "405": {
-            "description": "请求方法不支持",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "状态或修订冲突",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "输入或证据不合法",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "读取失败或提交结果未知",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem-Output"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/workbench/units/{unit_id}/reset": {
+    "/api/workbench/units/{unit_id}/resume": {
       "post": {
         "tags": [
           "P05"
         ],
-        "summary": "Reset Simulation",
-        "operationId": "reset_simulation",
+        "summary": "Resume Simulation",
+        "operationId": "resume_simulation",
         "parameters": [
           {
             "name": "unit_id",
@@ -11730,7 +11476,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ResetSimulation"
+                "$ref": "#/components/schemas/CurrentCycle"
               }
             }
           }
@@ -16961,7 +16707,6 @@
             "type": "string",
             "enum": [
               "market",
-              "market_breadth",
               "source",
               "watchlist",
               "unit",
@@ -17346,7 +17091,7 @@
                 "type": "null"
               }
             ],
-            "description": "单股试算目标证券或参考指数；纯市场广度公式可省略"
+            "description": "单股试算目标证券或参考指数"
           },
           "position": {
             "anyOf": [
@@ -17636,8 +17381,10 @@
         "enum": [
           "fixed_shares",
           "fixed_amount",
+          "available_cash_pct",
           "total_assets_pct",
-          "equal_batch"
+          "equal_batch",
+          "remaining_quota"
         ]
       },
       "CancelActionOutcome": {
@@ -18161,11 +17908,6 @@
             "type": "array",
             "title": "Fields",
             "description": "按顺序求值的命名字段与多输出公式列表，至少一项"
-          },
-          "flow_mode": {
-            "$ref": "#/components/schemas/FlowMode",
-            "description": "节点运行模式：stocks 处理股票集合（默认），control 无股票输入的纯控制流",
-            "default": "stocks"
           }
         },
         "additionalProperties": false,
@@ -18192,11 +17934,6 @@
             "type": "array",
             "title": "Fields",
             "description": "按顺序求值的命名字段与多输出公式列表，至少一项"
-          },
-          "flow_mode": {
-            "$ref": "#/components/schemas/FlowMode",
-            "description": "节点运行模式：stocks 处理股票集合（默认），control 无股票输入的纯控制流",
-            "default": "stocks"
           }
         },
         "additionalProperties": false,
@@ -18756,43 +18493,6 @@
             ],
             "title": "Max Single Position Pct",
             "description": "可选单股最大仓位比例（0 < pct <= 1，如 0.30 表示 30%）；为空表示不限"
-          },
-          "max_total_position_pct": {
-            "anyOf": [
-              {
-                "type": "number",
-                "maximum": 1.0,
-                "exclusiveMinimum": 0.0
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "title": "Max Total Position Pct",
-            "description": "永久总仓位硬顶（0 < pct <= 1，如 0.80 表示 80%）；默认 1.0 表示 100%",
-            "default": "1"
-          },
-          "default_trading_mode": {
-            "$ref": "#/components/schemas/TradingMode",
-            "description": "跨日自动回落或无有效约束/覆写时的日初默认交易模式",
-            "default": "allow_all"
-          },
-          "default_total_position_pct": {
-            "anyOf": [
-              {
-                "type": "number",
-                "maximum": 1.0,
-                "exclusiveMinimum": 0.0
-              },
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Default Total Position Pct",
-            "description": "日初默认总仓位上限（0 < pct <= 最大总仓位）；为空表示沿用最大总仓位"
           }
         },
         "additionalProperties": false,
@@ -18803,7 +18503,7 @@
           "max_holdings"
         ],
         "title": "CreateUnit",
-        "description": "新建单元时指定最大持股数、可选单股最大仓位上限以及整体风控默认值。"
+        "description": "新建单元时指定最大持股数与可选单股最大仓位上限。"
       },
       "CreateWatchlistRequest": {
         "properties": {
@@ -18826,6 +18526,23 @@
         ],
         "title": "CreateWatchlistRequest",
         "description": "创建具名股票池的请求体。"
+      },
+      "CurrentCycle": {
+        "properties": {
+          "cycle_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Cycle Id",
+            "description": "当前模拟周期身份"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "cycle_id"
+        ],
+        "title": "CurrentCycle",
+        "description": "绑定用户正在操作的模拟周期，防止过期页面修改新周期。"
       },
       "DailySchedule": {
         "properties": {
@@ -19101,15 +18818,6 @@
             "description": "本次试运行撤单节点匹配到的预览撤单明细（不发送真实撤单）",
             "default": []
           },
-          "preview_unit_risks": {
-            "items": {
-              "$ref": "#/components/schemas/UnitRiskAction"
-            },
-            "type": "array",
-            "title": "Preview Unit Risks",
-            "description": "本次试运行单元控仓节点拟写入的约束与预计合成生效状态（不落盘）",
-            "default": []
-          },
           "ephemeral_state_updated": {
             "type": "boolean",
             "title": "Ephemeral State Updated",
@@ -19142,7 +18850,7 @@
           },
           "event_type": {
             "$ref": "#/components/schemas/EntryEventKind",
-            "description": "事件类型：watchlist_event、order_event 或 unit_risk_event"
+            "description": "事件类型：watchlist_event 或 order_event"
           },
           "event_time": {
             "type": "string",
@@ -19171,7 +18879,7 @@
                 "type": "null"
               }
             ],
-            "description": "股票池变化事件样本事实；其他事件为空"
+            "description": "股票池变化事件样本事实；委托事件为空"
           },
           "order_event": {
             "anyOf": [
@@ -19182,18 +18890,7 @@
                 "type": "null"
               }
             ],
-            "description": "委托成交或终结事件样本事实；其他事件为空"
-          },
-          "unit_risk_event": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/UnitRiskEventFacts-Output"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "单元风控变化事件样本事实；其他事件为空"
+            "description": "委托成交或终结事件样本事实；股票池事件为空"
           }
         },
         "additionalProperties": false,
@@ -19260,17 +18957,6 @@
               }
             ],
             "description": "委托成交或终结事件样本载荷"
-          },
-          "unit_risk_event": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/UnitRiskEventFacts-Input"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "单元风控变化事件样本载荷"
           }
         },
         "additionalProperties": false,
@@ -19762,7 +19448,7 @@
           },
           "event_type": {
             "$ref": "#/components/schemas/EntryEventKind",
-            "description": "事件大类：watchlist_event、order_event 或 unit_risk_event"
+            "description": "事件大类：watchlist_event 或 order_event"
           },
           "status": {
             "$ref": "#/components/schemas/EntryEventStatus",
@@ -19881,17 +19567,6 @@
               }
             ],
             "description": "委托事件原始事实"
-          },
-          "unit_risk_event": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/UnitRiskEventFacts-Output"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "单元风控变化事件原始事实"
           }
         },
         "additionalProperties": false,
@@ -19913,8 +19588,7 @@
         "type": "string",
         "enum": [
           "watchlist_event",
-          "order_event",
-          "unit_risk_event"
+          "order_event"
         ]
       },
       "EntryEventStatus": {
@@ -20112,9 +19786,6 @@
           },
           {
             "$ref": "#/components/schemas/OrderEventSchedule"
-          },
-          {
-            "$ref": "#/components/schemas/UnitRiskEventSchedule"
           }
         ],
         "discriminator": {
@@ -20124,7 +19795,6 @@
             "interval": "#/components/schemas/IntervalSchedule",
             "manual": "#/components/schemas/ManualSchedule",
             "order_event": "#/components/schemas/OrderEventSchedule",
-            "unit_risk_event": "#/components/schemas/UnitRiskEventSchedule",
             "watchlist_event": "#/components/schemas/WatchlistEventSchedule"
           }
         }
@@ -20481,14 +20151,6 @@
             "title": "Market",
             "description": "行情与证券资料字段"
           },
-          "market_breadth": {
-            "items": {
-              "$ref": "#/components/schemas/StaticFieldItem"
-            },
-            "type": "array",
-            "title": "Market Breadth",
-            "description": "全市场广度统计字段"
-          },
           "source": {
             "items": {
               "$ref": "#/components/schemas/StaticFieldItem"
@@ -20566,7 +20228,6 @@
         "type": "object",
         "required": [
           "market",
-          "market_breadth",
           "source",
           "watchlist",
           "unit",
@@ -20637,7 +20298,6 @@
         "type": "string",
         "enum": [
           "market",
-          "market_breadth",
           "source",
           "watchlist",
           "watchlist_field",
@@ -21087,13 +20747,6 @@
         "title": "FillRecord",
         "description": "面向全局成交记录与总览最近成交的已入账成交视图；合并成交明细、原单、计划、批次与账本费用，不混入实盘外部人工成交。"
       },
-      "FlowMode": {
-        "type": "string",
-        "enum": [
-          "stocks",
-          "control"
-        ]
-      },
       "FormulaFieldItem": {
         "properties": {
           "name": {
@@ -21107,8 +20760,7 @@
               "history",
               "position",
               "facts",
-              "extension",
-              "market_breadth"
+              "extension"
             ],
             "title": "Group",
             "description": "字段分组"
@@ -21226,11 +20878,6 @@
             "title": "Minimum Bars",
             "description": "默认参数下所需的最低 K 线或事件回看根数",
             "default": 0
-          },
-          "breadth_only": {
-            "type": "boolean",
-            "title": "Breadth Only",
-            "description": "是否仅依赖市场广度，可不指定证券试算"
           }
         },
         "additionalProperties": false,
@@ -21301,14 +20948,6 @@
             "type": "array",
             "title": "Event Fields",
             "description": "逐日事件序列字段名"
-          },
-          "breadth_fields": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Breadth Fields",
-            "description": "全市场广度字段名"
           },
           "dynainfo_codes": {
             "items": {
@@ -21391,7 +21030,6 @@
           "fact_symbols",
           "position",
           "event_fields",
-          "breadth_fields",
           "dynainfo_codes",
           "finance_codes",
           "arity",
@@ -22459,17 +22097,6 @@
             ],
             "description": "来自委托事件入口携带的冻结成交或终结事实，供下游引用事件字段"
           },
-          "unit_risk_event": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/UnitRiskEventFacts-Output"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "来自单元风控变化入口携带的冻结收紧与超仓事实，供下游引用事件字段"
-          },
           "open_orders": {
             "items": {
               "$ref": "#/components/schemas/MemberOpenOrder"
@@ -22999,17 +22626,6 @@
             ],
             "description": "成员携带的冻结委托事件事实"
           },
-          "unit_risk_event": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/UnitRiskEventFacts-Output"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "成员携带的冻结单元风控变化事件事实"
-          },
           "open_orders": {
             "items": {
               "$ref": "#/components/schemas/MemberOpenOrder"
@@ -23224,9 +22840,6 @@
           },
           {
             "$ref": "#/components/schemas/CancelNode"
-          },
-          {
-            "$ref": "#/components/schemas/UnitRiskNode-Input"
           }
         ]
       },
@@ -23273,9 +22886,6 @@
           },
           {
             "$ref": "#/components/schemas/CancelNode"
-          },
-          {
-            "$ref": "#/components/schemas/UnitRiskNode-Output"
           }
         ]
       },
@@ -23393,15 +23003,6 @@
             "title": "Set Stats",
             "description": "本节点求值产生的集合统计汇总（含有效样本数、缺失数与分母）",
             "default": []
-          },
-          "unit_risk_actions": {
-            "items": {
-              "$ref": "#/components/schemas/UnitRiskAction"
-            },
-            "type": "array",
-            "title": "Unit Risk Actions",
-            "description": "单元控仓节点针对各目标单元产生的执行或预览记录",
-            "default": []
           }
         },
         "additionalProperties": false,
@@ -23444,8 +23045,7 @@
                 "daily",
                 "interval",
                 "watchlist_event",
-                "order_event",
-                "unit_risk_event"
+                "order_event"
               ]
             },
             "type": "object",
@@ -30813,7 +30413,6 @@
           "running",
           "succeeded",
           "partial",
-          "skipped",
           "disabled",
           "read_failed",
           "not_computable",
@@ -30915,13 +30514,6 @@
         "title": "Revision",
         "description": "保存后的整图依据；轮次固定此身份。"
       },
-      "RiskConstraintValidity": {
-        "type": "string",
-        "enum": [
-          "trading_day",
-          "permanent"
-        ]
-      },
       "RouteDiagnosticKind": {
         "type": "string",
         "enum": [
@@ -30976,11 +30568,6 @@
             "title": "Unit Ids",
             "description": "可选显式指定的交易单元列表，用于在普通股票集合上按各单元持仓或空仓分别判断",
             "default": []
-          },
-          "flow_mode": {
-            "$ref": "#/components/schemas/FlowMode",
-            "description": "节点运行模式：stocks 逐股分流（默认），control 无股票输入的纯控制流门控",
-            "default": "stocks"
           }
         },
         "additionalProperties": false,
@@ -31038,11 +30625,6 @@
             "title": "Unit Ids",
             "description": "可选显式指定的交易单元列表，用于在普通股票集合上按各单元持仓或空仓分别判断",
             "default": []
-          },
-          "flow_mode": {
-            "$ref": "#/components/schemas/FlowMode",
-            "description": "节点运行模式：stocks 逐股分流（默认），control 无股票输入的纯控制流门控",
-            "default": "stocks"
           }
         },
         "additionalProperties": false,
@@ -32245,54 +31827,6 @@
         "title": "SetStatValue",
         "description": "面向当前节点输入集合的统计值；数值统计按有效样本计算，条件占比以明确判断数为分母，空集数量为零，无有效样本或零分母不可计算。"
       },
-      "SetUnitRiskOverride": {
-        "properties": {
-          "trading_mode": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/TradingMode"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "人工设定的交易模式；为空表示沿用日初默认交易模式"
-          },
-          "total_position_pct": {
-            "anyOf": [
-              {
-                "type": "number",
-                "maximum": 1.0,
-                "exclusiveMinimum": 0.0
-              },
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Total Position Pct",
-            "description": "人工设定的总仓位上限（0 < pct <= 1，合成时受最大总仓位封顶）；为空表示沿用日初默认上限"
-          },
-          "locked_today": {
-            "type": "boolean",
-            "title": "Locked Today",
-            "description": "是否锁定至当日收盘；锁定时屏蔽自动控仓写入，次交易日自动解除",
-            "default": true
-          },
-          "note": {
-            "type": "string",
-            "title": "Note",
-            "description": "可选的人工修改备注说明",
-            "default": ""
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "title": "SetUnitRiskOverride",
-        "description": "盘中人工覆写交易单元风控状态的请求正文。"
-      },
       "ShortagePolicy": {
         "type": "string",
         "enum": [
@@ -32977,7 +32511,6 @@
             "type": "string",
             "enum": [
               "market",
-              "market_breadth",
               "source",
               "watchlist",
               "unit",
@@ -33882,7 +33415,7 @@
         "properties": {
           "mode": {
             "$ref": "#/components/schemas/TradeSizingMode",
-            "description": "数量方式：买入支持 fixed_shares/fixed_amount/total_assets_pct/equal_batch；卖出支持 all/fixed_shares/fixed_amount/position_pct/sellable_pct；调仓支持 target_shares/target_value/target_weight_pct/equal_weight_batch"
+            "description": "数量方式：买入支持 fixed_shares/fixed_amount/available_cash_pct/total_assets_pct/equal_batch/remaining_quota；卖出支持 all/fixed_shares/fixed_amount/position_pct/sellable_pct；调仓支持 target_shares/target_value/target_weight_pct/equal_weight_batch"
           },
           "value": {
             "anyOf": [
@@ -33893,7 +33426,7 @@
                 "type": "null"
               }
             ],
-            "description": "数量、金额或比例值来源（固定值、字段、表达式或公式输出）；all 为空"
+            "description": "数量、金额或比例值来源（固定值、字段、表达式或公式输出）；all 与 remaining_quota 为空"
           },
           "direction": {
             "$ref": "#/components/schemas/RebalanceDirection",
@@ -33929,7 +33462,7 @@
         "properties": {
           "mode": {
             "$ref": "#/components/schemas/TradeSizingMode",
-            "description": "数量方式：买入支持 fixed_shares/fixed_amount/total_assets_pct/equal_batch；卖出支持 all/fixed_shares/fixed_amount/position_pct/sellable_pct；调仓支持 target_shares/target_value/target_weight_pct/equal_weight_batch"
+            "description": "数量方式：买入支持 fixed_shares/fixed_amount/available_cash_pct/total_assets_pct/equal_batch/remaining_quota；卖出支持 all/fixed_shares/fixed_amount/position_pct/sellable_pct；调仓支持 target_shares/target_value/target_weight_pct/equal_weight_batch"
           },
           "value": {
             "anyOf": [
@@ -33940,7 +33473,7 @@
                 "type": "null"
               }
             ],
-            "description": "数量、金额或比例值来源（固定值、字段、表达式或公式输出）；all 为空"
+            "description": "数量、金额或比例值来源（固定值、字段、表达式或公式输出）；all 与 remaining_quota 为空"
           },
           "direction": {
             "$ref": "#/components/schemas/RebalanceDirection",
@@ -33997,14 +33530,6 @@
         "enum": [
           "live",
           "simulated"
-        ]
-      },
-      "TradingMode": {
-        "type": "string",
-        "enum": [
-          "allow_all",
-          "reduce_only",
-          "paused"
         ]
       },
       "Trigger": {
@@ -34216,47 +33741,11 @@
             "title": "Cycle Id",
             "description": "当前模拟周期身份，实盘为空"
           },
-          "effective_trading_mode": {
-            "$ref": "#/components/schemas/TradingMode",
-            "description": "合成后的当前生效交易模式",
-            "default": "allow_all"
-          },
-          "effective_total_position_pct": {
-            "type": "string",
-            "title": "Effective Total Position Pct",
-            "description": "合成后的当前生效总仓位上限（0 < pct <= 1）",
-            "default": "1"
-          },
-          "manual_override": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/UnitManualRiskOverride"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "当日有效的人工风控覆写；跨交易日或未设置时为空"
-          },
-          "risk_constraints": {
-            "items": {
-              "$ref": "#/components/schemas/UnitRiskConstraint"
-            },
-            "type": "array",
-            "title": "Risk Constraints",
-            "description": "当前生效的各触发入口风控约束列表",
-            "default": []
-          },
-          "risk_metrics": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/UnitRiskMetrics"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "基于尽力实时报价估算的仓位与可增持预算指标；未做估值计算时为空"
+          "submission_paused": {
+            "type": "boolean",
+            "title": "Submission Paused",
+            "description": "重置后暂停本单元新委托，直至主动恢复",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -34330,39 +33819,6 @@
             ],
             "title": "Max Single Position Pct",
             "description": "可选单股最大仓位比例（0 < pct <= 1，例如 0.30 表示 30%）；为空表示不限"
-          },
-          "max_total_position_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "title": "Max Total Position Pct",
-            "description": "永久总仓位硬顶（0 < pct <= 1，例如 0.80 表示 80%）；默认 1.0 表示 100%",
-            "default": "1"
-          },
-          "default_trading_mode": {
-            "$ref": "#/components/schemas/TradingMode",
-            "description": "跨日自动回落或无有效约束/覆写时的日初默认交易模式",
-            "default": "allow_all"
-          },
-          "default_total_position_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Default Total Position Pct",
-            "description": "日初默认总仓位上限（0 < pct <= 最大总仓位）；为空表示沿用最大总仓位"
           }
         },
         "additionalProperties": false,
@@ -34372,7 +33828,7 @@
           "max_holdings"
         ],
         "title": "UnitConfig",
-        "description": "交易单元永久风控配置：持股名额按不同证券计；可选单股最大仓位上限仅约束主动增持；\n最大总仓位为永久硬顶（默认 100%），日初默认状态用于跨交易日回落。"
+        "description": "持股名额按不同证券计；可选单股最大仓位上限（0 到 1 之间比例，如 0.30 表示 30%）仅约束主动增持。"
       },
       "UnitConfig-Output": {
         "properties": {
@@ -34395,29 +33851,6 @@
             ],
             "title": "Max Single Position Pct",
             "description": "可选单股最大仓位比例（0 < pct <= 1，例如 0.30 表示 30%）；为空表示不限"
-          },
-          "max_total_position_pct": {
-            "type": "string",
-            "title": "Max Total Position Pct",
-            "description": "永久总仓位硬顶（0 < pct <= 1，例如 0.80 表示 80%）；默认 1.0 表示 100%",
-            "default": "1"
-          },
-          "default_trading_mode": {
-            "$ref": "#/components/schemas/TradingMode",
-            "description": "跨日自动回落或无有效约束/覆写时的日初默认交易模式",
-            "default": "allow_all"
-          },
-          "default_total_position_pct": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Default Total Position Pct",
-            "description": "日初默认总仓位上限（0 < pct <= 最大总仓位）；为空表示沿用最大总仓位"
           }
         },
         "additionalProperties": false,
@@ -34427,837 +33860,7 @@
           "max_holdings"
         ],
         "title": "UnitConfig",
-        "description": "交易单元永久风控配置：持股名额按不同证券计；可选单股最大仓位上限仅约束主动增持；\n最大总仓位为永久硬顶（默认 100%），日初默认状态用于跨交易日回落。"
-      },
-      "UnitManualRiskOverride": {
-        "properties": {
-          "trading_mode": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/TradingMode"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "人工设定的交易模式；为空表示沿用日初默认交易模式"
-          },
-          "total_position_pct": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Total Position Pct",
-            "description": "人工设定的总仓位上限（0 < pct <= 1，合成时受最大总仓位封顶）；为空表示沿用日初默认上限"
-          },
-          "trading_date": {
-            "type": "string",
-            "format": "date",
-            "title": "Trading Date",
-            "description": "该人工覆写所属的北京时间交易日"
-          },
-          "locked_today": {
-            "type": "boolean",
-            "title": "Locked Today",
-            "description": "是否锁定至当日收盘；锁定时屏蔽自动控仓写入"
-          },
-          "updated_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Updated At",
-            "description": "最近一次人工修改时间"
-          },
-          "note": {
-            "type": "string",
-            "title": "Note",
-            "description": "人工修改备注说明",
-            "default": ""
-          },
-          "until_cleared": {
-            "type": "boolean",
-            "title": "Until Cleared",
-            "description": "是否持续锁定至人工解除或重新设定"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "trading_mode",
-          "total_position_pct",
-          "trading_date",
-          "locked_today",
-          "updated_at"
-        ],
-        "title": "UnitManualRiskOverride",
-        "description": "盘中人工风控覆写当日有效；模拟重置产生的暂停锁定持续至用户主动恢复。"
-      },
-      "UnitRiskAction": {
-        "properties": {
-          "node_id": {
-            "type": "string",
-            "title": "Node Id",
-            "description": "来源单元控仓节点标识"
-          },
-          "unit_id": {
-            "type": "string",
-            "title": "Unit Id",
-            "description": "目标交易单元标识"
-          },
-          "environment": {
-            "$ref": "#/components/schemas/TradingEnvironment",
-            "description": "目标交易单元环境：live 或 simulated"
-          },
-          "outcome": {
-            "$ref": "#/components/schemas/UnitRiskOutcome",
-            "description": "处理结果：applied 已生效、preview 仅预览未落盘、locked 当日人工锁定未覆盖、skipped 跳过、error 求值失败保留原约束"
-          },
-          "trading_mode": {
-            "$ref": "#/components/schemas/TradingMode",
-            "description": "拟写入或合并后的交易模式"
-          },
-          "total_position_pct": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Total Position Pct",
-            "description": "拟写入或合并后的总仓位上限（0 < pct <= 1）；为空表示不额外收紧上限"
-          },
-          "validity": {
-            "$ref": "#/components/schemas/RiskConstraintValidity",
-            "description": "拟写入或合并后的约束有效期",
-            "default": "trading_day"
-          },
-          "previous_effective_mode": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/TradingMode"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "执行前的单元生效交易模式"
-          },
-          "previous_effective_cap": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Previous Effective Cap",
-            "description": "执行前的单元生效总仓位上限"
-          },
-          "effective_trading_mode": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/TradingMode"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "写入或预计合成后的生效交易模式"
-          },
-          "effective_total_position_pct": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Effective Total Position Pct",
-            "description": "写入或预计合成后的生效总仓位上限"
-          },
-          "authorized": {
-            "type": "boolean",
-            "title": "Authorized",
-            "description": "目标环境交易许可是否开启",
-            "default": false
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reason",
-            "description": "预览、锁定、跳过或失败原因说明"
-          },
-          "label": {
-            "type": "string",
-            "title": "Label",
-            "description": "约束备注标签",
-            "default": ""
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "node_id",
-          "unit_id",
-          "environment",
-          "outcome",
-          "trading_mode"
-        ],
-        "title": "UnitRiskAction",
-        "description": "单元控仓节点针对单个目标交易单元产生的执行或预览记录。"
-      },
-      "UnitRiskConstraint": {
-        "properties": {
-          "unit_id": {
-            "type": "string",
-            "title": "Unit Id",
-            "description": "受约束的交易单元身份"
-          },
-          "workflow_id": {
-            "type": "string",
-            "title": "Workflow Id",
-            "description": "来源工作流身份"
-          },
-          "entry_id": {
-            "type": "string",
-            "title": "Entry Id",
-            "description": "来源触发入口身份"
-          },
-          "trading_mode": {
-            "$ref": "#/components/schemas/TradingMode",
-            "description": "本入口要求的交易模式"
-          },
-          "total_position_pct": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Total Position Pct",
-            "description": "本入口要求的总仓位上限（0 < pct <= 1）；为空表示不额外收紧仓位上限"
-          },
-          "validity": {
-            "$ref": "#/components/schemas/RiskConstraintValidity",
-            "description": "有效期：trading_day 仅当日有效，permanent 持续有效"
-          },
-          "trading_date": {
-            "type": "string",
-            "format": "date",
-            "title": "Trading Date",
-            "description": "写入时所属的北京时间交易日"
-          },
-          "run_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Run Id",
-            "description": "产生本次约束的工作流轮次身份"
-          },
-          "updated_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Updated At",
-            "description": "约束更新时间"
-          },
-          "label": {
-            "type": "string",
-            "title": "Label",
-            "description": "面向用户的来源说明或标签",
-            "default": ""
-          },
-          "permanent_mode": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/TradingMode"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "混合有效期约束次日起保留的模式"
-          },
-          "permanent_cap": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Permanent Cap",
-            "description": "混合有效期约束次日起保留的上限"
-          },
-          "permanent_label": {
-            "type": "string",
-            "title": "Permanent Label",
-            "description": "混合有效期约束次日起保留的标签"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "unit_id",
-          "workflow_id",
-          "entry_id",
-          "trading_mode",
-          "total_position_pct",
-          "validity",
-          "trading_date",
-          "run_id",
-          "updated_at"
-        ],
-        "title": "UnitRiskConstraint",
-        "description": "由某个工作流触发入口写入交易单元的风控约束；同一入口按轮次替换，不同入口取最严合成。"
-      },
-      "UnitRiskEventChangeKind": {
-        "type": "string",
-        "enum": [
-          "mode_tightened",
-          "cap_lowered",
-          "any_tightening"
-        ]
-      },
-      "UnitRiskEventFacts-Input": {
-        "properties": {
-          "unit_id": {
-            "type": "string",
-            "title": "Unit Id",
-            "description": "发生风控收紧的目标交易单元标识"
-          },
-          "change_kind": {
-            "$ref": "#/components/schemas/UnitRiskEventChangeKind",
-            "description": "本次收紧类型：mode_tightened 仅模式变严、cap_lowered 仅上限下调、any_tightening 同时收紧"
-          },
-          "previous_trading_mode": {
-            "$ref": "#/components/schemas/TradingMode",
-            "description": "变化前生效交易模式"
-          },
-          "new_trading_mode": {
-            "$ref": "#/components/schemas/TradingMode",
-            "description": "变化后生效交易模式"
-          },
-          "previous_total_position_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "title": "Previous Total Position Pct",
-            "description": "变化前生效总仓位上限（0..1 比例口径）"
-          },
-          "new_total_position_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "title": "New Total Position Pct",
-            "description": "变化后生效总仓位上限（0..1 比例口径）"
-          },
-          "event_time": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Event Time",
-            "description": "风控状态收紧生效的原始时刻"
-          },
-          "current_total_position_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Current Total Position Pct",
-            "description": "当前总仓位（持仓市值 / 单元总资产，0..1 比例口径）；缺估值或总资产非正时为空"
-          },
-          "overweight_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Overweight Pct",
-            "description": "超仓比例（max(0, 当前总仓位 - 新上限)，0..1 比例口径）；当前总仓位不可计算时为空"
-          },
-          "overweight_amount": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Overweight Amount",
-            "description": "超仓金额（max(0, 持仓市值 - 单元总资产 * 新上限)，元）；缺估值或总资产非正时为空"
-          },
-          "source_workflow_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source Workflow Id",
-            "description": "引发变更的工作流标识；人工或配置变更时为空"
-          },
-          "source_entry_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source Entry Id",
-            "description": "引发变更的入口标识；人工或配置变更时为空"
-          },
-          "source_run_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source Run Id",
-            "description": "引发变更的轮次标识；人工或配置变更时为空"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "unit_id",
-          "change_kind",
-          "previous_trading_mode",
-          "new_trading_mode",
-          "previous_total_position_pct",
-          "new_total_position_pct",
-          "event_time"
-        ],
-        "title": "UnitRiskEventFacts",
-        "description": "交易单元最终生效风控状态收紧时固定下来的变化与超仓事实。\n交易模式在表达式与条件比较中以严格度数值编码（allow_all=0、reduce_only=1、paused=2），\n仓位比例为 0..1 小数口径，超仓金额单位为元。"
-      },
-      "UnitRiskEventFacts-Output": {
-        "properties": {
-          "unit_id": {
-            "type": "string",
-            "title": "Unit Id",
-            "description": "发生风控收紧的目标交易单元标识"
-          },
-          "change_kind": {
-            "$ref": "#/components/schemas/UnitRiskEventChangeKind",
-            "description": "本次收紧类型：mode_tightened 仅模式变严、cap_lowered 仅上限下调、any_tightening 同时收紧"
-          },
-          "previous_trading_mode": {
-            "$ref": "#/components/schemas/TradingMode",
-            "description": "变化前生效交易模式"
-          },
-          "new_trading_mode": {
-            "$ref": "#/components/schemas/TradingMode",
-            "description": "变化后生效交易模式"
-          },
-          "previous_total_position_pct": {
-            "type": "string",
-            "title": "Previous Total Position Pct",
-            "description": "变化前生效总仓位上限（0..1 比例口径）"
-          },
-          "new_total_position_pct": {
-            "type": "string",
-            "title": "New Total Position Pct",
-            "description": "变化后生效总仓位上限（0..1 比例口径）"
-          },
-          "event_time": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Event Time",
-            "description": "风控状态收紧生效的原始时刻"
-          },
-          "current_total_position_pct": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Current Total Position Pct",
-            "description": "当前总仓位（持仓市值 / 单元总资产，0..1 比例口径）；缺估值或总资产非正时为空"
-          },
-          "overweight_pct": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Overweight Pct",
-            "description": "超仓比例（max(0, 当前总仓位 - 新上限)，0..1 比例口径）；当前总仓位不可计算时为空"
-          },
-          "overweight_amount": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Overweight Amount",
-            "description": "超仓金额（max(0, 持仓市值 - 单元总资产 * 新上限)，元）；缺估值或总资产非正时为空"
-          },
-          "source_workflow_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source Workflow Id",
-            "description": "引发变更的工作流标识；人工或配置变更时为空"
-          },
-          "source_entry_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source Entry Id",
-            "description": "引发变更的入口标识；人工或配置变更时为空"
-          },
-          "source_run_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source Run Id",
-            "description": "引发变更的轮次标识；人工或配置变更时为空"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "unit_id",
-          "change_kind",
-          "previous_trading_mode",
-          "new_trading_mode",
-          "previous_total_position_pct",
-          "new_total_position_pct",
-          "event_time"
-        ],
-        "title": "UnitRiskEventFacts",
-        "description": "交易单元最终生效风控状态收紧时固定下来的变化与超仓事实。\n交易模式在表达式与条件比较中以严格度数值编码（allow_all=0、reduce_only=1、paused=2），\n仓位比例为 0..1 小数口径，超仓金额单位为元。"
-      },
-      "UnitRiskEventSchedule": {
-        "properties": {
-          "mode": {
-            "type": "string",
-            "const": "unit_risk_event",
-            "title": "Mode",
-            "description": "单元风控变化事件触发"
-          },
-          "unit_ids": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Unit Ids",
-            "description": "监听的交易单元标识列表，至少选择一个交易单元",
-            "default": []
-          },
-          "change_kind": {
-            "$ref": "#/components/schemas/UnitRiskEventChangeKind",
-            "description": "收紧触发条件：mode_tightened 模式变严、cap_lowered 上限下调、any_tightening 任一收紧",
-            "default": "any_tightening"
-          },
-          "only_when_overweight": {
-            "type": "boolean",
-            "title": "Only When Overweight",
-            "description": "是否仅在目标单元当前总仓位高于新上限时触发；缺持仓估值无法确认超仓时不触发",
-            "default": false
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "mode"
-        ],
-        "title": "UnitRiskEventSchedule",
-        "description": "监听目标交易单元最终生效风控状态的收紧变化（模式变严或总仓位上限下调）；\n单一来源变更但未改变最终生效结果时不触发，触发轮次输出目标单元当前持仓集合与变化/超仓事实。"
-      },
-      "UnitRiskMetrics": {
-        "properties": {
-          "market_value": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Market Value",
-            "description": "当前持仓市值（元）；任一持仓缺有效估值时为空"
-          },
-          "total_assets": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Total Assets",
-            "description": "单元总资产（现金 + 持仓市值，元）；缺有效估值时为空"
-          },
-          "current_position_pct": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Current Position Pct",
-            "description": "当前总仓位（持仓市值 / 单元总资产）；缺有效估值或总资产为 0 时为空"
-          },
-          "position_with_open_orders_pct": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Position With Open Orders Pct",
-            "description": "含在途总仓位（(持仓市值 + 买入资金预占) / 单元总资产）；缺有效估值或总资产为 0 时为空"
-          },
-          "incrementable_budget": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Incrementable Budget",
-            "description": "可增持预算（元）；上限为 100% 时恒等于可用资金，低于 100% 且缺估值时为空"
-          },
-          "overweight_pct": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Overweight Pct",
-            "description": "超仓比例（max(0, 当前总仓位 - 生效总仓位上限)）；当前总仓位不可计算时为空"
-          },
-          "valuation_reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Valuation Reason",
-            "description": "持仓估值缺失原因；估值完整时为空"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "market_value",
-          "total_assets",
-          "current_position_pct",
-          "position_with_open_orders_pct",
-          "incrementable_budget",
-          "overweight_pct"
-        ],
-        "title": "UnitRiskMetrics",
-        "description": "交易单元实时估值与风控指标快照；金额单位为元，比例为 0..1 小数。\n生效总仓位上限为 100% 时，可增持预算恒等于单元可用资金（cash - reserved_cash），不依赖持仓估值。"
-      },
-      "UnitRiskNode-Input": {
-        "properties": {
-          "kind": {
-            "type": "string",
-            "const": "unit_risk",
-            "title": "Kind",
-            "description": "单元控仓动作节点类型标记"
-          },
-          "unit_ids": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Unit Ids",
-            "description": "目标交易单元标识列表，至少选择一个",
-            "default": []
-          },
-          "trading_mode": {
-            "$ref": "#/components/schemas/TradingMode",
-            "description": "目标交易模式：allow_all 允许买卖、reduce_only 只减不增、paused 暂停委托",
-            "default": "allow_all"
-          },
-          "total_position_pct": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ValueSpec-Input"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "可选总仓位上限（0 < pct <= 1，支持固定值、字段、表达式或公式输出）；为空表示不额外收紧上限"
-          },
-          "validity": {
-            "$ref": "#/components/schemas/RiskConstraintValidity",
-            "description": "约束有效期：trading_day 仅当日有效（默认），permanent 持续有效",
-            "default": "trading_day"
-          },
-          "label": {
-            "type": "string",
-            "title": "Label",
-            "description": "可选约束备注标签，便于在单元管理页追溯来源",
-            "default": ""
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "kind"
-        ],
-        "title": "UnitRiskNode",
-        "description": "单元控仓动作节点；按触发入口（workflow_id + entry_id）写入目标交易单元风控约束。\n同入口单轮并行激活多路写同一单元时先取严合成再整体替换该入口此前约束；不同入口各自保留并取最严生效。"
-      },
-      "UnitRiskNode-Output": {
-        "properties": {
-          "kind": {
-            "type": "string",
-            "const": "unit_risk",
-            "title": "Kind",
-            "description": "单元控仓动作节点类型标记"
-          },
-          "unit_ids": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Unit Ids",
-            "description": "目标交易单元标识列表，至少选择一个",
-            "default": []
-          },
-          "trading_mode": {
-            "$ref": "#/components/schemas/TradingMode",
-            "description": "目标交易模式：allow_all 允许买卖、reduce_only 只减不增、paused 暂停委托",
-            "default": "allow_all"
-          },
-          "total_position_pct": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ValueSpec-Output"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "可选总仓位上限（0 < pct <= 1，支持固定值、字段、表达式或公式输出）；为空表示不额外收紧上限"
-          },
-          "validity": {
-            "$ref": "#/components/schemas/RiskConstraintValidity",
-            "description": "约束有效期：trading_day 仅当日有效（默认），permanent 持续有效",
-            "default": "trading_day"
-          },
-          "label": {
-            "type": "string",
-            "title": "Label",
-            "description": "可选约束备注标签，便于在单元管理页追溯来源",
-            "default": ""
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "kind"
-        ],
-        "title": "UnitRiskNode",
-        "description": "单元控仓动作节点；按触发入口（workflow_id + entry_id）写入目标交易单元风控约束。\n同入口单轮并行激活多路写同一单元时先取严合成再整体替换该入口此前约束；不同入口各自保留并取最严生效。"
-      },
-      "UnitRiskOutcome": {
-        "type": "string",
-        "enum": [
-          "applied",
-          "preview",
-          "locked",
-          "skipped",
-          "error"
-        ]
+        "description": "持股名额按不同证券计；可选单股最大仓位上限（0 到 1 之间比例，如 0.30 表示 30%）仅约束主动增持。"
       },
       "UnitTradeTrace": {
         "properties": {

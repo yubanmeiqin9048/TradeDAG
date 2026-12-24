@@ -70,7 +70,6 @@ def assemble(
         store=PortfolioStore(),
         unit_references=references,
         end_simulation_cycle=lambda tx, uid, cycle: execution.end_simulation_cycle(tx, uid, cycle),
-        on_unit_risk_mode_changed=lambda tx, uid, mode: execution.invalidate_unsent_for_unit(tx, uid, mode),
     )
     account = AccountService(uow, ledger, clock, store=AccountStore())
     readiness = AccountReadiness(account, clock)

@@ -34,7 +34,7 @@ const WATCHLISTS: Watchlist[] = [
 const UNITS: Unit[] = [
   {
     unit_id: "u-live",
-    config: { name: "实盘主单元", max_holdings: 5, max_single_position_pct: null, max_total_position_pct: "1", default_trading_mode: "allow_all", default_total_position_pct: null },
+    config: { name: "实盘主单元", max_holdings: 5, max_single_position_pct: null },
     environment: "live",
     archived: false,
     cash: "100000",
@@ -43,7 +43,7 @@ const UNITS: Unit[] = [
     cycle_id: null,
     fee_rule: null,
     blockers: [],
-    effective_trading_mode: "allow_all", effective_total_position_pct: "1", risk_constraints: [],
+    submission_paused: false,
   },
 ];
 

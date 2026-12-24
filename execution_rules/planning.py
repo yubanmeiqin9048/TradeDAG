@@ -20,16 +20,7 @@ from contracts.data import MarketData, Quote, SecurityFacts
 from contracts.dry_run import DryRunPreviewSkip
 from contracts.execution import Batch, Intent, Plan, TradingTerminal
 from contracts.formulas import ConstantValue
-from contracts.ledger import (
-    MISSING_VALUATION,
-    FeeRule,
-    Ledger,
-    Position,
-    TradingEnvironment,
-    TradingMode,
-    Unit,
-    compute_unit_risk_metrics,
-)
+from contracts.ledger import FeeRule, Ledger, Position, TradingEnvironment, Unit
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
 from contracts.workflows import (
     PricingSourceKind,
@@ -55,7 +46,7 @@ from .rules import (
 
 EXPIRED_REASON = "固定计划已过期"
 PLANNED_REASON = "已规划"
-_ONE = Decimal(1)
+MISSING_VALUATION = "持仓缺少有效估值，无法确定单元总资产"
 type ConflictScope = tuple[Literal["live"]] | tuple[Literal["simulated"], str]
 
 _ACTION_LABEL: dict[TradeAction, str] = {
@@ -90,10 +81,7 @@ def _execution_key(rule: TradeRule) -> tuple[object, ...]:
     )
 
 
-def valuation_price(quote: Quote | None) -> Decimal | None:
-    """
-    从报价提取有效估值价（元）；优先使用有限正值的最新价，否则回退有限正值昨收。
-    """
+def _valuation_price(quote: Quote | None) -> Decimal | None:
     if quote is None:
         return None
     if quote.last is not None and quote.last.is_finite() and quote.last > 0:
@@ -125,22 +113,11 @@ def _describe_intent(intent: Intent, target_shares: int) -> str:
     return f"{intent.node_id}（{_ACTION_LABEL[intent.action]}→目标 {target_shares} 股）"
 
 
-def _budget_message(message: str | None, baseline: _UnitBaseline) -> str | None:
-    if (
-        message is not None
-        and baseline.incrementable_budget is not None
-        and baseline.incrementable_budget < baseline.available_cash
-    ):
-        return message.replace("可用资金", "可增持预算")
-    return message
-
-
 @dataclass(frozen=True)
 class _UnitBaseline:
     unit: Unit
     available_cash: Decimal
     total_assets: Decimal | None
-    incrementable_budget: Decimal | None
     remaining_holding_quota: int
     fee_rule: FeeRule
 
@@ -243,13 +220,10 @@ class Planner:
     ]:
         deadlines: dict[Security, datetime] = {}
         asset_needed_uids: set[str] = set()
-        buy_or_rebalance_uids: set[str] = set()
         for intent in batch.intents:
             if intent.deadline > now:
                 sec = intent.position.security
                 deadlines[sec] = max(deadlines.get(sec, intent.deadline), intent.deadline)
-                if intent.action == "buy" or (intent.action == "rebalance" and intent.sizing.direction != "sell_only"):
-                    buy_or_rebalance_uids.add(intent.position.unit_id)
                 if intent.sizing.mode in _TOTAL_ASSET_SIZING_MODES or (
                     (intent.sizing.min_delta is not None or intent.min_delta_value is not None)
                     and intent.sizing.min_delta_unit == "weight_pct"
@@ -263,13 +237,11 @@ class Planner:
                 valuation_uids = tuple(
                     u.unit_id
                     for u in self.ledger.units(tx, target_uids)
-                    if u.config.max_single_position_pct is not None
-                    or u.unit_id in asset_needed_uids
-                    or (u.effective_total_position_pct < _ONE and u.unit_id in buy_or_rebalance_uids)
+                    if u.config.max_single_position_pct is not None or u.unit_id in asset_needed_uids
                 )
                 if valuation_uids:
                     for pos in self.ledger.positions(tx, valuation_uids):
-                        if pos.shares > 0 and pos.position.security not in deadlines:
+                        if pos.position.security not in deadlines:
                             extra_valuation_secs[pos.position.security] = max_deadline
         inputs: dict[Security, tuple[Quote, SecurityFacts] | Problem] = {}
         for sec, end in deadlines.items():
@@ -396,9 +368,6 @@ class Planner:
 
         baselines: dict[str, _UnitBaseline] = {}
         unit_fee_errors: dict[str, Problem] = {}
-        valuation_prices = {
-            sec: price for sec, quote in valuation_quotes.items() if (price := valuation_price(quote)) is not None
-        }
         for uid in target_unit_ids:
             unit = units.get(uid)
             if unit is None or unit.archived:
@@ -408,12 +377,19 @@ class Planner:
             except Rejected as exc:
                 unit_fee_errors[uid] = exc.problem
                 continue
-            metrics = compute_unit_risk_metrics(unit, unit_positions[uid], valuation_prices)
+            total_assets: Decimal | None = unit.cash
+            for held in unit_positions[uid]:
+                if held.shares == 0:
+                    continue
+                valuation = _valuation_price(valuation_quotes.get(held.position.security))
+                if valuation is None:
+                    total_assets = None
+                    break
+                total_assets += valuation * held.shares
             baselines[uid] = _UnitBaseline(
                 unit=unit,
                 available_cash=max(Decimal(0), unit.cash - unit.reserved_cash),
-                total_assets=metrics.total_assets,
-                incrementable_budget=metrics.incrementable_budget,
+                total_assets=total_assets,
                 remaining_holding_quota=max(0, unit.config.max_holdings - unit.occupied_holding_quota),
                 fee_rule=fee_rule,
             )
@@ -703,7 +679,7 @@ class Planner:
                 resolved_observed_at=intent.pricing_observed_at,
             )
 
-        val_price = valuation_price(data[0])
+        val_price = _valuation_price(data[0])
         fee_fn = lambda amt, rule=baseline.fee_rule: self.ledger.cumulative_fee(rule, "buy", amt)
 
         if intent.action == "buy":
@@ -791,6 +767,10 @@ class Planner:
             if val is None or val <= 0:
                 return None, "买入预算无效或缺失"
             budget = val
+        elif mode == "available_cash_pct":
+            if val is None or val <= 0 or val > 1:
+                return None, "可用资金比例须在 (0, 1] 范围内"
+            budget = baseline.available_cash * val
         elif mode == "total_assets_pct":
             if val is None or val <= 0 or val > 1:
                 return None, "总资产比例须在 (0, 1] 范围内"
@@ -800,16 +780,19 @@ class Planner:
         elif mode == "equal_batch":
             if val is None or val <= 0 or val > 1:
                 return None, "等额分配比例须在 (0, 1] 范围内"
-            if baseline.incrementable_budget is None:
-                return None, MISSING_VALUATION
             divisor = equal_batch_divisors.get((intent.node_id, baseline.unit.unit_id), 1)
-            budget = baseline.incrementable_budget * val / Decimal(divisor)
+            budget = baseline.available_cash * val / Decimal(divisor)
+        elif mode == "remaining_quota":
+            if current_shares > 0:
+                return None, "按剩余名额分配仅用于新开仓，当前已持有该证券"
+            if baseline.remaining_holding_quota <= 0:
+                return None, "交易单元剩余持股名额不足"
+            budget = baseline.available_cash / Decimal(baseline.remaining_holding_quota)
         else:
             return None, "不支持的买入数量方式"
 
         if budget <= 0:
-            label = "可增持预算" if baseline.unit.effective_total_position_pct < _ONE else "可用资金"
-            return None, f"{label}不足以分配买入预算"
+            return None, "可用资金不足以分配买入预算"
         desired = buy_quantity(budget, limit_price, sec, fee_fn)
         if desired <= 0:
             _min, _step, maximum = quantity_rule(sec)
@@ -959,7 +942,7 @@ class Planner:
                     if intent.batch_size is not None and intent.batch_size > 0
                     else equal_weight_divisors.get((intent.node_id, baseline.unit.unit_id), 1)
                 )
-                target_val = baseline.total_assets * baseline.unit.effective_total_position_pct * val / Decimal(divisor)
+                target_val = baseline.total_assets * val / Decimal(divisor)
             else:
                 return None, "不支持的调仓数量方式"
 
@@ -1040,21 +1023,16 @@ class Planner:
         equal_weight_divisors: dict[tuple[str, str], int],
     ) -> tuple[_ConvertedIntent, ...] | None:
         valid_converted: list[_ConvertedIntent] = []
-        mode = baseline.unit.effective_trading_mode
         for item in sources:
-            if mode == "paused":
-                self._record_decision(sink, batch, (item,), "交易单元当前处于暂停委托模式")
-                continue
             conv, skip_reason = self._convert_intent(
                 item, now, baseline, positions, inputs, equal_batch_divisors, equal_weight_divisors
             )
             if conv is None:
                 self._record_decision(sink, batch, (item,), skip_reason or "无法换算交易目标")
-            elif conv.side == "buy" and mode == "reduce_only":
-                self._record_decision(sink, batch, (item,), "交易单元当前处于只减不增模式，禁止买入")
-            elif conv.side == "buy" and (
-                (baseline.unit.config.max_single_position_pct is not None and baseline.total_assets is None)
-                or (baseline.unit.effective_total_position_pct < _ONE and baseline.incrementable_budget is None)
+            elif (
+                conv.side == "buy"
+                and baseline.unit.config.max_single_position_pct is not None
+                and baseline.total_assets is None
             ):
                 self._record_decision(sink, batch, (item,), MISSING_VALUATION)
             else:
@@ -1167,9 +1145,8 @@ class Planner:
             if side == "buy":
                 if lead.current_shares == 0 and baseline.remaining_holding_quota <= 0:
                     raise Rejected(Problem("blocked", "交易单元剩余持股名额不足"))
-                buy_budget = baseline.incrementable_budget if baseline.incrementable_budget is not None else Decimal(0)
                 affordable = max_affordable_buy_shares(
-                    buy_budget,
+                    baseline.available_cash,
                     lead.price,
                     sec,
                     lambda amt, rule=fee: self.ledger.cumulative_fee(rule, "buy", amt),
@@ -1180,8 +1157,6 @@ class Planner:
                 shares, skip_reason, shortage_note = resolve_buy_shares(
                     lead.desired_shares, affordable, max_add, sec, main.rule.shortage_policy
                 )
-                skip_reason = _budget_message(skip_reason, baseline)
-                shortage_note = _budget_message(shortage_note, baseline)
             else:
                 sellable = positions[pos].sellable_shares if pos in positions else 0
                 shares, skip_reason, shortage_note = resolve_sell_shares(
@@ -1344,9 +1319,7 @@ class Planner:
             sec = cand.position.security
             fee = cand.fee_rule
             if unit.unit_id not in remaining_cash:
-                remaining_cash[unit.unit_id] = (
-                    cand.baseline.incrementable_budget if cand.baseline.incrementable_budget is not None else Decimal(0)
-                )
+                remaining_cash[unit.unit_id] = cand.baseline.available_cash
 
             active_sources = cand.sources
             main = cand.main
@@ -1418,7 +1391,7 @@ class Planner:
                     cand.desired_shares, affordable, max_add, sec, main.rule.shortage_policy
                 )
                 if not shares:
-                    reason = _budget_message(skip_reason, cand.baseline) or "无合法可申报数量"
+                    reason = skip_reason or "无合法可申报数量"
                     self._invalidate_replaced_plan(
                         sink, cand.replacing_plan, f"同来源目标变更但新目标未形成计划：{reason}"
                     )
@@ -1426,17 +1399,9 @@ class Planner:
                     continue
                 if scaled_budget is not None:
                     planned_budget = scaled_budget.quantize(CENT)
-                    budget_label = (
-                        "可增持预算"
-                        if cand.baseline.incrementable_budget is not None
-                        and cand.baseline.incrementable_budget < cand.baseline.available_cash
-                        else "可用资金"
-                    )
-                    shortage_note = (
-                        f"本批等权{budget_label}不足，已按比例分配 {planned_budget} 元并尽量缩减至 {shares} 股"
-                    )
+                    shortage_note = f"本批等权可用资金不足，已按比例分配 {planned_budget} 元并尽量缩减至 {shares} 股"
                 else:
-                    shortage_note = _budget_message(build_note, cand.baseline)
+                    shortage_note = build_note
                 amount = cand.price * shares
                 cost = self.ledger.cumulative_fee(fee, "buy", amount)
                 remaining_cash[unit.unit_id] -= amount + cost
@@ -1598,32 +1563,6 @@ class Planner:
             batch = self.store.get_batch(tx, p.batch_id)
             if batch.workflow_id == workflow_id and (run_ids is None or batch.run_id in run_ids):
                 self.store.save_plan(tx, replace(p, status="invalid", reason=reason))
-
-    def invalidate_unsent_for_unit(
-        self,
-        tx: WriteTx,
-        unit_id: str,
-        trading_mode: TradingMode,
-    ) -> None:
-        """
-        在单元生效交易模式收紧的同一事务内失效对应未发送计划；不影响已发出的在途委托。
-        """
-        if trading_mode == "allow_all":
-            return
-        side: Side | None = "buy" if trading_mode == "reduce_only" else None
-        reason = (
-            "交易单元已切入只减不增模式，未发送买入计划已失效"
-            if trading_mode == "reduce_only"
-            else "交易单元已切入暂停委托模式，未发送计划已失效"
-        )
-        for p in self.store.list_unsent_plans(tx):
-            if p.position.unit_id == unit_id and p.deadline <= self.clock.now():
-                continue
-            if p.position.unit_id != unit_id:
-                continue
-            if side is not None and p.side != side:
-                continue
-            self.store.save_plan(tx, replace(p, status="invalid", reason=reason))
 
     def end_simulation_cycle(self, tx: WriteTx, unit_id: str, cycle_id: str) -> None:
         """

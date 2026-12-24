@@ -778,8 +778,7 @@ def test_plan_expiry_pause_revoke_and_reset_isolation_with_late_events(tmp_path:
         )
         assert s.call("GET", f"orders/{o_reset}")["termination"] == "remainder_cancelled"
         assert s.call("GET", f"orders/{o_reset}")["remaining_shares"] == 0
-        assert fresh_reset["effective_trading_mode"] == "paused"
-        s.call("DELETE", f"units/{uid_reset}/risk/override")
+        s.call("POST", f"units/{uid_reset}/resume", {"cycle_id": fresh_reset["cycle_id"]})
 
         assert s.http.post(f"plans/{plans[uid_reset]['plan_id']}/confirm").is_success
         assert s.call("GET", f"orders/{o_reset}")["termination"] == "remainder_cancelled"

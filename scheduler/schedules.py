@@ -12,7 +12,6 @@ from contracts.workflows import (
     EntrySchedule,
     ManualSchedule,
     OrderEventSchedule,
-    UnitRiskEventSchedule,
     WatchlistEventSchedule,
 )
 
@@ -21,7 +20,7 @@ def slot_on_day(schedule: EntrySchedule, earliest: datetime) -> datetime | None:
     """
     返回北京时间当日不早于给定整秒的首个预定时刻；调度时刻独立于交易时段，交易日由调用方核验。
     """
-    if isinstance(schedule, (ManualSchedule, WatchlistEventSchedule, OrderEventSchedule, UnitRiskEventSchedule)):
+    if isinstance(schedule, (ManualSchedule, WatchlistEventSchedule, OrderEventSchedule)):
         return None
 
     def local(value: str) -> datetime:
@@ -64,12 +63,6 @@ def schedule_error(schedule: EntrySchedule) -> str | None:
             if schedule.node_ids:
                 return "按交易单元跨工作流监听时不能限定来源交易节点"
         return None
-    if isinstance(schedule, UnitRiskEventSchedule):
-        if not schedule.unit_ids:
-            return "监听单元风控变化事件时至少选择一个交易单元"
-        if any(not u.strip() for u in schedule.unit_ids) or len(schedule.unit_ids) != len(set(schedule.unit_ids)):
-            return "监听的交易单元标识不能重复或为空"
-        return None
     if isinstance(schedule, DailySchedule):
         if not schedule.times:
             return "至少填写一个每日指定时刻"
@@ -88,7 +81,7 @@ def next_slot(schedule: EntrySchedule, now: datetime, calendar: MarketData) -> t
     """
     只向前查找严格晚于当前整秒的预定时间，日历超界时保留原因。
     """
-    if isinstance(schedule, (ManualSchedule, WatchlistEventSchedule, OrderEventSchedule, UnitRiskEventSchedule)):
+    if isinstance(schedule, (ManualSchedule, WatchlistEventSchedule, OrderEventSchedule)):
         return None, None
     earliest = now.astimezone(BEIJING).replace(microsecond=0) + timedelta(seconds=1)
     while True:

@@ -29,14 +29,13 @@ from .formulas import (
     iter_conditions,
     iter_value_spec_uses,
 )
-from .ledger import RiskConstraintValidity, TradingEnvironment, TradingMode
+from .ledger import TradingEnvironment
 from .runtime import ReadTx
 from .watchlists import WatchlistDiff, WatchlistMember, WatchlistWriteOperation
 
 type BeijingTime = Annotated[str, Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$")]
 type PortDirection = Literal["in", "out"]
 type PortDataType = Literal["stocks"]
-type FlowMode = Literal["stocks", "control"]
 
 
 @dataclass(frozen=True)
@@ -112,7 +111,6 @@ type OrderEventKind = Literal[
     "any_terminal",
 ]
 type OrderEventScope = Literal["current_workflow", "units"]
-type UnitRiskEventChangeKind = Literal["mode_tightened", "cap_lowered", "any_tightening"]
 
 
 @dataclass(frozen=True)
@@ -149,45 +147,17 @@ class OrderEventSchedule:
     side: Annotated[Side | None, Field(description="可选买卖方向筛选；为空表示买卖均可")] = None
 
 
-@with_config(ConfigDict(extra="forbid"))
-@dataclass(frozen=True)
-class UnitRiskEventSchedule:
-    """
-    监听目标交易单元最终生效风控状态的收紧变化（模式变严或总仓位上限下调）；
-    单一来源变更但未改变最终生效结果时不触发，触发轮次输出目标单元当前持仓集合与变化/超仓事实。
-    """
-
-    mode: Annotated[Literal["unit_risk_event"], Field(description="单元风控变化事件触发")]
-    unit_ids: Annotated[
-        tuple[str, ...],
-        Field(description="监听的交易单元标识列表，至少选择一个交易单元"),
-    ] = ()
-    change_kind: Annotated[
-        UnitRiskEventChangeKind,
-        Field(description="收紧触发条件：mode_tightened 模式变严、cap_lowered 上限下调、any_tightening 任一收紧"),
-    ] = "any_tightening"
-    only_when_overweight: Annotated[
-        bool,
-        Field(description="是否仅在目标单元当前总仓位高于新上限时触发；缺持仓估值无法确认超仓时不触发"),
-    ] = False
-
-
 type EntrySchedule = Annotated[
-    ManualSchedule
-    | DailySchedule
-    | IntervalSchedule
-    | WatchlistEventSchedule
-    | OrderEventSchedule
-    | UnitRiskEventSchedule,
+    ManualSchedule | DailySchedule | IntervalSchedule | WatchlistEventSchedule | OrderEventSchedule,
     Field(discriminator="mode"),
 ]
 
 
 def is_event_schedule(schedule: EntrySchedule) -> bool:
     """
-    判断入口调度是否属于事件驱动模式（股票池变化、委托事件或单元风控变化）。
+    判断入口调度是否属于事件驱动模式（股票池变化或委托事件）。
     """
-    return isinstance(schedule, (WatchlistEventSchedule, OrderEventSchedule, UnitRiskEventSchedule))
+    return isinstance(schedule, (WatchlistEventSchedule, OrderEventSchedule))
 
 
 @dataclass(frozen=True)
@@ -307,7 +277,7 @@ __all_reexports__ = (
 
 ROUTE_OTHER_PORT_ID = "other"
 ROUTE_INCOMPUTABLE_PORT_ID = "incomputable"
-ROUTE_RESERVED_PORT_IDS: frozenset[str] = frozenset({"in", "start", ROUTE_OTHER_PORT_ID, ROUTE_INCOMPUTABLE_PORT_ID})
+ROUTE_RESERVED_PORT_IDS: frozenset[str] = frozenset({"in", ROUTE_OTHER_PORT_ID, ROUTE_INCOMPUTABLE_PORT_ID})
 ROUTE_RESERVED_RULE_NAMES: tuple[str, ...] = ("其他", "不可计算")
 
 
@@ -370,10 +340,6 @@ class RouteNode:
         tuple[str, ...],
         Field(description="可选显式指定的交易单元列表，用于在普通股票集合上按各单元持仓或空仓分别判断"),
     ] = ()
-    flow_mode: Annotated[
-        FlowMode,
-        Field(description="节点运行模式：stocks 逐股分流（默认），control 无股票输入的纯控制流门控"),
-    ] = "stocks"
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -426,10 +392,6 @@ class ComputeNode:
         tuple[ComputeFieldSpec, ...],
         Field(description="按顺序求值的命名字段与多输出公式列表，至少一项"),
     ]
-    flow_mode: Annotated[
-        FlowMode,
-        Field(description="节点运行模式：stocks 处理股票集合（默认），control 无股票输入的纯控制流"),
-    ] = "stocks"
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -529,8 +491,10 @@ type TradeUnitScope = Literal["inherit", "fixed"]
 type BuySizingMode = Literal[
     "fixed_shares",
     "fixed_amount",
+    "available_cash_pct",
     "total_assets_pct",
     "equal_batch",
+    "remaining_quota",
 ]
 type SellSizingMode = Literal[
     "all",
@@ -553,8 +517,10 @@ type ShortagePolicy = Literal["best_effort", "skip"]
 BUY_SIZING_MODES: tuple[BuySizingMode, ...] = (
     "fixed_shares",
     "fixed_amount",
+    "available_cash_pct",
     "total_assets_pct",
     "equal_batch",
+    "remaining_quota",
 )
 SELL_SIZING_MODES: tuple[SellSizingMode, ...] = (
     "all",
@@ -606,15 +572,15 @@ class TradeSizing:
         TradeSizingMode,
         Field(
             description=(
-                "数量方式：买入支持 fixed_shares/fixed_amount/total_assets_pct/equal_batch；"
-                "卖出支持 all/fixed_shares/fixed_amount/position_pct/sellable_pct；"
+                "数量方式：买入支持 fixed_shares/fixed_amount/available_cash_pct/total_assets_pct/"
+                "equal_batch/remaining_quota；卖出支持 all/fixed_shares/fixed_amount/position_pct/sellable_pct；"
                 "调仓支持 target_shares/target_value/target_weight_pct/equal_weight_batch"
             )
         ),
     ]
     value: Annotated[
         ValueSpec | None,
-        Field(description="数量、金额或比例值来源（固定值、字段、表达式或公式输出）；all 为空"),
+        Field(description="数量、金额或比例值来源（固定值、字段、表达式或公式输出）；all 与 remaining_quota 为空"),
     ] = None
     direction: Annotated[
         RebalanceDirection,
@@ -641,10 +607,14 @@ def default_trade_sizing(action: TradeAction, mode: TradeSizingMode | None = Non
         resolved = mode
     if resolved == "all":
         return TradeSizing("all")
+    if resolved == "remaining_quota":
+        return TradeSizing("remaining_quota")
     if resolved == "fixed_shares":
         return TradeSizing("fixed_shares", value=ConstantValue(100.0, "shares"))
     if resolved == "fixed_amount":
         return TradeSizing("fixed_amount", value=ConstantValue(10000.0, "yuan"))
+    if resolved == "available_cash_pct":
+        return TradeSizing("available_cash_pct", value=ConstantValue(0.2, "percent"))
     if resolved == "total_assets_pct":
         return TradeSizing("total_assets_pct", value=ConstantValue(0.1, "percent"))
     if resolved == "equal_batch":
@@ -658,7 +628,7 @@ def default_trade_sizing(action: TradeAction, mode: TradeSizingMode | None = Non
     if resolved == "target_value":
         return TradeSizing("target_value", value=ConstantValue(10000.0, "yuan"))
     if resolved == "equal_weight_batch":
-        return TradeSizing("equal_weight_batch", value=ConstantValue(1.0, "percent"))
+        return TradeSizing("equal_weight_batch", value=ConstantValue(0.8, "percent"))
     return TradeSizing("target_weight_pct", value=ConstantValue(0.1, "percent"))
 
 
@@ -683,7 +653,7 @@ def default_pricing_for_mode(mode: PricingMode) -> Pricing:
 
 
 def default_schedule_for_mode(
-    mode: Literal["manual", "daily", "interval", "watchlist_event", "order_event", "unit_risk_event"],
+    mode: Literal["manual", "daily", "interval", "watchlist_event", "order_event"],
 ) -> EntrySchedule:
     """
     返回指定触发调度模式的默认 EntrySchedule 模板。
@@ -696,8 +666,6 @@ def default_schedule_for_mode(
         return IntervalSchedule("interval", 60, (ScheduleWindow("09:30:00", "11:30:00"),))
     if mode == "watchlist_event":
         return WatchlistEventSchedule("watchlist_event", "", "joined")
-    if mode == "unit_risk_event":
-        return UnitRiskEventSchedule("unit_risk_event", ())
     return OrderEventSchedule("order_event", "each_fill")
 
 
@@ -791,67 +759,6 @@ class CancelNode:
     ] = "current_workflow"
 
 
-type UnitRiskOutcome = Literal["applied", "preview", "locked", "skipped", "error"]
-
-
-@with_config(ConfigDict(extra="forbid"))
-@dataclass(frozen=True)
-class UnitRiskNode:
-    """
-    单元控仓动作节点；按触发入口（workflow_id + entry_id）写入目标交易单元风控约束。
-    同入口单轮并行激活多路写同一单元时先取严合成再整体替换该入口此前约束；不同入口各自保留并取最严生效。
-    """
-
-    kind: Annotated[Literal["unit_risk"], Field(description="单元控仓动作节点类型标记")]
-    unit_ids: Annotated[tuple[str, ...], Field(description="目标交易单元标识列表，至少选择一个")] = ()
-    trading_mode: Annotated[
-        TradingMode,
-        Field(description="目标交易模式：allow_all 允许买卖、reduce_only 只减不增、paused 暂停委托"),
-    ] = "allow_all"
-    total_position_pct: Annotated[
-        ValueSpec | None,
-        Field(description="可选总仓位上限（0 < pct <= 1，支持固定值、字段、表达式或公式输出）；为空表示不额外收紧上限"),
-    ] = None
-    validity: Annotated[
-        RiskConstraintValidity,
-        Field(description="约束有效期：trading_day 仅当日有效（默认），permanent 持续有效"),
-    ] = "trading_day"
-    label: Annotated[str, Field(description="可选约束备注标签，便于在单元管理页追溯来源")] = ""
-
-
-@with_config(ConfigDict(extra="forbid"))
-@dataclass(frozen=True)
-class UnitRiskAction:
-    """
-    单元控仓节点针对单个目标交易单元产生的执行或预览记录。
-    """
-
-    node_id: Annotated[str, Field(description="来源单元控仓节点标识")]
-    unit_id: Annotated[str, Field(description="目标交易单元标识")]
-    environment: Annotated[TradingEnvironment, Field(description="目标交易单元环境：live 或 simulated")]
-    outcome: Annotated[
-        UnitRiskOutcome,
-        Field(
-            description="处理结果：applied 已生效、preview 仅预览未落盘、locked 当日人工锁定未覆盖、skipped 跳过、error 求值失败保留原约束"
-        ),
-    ]
-    trading_mode: Annotated[TradingMode, Field(description="拟写入或合并后的交易模式")]
-    total_position_pct: Annotated[
-        Decimal | None,
-        Field(description="拟写入或合并后的总仓位上限（0 < pct <= 1）；为空表示不额外收紧上限"),
-    ] = None
-    validity: Annotated[RiskConstraintValidity, Field(description="拟写入或合并后的约束有效期")] = "trading_day"
-    previous_effective_mode: Annotated[TradingMode | None, Field(description="执行前的单元生效交易模式")] = None
-    previous_effective_cap: Annotated[Decimal | None, Field(description="执行前的单元生效总仓位上限")] = None
-    effective_trading_mode: Annotated[TradingMode | None, Field(description="写入或预计合成后的生效交易模式")] = None
-    effective_total_position_pct: Annotated[Decimal | None, Field(description="写入或预计合成后的生效总仓位上限")] = (
-        None
-    )
-    authorized: Annotated[bool, Field(description="目标环境交易许可是否开启")] = False
-    reason: Annotated[str | None, Field(description="预览、锁定、跳过或失败原因说明")] = None
-    label: Annotated[str, Field(description="约束备注标签")] = ""
-
-
 type NodeConfig = (
     TriggerNode
     | SourceNode
@@ -867,7 +774,6 @@ type NodeConfig = (
     | WatchlistWriteNode
     | TradeNode
     | CancelNode
-    | UnitRiskNode
 )
 
 _STOCKS_DATA_TYPES: tuple[PortDataType, ...] = ("stocks",)
@@ -905,43 +811,6 @@ def node_ports(config: NodeConfig) -> tuple[PortDescriptor, ...]:
             PortDescriptor("out", "out", "data", "输出", _STOCKS_DATA_TYPES, min_edges=0, max_edges=None),
         )
     if isinstance(config, RouteNode):
-        if config.flow_mode == "control":
-            return (
-                PortDescriptor("start", "in", "start", "启动", (), min_edges=1, max_edges=None),
-                *(
-                    PortDescriptor(
-                        rule.port_id,
-                        "out",
-                        "start",
-                        rule.name.strip() or f"规则 {idx}",
-                        (),
-                        min_edges=0,
-                        max_edges=None,
-                        dynamic=True,
-                    )
-                    for idx, rule in enumerate(config.rules, 1)
-                ),
-                PortDescriptor(
-                    ROUTE_OTHER_PORT_ID,
-                    "out",
-                    "start",
-                    "其他",
-                    (),
-                    min_edges=0,
-                    max_edges=None,
-                    dynamic=False,
-                ),
-                PortDescriptor(
-                    ROUTE_INCOMPUTABLE_PORT_ID,
-                    "out",
-                    "start",
-                    "不可计算",
-                    (),
-                    min_edges=0,
-                    max_edges=None,
-                    dynamic=False,
-                ),
-            )
         return (
             PortDescriptor("in", "in", "data", "输入", _STOCKS_DATA_TYPES, min_edges=1, max_edges=1),
             *(
@@ -978,24 +847,11 @@ def node_ports(config: NodeConfig) -> tuple[PortDescriptor, ...]:
                 dynamic=False,
             ),
         )
-    if isinstance(config, ComputeNode):
-        if config.flow_mode == "control":
-            return (
-                PortDescriptor("start", "in", "start", "启动", (), min_edges=1, max_edges=None),
-                PortDescriptor("start", "out", "start", "启动", (), min_edges=0, max_edges=None),
-            )
-        return (
-            PortDescriptor("in", "in", "data", "输入", _STOCKS_DATA_TYPES, min_edges=1, max_edges=1),
-            PortDescriptor("out", "out", "data", "输出", _STOCKS_DATA_TYPES, min_edges=0, max_edges=None),
-            PortDescriptor("start", "out", "start", "启动", (), min_edges=0, max_edges=None),
-        )
-    if isinstance(config, (SortNode, TakeNode)):
+    if isinstance(config, (ComputeNode, SortNode, TakeNode)):
         return (
             PortDescriptor("in", "in", "data", "输入", _STOCKS_DATA_TYPES, min_edges=1, max_edges=1),
             PortDescriptor("out", "out", "data", "输出", _STOCKS_DATA_TYPES, min_edges=0, max_edges=None),
         )
-    if isinstance(config, UnitRiskNode):
-        return (PortDescriptor("start", "in", "start", "启动", (), min_edges=1, max_edges=None),)
     return (PortDescriptor("in", "in", "data", "股票输入", _STOCKS_DATA_TYPES, min_edges=1, max_edges=1),)
 
 
@@ -1143,7 +999,7 @@ class ScheduleSkip:
 
 
 type EntryEventStatus = Literal["queued", "dispatched", "deduped", "expired", "loop_blocked"]
-type EntryEventKind = Literal["watchlist_event", "order_event", "unit_risk_event"]
+type EntryEventKind = Literal["watchlist_event", "order_event"]
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -1198,42 +1054,6 @@ class OrderEventFacts:
 
 @with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
-class UnitRiskEventFacts:
-    """
-    交易单元最终生效风控状态收紧时固定下来的变化与超仓事实。
-    交易模式在表达式与条件比较中以严格度数值编码（allow_all=0、reduce_only=1、paused=2），
-    仓位比例为 0..1 小数口径，超仓金额单位为元。
-    """
-
-    unit_id: Annotated[str, Field(description="发生风控收紧的目标交易单元标识")]
-    change_kind: Annotated[
-        UnitRiskEventChangeKind,
-        Field(description="本次收紧类型：mode_tightened 仅模式变严、cap_lowered 仅上限下调、any_tightening 同时收紧"),
-    ]
-    previous_trading_mode: Annotated[TradingMode, Field(description="变化前生效交易模式")]
-    new_trading_mode: Annotated[TradingMode, Field(description="变化后生效交易模式")]
-    previous_total_position_pct: Annotated[Decimal, Field(description="变化前生效总仓位上限（0..1 比例口径）")]
-    new_total_position_pct: Annotated[Decimal, Field(description="变化后生效总仓位上限（0..1 比例口径）")]
-    event_time: Annotated[datetime, Field(description="风控状态收紧生效的原始时刻")]
-    current_total_position_pct: Annotated[
-        Decimal | None,
-        Field(description="当前总仓位（持仓市值 / 单元总资产，0..1 比例口径）；缺估值或总资产非正时为空"),
-    ] = None
-    overweight_pct: Annotated[
-        Decimal | None,
-        Field(description="超仓比例（max(0, 当前总仓位 - 新上限)，0..1 比例口径）；当前总仓位不可计算时为空"),
-    ] = None
-    overweight_amount: Annotated[
-        Decimal | None,
-        Field(description="超仓金额（max(0, 持仓市值 - 单元总资产 * 新上限)，元）；缺估值或总资产非正时为空"),
-    ] = None
-    source_workflow_id: Annotated[str | None, Field(description="引发变更的工作流标识；人工或配置变更时为空")] = None
-    source_entry_id: Annotated[str | None, Field(description="引发变更的入口标识；人工或配置变更时为空")] = None
-    source_run_id: Annotated[str | None, Field(description="引发变更的轮次标识；人工或配置变更时为空")] = None
-
-
-@with_config(ConfigDict(extra="forbid"))
-@dataclass(frozen=True)
 class EntryEvent:
     """
     事件入口的排队、派发、去重、过期与防循环记录，供运行视图追溯与异常高频联动排查。
@@ -1242,9 +1062,7 @@ class EntryEvent:
     event_id: Annotated[str, Field(description="入口内去重使用的稳定事件身份")]
     workflow_id: Annotated[str, Field(description="目标工作流标识")]
     entry_id: Annotated[str, Field(description="目标事件入口标识")]
-    event_type: Annotated[
-        EntryEventKind, Field(description="事件大类：watchlist_event、order_event 或 unit_risk_event")
-    ]
+    event_type: Annotated[EntryEventKind, Field(description="事件大类：watchlist_event 或 order_event")]
     status: Annotated[
         EntryEventStatus,
         Field(
@@ -1263,7 +1081,6 @@ class EntryEvent:
     securities: Annotated[tuple[Security, ...], Field(description="本次事件携带的相关证券列表")] = ()
     watchlist_event: Annotated[WatchlistEventFacts | None, Field(description="股票池事件原始事实")] = None
     order_event: Annotated[OrderEventFacts | None, Field(description="委托事件原始事实")] = None
-    unit_risk_event: Annotated[UnitRiskEventFacts | None, Field(description="单元风控变化事件原始事实")] = None
 
 
 @dataclass(frozen=True)
@@ -1357,7 +1174,6 @@ type ResultStatus = Literal[
     "running",
     "succeeded",
     "partial",
-    "skipped",
     "disabled",
     "read_failed",
     "not_computable",
@@ -1434,10 +1250,6 @@ class NodeResult:
     set_stats: Annotated[
         tuple[SetStatSummary, ...],
         Field(description="本节点求值产生的集合统计汇总（含有效样本数、缺失数与分母）"),
-    ] = ()
-    unit_risk_actions: Annotated[
-        tuple[UnitRiskAction, ...],
-        Field(description="单元控仓节点针对各目标单元产生的执行或预览记录"),
     ] = ()
 
 
@@ -1677,10 +1489,6 @@ class Member:
         OrderEventFacts | None,
         Field(description="来自委托事件入口携带的冻结成交或终结事实，供下游引用事件字段"),
     ] = None
-    unit_risk_event: Annotated[
-        UnitRiskEventFacts | None,
-        Field(description="来自单元风控变化入口携带的冻结收紧与超仓事实，供下游引用事件字段"),
-    ] = None
     open_orders: Annotated[
         tuple[MemberOpenOrder, ...],
         Field(description="该证券在各交易单元下的未终结在途委托快照，按原单身份去重"),
@@ -1778,10 +1586,6 @@ class MemberTraceHop:
     order_event: Annotated[
         OrderEventFacts | None,
         Field(description="成员携带的冻结委托事件事实"),
-    ] = None
-    unit_risk_event: Annotated[
-        UnitRiskEventFacts | None,
-        Field(description="成员携带的冻结单元风控变化事件事实"),
     ] = None
     open_orders: Annotated[
         tuple[MemberOpenOrder, ...],

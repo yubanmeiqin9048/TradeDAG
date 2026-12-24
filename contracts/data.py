@@ -271,40 +271,6 @@ class LimitEvents:
     requested_days: tuple[date, ...] = ()
 
 
-@dataclass(frozen=True)
-class MarketBreadth:
-    """
-    全市场广度截面统计。比率字段（up_ratio、seal_rate）使用 0..1 比例口径，
-    total_amount 单位为元；缺失字段保持 None 且不补零。problems 仅记录对应字段级读取失败，
-    field 对应本对象字段名；公共读取失败直接抛出 Rejected。
-    """
-
-    trading_date: date
-    stamp: Stamp
-    up_count: int | None
-    down_count: int | None
-    flat_count: int | None
-    up_ratio: Decimal | None
-    limit_up_count: int | None
-    limit_down_count: int | None
-    broken_limit_count: int | None
-    seal_rate: Decimal | None
-    highest_board: int | None
-    total_amount: Decimal | None
-    problems: tuple[Problem, ...] = ()
-
-
-@dataclass(frozen=True)
-class MarketBreadthHistory:
-    """
-    按交易日升序排列的已收盘全市场广度日线历史窗口；缺失交易日不补零，
-    记录可缺席或对应字段保持 None 并附带字段级 problems。
-    """
-
-    stamp: Stamp
-    records: tuple[MarketBreadth, ...]
-
-
 class MarketData(Protocol):
     """
     提供宿主管理的行情与 XSHG 交易日历。held_days 不含买入日，含判定日。
@@ -350,20 +316,6 @@ class MarketData(Protocol):
     def history(
         self, security: Security, spec: InputSpec, as_of: datetime, deadline: datetime, *, refresh: bool = False
     ) -> History: ...
-    def market_breadth(self, deadline: datetime) -> MarketBreadth:
-        """
-        读取当日全市场广度实时截面；缺失字段保持 None，公共读取失败抛 Rejected。
-        """
-        ...
-
-    def market_breadth_history(
-        self, days: tuple[date, ...], as_of: datetime, deadline: datetime
-    ) -> MarketBreadthHistory:
-        """
-        按升序请求已收盘交易日的全市场广度日线历史窗口；未收盘交易日不向插件拉取。
-        """
-        ...
-
     def facts(self, security: Security, deadline: datetime, *, financial: bool = False) -> SecurityFacts: ...
     def cached_name(self, security: Security) -> str | None:
         """

@@ -4,10 +4,9 @@ P05 资产归属与账本合同。账户快照是外部证据而非单元余额�
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass
 from datetime import date, datetime
-from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
+from decimal import Decimal
 from typing import TYPE_CHECKING, Annotated, Literal, Protocol
 
 from pydantic import ConfigDict, Field, with_config
@@ -31,28 +30,6 @@ class AccountRefreshNeeded(Rejected):
 
 type DifferenceCode = Literal["cash_unavailable", "cash_deficit", "holding_shortfall"]
 type TradingEnvironment = Literal["live", "simulated"]
-type TradingMode = Literal["allow_all", "reduce_only", "paused"]
-type RiskConstraintValidity = Literal["trading_day", "permanent"]
-
-MISSING_VALUATION = "持仓缺少有效估值，无法确定单元总资产"
-_ZERO = Decimal(0)
-_ONE = Decimal(1)
-_CENT = Decimal("0.01")
-_RATIO_QUANT = Decimal("0.000001")
-
-TRADING_MODE_STRICTNESS: dict[TradingMode, int] = {
-    "allow_all": 0,
-    "reduce_only": 1,
-    "paused": 2,
-}
-
-
-def strictest_trading_mode(modes: Iterable[TradingMode]) -> TradingMode:
-    """
-    按严格度（暂停委托 > 只减不增 > 允许买卖）返回最严格的交易模式。
-    """
-    return max(modes, key=TRADING_MODE_STRICTNESS.__getitem__)
-
 
 # 现金类差异只限制买入；卖出的证据依赖见 ADR-0010。
 CASH_DIFFERENCES: frozenset[DifferenceCode] = frozenset(("cash_unavailable", "cash_deficit"))
@@ -96,8 +73,7 @@ def submission_blockers(blockers: tuple[UnitBlocker, ...], side: Side, security:
 @dataclass(frozen=True)
 class UnitConfig:
     """
-    交易单元永久风控配置：持股名额按不同证券计；可选单股最大仓位上限仅约束主动增持；
-    最大总仓位为永久硬顶（默认 100%），日初默认状态用于跨交易日回落。
+    持股名额按不同证券计；可选单股最大仓位上限（0 到 1 之间比例，如 0.30 表示 30%）仅约束主动增持。
     """
 
     name: str
@@ -106,268 +82,6 @@ class UnitConfig:
         Decimal | None,
         Field(description="可选单股最大仓位比例（0 < pct <= 1，例如 0.30 表示 30%）；为空表示不限"),
     ] = None
-    max_total_position_pct: Annotated[
-        Decimal,
-        Field(description="永久总仓位硬顶（0 < pct <= 1，例如 0.80 表示 80%）；默认 1.0 表示 100%"),
-    ] = Decimal(1)
-    default_trading_mode: Annotated[
-        TradingMode,
-        Field(description="跨日自动回落或无有效约束/覆写时的日初默认交易模式"),
-    ] = "allow_all"
-    default_total_position_pct: Annotated[
-        Decimal | None,
-        Field(description="日初默认总仓位上限（0 < pct <= 最大总仓位）；为空表示沿用最大总仓位"),
-    ] = None
-
-
-@dataclass(frozen=True)
-class UnitManualRiskOverride:
-    """
-    盘中人工风控覆写当日有效；模拟重置产生的暂停锁定持续至用户主动恢复。
-    """
-
-    trading_mode: Annotated[TradingMode | None, Field(description="人工设定的交易模式；为空表示沿用日初默认交易模式")]
-    total_position_pct: Annotated[
-        Decimal | None,
-        Field(description="人工设定的总仓位上限（0 < pct <= 1，合成时受最大总仓位封顶）；为空表示沿用日初默认上限"),
-    ]
-    trading_date: Annotated[date, Field(description="该人工覆写所属的北京时间交易日")]
-    locked_today: Annotated[bool, Field(description="是否锁定至当日收盘；锁定时屏蔽自动控仓写入")]
-    updated_at: Annotated[datetime, Field(description="最近一次人工修改时间")]
-    note: Annotated[str, Field(description="人工修改备注说明")] = ""
-    until_cleared: Annotated[bool, Field(description="是否持续锁定至人工解除或重新设定")] = field(default_factory=bool)
-
-
-@dataclass(frozen=True)
-class UnitRiskConstraint:
-    """
-    由某个工作流触发入口写入交易单元的风控约束；同一入口按轮次替换，不同入口取最严合成。
-    """
-
-    unit_id: Annotated[str, Field(description="受约束的交易单元身份")]
-    workflow_id: Annotated[str, Field(description="来源工作流身份")]
-    entry_id: Annotated[str, Field(description="来源触发入口身份")]
-    trading_mode: Annotated[TradingMode, Field(description="本入口要求的交易模式")]
-    total_position_pct: Annotated[
-        Decimal | None,
-        Field(description="本入口要求的总仓位上限（0 < pct <= 1）；为空表示不额外收紧仓位上限"),
-    ]
-    validity: Annotated[RiskConstraintValidity, Field(description="有效期：trading_day 仅当日有效，permanent 持续有效")]
-    trading_date: Annotated[date, Field(description="写入时所属的北京时间交易日")]
-    run_id: Annotated[str | None, Field(description="产生本次约束的工作流轮次身份")]
-    updated_at: Annotated[datetime, Field(description="约束更新时间")]
-    label: Annotated[str, Field(description="面向用户的来源说明或标签")] = ""
-    permanent_mode: Annotated[TradingMode | None, Field(description="混合有效期约束次日起保留的模式")] = None
-    permanent_cap: Annotated[Decimal | None, Field(description="混合有效期约束次日起保留的上限")] = None
-    permanent_label: Annotated[str, Field(description="混合有效期约束次日起保留的标签")] = field(default_factory=str)
-
-
-@dataclass(frozen=True)
-class UnitRiskChange:
-    """
-    交易单元最终生效风控状态变更事实，供事务内监听方消费。
-    """
-
-    unit_id: str
-    previous_mode: TradingMode
-    new_mode: TradingMode
-    previous_cap: Decimal
-    new_cap: Decimal
-    active_constraints: tuple[UnitRiskConstraint, ...]
-    workflow_id: str | None = None
-    entry_id: str | None = None
-    run_id: str | None = None
-
-
-def merge_unit_risk_constraints(constraints: Sequence[UnitRiskConstraint]) -> UnitRiskConstraint:
-    """
-    将同一触发入口（unit_id, workflow_id, entry_id）在单轮并行激活的多条控仓约束取严合并为一条。
-    模式取最严，总仓位上限取非空最小值；混合有效期时另存次日起仍有效的合成结果。
-    """
-    if not constraints:
-        raise ValueError("待合并的风控约束不能为空")
-    first = constraints[0]
-    mode = strictest_trading_mode(c.trading_mode for c in constraints)
-    caps = [c.total_position_pct for c in constraints if c.total_position_pct is not None]
-    cap = min(caps) if caps else None
-    permanent = [c for c in constraints if c.validity == "permanent"]
-    remaining = merge_unit_risk_constraints(permanent) if 0 < len(permanent) < len(constraints) else None
-    labels = tuple(dict.fromkeys(c.label.strip() for c in constraints if c.label.strip()))
-    return UnitRiskConstraint(
-        unit_id=first.unit_id,
-        workflow_id=first.workflow_id,
-        entry_id=first.entry_id,
-        trading_mode=mode,
-        total_position_pct=cap,
-        validity="permanent" if permanent else "trading_day",
-        trading_date=first.trading_date,
-        run_id=first.run_id,
-        updated_at=max(c.updated_at for c in constraints),
-        label="；".join(labels),
-        permanent_mode=remaining.trading_mode if remaining else None,
-        permanent_cap=remaining.total_position_pct if remaining else None,
-        permanent_label=remaining.label if remaining else "",
-    )
-
-
-@dataclass(frozen=True)
-class UnitRiskMetrics:
-    """
-    交易单元实时估值与风控指标快照；金额单位为元，比例为 0..1 小数。
-    生效总仓位上限为 100% 时，可增持预算恒等于单元可用资金（cash - reserved_cash），不依赖持仓估值。
-    """
-
-    market_value: Annotated[Decimal | None, Field(description="当前持仓市值（元）；任一持仓缺有效估值时为空")]
-    total_assets: Annotated[Decimal | None, Field(description="单元总资产（现金 + 持仓市值，元）；缺有效估值时为空")]
-    current_position_pct: Annotated[
-        Decimal | None,
-        Field(description="当前总仓位（持仓市值 / 单元总资产）；缺有效估值或总资产为 0 时为空"),
-    ]
-    position_with_open_orders_pct: Annotated[
-        Decimal | None,
-        Field(description="含在途总仓位（(持仓市值 + 买入资金预占) / 单元总资产）；缺有效估值或总资产为 0 时为空"),
-    ]
-    incrementable_budget: Annotated[
-        Decimal | None,
-        Field(description="可增持预算（元）；上限为 100% 时恒等于可用资金，低于 100% 且缺估值时为空"),
-    ]
-    overweight_pct: Annotated[
-        Decimal | None,
-        Field(description="超仓比例（max(0, 当前总仓位 - 生效总仓位上限)）；当前总仓位不可计算时为空"),
-    ]
-    valuation_reason: Annotated[str | None, Field(description="持仓估值缺失原因；估值完整时为空")] = None
-
-
-def synthesize_unit_risk(
-    config: UnitConfig,
-    override: UnitManualRiskOverride | None,
-    constraints: tuple[UnitRiskConstraint, ...],
-    today: date,
-) -> tuple[TradingMode, Decimal, UnitManualRiskOverride | None, tuple[UnitRiskConstraint, ...]]:
-    """
-    按当前北京时间交易日合成交易单元最终生效的交易模式、总仓位上限，以及仍有效的覆写与约束集合。
-    """
-    hard_cap = config.max_total_position_pct
-    default_cap = (
-        hard_cap if config.default_total_position_pct is None else min(hard_cap, config.default_total_position_pct)
-    )
-    active_constraints = tuple(
-        replace(
-            constraint,
-            trading_mode=constraint.permanent_mode,
-            total_position_pct=constraint.permanent_cap,
-            label=constraint.permanent_label,
-            permanent_mode=None,
-            permanent_cap=None,
-            permanent_label="",
-        )
-        if constraint.trading_date != today and constraint.permanent_mode is not None
-        else constraint
-        for constraint in constraints
-        if constraint.validity == "permanent" or constraint.trading_date == today
-    )
-    active_override = override if override and (override.until_cleared or override.trading_date == today) else None
-
-    if active_constraints and not (active_override and active_override.locked_today):
-        mode = strictest_trading_mode(c.trading_mode for c in active_constraints)
-        explicit_caps = [c.total_position_pct for c in active_constraints if c.total_position_pct is not None]
-        cap = min(hard_cap, *explicit_caps) if explicit_caps else default_cap
-        return mode, cap, active_override, active_constraints
-
-    if active_override is not None:
-        mode = active_override.trading_mode or config.default_trading_mode
-        raw_cap = active_override.total_position_pct if active_override.total_position_pct is not None else default_cap
-        return mode, min(hard_cap, raw_cap), active_override, active_constraints
-
-    return config.default_trading_mode, default_cap, None, ()
-
-
-def compute_unit_risk_metrics(
-    unit: Unit,
-    positions: Sequence[Position],
-    prices: Mapping[Security, Decimal],
-    *,
-    fallback_reason: str | None = None,
-) -> UnitRiskMetrics:
-    """
-    依据交易单元账本现金、预占、持仓与尽力获取的最新价计算估值与风控指标。
-    生效总仓位上限为 100% 时，可增持预算恒等于可用资金，不依赖持仓估值。
-    """
-    available_cash = max(_ZERO, unit.cash - unit.reserved_cash)
-    effective_cap = unit.effective_total_position_pct
-    active_positions = [p for p in positions if p.shares > 0]
-    if not active_positions:
-        total_assets = unit.cash
-        if total_assets > _ZERO:
-            current_pct: Decimal | None = _ZERO
-            with_open_pct: Decimal | None = (unit.reserved_cash / total_assets).quantize(
-                _RATIO_QUANT, rounding=ROUND_HALF_UP
-            )
-            overweight: Decimal | None = _ZERO
-        else:
-            current_pct = with_open_pct = overweight = None
-        budget = (
-            available_cash
-            if effective_cap == _ONE
-            else max(_ZERO, min(available_cash, total_assets * effective_cap - unit.reserved_cash)).quantize(
-                _CENT, rounding=ROUND_DOWN
-            )
-        )
-        return UnitRiskMetrics(
-            market_value=_ZERO,
-            total_assets=total_assets,
-            current_position_pct=current_pct,
-            position_with_open_orders_pct=with_open_pct,
-            incrementable_budget=budget,
-            overweight_pct=overweight,
-            valuation_reason=None,
-        )
-
-    missing = [
-        p.position.security
-        for p in active_positions
-        if (price := prices.get(p.position.security)) is None or not price.is_finite() or price <= _ZERO
-    ]
-    if missing:
-        reason = fallback_reason or "缺少持仓估值：" + "、".join(f"{s.market}{s.code}" for s in missing)
-        return UnitRiskMetrics(
-            market_value=None,
-            total_assets=None,
-            current_position_pct=None,
-            position_with_open_orders_pct=None,
-            incrementable_budget=available_cash if effective_cap == _ONE else None,
-            overweight_pct=None,
-            valuation_reason=reason,
-        )
-
-    market_value = sum((Decimal(p.shares) * prices[p.position.security] for p in active_positions), _ZERO).quantize(
-        _CENT, rounding=ROUND_HALF_UP
-    )
-    total_assets = unit.cash + market_value
-    if total_assets > _ZERO:
-        current_pct = (market_value / total_assets).quantize(_RATIO_QUANT, rounding=ROUND_HALF_UP)
-        with_open_pct = ((market_value + unit.reserved_cash) / total_assets).quantize(
-            _RATIO_QUANT, rounding=ROUND_HALF_UP
-        )
-        overweight = max(_ZERO, current_pct - effective_cap)
-    else:
-        current_pct = with_open_pct = overweight = None
-    budget = (
-        available_cash
-        if effective_cap == _ONE
-        else max(_ZERO, min(available_cash, total_assets * effective_cap - market_value - unit.reserved_cash)).quantize(
-            _CENT, rounding=ROUND_DOWN
-        )
-    )
-    return UnitRiskMetrics(
-        market_value=market_value,
-        total_assets=total_assets,
-        current_position_pct=current_pct,
-        position_with_open_orders_pct=with_open_pct,
-        incrementable_budget=budget,
-        overweight_pct=overweight,
-        valuation_reason=None,
-    )
 
 
 @dataclass(frozen=True)
@@ -386,22 +100,7 @@ class Unit:
     environment: Annotated[TradingEnvironment, Field(description="创建时确定的交易环境，实盘或模拟")] = "live"
     fee_rule: Annotated[FeeRule | None, Field(description="虚拟单元独立费用规则，实盘统一使用账户规则")] = None
     cycle_id: Annotated[str | None, Field(description="当前模拟周期身份，实盘为空")] = None
-    effective_trading_mode: Annotated[TradingMode, Field(description="合成后的当前生效交易模式")] = "allow_all"
-    effective_total_position_pct: Annotated[
-        Decimal, Field(description="合成后的当前生效总仓位上限（0 < pct <= 1）")
-    ] = Decimal(1)
-    manual_override: Annotated[
-        UnitManualRiskOverride | None,
-        Field(description="当日有效的人工风控覆写；跨交易日或未设置时为空"),
-    ] = None
-    risk_constraints: Annotated[
-        tuple[UnitRiskConstraint, ...],
-        Field(description="当前生效的各触发入口风控约束列表"),
-    ] = ()
-    risk_metrics: Annotated[
-        UnitRiskMetrics | None,
-        Field(description="基于尽力实时报价估算的仓位与可增持预算指标；未做估值计算时为空"),
-    ] = None
+    submission_paused: Annotated[bool, Field(description="重置后暂停本单元新委托，直至主动恢复")] = False
 
 
 @dataclass(frozen=True)
@@ -726,30 +425,9 @@ class Ledger(Protocol):
     ) -> PositionContext: ...
     def fee_rule(self, tx: ReadTx) -> FeeRule: ...
     def cumulative_fee(self, rule: FeeRule, side: Literal["buy", "sell"], amount: Decimal) -> Decimal: ...
-    def reserve(
-        self,
-        tx: WriteTx,
-        order_id: str,
-        plan: Plan,
-        account: AccountResources | None,
-        *,
-        valuation_prices: Mapping[Security, Decimal] | None = None,
-    ) -> Reservation:
-        """
-        在调用方写事务内重验资产约束并按原单身份预占，不自行提交。
-
-        :param valuation_prices: 持仓估值价格映射（单位元）；生效总仓位上限低于 100% 且买入时用于核验可增持预算，缺价则拒绝预占。
-        """
-        ...
-
+    def reserve(self, tx: WriteTx, order_id: str, plan: Plan, account: AccountResources | None) -> Reservation: ...
     def check_reserved_submission(
-        self,
-        tx: ReadTx,
-        order_id: str,
-        plan: Plan,
-        account: AccountResources,
-        *,
-        valuation_prices: Mapping[Security, Decimal] | None = None,
+        self, tx: ReadTx, order_id: str, plan: Plan, account: AccountResources
     ) -> AccountResources:
         """
         在同步原生发送前重验固定计划。调用方须先排除本原单占用再传入账户推算资源；
@@ -761,56 +439,3 @@ class Ledger(Protocol):
         self, tx: WriteTx, plan: Plan, fill: Fill, previous_shares: int, previous_amount: Decimal
     ) -> None: ...
     def release_remainder(self, tx: WriteTx, order_id: str) -> None: ...
-
-
-class UnitRiskLedger(Ledger, Protocol):
-    """
-    扩展单元风控约束写入、回收监听、提交后事件派发与盈亏估值查询的账本协议。
-    """
-
-    def add_unit_risk_listener(
-        self,
-        listener: Callable[[WriteTx, UnitRiskChange], None],
-        *,
-        on_committed: Callable[[UnitRiskChange], None] | None = None,
-    ) -> None: ...
-
-    def rollover_unit_risk_in_tx(self, tx: WriteTx, today: date) -> list[UnitRiskChange]: ...
-
-    def apply_entry_unit_risk_constraints_in_tx(
-        self,
-        tx: WriteTx,
-        *,
-        workflow_id: str,
-        entry_id: str,
-        run_id: str,
-        constraints: Mapping[str, UnitRiskConstraint],
-        out_changes: list[UnitRiskChange] | None = None,
-    ) -> dict[str, tuple[Unit, Unit]]: ...
-
-    def reconcile_workflow_risk_constraints_in_tx(
-        self,
-        tx: WriteTx,
-        workflow_id: str,
-        keep_pairs: frozenset[tuple[str, str]],
-        *,
-        out_changes: list[UnitRiskChange] | None = None,
-    ) -> int: ...
-
-    def emit_unit_risk_changes(self, changes: Sequence[UnitRiskChange]) -> None: ...
-
-    def unit_valuation_securities_in_tx(
-        self, tx: ReadTx, unit: Unit, today: date, *, include_today_postings: bool
-    ) -> tuple[Security, ...]: ...
-
-    def unit_pnl_and_drawdown_in_tx(
-        self,
-        tx: ReadTx,
-        unit: Unit,
-        *,
-        prices: Mapping[Security, Decimal],
-        previous_closes: Mapping[Security, Decimal],
-        today: date,
-        need_today_pnl: bool,
-        need_drawdown: bool,
-    ) -> tuple[Decimal | None, Decimal | None, str | None]: ...

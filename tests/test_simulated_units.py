@@ -36,13 +36,7 @@ def test_create_multiple_simulated_units_without_terminal_and_keep_environment_f
         created = http.post("units", json=SIM)
         assert created.is_success, created.text
         first = created.json()
-        assert first["environment"] == "simulated"
-        assert first["config"] == {
-            **CONFIG,
-            "max_total_position_pct": "1",
-            "default_trading_mode": "allow_all",
-            "default_total_position_pct": None,
-        }
+        assert first["environment"] == "simulated" and first["config"] == CONFIG
         assert Decimal(first["cash"]) == 1_000_000 and first["occupied_holding_quota"] == 0
         second = http.post("units", json={**SIM, "initial_cash": "100.50"}).json()
         assert Decimal(second["cash"]) == Decimal("100.50") and first["unit_id"] != second["unit_id"]
@@ -75,13 +69,7 @@ def test_copy_across_environments_and_archive_without_moving_cash(tmp_path: Path
         sim = http.post("units", json={**SIM, "initial_cash": "321"}).json()
         path = "units/" + sim["unit_id"]
         live = http.post(path + "/copy", json={"environment": "live", "name": "实盘副本"}).json()
-        assert live["config"] == {
-            **CONFIG,
-            "name": "实盘副本",
-            "max_total_position_pct": "1",
-            "default_trading_mode": "allow_all",
-            "default_total_position_pct": None,
-        }
+        assert live["config"] == {**CONFIG, "name": "实盘副本"}
         assert live["environment"] == "live" and live["cash"] == "0" and live["fee_rule"] is None
         target = {"environment": "simulated", "name": "新实验"}
         copied = http.post(f"units/{live['unit_id']}/copy", json=target).json()
@@ -166,9 +154,7 @@ def test_reset_closes_only_target_and_guards_new_cycle_from_old_plans_and_fills(
         request = {"cycle_id": unit["cycle_id"], "initial_cash": "2000"}
         fresh = http.post(path + "/reset", json=request).json()
         assert fresh["unit_id"] == unit["unit_id"] and fresh["cycle_id"] != unit["cycle_id"]
-        assert fresh["effective_trading_mode"] == "paused"
-        assert fresh["manual_override"]["locked_today"] is True
-        assert fresh["cash"] == "2000" and fresh["reserved_cash"] == "0"
+        assert fresh["submission_paused"] and fresh["cash"] == "2000" and fresh["reserved_cash"] == "0"
         assert fresh["occupied_holding_quota"] == 0 and http.get("positions").json()["total"] == 0
         assert http.get("reservations?order_id=order").json()["items"][0]["status"] == "released"
         assert http.get("units/" + other["unit_id"]).json() == other
@@ -180,9 +166,7 @@ def test_reset_closes_only_target_and_guards_new_cycle_from_old_plans_and_fills(
     with offline(tmp_path) as http:
         ledger = http.app.state.ledger
         assert http.get(path).json() == fresh
-        assert http.post(path + "/resume", json={"cycle_id": fresh["cycle_id"]}).status_code in (404, 405)
-        resumed = http.delete(path + "/risk/override").json()
-        assert resumed["effective_trading_mode"] == "allow_all" and resumed["manual_override"] is None
+        assert not http.post(path + "/resume", json={"cycle_id": fresh["cycle_id"]}).json()["submission_paused"]
         with pytest.raises(Rejected), ledger.uow.write() as tx:
             ledger.reserve(tx, "old", replace(fixed, plan_id="stale", shares=100), None)
         with pytest.raises(Rejected), ledger.uow.write() as tx:
@@ -227,12 +211,10 @@ def test_paused_simulation_cannot_submit_a_new_plan_to_live_account(tmp_path: Pa
         scene.call("POST", path + "/reset", {"cycle_id": sim["cycle_id"], "initial_cash": "5000"})
         wid, rev = scene.graph({"source": source("auction_long"), "buy": trade(sim["unit_id"])}, [("source", "buy")])
         with patch.object(scene.window, "identity", wraps=scene.window.identity) as terminal:
-            run_id = scene.run(wid, rev)
-            assert scene.call("GET", "plans?status=pending")["items"] == []
-            (batch,) = scene.call("GET", f"batches?run_id={run_id}")["items"]
-            skips = scene.call("GET", f"batches/{batch['batch_id']}/skips")["items"]
-            assert any("暂停委托" in skip["reason"] for skip in skips)
-            assert scene.call("GET", "orders")["total"] == 0
+            scene.run(wid, rev)
+            pending = scene.call("GET", "plans?status=pending")["items"]
+            response = scene.http.post(f"plans/{pending[0]['plan_id']}/confirm")
+            assert response.is_error and "尚未恢复" in response.json()["message"]
             terminal.assert_not_called()
             assert not scene.window.commands
 
@@ -252,8 +234,7 @@ def test_reset_invalidates_only_target_plans_and_preserves_workflow_reference(tm
         with patch.object(scene.window, "identity", wraps=scene.window.identity) as terminal:
             fresh = scene.call("POST", path + "/reset", {"cycle_id": sim["cycle_id"], "initial_cash": "5000"})
             assert scene.call("GET", "plans?status=pending")["total"] == 0
-            assert fresh["effective_trading_mode"] == "paused"
-            scene.call("DELETE", path + "/risk/override")
+            scene.call("POST", path + "/resume", {"cycle_id": fresh["cycle_id"]})
             assert scene.http.post(f"plans/{pending[0]['plan_id']}/confirm").is_error
             assert scene.call("GET", "orders")["total"] == 0
             scene.run(wid, rev)

@@ -429,8 +429,7 @@ def test_simulated_partial_fill_cancel_missing_auction_and_historical_cycle_with
         reset_unit = s.call("POST", f"units/{uid}/reset", {"cycle_id": cycle1, "initial_cash": "30000"})
         cycle2 = reset_unit["cycle_id"]
         assert cycle2 != cycle1
-        assert reset_unit["effective_trading_mode"] == "paused"
-        s.call("DELETE", f"units/{uid}/risk/override")
+        s.call("POST", f"units/{uid}/resume", {"cycle_id": cycle2})
 
         scene.clock.at = _at(day1, 10, 0, 0)
         run2 = s.run(wid, rev)

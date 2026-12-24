@@ -17,15 +17,11 @@ import type {
   PricingSourceKind,
   ReferenceIndexItem,
   ResultStatus,
-  RiskConstraintValidity,
   RouteStopReason,
   Run,
   ServiceStatus,
   TradeAction,
   TradingEnvironment,
-  TradingMode,
-  UnitRiskEventChangeKind,
-  UnitRiskOutcome,
   ValueUnit,
   WatchlistLifetime,
   WatchlistWriteOperation,
@@ -40,31 +36,6 @@ export const TRADE_ACTION_LABEL: Record<TradeAction, string> = {
   buy: "买入",
   sell: "卖出",
   rebalance: "调仓",
-};
-export const TRADING_MODE_LABEL: Record<TradingMode, string> = {
-  allow_all: "允许买卖",
-  reduce_only: "只减不增",
-  paused: "暂停委托",
-};
-export const TRADING_MODE_TONE: Record<TradingMode, Tone> = {
-  allow_all: "ok",
-  reduce_only: "warn",
-  paused: "fail",
-};
-export const RISK_VALIDITY_LABEL: Record<RiskConstraintValidity, string> = {
-  trading_day: "仅当日",
-  permanent: "持续有效",
-};
-export const UNIT_RISK_OUTCOME_LABEL: Record<UnitRiskOutcome, [string, Tone]> = {
-  applied: ["已生效", "ok"],
-  preview: ["仅预览", "mute"],
-  locked: ["人工锁定未覆盖", "live"],
-  skipped: ["已跳过", "mute"],
-  error: ["求值失败保留原约束", "fail"],
-};
-export const FLOW_MODE_LABEL: Record<"stocks" | "control", string> = {
-  stocks: "股票集合",
-  control: "控制流",
 };
 export const ENVIRONMENT_LABEL: Record<TradingEnvironment, string> = { live: "实盘", simulated: "模拟" };
 export const ENVIRONMENT_TRADE_LABEL: Record<TradingEnvironment, string> = {
@@ -105,7 +76,6 @@ export const RESULT_STATUS: Record<NodeResult["status"], [string, Tone]> = {
   running: ["计算中", "live"],
   succeeded: ["成功", "ok"],
   partial: ["完成（有跳过）", "warn"],
-  skipped: ["未触发", "mute"],
   disabled: ["已停用", "mute"],
   read_failed: ["读取失败", "fail"],
   not_computable: ["不可计算", "warn"],
@@ -210,18 +180,6 @@ export const ORDER_EVENT_KIND_SHORT: Record<OrderEventKind, string> = {
   any_terminal: "任意终结",
 };
 
-export const UNIT_RISK_EVENT_CHANGE_LABEL: Record<UnitRiskEventChangeKind, string> = {
-  mode_tightened: "模式变严",
-  cap_lowered: "总仓位上限下调",
-  any_tightening: "任一收紧",
-};
-
-export const UNIT_RISK_EVENT_CHANGE_SHORT: Record<UnitRiskEventChangeKind, string> = {
-  mode_tightened: "模式变严",
-  cap_lowered: "上限下调",
-  any_tightening: "任一收紧",
-};
-
 export const PRICING_SOURCE_KIND: Record<PricingSourceKind, string> = {
   realtime: "实时盘口/行情",
   frozen: "已固定依据",
@@ -298,7 +256,6 @@ const RESULT_NOUN: Record<NodeKind, string> = {
   watchlist_write: "写入股票池",
   trade: "交易意图",
   cancel: "撤单",
-  unit_risk: "控仓目标",
 };
 
 export const ORDER_SCOPE_LABEL: Record<OrderScope, string> = {
@@ -487,7 +444,6 @@ const PIPELINE_STEP_NOUN: Record<NodeKind, string> = {
   watchlist_write: "写入股票池",
   trade: "交易意图",
   cancel: "撤单",
-  unit_risk: "单元控仓",
 };
 
 /**

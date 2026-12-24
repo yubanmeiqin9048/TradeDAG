@@ -49,8 +49,6 @@ if TYPE_CHECKING:
 _LUNCH_START = time(11, 30)
 _LUNCH_END = time(13, 0)
 _DEFAULT_EXPRESSION_INPUT_SPEC = InputSpec("day", "none", False, 120)
-GLOBAL_CONTROL_UNIT_ID = "__global__"
-GLOBAL_CONTROL_SECURITY = Security("SH", "__GLOBAL__", "全局控制流")
 
 
 def rule_is_stateful(rule: RouteRule) -> bool:
@@ -261,8 +259,6 @@ def condition_fingerprint(
     }
     if compute_defs:
         payload["computed_fields"] = compute_defs
-    if config.flow_mode == "control":
-        payload["flow_mode"] = "control"
     encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, allow_nan=False, separators=(",", ":"))
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
@@ -324,8 +320,6 @@ class GatedRouteOutcome:
 
 
 def _subject_unit_key(subject: Subject, per_unit: bool) -> tuple[str, Security]:
-    if subject == GLOBAL_CONTROL_SECURITY:
-        return GLOBAL_CONTROL_UNIT_ID, GLOBAL_CONTROL_SECURITY
     if isinstance(subject, PositionKey):
         return (subject.unit_id if per_unit else ""), subject.security
     return "", subject

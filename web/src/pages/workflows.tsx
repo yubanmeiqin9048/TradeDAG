@@ -114,14 +114,13 @@ import { Toggle } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { isUncertain, useAction, useCommand } from "@/hooks/use-command";
 import { Link, linkOptions, useMatch, useNavigate, useSearch } from "@tanstack/react-router";
-import { beijingDateTime, beijingTime, decimal, formatRatioPct, shares, shortId, yuan } from "@/lib/format";
+import { beijingDateTime, beijingTime, decimal, shares, shortId, yuan } from "@/lib/format";
 import { refetchAll, workbenchQueryOptions } from "@/lib/query";
 import {
   ROUTE_INCOMPUTABLE_PORT_ID,
   ROUTE_OTHER_PORT_ID,
   SET_STAT_LABELS,
   extractRunBranches,
-  isEventSchedule,
   isScalarFieldRef,
   isSignalOperand,
   nodePorts,
@@ -162,15 +161,12 @@ import {
   pipelineStepLabel,
   pricingText,
   RESULT_STATUS,
-  RISK_VALIDITY_LABEL,
   ROUTE_STOP_REASON,
   RUN_STATUS,
   resultCountText,
   sessionsText,
   SIDE,
   TRADE_ACTION_LABEL,
-  TRADING_MODE_LABEL,
-  UNIT_RISK_OUTCOME_LABEL,
   type Tone,
 } from "@/lib/labels";
 import { cn } from "@/lib/utils";
@@ -1433,22 +1429,10 @@ function EntryEventHistory({
                   </Button>
                 )}
               </div>
-              {item.unit_risk_event && (
-                <p className="font-mono text-muted-foreground">
-                  单元 {item.unit_risk_event.unit_id} · {TRADING_MODE_LABEL[item.unit_risk_event.previous_trading_mode]}→
-                  {TRADING_MODE_LABEL[item.unit_risk_event.new_trading_mode]} · 上限{" "}
-                  {formatRatioPct(item.unit_risk_event.previous_total_position_pct)}→
-                  {formatRatioPct(item.unit_risk_event.new_total_position_pct)}
-                  {item.unit_risk_event.overweight_pct != null && Number(item.unit_risk_event.overweight_pct) > 0
-                    ? ` · 超仓 ${formatRatioPct(item.unit_risk_event.overweight_pct)}`
-                    : ""}
-                </p>
-              )}
               {item.reason && <p className="text-muted-foreground">{item.reason}</p>}
-              {(item.status === "loop_blocked" || item.event_type === "unit_risk_event") &&
-                item.chain_path.length > 0 && (
-                  <p className="font-mono text-[10px] text-faint">路径：{item.chain_path.join(" → ")}</p>
-                )}
+              {item.status === "loop_blocked" && item.chain_path.length > 0 && (
+                <p className="font-mono text-[10px] text-faint">路径：{item.chain_path.join(" → ")}</p>
+              )}
             </li>
           );
         })}
@@ -1946,7 +1930,7 @@ function EntryRow({
   });
   const busyRunId = trigger.error?.problem.current_run_id;
 
-  const isEventEntry = isEventSchedule(entry.schedule);
+  const isEventEntry = entry.schedule.mode === "watchlist_event" || entry.schedule.mode === "order_event";
   const canRun = !isEventEntry && !trigger.pending && (!!original || (!wf.archived && !entry.paused));
   const scheduleLabel = scheduleText(entry.schedule);
 
@@ -3014,20 +2998,6 @@ function nodeConfigDetails(
         ],
       };
     }
-    case "unit_risk": {
-      const unitDesc = (c.unit_ids ?? []).length
-        ? (c.unit_ids ?? []).map((id) => unitLabelWithType(id, catalog)).join("、")
-        : "未选单元";
-      return {
-        heading: "控仓规则",
-        items: [
-          `单元：${unitDesc}`,
-          `模式：${TRADING_MODE_LABEL[c.trading_mode ?? "allow_all"]}`,
-          `有效期：${RISK_VALIDITY_LABEL[c.validity ?? "trading_day"]}`,
-          ...(c.label?.trim() ? [`标签：${c.label.trim()}`] : []),
-        ],
-      };
-    }
   }
 }
 
@@ -3451,7 +3421,7 @@ export function RunDetail({
         for (const p of r.ports) {
           const portKnown = p.status === "succeeded" || p.status === "partial";
           const connected = graph.edges.some(
-            (e) => e.source_node_id === id && e.source_port_id === p.port_id,
+            (e) => e.kind === "data" && e.source_node_id === id && e.source_port_id === p.port_id,
           );
           portsOverlay[p.port_id] = {
             portId: p.port_id,
@@ -3471,7 +3441,6 @@ export function RunDetail({
         label: showLabel,
         tone: tradeResultCompleted ? "mute" : tone,
         count,
-        quiet: r.status === "skipped",
         title: r.problem?.message ?? r.submission_problem?.message,
         inputTotal: r.input_total,
         known,
@@ -3717,19 +3686,6 @@ export function RunDetail({
           <Badge tone={tone} dot={tone === "live" || tone === "ok"}>
             {runStatusLabel}
           </Badge>
-          {run.event_id && (
-            <Badge
-              tone="live"
-              title={
-                run.chain_path && run.chain_path.length > 0
-                  ? `事件链路：${run.chain_path.join(" → ")}`
-                  : `触发事件：${run.event_id}`
-              }
-            >
-              事件触发
-              {run.chain_path && run.chain_path.length > 0 ? ` · ${run.chain_path.join(" → ")}` : ""}
-            </Badge>
-          )}
           {run.details_pruned && (
             <Badge tone="mute" title="非交易受保护的普通逐股中间明细已按保留天数清理，摘要与交易依据仍保留">
               已清理
@@ -3933,17 +3889,6 @@ export function RunDetail({
                           {hop.order_event && (
                             <p className="mt-0.5 font-mono text-muted-foreground">
                               委托事件：累计成交 {hop.order_event.cumulative_filled_shares} 股
-                            </p>
-                          )}
-                          {hop.unit_risk_event && (
-                            <p className="mt-0.5 font-mono text-muted-foreground">
-                              单元风控事件：{TRADING_MODE_LABEL[hop.unit_risk_event.previous_trading_mode]}→
-                              {TRADING_MODE_LABEL[hop.unit_risk_event.new_trading_mode]} · 上限{" "}
-                              {formatRatioPct(hop.unit_risk_event.previous_total_position_pct)}→
-                              {formatRatioPct(hop.unit_risk_event.new_total_position_pct)}
-                              {hop.unit_risk_event.overweight_amount != null
-                                ? ` · 超仓 ${hop.unit_risk_event.overweight_amount} 元`
-                                : ""}
                             </p>
                           )}
                           {hop.problem && <p className="mt-0.5 text-warn-text">{hop.problem.message}</p>}
@@ -4859,7 +4804,6 @@ function memberTabLabel(
     watchlist_write: "写入股票池",
     trade: "交易意图",
     cancel: "撤单",
-    unit_risk: "控仓目标",
   };
   return `${nodeKind ? noun[nodeKind] : "保留"} ${result.total}`;
 }
@@ -5171,7 +5115,7 @@ function Members({
                 <TabsList aria-label="输出端口">
                   {result.ports.map((p) => {
                     const connected = edges.some(
-                      (e) => e.source_node_id === result.node_id && e.source_port_id === p.port_id,
+                      (e) => e.kind === "data" && e.source_node_id === result.node_id && e.source_port_id === p.port_id,
                     );
                     const portKnown = p.status === "succeeded" || p.status === "partial";
                     const ratio = formatPortRatio(calcPortRatioPercent(p.total, result.input_total, portKnown));
@@ -5336,42 +5280,6 @@ function Members({
             <span className="font-medium">股票池写入未生效：</span>
             {result.problem.message}
           </Banner>
-        </div>
-      )}
-      {!traceExpanded && (result.unit_risk_actions?.length ?? 0) > 0 && (
-        <div
-          data-testid="unit-risk-actions"
-          className="flex flex-none flex-col gap-1.5 border-b border-border-soft px-3 py-2 text-2xs sm:px-5"
-        >
-          {(result.unit_risk_actions ?? []).map((action, idx) => {
-            const [outcomeLabel, outcomeTone] = UNIT_RISK_OUTCOME_LABEL[action.outcome] ?? [
-              action.outcome,
-              "mute" as Tone,
-            ];
-            const capLabel =
-              action.total_position_pct != null
-                ? `上限 ${formatRatioPct(action.total_position_pct)}`
-                : "不收紧上限";
-            const effCapLabel = formatRatioPct(action.effective_total_position_pct);
-            return (
-              <div
-                key={`${action.node_id}-${action.unit_id}-${idx}`}
-                className="flex flex-wrap items-center gap-2 rounded-md border border-border-soft bg-inset/35 px-2.5 py-1.5"
-              >
-                <Badge tone={outcomeTone}>{outcomeLabel}</Badge>
-                <span className="font-medium text-foreground">{action.unit_id}</span>
-                <span>
-                  {TRADING_MODE_LABEL[action.trading_mode]} · {capLabel} · {RISK_VALIDITY_LABEL[action.validity]}
-                </span>
-                {action.effective_trading_mode && (
-                  <span className="text-muted-foreground">
-                    生效：{TRADING_MODE_LABEL[action.effective_trading_mode]} / {effCapLabel}
-                  </span>
-                )}
-                {action.reason && <span className="text-faint">{action.reason}</span>}
-              </div>
-            );
-          })}
         </div>
       )}
       {!traceExpanded && (

@@ -12,7 +12,6 @@ import {
   type FormulaInputRequirement,
   type InputSpec,
   type Preset,
-  type Unit,
   type ValueUnit,
 } from "@/api/resources";
 import { FormulaEditor, type FormulaEditorHandle } from "@/components/formula-editor";
@@ -75,7 +74,6 @@ export interface EditorContext {
   nodeId?: string;
   graph?: Graph;
   availableFields?: readonly AvailableField[];
-  units?: readonly Unit[];
 }
 
 const PERIOD_OPTIONS: [InputSpec["period"], string][] = INPUT_PERIOD_OPTIONS.map((o) => [o.value, o.label]);
@@ -85,7 +83,6 @@ const ADJUST_OPTIONS: [InputSpec["adjustment"], string][] = INPUT_ADJUSTMENT_OPT
 const CATEGORY_LABEL: Record<AvailableField["category"], string> = {
   computed: "计算",
   market: "行情",
-  market_breadth: "市场广度",
   source: "来源",
   watchlist: "股票池",
   unit: "单元",
@@ -121,7 +118,7 @@ export function useAvailableFields(
     if (editorContext?.availableFields) {
       return [...editorContext.availableFields];
     }
-    return [...catalog.fields.market, ...catalog.fields.market_breadth].map((spec) => ({
+    return catalog.fields.market.map((spec) => ({
       ...spec,
       display_label: spec.label,
       disambiguate_source: false,
@@ -192,30 +189,16 @@ export function SearchableFieldPicker({
   onPick: (field: AvailableField) => void;
 }) {
   const [query, setQuery] = useState("");
-  const [category, setCategory] = useState<"all" | AvailableField["category"]>("all");
-  const categories = useMemo(() => {
-    const present = new Set(fields.map((f) => f.category));
-    return (Object.keys(CATEGORY_LABEL) as AvailableField["category"][]).filter((cat) => present.has(cat));
-  }, [fields]);
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return fields.filter((f) => {
-      if (category !== "all" && f.category !== category) return false;
-      if (!q) return true;
-      return [
-        f.label,
-        f.display_label,
-        f.field,
-        f.expression_token,
-        CATEGORY_LABEL[f.category],
-        f.source_label ?? "",
-        f.description,
-      ]
+    if (!q) return fields;
+    return fields.filter((f) =>
+      [f.label, f.display_label, f.field, f.expression_token, f.source_label ?? "", f.description]
         .join(" ")
         .toLowerCase()
-        .includes(q);
-    });
-  }, [fields, query, category]);
+        .includes(q),
+    );
+  }, [fields, query]);
 
   return (
     <div className="flex flex-col gap-1.5 rounded-lg border border-border-soft bg-card p-2">
@@ -229,39 +212,6 @@ export function SearchableFieldPicker({
           className="h-7 pl-7 text-xs"
         />
       </div>
-      {categories.length > 1 && (
-        <div role="group" aria-label="可用字段分组筛选" className="flex flex-wrap gap-1">
-          <button
-            type="button"
-            aria-pressed={category === "all"}
-            onClick={() => setCategory("all")}
-            className={cn(
-              "cursor-pointer rounded px-1.5 py-0.5 text-[10px] transition-colors",
-              category === "all"
-                ? "bg-secondary font-medium text-foreground ring-1 ring-input"
-                : "bg-inset text-faint hover:text-foreground",
-            )}
-          >
-            全部
-          </button>
-          {categories.map((cat) => (
-            <button
-              key={cat}
-              type="button"
-              aria-pressed={category === cat}
-              onClick={() => setCategory(cat)}
-              className={cn(
-                "cursor-pointer rounded px-1.5 py-0.5 text-[10px] transition-colors",
-                category === cat
-                  ? "bg-secondary font-medium text-foreground ring-1 ring-input"
-                  : "bg-inset text-faint hover:text-foreground",
-              )}
-            >
-              {CATEGORY_LABEL[cat]}
-            </button>
-          ))}
-        </div>
-      )}
       <div className="max-h-40 divide-y divide-border-soft/60 overflow-y-auto">
         {filtered.length === 0 ? (
           <p className="py-2 text-center text-2xs text-faint">没有匹配的可用字段</p>
@@ -904,8 +854,6 @@ export function ValueSpecEditor({
   allowSignal = true,
   showFallback = true,
   allowedKinds,
-  units,
-  controlFlow = false,
   onAddFormulaOutputs,
   addFormulaOutputsLabel,
   onChange,
@@ -919,8 +867,6 @@ export function ValueSpecEditor({
   allowSignal?: boolean;
   showFallback?: boolean;
   allowedKinds?: readonly ValueSpec["kind"][];
-  units?: readonly Unit[];
-  controlFlow?: boolean;
   onAddFormulaOutputs?: (outputs: string[]) => void;
   addFormulaOutputsLabel?: string;
   onChange: (next: ValueSpec) => void;
@@ -1030,8 +976,6 @@ export function ValueSpecEditor({
           fields={fields}
           ariaPrefix={ariaPrefix}
           showFallback={showFallback}
-          units={units}
-          controlFlow={controlFlow}
           onChange={onChange}
         />
       )}
@@ -1298,16 +1242,12 @@ function FieldRefSubEditor({
   fields,
   ariaPrefix,
   showFallback,
-  units,
-  controlFlow = false,
   onChange,
 }: {
   value: FieldRefValue;
   fields: readonly AvailableField[];
   ariaPrefix: string;
   showFallback: boolean;
-  units?: readonly Unit[];
-  controlFlow?: boolean;
   onChange: (next: FieldRefValue) => void;
 }) {
   const matched = fields.find(
@@ -1322,10 +1262,6 @@ function FieldRefSubEditor({
     (value.field || "未选字段");
   const supportsSecurity =
     matched?.supports_security_override ?? value.namespace === "market";
-  const activeUnits = (units ?? []).filter((u) => !u.archived);
-  const showUnitPicker =
-    value.namespace === "unit" && (controlFlow || value.unit_scope === "fixed" || activeUnits.length > 0);
-  const prefix = ariaPrefix ? `${ariaPrefix} ` : "";
 
   return (
     <div className="flex flex-col gap-2">
@@ -1342,59 +1278,16 @@ function FieldRefSubEditor({
         mode="select"
         ariaLabel={ariaPrefix ? `${ariaPrefix} 搜索可用字段` : "搜索可用字段"}
         selectedKey={`${value.namespace}:${value.field}:${value.source_node_id ?? ""}`}
-        onPick={(picked) => {
-          const isUnit = picked.namespace === "unit";
-          const nextScope: FieldRefValue["unit_scope"] =
-            isUnit && controlFlow ? "fixed" : isUnit ? value.unit_scope ?? "current" : "current";
-          const nextUnitId =
-            nextScope === "fixed"
-              ? value.unit_id ?? activeUnits[0]?.unit_id ?? ""
-              : null;
+        onPick={(picked) =>
           onChange(
             fieldRefOperand(picked.namespace as FieldNamespace, picked.field, {
               source_node_id: picked.namespace === "computed" ? picked.source_node_id ?? null : null,
               security: picked.supports_security_override ? value.security ?? null : null,
-              unit_scope: nextScope,
-              unit_id: nextUnitId,
               fallback: value.fallback ?? null,
             }),
-          );
-        }}
+          )
+        }
       />
-      {showUnitPicker && (
-        <div className="flex flex-col gap-1.5 rounded-lg border border-border-soft bg-inset/40 p-2">
-          {!controlFlow && (
-            <Field label="单元作用域">
-              <Segmented<"current" | "fixed">
-                label={`${prefix}单元作用域`}
-                value={value.unit_scope}
-                options={[
-                  ["current", "当前归属单元"],
-                  ["fixed", "指定交易单元"],
-                ]}
-                onChange={(unit_scope) =>
-                  onChange({
-                    ...value,
-                    unit_scope,
-                    unit_id: unit_scope === "fixed" ? value.unit_id ?? activeUnits[0]?.unit_id ?? "" : null,
-                  })
-                }
-              />
-            </Field>
-          )}
-          {(controlFlow || value.unit_scope === "fixed") && (
-            <Field label="目标交易单元">
-              <Select
-                ariaLabel={`${prefix}目标交易单元`}
-                value={value.unit_id ?? ""}
-                placeholder="选择交易单元"
-                options={activeUnits.map((u): [string, string] => [u.unit_id, u.config.name])}
-                onChange={(unit_id) => onChange({ ...value, unit_scope: "fixed", unit_id })}
-              />
-            </Field>
-          )}
-        </div>
-      )}
       {supportsSecurity && (
         <ReferenceSecurityPicker
           security={value.security}

@@ -231,7 +231,7 @@ describe("WatchlistsPage", () => {
       submission_problem: null,
       ports: [],
       watchlist_diff: null,
-      set_stats: [], unit_risk_actions: [],
+      set_stats: [],
     };
 
     vi.spyOn(api, "runResults").mockResolvedValue({ items: [writeResult], total: 1, refreshed_at: "2026-11-20T09:35:02+08:00" });

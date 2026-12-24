@@ -501,7 +501,6 @@ def test_management_router_serves_p05_contract_and_paginates_after_filter(desk):
     ledger, account, _, _ = desk
     app = FastAPI()
     app.state.ledger = ledger
-    app.state.market = ledger.market
     app.state.account = account
     app.state.orchestrator = fixture_orchestrator(account)
     app.include_router(router)

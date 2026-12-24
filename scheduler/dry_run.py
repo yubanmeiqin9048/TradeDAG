@@ -24,12 +24,6 @@ from contracts.dry_run import (
 )
 from contracts.execution import Batch, Plan
 from contracts.formulas import FormulaSnapshot
-from contracts.ledger import (
-    TradingMode,
-    UnitRiskConstraint,
-    merge_unit_risk_constraints,
-    synthesize_unit_risk,
-)
 from contracts.sources import EphemeralPublications, SourceResult
 from contracts.watchlists import WatchlistDiff, WatchlistMember, WatchlistSkippedMember, WatchlistSnapshotField
 from contracts.workflows import (
@@ -62,11 +56,6 @@ from contracts.workflows import (
     TakeNode,
     TradeNode,
     TriggerNode,
-    UnitRiskAction,
-    UnitRiskEventChangeKind,
-    UnitRiskEventFacts,
-    UnitRiskEventSchedule,
-    UnitRiskNode,
     WatchlistEventChange,
     WatchlistEventFacts,
     WatchlistEventSchedule,
@@ -84,8 +73,6 @@ from scheduler.calculation import (
     calculate_sort,
     calculate_trade_pricing,
     evaluate_trade_sizing,
-    evaluate_unit_risk_cap,
-    global_control_member,
     trade_member_units,
 )
 from scheduler.collections import combine, order_key
@@ -96,16 +83,7 @@ from scheduler.condition_history import (
     rule_is_stateful,
 )
 from scheduler.graph import Step, entry_scopes, uses
-from scheduler.runner import (
-    PinnedServiceView,
-    PortDelivery,
-    _collect_start_context,
-    _input_total,
-    _merge_computed_values,
-    _trade_intents,
-    _upstream_control_action,
-    pin_providers,
-)
+from scheduler.runner import PinnedServiceView, PortDelivery, _input_total, _trade_intents, pin_providers
 from scheduler.store import dump, identity
 from scheduler.watchlists import WatchlistWriteEntry
 
@@ -123,11 +101,6 @@ _ORDER_EVENT_LABELS: dict[OrderEventKind, str] = {
 }
 
 _SIDE_LABELS: dict[Side, str] = {"buy": "买入", "sell": "卖出"}
-_TRADING_MODE_LABELS: dict[TradingMode, str] = {
-    "allow_all": "允许买卖",
-    "reduce_only": "只减不增",
-    "paused": "暂停委托",
-}
 
 
 @dataclass(frozen=True)
@@ -141,7 +114,6 @@ class DryRunEventInput:
     event_time: datetime | None = None
     watchlist_event: WatchlistEventFacts | None = None
     order_event: OrderEventFacts | None = None
-    unit_risk_event: UnitRiskEventFacts | None = None
 
 
 @dataclass
@@ -224,28 +196,20 @@ def _reachable_from_trigger(graph: Graph, trigger_id: str) -> set[str]:
             if dst not in reached:
                 reached.add(dst)
                 queue.append(dst)
-        for dst in outgoing_start.get(cur, ()):
-            if dst not in reached:
-                reached.add(dst)
-                queue.append(dst)
     return reached
 
 
 def _upstream_data_dependencies(graph: Graph, target_node_id: str) -> set[str]:
     nodes = {n.node_id: n for n in graph.nodes}
-    incoming_deps: dict[str, list[str]] = {}
+    incoming_data: dict[str, list[str]] = {}
     for e in graph.edges:
-        if (
-            e.source_node_id in nodes
-            and e.target_node_id in nodes
-            and (e.kind == "data" or not isinstance(nodes[e.source_node_id].config, TriggerNode))
-        ):
-            incoming_deps.setdefault(e.target_node_id, []).append(e.source_node_id)
+        if e.kind == "data" and e.source_node_id in nodes and e.target_node_id in nodes:
+            incoming_data.setdefault(e.target_node_id, []).append(e.source_node_id)
     needed: set[str] = {target_node_id}
     queue: deque[str] = deque([target_node_id])
     while queue:
         cur = queue.popleft()
-        for src in incoming_deps.get(cur, ()):
+        for src in incoming_data.get(cur, ()):
             if src not in needed:
                 needed.add(src)
                 queue.append(src)
@@ -272,18 +236,13 @@ def _extract_partial_graph(graph: Graph, entry_id: str, target_node_id: str | No
         for nid in tuple(reached):
             keep_ids |= _upstream_data_dependencies(graph, nid)
 
-    nodes = {n.node_id: n for n in graph.nodes}
     keep_nodes = tuple(n for n in graph.nodes if n.node_id in keep_ids)
     keep_edges = tuple(
         e
         for e in graph.edges
         if e.source_node_id in keep_ids
         and e.target_node_id in keep_ids
-        and (
-            e.kind == "data"
-            or e.source_node_id == entry_id
-            or not isinstance(nodes[e.source_node_id].config, TriggerNode)
-        )
+        and (e.kind == "data" or e.source_node_id == entry_id)
     )
     return Graph(nodes=keep_nodes, edges=keep_edges)
 
@@ -311,18 +270,6 @@ def _format_order_sample_label(facts: OrderEventFacts, *, manual: bool = False) 
     return f"[手动样本] {base}" if manual else base
 
 
-def _format_unit_risk_sample_label(facts: UnitRiskEventFacts, *, manual: bool = False) -> str:
-    prev_mode = _TRADING_MODE_LABELS.get(facts.previous_trading_mode, facts.previous_trading_mode)
-    new_mode = _TRADING_MODE_LABELS.get(facts.new_trading_mode, facts.new_trading_mode)
-    prev_cap = f"{(facts.previous_total_position_pct * 100).normalize():f}%"
-    new_cap = f"{(facts.new_total_position_pct * 100).normalize():f}%"
-    base = f"{facts.unit_id} · {prev_mode}→{new_mode} · 上限 {prev_cap}→{new_cap}"
-    if facts.overweight_pct is not None and facts.overweight_pct > 0:
-        ow = f"{(facts.overweight_pct * 100).normalize():f}%"
-        base += f"（超仓 {ow}）"
-    return f"[手动样本] {base}" if manual else base
-
-
 def _resolve_trigger_schedule(
     service: WorkflowCommands,
     workflow_id: str,
@@ -336,9 +283,7 @@ def _resolve_trigger_schedule(
     side: Side | None = None,
     unit_ids: tuple[str, ...] | None = None,
     node_ids: tuple[str, ...] | None = None,
-    change_kind: UnitRiskEventChangeKind | None = None,
-    only_when_overweight: bool | None = None,
-) -> WatchlistEventSchedule | OrderEventSchedule | UnitRiskEventSchedule:
+) -> WatchlistEventSchedule | OrderEventSchedule:
     if event_type == "watchlist_event" and watchlist_id is not None and change is not None:
         return WatchlistEventSchedule(mode="watchlist_event", watchlist_id=watchlist_id, change=change)
     if event_type == "order_event" and event_kind is not None:
@@ -349,13 +294,6 @@ def _resolve_trigger_schedule(
             node_ids=node_ids or (),
             unit_ids=unit_ids or (),
             side=side,
-        )
-    if event_type == "unit_risk_event" and unit_ids is not None:
-        return UnitRiskEventSchedule(
-            mode="unit_risk_event",
-            unit_ids=unit_ids,
-            change_kind=change_kind or "any_tightening",
-            only_when_overweight=bool(only_when_overweight),
         )
 
     with service.uow.read() as tx:
@@ -386,15 +324,6 @@ def _resolve_trigger_schedule(
                         node_ids=node_ids if node_ids is not None else sched.node_ids,
                         unit_ids=unit_ids if unit_ids is not None else sched.unit_ids,
                         side=side if side is not None else sched.side,
-                    )
-                if isinstance(sched, UnitRiskEventSchedule):
-                    return UnitRiskEventSchedule(
-                        mode="unit_risk_event",
-                        unit_ids=unit_ids if unit_ids is not None else sched.unit_ids,
-                        change_kind=change_kind if change_kind is not None else sched.change_kind,
-                        only_when_overweight=(
-                            only_when_overweight if only_when_overweight is not None else sched.only_when_overweight
-                        ),
                     )
                 raise Rejected(
                     Problem(
@@ -427,24 +356,11 @@ def _match_order_schedule(
     return not (schedule.side is not None and facts.side != schedule.side)
 
 
-def _match_unit_risk_schedule(
-    schedule: UnitRiskEventSchedule,
-    facts: UnitRiskEventFacts,
-) -> bool:
-    if facts.unit_id not in schedule.unit_ids:
-        return False
-    if schedule.change_kind == "mode_tightened":
-        return facts.change_kind in ("mode_tightened", "any_tightening")
-    if schedule.change_kind == "cap_lowered":
-        return facts.change_kind in ("cap_lowered", "any_tightening")
-    return True
-
-
 def list_real_event_samples_for_schedule(
     service: WorkflowCommands,
     workflow_id: str,
     entry_id: str,
-    schedule: WatchlistEventSchedule | OrderEventSchedule | UnitRiskEventSchedule,
+    schedule: WatchlistEventSchedule | OrderEventSchedule,
     *,
     limit: int = 20,
 ) -> EventSamplesResponse:
@@ -475,27 +391,6 @@ def list_real_event_samples_for_schedule(
                         manual=False,
                         label=_format_watchlist_sample_label(we, manual=False),
                         watchlist_event=we,
-                    )
-                )
-        elif isinstance(schedule, UnitRiskEventSchedule):
-            event_type = "unit_risk_event"
-            for evt in recent_events:
-                ur = evt.unit_risk_event
-                if evt.event_type != "unit_risk_event" or ur is None:
-                    continue
-                if not _match_unit_risk_schedule(schedule, ur):
-                    continue
-                if evt.event_id in seen_keys:
-                    continue
-                seen_keys.add(evt.event_id)
-                samples.append(
-                    DryRunEventSample(
-                        sample_id=evt.event_id,
-                        event_type="unit_risk_event",
-                        event_time=ur.event_time,
-                        manual=False,
-                        label=_format_unit_risk_sample_label(ur, manual=False),
-                        unit_risk_event=ur,
                     )
                 )
         else:
@@ -571,8 +466,6 @@ def list_event_samples(
     side: Side | None = None,
     unit_ids: tuple[str, ...] | None = None,
     node_ids: tuple[str, ...] | None = None,
-    change_kind: UnitRiskEventChangeKind | None = None,
-    only_when_overweight: bool | None = None,
     limit: int = 20,
 ) -> EventSamplesResponse:
     """
@@ -590,8 +483,6 @@ def list_event_samples(
         side=side,
         unit_ids=unit_ids,
         node_ids=node_ids,
-        change_kind=change_kind,
-        only_when_overweight=only_when_overweight,
     )
     return list_real_event_samples_for_schedule(service, workflow_id, entry_id, schedule, limit=limit)
 
@@ -600,7 +491,7 @@ def _resolve_event_sample_for_entry(
     service: WorkflowCommands,
     workflow_id: str,
     entry_id: str,
-    schedule: WatchlistEventSchedule | OrderEventSchedule | UnitRiskEventSchedule,
+    schedule: WatchlistEventSchedule | OrderEventSchedule,
     sample_input: DryRunEventInput | None,
     now: datetime,
 ) -> DryRunEventSample:
@@ -667,75 +558,6 @@ def _resolve_event_sample_for_entry(
             Problem(
                 "missing_input",
                 f"入口 {entry_id} 暂无匹配的真实股票池事件记录，请填写手动样本后再试运行",
-                workflow_id=workflow_id,
-                entry_id=entry_id,
-                field="event_sample",
-            )
-        )
-
-    if isinstance(schedule, UnitRiskEventSchedule):
-        if sample_input is not None and sample_input.manual:
-            ur = sample_input.unit_risk_event
-            if ur is None:
-                raise Rejected(
-                    Problem(
-                        "invalid",
-                        "手动单元风控事件样本缺少 unit_risk_event 载荷",
-                        workflow_id=workflow_id,
-                        entry_id=entry_id,
-                    )
-                )
-            ev_time = sample_input.event_time or ur.event_time or now
-            ur = replace(ur, event_time=ev_time)
-            return DryRunEventSample(
-                sample_id=sample_input.sample_id or "manual",
-                event_type="unit_risk_event",
-                event_time=ev_time,
-                manual=True,
-                label=_format_unit_risk_sample_label(ur, manual=True),
-                unit_risk_event=ur,
-            )
-        real_resp = list_real_event_samples_for_schedule(service, workflow_id, entry_id, schedule, limit=50)
-        if sample_input is not None and sample_input.sample_id:
-            chosen = next((s for s in real_resp.samples if s.sample_id == sample_input.sample_id), None)
-            if chosen is not None:
-                return chosen
-            if sample_input.unit_risk_event is not None:
-                ur = sample_input.unit_risk_event
-                ev_time = sample_input.event_time or ur.event_time
-                return DryRunEventSample(
-                    sample_id=sample_input.sample_id,
-                    event_type="unit_risk_event",
-                    event_time=ev_time,
-                    manual=False,
-                    label=_format_unit_risk_sample_label(ur, manual=False),
-                    unit_risk_event=replace(ur, event_time=ev_time),
-                )
-            raise Rejected(
-                Problem(
-                    "not_found",
-                    f"未找到指定的真实单元风控事件样本 {sample_input.sample_id}",
-                    workflow_id=workflow_id,
-                    entry_id=entry_id,
-                )
-            )
-        if sample_input is not None and sample_input.unit_risk_event is not None:
-            ur = sample_input.unit_risk_event
-            ev_time = sample_input.event_time or ur.event_time
-            return DryRunEventSample(
-                sample_id=sample_input.sample_id or "real",
-                event_type="unit_risk_event",
-                event_time=ev_time,
-                manual=False,
-                label=_format_unit_risk_sample_label(ur, manual=False),
-                unit_risk_event=replace(ur, event_time=ev_time),
-            )
-        if real_resp.samples:
-            return real_resp.samples[0]
-        raise Rejected(
-            Problem(
-                "missing_input",
-                f"入口 {entry_id} 暂无匹配的真实单元风控事件记录，请填写手动样本后再试运行",
                 workflow_id=workflow_id,
                 entry_id=entry_id,
                 field="event_sample",
@@ -848,19 +670,11 @@ class _DryRunExecutor:
         ] = {}
         self._watchlist_diffs: list[WatchlistDiff] = []
         self._preview_cancels: list[DryRunPreviewCancel] = []
-        self._pending_risk_candidates: dict[str, list[UnitRiskConstraint]] = {}
-        self._pending_risk_node_actions: dict[str, list[UnitRiskAction]] = {}
-        self._error_risk_units: set[str] = set()
-        self._start_scalars: dict[tuple[str, str], tuple[ComputedValue, ...]] = {}
-        self._start_order_events: dict[tuple[str, str], OrderEventFacts] = {}
-        self._start_unit_risk_events: dict[tuple[str, str], UnitRiskEventFacts] = {}
-        self._states: dict[str, NodeResult] = {}
 
     def execute(self) -> DryRunEntryReport:
         cache = RoundCache()
         rows: dict[tuple[str, str], tuple[Member, ...]] = {}
         states: dict[str, NodeResult] = {}
-        self._states = states
         port_members_map: dict[str, tuple[DryRunPortMembers, ...]] = {}
 
         for step in self.steps:
@@ -886,24 +700,9 @@ class _DryRunExecutor:
         for step in self.steps:
             nid = step.node.node_id
             state = states[nid]
-            action = _upstream_control_action(
-                step,
-                states,
-                lambda snid, spid: next(
-                    (p.status for p in states[snid].ports if p.port_id == spid), states[snid].status
-                ),
-            )
-            if action == "skip":
-                status: ResultStatus = "skipped"
-                ports = tuple(
-                    replace(p, status=status, total=0, skipped_total=0, input_total=0, hit_ratio=None)
-                    for p in state.ports
-                )
-                states[nid] = replace(state, status=status, problem=None, ports=ports)
-                continue
-            blocked_reason = self._upstream_blocked_reason(step, states) if action == "block" else None
+            blocked_reason = self._upstream_blocked_reason(step, states)
             if blocked_reason is not None:
-                status = "blocked"
+                status: ResultStatus = "blocked"
                 ports = tuple(
                     replace(p, status=status, total=0, skipped_total=0, input_total=0, hit_ratio=None)
                     for p in state.ports
@@ -931,8 +730,6 @@ class _DryRunExecutor:
             try:
                 node_res, deliveries = self._run_step(step, state, rows, cache, evidence, input_total)
             except Rejected as exc:
-                if isinstance(step.node.config, UnitRiskNode):
-                    self._error_risk_units.update(step.node.config.unit_ids)
                 err_status: ResultStatus = (
                     "timed_out"
                     if exc.problem.code == "timeout"
@@ -992,15 +789,13 @@ class _DryRunExecutor:
                 self._interrupt_ephemeral_route(nid, step.node.config)
 
         preview_plans, preview_skips = self._preview_trade_batch(states, rows)
-        preview_unit_risks = self._preview_unit_risks(states)
 
         ordered_results = tuple(states[s.node.node_id] for s in self.steps)
-        active_results = tuple(nr for nr in ordered_results if nr.status != "skipped")
-        any_failed = any(nr.status in ("failed", "read_failed", "timed_out", "expired") for nr in active_results)
-        any_partial = any(nr.status in ("partial", "blocked", "not_computable") for nr in active_results)
-        all_failed = bool(active_results) and all(
+        any_failed = any(nr.status in ("failed", "read_failed", "timed_out", "expired") for nr in ordered_results)
+        any_partial = any(nr.status in ("partial", "blocked", "not_computable") for nr in ordered_results)
+        all_failed = bool(ordered_results) and all(
             nr.status in ("failed", "read_failed", "timed_out", "expired", "blocked", "not_computable")
-            for nr in active_results
+            for nr in ordered_results
         )
         run_status: DryRunStatus
         if all_failed:
@@ -1032,7 +827,6 @@ class _DryRunExecutor:
             preview_plans=preview_plans,
             preview_skips=preview_skips,
             preview_cancels=tuple(self._preview_cancels),
-            preview_unit_risks=preview_unit_risks,
             ephemeral_state_updated=self.ephemeral_state_updated,
         )
 
@@ -1082,23 +876,11 @@ class _DryRunExecutor:
             for k, h in list(hist_map.items()):
                 hist_map[k] = replace(
                     h,
-                    streak_count=0,
-                    streak_started_at=None,
-                    last_status="interrupted",
+                    consecutive_count=0,
+                    sustained_since=None,
+                    last_match=None,
                     last_observed_at=observed_at,
                 )
-
-    def _collect_start_context(
-        self, s: Step
-    ) -> tuple[tuple[ComputedValue, ...], OrderEventFacts | None, UnitRiskEventFacts | None]:
-        return _collect_start_context(
-            s,
-            self._states,
-            self._start_scalars,
-            self._start_order_events,
-            self._start_unit_risk_events,
-            self.event_sample,
-        )
 
     def _run_step(
         self,
@@ -1121,18 +903,8 @@ class _DryRunExecutor:
             return self._run_route(s, state, rows, cache, e, input_total)
 
         if isinstance(c, ComputeNode):
-            if c.flow_mode == "control":
-                scalars, order_event, unit_risk_event = self._collect_start_context(s)
-                members: tuple[Member, ...] = (
-                    global_control_member(scalars, order_event=order_event, unit_risk_event=unit_risk_event),
-                )
-                rank_backed = False
-            else:
-                inp = s.inputs[0]
-                members = rows[inp.source_node_id, inp.source_port_id]
-                order_event = None
-                unit_risk_event = None
-                rank_backed = self._rank_backed.get((inp.source_node_id, inp.source_port_id), True)
+            inp = s.inputs[0]
+            members = rows[inp.source_node_id, inp.source_port_id]
             comp = calculate_compute_detailed(
                 svc,
                 s.node.node_id,
@@ -1144,7 +916,7 @@ class _DryRunExecutor:
                 e,
                 self.entry_config.result_seconds,
                 lambda: self._check_deadline(e),
-                rank_data_backed=rank_backed,
+                rank_data_backed=self._rank_backed.get((inp.source_node_id, inp.source_port_id), True),
             )
             skipped = tuple(m for m in comp.members if m.problem is not None)
             result = tuple(m for m in comp.members if m.problem is None)
@@ -1152,21 +924,8 @@ class _DryRunExecutor:
                 "not_computable" if (skipped and not result) else ("partial" if skipped else "succeeded")
             )
             problem = skipped[0].problem if status == "not_computable" else None
-            self._start_scalars[s.node.node_id, "start"] = comp.scalar_fields
-            if order_event is not None:
-                self._start_order_events[s.node.node_id, "start"] = order_event
-            if unit_risk_event is not None:
-                self._start_unit_risk_events[s.node.node_id, "start"] = unit_risk_event
-            if c.flow_mode == "control":
-                deliveries: tuple[PortDelivery, ...] = (PortDelivery("start", result, skipped),)
-            else:
-                start_member = global_control_member(
-                    comp.scalar_fields, order_event=order_event, unit_risk_event=unit_risk_event
-                )
-                deliveries = (
-                    PortDelivery("out", result, skipped),
-                    PortDelivery("start", (start_member,), ()),
-                )
+            port_id = s.output_ports[0].port.port_id if s.output_ports else ""
+            deliveries = (PortDelivery(port_id, result, skipped),)
             return (
                 self._build_node_result(
                     state,
@@ -1228,9 +987,6 @@ class _DryRunExecutor:
         if isinstance(c, CancelNode):
             return self._run_cancel_preview(s, state, rows, e, input_total)
 
-        if isinstance(c, UnitRiskNode):
-            return self._run_unit_risk_preview(s, state, cache, e, input_total)
-
         fetched = self._run_basic_step(s, rows, cache, e, now, day)
         if isinstance(fetched, SourceResult):
             prob = fetched.problem or Problem(
@@ -1258,18 +1014,6 @@ class _DryRunExecutor:
                 None,
             )
 
-        if isinstance(c, (SourceNode, WatchlistNode, PositionsNode, OpenOrdersNode, SecuritiesNode)):
-            scalars, order_event, unit_risk_event = self._collect_start_context(s)
-            if scalars or order_event is not None or unit_risk_event is not None:
-                fetched = tuple(
-                    replace(
-                        m,
-                        computed_fields=_merge_computed_values(scalars, m.computed_fields),
-                        order_event=m.order_event or order_event,
-                        unit_risk_event=m.unit_risk_event or unit_risk_event,
-                    )
-                    for m in fetched
-                )
         if isinstance(c, TradeNode):
             inherit_units = c.unit_scope == "inherit"
             missing_units = (
@@ -1420,34 +1164,6 @@ class _DryRunExecutor:
                     order_event=oe,
                 ).with_name(oe.security.name or svc.market.cached_name(oe.security))
             )
-        elif sample.unit_risk_event is not None:
-            ur = sample.unit_risk_event
-            e.add(Stamp(sample.sample_id, ur.event_time, None, day, f"unit_risk_event:{ur.unit_id}"))
-            with svc.uow.read() as tx:
-                positions = svc.ledger.positions(tx, (ur.unit_id,))
-            e.add(Stamp(identity(), now, None, day, "ledger.positions"), self.entry_config.result_seconds)
-            for p in sorted(positions, key=lambda item: order_key(item.position)):
-                if p.shares <= 0:
-                    continue
-                sec = p.position.security
-                members.append(
-                    Member(
-                        sec,
-                        (),
-                        {},
-                        (),
-                        None,
-                        None,
-                        None,
-                        p.shares,
-                        holdings=(MemberHolding(ur.unit_id, p.shares, p.sellable_shares, p.cost_price),),
-                        unit_ids=(ur.unit_id,),
-                        unit_risk_event=ur,
-                    ).with_name(sec.name or svc.market.cached_name(sec))
-                )
-            self._start_unit_risk_events[s.node.node_id, "start"] = ur
-        if sample.order_event is not None:
-            self._start_order_events[s.node.node_id, "start"] = sample.order_event
         ordered = tuple(members)
         deliveries = (PortDelivery("out", ordered), PortDelivery("start", ()))
         return self._build_node_result(state, "succeeded", deliveries, e, 0, total_override=len(ordered)), deliveries
@@ -1463,19 +1179,8 @@ class _DryRunExecutor:
     ) -> tuple[NodeResult, tuple[PortDelivery, ...]]:
         cfg = s.node.config
         assert isinstance(cfg, RouteNode)
-        if cfg.flow_mode == "control":
-            scalars, order_event, unit_risk_event = self._collect_start_context(s)
-            members: tuple[Member, ...] = (
-                global_control_member(scalars, order_event=order_event, unit_risk_event=unit_risk_event),
-            )
-            rank_backed = False
-        else:
-            inp = s.inputs[0]
-            members = rows[inp.source_node_id, inp.source_port_id]
-            scalars = ()
-            order_event = None
-            unit_risk_event = None
-            rank_backed = self._rank_backed.get((inp.source_node_id, inp.source_port_id), True)
+        inp = s.inputs[0]
+        members = rows[inp.source_node_id, inp.source_port_id]
         routed = calculate_route(
             self.service,
             s.node.node_id,
@@ -1486,7 +1191,7 @@ class _DryRunExecutor:
             e,
             self.entry_config.result_seconds,
             lambda: self._check_deadline(e),
-            rank_data_backed=rank_backed,
+            rank_data_backed=self._rank_backed.get((inp.source_node_id, inp.source_port_id), True),
         )
         if routed.gating is not None and has_stateful_rules(cfg):
             observed_at = self.fetched_at
@@ -1515,15 +1220,6 @@ class _DryRunExecutor:
                 key = (h.node_id, h.port_id, h.fingerprint, h.trading_date)
                 hist_map = self.session.condition_history.setdefault(key, {})
                 hist_map[(h.unit_id, h.security)] = h
-            if cfg.flow_mode == "control":
-                for ps in s.output_ports:
-                    pid = ps.port.port_id
-                    if (pid == ROUTE_INCOMPUTABLE_PORT_ID and gated.incomputable) or gated.by_port.get(pid):
-                        self._start_scalars[s.node.node_id, pid] = scalars
-                        if order_event is not None:
-                            self._start_order_events[s.node.node_id, pid] = order_event
-                        if unit_risk_event is not None:
-                            self._start_unit_risk_events[s.node.node_id, pid] = unit_risk_event
             incomputable_delivered = tuple(replace(m, trade_restricted=True) for m in gated.incomputable)
             deliveries = tuple(
                 PortDelivery(
@@ -1551,20 +1247,10 @@ class _DryRunExecutor:
                     total_override=routed_total,
                     skipped_override=len(gated.skipped),
                     set_stats=routed.set_stats,
-                    control_route=cfg.flow_mode == "control",
                 ),
                 deliveries,
             )
 
-        if cfg.flow_mode == "control":
-            for ps in s.output_ports:
-                pid = ps.port.port_id
-                if (pid == ROUTE_INCOMPUTABLE_PORT_ID and routed.incomputable) or routed.by_port.get(pid):
-                    self._start_scalars[s.node.node_id, pid] = scalars
-                    if order_event is not None:
-                        self._start_order_events[s.node.node_id, pid] = order_event
-                    if unit_risk_event is not None:
-                        self._start_unit_risk_events[s.node.node_id, pid] = unit_risk_event
         incomputable_delivered = tuple(replace(m, trade_restricted=True) for m in routed.incomputable)
         deliveries = tuple(
             PortDelivery(
@@ -1592,7 +1278,6 @@ class _DryRunExecutor:
                 total_override=routed_total,
                 skipped_override=len(routed.skipped),
                 set_stats=routed.set_stats,
-                control_route=cfg.flow_mode == "control",
             ),
             deliveries,
         )
@@ -2031,226 +1716,6 @@ class _DryRunExecutor:
             return members
         return members
 
-    def _run_unit_risk_preview(
-        self,
-        s: Step,
-        state: NodeResult,
-        cache: RoundCache,
-        e: Evidence,
-        input_total: int,
-    ) -> tuple[NodeResult, tuple[PortDelivery, ...]]:
-        svc = self.service
-        cfg = s.node.config
-        assert isinstance(cfg, UnitRiskNode)
-        scalars, order_event, unit_risk_event = self._collect_start_context(s)
-        cap, cap_problem = evaluate_unit_risk_cap(
-            svc,
-            s.node.node_id,
-            cfg,
-            scalars,
-            self.snapshots,
-            cache,
-            e,
-            self.entry_config.result_seconds,
-            lambda: self._check_deadline(e),
-            order_event=order_event,
-            unit_risk_event=unit_risk_event,
-        )
-        now = self.fetched_at
-        today = now.astimezone(BEIJING).date()
-        with svc.uow.read() as tx:
-            units_by_id = {u.unit_id: u for u in svc.ledger.units(tx, cfg.unit_ids)}
-        if cap_problem is not None:
-            self._error_risk_units.update(cfg.unit_ids)
-            err_actions = tuple(
-                UnitRiskAction(
-                    node_id=s.node.node_id,
-                    unit_id=uid,
-                    environment=units_by_id[uid].environment if uid in units_by_id else "live",
-                    outcome="error",
-                    trading_mode=cfg.trading_mode,
-                    total_position_pct=None,
-                    validity=cfg.validity,
-                    previous_effective_mode=units_by_id[uid].effective_trading_mode if uid in units_by_id else None,
-                    previous_effective_cap=units_by_id[uid].effective_total_position_pct
-                    if uid in units_by_id
-                    else None,
-                    effective_trading_mode=units_by_id[uid].effective_trading_mode if uid in units_by_id else None,
-                    effective_total_position_pct=units_by_id[uid].effective_total_position_pct
-                    if uid in units_by_id
-                    else None,
-                    authorized=False,
-                    reason=cap_problem.message,
-                    label=cfg.label,
-                )
-                for uid in cfg.unit_ids
-            )
-            self._pending_risk_node_actions[s.node.node_id] = list(err_actions)
-            res = replace(
-                self._build_node_result(
-                    state,
-                    "not_computable",
-                    (PortDelivery("", ()),),
-                    e,
-                    input_total,
-                    problem=cap_problem,
-                    total_override=0,
-                    skipped_override=len(err_actions),
-                ),
-                unit_risk_actions=err_actions,
-            )
-            return res, (PortDelivery("", ()),)
-
-        actions: list[UnitRiskAction] = []
-        for uid in cfg.unit_ids:
-            unit = units_by_id.get(uid)
-            if unit is None:
-                self._error_risk_units.add(uid)
-                actions.append(
-                    UnitRiskAction(
-                        node_id=s.node.node_id,
-                        unit_id=uid,
-                        environment="live",
-                        outcome="error",
-                        trading_mode=cfg.trading_mode,
-                        total_position_pct=cap,
-                        validity=cfg.validity,
-                        reason="目标交易单元不存在",
-                        label=cfg.label,
-                    )
-                )
-                continue
-            self._pending_risk_candidates.setdefault(uid, []).append(
-                UnitRiskConstraint(
-                    unit_id=uid,
-                    workflow_id=self.workflow_id,
-                    entry_id=self.entry_node.node_id,
-                    trading_mode=cfg.trading_mode,
-                    total_position_pct=cap,
-                    validity=cfg.validity,
-                    trading_date=today,
-                    run_id=self.run_id,
-                    updated_at=now,
-                    label=cfg.label,
-                )
-            )
-            actions.append(
-                UnitRiskAction(
-                    node_id=s.node.node_id,
-                    unit_id=uid,
-                    environment=unit.environment,
-                    outcome="preview",
-                    trading_mode=cfg.trading_mode,
-                    total_position_pct=cap,
-                    validity=cfg.validity,
-                    previous_effective_mode=unit.effective_trading_mode,
-                    previous_effective_cap=unit.effective_total_position_pct,
-                    effective_trading_mode=unit.effective_trading_mode,
-                    effective_total_position_pct=unit.effective_total_position_pct,
-                    label=cfg.label,
-                )
-            )
-        self._pending_risk_node_actions[s.node.node_id] = actions
-        e.add(Stamp(identity(), now, None, today, "workflow.unit_risk"), self.entry_config.result_seconds)
-        err_count = sum(1 for a in actions if a.outcome == "error")
-        status: ResultStatus = (
-            "not_computable" if err_count == len(actions) else "partial" if err_count else "succeeded"
-        )
-        res = replace(
-            self._build_node_result(
-                state,
-                status,
-                (PortDelivery("", ()),),
-                e,
-                input_total,
-                total_override=len(actions) - err_count,
-                skipped_override=err_count,
-            ),
-            unit_risk_actions=tuple(actions),
-        )
-        return res, (PortDelivery("", ()),)
-
-    def _preview_unit_risks(self, states: dict[str, NodeResult]) -> tuple[UnitRiskAction, ...]:
-        if not self._pending_risk_node_actions:
-            return ()
-        svc = self.service
-        today = self.fetched_at.astimezone(BEIJING).date()
-        all_uids = tuple(dict.fromkeys(a.unit_id for items in self._pending_risk_node_actions.values() for a in items))
-        with svc.uow.read() as tx:
-            units = {u.unit_id: u for u in svc.ledger.units(tx, all_uids)}
-            entry_rec = svc.store.get_entry(tx, self.workflow_id, self.entry_node.node_id)
-
-        projected_by_unit: dict[str, tuple[Literal["preview", "locked"], bool, str | None, TradingMode, Decimal]] = {}
-        for uid, items in self._pending_risk_candidates.items():
-            if uid in self._error_risk_units or not items:
-                continue
-            unit = units.get(uid)
-            if unit is None:
-                continue
-            merged = merge_unit_risk_constraints(items)
-            other_constraints = tuple(
-                c
-                for c in unit.risk_constraints
-                if not (c.workflow_id == self.workflow_id and c.entry_id == self.entry_node.node_id)
-            )
-            proj_mode, proj_cap, _, _ = synthesize_unit_risk(
-                unit.config,
-                unit.manual_override,
-                (*other_constraints, merged),
-                today,
-            )
-            authorized = (
-                bool(entry_rec.live_authorized if unit.environment == "live" else entry_rec.simulated_authorized)
-                if entry_rec is not None
-                else False
-            )
-            if unit.manual_override is not None and unit.manual_override.locked_today:
-                projected_by_unit[uid] = (
-                    "locked",
-                    authorized,
-                    "当日人工锁定生效，试运行与正式执行均不覆盖人工设定",
-                    proj_mode,
-                    proj_cap,
-                )
-            else:
-                reason = "试运行仅预览，未写入真实单元"
-                if not authorized:
-                    env_name = "实盘" if unit.environment == "live" else "模拟"
-                    reason = f"试运行仅预览（当前入口未开启{env_name}交易许可）"
-                projected_by_unit[uid] = ("preview", authorized, reason, proj_mode, proj_cap)
-
-        all_actions: list[UnitRiskAction] = []
-        for node_id, actions in self._pending_risk_node_actions.items():
-            updated_node_actions: list[UnitRiskAction] = []
-            for action in actions:
-                uid = action.unit_id
-                if action.outcome == "error":
-                    updated_node_actions.append(action)
-                    continue
-                if uid in self._error_risk_units:
-                    updated_node_actions.append(
-                        replace(action, outcome="error", reason="同轮另有控仓节点针对该单元求值失败，将保留原约束")
-                    )
-                    continue
-                proj = projected_by_unit.get(uid)
-                if proj is None:
-                    updated_node_actions.append(action)
-                    continue
-                outcome, authorized, reason, proj_mode, proj_cap = proj
-                updated_node_actions.append(
-                    replace(
-                        action,
-                        outcome=outcome,
-                        authorized=authorized,
-                        reason=reason,
-                        effective_trading_mode=proj_mode,
-                        effective_total_position_pct=proj_cap,
-                    )
-                )
-            states[node_id] = replace(states[node_id], unit_risk_actions=tuple(updated_node_actions))
-            all_actions.extend(updated_node_actions)
-        return tuple(all_actions)
-
     def _build_node_result(
         self,
         state: NodeResult,
@@ -2263,7 +1728,6 @@ class _DryRunExecutor:
         total_override: int | None = None,
         skipped_override: int | None = None,
         set_stats: tuple = (),
-        control_route: bool = False,
     ) -> NodeResult:
         by_port = {d.port_id: d for d in deliveries}
         ports = tuple(
@@ -2272,11 +1736,7 @@ class _DryRunExecutor:
                 run_id=p.run_id,
                 node_id=p.node_id,
                 port_id=p.port_id,
-                status=(
-                    ("succeeded" if p.port_id in by_port and by_port[p.port_id].delivered else "skipped")
-                    if control_route and status != "not_computable"
-                    else status
-                ),
+                status=status,
                 total=len(by_port[p.port_id].delivered) if p.port_id in by_port else 0,
                 skipped_total=len(by_port[p.port_id].skipped) if p.port_id in by_port else 0,
                 input_total=input_total,
@@ -2534,7 +1994,7 @@ def execute_dry_run(
             sample_for_entry: DryRunEventSample | None = None
             if is_event_schedule(entry_node.config.schedule):
                 sched = entry_node.config.schedule
-                assert isinstance(sched, (WatchlistEventSchedule, OrderEventSchedule, UnitRiskEventSchedule))
+                assert isinstance(sched, (WatchlistEventSchedule, OrderEventSchedule))
                 provided = (
                     (event_samples or {}).get(eid)
                     if mode == "all"

@@ -10,7 +10,7 @@ from contracts.common import Clock
 from contracts.data import MarketData
 from contracts.execution import Execution
 from contracts.formulas import Formulas
-from contracts.ledger import UnitRiskLedger
+from contracts.ledger import Ledger
 from contracts.runtime import UnitOfWork
 from contracts.sources import SourceResult, Sources, Strategy
 from scheduler.service import WorkflowService
@@ -23,7 +23,7 @@ def _build_workflow_setup(
     db: UnitOfWork,
 ) -> tuple[WorkflowService, UnitOfWork, Mock, Mock, Mock, Mock, Mock, Mock]:
     sources, market, formulas, ledger, execution, clock = (
-        create_autospec(t, instance=True) for t in (Sources, MarketData, Formulas, UnitRiskLedger, Execution, Clock)
+        create_autospec(t, instance=True) for t in (Sources, MarketData, Formulas, Ledger, Execution, Clock)
     )
     clock.now.return_value = datetime(2026, 11, 20, 9, 27, tzinfo=timezone(timedelta(hours=8)))
     sources.strategies.return_value = tuple(

@@ -174,7 +174,7 @@ def test_pending_overview_preserves_ordering_limits_and_explicit_pre_read_expiry
 def test_pending_overview_shares_single_read_snapshot_under_concurrent_mutation(tmp_path: Path) -> None:
     scene = Scene(tmp_path / "pending_snapshot")
     scene.auction_codes = ["000001"]
-    with _open_quiet_scene(scene) as s:
+    with scene.open() as s:
         app = cast(FastAPI, s.http.app)
         unit = s.setup_unit("并发一致单元", 6000)
         wid, rev = s.graph({"source": source("auction_long"), "buy": trade(unit)}, [("source", "buy")])
@@ -270,7 +270,7 @@ def test_plan_resources_and_unassigned_share_single_read_snapshot_under_concurre
             return super().account(deadline, stop=stop)
 
     scene.plugin = CountingPlugin
-    with _open_quiet_scene(scene) as s:
+    with scene.open() as s:
         app = cast(FastAPI, s.http.app)
         unit = s.setup_unit("资源一致单元", 4000)
         refreshed = s.call("POST", "account/refresh")
@@ -308,8 +308,8 @@ def test_plan_resources_and_unassigned_share_single_read_snapshot_under_concurre
                 assert pr_allow_finish.wait(timeout=3)
             return orig_account_resources(tx, exclude_order_id=exclude_order_id)
 
-        def traced_reserve(tx, order_id: str, target_plan, acct_resources, *, valuation_prices=None):
-            result = orig_reserve(tx, order_id, target_plan, acct_resources, valuation_prices=valuation_prices)
+        def traced_reserve(tx, order_id: str, target_plan, acct_resources):
+            result = orig_reserve(tx, order_id, target_plan, acct_resources)
             pr_writer_mutated.set()
             return result
 

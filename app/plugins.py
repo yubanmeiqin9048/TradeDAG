@@ -49,8 +49,6 @@ from app.plugin_api.market import (
     AuctionSession,
     DragonBoard,
     LimitEvents,
-    MarketBreadth,
-    MarketBreadthHistory,
     MarketCapability,
 )
 from app.plugin_api.sources import (
@@ -651,22 +649,6 @@ class ManagedMarketReader(MarketCapability):
             lambda signal: self._capability.closing_limits(security, days, sessions, as_of, deadline, stop=signal),
         )
 
-    def market_breadth(self, deadline: datetime, *, stop: StopSignal | None = None) -> MarketBreadth:
-        return self._run(stop, lambda signal: self._capability.market_breadth(deadline, stop=signal))
-
-    def market_breadth_history(
-        self,
-        days: tuple[date, ...],
-        as_of: datetime,
-        deadline: datetime,
-        *,
-        stop: StopSignal | None = None,
-    ) -> MarketBreadthHistory:
-        return self._run(
-            stop,
-            lambda signal: self._capability.market_breadth_history(days, as_of, deadline, stop=signal),
-        )
-
     def quote(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Quote:
         return self._run(stop, lambda signal: self._capability.quote(security, deadline, stop=signal))
 
@@ -744,7 +726,7 @@ class ManagedMarketReader(MarketCapability):
 
 def market_capability_spec() -> CapabilitySpec[ManagedMarketReader]:
     """
-    构造行情来源能力 v4 的标准注册定义；受管包装排空仅等待在途调用，不关闭插件实例。
+    构造行情来源能力 v3 的标准注册定义；受管包装排空仅等待在途调用，不关闭插件实例。
 
     :return: 单选行情能力类型定义。
     """
@@ -770,7 +752,7 @@ def market_capability_spec() -> CapabilitySpec[ManagedMarketReader]:
 
 def default_capability_registry() -> CapabilityRegistry:
     """
-    返回宿主默认能力注册表，注册终端接入 v2、选股来源 v1 与行情来源 v4。
+    返回宿主默认能力注册表，注册终端接入 v2、选股来源 v1 与行情来源 v3。
     """
     return CapabilityRegistry((terminal_capability_spec(), sources_capability_spec(), market_capability_spec()))
 

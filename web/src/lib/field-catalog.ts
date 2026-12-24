@@ -7,7 +7,6 @@ import { workbenchQueryOptions } from "@/lib/query";
 const EMPTY_FIELD_CATALOG: FieldCatalog = {
   fields: {
     market: [],
-    market_breadth: [],
     source: [],
     watchlist: [],
     unit: [],
@@ -24,7 +23,6 @@ const EMPTY_FIELD_CATALOG: FieldCatalog = {
     fact_symbols: [],
     position: [],
     event_fields: [],
-    breadth_fields: [],
     dynainfo_codes: [],
     finance_codes: [],
     arity: {},

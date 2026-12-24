@@ -69,8 +69,6 @@ from contracts.workflows import (
     TradeAction,
     TradeSizingMode,
     TriggerNode,
-    UnitRiskEventChangeKind,
-    UnitRiskNode,
     WatchlistEventChange,
     WatchlistEventSchedule,
     WatchlistNode,
@@ -120,15 +118,12 @@ _ALL_PRICING_MODES: tuple[PricingMode, ...] = (
     "formula",
 )
 _ALL_ACTIONS: tuple[TradeAction, ...] = ("buy", "sell", "rebalance")
-_ALL_SCHEDULE_MODES: tuple[
-    Literal["manual", "daily", "interval", "watchlist_event", "order_event", "unit_risk_event"], ...
-] = (
+_ALL_SCHEDULE_MODES: tuple[Literal["manual", "daily", "interval", "watchlist_event", "order_event"], ...] = (
     "manual",
     "daily",
     "interval",
     "watchlist_event",
     "order_event",
-    "unit_risk_event",
 )
 
 
@@ -212,7 +207,6 @@ def node_types() -> tuple[NodeType, ...]:
         ("watchlist_write", "写入股票池", "action", stocks, WatchlistWriteNode("watchlist_write", "", "add")),
         ("trade", "交易", "action", stocks, default_trade_node("buy")),
         ("cancel", "撤单", "action", stocks, CancelNode("cancel", "inherit", (), None, "current_workflow")),
-        ("unit_risk", "单元控仓", "action", (), UnitRiskNode("unit_risk", (), "allow_all")),
     )
     return tuple(
         NodeType(kind=k, name=n, category=cat, input_types=ins, ports=node_ports(cfg), default_config=cfg)
@@ -362,7 +356,6 @@ def dry_run_workflow(service: WorkflowsDep, workflow_id: str, body: DryRunReques
             event_time=body.event_sample.event_time,
             watchlist_event=body.event_sample.watchlist_event,
             order_event=body.event_sample.order_event,
-            unit_risk_event=body.event_sample.unit_risk_event,
         )
         if body.event_sample is not None
         else None
@@ -374,7 +367,6 @@ def dry_run_workflow(service: WorkflowsDep, workflow_id: str, body: DryRunReques
             event_time=s.event_time,
             watchlist_event=s.watchlist_event,
             order_event=s.order_event,
-            unit_risk_event=s.unit_risk_event,
         )
         for eid, s in body.event_samples.items()
     }
@@ -408,8 +400,6 @@ def list_event_samples(
     side: Side | None = None,
     unit_ids: Annotated[list[str] | None, Query()] = None,
     node_ids: Annotated[list[str] | None, Query()] = None,
-    change_kind: UnitRiskEventChangeKind | None = None,
-    only_when_overweight: bool | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> EventSamplesResponse:
     return service.list_event_samples(
@@ -423,8 +413,6 @@ def list_event_samples(
         side=side,
         unit_ids=tuple(unit_ids) if unit_ids is not None else None,
         node_ids=tuple(node_ids) if node_ids is not None else None,
-        change_kind=change_kind,
-        only_when_overweight=only_when_overweight,
         limit=limit,
     )
 

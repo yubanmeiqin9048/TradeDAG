@@ -54,14 +54,6 @@ export function yuan(value: string | null | undefined): string {
   return decimal(value, 2);
 }
 
-/** 将 0..1 比例值格式化为百分比文本（最多保留 2 位小数并去掉末尾多余零）；缺值或非法值返回「—」。 */
-export function formatRatioPct(ratio: string | number | null | undefined): string {
-  if (ratio == null || ratio === "") return "—";
-  const num = Number(ratio);
-  if (!Number.isFinite(num)) return "—";
-  return `${Number((num * 100).toFixed(2))}%`;
-}
-
 /**
  * 十进制字符串精确四舍五入（ROUND_HALF_UP，基于 BigInt，无浮点误差）并按千分位分组。
  * 四舍五入归零后不保留负号（如 -0.004 保留 2 位 -> 0.00）。

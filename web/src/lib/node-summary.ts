@@ -26,10 +26,7 @@ import {
   ENVIRONMENT_LABEL,
   ORDER_EVENT_KIND_SHORT,
   PRICING_MODE_LABEL,
-  RISK_VALIDITY_LABEL,
   TRADE_ACTION_LABEL,
-  TRADING_MODE_LABEL,
-  UNIT_RISK_EVENT_CHANGE_SHORT,
   WATCHLIST_OPERATION_LABEL,
   pricingOffsetLabel,
 } from "@/lib/labels";
@@ -162,8 +159,10 @@ function tradeSizingSummaryParts(
   const val = sizing?.value ?? null;
   if (action === "buy") {
     if (mode === "fixed_amount") parts.push(`买入 ${shortValueSpecLabel(val, "yuan")}`);
+    else if (mode === "available_cash_pct") parts.push(`可用资金 ${shortValueSpecLabel(val, "percent")}`);
     else if (mode === "total_assets_pct") parts.push(`总资产 ${shortValueSpecLabel(val, "percent")}`);
-    else if (mode === "equal_batch") parts.push(`等额分配可增持预算 ${shortValueSpecLabel(val, "percent")}`);
+    else if (mode === "equal_batch") parts.push(`等额分配可用资金 ${shortValueSpecLabel(val, "percent")}`);
+    else if (mode === "remaining_quota") parts.push("按剩余名额分配");
     else parts.push(`买 ${shortValueSpecLabel(val, "shares")}`);
     if (maxBuyCount != null) parts.push(`限买 ${maxBuyCount} 只`);
   } else if (action === "sell") {
@@ -175,7 +174,7 @@ function tradeSizingSummaryParts(
   } else {
     if (mode === "target_value") parts.push(`目标市值 ${shortValueSpecLabel(val, "yuan")}`);
     else if (mode === "target_weight_pct") parts.push(`目标仓位 ${shortValueSpecLabel(val, "percent")}`);
-    else if (mode === "equal_weight_batch") parts.push(`本批等权（上限 ${shortValueSpecLabel(val, "percent")}）`);
+    else if (mode === "equal_weight_batch") parts.push(`本批等权 ${shortValueSpecLabel(val, "percent")}`);
     else parts.push(`目标 ${shortValueSpecLabel(val, "shares")}`);
     if (sizing?.direction === "buy_only") parts.push("仅买入");
     else if (sizing?.direction === "sell_only") parts.push("仅卖出");
@@ -230,17 +229,6 @@ function scheduleShortLabel(
     const kind = ORDER_EVENT_KIND_SHORT[schedule.event_kind] ?? schedule.event_kind;
     const side = schedule.side === "buy" ? "买入" : schedule.side === "sell" ? "卖出" : "";
     return `委托${side}${kind}`;
-  }
-  if (schedule.mode === "unit_risk_event") {
-    const ids = schedule.unit_ids ?? [];
-    const target = !ids.length
-      ? "未选单元"
-      : ids.length <= 2
-        ? ids.map((id) => (catalog ? unitLabel(id, catalog) : shortId(id, "U-"))).join("、")
-        : `${ids.length} 个单元`;
-    const kind = UNIT_RISK_EVENT_CHANGE_SHORT[schedule.change_kind ?? "any_tightening"];
-    const ow = schedule.only_when_overweight ? " · 仅超仓" : "";
-    return `${target} · ${kind}${ow}`;
   }
   const win = schedule.windows?.length ? `（${schedule.windows.length} 时段）` : "";
   return `每 ${schedule.seconds}s${win}`;
@@ -323,7 +311,7 @@ export function nodeSummary(config: NodeConfig | GraphNode["config"], catalog: S
       }
       if (!names.length) return "未配置计算项";
       const preview = names.length <= 2 ? names.join("、") : `${names.slice(0, 2).join("、")} 等`;
-      return `${c.flow_mode === "control" ? "控制流 · " : ""}计算 ${names.length} 项：${preview}`;
+      return `计算 ${names.length} 项：${preview}`;
     }
     case "route": {
       const base =
@@ -346,7 +334,6 @@ export function nodeSummary(config: NodeConfig | GraphNode["config"], catalog: S
         if (c.rules.some((r) => confirmationSummary(r))) extras.push("含频控");
         if (!c.show_other) extras.push("隐其他");
       }
-      if (c.flow_mode === "control") extras.unshift("控制流");
       if (c.show_incomputable) extras.push("显不可计算");
       return extras.length ? `${base} · ${extras.join(" · ")}` : base;
     }
@@ -397,21 +384,6 @@ export function nodeSummary(config: NodeConfig | GraphNode["config"], catalog: S
       const parts = [`撤单 · ${target}`];
       if (c.side) parts.push(c.side === "buy" ? "仅买单" : "仅卖单");
       if (c.scope === "unit_managed") parts.push("单元内受管委托");
-      return parts.join(" · ");
-    }
-    case "unit_risk": {
-      const ids = c.unit_ids ?? [];
-      const target = !ids.length
-        ? "未选单元"
-        : ids.length <= 2
-          ? ids.map((id) => unitLabel(id, catalog)).join("、")
-          : `${ids.length} 个单元`;
-      const parts = [target, TRADING_MODE_LABEL[c.trading_mode ?? "allow_all"]];
-      if (c.total_position_pct != null) {
-        parts.push(`上限 ${shortValueSpecLabel(c.total_position_pct, "percent")}`);
-      }
-      parts.push(RISK_VALIDITY_LABEL[c.validity ?? "trading_day"]);
-      if (c.label?.trim()) parts.push(c.label.trim());
       return parts.join(" · ");
     }
   }

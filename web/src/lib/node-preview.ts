@@ -253,11 +253,15 @@ export function formatTradeSizingDetail(
 
   if (action === "buy") {
     if (mode === "fixed_amount") {
-      lines.push(`单股金额买入：${formatSpecWithFallbackUnit(val, "yuan", formulas)}`);
+      lines.push(`固定金额买入：${formatSpecWithFallbackUnit(val, "yuan", formulas)}`);
+    } else if (mode === "available_cash_pct") {
+      lines.push(`按单元可用资金比例：${formatSpecWithFallbackUnit(val, "percent", formulas)}`);
     } else if (mode === "total_assets_pct") {
       lines.push(`按单元总资产比例：${formatSpecWithFallbackUnit(val, "percent", formulas)}`);
     } else if (mode === "equal_batch") {
-      lines.push(`本批等额分配可增持预算：${formatSpecWithFallbackUnit(val, "percent", formulas)}`);
+      lines.push(`本批等额分配可用资金：${formatSpecWithFallbackUnit(val, "percent", formulas)}`);
+    } else if (mode === "remaining_quota") {
+      lines.push("按剩余持股名额分配可用资金");
     } else {
       lines.push(`固定买入：${formatSpecWithFallbackUnit(val, "shares", formulas)}`);
     }
@@ -282,7 +286,7 @@ export function formatTradeSizingDetail(
     } else if (mode === "target_weight_pct") {
       lines.push(`目标仓位比例：${formatSpecWithFallbackUnit(val, "percent", formulas)}`);
     } else if (mode === "equal_weight_batch") {
-      lines.push(`本批等权（占生效总仓位上限）：${formatSpecWithFallbackUnit(val, "percent", formulas)}`);
+      lines.push(`本批等权目标总仓位：${formatSpecWithFallbackUnit(val, "percent", formulas)}`);
     } else {
       lines.push(`目标持仓股数：${formatSpecWithFallbackUnit(val, "shares", formulas)}`);
     }

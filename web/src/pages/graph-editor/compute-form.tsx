@@ -78,7 +78,6 @@ function ComputeItemEditor({
   total,
   formulas,
   editorContext,
-  controlFlow,
   open,
   onToggle,
   onChange,
@@ -91,7 +90,6 @@ function ComputeItemEditor({
   total: number;
   formulas: readonly Definition[];
   editorContext?: EditorContext;
-  controlFlow: boolean;
   open: boolean;
   onToggle: () => void;
   onChange: (next: ComputeFieldSpec) => void;
@@ -162,8 +160,6 @@ function ComputeItemEditor({
             fields={fields}
             ariaPrefix={item.name.trim() || `第 ${index + 1} 项`}
             defaultUnit={item.unit}
-            units={editorContext?.units}
-            controlFlow={controlFlow}
             onChange={(value) => onChange({ ...item, value })}
           />
         </>
@@ -373,31 +369,12 @@ export function ComputeForm({
 
   return (
     <>
-      <Field
-        label="运行模式"
-        tip="股票集合模式逐股计算并可通过启动端口传递集合统计或全局标量；控制流模式无需股票输入，仅引用市场广度、参考指数或固定单元风控指标。"
-      >
-        <Segmented<"stocks" | "control">
-          label="计算节点运行模式"
-          value={c.flow_mode ?? "stocks"}
-          options={[
-            ["stocks", "股票集合"],
-            ["control", "控制流"],
-          ]}
-          onChange={(flow_mode) => onChange({ ...c, flow_mode })}
-        />
-      </Field>
-
       <div className="flex items-center justify-between gap-2 px-0.5">
         <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
           <span>顺序计算项</span>
           <HelpTip
             label="顺序计算项说明"
-            content={
-              c.flow_mode === "control"
-                ? "按顺序计算全局标量字段，通过启动连线传递给下游控制流分流、来源或交易节点。"
-                : "按顺序计算，后项可引用前项。生成的命名字段随股票传递给下游筛选、排序或交易节点。"
-            }
+            content="按顺序计算，后项可引用前项。生成的命名字段随股票传递给下游筛选、排序或交易节点。"
           />
         </span>
         <span className="rounded-md border border-border-soft bg-card px-1.5 py-0.5 font-mono text-2xs text-muted-foreground tabular-nums">
@@ -414,7 +391,6 @@ export function ComputeForm({
             total={c.fields.length}
             formulas={formulas}
             editorContext={editorContext}
-            controlFlow={c.flow_mode === "control"}
             open={openIndex === idx}
             onToggle={() => setOpenIndex(openIndex === idx ? null : idx)}
             onChange={(next) => put(idx, next)}
@@ -471,7 +447,7 @@ export function ComputeForm({
             label="试算范围"
             value={trialMode}
             options={[
-              ["collection", c.flow_mode === "control" ? "当前控制流" : "当前输入集合"],
+              ["collection", "当前输入集合"],
               ["security", "单股 / 指数"],
             ]}
             onChange={setTrialMode}

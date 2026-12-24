@@ -79,7 +79,7 @@ def _snapshot_files(directory: Path) -> dict[str, bytes]:
 
 
 def test_schema_version_is_21_and_v20_database_is_refused_untouched(tmp_path: Path) -> None:
-    assert SCHEMA_VERSION == 23
+    assert SCHEMA_VERSION == 21
     db_dir = tmp_path / "wb"
     WorkbenchDatabase.initialize(db_dir)
 
@@ -357,8 +357,8 @@ def test_http_node_types_categories_and_draft_lifecycle_across_reopen(tmp_path: 
         types_resp = http.get("node-types")
         assert types_resp.status_code == 200
         items = types_resp.json()
-        assert len(items) == 15
-        assert len({item["kind"] for item in items}) == 15
+        assert len(items) == 14
+        assert len({item["kind"] for item in items}) == 14
         assert all("preset" not in item for item in items)
         by_kind = {item["kind"]: item["category"] for item in items}
         assert by_kind["trigger"] == "trigger"
@@ -385,7 +385,6 @@ def test_http_node_types_categories_and_draft_lifecycle_across_reopen(tmp_path: 
             ("watchlist_write", "写入股票池"),
             ("trade", "交易"),
             ("cancel", "撤单"),
-            ("unit_risk", "单元控仓"),
         ]
 
         wf = http.post("workflows", json={"name": "草稿工坊"}).json()

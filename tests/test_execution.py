@@ -1,4 +1,3 @@
-from collections.abc import Mapping
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal as D
@@ -8,17 +7,7 @@ from typing import Literal
 import pytest
 
 from contracts.common import PositionKey, Problem, Rejected, Security, Side
-from contracts.data import (
-    BookLevel,
-    DragonBoard,
-    LimitEvents,
-    MarketBreadth,
-    MarketBreadthHistory,
-    MarketData,
-    Quote,
-    SecurityFacts,
-    Stamp,
-)
+from contracts.data import BookLevel, DragonBoard, LimitEvents, MarketData, Quote, SecurityFacts, Stamp
 from contracts.execution import Batch, Fill, Intent, Order, OrderEvidence, Plan
 from contracts.formulas import ConstantValue
 from contracts.ledger import (
@@ -119,27 +108,6 @@ class Market(MarketData):
     ) -> dict[Security, SecurityFacts | Problem]:
         return {security: self.facts(security, deadline) for security in securities}
 
-    def market_breadth(self, deadline: datetime) -> MarketBreadth:
-        return MarketBreadth(
-            trading_date=self.clock.at.date(),
-            stamp=self.stamp("广度"),
-            up_count=None,
-            down_count=None,
-            flat_count=None,
-            up_ratio=None,
-            limit_up_count=None,
-            limit_down_count=None,
-            broken_limit_count=None,
-            seal_rate=None,
-            highest_board=None,
-            total_amount=None,
-        )
-
-    def market_breadth_history(
-        self, days: tuple[date, ...], as_of: datetime, deadline: datetime
-    ) -> MarketBreadthHistory:
-        return MarketBreadthHistory(stamp=self.stamp("广度历史"), records=())
-
 
 class Books(Ledger):
     config = UnitConfig("甲", 3)
@@ -195,15 +163,7 @@ class Books(Ledger):
     def cumulative_fee(self, rule: FeeRule, side: Side, amount: D) -> D:
         return max(D(5), (amount * D(".001")).quantize(D(".01"))) if amount else D(0)
 
-    def reserve(
-        self,
-        tx: WriteTx,
-        order_id: str,
-        plan: Plan,
-        account: AccountResources | None,
-        *,
-        valuation_prices: Mapping[Security, D] | None = None,
-    ) -> Reservation:
+    def reserve(self, tx: WriteTx, order_id: str, plan: Plan, account: AccountResources | None) -> Reservation:
         assert account is not None
         if plan.side == "buy" and account.available_cash is None:
             raise Rejected(Problem("read_failed", "现金证据不可用"))
@@ -222,13 +182,7 @@ class Books(Ledger):
             raise RuntimeError("模拟记账中断")
 
     def check_reserved_submission(
-        self,
-        tx: ReadTx,
-        order_id: str,
-        plan: Plan,
-        account: AccountResources,
-        *,
-        valuation_prices: Mapping[Security, D] | None = None,
+        self, tx: ReadTx, order_id: str, plan: Plan, account: AccountResources
     ) -> AccountResources:
         return account
 

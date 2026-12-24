@@ -366,12 +366,6 @@ export function GraphEditor({
     fillPrice: "10.00",
     fillShares: "100",
     unitId: "",
-    prevTradingMode: "allow_all",
-    newTradingMode: "reduce_only",
-    prevCapPct: "1",
-    newCapPct: "0.5",
-    currentPosPct: "0.7",
-    overweightAmount: "20000",
   });
   const [dryRunResult, setDryRunResult] = useState<DryRunResponse | null>(null);
   const [dryReportIdx, setDryReportIdx] = useState(0);
@@ -1782,7 +1776,6 @@ export function GraphEditor({
                   workflowId: wf.workflow_id,
                   nodeId: node.node_id,
                   graph,
-                  units: catalog.units,
                 }}
                 onChange={(config) => putNode(node.node_id, { config })}
                 routeContext={

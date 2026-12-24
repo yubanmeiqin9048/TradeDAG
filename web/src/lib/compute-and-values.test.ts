@@ -40,11 +40,11 @@ describe("Ticket #270 命名计算与统一值来源纯逻辑", () => {
   it("ComputeNode 默认配置、端口与画布摘要正确", () => {
     const cfg = defaultConfig("compute");
     expect(cfg.kind).toBe("compute");
-    expect(nodePorts(cfg).map((p) => `${p.direction}:${p.port_id}`)).toEqual(["in:in", "out:out", "out:start"]);
+    expect(nodePorts(cfg).map((p) => `${p.direction}:${p.port_id}`)).toEqual(["in:in", "out:out"]);
 
     const summary = nodeSummary(
       {
-        kind: "compute", flow_mode: "stocks",
+        kind: "compute",
         fields: [
           { ...defaultComputedField("五日均线"), value: expressionOperand("MA(C,5)") },
           { ...defaultComputedField("超额涨幅"), unit: "percent", value: expressionOperand("DYNAINFO(14)") },
