@@ -63,6 +63,9 @@ from contracts.workflows import (
     TradeNode,
     TriggerNode,
     UnitRiskAction,
+    UnitRiskEventChangeKind,
+    UnitRiskEventFacts,
+    UnitRiskEventSchedule,
     UnitRiskNode,
     WatchlistEventChange,
     WatchlistEventFacts,
@@ -119,6 +122,11 @@ _ORDER_EVENT_LABELS: dict[OrderEventKind, str] = {
 }
 
 _SIDE_LABELS: dict[Side, str] = {"buy": "买入", "sell": "卖出"}
+_TRADING_MODE_LABELS: dict[TradingMode, str] = {
+    "allow_all": "允许买卖",
+    "reduce_only": "只减不增",
+    "paused": "暂停委托",
+}
 
 
 @dataclass(frozen=True)
@@ -132,6 +140,7 @@ class DryRunEventInput:
     event_time: datetime | None = None
     watchlist_event: WatchlistEventFacts | None = None
     order_event: OrderEventFacts | None = None
+    unit_risk_event: UnitRiskEventFacts | None = None
 
 
 @dataclass
@@ -300,6 +309,18 @@ def _format_order_sample_label(facts: OrderEventFacts, *, manual: bool = False) 
     return f"[手动样本] {base}" if manual else base
 
 
+def _format_unit_risk_sample_label(facts: UnitRiskEventFacts, *, manual: bool = False) -> str:
+    prev_mode = _TRADING_MODE_LABELS.get(facts.previous_trading_mode, facts.previous_trading_mode)
+    new_mode = _TRADING_MODE_LABELS.get(facts.new_trading_mode, facts.new_trading_mode)
+    prev_cap = f"{(facts.previous_total_position_pct * 100).normalize():f}%"
+    new_cap = f"{(facts.new_total_position_pct * 100).normalize():f}%"
+    base = f"{facts.unit_id} · {prev_mode}→{new_mode} · 上限 {prev_cap}→{new_cap}"
+    if facts.overweight_pct is not None and facts.overweight_pct > 0:
+        ow = f"{(facts.overweight_pct * 100).normalize():f}%"
+        base += f"（超仓 {ow}）"
+    return f"[手动样本] {base}" if manual else base
+
+
 def _resolve_trigger_schedule(
     service: WorkflowCommands,
     workflow_id: str,
@@ -313,7 +334,9 @@ def _resolve_trigger_schedule(
     side: Side | None = None,
     unit_ids: tuple[str, ...] | None = None,
     node_ids: tuple[str, ...] | None = None,
-) -> WatchlistEventSchedule | OrderEventSchedule:
+    change_kind: UnitRiskEventChangeKind | None = None,
+    only_when_overweight: bool | None = None,
+) -> WatchlistEventSchedule | OrderEventSchedule | UnitRiskEventSchedule:
     if event_type == "watchlist_event" and watchlist_id is not None and change is not None:
         return WatchlistEventSchedule(mode="watchlist_event", watchlist_id=watchlist_id, change=change)
     if event_type == "order_event" and event_kind is not None:
@@ -324,6 +347,13 @@ def _resolve_trigger_schedule(
             node_ids=node_ids or (),
             unit_ids=unit_ids or (),
             side=side,
+        )
+    if event_type == "unit_risk_event" and unit_ids is not None:
+        return UnitRiskEventSchedule(
+            mode="unit_risk_event",
+            unit_ids=unit_ids,
+            change_kind=change_kind or "any_tightening",
+            only_when_overweight=bool(only_when_overweight),
         )
 
     with service.uow.read() as tx:
@@ -354,6 +384,15 @@ def _resolve_trigger_schedule(
                         node_ids=node_ids if node_ids is not None else sched.node_ids,
                         unit_ids=unit_ids if unit_ids is not None else sched.unit_ids,
                         side=side if side is not None else sched.side,
+                    )
+                if isinstance(sched, UnitRiskEventSchedule):
+                    return UnitRiskEventSchedule(
+                        mode="unit_risk_event",
+                        unit_ids=unit_ids if unit_ids is not None else sched.unit_ids,
+                        change_kind=change_kind if change_kind is not None else sched.change_kind,
+                        only_when_overweight=(
+                            only_when_overweight if only_when_overweight is not None else sched.only_when_overweight
+                        ),
                     )
                 raise Rejected(
                     Problem(
@@ -386,11 +425,24 @@ def _match_order_schedule(
     return not (schedule.side is not None and facts.side != schedule.side)
 
 
+def _match_unit_risk_schedule(
+    schedule: UnitRiskEventSchedule,
+    facts: UnitRiskEventFacts,
+) -> bool:
+    if facts.unit_id not in schedule.unit_ids:
+        return False
+    if schedule.change_kind == "mode_tightened":
+        return facts.change_kind in ("mode_tightened", "any_tightening")
+    if schedule.change_kind == "cap_lowered":
+        return facts.change_kind in ("cap_lowered", "any_tightening")
+    return True
+
+
 def list_real_event_samples_for_schedule(
     service: WorkflowCommands,
     workflow_id: str,
     entry_id: str,
-    schedule: WatchlistEventSchedule | OrderEventSchedule,
+    schedule: WatchlistEventSchedule | OrderEventSchedule | UnitRiskEventSchedule,
     *,
     limit: int = 20,
 ) -> EventSamplesResponse:
@@ -421,6 +473,27 @@ def list_real_event_samples_for_schedule(
                         manual=False,
                         label=_format_watchlist_sample_label(we, manual=False),
                         watchlist_event=we,
+                    )
+                )
+        elif isinstance(schedule, UnitRiskEventSchedule):
+            event_type = "unit_risk_event"
+            for evt in recent_events:
+                ur = evt.unit_risk_event
+                if evt.event_type != "unit_risk_event" or ur is None:
+                    continue
+                if not _match_unit_risk_schedule(schedule, ur):
+                    continue
+                if evt.event_id in seen_keys:
+                    continue
+                seen_keys.add(evt.event_id)
+                samples.append(
+                    DryRunEventSample(
+                        sample_id=evt.event_id,
+                        event_type="unit_risk_event",
+                        event_time=ur.event_time,
+                        manual=False,
+                        label=_format_unit_risk_sample_label(ur, manual=False),
+                        unit_risk_event=ur,
                     )
                 )
         else:
@@ -496,6 +569,8 @@ def list_event_samples(
     side: Side | None = None,
     unit_ids: tuple[str, ...] | None = None,
     node_ids: tuple[str, ...] | None = None,
+    change_kind: UnitRiskEventChangeKind | None = None,
+    only_when_overweight: bool | None = None,
     limit: int = 20,
 ) -> EventSamplesResponse:
     """
@@ -513,6 +588,8 @@ def list_event_samples(
         side=side,
         unit_ids=unit_ids,
         node_ids=node_ids,
+        change_kind=change_kind,
+        only_when_overweight=only_when_overweight,
     )
     return list_real_event_samples_for_schedule(service, workflow_id, entry_id, schedule, limit=limit)
 
@@ -521,7 +598,7 @@ def _resolve_event_sample_for_entry(
     service: WorkflowCommands,
     workflow_id: str,
     entry_id: str,
-    schedule: WatchlistEventSchedule | OrderEventSchedule,
+    schedule: WatchlistEventSchedule | OrderEventSchedule | UnitRiskEventSchedule,
     sample_input: DryRunEventInput | None,
     now: datetime,
 ) -> DryRunEventSample:
@@ -588,6 +665,75 @@ def _resolve_event_sample_for_entry(
             Problem(
                 "missing_input",
                 f"入口 {entry_id} 暂无匹配的真实股票池事件记录，请填写手动样本后再试运行",
+                workflow_id=workflow_id,
+                entry_id=entry_id,
+                field="event_sample",
+            )
+        )
+
+    if isinstance(schedule, UnitRiskEventSchedule):
+        if sample_input is not None and sample_input.manual:
+            ur = sample_input.unit_risk_event
+            if ur is None:
+                raise Rejected(
+                    Problem(
+                        "invalid",
+                        "手动单元风控事件样本缺少 unit_risk_event 载荷",
+                        workflow_id=workflow_id,
+                        entry_id=entry_id,
+                    )
+                )
+            ev_time = sample_input.event_time or ur.event_time or now
+            ur = replace(ur, event_time=ev_time)
+            return DryRunEventSample(
+                sample_id=sample_input.sample_id or "manual",
+                event_type="unit_risk_event",
+                event_time=ev_time,
+                manual=True,
+                label=_format_unit_risk_sample_label(ur, manual=True),
+                unit_risk_event=ur,
+            )
+        real_resp = list_real_event_samples_for_schedule(service, workflow_id, entry_id, schedule, limit=50)
+        if sample_input is not None and sample_input.sample_id:
+            chosen = next((s for s in real_resp.samples if s.sample_id == sample_input.sample_id), None)
+            if chosen is not None:
+                return chosen
+            if sample_input.unit_risk_event is not None:
+                ur = sample_input.unit_risk_event
+                ev_time = sample_input.event_time or ur.event_time
+                return DryRunEventSample(
+                    sample_id=sample_input.sample_id,
+                    event_type="unit_risk_event",
+                    event_time=ev_time,
+                    manual=False,
+                    label=_format_unit_risk_sample_label(ur, manual=False),
+                    unit_risk_event=replace(ur, event_time=ev_time),
+                )
+            raise Rejected(
+                Problem(
+                    "not_found",
+                    f"未找到指定的真实单元风控事件样本 {sample_input.sample_id}",
+                    workflow_id=workflow_id,
+                    entry_id=entry_id,
+                )
+            )
+        if sample_input is not None and sample_input.unit_risk_event is not None:
+            ur = sample_input.unit_risk_event
+            ev_time = sample_input.event_time or ur.event_time
+            return DryRunEventSample(
+                sample_id=sample_input.sample_id or "real",
+                event_type="unit_risk_event",
+                event_time=ev_time,
+                manual=False,
+                label=_format_unit_risk_sample_label(ur, manual=False),
+                unit_risk_event=replace(ur, event_time=ev_time),
+            )
+        if real_resp.samples:
+            return real_resp.samples[0]
+        raise Rejected(
+            Problem(
+                "missing_input",
+                f"入口 {entry_id} 暂无匹配的真实单元风控事件记录，请填写手动样本后再试运行",
                 workflow_id=workflow_id,
                 entry_id=entry_id,
                 field="event_sample",
@@ -705,6 +851,7 @@ class _DryRunExecutor:
         self._error_risk_units: set[str] = set()
         self._start_scalars: dict[tuple[str, str], tuple[ComputedValue, ...]] = {}
         self._start_order_events: dict[tuple[str, str], OrderEventFacts] = {}
+        self._start_unit_risk_events: dict[tuple[str, str], UnitRiskEventFacts] = {}
         self._states: dict[str, NodeResult] = {}
 
     def execute(self) -> DryRunEntryReport:
@@ -939,9 +1086,12 @@ class _DryRunExecutor:
                     last_observed_at=observed_at,
                 )
 
-    def _collect_start_context(self, s: Step) -> tuple[tuple[ComputedValue, ...], OrderEventFacts | None]:
+    def _collect_start_context(
+        self, s: Step
+    ) -> tuple[tuple[ComputedValue, ...], OrderEventFacts | None, UnitRiskEventFacts | None]:
         scalars: tuple[ComputedValue, ...] = ()
         order_event: OrderEventFacts | None = None
+        unit_risk_event: UnitRiskEventFacts | None = None
         for inp in s.start_inputs:
             if inp.source_node_id in self._states:
                 up = self._states[inp.source_node_id]
@@ -953,9 +1103,14 @@ class _DryRunExecutor:
                 )
                 if order_event is None:
                     order_event = self._start_order_events.get((inp.source_node_id, inp.source_port_id))
-            elif order_event is None and self.event_sample is not None and self.event_sample.order_event is not None:
-                order_event = self.event_sample.order_event
-        return scalars, order_event
+                if unit_risk_event is None:
+                    unit_risk_event = self._start_unit_risk_events.get((inp.source_node_id, inp.source_port_id))
+            elif self.event_sample is not None:
+                if order_event is None and self.event_sample.order_event is not None:
+                    order_event = self.event_sample.order_event
+                if unit_risk_event is None and self.event_sample.unit_risk_event is not None:
+                    unit_risk_event = self.event_sample.unit_risk_event
+        return scalars, order_event, unit_risk_event
 
     def _run_step(
         self,
@@ -979,13 +1134,16 @@ class _DryRunExecutor:
 
         if isinstance(c, ComputeNode):
             if c.flow_mode == "control":
-                scalars, order_event = self._collect_start_context(s)
-                members: tuple[Member, ...] = (global_control_member(scalars, order_event=order_event),)
+                scalars, order_event, unit_risk_event = self._collect_start_context(s)
+                members: tuple[Member, ...] = (
+                    global_control_member(scalars, order_event=order_event, unit_risk_event=unit_risk_event),
+                )
                 rank_backed = False
             else:
                 inp = s.inputs[0]
                 members = rows[inp.source_node_id, inp.source_port_id]
                 order_event = None
+                unit_risk_event = None
                 rank_backed = self._rank_backed.get((inp.source_node_id, inp.source_port_id), True)
             comp = calculate_compute_detailed(
                 svc,
@@ -1009,10 +1167,14 @@ class _DryRunExecutor:
             self._start_scalars[s.node.node_id, "start"] = comp.scalar_fields
             if order_event is not None:
                 self._start_order_events[s.node.node_id, "start"] = order_event
+            if unit_risk_event is not None:
+                self._start_unit_risk_events[s.node.node_id, "start"] = unit_risk_event
             if c.flow_mode == "control":
                 deliveries: tuple[PortDelivery, ...] = (PortDelivery("start", result, skipped),)
             else:
-                start_member = global_control_member(comp.scalar_fields, order_event=order_event)
+                start_member = global_control_member(
+                    comp.scalar_fields, order_event=order_event, unit_risk_event=unit_risk_event
+                )
                 deliveries = (
                     PortDelivery("out", result, skipped),
                     PortDelivery("start", (start_member,), ()),
@@ -1109,13 +1271,14 @@ class _DryRunExecutor:
             )
 
         if isinstance(c, (SourceNode, WatchlistNode, PositionsNode, OpenOrdersNode, SecuritiesNode)):
-            scalars, order_event = self._collect_start_context(s)
-            if scalars or order_event is not None:
+            scalars, order_event, unit_risk_event = self._collect_start_context(s)
+            if scalars or order_event is not None or unit_risk_event is not None:
                 fetched = tuple(
                     replace(
                         m,
                         computed_fields=_merge_computed_values(scalars, m.computed_fields),
                         order_event=m.order_event or order_event,
+                        unit_risk_event=m.unit_risk_event or unit_risk_event,
                     )
                     for m in fetched
                 )
@@ -1269,6 +1432,34 @@ class _DryRunExecutor:
                     order_event=oe,
                 ).with_name(oe.security.name or svc.market.cached_name(oe.security))
             )
+        elif sample.unit_risk_event is not None:
+            ur = sample.unit_risk_event
+            e.add(Stamp(sample.sample_id, ur.event_time, None, day, f"unit_risk_event:{ur.unit_id}"))
+            with svc.uow.read() as tx:
+                positions = svc.ledger.positions(tx, (ur.unit_id,))
+            e.add(Stamp(identity(), now, None, day, "ledger.positions"), self.entry_config.result_seconds)
+            for p in sorted(positions, key=lambda item: order_key(item.position)):
+                if p.shares <= 0:
+                    continue
+                sec = p.position.security
+                members.append(
+                    Member(
+                        sec,
+                        (),
+                        {},
+                        (),
+                        None,
+                        None,
+                        None,
+                        p.shares,
+                        holdings=(MemberHolding(ur.unit_id, p.shares, p.sellable_shares, p.cost_price),),
+                        unit_ids=(ur.unit_id,),
+                        unit_risk_event=ur,
+                    ).with_name(sec.name or svc.market.cached_name(sec))
+                )
+            self._start_unit_risk_events[s.node.node_id, "start"] = ur
+        if sample.order_event is not None:
+            self._start_order_events[s.node.node_id, "start"] = sample.order_event
         ordered = tuple(members)
         deliveries = (PortDelivery("out", ordered), PortDelivery("start", ()))
         return self._build_node_result(state, "succeeded", deliveries, e, 0, total_override=len(ordered)), deliveries
@@ -1285,14 +1476,17 @@ class _DryRunExecutor:
         cfg = s.node.config
         assert isinstance(cfg, RouteNode)
         if cfg.flow_mode == "control":
-            scalars, order_event = self._collect_start_context(s)
-            members: tuple[Member, ...] = (global_control_member(scalars, order_event=order_event),)
+            scalars, order_event, unit_risk_event = self._collect_start_context(s)
+            members: tuple[Member, ...] = (
+                global_control_member(scalars, order_event=order_event, unit_risk_event=unit_risk_event),
+            )
             rank_backed = False
         else:
             inp = s.inputs[0]
             members = rows[inp.source_node_id, inp.source_port_id]
             scalars = ()
             order_event = None
+            unit_risk_event = None
             rank_backed = self._rank_backed.get((inp.source_node_id, inp.source_port_id), True)
         routed = calculate_route(
             self.service,
@@ -1340,6 +1534,8 @@ class _DryRunExecutor:
                         self._start_scalars[s.node.node_id, pid] = scalars
                         if order_event is not None:
                             self._start_order_events[s.node.node_id, pid] = order_event
+                        if unit_risk_event is not None:
+                            self._start_unit_risk_events[s.node.node_id, pid] = unit_risk_event
             incomputable_delivered = tuple(replace(m, trade_restricted=True) for m in gated.incomputable)
             deliveries = tuple(
                 PortDelivery(
@@ -1379,6 +1575,8 @@ class _DryRunExecutor:
                     self._start_scalars[s.node.node_id, pid] = scalars
                     if order_event is not None:
                         self._start_order_events[s.node.node_id, pid] = order_event
+                    if unit_risk_event is not None:
+                        self._start_unit_risk_events[s.node.node_id, pid] = unit_risk_event
         incomputable_delivered = tuple(replace(m, trade_restricted=True) for m in routed.incomputable)
         deliveries = tuple(
             PortDelivery(
@@ -1856,7 +2054,7 @@ class _DryRunExecutor:
         svc = self.service
         cfg = s.node.config
         assert isinstance(cfg, UnitRiskNode)
-        scalars, order_event = self._collect_start_context(s)
+        scalars, order_event, unit_risk_event = self._collect_start_context(s)
         cap, cap_problem = evaluate_unit_risk_cap(
             svc,
             s.node.node_id,
@@ -1868,6 +2066,7 @@ class _DryRunExecutor:
             self.entry_config.result_seconds,
             lambda: self._check_deadline(e),
             order_event=order_event,
+            unit_risk_event=unit_risk_event,
         )
         now = self.fetched_at
         today = now.astimezone(BEIJING).date()
@@ -2347,7 +2546,7 @@ def execute_dry_run(
             sample_for_entry: DryRunEventSample | None = None
             if is_event_schedule(entry_node.config.schedule):
                 sched = entry_node.config.schedule
-                assert isinstance(sched, (WatchlistEventSchedule, OrderEventSchedule))
+                assert isinstance(sched, (WatchlistEventSchedule, OrderEventSchedule, UnitRiskEventSchedule))
                 provided = (
                     (event_samples or {}).get(eid)
                     if mode == "all"

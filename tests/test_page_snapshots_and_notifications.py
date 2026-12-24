@@ -308,8 +308,8 @@ def test_plan_resources_and_unassigned_share_single_read_snapshot_under_concurre
                 assert pr_allow_finish.wait(timeout=3)
             return orig_account_resources(tx, exclude_order_id=exclude_order_id)
 
-        def traced_reserve(tx, order_id: str, target_plan, acct_resources):
-            result = orig_reserve(tx, order_id, target_plan, acct_resources)
+        def traced_reserve(tx, order_id: str, target_plan, acct_resources, *, valuation_prices=None):
+            result = orig_reserve(tx, order_id, target_plan, acct_resources, valuation_prices=valuation_prices)
             pr_writer_mutated.set()
             return result
 

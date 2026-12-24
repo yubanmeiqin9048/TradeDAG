@@ -49,6 +49,7 @@ from contracts.workflows import (
     TradeNode,
     TriggerNode,
     UnitRiskAction,
+    UnitRiskEventFacts,
     UnitRiskNode,
     WatchlistNode,
     WatchlistWriteNode,
@@ -437,6 +438,7 @@ class Round:
     )
     _start_scalars: dict[tuple[str, str], tuple[ComputedValue, ...]] = field(default_factory=dict)
     _start_order_events: dict[tuple[str, str], OrderEventFacts] = field(default_factory=dict)
+    _start_unit_risk_events: dict[tuple[str, str], UnitRiskEventFacts] = field(default_factory=dict)
     _pending_risk_candidates: dict[str, list[UnitRiskConstraint]] = field(default_factory=dict)
     _pending_risk_node_actions: dict[str, list[UnitRiskAction]] = field(default_factory=dict)
     _error_risk_units: set[str] = field(default_factory=set)
@@ -476,6 +478,7 @@ class Round:
         self._source_snapshots.clear()
         self._start_scalars.clear()
         self._start_order_events.clear()
+        self._start_unit_risk_events.clear()
         self._pending_risk_candidates.clear()
         self._pending_risk_node_actions.clear()
         self._error_risk_units.clear()
@@ -1051,9 +1054,12 @@ class Round:
             return self._rank_backed.get((inp.source_node_id, inp.source_port_id), False)
         return False
 
-    def _collect_start_context(self, s: Step) -> tuple[tuple[ComputedValue, ...], OrderEventFacts | None]:
+    def _collect_start_context(
+        self, s: Step
+    ) -> tuple[tuple[ComputedValue, ...], OrderEventFacts | None, UnitRiskEventFacts | None]:
         scalars: tuple[ComputedValue, ...] = ()
         order_event: OrderEventFacts | None = None
+        unit_risk_event: UnitRiskEventFacts | None = None
         for inp in s.start_inputs:
             if inp.source_node_id in self.states:
                 if self._port_status(inp.source_node_id, inp.source_port_id) not in ("succeeded", "partial"):
@@ -1063,9 +1069,14 @@ class Round:
                 )
                 if order_event is None:
                     order_event = self._start_order_events.get((inp.source_node_id, inp.source_port_id))
-            elif order_event is None and self.event is not None and self.event.order_event is not None:
-                order_event = self.event.order_event
-        return scalars, order_event
+                if unit_risk_event is None:
+                    unit_risk_event = self._start_unit_risk_events.get((inp.source_node_id, inp.source_port_id))
+            elif self.event is not None:
+                if order_event is None and self.event.order_event is not None:
+                    order_event = self.event.order_event
+                if unit_risk_event is None and self.event.unit_risk_event is not None:
+                    unit_risk_event = self.event.unit_risk_event
+        return scalars, order_event, unit_risk_event
 
     def _execute_node(
         self,
@@ -1078,14 +1089,17 @@ class Round:
             return self._execute_event_trigger(s, e)
         if isinstance(s.node.config, RouteNode):
             if s.node.config.flow_mode == "control":
-                scalars, order_event = self._collect_start_context(s)
-                members: tuple[Member, ...] = (global_control_member(scalars, order_event=order_event),)
+                scalars, order_event, unit_risk_event = self._collect_start_context(s)
+                members: tuple[Member, ...] = (
+                    global_control_member(scalars, order_event=order_event, unit_risk_event=unit_risk_event),
+                )
                 rank_backed = False
             else:
                 inp = s.inputs[0]
                 members = rows[inp.source_node_id, inp.source_port_id]
                 scalars = ()
                 order_event = None
+                unit_risk_event = None
                 rank_backed = self._rank_backed.get((inp.source_node_id, inp.source_port_id), True)
             routed = calculate_route(
                 self.service,
@@ -1107,6 +1121,8 @@ class Round:
                         self._start_scalars[s.node.node_id, pid] = scalars
                     if order_event is not None:
                         self._start_order_events[s.node.node_id, pid] = order_event
+                    if unit_risk_event is not None:
+                        self._start_unit_risk_events[s.node.node_id, pid] = unit_risk_event
             incomputable_delivered = tuple(replace(m, trade_restricted=True) for m in routed.incomputable)
             deliveries = tuple(
                 PortDelivery(
@@ -1134,13 +1150,14 @@ class Round:
             )
         if isinstance(s.node.config, ComputeNode):
             if s.node.config.flow_mode == "control":
-                scalars, order_event = self._collect_start_context(s)
-                members = (global_control_member(scalars, order_event=order_event),)
+                scalars, order_event, unit_risk_event = self._collect_start_context(s)
+                members = (global_control_member(scalars, order_event=order_event, unit_risk_event=unit_risk_event),)
                 rank_backed = False
             else:
                 inp = s.inputs[0]
                 members = rows[inp.source_node_id, inp.source_port_id]
                 order_event = None
+                unit_risk_event = None
                 rank_backed = self._rank_backed.get((inp.source_node_id, inp.source_port_id), True)
             comp = calculate_compute_detailed(
                 self.service,
@@ -1167,6 +1184,8 @@ class Round:
             self._start_scalars[s.node.node_id, "start"] = comp.scalar_fields
             if order_event is not None:
                 self._start_order_events[s.node.node_id, "start"] = order_event
+            if unit_risk_event is not None:
+                self._start_unit_risk_events[s.node.node_id, "start"] = unit_risk_event
             if s.node.config.flow_mode == "control":
                 return NodeExecution(
                     status,
@@ -1175,7 +1194,9 @@ class Round:
                     skipped_total=len(skipped),
                     set_stats=comp.set_stats,
                 )
-            start_member = global_control_member(comp.scalar_fields, order_event=order_event)
+            start_member = global_control_member(
+                comp.scalar_fields, order_event=order_event, unit_risk_event=unit_risk_event
+            )
             return NodeExecution(
                 status,
                 (
@@ -1232,13 +1253,14 @@ class Round:
         if isinstance(fetched, SourceResult):
             return fetched
         if isinstance(s.node.config, (SourceNode, WatchlistNode, PositionsNode, OpenOrdersNode, SecuritiesNode)):
-            scalars, order_event = self._collect_start_context(s)
-            if scalars or order_event is not None:
+            scalars, order_event, unit_risk_event = self._collect_start_context(s)
+            if scalars or order_event is not None or unit_risk_event is not None:
                 fetched = tuple(
                     replace(
                         m,
                         computed_fields=_merge_computed_values(scalars, m.computed_fields),
                         order_event=m.order_event or order_event,
+                        unit_risk_event=m.unit_risk_event or unit_risk_event,
                     )
                     for m in fetched
                 )
@@ -1388,6 +1410,32 @@ class Round:
                     order_event=oe,
                 ).with_name(oe.security.name or svc.market.cached_name(oe.security))
             )
+        elif evt.unit_risk_event is not None:
+            ur = evt.unit_risk_event
+            e.add(Stamp(evt.event_id, ur.event_time, None, day, f"unit_risk_event:{ur.unit_id}"))
+            with svc.uow.read() as tx:
+                positions = svc.ledger.positions(tx, (ur.unit_id,))
+            e.add(Stamp(identity(), now, None, day, "ledger.positions"), self.run.result_seconds)
+            for p in sorted(positions, key=lambda item: order_key(item.position)):
+                if p.shares <= 0:
+                    continue
+                sec = p.position.security
+                members.append(
+                    Member(
+                        sec,
+                        (),
+                        {},
+                        (),
+                        None,
+                        None,
+                        None,
+                        p.shares,
+                        holdings=(MemberHolding(ur.unit_id, p.shares, p.sellable_shares, p.cost_price),),
+                        unit_ids=(ur.unit_id,),
+                        unit_risk_event=ur,
+                    ).with_name(sec.name or svc.market.cached_name(sec))
+                )
+            self._start_unit_risk_events[s.node.node_id, "start"] = ur
         if evt.order_event is not None:
             self._start_order_events[s.node.node_id, "start"] = evt.order_event
         ordered = tuple(members)
@@ -1662,7 +1710,7 @@ class Round:
         svc, r = self.service, self.run
         cfg = s.node.config
         assert isinstance(cfg, UnitRiskNode)
-        scalars, order_event = self._collect_start_context(s)
+        scalars, order_event, unit_risk_event = self._collect_start_context(s)
         cap, cap_problem = evaluate_unit_risk_cap(
             svc,
             s.node.node_id,
@@ -1674,6 +1722,7 @@ class Round:
             self.run.result_seconds,
             lambda: self._check(e),
             order_event=order_event,
+            unit_risk_event=unit_risk_event,
         )
         self._check(e)
         now = svc.clock.now()

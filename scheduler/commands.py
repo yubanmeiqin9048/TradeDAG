@@ -62,6 +62,7 @@ from contracts.workflows import (
     WorkflowDraftState,
     is_event_schedule,
 )
+from scheduler.condition_history import GLOBAL_CONTROL_SECURITY
 from scheduler.diagnostics import diagnose_graph
 from scheduler.fields import WatchlistFieldMeta, collect_available_fields
 from scheduler.graph import Step, analyze, entry_scopes, inspect_graph, revision_impact, unit_ids, uses, watchlist_ids
@@ -1271,6 +1272,7 @@ class WorkflowCommands:
                         unit_ids=member.unit_ids,
                         watchlist_snapshot=member.watchlist_snapshot,
                         order_event=member.order_event,
+                        unit_risk_event=member.unit_risk_event,
                         open_orders=member.open_orders,
                         cancel_actions=member.cancel_actions,
                         trade_restricted=member.trade_restricted,
@@ -1595,6 +1597,7 @@ class WorkflowCommands:
                 if current is None or current.status == "running" or current.details_pruned:
                     continue
                 protected = set(self._read_run_trade_evidence(tx, current.run_id).protected_securities)
+                protected.add((GLOBAL_CONTROL_SECURITY.market, GLOBAL_CONTROL_SECURITY.code))
                 for entry in self.store.list_all_run_member_entries(tx, current.run_id):
                     if any(action.outcome != "preview" for action in entry.member.cancel_actions):
                         sec = entry.member.security

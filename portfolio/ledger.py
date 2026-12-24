@@ -98,12 +98,20 @@ class WorkbenchLedger(ExternalSettlement):
         self.on_unit_risk_mode_changed = on_unit_risk_mode_changed
         self.on_unit_risk_changed = on_unit_risk_changed
         self._unit_risk_listeners: list[Callable[[WriteTx, UnitRiskChange], None]] = []
+        self._unit_risk_committed_listeners: list[Callable[[UnitRiskChange], None]] = []
 
-    def add_unit_risk_listener(self, listener: Callable[[WriteTx, UnitRiskChange], None]) -> None:
+    def add_unit_risk_listener(
+        self,
+        listener: Callable[[WriteTx, UnitRiskChange], None],
+        *,
+        on_committed: Callable[[UnitRiskChange], None] | None = None,
+    ) -> None:
         """
-        注册事务内单元最终生效风控状态变更监听器。
+        注册事务内单元最终生效风控状态变更监听器；可选传入事务提交后回调。
         """
         self._unit_risk_listeners.append(listener)
+        if on_committed is not None:
+            self._unit_risk_committed_listeners.append(on_committed)
 
     def units(
         self, tx: ReadTx, unit_ids: tuple[str, ...], *, environment: TradingEnvironment | None = None
@@ -355,6 +363,12 @@ class WorkbenchLedger(ExternalSettlement):
         if self.on_unit_risk_mode_changed is not None:
             self.on_unit_risk_mode_changed(tx, unit_id, updated_mode)
 
+    def _emit_risk_committed(self, change: UnitRiskChange | None) -> None:
+        if change is None:
+            return
+        for listener in self._unit_risk_committed_listeners:
+            listener(change)
+
     def _notify_risk_change(
         self,
         tx: WriteTx,
@@ -364,7 +378,7 @@ class WorkbenchLedger(ExternalSettlement):
         workflow_id: str | None = None,
         entry_id: str | None = None,
         run_id: str | None = None,
-    ) -> None:
+    ) -> UnitRiskChange | None:
         self._invalidate_for_mode_change(
             tx, updated.unit_id, previous.effective_trading_mode, updated.effective_trading_mode
         )
@@ -372,7 +386,7 @@ class WorkbenchLedger(ExternalSettlement):
             updated.effective_trading_mode == previous.effective_trading_mode
             and updated.effective_total_position_pct == previous.effective_total_position_pct
         ):
-            return
+            return None
         change = UnitRiskChange(
             unit_id=updated.unit_id,
             previous_mode=previous.effective_trading_mode,
@@ -388,6 +402,7 @@ class WorkbenchLedger(ExternalSettlement):
             self.on_unit_risk_changed(tx, change)
         for listener in self._unit_risk_listeners:
             listener(tx, change)
+        return change
 
     def set_unit_risk_override(
         self,
@@ -407,6 +422,7 @@ class WorkbenchLedger(ExternalSettlement):
             not total_position_pct.is_finite() or total_position_pct <= ZERO or total_position_pct > _ONE
         ):
             raise Rejected(Problem("invalid", "总仓位上限须在 0 到 100% 之间（不含 0%）"))
+        change: UnitRiskChange | None = None
         with self.uow.write() as tx:
             unit = self.get_unit(tx, unit_id)
             if unit.archived:
@@ -420,34 +436,39 @@ class WorkbenchLedger(ExternalSettlement):
                 UnitManualRiskOverride(trading_mode, total_position_pct, today, locked_today, at, note),
             )
             updated = self.get_unit(tx, unit_id)
-            self._notify_risk_change(tx, unit, updated)
-            return updated
+            change = self._notify_risk_change(tx, unit, updated)
+        self._emit_risk_committed(change)
+        return updated
 
     def clear_unit_risk_override(self, unit_id: str) -> Unit:
         """
         清除指定交易单元的人工风控覆写，使其立即回落至有效工作流约束或日初默认状态。
         """
+        change: UnitRiskChange | None = None
         with self.uow.write() as tx:
             previous = self.get_unit(tx, unit_id)
             today = self.clock.now().astimezone(BEIJING).date()
             self.store.prune_expired_unit_risk_state(tx, today)
             self.store.delete_unit_risk_override(tx, unit_id)
             updated = self.get_unit(tx, unit_id)
-            self._notify_risk_change(tx, previous, updated)
-            return updated
+            change = self._notify_risk_change(tx, previous, updated)
+        self._emit_risk_committed(change)
+        return updated
 
     def clear_unit_risk_constraint(self, unit_id: str, workflow_id: str, entry_id: str) -> Unit:
         """
         手动移除指定触发入口对该交易单元写入的风控约束。
         """
+        change: UnitRiskChange | None = None
         with self.uow.write() as tx:
             previous = self.get_unit(tx, unit_id)
             today = self.clock.now().astimezone(BEIJING).date()
             self.store.prune_expired_unit_risk_state(tx, today)
             self.store.delete_unit_risk_constraint(tx, unit_id, workflow_id, entry_id)
             updated = self.get_unit(tx, unit_id)
-            self._notify_risk_change(tx, previous, updated)
-            return updated
+            change = self._notify_risk_change(tx, previous, updated)
+        self._emit_risk_committed(change)
+        return updated
 
     def apply_entry_unit_risk_constraints_in_tx(
         self,
@@ -535,14 +556,16 @@ class WorkbenchLedger(ExternalSettlement):
         仅更新配置；新上限不能小于已占用的持股名额。
         """
         _check_config(config)
+        change: UnitRiskChange | None = None
         with self.uow.write() as tx:
             unit = self.get_unit(tx, unit_id)
             if unit.archived or config.max_holdings < unit.occupied_holding_quota:
                 raise Rejected(Problem("blocked", "单元已归档或名额小于已有占用"))
             self.store.update_unit_config(tx, unit_id, config)
             updated = self.get_unit(tx, unit_id)
-            self._notify_risk_change(tx, unit, updated)
-            return updated
+            change = self._notify_risk_change(tx, unit, updated)
+        self._emit_risk_committed(change)
+        return updated
 
     def archive_unit(self, unit_id: str) -> Unit:
         """

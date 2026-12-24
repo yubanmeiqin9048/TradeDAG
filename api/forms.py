@@ -49,6 +49,7 @@ from contracts.workflows import (
     TradeAction,
     TradeSizing,
     TradeSizingMode,
+    UnitRiskEventFacts,
     WatchlistEventFacts,
     Workflow,
 )
@@ -102,6 +103,7 @@ class DryRunEventSampleInput(Form):
     )
     watchlist_event: WatchlistEventFacts | None = Field(default=None, description="股票池变化事件样本载荷")
     order_event: OrderEventFacts | None = Field(default=None, description="委托成交或终结事件样本载荷")
+    unit_risk_event: UnitRiskEventFacts | None = Field(default=None, description="单元风控变化事件样本载荷")
 
 
 class DryRunRequest(Form):
@@ -395,9 +397,9 @@ class NodeTemplatesCatalog(Form):
     default_inputs: InputSpec = Field(description="公式引用与内联表达式默认 K 线输入口径")
     default_confirmation: ConfirmationRule = Field(description="条件分流规则默认确认设置")
     trigger_defaults: TriggerDefaultsCatalog = Field(description="触发节点默认轮次/结果/计划秒数")
-    schedules: dict[Literal["manual", "daily", "interval", "watchlist_event", "order_event"], EntrySchedule] = Field(
-        description="各触发调度模式的默认模板"
-    )
+    schedules: dict[
+        Literal["manual", "daily", "interval", "watchlist_event", "order_event", "unit_risk_event"], EntrySchedule
+    ] = Field(description="各触发调度模式的默认模板")
     trade_sizings: dict[TradeSizingMode, TradeSizing] = Field(description="各交易数量方式的默认模板")
     action_default_sizings: dict[TradeAction, TradeSizing] = Field(description="买入/卖出/调仓默认数量模板")
     pricings: dict[PricingMode, Pricing] = Field(description="各定价方式的默认模板")

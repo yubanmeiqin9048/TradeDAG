@@ -18,6 +18,7 @@ from .workflows import (
     OrderScope,
     TradeAction,
     UnitRiskAction,
+    UnitRiskEventFacts,
     WatchlistEventFacts,
 )
 
@@ -33,17 +34,23 @@ class DryRunEventSample:
     """
 
     sample_id: Annotated[str, Field(description="样本稳定标识；真实记录对应原事件或成交标识，手填样本为 manual")]
-    event_type: Annotated[EntryEventKind, Field(description="事件类型：watchlist_event 或 order_event")]
+    event_type: Annotated[
+        EntryEventKind, Field(description="事件类型：watchlist_event、order_event 或 unit_risk_event")
+    ]
     event_time: Annotated[datetime, Field(description="原始事件发生时刻")]
     manual: Annotated[bool, Field(description="是否为手填样本；真实记录为 False，手动样本为 True")] = False
     label: Annotated[str, Field(description="供界面下拉列表展示的简洁摘要")] = ""
     watchlist_event: Annotated[
         WatchlistEventFacts | None,
-        Field(description="股票池变化事件样本事实；委托事件为空"),
+        Field(description="股票池变化事件样本事实；其他事件为空"),
     ] = None
     order_event: Annotated[
         OrderEventFacts | None,
-        Field(description="委托成交或终结事件样本事实；股票池事件为空"),
+        Field(description="委托成交或终结事件样本事实；其他事件为空"),
+    ] = None
+    unit_risk_event: Annotated[
+        UnitRiskEventFacts | None,
+        Field(description="单元风控变化事件样本事实；其他事件为空"),
     ] = None
 
 

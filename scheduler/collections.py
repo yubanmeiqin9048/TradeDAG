@@ -69,6 +69,13 @@ def _merge_order_event(members: Sequence[Member]):
     return None
 
 
+def _merge_unit_risk_event(members: Sequence[Member]):
+    for member in members:
+        if member.unit_risk_event is not None:
+            return member.unit_risk_event
+    return None
+
+
 def _index_by_security(rows: tuple[Member, ...]) -> dict[Security, Member]:
     indexed: dict[Security, Member] = {}
     for member in rows:
@@ -87,6 +94,7 @@ def _index_by_security(rows: tuple[Member, ...]) -> dict[Security, Member]:
         computed = _merge_computed_fields((prev, member))
         wl_snap = _merge_watchlist_snapshot((prev, member))
         ord_evt = _merge_order_event((prev, member))
+        ur_evt = _merge_unit_risk_event((prev, member))
         merged_units = tuple(
             sorted(
                 set(prev.unit_ids)
@@ -105,6 +113,7 @@ def _index_by_security(rows: tuple[Member, ...]) -> dict[Security, Member]:
             unit_ids=merged_units,
             watchlist_snapshot=wl_snap,
             order_event=ord_evt,
+            unit_risk_event=ur_evt,
             shares=sum(h.shares for h in holdings) if holdings else prev.shares,
             trade_restricted=prev.trade_restricted and member.trade_restricted,
         )
@@ -167,6 +176,7 @@ def combine(
             computed = _merge_computed_fields((primary,))
             wl_snap = _merge_watchlist_snapshot((primary,))
             ord_evt = _merge_order_event((primary,))
+            ur_evt = _merge_unit_risk_event((primary,))
             unit_ids_out = primary.unit_ids or tuple(
                 sorted({h.unit_id for h in holdings} | {o.unit_id for o in open_orders})
             )
@@ -194,6 +204,7 @@ def combine(
             computed = _merge_computed_fields(attr_members)
             wl_snap = _merge_watchlist_snapshot(attr_members)
             ord_evt = _merge_order_event(attr_members)
+            ur_evt = _merge_unit_risk_event(attr_members)
             unit_ids_out = tuple(
                 sorted(
                     {uid for m in attr_members for uid in m.unit_ids}
@@ -227,6 +238,7 @@ def combine(
                 unit_ids=unit_ids_out,
                 watchlist_snapshot=wl_snap,
                 order_event=ord_evt,
+                unit_risk_event=ur_evt,
                 shares=sum(h.shares for h in holdings) if holdings else None,
                 strategy_hit_count=hit_count,
                 outputs=outputs,

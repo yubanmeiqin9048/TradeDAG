@@ -26,7 +26,11 @@ export type TriggerSchedule = Extract<DraftNode["config"], { kind: "trigger" }>[
 
 export function isEventTrigger(node: DraftNode | undefined): boolean {
   if (!node || node.config.kind !== "trigger") return false;
-  return node.config.schedule.mode === "watchlist_event" || node.config.schedule.mode === "order_event";
+  return (
+    node.config.schedule.mode === "watchlist_event" ||
+    node.config.schedule.mode === "order_event" ||
+    node.config.schedule.mode === "unit_risk_event"
+  );
 }
 
 function displayNodeName(node: DraftNode | undefined, fallbackId: string): string {
@@ -123,6 +127,13 @@ export interface ManualSampleDraft {
   fillPrice: string;
   fillShares: string;
   unitId: string;
+  prevTradingMode?: "allow_all" | "reduce_only" | "paused";
+  newTradingMode?: "allow_all" | "reduce_only" | "paused";
+  prevCapPct?: string;
+  newCapPct?: string;
+  currentPosPct?: string;
+  overweightPct?: string;
+  overweightAmount?: string;
 }
 
 export function buildEventSampleInput(
@@ -135,7 +146,13 @@ export function buildEventSampleInput(
 ): DryRunEventSampleInput | undefined {
   if (!entryNode || entryNode.config.kind !== "trigger") return undefined;
   const sched = entryNode.config.schedule;
-  if (sched.mode !== "watchlist_event" && sched.mode !== "order_event") return undefined;
+  if (
+    sched.mode !== "watchlist_event" &&
+    sched.mode !== "order_event" &&
+    sched.mode !== "unit_risk_event"
+  ) {
+    return undefined;
+  }
 
   if (selectedSampleId !== "manual") {
     const chosen = realSamples.find((s) => s.sample_id === selectedSampleId) ?? realSamples[0];
@@ -146,6 +163,7 @@ export function buildEventSampleInput(
         event_time: chosen.event_time,
         watchlist_event: chosen.watchlist_event,
         order_event: chosen.order_event,
+        unit_risk_event: chosen.unit_risk_event,
       };
     }
   }
@@ -153,6 +171,39 @@ export function buildEventSampleInput(
   const code = manualDraft.code.trim() || "600519";
   const market = manualDraft.market;
   const eventTime = manualDraft.eventTime.trim() || new Date().toISOString();
+
+  if (sched.mode === "unit_risk_event") {
+    const unitId = manualDraft.unitId || sched.unit_ids?.[0] || units[0]?.unit_id || "u-manual";
+    const prevMode = manualDraft.prevTradingMode ?? "allow_all";
+    const newMode = manualDraft.newTradingMode ?? "reduce_only";
+    const prevCap = manualDraft.prevCapPct?.trim() || "1";
+    const newCap = manualDraft.newCapPct?.trim() || "0.5";
+    const curPos = manualDraft.currentPosPct?.trim() || "0.7";
+    const owPct =
+      manualDraft.overweightPct?.trim() ||
+      String(Math.max(0, Number((Number(curPos) - Number(newCap)).toFixed(6))));
+    const owAmt = manualDraft.overweightAmount?.trim() || "20000";
+    return {
+      manual: true,
+      sample_id: "manual",
+      event_time: eventTime,
+      unit_risk_event: {
+        unit_id: unitId,
+        change_kind: sched.change_kind ?? "any_tightening",
+        previous_trading_mode: prevMode,
+        new_trading_mode: newMode,
+        previous_total_position_pct: prevCap,
+        new_total_position_pct: newCap,
+        current_total_position_pct: curPos,
+        overweight_pct: owPct,
+        overweight_amount: owAmt,
+        event_time: eventTime,
+        source_workflow_id: null,
+        source_entry_id: null,
+        source_run_id: null,
+      },
+    };
+  }
 
   if (sched.mode === "watchlist_event") {
     const wl = watchlists.find((w) => w.watchlist_id === sched.watchlist_id);
@@ -276,20 +327,33 @@ export function DryRunToolbar({
   useEffect(() => {
     if (!selectedEntryNode || selectedEntryNode.config.kind !== "trigger") return;
     const sched = selectedEntryNode.config.schedule;
-    if (sched.mode !== "watchlist_event" && sched.mode !== "order_event") return;
+    if (
+      sched.mode !== "watchlist_event" &&
+      sched.mode !== "order_event" &&
+      sched.mode !== "unit_risk_event"
+    ) {
+      return;
+    }
 
     const controller = new AbortController();
     const query: EventSamplesQuery =
       sched.mode === "watchlist_event"
         ? { event_type: "watchlist_event", watchlist_id: sched.watchlist_id, change: sched.change }
-        : {
-            event_type: "order_event",
-            event_kind: sched.event_kind,
-            scope: sched.scope,
-            side: sched.side ?? undefined,
-            unit_ids: sched.unit_ids,
-            node_ids: sched.node_ids,
-          };
+        : sched.mode === "unit_risk_event"
+          ? {
+              event_type: "unit_risk_event",
+              unit_ids: sched.unit_ids,
+              change_kind: sched.change_kind,
+              only_when_overweight: sched.only_when_overweight,
+            }
+          : {
+              event_type: "order_event",
+              event_kind: sched.event_kind,
+              scope: sched.scope,
+              side: sched.side ?? undefined,
+              unit_ids: sched.unit_ids,
+              node_ids: sched.node_ids,
+            };
 
     api
       .listEventSamples(workflowId, selectedEntryNode.node_id, query, controller.signal)
@@ -350,53 +414,104 @@ export function DryRunToolbar({
           {effectiveManual && (
             <>
               <Badge tone="warn">手动样本</Badge>
-              <Select<"SH" | "SZ">
-                size="sm"
-                ariaLabel="样本市场"
-                value={manualDraft.market}
-                options={[
-                  ["SH", "SH"],
-                  ["SZ", "SZ"],
-                ]}
-                onChange={(market) => onChangeManualDraft({ ...manualDraft, market })}
-                className="w-[68px]"
-              />
-              <Input
-                aria-label="样本证券代码"
-                value={manualDraft.code}
-                onChange={(e) => onChangeManualDraft({ ...manualDraft, code: e.target.value })}
-                placeholder="600519"
-                className="h-7 w-24 font-mono text-xs"
-              />
               {selectedEntryNode?.config.kind === "trigger" &&
-                selectedEntryNode.config.schedule.mode === "order_event" && (
-                  <>
-                    <Input
-                      aria-label="样本成交价"
-                      value={manualDraft.fillPrice}
-                      onChange={(e) => onChangeManualDraft({ ...manualDraft, fillPrice: e.target.value })}
-                      placeholder="10.00"
-                      className="h-7 w-20 font-mono text-xs"
+              selectedEntryNode.config.schedule.mode === "unit_risk_event" ? (
+                <>
+                  {units.length > 0 && (
+                    <Select
+                      size="sm"
+                      ariaLabel="样本单元"
+                      value={manualDraft.unitId || selectedEntryNode.config.schedule.unit_ids?.[0] || units[0]?.unit_id || ""}
+                      options={unitOptions}
+                      onChange={(unitId) => onChangeManualDraft({ ...manualDraft, unitId })}
+                      className="w-auto min-w-[96px] max-w-[160px]"
                     />
-                    <Input
-                      aria-label="样本股数"
-                      value={manualDraft.fillShares}
-                      onChange={(e) => onChangeManualDraft({ ...manualDraft, fillShares: e.target.value })}
-                      placeholder="100"
-                      className="h-7 w-16 font-mono text-xs"
-                    />
-                    {units.length > 0 && (
-                      <Select
-                        size="sm"
-                        ariaLabel="样本单元"
-                        value={manualDraft.unitId || units[0]?.unit_id || ""}
-                        options={unitOptions}
-                        onChange={(unitId) => onChangeManualDraft({ ...manualDraft, unitId })}
-                        className="w-auto min-w-[96px] max-w-[160px]"
-                      />
+                  )}
+                  <Select<"allow_all" | "reduce_only" | "paused">
+                    size="sm"
+                    ariaLabel="样本新交易模式"
+                    value={manualDraft.newTradingMode ?? "reduce_only"}
+                    options={[
+                      ["allow_all", "允许买卖"],
+                      ["reduce_only", "只减不增"],
+                      ["paused", "暂停委托"],
+                    ]}
+                    onChange={(newTradingMode) => onChangeManualDraft({ ...manualDraft, newTradingMode })}
+                    className="w-[96px]"
+                  />
+                  <Input
+                    aria-label="样本新上限"
+                    value={manualDraft.newCapPct ?? "0.5"}
+                    onChange={(e) => onChangeManualDraft({ ...manualDraft, newCapPct: e.target.value })}
+                    placeholder="新上限 0.5"
+                    className="h-7 w-20 font-mono text-xs"
+                  />
+                  <Input
+                    aria-label="样本当前总仓位"
+                    value={manualDraft.currentPosPct ?? "0.7"}
+                    onChange={(e) => onChangeManualDraft({ ...manualDraft, currentPosPct: e.target.value })}
+                    placeholder="当前仓位 0.7"
+                    className="h-7 w-20 font-mono text-xs"
+                  />
+                  <Input
+                    aria-label="样本超仓金额"
+                    value={manualDraft.overweightAmount ?? "20000"}
+                    onChange={(e) => onChangeManualDraft({ ...manualDraft, overweightAmount: e.target.value })}
+                    placeholder="超仓金额"
+                    className="h-7 w-20 font-mono text-xs"
+                  />
+                </>
+              ) : (
+                <>
+                  <Select<"SH" | "SZ">
+                    size="sm"
+                    ariaLabel="样本市场"
+                    value={manualDraft.market}
+                    options={[
+                      ["SH", "SH"],
+                      ["SZ", "SZ"],
+                    ]}
+                    onChange={(market) => onChangeManualDraft({ ...manualDraft, market })}
+                    className="w-[68px]"
+                  />
+                  <Input
+                    aria-label="样本证券代码"
+                    value={manualDraft.code}
+                    onChange={(e) => onChangeManualDraft({ ...manualDraft, code: e.target.value })}
+                    placeholder="600519"
+                    className="h-7 w-24 font-mono text-xs"
+                  />
+                  {selectedEntryNode?.config.kind === "trigger" &&
+                    selectedEntryNode.config.schedule.mode === "order_event" && (
+                      <>
+                        <Input
+                          aria-label="样本成交价"
+                          value={manualDraft.fillPrice}
+                          onChange={(e) => onChangeManualDraft({ ...manualDraft, fillPrice: e.target.value })}
+                          placeholder="10.00"
+                          className="h-7 w-20 font-mono text-xs"
+                        />
+                        <Input
+                          aria-label="样本股数"
+                          value={manualDraft.fillShares}
+                          onChange={(e) => onChangeManualDraft({ ...manualDraft, fillShares: e.target.value })}
+                          placeholder="100"
+                          className="h-7 w-16 font-mono text-xs"
+                        />
+                        {units.length > 0 && (
+                          <Select
+                            size="sm"
+                            ariaLabel="样本单元"
+                            value={manualDraft.unitId || units[0]?.unit_id || ""}
+                            options={unitOptions}
+                            onChange={(unitId) => onChangeManualDraft({ ...manualDraft, unitId })}
+                            className="w-auto min-w-[96px] max-w-[160px]"
+                          />
+                        )}
+                      </>
                     )}
-                  </>
-                )}
+                </>
+              )}
             </>
           )}
         </div>

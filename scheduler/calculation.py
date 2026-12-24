@@ -37,7 +37,7 @@ from contracts.formulas import (
     ValueSpec,
     ValueUnit,
 )
-from contracts.ledger import Position, Unit
+from contracts.ledger import TRADING_MODE_STRICTNESS, Position, Unit
 from contracts.runtime import ReadTx
 from contracts.workflows import (
     ROUTE_INCOMPUTABLE_PORT_ID,
@@ -60,6 +60,7 @@ from contracts.workflows import (
     RuleEvaluation,
     SortNode,
     TradeNode,
+    UnitRiskEventFacts,
     UnitRiskNode,
     iter_conditions,
 )
@@ -76,9 +77,11 @@ from scheduler.fields import (
     MARKET_BREADTH_FIELDS_BY_NAME,
     MARKET_FIELDS_BY_NAME,
     OPEN_ORDER_FIELDS_BY_NAME,
+    ORDER_EVENT_FIELDS_BY_NAME,
     POSITION_FIELDS_BY_NAME,
     TRADE_FIELDS_BY_NAME,
     UNIT_FIELDS_BY_NAME,
+    UNIT_RISK_EVENT_FIELDS_BY_NAME,
     UNIT_SCOPED_NAMESPACES,
     is_scalar_value_spec,
 )
@@ -644,9 +647,10 @@ class RouteCalculation:
 def global_control_member(
     computed_fields: tuple[ComputedValue, ...] = (),
     order_event: OrderEventFacts | None = None,
+    unit_risk_event: UnitRiskEventFacts | None = None,
 ) -> Member:
     """
-    构造纯控制流节点求值使用的单全局哨兵成员，携带上游传递的命名标量字段与可选委托事件事实。
+    构造纯控制流节点求值使用的单全局哨兵成员，携带上游传递的命名标量字段与可选事件事实。
     """
     return Member(
         GLOBAL_CONTROL_SECURITY,
@@ -659,6 +663,7 @@ def global_control_member(
         None,
         computed_fields=computed_fields,
         order_event=order_event,
+        unit_risk_event=unit_risk_event,
     )
 
 
@@ -1791,6 +1796,18 @@ def _member_expression_variables(
             variables["累计成交股数"] = float(oe.cumulative_filled_shares)
         if oe.cumulative_filled_amount is not None:
             variables["累计成交金额"] = float(oe.cumulative_filled_amount)
+    if member.unit_risk_event is not None:
+        ur = member.unit_risk_event
+        variables["原交易模式"] = float(TRADING_MODE_STRICTNESS[ur.previous_trading_mode])
+        variables["新交易模式"] = float(TRADING_MODE_STRICTNESS[ur.new_trading_mode])
+        variables["原总仓位上限"] = float(ur.previous_total_position_pct)
+        variables["新总仓位上限"] = float(ur.new_total_position_pct)
+        if ur.current_total_position_pct is not None:
+            variables["事件当前总仓位"] = float(ur.current_total_position_pct)
+        if ur.overweight_pct is not None:
+            variables["事件超仓比例"] = float(ur.overweight_pct)
+        if ur.overweight_amount is not None:
+            variables["超仓金额"] = float(ur.overweight_amount)
     if member.rank is not None:
         variables["排序名次"] = float(member.rank)
     if member.score is not None:
@@ -1972,45 +1989,100 @@ def _evaluate_field_ref(
     if op.namespace == "event":
         for m in members:
             updated = evaluator.resolved_member(m)
-            oe = m.order_event
-            if oe is None:
-                prob = Problem(
-                    "missing_input",
-                    "当前股票缺少委托事件事实",
-                    node_id=evaluator.node_id,
-                    subject=m.subject,
-                    field=op.field,
-                )
-                out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+            if op.field in ORDER_EVENT_FIELDS_BY_NAME:
+                oe = m.order_event
+                if oe is None:
+                    prob = Problem(
+                        "missing_input",
+                        "当前股票缺少委托事件事实",
+                        node_id=evaluator.node_id,
+                        subject=m.subject,
+                        field=op.field,
+                    )
+                    out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+                    continue
+                val_map: dict[str, tuple[Decimal | int | None, str]] = {
+                    "fill_price": (oe.fill_price, "当前委托事件缺少本笔成交价"),
+                    "fill_shares": (oe.fill_shares, "当前委托事件缺少本笔成交股数"),
+                    "cumulative_filled_shares": (oe.cumulative_filled_shares, "当前委托事件缺少累计成交股数"),
+                    "cumulative_filled_amount": (oe.cumulative_filled_amount, "当前委托事件缺少累计成交金额"),
+                }
+                raw_val, missing_msg = val_map[op.field]
+                if raw_val is None:
+                    prob = Problem(
+                        "missing_input",
+                        missing_msg,
+                        node_id=evaluator.node_id,
+                        subject=m.subject,
+                        field=op.field,
+                    )
+                    out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+                else:
+                    out[m.subject] = _OperandResult(updated, value=float(raw_val), data_backed=True)
                 continue
-            val_map: dict[str, tuple[Decimal | int | None, str]] = {
-                "fill_price": (oe.fill_price, "当前委托事件缺少本笔成交价"),
-                "fill_shares": (oe.fill_shares, "当前委托事件缺少本笔成交股数"),
-                "cumulative_filled_shares": (oe.cumulative_filled_shares, "当前委托事件缺少累计成交股数"),
-                "cumulative_filled_amount": (oe.cumulative_filled_amount, "当前委托事件缺少累计成交金额"),
-            }
-            if op.field not in val_map:
-                prob = Problem(
-                    "invalid",
-                    f"不支持的委托事件字段 {op.field}",
-                    node_id=evaluator.node_id,
-                    subject=m.subject,
-                    field=op.field,
-                )
-                out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+            if op.field in UNIT_RISK_EVENT_FIELDS_BY_NAME:
+                ur = m.unit_risk_event
+                if ur is None:
+                    prob = Problem(
+                        "missing_input",
+                        "当前成员缺少单元风控变化事件事实",
+                        node_id=evaluator.node_id,
+                        subject=m.subject,
+                        field=op.field,
+                    )
+                    out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+                    continue
+                ur_map: dict[str, tuple[Decimal | int | None, str]] = {
+                    "previous_trading_mode": (
+                        TRADING_MODE_STRICTNESS[ur.previous_trading_mode],
+                        "当前风控事件缺少原交易模式",
+                    ),
+                    "new_trading_mode": (
+                        TRADING_MODE_STRICTNESS[ur.new_trading_mode],
+                        "当前风控事件缺少新交易模式",
+                    ),
+                    "previous_total_position_pct": (
+                        ur.previous_total_position_pct,
+                        "当前风控事件缺少原总仓位上限",
+                    ),
+                    "new_total_position_pct": (
+                        ur.new_total_position_pct,
+                        "当前风控事件缺少新总仓位上限",
+                    ),
+                    "current_total_position_pct": (
+                        ur.current_total_position_pct,
+                        "当前风控事件缺少单元当前总仓位（可能缺持仓估值）",
+                    ),
+                    "overweight_pct": (
+                        ur.overweight_pct,
+                        "当前风控事件缺少超仓比例（可能缺持仓估值）",
+                    ),
+                    "overweight_amount": (
+                        ur.overweight_amount,
+                        "当前风控事件缺少超仓金额（可能缺持仓估值）",
+                    ),
+                }
+                raw_val, missing_msg = ur_map[op.field]
+                if raw_val is None:
+                    prob = Problem(
+                        "missing_input",
+                        missing_msg,
+                        node_id=evaluator.node_id,
+                        subject=m.subject,
+                        field=op.field,
+                    )
+                    out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
+                else:
+                    out[m.subject] = _OperandResult(updated, value=float(raw_val), data_backed=True)
                 continue
-            raw_val, missing_msg = val_map[op.field]
-            if raw_val is None:
-                prob = Problem(
-                    "missing_input",
-                    missing_msg,
-                    node_id=evaluator.node_id,
-                    subject=m.subject,
-                    field=op.field,
-                )
-                out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
-            else:
-                out[m.subject] = _OperandResult(updated, value=float(raw_val), data_backed=True)
+            prob = Problem(
+                "invalid",
+                f"不支持的事件字段 {op.field}",
+                node_id=evaluator.node_id,
+                subject=m.subject,
+                field=op.field,
+            )
+            out[m.subject] = _OperandResult(updated, problem=prob, data_backed=False)
         return out
 
     if op.namespace == "watchlist_field":
@@ -4340,6 +4412,7 @@ def evaluate_unit_risk_cap(
     check: Callable[[], None],
     *,
     order_event: OrderEventFacts | None = None,
+    unit_risk_event: UnitRiskEventFacts | None = None,
 ) -> tuple[Decimal | None, Problem | None]:
     """
     在全局控制流上下文中求值单元控仓节点的可选 total_position_pct。
@@ -4348,7 +4421,7 @@ def evaluate_unit_risk_cap(
     spec = config.total_position_pct
     if spec is None:
         return None, None
-    member = global_control_member(scalars, order_event=order_event)
+    member = global_control_member(scalars, order_event=order_event, unit_risk_event=unit_risk_event)
     evaluator = _BatchEvaluator(service, node_id, (member,), cache, evidence, ttl, check)
     evaluated = _evaluate_operand(spec, [member], evaluator, snapshots, rank_data_backed=False)
     res = evaluated[member.subject]

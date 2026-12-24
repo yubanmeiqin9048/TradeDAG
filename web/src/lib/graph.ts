@@ -486,7 +486,11 @@ export function isMarketReferenceCode(market: "SH" | "SZ", code: string): boolea
 export function isEventSchedule(
   schedule: Extract<NodeConfig, { kind: "trigger" }>["schedule"],
 ): boolean {
-  return schedule.mode === "watchlist_event" || schedule.mode === "order_event";
+  return (
+    schedule.mode === "watchlist_event" ||
+    schedule.mode === "order_event" ||
+    schedule.mode === "unit_risk_event"
+  );
 }
 
 /**

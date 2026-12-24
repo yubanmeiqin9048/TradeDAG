@@ -33,6 +33,7 @@ from contracts.workflows import (
     SourceNode,
     TradeNode,
     TriggerNode,
+    UnitRiskEventSchedule,
     UnitRiskNode,
     WatchlistEventSchedule,
     WatchlistNode,
@@ -833,7 +834,7 @@ SORT_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
     StaticFieldSpec("sort", "score", "排序得分", "sort", "number", "排序得分", False, "上游单项或加权排序产生的得分"),
 )
 
-EVENT_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
+ORDER_EVENT_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
     StaticFieldSpec("event", "fill_price", "本笔成交价", "event", "yuan", "本笔成交价", False, "本笔成交价格（元/股）"),
     StaticFieldSpec(
         "event", "fill_shares", "本笔成交股数", "event", "shares", "本笔成交股数", False, "本笔成交股数（股）"
@@ -858,6 +859,91 @@ EVENT_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
         False,
         "原单累计成交金额（元）",
     ),
+)
+
+UNIT_RISK_EVENT_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
+    StaticFieldSpec(
+        "event",
+        "previous_trading_mode",
+        "原交易模式",
+        "event",
+        "number",
+        "原交易模式",
+        False,
+        "变化前生效交易模式严格度编码（0 允许买卖、1 只减不增、2 暂停委托）",
+        keywords=("交易模式", "风控事件"),
+    ),
+    StaticFieldSpec(
+        "event",
+        "new_trading_mode",
+        "新交易模式",
+        "event",
+        "number",
+        "新交易模式",
+        False,
+        "变化后生效交易模式严格度编码（0 允许买卖、1 只减不增、2 暂停委托）",
+        keywords=("交易模式", "风控事件"),
+    ),
+    StaticFieldSpec(
+        "event",
+        "previous_total_position_pct",
+        "原总仓位上限",
+        "event",
+        "percent",
+        "原总仓位上限",
+        False,
+        "变化前生效总仓位上限（0..1 比例口径，0.8 表示 80%）",
+        keywords=("仓位上限", "风控事件"),
+    ),
+    StaticFieldSpec(
+        "event",
+        "new_total_position_pct",
+        "新总仓位上限",
+        "event",
+        "percent",
+        "新总仓位上限",
+        False,
+        "变化后生效总仓位上限（0..1 比例口径，0.5 表示 50%）",
+        keywords=("仓位上限", "风控事件"),
+    ),
+    StaticFieldSpec(
+        "event",
+        "current_total_position_pct",
+        "事件当前总仓位",
+        "event",
+        "percent",
+        "事件当前总仓位",
+        False,
+        "触发时目标单元当前总仓位（持仓市值 / 总资产，0..1 比例口径）；缺估值时不可计算",
+        keywords=("当前总仓位", "总仓位", "风控事件"),
+    ),
+    StaticFieldSpec(
+        "event",
+        "overweight_pct",
+        "事件超仓比例",
+        "event",
+        "percent",
+        "事件超仓比例",
+        False,
+        "触发时超仓比例（max(0, 当前总仓位 - 新上限)，0..1 比例口径）；缺估值时不可计算",
+        keywords=("超仓比例", "超仓", "风控事件"),
+    ),
+    StaticFieldSpec(
+        "event",
+        "overweight_amount",
+        "超仓金额",
+        "event",
+        "yuan",
+        "超仓金额",
+        False,
+        "触发时超仓金额（max(0, 持仓市值 - 总资产 * 新上限)，元）；缺估值时不可计算",
+        keywords=("超仓金额", "超仓", "风控事件"),
+    ),
+)
+
+EVENT_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
+    *ORDER_EVENT_FIELD_SPECS,
+    *UNIT_RISK_EVENT_FIELD_SPECS,
 )
 
 MARKET_BREADTH_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
@@ -982,6 +1068,8 @@ POSITION_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec
 TRADE_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in TRADE_FIELD_SPECS}
 OPEN_ORDER_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in OPEN_ORDER_FIELD_SPECS}
 SORT_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in SORT_FIELD_SPECS}
+ORDER_EVENT_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in ORDER_EVENT_FIELD_SPECS}
+UNIT_RISK_EVENT_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in UNIT_RISK_EVENT_FIELD_SPECS}
 EVENT_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in EVENT_FIELD_SPECS}
 _LANGUAGE_POSITION_TOKENS = frozenset(POSITION)
 POSITION_EXPRESSION_TOKENS: frozenset[str] = frozenset(
@@ -1008,6 +1096,7 @@ def builtin_expression_tokens(
     has_strategy_hit_count: bool = False,
     has_watchlist: bool = False,
     has_order_event: bool = False,
+    has_unit_risk_event: bool = False,
     ranked: bool = False,
     scored: bool = False,
     has_unit_scope: bool = False,
@@ -1021,7 +1110,9 @@ def builtin_expression_tokens(
     if has_watchlist:
         tokens.update(spec.expression_token for spec in WATCHLIST_FIELD_SPECS)
     if has_order_event:
-        tokens.update(spec.expression_token for spec in EVENT_FIELD_SPECS)
+        tokens.update(spec.expression_token for spec in ORDER_EVENT_FIELD_SPECS)
+    if has_unit_risk_event:
+        tokens.update(spec.expression_token for spec in UNIT_RISK_EVENT_FIELD_SPECS)
     if ranked:
         tokens.add(SORT_FIELDS_BY_NAME["rank"].expression_token)
     if scored:
@@ -1148,6 +1239,7 @@ class GraphCapabilities:
     ranked: bool = False
     scored: bool = False
     has_order_event: bool = False
+    has_unit_risk_event: bool = False
     computed_fields: tuple[ComputedFieldMeta, ...] = ()
     holding_unit_ids: frozenset[str] = frozenset()
     source_strategies: frozenset[str] = frozenset()
@@ -1180,6 +1272,7 @@ def merge_upstream_capabilities(
         ranked=preserve_order_stats and any(item.ranked for item in items),
         scored=preserve_order_stats and any(item.scored for item in items),
         has_order_event=any(item.has_order_event for item in items),
+        has_unit_risk_event=any(item.has_unit_risk_event for item in items),
         computed_fields=deduplicate_computed_meta(tuple(computed)),
         holding_unit_ids=frozenset().union(*(item.holding_unit_ids for item in items)),
         source_strategies=source_strategies,
@@ -1203,6 +1296,9 @@ def node_output_capabilities(
         if isinstance(cfg.schedule, OrderEventSchedule):
             uids = frozenset(u for u in cfg.schedule.unit_ids if u.strip())
             return GraphCapabilities(has_units=True, has_order_event=True, holding_unit_ids=uids)
+        if isinstance(cfg.schedule, UnitRiskEventSchedule):
+            uids = frozenset(u for u in cfg.schedule.unit_ids if u.strip())
+            return GraphCapabilities(has_units=True, has_unit_risk_event=True, holding_unit_ids=uids)
         return GraphCapabilities()
     if isinstance(cfg, SourceNode):
         strategies = (
@@ -1231,6 +1327,7 @@ def node_output_capabilities(
             ranked=upstream.ranked,
             scored=upstream.scored,
             has_order_event=upstream.has_order_event,
+            has_unit_risk_event=upstream.has_unit_risk_event,
             computed_fields=upstream.computed_fields,
             holding_unit_ids=uids,
             source_strategies=upstream.source_strategies,
@@ -1245,6 +1342,7 @@ def node_output_capabilities(
             ranked=False,
             scored=False,
             has_order_event=upstream.has_order_event,
+            has_unit_risk_event=upstream.has_unit_risk_event,
             computed_fields=upstream.computed_fields,
             holding_unit_ids=upstream.holding_unit_ids,
             source_strategies=upstream.source_strategies,
@@ -1259,6 +1357,7 @@ def node_output_capabilities(
             ranked=True,
             scored=cfg.method != "lexicographic",
             has_order_event=upstream.has_order_event,
+            has_unit_risk_event=upstream.has_unit_risk_event,
             computed_fields=upstream.computed_fields,
             holding_unit_ids=upstream.holding_unit_ids,
             source_strategies=upstream.source_strategies,
@@ -1278,6 +1377,7 @@ def node_output_capabilities(
             ranked=upstream.ranked,
             scored=upstream.scored,
             has_order_event=upstream.has_order_event,
+            has_unit_risk_event=upstream.has_unit_risk_event,
             computed_fields=emitted,
             holding_unit_ids=upstream.holding_unit_ids,
             source_strategies=upstream.source_strategies,
@@ -1326,13 +1426,24 @@ def collect_available_fields(
         for edge in start_incoming.get(nid, ()):
             src = nodes[edge.source_node_id]
             if isinstance(src.config, TriggerNode):
-                gathered.append(GraphCapabilities(has_order_event=isinstance(src.config.schedule, OrderEventSchedule)))
+                gathered.append(
+                    GraphCapabilities(
+                        has_order_event=isinstance(src.config.schedule, OrderEventSchedule),
+                        has_unit_risk_event=isinstance(src.config.schedule, UnitRiskEventSchedule),
+                    )
+                )
             elif isinstance(src.config, ComputeNode):
                 base = start_caps(src.node_id) if src.config.flow_mode == "control" else upstream_caps(src.node_id)
                 emitted = deduplicate_computed_meta(
                     tuple(m for m in (*base.computed_fields, *compute_node_emitted_fields(src)) if m.is_scalar)
                 )
-                gathered.append(GraphCapabilities(has_order_event=base.has_order_event, computed_fields=emitted))
+                gathered.append(
+                    GraphCapabilities(
+                        has_order_event=base.has_order_event,
+                        has_unit_risk_event=base.has_unit_risk_event,
+                        computed_fields=emitted,
+                    )
+                )
             elif isinstance(src.config, RouteNode) and src.config.flow_mode == "control":
                 gathered.append(start_caps(src.node_id))
             else:
@@ -1361,7 +1472,7 @@ def collect_available_fields(
             target_node.config, (SourceNode, WatchlistNode, PositionsNode, OpenOrdersNode, SecuritiesNode)
         ):
             sc = start_caps(nid)
-            if sc.computed_fields or sc.has_order_event:
+            if sc.computed_fields or sc.has_order_event or sc.has_unit_risk_event:
                 merged = GraphCapabilities(
                     has_source=merged.has_source,
                     has_units=merged.has_units,
@@ -1371,6 +1482,7 @@ def collect_available_fields(
                     ranked=merged.ranked,
                     scored=merged.scored,
                     has_order_event=merged.has_order_event or sc.has_order_event,
+                    has_unit_risk_event=merged.has_unit_risk_event or sc.has_unit_risk_event,
                     computed_fields=deduplicate_computed_meta((*sc.computed_fields, *merged.computed_fields)),
                     holding_unit_ids=merged.holding_unit_ids,
                     source_strategies=merged.source_strategies,
@@ -1385,7 +1497,7 @@ def collect_available_fields(
     caps = start_caps(node_id) if is_control else upstream_caps(node_id, only_port=port_id)
     if not is_control and port_id is None:
         sc = start_caps(node_id)
-        if sc.computed_fields:
+        if sc.computed_fields or sc.has_order_event or sc.has_unit_risk_event:
             caps = GraphCapabilities(
                 has_source=caps.has_source,
                 has_units=caps.has_units,
@@ -1394,7 +1506,8 @@ def collect_available_fields(
                 watchlist_ids=caps.watchlist_ids,
                 ranked=caps.ranked,
                 scored=caps.scored,
-                has_order_event=caps.has_order_event,
+                has_order_event=caps.has_order_event or sc.has_order_event,
+                has_unit_risk_event=caps.has_unit_risk_event or sc.has_unit_risk_event,
                 computed_fields=deduplicate_computed_meta((*sc.computed_fields, *caps.computed_fields)),
                 holding_unit_ids=caps.holding_unit_ids,
                 source_strategies=caps.source_strategies,
@@ -1407,6 +1520,7 @@ def collect_available_fields(
     ranked = caps.ranked
     scored = caps.scored
     has_order_event = caps.has_order_event
+    has_unit_risk_event = caps.has_unit_risk_event
     upstream_computed = caps.computed_fields
     if (
         isinstance(target.config, RouteNode)
@@ -1490,7 +1604,9 @@ def collect_available_fields(
         if ranked:
             fields.extend(_static_info(spec) for spec in SORT_FIELD_SPECS if spec.field != "score" or scored)
     if has_order_event:
-        fields.extend(_static_info(spec) for spec in EVENT_FIELD_SPECS)
+        fields.extend(_static_info(spec) for spec in ORDER_EVENT_FIELD_SPECS)
+    if has_unit_risk_event:
+        fields.extend(_static_info(spec) for spec in UNIT_RISK_EVENT_FIELD_SPECS)
     for meta in all_computed:
         collision = name_counts[meta.name] > 1
         source_label = meta.source_node_name if collision else None

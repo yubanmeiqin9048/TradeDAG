@@ -8729,6 +8729,38 @@
             }
           },
           {
+            "name": "change_kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/UnitRiskEventChangeKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Change Kind"
+            }
+          },
+          {
+            "name": "only_when_overweight",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Only When Overweight"
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": false,
@@ -19110,7 +19142,7 @@
           },
           "event_type": {
             "$ref": "#/components/schemas/EntryEventKind",
-            "description": "事件类型：watchlist_event 或 order_event"
+            "description": "事件类型：watchlist_event、order_event 或 unit_risk_event"
           },
           "event_time": {
             "type": "string",
@@ -19139,7 +19171,7 @@
                 "type": "null"
               }
             ],
-            "description": "股票池变化事件样本事实；委托事件为空"
+            "description": "股票池变化事件样本事实；其他事件为空"
           },
           "order_event": {
             "anyOf": [
@@ -19150,7 +19182,18 @@
                 "type": "null"
               }
             ],
-            "description": "委托成交或终结事件样本事实；股票池事件为空"
+            "description": "委托成交或终结事件样本事实；其他事件为空"
+          },
+          "unit_risk_event": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UnitRiskEventFacts-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "单元风控变化事件样本事实；其他事件为空"
           }
         },
         "additionalProperties": false,
@@ -19217,6 +19260,17 @@
               }
             ],
             "description": "委托成交或终结事件样本载荷"
+          },
+          "unit_risk_event": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UnitRiskEventFacts-Input"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "单元风控变化事件样本载荷"
           }
         },
         "additionalProperties": false,
@@ -19708,7 +19762,7 @@
           },
           "event_type": {
             "$ref": "#/components/schemas/EntryEventKind",
-            "description": "事件大类：watchlist_event 或 order_event"
+            "description": "事件大类：watchlist_event、order_event 或 unit_risk_event"
           },
           "status": {
             "$ref": "#/components/schemas/EntryEventStatus",
@@ -19827,6 +19881,17 @@
               }
             ],
             "description": "委托事件原始事实"
+          },
+          "unit_risk_event": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UnitRiskEventFacts-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "单元风控变化事件原始事实"
           }
         },
         "additionalProperties": false,
@@ -19848,7 +19913,8 @@
         "type": "string",
         "enum": [
           "watchlist_event",
-          "order_event"
+          "order_event",
+          "unit_risk_event"
         ]
       },
       "EntryEventStatus": {
@@ -20046,6 +20112,9 @@
           },
           {
             "$ref": "#/components/schemas/OrderEventSchedule"
+          },
+          {
+            "$ref": "#/components/schemas/UnitRiskEventSchedule"
           }
         ],
         "discriminator": {
@@ -20055,6 +20124,7 @@
             "interval": "#/components/schemas/IntervalSchedule",
             "manual": "#/components/schemas/ManualSchedule",
             "order_event": "#/components/schemas/OrderEventSchedule",
+            "unit_risk_event": "#/components/schemas/UnitRiskEventSchedule",
             "watchlist_event": "#/components/schemas/WatchlistEventSchedule"
           }
         }
@@ -22384,6 +22454,17 @@
             ],
             "description": "来自委托事件入口携带的冻结成交或终结事实，供下游引用事件字段"
           },
+          "unit_risk_event": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UnitRiskEventFacts-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "来自单元风控变化入口携带的冻结收紧与超仓事实，供下游引用事件字段"
+          },
           "open_orders": {
             "items": {
               "$ref": "#/components/schemas/MemberOpenOrder"
@@ -22913,6 +22994,17 @@
             ],
             "description": "成员携带的冻结委托事件事实"
           },
+          "unit_risk_event": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UnitRiskEventFacts-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "成员携带的冻结单元风控变化事件事实"
+          },
           "open_orders": {
             "items": {
               "$ref": "#/components/schemas/MemberOpenOrder"
@@ -23347,7 +23439,8 @@
                 "daily",
                 "interval",
                 "watchlist_event",
-                "order_event"
+                "order_event",
+                "unit_risk_event"
               ]
             },
             "type": "object",
@@ -34599,6 +34692,318 @@
         ],
         "title": "UnitRiskConstraint",
         "description": "由某个工作流触发入口写入交易单元的风控约束；同一入口按轮次替换，不同入口取最严合成。"
+      },
+      "UnitRiskEventChangeKind": {
+        "type": "string",
+        "enum": [
+          "mode_tightened",
+          "cap_lowered",
+          "any_tightening"
+        ]
+      },
+      "UnitRiskEventFacts-Input": {
+        "properties": {
+          "unit_id": {
+            "type": "string",
+            "title": "Unit Id",
+            "description": "发生风控收紧的目标交易单元标识"
+          },
+          "change_kind": {
+            "$ref": "#/components/schemas/UnitRiskEventChangeKind",
+            "description": "本次收紧类型：mode_tightened 仅模式变严、cap_lowered 仅上限下调、any_tightening 同时收紧"
+          },
+          "previous_trading_mode": {
+            "$ref": "#/components/schemas/TradingMode",
+            "description": "变化前生效交易模式"
+          },
+          "new_trading_mode": {
+            "$ref": "#/components/schemas/TradingMode",
+            "description": "变化后生效交易模式"
+          },
+          "previous_total_position_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Previous Total Position Pct",
+            "description": "变化前生效总仓位上限（0..1 比例口径）"
+          },
+          "new_total_position_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "New Total Position Pct",
+            "description": "变化后生效总仓位上限（0..1 比例口径）"
+          },
+          "event_time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Event Time",
+            "description": "风控状态收紧生效的原始时刻"
+          },
+          "current_total_position_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Total Position Pct",
+            "description": "当前总仓位（持仓市值 / 单元总资产，0..1 比例口径）；缺估值或总资产非正时为空"
+          },
+          "overweight_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overweight Pct",
+            "description": "超仓比例（max(0, 当前总仓位 - 新上限)，0..1 比例口径）；当前总仓位不可计算时为空"
+          },
+          "overweight_amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overweight Amount",
+            "description": "超仓金额（max(0, 持仓市值 - 单元总资产 * 新上限)，元）；缺估值或总资产非正时为空"
+          },
+          "source_workflow_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Workflow Id",
+            "description": "引发变更的工作流标识；人工或配置变更时为空"
+          },
+          "source_entry_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Entry Id",
+            "description": "引发变更的入口标识；人工或配置变更时为空"
+          },
+          "source_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Run Id",
+            "description": "引发变更的轮次标识；人工或配置变更时为空"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "unit_id",
+          "change_kind",
+          "previous_trading_mode",
+          "new_trading_mode",
+          "previous_total_position_pct",
+          "new_total_position_pct",
+          "event_time"
+        ],
+        "title": "UnitRiskEventFacts",
+        "description": "交易单元最终生效风控状态收紧时固定下来的变化与超仓事实。\n交易模式在表达式与条件比较中以严格度数值编码（allow_all=0、reduce_only=1、paused=2），\n仓位比例为 0..1 小数口径，超仓金额单位为元。"
+      },
+      "UnitRiskEventFacts-Output": {
+        "properties": {
+          "unit_id": {
+            "type": "string",
+            "title": "Unit Id",
+            "description": "发生风控收紧的目标交易单元标识"
+          },
+          "change_kind": {
+            "$ref": "#/components/schemas/UnitRiskEventChangeKind",
+            "description": "本次收紧类型：mode_tightened 仅模式变严、cap_lowered 仅上限下调、any_tightening 同时收紧"
+          },
+          "previous_trading_mode": {
+            "$ref": "#/components/schemas/TradingMode",
+            "description": "变化前生效交易模式"
+          },
+          "new_trading_mode": {
+            "$ref": "#/components/schemas/TradingMode",
+            "description": "变化后生效交易模式"
+          },
+          "previous_total_position_pct": {
+            "type": "string",
+            "title": "Previous Total Position Pct",
+            "description": "变化前生效总仓位上限（0..1 比例口径）"
+          },
+          "new_total_position_pct": {
+            "type": "string",
+            "title": "New Total Position Pct",
+            "description": "变化后生效总仓位上限（0..1 比例口径）"
+          },
+          "event_time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Event Time",
+            "description": "风控状态收紧生效的原始时刻"
+          },
+          "current_total_position_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Total Position Pct",
+            "description": "当前总仓位（持仓市值 / 单元总资产，0..1 比例口径）；缺估值或总资产非正时为空"
+          },
+          "overweight_pct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overweight Pct",
+            "description": "超仓比例（max(0, 当前总仓位 - 新上限)，0..1 比例口径）；当前总仓位不可计算时为空"
+          },
+          "overweight_amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overweight Amount",
+            "description": "超仓金额（max(0, 持仓市值 - 单元总资产 * 新上限)，元）；缺估值或总资产非正时为空"
+          },
+          "source_workflow_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Workflow Id",
+            "description": "引发变更的工作流标识；人工或配置变更时为空"
+          },
+          "source_entry_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Entry Id",
+            "description": "引发变更的入口标识；人工或配置变更时为空"
+          },
+          "source_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Run Id",
+            "description": "引发变更的轮次标识；人工或配置变更时为空"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "unit_id",
+          "change_kind",
+          "previous_trading_mode",
+          "new_trading_mode",
+          "previous_total_position_pct",
+          "new_total_position_pct",
+          "event_time"
+        ],
+        "title": "UnitRiskEventFacts",
+        "description": "交易单元最终生效风控状态收紧时固定下来的变化与超仓事实。\n交易模式在表达式与条件比较中以严格度数值编码（allow_all=0、reduce_only=1、paused=2），\n仓位比例为 0..1 小数口径，超仓金额单位为元。"
+      },
+      "UnitRiskEventSchedule": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "const": "unit_risk_event",
+            "title": "Mode",
+            "description": "单元风控变化事件触发"
+          },
+          "unit_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unit Ids",
+            "description": "监听的交易单元标识列表，至少选择一个交易单元",
+            "default": []
+          },
+          "change_kind": {
+            "$ref": "#/components/schemas/UnitRiskEventChangeKind",
+            "description": "收紧触发条件：mode_tightened 模式变严、cap_lowered 上限下调、any_tightening 任一收紧",
+            "default": "any_tightening"
+          },
+          "only_when_overweight": {
+            "type": "boolean",
+            "title": "Only When Overweight",
+            "description": "是否仅在目标单元当前总仓位高于新上限时触发；缺持仓估值无法确认超仓时不触发",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "mode"
+        ],
+        "title": "UnitRiskEventSchedule",
+        "description": "监听目标交易单元最终生效风控状态的收紧变化（模式变严或总仓位上限下调）；\n单一来源变更但未改变最终生效结果时不触发，触发轮次输出目标单元当前持仓集合与变化/超仓事实。"
       },
       "UnitRiskMetrics": {
         "properties": {
