@@ -143,14 +143,18 @@ describe("WatchlistsPage", () => {
     expect(screen.getByText(/有 1 只成员入池时缺少有效报价/)).toBeInTheDocument();
     expect(screen.getByText("入池时缺少有效最新价")).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText("添加股票代码"), { target: { value: "600036" } });
+    expect(screen.queryByLabelText("股票代码")).not.toBeInTheDocument();
+
     fireEvent.click(screen.getByRole("button", { name: "添加成员" }));
+    fireEvent.change(await screen.findByLabelText("股票代码"), { target: { value: "600036" } });
+    fireEvent.click(screen.getByRole("button", { name: "添加" }));
     await waitFor(() =>
       expect(addSpy).toHaveBeenCalledWith("wl-daily", {
         securities: [{ market: "SH", code: "600036" }],
         update_existing: false,
       }),
     );
+    await waitFor(() => expect(screen.queryByLabelText("股票代码")).not.toBeInTheDocument());
 
     fireEvent.click(screen.getByRole("button", { name: "移除 600519" }));
     await waitFor(() =>

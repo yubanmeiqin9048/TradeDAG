@@ -70,6 +70,7 @@ export function WatchlistsPage() {
   const [renameTarget, setRenameTarget] = useState<Watchlist | null>(null);
   const [renameText, setRenameText] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<Watchlist | null>(null);
+  const [addTarget, setAddTarget] = useState<Watchlist | null>(null);
   const [addInput, setAddInput] = useState("");
   const [updateExisting, setUpdateExisting] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
@@ -136,15 +137,31 @@ export function WatchlistsPage() {
     }
   };
 
+  const openAddDialog = (target: Watchlist) => {
+    setAddTarget(target);
+    setAddInput("");
+    setUpdateExisting(false);
+    setAddError(null);
+    addMembersAct.reset();
+  };
+
+  const closeAddDialog = () => {
+    setAddTarget(null);
+    setAddInput("");
+    setUpdateExisting(false);
+    setAddError(null);
+    addMembersAct.reset();
+  };
+
   const handleManualAdd = async () => {
-    if (!selectedId) return;
+    if (!addTarget) return;
     const parsed = parseSecurityTokens(addInput);
     if (parsed.error) {
       setAddError(parsed.error);
       return;
     }
     setAddError(null);
-    const res = await addMembersAct.run(selectedId, {
+    const res = await addMembersAct.run(addTarget.watchlist_id, {
       securities: parsed.securities,
       update_existing: updateExisting,
     });
@@ -154,7 +171,7 @@ export function WatchlistsPage() {
         "股票池已更新",
         `加入 ${joined.length} · 更新 ${updated.length} · 保留 ${unchanged.length}`,
       );
-      setAddInput("");
+      closeAddDialog();
       void list.refetch();
       void detail.refetch();
     }
@@ -270,13 +287,22 @@ export function WatchlistsPage() {
                     : `长期有效 · ${active.member_count} 只有效成员`
                 }
                 aside={
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => openAddDialog(active)}
+                    >
+                      <Plus className="size-3.5" />
+                      添加成员
+                    </Button>
                     <Button
                       size="sm"
                       variant="secondary"
                       onClick={() => {
                         setRenameTarget(active);
                         setRenameText(active.name);
+                        renameAct.reset();
                       }}
                     >
                       <Pencil className="size-3.5" />
@@ -300,42 +326,11 @@ export function WatchlistsPage() {
                   </Banner>
                 )}
 
-                <div className="flex flex-col gap-2 rounded-lg border border-border-soft bg-inset/40 p-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Input
-                      aria-label="添加股票代码"
-                      placeholder="输入 6 位代码（可用空格或逗号分隔，如 600519, 000001）"
-                      value={addInput}
-                      onChange={(e) => {
-                        setAddInput(e.target.value);
-                        setAddError(null);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") void handleManualAdd();
-                      }}
-                      className="min-w-0 basis-52 flex-1"
-                    />
-                    <Button size="sm" onClick={() => void handleManualAdd()} disabled={addMembersAct.pending}>
-                      <Plus className="size-3.5" />
-                      添加成员
-                    </Button>
-                  </div>
-                  <label className="inline-flex items-center gap-2 text-xs text-muted-foreground">
-                    <Checkbox
-                      checked={updateExisting}
-                      onCheckedChange={(v) => setUpdateExisting(Boolean(v))}
-                    />
-                    已存在成员时刷新其入池快照（默认保留首次入池快照）
-                  </label>
-                  {addError && <p className="text-xs text-fail-fg">{addError}</p>}
-                  {addMembersAct.error && <ErrorBanner error={addMembersAct.error} />}
-                </div>
-
                 {active.members.length === 0 ? (
                   <EmptyState
                     tone="mute"
                     title="当前无有效成员"
-                    description="可通过上方输入框手工加入股票，或在工作流中使用「写入股票池」节点自动维护"
+                    description="可通过右上角「添加成员」手工加入股票，或在工作流中使用「写入股票池」节点自动维护"
                   />
                 ) : (
                   <div className="overflow-x-auto rounded-lg border border-border-soft">
@@ -479,6 +474,54 @@ export function WatchlistsPage() {
               </Button>
               <Button onClick={() => void handleCreate()} disabled={!newName.trim() || createAct.pending}>
                 创建
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(addTarget)} onOpenChange={(open) => !open && closeAddDialog()}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>添加股票池成员</DialogTitle>
+            <DialogDescription>
+              向「{addTarget?.name ?? ""}」手工加入股票，并按当前可用报价冻结入池快照
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            <div className="space-y-1">
+              <Label htmlFor="wl-add-securities">股票代码</Label>
+              <Input
+                id="wl-add-securities"
+                placeholder="输入 6 位代码（可用空格或逗号分隔，如 600519, 000001）"
+                value={addInput}
+                onChange={(e) => {
+                  setAddInput(e.target.value);
+                  setAddError(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !addMembersAct.pending) void handleManualAdd();
+                }}
+              />
+            </div>
+            <label className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+              <Checkbox
+                checked={updateExisting}
+                onCheckedChange={(v) => setUpdateExisting(Boolean(v))}
+              />
+              已存在成员时刷新其入池快照（默认保留首次入池快照）
+            </label>
+            {addError && <p className="text-xs text-fail-fg">{addError}</p>}
+            {addMembersAct.error && <ErrorBanner error={addMembersAct.error} />}
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="secondary" onClick={closeAddDialog}>
+                取消
+              </Button>
+              <Button
+                onClick={() => void handleManualAdd()}
+                disabled={!addInput.trim() || addMembersAct.pending}
+              >
+                添加
               </Button>
             </div>
           </div>
