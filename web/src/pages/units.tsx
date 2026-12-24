@@ -22,14 +22,14 @@ import { Tip } from "@/components/ui/tooltip";
 import { useEnvironmentFilter } from "@/hooks/use-environment-filter";
 import type { UnitsTab } from "@/lib/workspaces";
 import { isPositiveDecimal, sumDecimal } from "@/lib/decimal";
-import { shortId, yuan } from "@/lib/format";
+import { formatRatioPct, shortId, yuan } from "@/lib/format";
 import { workbenchQueryOptions } from "@/lib/query";
 import { cn } from "@/lib/utils";
 
 import { ExternalTrades, FeeCard, UnassignedDetail } from "./units/account-panels";
 import { AccountStrip } from "./units/account-strip";
 import { AllocationSheet } from "./units/allocation-sheet";
-import { NEW_LOT, type AllocationPreset } from "./units/shared";
+import { NEW_LOT, TRADING_MODE_META, type AllocationPreset } from "./units/shared";
 import { UnitConfigDialog, UnitDetail } from "./units/unit-detail";
 
 function isListOrPageShortcutTarget(target: Element | null, list: HTMLElement | null): boolean {
@@ -301,6 +301,17 @@ export function UnitsPage({
                     const ratio =
                       u.config.max_holdings > 0 ? Math.min(1, u.occupied_holding_quota / u.config.max_holdings) : 0;
                     const hasReserved = isPositiveDecimal(u.reserved_cash);
+                    const metrics = u.risk_metrics;
+                    const overweightPositive =
+                      metrics?.overweight_pct != null && isPositiveDecimal(metrics.overweight_pct);
+                    const constraintCount = u.risk_constraints.length;
+                    const constraintTip = u.risk_constraints
+                      .map((c) => {
+                        const modeText = TRADING_MODE_META[c.trading_mode].label;
+                        const capText = c.total_position_pct != null ? formatRatioPct(c.total_position_pct) : "不额外限仓";
+                        return `${c.label || c.workflow_id}：${modeText} / ${capText}`;
+                      })
+                      .join("；");
                     return (
                       <li key={u.unit_id}>
                         <button
@@ -316,6 +327,19 @@ export function UnitsPage({
                           <div className="flex items-center gap-1.5">
                             <EnvironmentPill environment={u.environment} />
                             <span className="truncate text-xs font-semibold text-foreground">{u.config.name}</span>
+                            {u.effective_trading_mode !== "allow_all" && (
+                              <Badge tone={TRADING_MODE_META[u.effective_trading_mode].tone}>
+                                {TRADING_MODE_META[u.effective_trading_mode].label}
+                              </Badge>
+                            )}
+                            {u.manual_override?.locked_today && <Badge tone="live">锁定</Badge>}
+                            {constraintCount > 0 && (
+                              <Tip content={constraintTip}>
+                                <span>
+                                  <Badge tone="mute">约束 {constraintCount}</Badge>
+                                </span>
+                              </Tip>
+                            )}
                             {u.archived && <Badge>已归档</Badge>}
                             {!!u.blockers.length && (
                               <Tip content={u.blockers.map((b) => b.message).join("；")}>
@@ -349,6 +373,43 @@ export function UnitsPage({
                                 )}
                               >
                                 {yuan(u.reserved_cash)}
+                              </b>
+                            </span>
+                          </div>
+                          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] text-faint">
+                            <span>
+                              上限{" "}
+                              <b className="font-mono font-medium text-body">
+                                {formatRatioPct(u.effective_total_position_pct)}
+                              </b>
+                            </span>
+                            <span>
+                              仓位{" "}
+                              <b className="font-mono font-medium text-body">
+                                {formatRatioPct(metrics?.current_position_pct)}
+                              </b>
+                            </span>
+                            <span>
+                              含在途{" "}
+                              <b className="font-mono font-medium text-body">
+                                {formatRatioPct(metrics?.position_with_open_orders_pct)}
+                              </b>
+                            </span>
+                            <span>
+                              可增持{" "}
+                              <b className="font-mono font-medium text-body">
+                                {metrics?.incrementable_budget != null ? yuan(metrics.incrementable_budget) : "—"}
+                              </b>
+                            </span>
+                            <span>
+                              超仓{" "}
+                              <b
+                                className={cn(
+                                  "font-mono font-medium",
+                                  overweightPositive ? "text-warn-text" : "text-body",
+                                )}
+                              >
+                                {formatRatioPct(metrics?.overweight_pct)}
                               </b>
                             </span>
                           </div>

@@ -92,6 +92,14 @@ export type TracePlanningSkip = S["TracePlanningSkip"];
 export type TraceDetailState = S["TraceDetailState"];
 export type UnitConfig = S["UnitConfig-Output"];
 export type UnitConfigInput = S["UnitConfig-Input"];
+export type TradingMode = S["TradingMode"];
+export type RiskConstraintValidity = S["RiskConstraintValidity"];
+export type UnitManualRiskOverride = S["UnitManualRiskOverride"];
+export type UnitRiskConstraint = S["UnitRiskConstraint"];
+export type UnitRiskMetrics = S["UnitRiskMetrics"];
+export type UnitRiskAction = S["UnitRiskAction"];
+export type UnitRiskOutcome = S["UnitRiskOutcome"];
+export type SetUnitRiskOverride = S["SetUnitRiskOverride"];
 export type TradeAction = S["TradeAction"];
 export type TradeUnitScope = S["TradeUnitScope"];
 export type TradeSizing = S["TradeSizing-Output"];
@@ -177,6 +185,9 @@ export type EntryOverview = S["EntryOverview"];
 export type ScheduleSkip = S["ScheduleSkip"];
 export type WatchlistEventSchedule = S["WatchlistEventSchedule"];
 export type OrderEventSchedule = S["OrderEventSchedule"];
+export type UnitRiskEventSchedule = S["UnitRiskEventSchedule"];
+export type UnitRiskEventChangeKind = S["UnitRiskEventChangeKind"];
+export type UnitRiskEventFacts = S["UnitRiskEventFacts-Output"];
 export type Revision = S["Revision"];
 export type GraphNode = S["Node-Output"];
 export type GraphInput = S["Graph-Input"];
@@ -497,8 +508,14 @@ export const api = {
     openapiCall("POST", "/api/workbench/units/{unit_id}/adjustments", { path: { unit_id: id }, body }),
   resetSimulation: (id: string, body: S["ResetSimulation"]) =>
     openapiCall("POST", "/api/workbench/units/{unit_id}/reset", { path: { unit_id: id }, body }),
-  resumeSimulation: (id: string, body: S["CurrentCycle"]) =>
-    openapiCall("POST", "/api/workbench/units/{unit_id}/resume", { path: { unit_id: id }, body }),
+  setUnitRisk: (id: string, body: S["SetUnitRiskOverride"]) =>
+    openapiCall("PUT", "/api/workbench/units/{unit_id}/risk", { path: { unit_id: id }, body }),
+  clearUnitRiskOverride: (id: string) =>
+    openapiCall("DELETE", "/api/workbench/units/{unit_id}/risk/override", { path: { unit_id: id } }),
+  clearUnitRiskConstraint: (id: string, workflowId: string, entryId: string) =>
+    openapiCall("DELETE", "/api/workbench/units/{unit_id}/risk/constraints/{workflow_id}/{entry_id}", {
+      path: { unit_id: id, workflow_id: workflowId, entry_id: entryId },
+    }),
   saveUnitFee: (id: string, rule: S["FeeRule-Input"]) =>
     openapiCall("PUT", "/api/workbench/units/{unit_id}/fee-rule", { path: { unit_id: id }, body: rule }),
   createUnit: (config: S["CreateUnit"]) => openapiCall("POST", "/api/workbench/units", { body: config }),

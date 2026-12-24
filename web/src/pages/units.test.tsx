@@ -39,12 +39,21 @@ const UNASSIGNED_DATA: Unassigned = {
 
 const UNIT_A: Unit = {
   unit_id: "unit-alpha-01",
-  config: { name: "动量主仓", max_holdings: 5, max_single_position_pct: null },
+  config: {
+    name: "动量主仓",
+    max_holdings: 5,
+    max_single_position_pct: null,
+    max_total_position_pct: "1",
+    default_trading_mode: "allow_all",
+    default_total_position_pct: null,
+  },
   archived: false,
   cash: "50000.00",
   reserved_cash: "1000.00",
   environment: "live",
-  submission_paused: false,
+  effective_trading_mode: "allow_all",
+  effective_total_position_pct: "1",
+  risk_constraints: [],
   occupied_holding_quota: 2,
   blockers: [],
 };
@@ -94,6 +103,11 @@ it("虚拟单元独立设置费用、限制冻结资金并按周期查询流水�
         net_adjustment: adjustments.length ? "-300" : "0", realized_pnl: "0", adjustments, trades: [] };
       return Response.json({ items: [cycle], total: 1, refreshed_at: NOW });
     }
+    if (init?.method === "DELETE" && path.endsWith("/risk/override")) {
+      writes.push([path.split("/units/")[1], null]);
+      unit = { ...unit, effective_trading_mode: "allow_all", manual_override: null };
+      return Response.json(unit);
+    }
     if (init?.body) {
       const body = JSON.parse(init.body as string);
       writes.push([path.split("/units/")[1], body]);
@@ -102,8 +116,23 @@ it("虚拟单元独立设置费用、限制冻结资金并按周期查询流水�
         unit = { ...unit, cash: "200" };
         adjustments.push({ adjusted_at: NOW, amount: "-300", balance: "200" });
       }
-      if (path.endsWith("/reset")) unit = { ...unit, cash: "700", reserved_cash: "0", cycle_id: "second", submission_paused: true };
-      if (path.endsWith("/resume")) unit = { ...unit, submission_paused: false };
+      if (path.endsWith("/reset")) {
+        unit = {
+          ...unit,
+          cash: "700",
+          reserved_cash: "0",
+          cycle_id: "second",
+          effective_trading_mode: "paused",
+          manual_override: {
+            trading_mode: "paused",
+            total_position_pct: null,
+            trading_date: "2026-12-04",
+            locked_today: true,
+            updated_at: NOW,
+            note: "模拟重置后暂停委托",
+          },
+        };
+      }
       return Response.json(unit);
     }
     if (path.includes("/account")) return Response.json({ code: "not_found", message: "无账户" }, { status: 404 });
@@ -138,12 +167,12 @@ it("虚拟单元独立设置费用、限制冻结资金并按周期查询流水�
   fireEvent.click(screen.getByRole("button", { name: "重置周期" }));
   fireEvent.change(await screen.findByLabelText("新周期初始资金（元）"), { target: { value: "700" } });
   fireEvent.click(screen.getByRole("button", { name: "确认重置" }));
-  fireEvent.click(await screen.findByRole("button", { name: "恢复模拟提交" }));
+  fireEvent.click(await screen.findByRole("button", { name: "解除暂停覆写" }));
   await waitFor(() => expect(writes).toEqual([
     ["sim/adjustments", { cycle_id: "first", amount: "-300" }],
     ["sim/fee-rule", { ...FEE, minimum_commission: "8" }],
     ["sim/reset", { cycle_id: "first", initial_cash: "700" }],
-    ["sim/resume", { cycle_id: "second" }],
+    ["sim/risk/override", null],
   ]));
 });
 
@@ -413,7 +442,9 @@ it("通过 Dialog 新建与修改交易单元，并通过 ConfirmDialog 归档�
           cash: "0.00",
           reserved_cash: "0.00",
           environment: "live",
-          submission_paused: false,
+          effective_trading_mode: "allow_all",
+          effective_total_position_pct: "1",
+          risk_constraints: [],
           occupied_holding_quota: 0,
           blockers: [],
         };
@@ -458,7 +489,17 @@ it("通过 Dialog 新建与修改交易单元，并通过 ConfirmDialog 归档�
   fireEvent.click(createDialog.getByRole("button", { name: "创建单元" }));
 
   await waitFor(() =>
-    expect(createdPayloads).toEqual([{ name: "趋势轮动", environment: "live", max_holdings: 8, max_single_position_pct: "0.3" }]),
+    expect(createdPayloads).toEqual([
+      {
+        name: "趋势轮动",
+        environment: "live",
+        max_holdings: 8,
+        max_single_position_pct: "0.3",
+        max_total_position_pct: "1",
+        default_trading_mode: "allow_all",
+        default_total_position_pct: null,
+      },
+    ]),
   );
   expect(await screen.findByRole("heading", { name: "趋势轮动" })).toBeInTheDocument();
 
@@ -468,7 +509,16 @@ it("通过 Dialog 新建与修改交易单元，并通过 ConfirmDialog 归档�
   fireEvent.click(editDialog.getByRole("button", { name: "保存配置" }));
 
   await waitFor(() =>
-    expect(updatedPayloads).toEqual([{ name: "趋势轮动二期", max_holdings: 8, max_single_position_pct: "0.3" }]),
+    expect(updatedPayloads).toEqual([
+      {
+        name: "趋势轮动二期",
+        max_holdings: 8,
+        max_single_position_pct: "0.3",
+        max_total_position_pct: "1",
+        default_trading_mode: "allow_all",
+        default_total_position_pct: null,
+      },
+    ]),
   );
   expect(await screen.findByRole("heading", { name: "趋势轮动二期" })).toBeInTheDocument();
 
@@ -666,12 +716,21 @@ it("部分账户核对显示失败范围和实测时间，不提示完整成功"
 it("展示大额现金同步差额醒目提示，并在亏空受阻时允许将单元未预占现金转回未分配", async () => {
   const unit: Unit = {
     unit_id: "u-blocked-01",
-    config: { name: "零缓冲单元", max_holdings: 3, max_single_position_pct: null },
+    config: {
+      name: "零缓冲单元",
+      max_holdings: 3,
+      max_single_position_pct: null,
+      max_total_position_pct: "1",
+      default_trading_mode: "allow_all",
+      default_total_position_pct: null,
+    },
     archived: false,
     cash: "60000.00",
     reserved_cash: "10000.00",
     environment: "live",
-    submission_paused: false,
+    effective_trading_mode: "allow_all",
+    effective_total_position_pct: "1",
+    risk_constraints: [],
     occupied_holding_quota: 1,
     blockers: [{ code: "cash_deficit", security: null, message: "账户资金少于已归属现金" }],
   };
@@ -801,4 +860,156 @@ it("单元页筛选条件经后端接口过滤并持久化，模拟周期支持�
   render(<UnitsPage embedded />);
   expect(await screen.findByRole("button", { name: "模拟" })).toHaveAttribute("aria-pressed", "true");
   expect(screen.queryByText("动量主仓")).not.toBeInTheDocument();
+});
+
+
+it("支持盘中人工风控覆写锁定、展示实时仓位与可增持预算，并支持解除锁定与移除约束", async () => {
+  let unit: Unit = {
+    ...UNIT_A,
+    config: {
+      ...UNIT_A.config,
+      name: "择时风控单元",
+      max_total_position_pct: "0.80",
+      default_trading_mode: "reduce_only",
+      default_total_position_pct: "0.50",
+    },
+    effective_trading_mode: "reduce_only",
+    effective_total_position_pct: "0.50",
+    risk_constraints: [
+      {
+        unit_id: UNIT_A.unit_id,
+        workflow_id: "wf-1",
+        entry_id: "entry-1",
+        trading_mode: "reduce_only",
+        total_position_pct: "0.50",
+        validity: "trading_day",
+        trading_date: "2026-12-04",
+        run_id: "run-1",
+        updated_at: NOW,
+        label: "指数走弱控仓",
+      },
+    ],
+    risk_metrics: {
+      market_value: "30000.00",
+      total_assets: "80000.00",
+      current_position_pct: "0.375",
+      position_with_open_orders_pct: "0.3875",
+      incrementable_budget: "9000.00",
+      overweight_pct: "0",
+      valuation_reason: null,
+    },
+  };
+  const actions: unknown[] = [];
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, init?: RequestInit) => {
+      const path = new URL(input, "http://localhost").pathname;
+      const method = init?.method ?? "GET";
+      if (path.endsWith("/units") && method === "GET") {
+        return Response.json({ items: [unit], total: 1, refreshed_at: NOW });
+      }
+      if (path.endsWith(`/units/${UNIT_A.unit_id}/risk`) && method === "PUT") {
+        const body = JSON.parse(init?.body as string);
+        actions.push(["PUT /risk", body]);
+        unit = {
+          ...unit,
+          effective_trading_mode: body.trading_mode,
+          effective_total_position_pct: "0.80",
+          manual_override: {
+            ...body,
+            trading_date: "2026-12-04",
+            updated_at: NOW,
+          },
+          risk_metrics: { ...unit.risk_metrics!, incrementable_budget: "33000.00" },
+        };
+        return Response.json(unit);
+      }
+      if (path.endsWith(`/units/${UNIT_A.unit_id}/risk/override`) && method === "DELETE") {
+        actions.push(["DELETE /risk/override"]);
+        unit = {
+          ...unit,
+          effective_trading_mode: "reduce_only",
+          effective_total_position_pct: "0.50",
+          manual_override: null,
+        };
+        return Response.json(unit);
+      }
+      if (path.endsWith(`/units/${UNIT_A.unit_id}/risk/constraints/wf-1/entry-1`) && method === "DELETE") {
+        actions.push(["DELETE /risk/constraints/wf-1/entry-1"]);
+        unit = { ...unit, risk_constraints: [] };
+        return Response.json(unit);
+      }
+      if (path.includes("/account")) return Response.json({ code: "not_found", message: "无账户" }, { status: 404 });
+      return Response.json({ items: [], total: 0, refreshed_at: NOW });
+    }),
+  );
+
+  render(<UnitsPage embedded />);
+  expect(await screen.findByRole("heading", { name: "择时风控单元" })).toBeInTheDocument();
+  const listRow = within(screen.getByRole("button", { name: /择时风控单元/ }));
+  expect(listRow.getByText("约束 1")).toBeInTheDocument();
+  expect(listRow.getByText("50%")).toBeInTheDocument();
+  expect(listRow.getByText("37.5%")).toBeInTheDocument();
+  expect(listRow.getByText("38.75%")).toBeInTheDocument();
+  expect(listRow.getByText("9,000.00")).toBeInTheDocument();
+  expect(listRow.getByText("0%")).toBeInTheDocument();
+  expect(screen.getAllByText("37.5%").length).toBeGreaterThanOrEqual(2);
+  expect(screen.getAllByText("38.75%").length).toBeGreaterThanOrEqual(2);
+  expect(screen.getAllByText("9,000.00").length).toBeGreaterThanOrEqual(2);
+  expect(screen.getByText("指数走弱控仓")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "调整风控" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  fireEvent.click(dialog.getByRole("radio", { name: "允许买卖" }));
+  fireEvent.change(dialog.getByLabelText("人工总仓位上限"), { target: { value: "90" } });
+  fireEvent.change(dialog.getByLabelText("风控备注"), { target: { value: "人工解锁" } });
+  fireEvent.click(dialog.getByRole("button", { name: "保存风控" }));
+
+  await waitFor(() =>
+    expect(actions).toContainEqual([
+      "PUT /risk",
+      { trading_mode: "allow_all", total_position_pct: "0.9", locked_today: true, note: "人工解锁" },
+    ]),
+  );
+  expect(await screen.findByText(/当日人工锁定/)).toBeInTheDocument();
+  await waitFor(() => expect(screen.getAllByText("33,000.00").length).toBeGreaterThanOrEqual(2));
+
+  fireEvent.click(screen.getByRole("button", { name: "解除当日锁定" }));
+  await waitFor(() => expect(actions).toContainEqual(["DELETE /risk/override"]));
+  expect(await screen.findByText("指数走弱控仓")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "移除" }));
+  await waitFor(() => expect(actions).toContainEqual(["DELETE /risk/constraints/wf-1/entry-1"]));
+  await waitFor(() => expect(screen.queryByText("指数走弱控仓")).toBeNull());
+});
+
+it("单元列表在估值缺失时将仓位、含在途、可增持与超仓稳妥显示为 —", async () => {
+  const unvalued: Unit = {
+    ...UNIT_A,
+    config: { ...UNIT_A.config, name: "缺估值单元", max_total_position_pct: "0.60" },
+    effective_total_position_pct: "0.60",
+    risk_metrics: {
+      market_value: null,
+      total_assets: null,
+      current_position_pct: null,
+      position_with_open_orders_pct: null,
+      incrementable_budget: null,
+      overweight_pct: null,
+      valuation_reason: "行情暂不可用",
+    },
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string) => {
+      const path = new URL(input, "http://localhost").pathname;
+      if (path.endsWith("/units")) return Response.json({ items: [unvalued], total: 1, refreshed_at: NOW });
+      if (path.includes("/account")) return Response.json({ code: "not_found", message: "无账户" }, { status: 404 });
+      return Response.json({ items: [], total: 0, refreshed_at: NOW });
+    }),
+  );
+  render(<UnitsPage embedded />);
+  const row = within(await screen.findByRole("button", { name: /缺估值单元/ }));
+  expect(row.getByText("60%")).toBeInTheDocument();
+  expect(row.getAllByText("—")).toHaveLength(4);
 });

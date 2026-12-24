@@ -21,7 +21,7 @@ from contracts.formulas import (
     ValueSpec,
     ValueUnit,
 )
-from contracts.ledger import TradingEnvironment, Unit
+from contracts.ledger import TradingEnvironment, TradingMode, Unit
 from contracts.workbench import (
     Form,
     OverviewDailyPnl,
@@ -49,6 +49,7 @@ from contracts.workflows import (
     TradeAction,
     TradeSizing,
     TradeSizingMode,
+    UnitRiskEventFacts,
     WatchlistEventFacts,
     Workflow,
 )
@@ -102,6 +103,7 @@ class DryRunEventSampleInput(Form):
     )
     watchlist_event: WatchlistEventFacts | None = Field(default=None, description="股票池变化事件样本载荷")
     order_event: OrderEventFacts | None = Field(default=None, description="委托成交或终结事件样本载荷")
+    unit_risk_event: UnitRiskEventFacts | None = Field(default=None, description="单元风控变化事件样本载荷")
 
 
 class DryRunRequest(Form):
@@ -213,7 +215,17 @@ class AvailableField(Form):
     label: str = Field(description="字段业务名称（无冲突时不带来源前缀）")
     display_label: str = Field(description="展示名称；存在异源同名冲突时附加来源节点名称")
     category: Literal[
-        "market", "source", "watchlist", "unit", "position", "trade", "open_order", "sort", "event", "computed"
+        "market",
+        "market_breadth",
+        "source",
+        "watchlist",
+        "unit",
+        "position",
+        "trade",
+        "open_order",
+        "sort",
+        "event",
+        "computed",
     ] = Field(description="业务分组")
     unit: ValueUnit = Field(description="展示与输入单位提示")
     expression_token: str = Field(description="可直接插入内联表达式的标识文本")
@@ -242,7 +254,17 @@ class StaticFieldItem(Form):
     field: str = Field(description="字段标识")
     label: str = Field(description="字段中文展示名称")
     category: Literal[
-        "market", "source", "watchlist", "unit", "position", "trade", "open_order", "sort", "event", "computed"
+        "market",
+        "market_breadth",
+        "source",
+        "watchlist",
+        "unit",
+        "position",
+        "trade",
+        "open_order",
+        "sort",
+        "event",
+        "computed",
     ] = Field(description="业务分组")
     unit: ValueUnit = Field(description="展示与输入单位提示")
     expression_token: str = Field(description="可直接插入内联表达式的标识文本")
@@ -257,6 +279,7 @@ class FieldCatalogGroups(Form):
     """
 
     market: tuple[StaticFieldItem, ...] = Field(description="行情与证券资料字段")
+    market_breadth: tuple[StaticFieldItem, ...] = Field(description="全市场广度统计字段")
     source: tuple[StaticFieldItem, ...] = Field(description="选股来源字段")
     watchlist: tuple[StaticFieldItem, ...] = Field(description="股票池入池快照字段")
     unit: tuple[StaticFieldItem, ...] = Field(description="交易单元字段")
@@ -285,7 +308,7 @@ class FormulaFieldItem(Form):
     """
 
     name: str = Field(description="字段标识符")
-    group: Literal["history", "position", "facts", "extension"] = Field(description="字段分组")
+    group: Literal["history", "position", "facts", "extension", "market_breadth"] = Field(description="字段分组")
     summary: str = Field(description="字段中文口径说明")
     keywords: tuple[str, ...] = Field(default=(), description="中文业务补全检索词")
 
@@ -309,6 +332,7 @@ class FormulaLanguageCatalog(Form):
     fact_symbols: tuple[str, ...] = Field(description="非 FINANCE 编码的证券资料字段名")
     position: tuple[str, ...] = Field(description="公式语言内置持仓字段名")
     event_fields: tuple[str, ...] = Field(description="逐日事件序列字段名")
+    breadth_fields: tuple[str, ...] = Field(description="全市场广度字段名")
     dynainfo_codes: tuple[int, ...] = Field(description="受支持的 DYNAINFO 整数编码")
     finance_codes: tuple[int, ...] = Field(description="受支持的 FINANCE 整数编码")
     arity: dict[str, int] = Field(description="函数名到固定参数个数的映射")
@@ -373,9 +397,9 @@ class NodeTemplatesCatalog(Form):
     default_inputs: InputSpec = Field(description="公式引用与内联表达式默认 K 线输入口径")
     default_confirmation: ConfirmationRule = Field(description="条件分流规则默认确认设置")
     trigger_defaults: TriggerDefaultsCatalog = Field(description="触发节点默认轮次/结果/计划秒数")
-    schedules: dict[Literal["manual", "daily", "interval", "watchlist_event", "order_event"], EntrySchedule] = Field(
-        description="各触发调度模式的默认模板"
-    )
+    schedules: dict[
+        Literal["manual", "daily", "interval", "watchlist_event", "order_event", "unit_risk_event"], EntrySchedule
+    ] = Field(description="各触发调度模式的默认模板")
     trade_sizings: dict[TradeSizingMode, TradeSizing] = Field(description="各交易数量方式的默认模板")
     action_default_sizings: dict[TradeAction, TradeSizing] = Field(description="买入/卖出/调仓默认数量模板")
     pricings: dict[PricingMode, Pricing] = Field(description="各定价方式的默认模板")
@@ -421,7 +445,7 @@ class BatchTrialRequest(Form):
     mode: Literal["security", "holding", "collection"] = Field(
         description="试算范围：security 单股、holding 单份持仓、collection 当前集合"
     )
-    security: Security | None = Field(default=None, description="单股试算目标证券或参考指数")
+    security: Security | None = Field(default=None, description="单股试算目标证券或参考指数；纯市场广度公式可省略")
     position: PositionKey | None = Field(default=None, description="单份持仓试算目标（交易单元 + 证券）")
     securities: tuple[Security, ...] = Field(default=(), description="集合试算显式指定的证券列表")
     positions: tuple[PositionKey, ...] = Field(default=(), description="集合试算显式指定的持仓列表")
@@ -479,7 +503,7 @@ class CopyUnit(Name):
 
 class CreateUnit(CopyUnit):
     """
-    新建单元时指定最大持股数与可选单股最大仓位上限。
+    新建单元时指定最大持股数、可选单股最大仓位上限以及整体风控默认值。
     """
 
     max_holdings: int = Field(ge=1, description="最大持股数")
@@ -489,6 +513,44 @@ class CreateUnit(CopyUnit):
         le=1,
         description="可选单股最大仓位比例（0 < pct <= 1，如 0.30 表示 30%）；为空表示不限",
     )
+    max_total_position_pct: Decimal = Field(
+        default=Decimal(1),
+        gt=0,
+        le=1,
+        description="永久总仓位硬顶（0 < pct <= 1，如 0.80 表示 80%）；默认 1.0 表示 100%",
+    )
+    default_trading_mode: TradingMode = Field(
+        default="allow_all",
+        description="跨日自动回落或无有效约束/覆写时的日初默认交易模式",
+    )
+    default_total_position_pct: Decimal | None = Field(
+        default=None,
+        gt=0,
+        le=1,
+        description="日初默认总仓位上限（0 < pct <= 最大总仓位）；为空表示沿用最大总仓位",
+    )
+
+
+class SetUnitRiskOverride(Form):
+    """
+    盘中人工覆写交易单元风控状态的请求正文。
+    """
+
+    trading_mode: TradingMode | None = Field(
+        default=None,
+        description="人工设定的交易模式；为空表示沿用日初默认交易模式",
+    )
+    total_position_pct: Decimal | None = Field(
+        default=None,
+        gt=0,
+        le=1,
+        description="人工设定的总仓位上限（0 < pct <= 1，合成时受最大总仓位封顶）；为空表示沿用日初默认上限",
+    )
+    locked_today: StrictBool = Field(
+        default=True,
+        description="是否锁定至当日收盘；锁定时屏蔽自动控仓写入，次交易日自动解除",
+    )
+    note: str = Field(default="", description="可选的人工修改备注说明")
 
 
 class CurrentCycle(Form):

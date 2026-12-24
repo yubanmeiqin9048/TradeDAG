@@ -13,7 +13,16 @@ from typing import Annotated, Literal, Protocol
 from pydantic import ConfigDict, Field, with_config
 
 from .common import EntryImpact, PositionKey, Problem, Security, Subject
-from .data import DragonBoard, History, InputSpec, LimitEvents, Quote, SecurityFacts
+from .data import (
+    DragonBoard,
+    History,
+    InputSpec,
+    LimitEvents,
+    MarketBreadth,
+    MarketBreadthHistory,
+    Quote,
+    SecurityFacts,
+)
 from .runtime import ReadTx, WriteTx
 
 type ValueUnit = Literal["number", "percent", "yuan", "shares", "days", "seconds"]
@@ -21,6 +30,7 @@ type FormulaInputMode = Literal["none", "closed_day", "kline"]
 type SetStatKind = Literal["count", "match_count", "match_ratio", "sum", "avg", "max", "min", "share_of_sum"]
 type FieldNamespace = Literal[
     "market",
+    "market_breadth",
     "source",
     "watchlist",
     "watchlist_field",
@@ -63,6 +73,9 @@ class FormulaInputRequirement:
     uses_dragon_board: Annotated[bool, Field(description="是否依赖龙虎榜上榜事件（最多回看 60 日）")] = False
     uses_position_fields: Annotated[bool, Field(description="是否依赖持仓字段")] = False
     minimum_bars: Annotated[int, Field(ge=0, description="默认参数下所需的最低 K 线或事件回看根数")] = 0
+    breadth_only: Annotated[bool, Field(description="是否仅依赖市场广度，可不指定证券试算")] = field(
+        default_factory=bool
+    )
 
 
 @dataclass(frozen=True)
@@ -395,6 +408,9 @@ class FormulaInputs:
     facts: SecurityFacts | None = None
     limit_events: LimitEvents | None = None
     dragon_boards: tuple[DragonBoard, ...] = ()
+    market_breadth: MarketBreadth | None = None
+    market_breadth_history: MarketBreadthHistory | None = None
+    market_breadth_days: tuple[date, ...] = ()
     variables: dict[str, float | Problem] = field(default_factory=dict)
     parameter_values: dict[str, float | Problem] = field(default_factory=dict)
 
@@ -425,8 +441,12 @@ class Dependencies:
     event_days: int = 0
     board_days: int = 0
     needs_sealed: bool = False
+    breadth_fields: tuple[str, ...] = ()
+    breadth_days: int = 0
+    breadth_live: bool = False
     variable_fields: tuple[str, ...] = ()
     dynamic_parameters: tuple[str, ...] = ()
+    uses_stock_ops: bool = False
 
 
 class References(Protocol):

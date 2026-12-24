@@ -554,7 +554,8 @@ function UnitPeekContent({ unitId, onClose }: { unitId: string; onClose: () => v
             {unit && <EnvironmentPill environment={unit.environment} full />}
             {unit?.archived && <Badge tone="mute">已归档</Badge>}
             {unit && unit.blockers.length > 0 && <Badge tone="warn">有差异阻断</Badge>}
-            {unit?.submission_paused && <Badge tone="warn">暂停提交</Badge>}
+            {unit?.effective_trading_mode === "paused" && <Badge tone="fail">暂停委托</Badge>}
+            {unit?.effective_trading_mode === "reduce_only" && <Badge tone="warn">只减不增</Badge>}
             <CopyableId value={unitId} prefix="U-" label="单元编号" />
           </div>
           <ButtonLink {...full} onClick={onClose} size="sm" variant="ghost" className="h-7 gap-1 px-2 text-2xs">

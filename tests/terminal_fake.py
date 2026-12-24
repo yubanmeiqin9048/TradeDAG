@@ -62,19 +62,23 @@ class Control:
     def identity(self) -> str:
         return self.account_id
 
+    def _send_command(self, command: str) -> str:
+        self.commands.append(command)
+        return self.contract
+
     def send(self, request: OrderRequest, gate: SendGate) -> SendEvidence:
 
         def verify_identity() -> None:
             if self.identity() != request.account_id:
                 raise Rejected(Problem("blocked", "发送点账户不一致"))
 
-        def dispatch() -> None:
-            self.commands.append(
+        def dispatch() -> str:
+            return self._send_command(
                 f"{request.side} {request.security.code} {request.limit_price:.2f} {request.quantity} -notip"
             )
 
-        gate.dispatch(dispatch, verify_identity=verify_identity)
-        return SendEvidence("echo", ExternalOrderRef(self.account_id, request.order_date, self.contract), "回显")
+        contract = gate.dispatch(dispatch, verify_identity=verify_identity)
+        return SendEvidence("echo", ExternalOrderRef(self.account_id, request.order_date, contract), "回显")
 
 
 class OfflineTerminal(TerminalCapability):

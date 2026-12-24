@@ -17,7 +17,7 @@ name = "行情来源开发示例（离线）"
 framework_version = 2
 
 [tool.tradedag.capabilities]
-market = 3
+market = 4
 
 [tool.setuptools]
 packages = ["tradedag_demo_market"]

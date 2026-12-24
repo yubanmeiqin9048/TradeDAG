@@ -13,7 +13,15 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { copyText } from "@/lib/clipboard";
 import { useFieldCatalog } from "@/lib/field-catalog";
-import { FIELD_GROUP_LABELS, getFields, getFunctions, getKeywords } from "@/lib/formula-language";
+import { FIELD_GROUP_LABELS, getFields, getFunctions, getKeywords, type FieldGroup } from "@/lib/formula-language";
+
+const FIELD_GROUP_ORDER: readonly FieldGroup[] = [
+  "history",
+  "facts",
+  "extension",
+  "market_breadth",
+  "position",
+];
 
 export function SyntaxReferencePopover({
   readOnly,
@@ -24,6 +32,7 @@ export function SyntaxReferencePopover({
 }) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<"functions" | "fields" | "syntax">("functions");
+  const [fieldGroup, setFieldGroup] = useState<"all" | FieldGroup>("all");
   const [search, setSearch] = useState("");
   const catalog = useFieldCatalog();
   const functions = getFunctions();
@@ -31,6 +40,10 @@ export function SyntaxReferencePopover({
   const keywords = getKeywords();
   const kw = search.trim().toLowerCase();
 
+  const availableGroups = useMemo(
+    () => FIELD_GROUP_ORDER.filter((group) => fields.some((f) => f.group === group)),
+    [catalog, fields],
+  );
   const filteredFunctions = useMemo(
     () =>
       functions.filter(
@@ -40,10 +53,20 @@ export function SyntaxReferencePopover({
   );
   const filteredFields = useMemo(
     () =>
-      fields.filter(
-        (f) => !kw || f.name.toLowerCase().includes(kw) || f.summary.toLowerCase().includes(kw),
-      ),
-    [catalog, fields, kw],
+      fields.filter((f) => {
+        if (fieldGroup !== "all" && f.group !== fieldGroup) return false;
+        if (!kw) return true;
+        return [
+          f.name,
+          f.summary,
+          FIELD_GROUP_LABELS[f.group],
+          ...(f.keywords ?? []),
+        ]
+          .join(" ")
+          .toLowerCase()
+          .includes(kw);
+      }),
+    [catalog, fields, fieldGroup, kw],
   );
 
   const triggerInsert = async (snippet: string, caretDelta = 0) => {
@@ -90,7 +113,7 @@ export function SyntaxReferencePopover({
         </div>
 
         {tab !== "syntax" && (
-          <div className="border-b border-border-soft p-2">
+          <div className="space-y-1.5 border-b border-border-soft p-2">
             <div className="relative">
               <Search
                 aria-hidden
@@ -99,11 +122,42 @@ export function SyntaxReferencePopover({
               <Input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder={tab === "functions" ? "搜索函数名或用途（点击直接插入）" : "搜索行情/持仓字段（点击直接插入）"}
+                placeholder={tab === "functions" ? "搜索函数名或用途（点击直接插入）" : "搜索行情/广度/持仓字段（点击直接插入）"}
                 aria-label="搜索语法速查"
                 className="h-7 bg-inset/60 pl-8 text-2xs"
               />
             </div>
+            {tab === "fields" && availableGroups.length > 1 && (
+              <div role="group" aria-label="字段分组筛选" className="flex flex-wrap gap-1">
+                <button
+                  type="button"
+                  aria-pressed={fieldGroup === "all"}
+                  onClick={() => setFieldGroup("all")}
+                  className={`rounded px-1.5 py-0.5 text-[10px] transition-colors ${
+                    fieldGroup === "all"
+                      ? "bg-secondary font-medium text-foreground ring-1 ring-input"
+                      : "bg-inset text-faint hover:text-foreground"
+                  }`}
+                >
+                  全部
+                </button>
+                {availableGroups.map((group) => (
+                  <button
+                    key={group}
+                    type="button"
+                    aria-pressed={fieldGroup === group}
+                    onClick={() => setFieldGroup(group)}
+                    className={`rounded px-1.5 py-0.5 text-[10px] transition-colors ${
+                      fieldGroup === group
+                        ? "bg-secondary font-medium text-foreground ring-1 ring-input"
+                        : "bg-inset text-faint hover:text-foreground"
+                    }`}
+                  >
+                    {FIELD_GROUP_LABELS[group]}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
 

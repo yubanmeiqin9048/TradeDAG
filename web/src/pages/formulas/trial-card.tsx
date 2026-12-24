@@ -87,7 +87,7 @@ export function TrialCard({
 }) {
   useFieldCatalog();
   const referenceIndices = getReferenceIndices();
-  const [trialMode, setTrialMode] = useState<TrialMode>("security");
+  const [selectedMode, setTrialMode] = useState<TrialMode>("security");
   const [selectedOutputs, setSelectedOutputs] = useState<string[]>(() => def.outputs.map((o) => o.name));
   const [market, setMarket] = useState<"SH" | "SZ">("SH");
   const [code, setCode] = useState("");
@@ -115,6 +115,7 @@ export function TrialCard({
       resolveDefinitionInputRequirement(def, def.outputs.length > 0 ? activeOutputs : undefined),
     [def, activeOutputs, liveInputRequirement],
   );
+  const trialMode = inputReq.breadth_only ? "security" : selectedMode;
   const effectiveInputs: InputSpec =
     inputReq.mode === "none"
       ? defaultInputs()
@@ -138,7 +139,7 @@ export function TrialCard({
         ? !unitId.trim() || !/^\d{6}$/.test(code)
           ? "填写交易单元标识与 6 位证券代码后试算"
           : outputIssue ?? (inputReq.mode !== "none" && effectiveInputs.window < 1 ? "窗口根数需不少于 1" : null)
-        : !/^\d{6}$/.test(code)
+        : !inputReq.breadth_only && !/^\d{6}$/.test(code)
           ? "填写 6 位证券代码后试算（Ctrl+Enter）"
           : outputIssue ?? (inputReq.mode !== "none" && effectiveInputs.window < 1 ? "窗口根数需不少于 1" : null);
   const valid = trialDisabledReason === null;
@@ -151,7 +152,7 @@ export function TrialCard({
     const usePayload = { formula_id: def.formula_id, outputs: activeOutputs, parameters, inputs: effectiveInputs };
     const r = await batchTrial.run({
       mode: trialMode,
-      security: trialMode === "security" ? { market, code } : null,
+      security: trialMode === "security" && !inputReq.breadth_only ? { market, code } : null,
       position: trialMode === "holding" ? { unit_id: unitId.trim(), security: { market, code } } : null,
       securities: trialMode === "collection" ? parsedCollection : [],
       positions: [],
@@ -185,7 +186,7 @@ export function TrialCard({
         }}
       >
         <div className="flex flex-col gap-3.5 px-3.5 py-3.5 sm:px-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          {!inputReq.breadth_only && <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="inline-flex items-center gap-1 rounded-md border border-border-soft bg-inset/60 p-0.5">
               {(
                 [
@@ -228,9 +229,11 @@ export function TrialCard({
                 ))}
               </div>
             )}
-          </div>
+          </div>}
           <div className="flex flex-wrap items-end gap-x-3 gap-y-2.5">
-            {trialMode === "collection" ? (
+            {inputReq.breadth_only ? (
+              <span className="text-2xs text-faint">按全市场广度试算，无需指定证券</span>
+            ) : trialMode === "collection" ? (
               <div className="w-full min-w-0 flex-1 sm:min-w-[260px]">
                 <Field label="证券集合（逗号或空格分隔）">
                   <Input
@@ -281,7 +284,7 @@ export function TrialCard({
             )}
             {inputReq.mode === "none" ? (
               <span className="flex h-8 items-center text-2xs text-faint">
-                当前输出不依赖 K 线，仅按实时行情、证券资料或持仓数据试算
+                {!inputReq.breadth_only && "当前输出不依赖 K 线，仅按实时行情、证券资料或持仓数据试算"}
               </span>
             ) : (
               <>
@@ -512,8 +515,7 @@ export function TrialCard({
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="font-mono font-semibold text-foreground">
-                            {sec.market}.{sec.code}
-                            {item.security_name ? ` ${item.security_name}` : ""}
+                            {sec.code === "__GLOBAL__" ? "全市场" : `${sec.market}.${sec.code}${item.security_name ? ` ${item.security_name}` : ""}`}
                             {unitTag}
                           </span>
                           <Badge tone={item.problem ? "warn" : statusTone}>

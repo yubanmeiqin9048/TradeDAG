@@ -3,7 +3,7 @@
 """
 
 from collections import Counter, defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import date, datetime
 from decimal import Decimal
@@ -13,6 +13,8 @@ from contracts.common import BEIJING, ChangeTopic, Clock, PositionKey, Problem, 
 from contracts.data import MarketData
 from contracts.execution import Plan
 from contracts.ledger import (
+    MISSING_VALUATION,
+    TRADING_MODE_STRICTNESS,
     AccountHolding,
     AccountResources,
     AccountSnapshot,
@@ -24,11 +26,17 @@ from contracts.ledger import (
     Reservation,
     SimulationCycle,
     TradingEnvironment,
+    TradingMode,
     Unit,
     UnitBlocker,
     UnitConfig,
+    UnitManualRiskOverride,
+    UnitRiskChange,
+    UnitRiskConstraint,
+    compute_unit_risk_metrics,
     difference_blocker,
     submission_blockers,
+    synthesize_unit_risk,
 )
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
 from contracts.workbench import Allocation, AllocationView, Unassigned
@@ -38,16 +46,28 @@ from storage.portfolio import ActiveCycleBaseline, ExternalLotDeduction, LedgerP
 from .book import ZERO
 from .external import ExternalSettlement
 from .settlement import CENT
+from .valuation import compute_unit_pnl_and_drawdown
 
 DEFAULT_SIMULATION_FEE = FeeRule(Decimal("0.00025"), Decimal(5), Decimal("0.00001"), Decimal("0.0005"))
+_ONE = Decimal(1)
+_SIM_RESET_PAUSE_NOTE = "模拟重置后暂停委托"
+__all__ = ["DEFAULT_SIMULATION_FEE", "MISSING_VALUATION", "WorkbenchLedger", "compute_unit_risk_metrics"]
 
 
 def _check_config(config: UnitConfig) -> None:
     if not config.name.strip() or config.max_holdings < 1:
         raise Rejected(Problem("invalid", "单元名称或持股名额无效"))
     pct = config.max_single_position_pct
-    if pct is not None and (not pct.is_finite() or pct <= ZERO or pct > Decimal(1)):
+    if pct is not None and (not pct.is_finite() or pct <= ZERO or pct > _ONE):
         raise Rejected(Problem("invalid", "单股最大仓位上限须在 0 到 100% 之间（不含 0%）"))
+    total_pct = config.max_total_position_pct
+    if not total_pct.is_finite() or total_pct <= ZERO or total_pct > _ONE:
+        raise Rejected(Problem("invalid", "最大总仓位上限须在 0 到 100% 之间（不含 0%）"))
+    default_pct = config.default_total_position_pct
+    if default_pct is not None and (not default_pct.is_finite() or default_pct <= ZERO or default_pct > total_pct):
+        raise Rejected(Problem("invalid", "日初默认总仓位上限须大于 0 且不超过最大总仓位上限"))
+    if config.default_trading_mode not in TRADING_MODE_STRICTNESS:
+        raise Rejected(Problem("invalid", "日初默认交易模式无效"))
 
 
 class WorkbenchLedger(ExternalSettlement):
@@ -66,6 +86,7 @@ class WorkbenchLedger(ExternalSettlement):
         store: PortfolioStore | None = None,
         unit_references: Callable[[ReadTx, str], tuple[str, ...]] | None = None,
         end_simulation_cycle: Callable[[WriteTx, str, str], None] | None = None,
+        on_unit_risk_mode_changed: Callable[[WriteTx, str, TradingMode], None] | None = None,
     ) -> None:
         self.uow = uow
         self.market = market
@@ -73,6 +94,22 @@ class WorkbenchLedger(ExternalSettlement):
         self.store = store or PortfolioStore()
         self.unit_references = unit_references
         self.end_simulation_cycle = end_simulation_cycle
+        self.on_unit_risk_mode_changed = on_unit_risk_mode_changed
+        self._unit_risk_listeners: list[Callable[[WriteTx, UnitRiskChange], None]] = []
+        self._unit_risk_committed_listeners: list[Callable[[UnitRiskChange], None]] = []
+
+    def add_unit_risk_listener(
+        self,
+        listener: Callable[[WriteTx, UnitRiskChange], None],
+        *,
+        on_committed: Callable[[UnitRiskChange], None] | None = None,
+    ) -> None:
+        """
+        注册事务内单元最终生效风控状态变更监听器；可选传入事务提交后回调。
+        """
+        self._unit_risk_listeners.append(listener)
+        if on_committed is not None:
+            self._unit_risk_committed_listeners.append(on_committed)
 
     def units(
         self, tx: ReadTx, unit_ids: tuple[str, ...], *, environment: TradingEnvironment | None = None
@@ -80,6 +117,11 @@ class WorkbenchLedger(ExternalSettlement):
         """
         按稳定顺序返回单元；空筛选表示账户内全部单元，可按交易环境过滤。
         """
+        return self._units_at(tx, unit_ids, self.clock.now().astimezone(BEIJING).date(), environment)
+
+    def _units_at(
+        self, tx: ReadTx, unit_ids: tuple[str, ...], today: date, environment: TradingEnvironment | None = None
+    ) -> tuple[Unit, ...]:
         records = self.store.list_units(tx, unit_ids, environment=environment)
         if not records:
             return ()
@@ -87,28 +129,41 @@ class WorkbenchLedger(ExternalSettlement):
         holdings: defaultdict[str, set[Security]] = defaultdict(set)
         reserved: defaultdict[str, Decimal] = defaultdict(lambda: ZERO)
         blockers = self.store.list_unit_differences(tx)
+        overrides = self.store.list_unit_risk_overrides(tx, scoped_ids)
+        constraints = self.store.list_unit_risk_constraints(tx, scoped_ids)
         for lot in self.lots(tx, scoped_ids):
             holdings[lot.position.unit_id].add(lot.position.security)
         for r in self.store.list_active_unit_reservations(tx, scoped_ids):
             if r.cash:
                 holdings[r.position.unit_id].add(r.position.security)
                 reserved[r.position.unit_id] += r.cash
-        return tuple(
-            Unit(
-                record.unit_id,
+        result: list[Unit] = []
+        for record in records:
+            mode, cap, active_override, active_constraints = synthesize_unit_risk(
                 record.config,
-                record.archived,
-                record.cash,
-                reserved[record.unit_id],
-                len(holdings[record.unit_id]),
-                blockers.get(record.unit_id, ()),
-                record.environment,
-                record.fee_rule,
-                record.cycle_id,
-                record.submission_paused,
+                overrides.get(record.unit_id),
+                constraints.get(record.unit_id, ()),
+                today,
             )
-            for record in records
-        )
+            result.append(
+                Unit(
+                    record.unit_id,
+                    record.config,
+                    record.archived,
+                    record.cash,
+                    reserved[record.unit_id],
+                    len(holdings[record.unit_id]),
+                    blockers.get(record.unit_id, ()),
+                    record.environment,
+                    record.fee_rule,
+                    record.cycle_id,
+                    mode,
+                    cap,
+                    active_override,
+                    active_constraints,
+                )
+            )
+        return tuple(result)
 
     def fill_fees_in_tx(self, tx: ReadTx, fill_ids: Sequence[str] = ()) -> dict[str, Decimal]:
         """
@@ -145,6 +200,70 @@ class WorkbenchLedger(ExternalSettlement):
         在调用方只读事务快照内读取活动状态的在途预占记录。
         """
         return self.store.list_active_unit_reservations(tx, unit_ids)
+
+    def active_lots_in_tx(self, tx: ReadTx, unit_ids: tuple[str, ...] = ()) -> tuple[Lot, ...]:
+        """
+        在调用方只读事务快照内读取活动持仓批次（模拟单元自动限定在当前未结束周期）。
+        """
+        return self.store.list_active_lots(tx, unit_ids)
+
+    def cycle_adjustments_on_date_in_tx(self, tx: ReadTx, cycle_id: str, trading_date: date) -> Decimal:
+        """
+        在调用方只读事务快照内读取指定模拟周期在目标北京自然日的资金调整净额（元）。
+        """
+        return self.store.sum_cycle_adjustments_on_date(tx, cycle_id, trading_date)
+
+    def unit_valuation_securities_in_tx(
+        self, tx: ReadTx, unit: Unit, today: date, *, include_today_postings: bool
+    ) -> tuple[Security, ...]:
+        """
+        在调用方只读事务快照内收集单元盈亏与回撤估值所需的去重证券列表。
+        """
+        active_lots = self.store.list_active_lots(tx, (unit.unit_id,))
+        secs = [lot.position.security for lot in active_lots if lot.remaining_shares > 0]
+        if include_today_postings:
+            postings = self.store.list_ledger_postings(tx, (unit.unit_id,))
+            secs.extend(p.security for p in postings if p.trading_date == today)
+        return tuple(dict.fromkeys(secs))
+
+    def unit_pnl_and_drawdown_in_tx(
+        self,
+        tx: ReadTx,
+        unit: Unit,
+        *,
+        prices: Mapping[Security, Decimal],
+        previous_closes: Mapping[Security, Decimal],
+        today: date,
+        need_today_pnl: bool,
+        need_drawdown: bool,
+    ) -> tuple[Decimal | None, Decimal | None, str | None]:
+        """
+        在调用方只读事务快照内复用账本 FIFO 记账与净值曲线口径计算单元当日盈亏比例与当前回撤（0..1 小数）。
+        """
+        postings = self.store.list_ledger_postings(tx, (unit.unit_id,))
+        active_lots = self.store.list_active_lots(tx, (unit.unit_id,))
+        baseline = (
+            self.store.list_active_cycle_baselines(tx, (unit.unit_id,)).get(unit.unit_id)
+            if unit.environment == "simulated"
+            else None
+        )
+        today_adj = (
+            self.store.sum_cycle_adjustments_on_date(tx, unit.cycle_id, today)
+            if unit.environment == "simulated" and unit.cycle_id is not None
+            else ZERO
+        )
+        return compute_unit_pnl_and_drawdown(
+            unit=unit,
+            postings=postings,
+            active_lots=active_lots,
+            cycle_baseline=baseline,
+            today_adjustment=today_adj,
+            prices=prices,
+            previous_closes=previous_closes,
+            today=today,
+            need_today_pnl=need_today_pnl,
+            need_drawdown=need_drawdown,
+        )
 
     def change_revisions_in_tx(self, tx: ReadTx) -> dict[ChangeTopic, int]:
         """
@@ -213,28 +332,240 @@ class WorkbenchLedger(ExternalSettlement):
 
     def reset_simulation(self, unit_id: str, cycle_id: str, initial_cash: Decimal) -> Unit:
         """
-        同一事务内结束本单元的旧周期并开启空仓、暂停提交的新周期。
+        同一事务内结束本单元的旧周期并开启空仓新周期，同时暂停委托直至人工恢复。
         """
         with self.uow.write() as tx:
             unit = self._simulation(tx, unit_id, cycle_id)
             at = self.clock.now()
+            today = at.astimezone(BEIJING).date()
             if self.end_simulation_cycle:
                 self.end_simulation_cycle(tx, unit_id, cycle_id)
             for reservation in self.reservations(tx, (unit_id,)):
                 if reservation.status == "active":
                     self.release_remainder(tx, reservation.order_id)
             self.store.end_cycle(tx, cycle_id, at, unit.cash)
-            self.store.start_cycle(tx, unit_id, uuid4().hex, at, initial_cash, paused=True)
-            return self.get_unit(tx, unit_id)
+            self.store.start_cycle(tx, unit_id, uuid4().hex, at, initial_cash)
+            changes = self.rollover_unit_risk_in_tx(tx, today)
+            self.store.save_unit_risk_override(
+                tx,
+                unit_id,
+                UnitManualRiskOverride("paused", None, today, True, at, _SIM_RESET_PAUSE_NOTE, until_cleared=True),
+            )
+            updated = self.get_unit(tx, unit_id)
+            change = self._notify_risk_change(tx, unit, updated)
+        self.emit_unit_risk_changes(changes)
+        self._emit_risk_committed(change)
+        return updated
 
-    def resume_simulation(self, unit_id: str, cycle_id: str) -> Unit:
+    def rollover_unit_risk_in_tx(self, tx: WriteTx, today: date) -> list[UnitRiskChange]:
         """
-        仅允许显式恢复当前周期的提交。
+        原子结转过期约束和人工覆写；清理记录与计划失效、事件入队共同提交，重复调用不再通知。
         """
+        expiring = self.store.expiring_unit_risk_dates(tx, today)
+        if not expiring:
+            return []
+        previous = {
+            unit.unit_id: unit
+            for day in set(expiring.values())
+            for unit in self._units_at(tx, tuple(uid for uid, prior in expiring.items() if prior == day), day)
+        }
+        self.store.prune_expired_unit_risk_state(tx, today)
+        changes = []
+        for unit in self._units_at(tx, tuple(expiring), today):
+            change = self._notify_risk_change(tx, previous[unit.unit_id], unit)
+            if change is not None:
+                changes.append(change)
+        return changes
+
+    def _invalidate_for_mode_change(
+        self,
+        tx: WriteTx,
+        unit_id: str,
+        previous_mode: TradingMode,
+        updated_mode: TradingMode,
+    ) -> None:
+        if updated_mode == previous_mode or updated_mode == "allow_all":
+            return
+        if self.on_unit_risk_mode_changed is not None:
+            self.on_unit_risk_mode_changed(tx, unit_id, updated_mode)
+
+    def _emit_risk_committed(self, change: UnitRiskChange | None) -> None:
+        if change is None:
+            return
+        for listener in self._unit_risk_committed_listeners:
+            listener(change)
+
+    def emit_unit_risk_changes(self, changes: Sequence[UnitRiskChange]) -> None:
+        """
+        在调用方写事务提交后通知已注册的风控变更提交后监听器。
+        """
+        for change in changes:
+            self._emit_risk_committed(change)
+
+    def _notify_risk_change(
+        self,
+        tx: WriteTx,
+        previous: Unit,
+        updated: Unit,
+        *,
+        workflow_id: str | None = None,
+        entry_id: str | None = None,
+        run_id: str | None = None,
+    ) -> UnitRiskChange | None:
+        self._invalidate_for_mode_change(
+            tx, updated.unit_id, previous.effective_trading_mode, updated.effective_trading_mode
+        )
+        if (
+            updated.effective_trading_mode == previous.effective_trading_mode
+            and updated.effective_total_position_pct == previous.effective_total_position_pct
+        ):
+            return None
+        change = UnitRiskChange(
+            unit_id=updated.unit_id,
+            previous_mode=previous.effective_trading_mode,
+            new_mode=updated.effective_trading_mode,
+            previous_cap=previous.effective_total_position_pct,
+            new_cap=updated.effective_total_position_pct,
+            active_constraints=updated.risk_constraints,
+            workflow_id=workflow_id,
+            entry_id=entry_id,
+            run_id=run_id,
+        )
+        for listener in self._unit_risk_listeners:
+            listener(tx, change)
+        return change
+
+    def set_unit_risk_override(
+        self,
+        unit_id: str,
+        *,
+        trading_mode: TradingMode | None,
+        total_position_pct: Decimal | None,
+        locked_today: bool = True,
+        note: str = "",
+    ) -> Unit:
+        """
+        写入指定交易单元的当日人工风控覆写；默认锁定至当日收盘，上限在合成时受永久最大总仓位封顶。
+        """
+        if trading_mode is not None and trading_mode not in TRADING_MODE_STRICTNESS:
+            raise Rejected(Problem("invalid", "交易模式无效"))
+        if total_position_pct is not None and (
+            not total_position_pct.is_finite() or total_position_pct <= ZERO or total_position_pct > _ONE
+        ):
+            raise Rejected(Problem("invalid", "总仓位上限须在 0 到 100% 之间（不含 0%）"))
+        change: UnitRiskChange | None = None
         with self.uow.write() as tx:
-            self._simulation(tx, unit_id, cycle_id)
-            self.store.resume_cycle(tx, cycle_id)
-            return self.get_unit(tx, unit_id)
+            unit = self.get_unit(tx, unit_id)
+            if unit.archived:
+                raise Rejected(Problem("blocked", "已归档单元不能修改风控状态"))
+            at = self.clock.now()
+            today = at.astimezone(BEIJING).date()
+            changes = self.rollover_unit_risk_in_tx(tx, today)
+            self.store.save_unit_risk_override(
+                tx,
+                unit_id,
+                UnitManualRiskOverride(trading_mode, total_position_pct, today, locked_today, at, note),
+            )
+            updated = self.get_unit(tx, unit_id)
+            change = self._notify_risk_change(tx, unit, updated)
+        self.emit_unit_risk_changes(changes)
+        self._emit_risk_committed(change)
+        return updated
+
+    def clear_unit_risk_override(self, unit_id: str) -> Unit:
+        """
+        清除指定交易单元的人工风控覆写，使其立即回落至有效工作流约束或日初默认状态。
+        """
+        change: UnitRiskChange | None = None
+        with self.uow.write() as tx:
+            previous = self.get_unit(tx, unit_id)
+            today = self.clock.now().astimezone(BEIJING).date()
+            changes = self.rollover_unit_risk_in_tx(tx, today)
+            self.store.delete_unit_risk_override(tx, unit_id)
+            updated = self.get_unit(tx, unit_id)
+            change = self._notify_risk_change(tx, previous, updated)
+        self.emit_unit_risk_changes(changes)
+        self._emit_risk_committed(change)
+        return updated
+
+    def clear_unit_risk_constraint(self, unit_id: str, workflow_id: str, entry_id: str) -> Unit:
+        """
+        手动移除指定触发入口对该交易单元写入的风控约束。
+        """
+        change: UnitRiskChange | None = None
+        with self.uow.write() as tx:
+            previous = self.get_unit(tx, unit_id)
+            today = self.clock.now().astimezone(BEIJING).date()
+            changes = self.rollover_unit_risk_in_tx(tx, today)
+            self.store.delete_unit_risk_constraint(tx, unit_id, workflow_id, entry_id)
+            updated = self.get_unit(tx, unit_id)
+            change = self._notify_risk_change(tx, previous, updated)
+        self.emit_unit_risk_changes(changes)
+        self._emit_risk_committed(change)
+        return updated
+
+    def apply_entry_unit_risk_constraints_in_tx(
+        self,
+        tx: WriteTx,
+        *,
+        workflow_id: str,
+        entry_id: str,
+        run_id: str,
+        constraints: Mapping[str, UnitRiskConstraint],
+        out_changes: list[UnitRiskChange] | None = None,
+    ) -> dict[str, tuple[Unit, Unit]]:
+        """
+        在同一写事务内按触发入口原子替换目标交易单元的风控约束，并在生效状态变化时触发监听回调。
+        """
+        if not constraints:
+            return {}
+        today = self.clock.now().astimezone(BEIJING).date()
+        changes = self.rollover_unit_risk_in_tx(tx, today)
+        if out_changes is not None:
+            out_changes.extend(changes)
+        transitions: dict[str, tuple[Unit, Unit]] = {}
+        for uid, constraint in constraints.items():
+            previous = self.get_unit(tx, uid)
+            self.store.save_unit_risk_constraint(tx, constraint)
+            updated = self.get_unit(tx, uid)
+            change = self._notify_risk_change(
+                tx, previous, updated, workflow_id=workflow_id, entry_id=entry_id, run_id=run_id
+            )
+            if change is not None and out_changes is not None:
+                out_changes.append(change)
+            transitions[uid] = (previous, updated)
+        return transitions
+
+    def reconcile_workflow_risk_constraints_in_tx(
+        self,
+        tx: WriteTx,
+        workflow_id: str,
+        keep_pairs: frozenset[tuple[str, str]],
+        *,
+        out_changes: list[UnitRiskChange] | None = None,
+    ) -> int:
+        """
+        在同一写事务内清理工作流不再覆盖的 `(unit_id, entry_id)` 残留约束并重算受影响单元生效风控状态。
+        """
+        today = self.clock.now().astimezone(BEIJING).date()
+        changes = self.rollover_unit_risk_in_tx(tx, today)
+        if out_changes is not None:
+            out_changes.extend(changes)
+        existing = self.store.list_workflow_risk_constraints(tx, workflow_id)
+        orphans = [c for c in existing if (c.unit_id, c.entry_id) not in keep_pairs]
+        if not orphans:
+            return 0
+        affected_ids = tuple(dict.fromkeys(c.unit_id for c in orphans))
+        before = {u.unit_id: u for u in self.units(tx, affected_ids)}
+        for c in orphans:
+            self.store.delete_unit_risk_constraint(tx, c.unit_id, workflow_id, c.entry_id)
+        after = {u.unit_id: u for u in self.units(tx, affected_ids)}
+        for uid in affected_ids:
+            if uid in before and uid in after:
+                change = self._notify_risk_change(tx, before[uid], after[uid], workflow_id=workflow_id)
+                if change is not None and out_changes is not None:
+                    out_changes.append(change)
+        return len(orphans)
 
     def adjust_cash(self, unit_id: str, cycle_id: str, amount: Decimal) -> Unit:
         """
@@ -272,12 +603,18 @@ class WorkbenchLedger(ExternalSettlement):
         仅更新配置；新上限不能小于已占用的持股名额。
         """
         _check_config(config)
+        change: UnitRiskChange | None = None
         with self.uow.write() as tx:
             unit = self.get_unit(tx, unit_id)
             if unit.archived or config.max_holdings < unit.occupied_holding_quota:
                 raise Rejected(Problem("blocked", "单元已归档或名额小于已有占用"))
+            changes = self.rollover_unit_risk_in_tx(tx, self.clock.now().astimezone(BEIJING).date())
             self.store.update_unit_config(tx, unit_id, config)
-            return self.get_unit(tx, unit_id)
+            updated = self.get_unit(tx, unit_id)
+            change = self._notify_risk_change(tx, unit, updated)
+        self.emit_unit_risk_changes(changes)
+        self._emit_risk_committed(change)
+        return updated
 
     def archive_unit(self, unit_id: str) -> Unit:
         """
@@ -665,14 +1002,22 @@ class WorkbenchLedger(ExternalSettlement):
             self.store.save_fee_rule(tx, rule)
         return rule
 
-    def reserve(self, tx: WriteTx, order_id: str, plan: Plan, account: AccountResources | None) -> Reservation:
+    def reserve(
+        self,
+        tx: WriteTx,
+        order_id: str,
+        plan: Plan,
+        account: AccountResources | None,
+        *,
+        valuation_prices: Mapping[Security, Decimal] | None = None,
+    ) -> Reservation:
         """
         在发送方事务中按最新账本重验资产约束，再按本地原单身份预占，不自行提交。
         计划的价格、数量、证券和预估费用已在规划时固定，调用方保证同一计划只预占一次。
         模拟计划须携带当前周期身份并传入空账户，实盘计划须传入真实账户推算资源。
         """
         pos = plan.position
-        cash, shares = self._check_submission(tx, plan, account)
+        cash, shares = self._check_submission(tx, plan, account, valuation_prices=valuation_prices)
         reservation = Reservation(uuid4().hex, order_id, pos, cash, shares, "active")
         self.store.create_reservation(tx, reservation, plan)
         return reservation
@@ -683,6 +1028,8 @@ class WorkbenchLedger(ExternalSettlement):
         order_id: str,
         plan: Plan,
         account: AccountResources,
+        *,
+        valuation_prices: Mapping[Security, Decimal] | None = None,
     ) -> AccountResources:
         """
         复查已预占的固定计划。其他原单的占用仍须扣除，本原单占用须与原计划相符。
@@ -691,9 +1038,10 @@ class WorkbenchLedger(ExternalSettlement):
         :param order_id: 本地原单身份。
         :param plan: 固定交易计划。
         :param account: 由账户模块在同一事务内推算并已排除本原单自身占用的账户资源。
+        :param valuation_prices: 可选持仓估值价格映射；生效总仓位上限低于 100% 且买入时用于校验可增持预算。
         :return: 参与本次复查的账户推算资源。
         """
-        cash, shares = self._check_submission(tx, plan, account, order_id=order_id)
+        cash, shares = self._check_submission(tx, plan, account, order_id=order_id, valuation_prices=valuation_prices)
         reserved = self.store.get_active_reservation_for_plan(tx, order_id, plan.plan_id)
         if reserved is None or reserved != (cash, shares):
             raise Rejected(Problem("blocked", "原单的固定资源预占已变化"))
@@ -706,6 +1054,7 @@ class WorkbenchLedger(ExternalSettlement):
         account: AccountResources | None,
         *,
         order_id: str | None = None,
+        valuation_prices: Mapping[Security, Decimal] | None = None,
     ) -> tuple[Decimal, int]:
         pos, side = plan.position, plan.side
         key = pos.unit_id
@@ -713,8 +1062,10 @@ class WorkbenchLedger(ExternalSettlement):
         unit = self.get_unit(tx, key)
         if (account is None) != (unit.environment == "simulated") or plan.cycle_id != unit.cycle_id:
             raise Rejected(Problem("blocked", "计划交易环境或模拟周期与单元不符"))
-        if unit.submission_paused:
-            raise Rejected(Problem("blocked", "模拟单元重置后尚未恢复提交"))
+        if unit.effective_trading_mode == "paused":
+            raise Rejected(Problem("blocked", "交易单元当前处于暂停委托模式"))
+        if side == "buy" and unit.effective_trading_mode == "reduce_only":
+            raise Rejected(Problem("blocked", "交易单元当前处于只减不增模式，禁止买入"))
         blockers = submission_blockers(unit.blockers, side, pos.security)
         if unit.archived or blockers:
             raise Rejected(Problem("blocked", "单元已归档或存在待核对差异"))
@@ -731,7 +1082,8 @@ class WorkbenchLedger(ExternalSettlement):
             )
         if any(r.position == pos for r in rs):
             raise Rejected(Problem("blocked", "本单元同股已有在途委托占用"))
-        holding = next((p for p in self.positions(tx, (key,)) if p.position == pos), None)
+        holding_positions = self.positions(tx, (key,))
+        holding = next((p for p in holding_positions if p.position == pos), None)
         cash, shares = ZERO, 0
         if side == "buy":
             if not holding:
@@ -742,8 +1094,24 @@ class WorkbenchLedger(ExternalSettlement):
             available_cash = account.available_cash if account is not None else unit.cash
             if available_cash is None:
                 raise Rejected(Problem("read_failed", "买入等待有效现金证据"))
-            if min(unit.cash - unit.reserved_cash + (own.cash if own else ZERO), available_cash) < cash:
+            other_reserved = max(ZERO, unit.reserved_cash - (own.cash if own else ZERO))
+            if min(unit.cash - other_reserved, available_cash) < cash:
                 raise Rejected(Problem("insufficient_assets", "单元或账户可用现金不足"))
+            if unit.effective_total_position_pct < _ONE:
+                metrics = compute_unit_risk_metrics(
+                    replace(unit, reserved_cash=other_reserved),
+                    holding_positions,
+                    valuation_prices or {},
+                )
+                if metrics.incrementable_budget is None:
+                    raise Rejected(Problem("missing_input", MISSING_VALUATION))
+                if metrics.incrementable_budget < cash:
+                    raise Rejected(
+                        Problem(
+                            "blocked",
+                            f"超过单元生效总仓位上限（可增持预算 {metrics.incrementable_budget} 元，本次需 {cash} 元）",
+                        )
+                    )
         else:
             shares = plan.shares
             available_shares = (

@@ -12,7 +12,7 @@ import { NodeForm, type Catalog } from "./node-form";
 
 const UNIT_LIVE: Unit = {
   unit_id: "u-live",
-  config: { name: "实盘主单元", max_holdings: 5, max_single_position_pct: null },
+  config: { name: "实盘主单元", max_holdings: 5, max_single_position_pct: null, max_total_position_pct: "1", default_trading_mode: "allow_all", default_total_position_pct: null },
   archived: false,
   cash: "50000",
   reserved_cash: "0",
@@ -21,12 +21,12 @@ const UNIT_LIVE: Unit = {
   environment: "live",
   fee_rule: null,
   cycle_id: null,
-  submission_paused: false,
+  effective_trading_mode: "allow_all", effective_total_position_pct: "1", risk_constraints: [],
 };
 
 const UNIT_SIM: Unit = {
   unit_id: "u-sim",
-  config: { name: "模拟对照单元", max_holdings: 3, max_single_position_pct: null },
+  config: { name: "模拟对照单元", max_holdings: 3, max_single_position_pct: null, max_total_position_pct: "1", default_trading_mode: "allow_all", default_total_position_pct: null },
   archived: false,
   cash: "100000",
   reserved_cash: "0",
@@ -40,7 +40,7 @@ const UNIT_SIM: Unit = {
     stamp_tax_rate: "0.0005",
   },
   cycle_id: "c1",
-  submission_paused: false,
+  effective_trading_mode: "allow_all", effective_total_position_pct: "1", risk_constraints: [],
 };
 
 const CATALOG: Catalog = {

@@ -78,7 +78,7 @@ describe("Watchlist & WatchlistWrite nodes", () => {
         makeNode("t1", defaultConfig("trigger")),
         makeNode("src", { kind: "source", plugin_id: "p1", strategy_id: "s1" }),
         makeNode("cmp", {
-          kind: "compute",
+          kind: "compute", flow_mode: "stocks",
           fields: [
             defaultComputedField("early_strength"),
             defaultComputedField("ma_bias"),

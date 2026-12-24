@@ -233,6 +233,8 @@ class GatedSourcesCapability(SourcesCapability):
         self.gate = Event()
         self.gate.set()
         self.entered = Event()
+        self.exited = Event()
+        self.exited.set()
 
     def strategies(self) -> tuple[SourceStrategy, ...]:
         return (SourceStrategy("s1", "选股策略一"),)
@@ -248,6 +250,7 @@ class GatedSourcesCapability(SourcesCapability):
     ) -> SourceObservation:
         self.entered.set()
         self.gate.wait(timeout=5.0)
+        self.exited.set()
         now = self._clock.now()
         return SourceObservation(
             status="complete",
@@ -347,7 +350,7 @@ def _sec_dict(sec: Security) -> dict[str, Any]:
 
 
 def test_event_schema_dual_ports_and_event_fields_catalog(tmp_path) -> None:
-    assert SCHEMA_VERSION == 21
+    assert SCHEMA_VERSION == 23
     assert "wf_event_queue" in WORKFLOWS_SCHEMA.tables
     assert "wf_event_queue_status" in WORKFLOWS_SCHEMA.indexes
 
@@ -845,6 +848,7 @@ def test_busy_event_queueing_live_data_reread_pause_ttl_and_restart_expiration(t
 
         sources_cap.gate.clear()
         sources_cap.entered.clear()
+        sources_cap.exited.clear()
         assert (
             client.post(
                 f"/api/workbench/watchlists/{wl_id}/members",
@@ -923,6 +927,7 @@ def test_busy_event_queueing_live_data_reread_pause_ttl_and_restart_expiration(t
         clock.set(datetime(2026, 11, 23, 9, 35, tzinfo=BEIJING))
         sources_cap.gate.clear()
         sources_cap.entered.clear()
+        sources_cap.exited.clear()
         assert (
             client.post(
                 f"/api/workbench/watchlists/{wl_id}/members",
@@ -954,6 +959,7 @@ def test_busy_event_queueing_live_data_reread_pause_ttl_and_restart_expiration(t
         assert len(queued_before_ttl) == 1
 
         clock.advance(70)
+        ttl_sync_target = clock.now().isoformat()
         sources_cap.gate.set()
         scheduler_wake.set()
 
@@ -967,9 +973,25 @@ def test_busy_event_queueing_live_data_reread_pause_ttl_and_restart_expiration(t
         assert "过期" in (ttl_hits[0]["reason"] or "")
         assert ttl_hits[0]["run_id"] is None
 
+        assert sources_cap.exited.wait(timeout=5.0)
+        _wait_until(
+            lambda: any(
+                r["status"] == "timed_out" for r in client.get(f"/api/workbench/workflows/{wid}/runs").json()["items"]
+            ),
+            desc="timed out run finished before next day",
+        )
+        _wait_until(
+            lambda: any(
+                svc["service"] == "scheduler" and (svc.get("checked_at") or "") >= ttl_sync_target
+                for svc in client.get("/api/workbench/status").json()
+            ),
+            desc="scheduler tick synchronized after TTL expiration",
+        )
+
         clock.set(datetime(2026, 11, 24, 9, 35, tzinfo=BEIJING))
         sources_cap.gate.clear()
         sources_cap.entered.clear()
+        sources_cap.exited.clear()
         assert (
             client.request(
                 "DELETE",
@@ -1001,8 +1023,8 @@ def test_busy_event_queueing_live_data_reread_pause_ttl_and_restart_expiration(t
         assert len(queued_before_restart) == 1
         restart_evt_id = queued_before_restart[0]["event_id"]
         runs_before_restart = len(client.get(f"/api/workbench/workflows/{wid}/runs").json()["items"])
-        sources_cap.gate.set()
 
+    sources_cap.gate.set()
     with (
         _setup_workbench(tmp_path, clock, market_cap, sources_cap=sources_cap, init_dir=False) as app2,
         TestClient(

@@ -17,13 +17,13 @@ const CATALOG: SummaryCatalog = {
     {
       unit_id: "u-live",
       environment: "live",
-      config: { name: "主仓", max_holdings: 5, max_single_position_pct: null },
+      config: { name: "主仓", max_holdings: 5, max_single_position_pct: null, max_total_position_pct: "1", default_trading_mode: "allow_all", default_total_position_pct: null },
       archived: false,
       cash: "100000",
       reserved_cash: "0",
       occupied_holding_quota: 0,
       blockers: [],
-      submission_paused: false,
+      effective_trading_mode: "allow_all", effective_total_position_pct: "1", risk_constraints: [],
     },
   ],
 };
@@ -209,18 +209,8 @@ describe("nodeSummary", () => {
       rule: baseRule,
     };
     const eqText = nodeSummary(equalBatchBuy, CATALOG);
-    expect(eqText).toContain("等额分配可用资金 80%");
+    expect(eqText).toContain("等额分配可增持预算 80%");
     expect(eqText).toContain("限买 3 只");
-
-    const remainingQuotaBuy: NodeConfig = {
-      kind: "trade",
-      action: "buy",
-      unit_scope: "fixed",
-      unit_ids: ["u-live"],
-      sizing: { mode: "remaining_quota", direction: "both", min_delta_unit: "amount" },
-      rule: baseRule,
-    };
-    expect(nodeSummary(remainingQuotaBuy, CATALOG)).toContain("按剩余名额分配");
 
     const ewRebalance: NodeConfig = {
       kind: "trade",
@@ -237,7 +227,7 @@ describe("nodeSummary", () => {
       rule: baseRule,
     };
     const ewText = nodeSummary(ewRebalance, CATALOG);
-    expect(ewText).toContain("本批等权 60%");
+    expect(ewText).toContain("本批等权（上限 60%）");
     expect(ewText).toContain("仅买入");
     expect(ewText).toContain("差额≥1%");
   });

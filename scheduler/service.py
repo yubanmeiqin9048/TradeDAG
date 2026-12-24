@@ -4,17 +4,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from threading import Event, RLock, Thread
 from time import monotonic_ns
 from typing import Literal, cast
 
 from contracts.boundaries import UntrustedBoundary
-from contracts.common import BEIJING, Clock, Problem, Rejected, Side, deadline_after
-from contracts.data import MarketData
+from contracts.common import BEIJING, Clock, Problem, Rejected, Security, Side, deadline_after
+from contracts.data import MarketData, Quote
 from contracts.dry_run import DryRunResetResult, DryRunResponse, DryRunSourceKind, EventSamplesResponse
 from contracts.execution import (
     Execution,
@@ -23,7 +23,14 @@ from contracts.execution import (
     OrderTerminalNotification,
 )
 from contracts.formulas import Formulas, FormulaSnapshot
-from contracts.ledger import Ledger
+from contracts.ledger import (
+    TRADING_MODE_STRICTNESS,
+    Position,
+    Unit,
+    UnitRiskChange,
+    UnitRiskLedger,
+    compute_unit_risk_metrics,
+)
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
 from contracts.sources import Sources
 from contracts.watchlists import WatchlistDiff
@@ -41,6 +48,9 @@ from contracts.workflows import (
     Run,
     SavedRevision,
     ScheduleSkip,
+    UnitRiskEventChangeKind,
+    UnitRiskEventFacts,
+    UnitRiskEventSchedule,
     WatchlistEventChange,
     WatchlistEventFacts,
     WatchlistEventSchedule,
@@ -68,6 +78,24 @@ _ADMISSION_SAVEPOINT = "entry_admission"
 _DEFAULT_MAX_CHAIN_DEPTH = 12
 _DEFAULT_HIGH_FREQ_WINDOW_SECONDS = 10
 _DEFAULT_HIGH_FREQ_MAX_EVENTS = 20
+_CENT = Decimal("0.01")
+_ZERO = Decimal(0)
+_TRANSIENT_QUOTE_CODES = frozenset({"read_failed", "timeout"})
+
+
+def _compute_unit_risk_overweight(
+    unit: Unit,
+    positions: Sequence[Position],
+    prices: Mapping[Security, Decimal],
+) -> tuple[Decimal | None, Decimal | None, Decimal | None]:
+    cap = unit.effective_total_position_pct
+    metrics = compute_unit_risk_metrics(unit, positions, prices)
+    if metrics.market_value is None or metrics.total_assets is None or metrics.overweight_pct is None:
+        return None, None, None
+    overweight_amount = max(_ZERO, metrics.market_value - metrics.total_assets * cap).quantize(
+        _CENT, rounding=ROUND_HALF_UP
+    )
+    return metrics.current_position_pct, metrics.overweight_pct, overweight_amount
 
 
 class WorkflowService(WorkflowCommands):
@@ -81,7 +109,7 @@ class WorkflowService(WorkflowCommands):
         sources: Sources,
         market: MarketData,
         formulas: Formulas,
-        ledger: Ledger,
+        ledger: UnitRiskLedger,
         execution: Execution,
         clock: Clock,
         *,
@@ -120,6 +148,10 @@ class WorkflowService(WorkflowCommands):
         add_order_listener = getattr(execution, "add_order_event_listener", None)
         if callable(add_order_listener):
             add_order_listener(self.enqueue_order_events_in_tx, self.dispatch_queued_events)
+        ledger.add_unit_risk_listener(
+            self.enqueue_unit_risk_change_in_tx,
+            on_committed=lambda _change: self.dispatch_queued_events(),
+        )
 
     def dry_run(
         self,
@@ -170,6 +202,8 @@ class WorkflowService(WorkflowCommands):
         side: Side | None = None,
         unit_ids: tuple[str, ...] | None = None,
         node_ids: tuple[str, ...] | None = None,
+        change_kind: UnitRiskEventChangeKind | None = None,
+        only_when_overweight: bool | None = None,
         limit: int = 20,
     ) -> EventSamplesResponse:
         """
@@ -187,6 +221,8 @@ class WorkflowService(WorkflowCommands):
             side=side,
             unit_ids=unit_ids,
             node_ids=node_ids,
+            change_kind=change_kind,
+            only_when_overweight=only_when_overweight,
             limit=limit,
         )
 
@@ -698,16 +734,136 @@ class WorkflowService(WorkflowCommands):
                         tx, target, evt, incoming_path=(f"order:{order.order_id}",), now=now
                     )
 
+    def enqueue_unit_risk_change_in_tx(self, tx: WriteTx, change: UnitRiskChange) -> None:
+        """
+        在交易单元最终生效风控状态变更的同一短事务内，筛选收紧事件并原子入队；
+        绝不在写事务内发起外部行情读取，超仓指标在派发阶段按最新报价补齐并核验。
+        """
+        mode_tightened = TRADING_MODE_STRICTNESS[change.new_mode] > TRADING_MODE_STRICTNESS[change.previous_mode]
+        cap_lowered = change.new_cap < change.previous_cap
+        if not (mode_tightened or cap_lowered):
+            return
+        entries = self.store.list_event_entries(tx)
+        risk_entries = tuple(
+            e
+            for e in entries
+            if isinstance(e.config.schedule, UnitRiskEventSchedule) and change.unit_id in e.config.schedule.unit_ids
+        )
+        if not risk_entries:
+            return
+        actual_kind: UnitRiskEventChangeKind = (
+            "any_tightening"
+            if (mode_tightened and cap_lowered)
+            else ("mode_tightened" if mode_tightened else "cap_lowered")
+        )
+        now = self.clock.now()
+        op_id = identity()
+        source_run = self.store.get_run(tx, change.run_id) if change.run_id else None
+        if source_run is not None:
+            chain_id = source_run.chain_id or f"run:{source_run.run_id}"
+            incoming_path = source_run.chain_path or (f"{source_run.workflow_id}:{source_run.entry_id}",)
+        elif change.workflow_id and change.entry_id:
+            chain_id = f"risk:{op_id}"
+            incoming_path = (f"{change.workflow_id}:{change.entry_id}",)
+        else:
+            chain_id = f"risk:{op_id}"
+            incoming_path = (f"manual:unit_risk:{change.unit_id}",)
+
+        evt_id = (
+            f"unit_risk:{change.unit_id}:{change.run_id}:{change.previous_mode}:{change.new_mode}:{change.previous_cap}:{change.new_cap}"
+            if change.run_id
+            else f"unit_risk:{change.unit_id}:{op_id}"
+        )
+        positions = self.ledger.positions(tx, (change.unit_id,))
+        held_secs = tuple(dict.fromkeys(p.position.security for p in positions if p.shares > 0))
+        facts = UnitRiskEventFacts(
+            unit_id=change.unit_id,
+            change_kind=actual_kind,
+            previous_trading_mode=change.previous_mode,
+            new_trading_mode=change.new_mode,
+            previous_total_position_pct=change.previous_cap,
+            new_total_position_pct=change.new_cap,
+            event_time=now,
+            source_workflow_id=change.workflow_id,
+            source_entry_id=change.entry_id,
+            source_run_id=change.run_id,
+        )
+        for target in risk_entries:
+            schedule = target.config.schedule
+            assert isinstance(schedule, UnitRiskEventSchedule)
+            matched = (
+                schedule.change_kind == "any_tightening"
+                or (schedule.change_kind == "mode_tightened" and mode_tightened)
+                or (schedule.change_kind == "cap_lowered" and cap_lowered)
+            )
+            if not matched:
+                continue
+            evt = EntryEvent(
+                event_id=evt_id,
+                workflow_id=target.workflow.workflow_id,
+                entry_id=target.entry_id,
+                event_type="unit_risk_event",
+                status="queued",
+                chain_id=chain_id,
+                chain_path=incoming_path,
+                event_time=now,
+                created_at=now,
+                expires_at=now + timedelta(seconds=target.config.run_seconds),
+                updated_at=now,
+                securities=held_secs,
+                unit_risk_event=facts,
+            )
+            self._enqueue_matched_event_in_tx(tx, target, evt, incoming_path=incoming_path, now=now)
+
+    def _fetch_unit_risk_event_valuations(
+        self, current: datetime
+    ) -> tuple[dict[Security, Decimal], set[Security], set[Security]]:
+        with self.uow.read() as tx:
+            queued = self.store.list_queued_events(tx)
+            risk_unit_ids = tuple(
+                dict.fromkeys(
+                    evt.unit_risk_event.unit_id
+                    for evt in queued
+                    if evt.event_type == "unit_risk_event" and evt.unit_risk_event is not None
+                )
+            )
+            if not risk_unit_ids:
+                return {}, set(), set()
+            positions = self.ledger.positions(tx, risk_unit_ids)
+            secs = tuple(dict.fromkeys(p.position.security for p in positions if p.shares > 0))
+        if not secs:
+            return {}, set(), set()
+        attempted = set(secs)
+        try:
+            collected = self.market.quote_many(secs, deadline_after(current, 10), fields=("last",))
+        except Rejected as exc:
+            transient = attempted if exc.problem.code in _TRANSIENT_QUOTE_CODES else set()
+            return {}, attempted, transient
+        prices: dict[Security, Decimal] = {}
+        transient_failed: set[Security] = set()
+        for sec, item in collected.items():
+            if isinstance(item, Quote) and item.last is not None and item.last.is_finite() and item.last > _ZERO:
+                prices[sec] = item.last
+            elif isinstance(item, Problem) and item.code in _TRANSIENT_QUOTE_CODES:
+                transient_failed.add(sec)
+        return prices, attempted, transient_failed
+
     def dispatch_queued_events(self, now: datetime | None = None) -> None:
         """
         清理过期排队事件，并为当前空闲的未暂停事件入口按先入先出顺序派发下一条事件轮次。
         """
-        pending: list[Round] = []
         with self._lock:
             if self._closed:
                 return
             current = self.clock.now() if now is None else now
+        risk_prices, attempted_secs, transient_failed_secs = self._fetch_unit_risk_event_valuations(current)
+        pending: list[Round] = []
+        with self._lock:
+            if self._closed:
+                return
             with self.uow.write() as tx:
+                current = max(current, self.clock.now())
+                self.ledger.rollover_unit_risk_in_tx(tx, current.astimezone(BEIJING).date())
                 self.store.expire_queued_events(
                     tx,
                     now=current,
@@ -715,10 +871,10 @@ class WorkflowService(WorkflowCommands):
                     only_overdue=True,
                 )
                 queued = self.store.list_queued_events(tx)
-                dispatched_entries: set[tuple[str, str]] = set()
+                blocked_entries: set[tuple[str, str]] = set()
                 for evt in queued:
                     key = (evt.workflow_id, evt.entry_id)
-                    if key in dispatched_entries:
+                    if key in blocked_entries:
                         continue
                     wf = self.store.get_workflow(tx, evt.workflow_id)
                     entry = self.store.get_entry(tx, evt.workflow_id, evt.entry_id) if wf is not None else None
@@ -740,7 +896,67 @@ class WorkflowService(WorkflowCommands):
                         )
                         continue
                     if self.store.find_active_run_id(tx, evt.workflow_id, evt.entry_id) is not None:
+                        blocked_entries.add(key)
                         continue
+                    if isinstance(entry.config.schedule, UnitRiskEventSchedule) and evt.unit_risk_event is not None:
+                        ur = evt.unit_risk_event
+                        found_units = self.ledger.units(tx, (ur.unit_id,))
+                        if not found_units:
+                            self.store.update_entry_event(
+                                tx,
+                                replace(
+                                    evt,
+                                    status="expired",
+                                    reason=f"目标交易单元 {ur.unit_id} 不存在，跳过触发",
+                                    updated_at=current,
+                                ),
+                            )
+                            continue
+                        unit_obj = found_units[0]
+                        positions = self.ledger.positions(tx, (ur.unit_id,))
+                        held_secs = tuple(dict.fromkeys(p.position.security for p in positions if p.shares > 0))
+                        if any(sec not in attempted_secs for sec in held_secs):
+                            blocked_entries.add(key)
+                            continue
+                        current_pct, overweight_pct, overweight_amount = _compute_unit_risk_overweight(
+                            unit_obj, positions, risk_prices
+                        )
+                        enriched_ur = replace(
+                            ur,
+                            current_total_position_pct=current_pct,
+                            overweight_pct=overweight_pct,
+                            overweight_amount=overweight_amount,
+                        )
+                        evt = replace(evt, unit_risk_event=enriched_ur, securities=held_secs)
+                        if entry.config.schedule.only_when_overweight:
+                            if overweight_pct is None:
+                                if any(sec in transient_failed_secs for sec in held_secs):
+                                    blocked_entries.add(key)
+                                    continue
+                                self.store.update_entry_event(
+                                    tx,
+                                    replace(
+                                        evt,
+                                        status="expired",
+                                        reason="持仓缺少有效估值，无法确认是否超仓，跳过触发",
+                                        updated_at=current,
+                                    ),
+                                )
+                                continue
+                            if overweight_pct <= _ZERO:
+                                self.store.update_entry_event(
+                                    tx,
+                                    replace(
+                                        evt,
+                                        status="expired",
+                                        reason=(
+                                            f"当前未超仓（当前总仓位 {current_pct} ≤ 生效上限 "
+                                            f"{unit_obj.effective_total_position_pct}），跳过触发"
+                                        ),
+                                        updated_at=current,
+                                    ),
+                                )
+                                continue
                     runner: Round | None = None
                     try:
                         with tx.savepoint(_ADMISSION_SAVEPOINT):
@@ -780,7 +996,7 @@ class WorkflowService(WorkflowCommands):
                         if runner is not None:
                             runner.release_pins()
                         raise
-                    dispatched_entries.add(key)
+                    blocked_entries.add(key)
                     pending.append(runner)
             for runner in pending:
                 self._start(runner)
@@ -798,6 +1014,8 @@ class WorkflowService(WorkflowCommands):
             if self._last_tick is None or at > self._last_tick:
                 pending: list[Round] = []
                 with self.uow.write() as tx:
+                    if self._last_tick is None or at.date() != self._last_tick.date():
+                        self.ledger.rollover_unit_risk_in_tx(tx, at.date())
                     for run in self.store.list_active_runs(tx):
                         if now >= run.deadline:
                             self._end(tx, run, "timed_out")
@@ -891,6 +1109,7 @@ class WorkflowService(WorkflowCommands):
                 reason="工作台重启，排队事件已失效不补发",
             )
             self._last_tick = now.astimezone(BEIJING).replace(microsecond=0)
+            self.ledger.rollover_unit_risk_in_tx(tx, self._last_tick.date())
 
     def close(self) -> None:
         """

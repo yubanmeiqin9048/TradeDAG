@@ -78,6 +78,9 @@ import {
   fromUnitDisplayValue,
   ORDER_EVENT_KIND_LABEL,
   PRICING_MODE_LABEL,
+  RISK_VALIDITY_LABEL,
+  TRADING_MODE_LABEL,
+  UNIT_RISK_EVENT_CHANGE_LABEL,
   pricingOffsetLabel,
   TRADING_SESSIONS,
   sessionsText,
@@ -331,6 +334,8 @@ function scheduleSummary(schedule: Of<"trigger">["schedule"]): string {
       return `股票池${schedule.change === "joined" ? "加入" : "移出"}`;
     case "order_event":
       return `委托·${ORDER_EVENT_KIND_LABEL[schedule.event_kind]}`;
+    case "unit_risk_event":
+      return `单元风控·${UNIT_RISK_EVENT_CHANGE_LABEL[schedule.change_kind ?? "any_tightening"]}${schedule.only_when_overweight ? "·超仓" : ""}`;
   }
 }
 
@@ -360,6 +365,7 @@ function ScheduleForm({
             ["interval", "交易日窗口内固定间隔"],
             ["watchlist_event", "股票池变化事件"],
             ["order_event", "委托事件"],
+            ["unit_risk_event", "单元风控变化事件"],
           ]}
           onChange={(mode) => {
             const next = defaultSchedule(mode);
@@ -637,6 +643,62 @@ function ScheduleForm({
                 ["sell", "仅卖出"],
               ]}
               onChange={(val) => change({ ...schedule, side: val === "all" ? null : val })}
+            />
+          </Field>
+        </>
+      )}
+
+      {schedule.mode === "unit_risk_event" && (
+        <>
+          <Field
+            label="监听交易单元"
+            tip="仅在目标单元最终生效的交易模式变严或总仓位上限下调时触发；单一来源被遮蔽未改变最终结果时不触发。"
+          >
+            <div className="flex flex-wrap gap-1.5">
+              {activeUnits.map((u) => {
+                const selected = (schedule.unit_ids ?? []).includes(u.unit_id);
+                return (
+                  <button
+                    key={u.unit_id}
+                    type="button"
+                    onClick={() => {
+                      const prev = schedule.unit_ids ?? [];
+                      const next = selected ? prev.filter((id) => id !== u.unit_id) : [...prev, u.unit_id];
+                      change({ ...schedule, unit_ids: next });
+                    }}
+                    className={cn(
+                      "rounded-md border px-2 py-1 text-2xs transition-colors",
+                      selected
+                        ? "border-primary bg-primary/10 font-medium text-foreground"
+                        : "border-border-soft bg-card text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {u.config.name}
+                  </button>
+                );
+              })}
+            </div>
+          </Field>
+          <Field label="收紧条件">
+            <Segmented
+              label="风控收紧条件"
+              value={schedule.change_kind ?? "any_tightening"}
+              options={[
+                ["any_tightening", "任一收紧"],
+                ["mode_tightened", "模式变严"],
+                ["cap_lowered", "上限下调"],
+              ]}
+              onChange={(change_kind) => change({ ...schedule, change_kind })}
+            />
+          </Field>
+          <Field
+            label="触发限制"
+            tip="启用后在派发前按最新持仓估值核验当前总仓位是否高于新上限；未超仓或缺估值时不触发。"
+          >
+            <Check
+              checked={schedule.only_when_overweight ?? false}
+              onChange={(only_when_overweight) => change({ ...schedule, only_when_overweight })}
+              label="仅在当前已超仓时触发"
             />
           </Field>
         </>
@@ -1103,7 +1165,120 @@ export function NodeForm({
         </>
       );
     }
+    case "unit_risk":
+      return (
+        <UnitRiskForm
+          c={c}
+          catalog={catalog}
+          editorContext={editorContext}
+          onChange={onChange}
+        />
+      );
   }
+}
+
+function UnitRiskForm({
+  c,
+  catalog,
+  editorContext,
+  onChange,
+}: {
+  c: Of<"unit_risk">;
+  catalog: Catalog;
+  editorContext?: EditorContext;
+  onChange: (next: Of<"unit_risk">) => void;
+}) {
+  const ids = c.unit_ids ?? [];
+  const units = catalog.units.filter((u) => !u.archived || ids.includes(u.unit_id));
+  const availableFields = useAvailableFields(editorContext);
+  const capEnabled = c.total_position_pct != null;
+
+  return (
+    <>
+      <Section title="目标交易单元" aside={units.length ? `已选 ${ids.length} / ${units.length}` : undefined}>
+        <UnitPickerList
+          ariaLabel="控仓目标交易单元"
+          units={units}
+          selectedIds={ids}
+          onChange={(unit_ids) => onChange({ ...c, unit_ids })}
+        />
+      </Section>
+
+      <Section title="控仓规则">
+        <Field label="目标交易模式" tip="同一入口单轮并行激活多路写同一单元时先取严合成再替换该入口此前约束；不同入口之间各自保留并取最严生效。">
+          <Segmented
+            label="目标交易模式"
+            value={c.trading_mode ?? "allow_all"}
+            options={[
+              ["allow_all", TRADING_MODE_LABEL.allow_all],
+              ["reduce_only", TRADING_MODE_LABEL.reduce_only],
+              ["paused", TRADING_MODE_LABEL.paused],
+            ]}
+            onChange={(trading_mode) => onChange({ ...c, trading_mode })}
+          />
+        </Field>
+
+        <Field
+          label="总仓位上限（可选）"
+          tip="留空或关闭表示本入口不额外收紧总仓位上限；开启后支持固定值、字段、表达式或公式输出，有效范围 (0%, 100%]。"
+          aside={
+            <Switch
+              aria-label="启用总仓位上限"
+              checked={capEnabled}
+              onCheckedChange={(checked) =>
+                onChange({
+                  ...c,
+                  total_position_pct: checked ? constantOperand(0.5, "percent") : null,
+                })
+              }
+            />
+          }
+        >
+          {capEnabled && c.total_position_pct ? (
+            <ValueSpecEditor
+              value={c.total_position_pct}
+              formulas={catalog.formulas}
+              fields={availableFields}
+              units={editorContext?.units ?? catalog.units}
+              controlFlow
+              ariaPrefix="总仓位上限"
+              defaultUnit="percent"
+              lockUnit
+              allowSignal={false}
+              onChange={(total_position_pct) => onChange({ ...c, total_position_pct })}
+            />
+          ) : (
+            <p className="text-2xs text-faint">未额外限制总仓位上限（仍受单元永久硬顶与其他入口约束封顶）。</p>
+          )}
+        </Field>
+
+        <Field label="约束有效期" tip="「仅当日」在下一交易日自动清理并回落日初默认状态；「持续有效」跨日保留直到被替换或手动清除。">
+          <Segmented
+            label="约束有效期"
+            value={c.validity ?? "trading_day"}
+            options={[
+              ["trading_day", RISK_VALIDITY_LABEL.trading_day],
+              ["permanent", RISK_VALIDITY_LABEL.permanent],
+            ]}
+            onChange={(validity) => onChange({ ...c, validity })}
+          />
+        </Field>
+
+        <Field label="备注标签（选填）">
+          <Input
+            aria-label="控仓备注标签"
+            value={c.label ?? ""}
+            onChange={(e) => onChange({ ...c, label: e.target.value })}
+            placeholder="如 指数跌破均线防守"
+          />
+        </Field>
+
+        <p className="rounded-md border border-border-soft bg-inset/60 px-2.5 py-2 text-2xs text-muted-foreground">
+          遵循触发入口的实盘/模拟交易许可（未授权环境仅预览不落盘）；当日人工锁定生效时记录决策但不覆盖人工设定。
+        </p>
+      </Section>
+    </>
+  );
 }
 
 interface DetectedComputedField {
@@ -1415,11 +1590,9 @@ function WatchlistWriteForm({
 
 const SIZING_MODE_LABEL: Record<TradeSizing["mode"], string> = {
   fixed_shares: "固定股数",
-  fixed_amount: "固定金额",
-  available_cash_pct: "可用资金比例",
-  total_assets_pct: "总资产比例",
+  fixed_amount: "单股金额",
+  total_assets_pct: "单股仓位比例",
   equal_batch: "本批等额分配",
-  remaining_quota: "按剩余名额分配",
   all: "全部卖出",
   position_pct: "持仓比例",
   sellable_pct: "可卖比例",
@@ -1452,12 +1625,10 @@ function sizingValueMeta(mode: TradeSizing["mode"]): { label: string; hint: stri
       return { label: "买入股数", hint: "在当前持仓基础上增量买入，允许给已有持仓加仓。" };
     case "fixed_amount":
       return { label: "买入预算", hint: "含预计买入费用，按委托限价换算股数；停牌股票不重分预算。" };
-    case "available_cash_pct":
-      return { label: "可用资金比例", hint: "同批次按同一可用资金基准逐股计算预算。" };
     case "total_assets_pct":
-      return { label: "总资产比例", hint: "同批次按同一单元总资产基准逐股计算预算。" };
+      return { label: "单股仓位比例", hint: "同批次按同一单元总资产基准逐股计算预算，受可增持预算约束。" };
     case "equal_batch":
-      return { label: "分配可用资金比例", hint: "平分指定比例的可用资金给本批可买入股票。" };
+      return { label: "分配可增持预算比例", hint: "平分指定比例的可增持预算给本批可买入股票。" };
     case "position_pct":
       return { label: "持仓比例", hint: "按当前实际持仓股数比例减持，受可卖量约束。" };
     case "sellable_pct":
@@ -1470,8 +1641,8 @@ function sizingValueMeta(mode: TradeSizing["mode"]): { label: string; hint: stri
       return { label: "目标仓位", hint: "按单元总资产与当前有效估值换算目标仓位。" };
     case "equal_weight_batch":
       return {
-        label: "总仓位比例",
-        hint: "将指定总资产比例平分为每只输入股票的目标权重；资金不足时按差额同比例缩减。",
+        label: "生效上限比例",
+        hint: "将当前生效总仓位上限的指定比例（默认 100%）平分为本批输入股票的目标仓位；可增持预算不足时按差额同比例缩减。",
       };
     default:
       return { label: "数值", hint: "" };
@@ -1502,7 +1673,7 @@ function TradeForm({
 
   const modeOptions = sizingOptionsForAction(c.action);
   const modeLabel = c.action === "buy" ? "买入方式" : c.action === "sell" ? "卖出方式" : "调仓方式";
-  const needsValue = sizing.mode !== "all" && sizing.mode !== "remaining_quota";
+  const needsValue = sizing.mode !== "all";
   const sizingUnit = sizingDefaultUnit(sizing.mode);
   const currentValue = sizing.value ?? constantOperand(0, sizingUnit);
   const valueMeta =
@@ -1677,14 +1848,7 @@ function TradeForm({
             needsValue && !isSizingDynamic && "grid-cols-2 items-start",
           )}
         >
-          <Field
-            label={modeLabel}
-            tip={
-              sizing.mode === "remaining_quota"
-                ? "按单元可用资金除以剩余持股名额计算预算，仅为新开仓股票分配，已有持仓跳过。"
-                : undefined
-            }
-          >
+          <Field label={modeLabel}>
             <Select
               ariaLabel={modeLabel}
               value={sizing.mode}
@@ -2187,6 +2351,7 @@ function ConditionGroupEditor({
   onChange,
   formulas,
   editorContext,
+  controlFlow = false,
   depth = 0,
   pathLabel = "",
   actionsStickyAtPanelBottom = true,
@@ -2196,6 +2361,7 @@ function ConditionGroupEditor({
   onChange: (next: GroupCfg) => void;
   formulas: Definition[];
   editorContext?: EditorContext;
+  controlFlow?: boolean;
   depth?: number;
   pathLabel?: string;
   actionsStickyAtPanelBottom?: boolean;
@@ -2267,6 +2433,7 @@ function ConditionGroupEditor({
                 onChange={(nextChild) => putItem(i, nextChild)}
                 formulas={formulas}
                 editorContext={editorContext}
+                controlFlow={controlFlow}
                 depth={depth + 1}
                 pathLabel={itemPath}
                 onRemove={() => removeItem(i)}
@@ -2292,6 +2459,8 @@ function ConditionGroupEditor({
                     value={item.left}
                     formulas={formulas}
                     fields={fields}
+                    units={editorContext?.units}
+                    controlFlow={controlFlow}
                     onChange={(left) => {
                       const nextLeftIsSignal = isSignalOperand(left, formulas);
                       let nextComparison = item.comparison;
@@ -2317,6 +2486,8 @@ function ConditionGroupEditor({
                       comparison={item.comparison}
                       formulas={formulas}
                       fields={fields}
+                      units={editorContext?.units}
+                      controlFlow={controlFlow}
                       onChange={(comparison) => putItem(i, { ...item, comparison })}
                     />
                   )}
@@ -2525,6 +2696,26 @@ function RouteForm({
         title="分流规则"
         aside={`${c.rules.length} 路`}
       >
+        <Field
+          label="运行模式"
+          tip="股票集合模式逐股分流；控制流模式无需股票输入，按全局事实、固定单元风控指标或上游标量门控下游分支。"
+        >
+          <Segmented<"stocks" | "control">
+            label="条件分流运行模式"
+            value={c.flow_mode ?? "stocks"}
+            options={[
+              ["stocks", "股票集合"],
+              ["control", "控制流"],
+            ]}
+            onChange={(flow_mode) =>
+              onChange({
+                ...c,
+                flow_mode,
+                unit_ids: flow_mode === "control" ? [] : c.unit_ids,
+              })
+            }
+          />
+        </Field>
         {c.rules.length >= 2 && (
           <Field
             label="匹配模式"
@@ -2754,6 +2945,7 @@ function RouteForm({
         onChange={(condition) => updateRule(activeIdx, { ...activeRule, condition }, true)}
         formulas={formulas}
         editorContext={editorContext}
+        controlFlow={c.flow_mode === "control"}
         actionsStickyAtPanelBottom={false}
       />
 
@@ -2860,7 +3052,7 @@ function RouteForm({
               </Field>
             </div>
 
-            {activeUnits.length > 0 && (
+            {c.flow_mode !== "control" && activeUnits.length > 0 && (
               <div className="border-t border-border-soft pt-3">
                 <Field
                   label="按交易单元判断"
@@ -3025,12 +3217,16 @@ function ComparisonForm({
   label,
   formulas,
   fields,
+  units,
+  controlFlow = false,
   onChange,
 }: {
   comparison: Comparison;
   label: string;
   formulas: Definition[];
   fields: readonly AvailableField[];
+  units?: readonly Unit[];
+  controlFlow?: boolean;
   onChange: (value: Comparison) => void;
 }) {
   const between = comparison.operator === "between";
@@ -3060,6 +3256,8 @@ function ComparisonForm({
         value={comparison.threshold}
         formulas={formulas}
         fields={fields}
+        units={units}
+        controlFlow={controlFlow}
         allowSignal={false}
         onChange={(threshold) => onChange({ ...comparison, threshold })}
       />
@@ -3070,6 +3268,8 @@ function ComparisonForm({
             value={upperOp}
             formulas={formulas}
             fields={fields}
+            units={units}
+            controlFlow={controlFlow}
             allowSignal={false}
             onChange={(upper) => onChange({ ...comparison, upper })}
           />

@@ -10,10 +10,11 @@ from api.workflows import field_catalog
 from contracts.common import CHANGE_TOPICS, security_rules_catalog
 from contracts.workflows import trade_rules_catalog
 from factors.builtin_formulas import BUILTIN_FORMULAS
-from factors.language import ARITY, CURRENT, FACTS, HISTORY, POSITION, SERIES_FUNCTIONS
+from factors.language import ARITY, BREADTH_FIELDS, CURRENT, FACTS, HISTORY, POSITION, SERIES_FUNCTIONS
 from scheduler.fields import (
     BUILTIN_EXPRESSION_FIELD_MAP,
     EVENT_FIELD_SPECS,
+    MARKET_BREADTH_FIELD_SPECS,
     MARKET_FIELD_SPECS,
     OPEN_ORDER_FIELD_SPECS,
     POSITION_FIELD_SPECS,
@@ -59,7 +60,7 @@ def test_field_catalog_exports_complete_language_and_rules() -> None:
     assert tuple(payload["change_topics"]) == CHANGE_TOPICS
     assert payload["security_rules"] == security_rules_catalog()
     assert payload["trade_rules"] == trade_rules_catalog()
-    assert len(payload["node_types"]) == 14
+    assert len(payload["node_types"]) == 15
     assert all("default_config" in item for item in payload["node_types"])
     assert "schedules" in payload["node_templates"]
     assert all(f.builtin for f in BUILTIN_FORMULAS)
@@ -69,6 +70,13 @@ def test_market_field_tokens_exist_in_formula_language() -> None:
     supported_tokens = set(HISTORY) | set(CURRENT) | set(FACTS)
     missing = [spec.expression_token for spec in MARKET_FIELD_SPECS if spec.expression_token not in supported_tokens]
     assert not missing, f"行情静态字段表达式标识符未在 factors/language.py 中注册: {missing}"
+
+
+def test_market_breadth_field_tokens_exist_in_formula_language() -> None:
+    missing = [
+        spec.expression_token for spec in MARKET_BREADTH_FIELD_SPECS if spec.expression_token not in BREADTH_FIELDS
+    ]
+    assert not missing, f"市场广度字段表达式标识符未在 factors/language.py 中注册: {missing}"
 
 
 def test_non_market_static_fields_registered_for_expressions() -> None:

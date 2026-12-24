@@ -1,5 +1,5 @@
 """
-行情来源能力 v3 公开契约；插件自行处理分批、分页、涨跌停推算、串行与重试，返回标准数据模型。
+行情来源能力 v4 公开契约；插件自行处理分批、分页、涨跌停推算、串行与重试，返回标准数据模型。
 """
 
 from __future__ import annotations
@@ -17,6 +17,8 @@ from contracts.data import (
     LimitBasis,
     LimitEvent,
     LimitEvents,
+    MarketBreadth,
+    MarketBreadthHistory,
     Quote,
     SecurityFacts,
 )
@@ -24,12 +26,12 @@ from contracts.data import (
 from .plugin import StopSignal
 
 MARKET_CAPABILITY_ID = "market"
-MARKET_API_VERSION = 3
+MARKET_API_VERSION = 4
 
 
 class MarketCapability(ABC):
     """
-    由插件 `Plugin.capability("market")` 返回的行情能力对象契约（v3）。
+    由插件 `Plugin.capability("market")` 返回的行情能力对象契约（v4）。
 
     仅承担原生读取，不包含交易日历、缓存或宿主新鲜度策略；
     不承担插件级资源关闭，释放由宿主排空宿主行情服务后调用 `Plugin.close()` 完成。
@@ -79,6 +81,26 @@ class MarketCapability(ABC):
         可选。仅返回指定证券缺失日期的收盘状态及推算依据。sessions 为含前五个交易日的连续日历。
         """
         return None
+
+    def market_breadth(self, deadline: datetime, *, stop: StopSignal | None = None) -> MarketBreadth:
+        """
+        读取当日全市场广度实时截面。比例字段（up_ratio、seal_rate）采用 0..1 口径，
+        total_amount 单位为元；缺失字段保持 None 不补零，字段级读取失败写入 problems。
+        """
+        raise Rejected(Problem("unsupported", "行情来源未提供全市场广度实时截面。"))
+
+    def market_breadth_history(
+        self,
+        days: tuple[date, ...],
+        as_of: datetime,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> MarketBreadthHistory:
+        """
+        按升序读取指定已收盘交易日的全市场广度日线历史窗口；缺失日期不补零。
+        """
+        raise Rejected(Problem("unsupported", "行情来源未提供全市场广度历史序列。"))
 
     @abstractmethod
     def quote(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Quote:
@@ -191,6 +213,8 @@ __all__ = [
     "LimitBasis",
     "LimitEvent",
     "LimitEvents",
+    "MarketBreadth",
+    "MarketBreadthHistory",
     "MarketCapability",
     "StopSignal",
 ]

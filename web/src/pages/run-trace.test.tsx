@@ -65,7 +65,7 @@ const GRAPH: Revision["graph"] = {
       y: 0,
       enabled: true,
       config: {
-        kind: "route",
+        kind: "route", flow_mode: "stocks",
         match_mode: "independent",
         show_other: true,
         show_incomputable: false,
@@ -136,14 +136,14 @@ const CATALOG = {
   units: [
     {
       unit_id: "u-sim",
-      config: { name: "模拟单元甲", max_holdings: 10, max_single_position_pct: null },
+      config: { name: "模拟单元甲", max_holdings: 10, max_single_position_pct: null, max_total_position_pct: "1", default_trading_mode: "allow_all" as const, default_total_position_pct: null },
       environment: "simulated" as const,
       archived: false,
       cash: "100000",
       reserved_cash: "0",
       occupied_holding_quota: 0,
       blockers: [],
-      submission_paused: false,
+      effective_trading_mode: "allow_all" as const, effective_total_position_pct: "1", risk_constraints: [],
     },
   ],
   watchlists: [],

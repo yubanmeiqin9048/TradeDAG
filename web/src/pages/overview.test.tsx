@@ -830,14 +830,14 @@ it("点击顶部脉搏胶囊可直达对应业务页并显示返回总览条，�
     config: {
       name: "实盘主仓",
       max_holdings: 3,
-      max_single_position_pct: null,
+      max_single_position_pct: null, max_total_position_pct: "1", default_trading_mode: "allow_all" as const, default_total_position_pct: null,
     },
     cash: "54995.00",
     reserved_cash: "0.00",
     occupied_holding_quota: 1,
     archived: false,
     blockers: [],
-    submission_paused: false,
+    effective_trading_mode: "allow_all" as const, effective_total_position_pct: "1", risk_constraints: [],
     cycle_id: null,
     fee_rule: null,
   };

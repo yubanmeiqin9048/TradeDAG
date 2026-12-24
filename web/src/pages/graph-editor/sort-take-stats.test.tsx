@@ -29,23 +29,23 @@ const CATALOG: Catalog = {
     {
       unit_id: "u1",
       environment: "live",
-      config: { name: "主仓", max_holdings: 5, max_single_position_pct: null },
+      config: { name: "主仓", max_holdings: 5, max_single_position_pct: null, max_total_position_pct: "1", default_trading_mode: "allow_all", default_total_position_pct: null },
       archived: false,
       cash: "100000",
       reserved_cash: "0",
       occupied_holding_quota: 0,
-      submission_paused: false,
+      effective_trading_mode: "allow_all", effective_total_position_pct: "1", risk_constraints: [],
       blockers: [],
     },
     {
       unit_id: "u2",
       environment: "live",
-      config: { name: "辅仓", max_holdings: 5, max_single_position_pct: null },
+      config: { name: "辅仓", max_holdings: 5, max_single_position_pct: null, max_total_position_pct: "1", default_trading_mode: "allow_all", default_total_position_pct: null },
       archived: false,
       cash: "100000",
       reserved_cash: "0",
       occupied_holding_quota: 0,
-      submission_paused: false,
+      effective_trading_mode: "allow_all", effective_total_position_pct: "1", risk_constraints: [],
       blockers: [],
     },
   ],
@@ -123,7 +123,7 @@ describe("Ticket #271 集合统计、组合排序与截取 UI", () => {
 
   it("计算节点支持切换值来源为集合统计并配置条件占比与个体占总和比例", async () => {
     let latest: ComputeNode = {
-      kind: "compute",
+      kind: "compute", flow_mode: "stocks",
       fields: [
         {
           kind: "field",

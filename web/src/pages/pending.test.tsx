@@ -458,23 +458,23 @@ it("待确认预览区分实盘交易与模拟交易，展示方向、单元、�
   const units: Unit[] = [
     {
       unit_id: "u-live",
-      config: { name: "实盘一号", max_holdings: 2, max_single_position_pct: null },
+      config: { name: "实盘一号", max_holdings: 2, max_single_position_pct: null, max_total_position_pct: "1", default_trading_mode: "allow_all", default_total_position_pct: null },
       archived: false,
       cash: "10000",
       reserved_cash: "0",
       environment: "live",
-      submission_paused: false,
+      effective_trading_mode: "allow_all", effective_total_position_pct: "1", risk_constraints: [],
       occupied_holding_quota: 0,
       blockers: [],
     },
     {
       unit_id: "u-sim",
-      config: { name: "模拟一号", max_holdings: 2, max_single_position_pct: null },
+      config: { name: "模拟一号", max_holdings: 2, max_single_position_pct: null, max_total_position_pct: "1", default_trading_mode: "allow_all", default_total_position_pct: null },
       archived: false,
       cash: "20000",
       reserved_cash: "0",
       environment: "simulated",
-      submission_paused: false,
+      effective_trading_mode: "allow_all", effective_total_position_pct: "1", risk_constraints: [],
       occupied_holding_quota: 1,
       blockers: [],
     },
@@ -557,24 +557,24 @@ it("盘中执行页支持全部/实盘/模拟筛选、使用后端全范围统�
   const units: Unit[] = [
     {
       unit_id: "u-live",
-      config: { name: "实盘主仓", max_holdings: 2, max_single_position_pct: null },
+      config: { name: "实盘主仓", max_holdings: 2, max_single_position_pct: null, max_total_position_pct: "1", default_trading_mode: "allow_all", default_total_position_pct: null },
       archived: false,
       cash: "50000.00",
       reserved_cash: "0.00",
       environment: "live",
-      submission_paused: false,
+      effective_trading_mode: "allow_all", effective_total_position_pct: "1", risk_constraints: [],
       occupied_holding_quota: 0,
       blockers: [],
     },
     {
       unit_id: "u-sim",
-      config: { name: "模拟策略仓", max_holdings: 2, max_single_position_pct: null },
+      config: { name: "模拟策略仓", max_holdings: 2, max_single_position_pct: null, max_total_position_pct: "1", default_trading_mode: "allow_all", default_total_position_pct: null },
       archived: false,
       cash: "120000.00",
       reserved_cash: "0.00",
       environment: "simulated",
       cycle_id: "cycle-mix-01",
-      submission_paused: false,
+      effective_trading_mode: "allow_all", effective_total_position_pct: "1", risk_constraints: [],
       occupied_holding_quota: 0,
       blockers: [],
     },
@@ -712,4 +712,55 @@ it("被替换失效的计划保留原价量、显示定价依据与失效原因�
   expect(screen.getByText("200")).toBeInTheDocument();
   expect(screen.getByText("实时盘口/行情")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /查看替代计划/ })).toBeInTheDocument();
+});
+
+it("单元切入只减不增后未发送买入计划展示风控失效原因且不可确认，卖出计划仍可确认", async () => {
+  const INVALIDATED_BUY: Plan = {
+    ...WAITING,
+    plan_id: "risk-invalid-buy",
+    side: "buy",
+    status: "invalid",
+    reason: "交易单元已切入只减不增模式，未发送买入计划已失效",
+  };
+  const PENDING_SELL: Plan = {
+    ...WAITING,
+    plan_id: "keep-pending-sell",
+    side: "sell",
+    action: "sell",
+    status: "pending",
+    reason: null,
+  };
+  mockQueue([INVALIDATED_BUY, PENDING_SELL]);
+  renderPending();
+
+  const detail = within(await screen.findByRole("complementary"));
+  expect(await detail.findByRole("button", { name: "确认实盘卖出" })).toBeEnabled();
+
+  fireEvent.click(screen.getByRole("button", { name: /最近失效/ }));
+  fireEvent.click(await screen.findByRole("row", { name: /交易单元已切入只减不增模式/ }));
+  expect(await detail.findByText("失效原因：交易单元已切入只减不增模式，未发送买入计划已失效")).toBeInTheDocument();
+  expect(detail.queryByRole("button", { name: /确认(实盘|模拟)买入/ })).not.toBeInTheDocument();
+  expect(detail.queryByRole("button", { name: "取消计划" })).not.toBeInTheDocument();
+});
+
+it("确认待处理买入计划遇到生效总仓位上限超限复核拦截时展示明确错误", async () => {
+  const PENDING_BUY: Plan = {
+    ...WAITING,
+    plan_id: "cap-blocked-buy",
+    side: "buy",
+    status: "pending",
+    reason: null,
+  };
+  mockQueue([PENDING_BUY]);
+  vi.spyOn(api, "confirmPlan").mockRejectedValue(
+    new ApiError(409, {
+      code: "blocked",
+      message: "超过单元生效总仓位上限（可增持预算 28000.00 元，本次需 40000.00 元）",
+    }),
+  );
+  renderPending();
+
+  const detail = within(await screen.findByRole("complementary"));
+  fireEvent.click(await detail.findByRole("button", { name: "确认实盘买入" }));
+  expect(await detail.findByText(/超过单元生效总仓位上限（可增持预算 28000\.00 元，本次需 40000\.00 元）/)).toBeInTheDocument();
 });

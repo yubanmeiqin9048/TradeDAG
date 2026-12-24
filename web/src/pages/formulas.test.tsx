@@ -574,6 +574,13 @@ it("展示语法速查浮层、带行列定位的校验错误，并在保存失�
   fireEvent.change(screen.getByLabelText("搜索语法速查"), { target: { value: "持仓" } });
   expect(screen.getByText("持仓收益率")).toBeInTheDocument();
 
+  fireEvent.change(screen.getByLabelText("搜索语法速查"), { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: "市场广度" }));
+  expect(screen.getByRole("button", { name: "插入 全市场上涨家数" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "插入 全市场封板率" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "插入 全市场成交额" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "插入 持仓收益率" })).not.toBeInTheDocument();
+
   fireEvent.click(screen.getByRole("button", { name: "校验" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("第 1 行第 3 列：不支持该函数");
 

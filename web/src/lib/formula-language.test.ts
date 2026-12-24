@@ -122,8 +122,8 @@ describe("公式补全", () => {
   });
   it("支持按中文业务提示词检索并插入通达信基础字段与编号表达式", () => {
     expect(labels("X:=上市")).toEqual(["FINANCE(42)"]);
-    expect(labels("X:=涨停")).toEqual(["DYNAINFO(54)"]);
-    expect(labels("X:=跌停")).toEqual(["DYNAINFO(55)"]);
+    expect(labels("X:=涨停")).toEqual(["全市场涨停家数", "DYNAINFO(54)"]);
+    expect(labels("X:=跌停")).toEqual(["全市场跌停家数", "DYNAINFO(55)"]);
     expect(labels("X:=最新")).toEqual(["DYNAINFO(7)"]);
     expect(labels("X:=流通股")).toEqual(["CAPITAL"]);
     expect(labels("X:=总股本")).toEqual(["TOTALCAPITAL"]);
@@ -201,6 +201,7 @@ describe("与后端字段及公式语言目录实时同步", () => {
     for (const name of fieldCatalog.language.fact_symbols) expectedGroups.set(name, "facts");
     for (const name of fieldCatalog.language.position) expectedGroups.set(name, "position");
     for (const name of fieldCatalog.language.event_fields) expectedGroups.set(name, "extension");
+    for (const name of fieldCatalog.language.breadth_fields) expectedGroups.set(name, "market_breadth");
 
     const fields = getFields();
     expect(fields.map((f) => f.name).sort()).toEqual([...expectedGroups.keys()].sort());
@@ -222,5 +223,19 @@ describe("与后端字段及公式语言目录实时同步", () => {
       .map((f) => `${f.namespace}:${f.field}`)
       .sort();
     expect(Object.keys(getFieldLabelMap()).sort()).toEqual(allStaticKeys);
+  });
+
+  it("支持着色、关键词检索与自动补全全部 10 项市场广度字段", () => {
+    const fieldCatalog = getFieldCatalog();
+    const expected = fieldCatalog.language.breadth_fields;
+    expect(expected).toHaveLength(10);
+    expect(labels("X:=全市场")).toEqual(expect.arrayContaining(expected));
+    expect(labels("X:=广度")).toEqual(expect.arrayContaining(expected));
+    expect(labels("X:=封板率")).toEqual(["全市场封板率"]);
+    expect(labels("X:=封板")).toEqual(["收盘封板", "全市场封板率"]);
+    expect(labels("X:=连板")).toEqual(["全市场最高连板数"]);
+    expect(kinds("X:全市场上涨占比>0.6;").filter((k) => k.startsWith("全市场上涨占比"))).toEqual([
+      "全市场上涨占比:field",
+    ]);
   });
 });

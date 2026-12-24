@@ -485,7 +485,7 @@ def open_workbench(
             workflows.tick(now)
             execution.expire_due_plans(now)
             market_updates.tick(now)
-            workflows.dispatch_queued_events(now)
+            workflows.dispatch_queued_events()
             return now
 
         def reconcile() -> datetime | Literal["idle"] | None:

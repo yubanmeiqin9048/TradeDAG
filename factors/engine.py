@@ -6,15 +6,16 @@ import math
 import operator
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import replace
+from datetime import date
 from itertools import repeat
 from typing import overload
 from zoneinfo import ZoneInfo
 
 from contracts.common import PositionKey, Problem, Rejected
-from contracts.data import Bar, InputSpec
+from contracts.data import Bar, InputSpec, MarketBreadth
 from contracts.formulas import FormulaInputs, FormulaSnapshot, FormulaUse, Parameter
 
-from .language import CURRENT, EVENT_FIELDS, FACTS, HISTORY, POSITION, TEXT_FUNCTIONS, Expr
+from .language import BREADTH_FIELDS, CURRENT, EVENT_FIELDS, FACTS, HISTORY, POSITION, TEXT_FUNCTIONS, Expr
 from .rolling import Cell, longcross, rolling
 from .validation import INLINE_FORMULA_ID, Selection, select
 
@@ -300,6 +301,26 @@ def _validate_inputs(plan: Selection, use: FormulaUse, output: str | None, input
             raise Rejected(replace(location, message="窗口中存在未完成的 K 线"))
     if plan.deps.event_days and inputs.limit_events is None:
         raise Rejected(replace(location, field="limit_events"))
+    if plan.deps.breadth_fields:
+        breadth_problem_records: list[MarketBreadth] = []
+        if plan.deps.breadth_days == 0 and inputs.market_breadth is not None:
+            breadth_problem_records.append(inputs.market_breadth)
+        elif plan.deps.breadth_days > 0:
+            if inputs.market_breadth_history is not None:
+                breadth_problem_records.extend(inputs.market_breadth_history.records)
+            if use.inputs.include_in_progress and inputs.market_breadth is not None:
+                breadth_problem_records.append(inputs.market_breadth)
+        for record in breadth_problem_records:
+            for problem in record.problems:
+                if problem.field in plan.deps.breadth_fields and problem.code not in _MEMBER_FAILURE_CODES:
+                    raise Rejected(
+                        replace(
+                            location,
+                            code=problem.code,
+                            message=problem.message,
+                            field=problem.field,
+                        )
+                    )
     return bars
 
 
@@ -393,15 +414,34 @@ def _run_plans(
 ) -> dict[str | None, float]:
     security = use.security or (inputs.subject.security if isinstance(inputs.subject, PositionKey) else inputs.subject)
     bars = _calculation_bars(raw_bars, plans)
-    width = len(bars) or 1
+    breadth_days_needed = max((plan.deps.breadth_days for plan in plans.values()), default=0)
+    if bars:
+        width = len(bars)
+    elif breadth_days_needed:
+        width = (
+            len(inputs.market_breadth_days)
+            or (len(inputs.market_breadth_history.records) if inputs.market_breadth_history is not None else 0)
+            or breadth_days_needed
+        )
+    else:
+        width = 1
+    breadth_records_by_date: dict[date, MarketBreadth] = {}
+    if breadth_days_needed:
+        if inputs.market_breadth_history is not None:
+            for rec in inputs.market_breadth_history.records:
+                breadth_records_by_date[rec.trading_date] = rec
+        if use.inputs.include_in_progress and inputs.market_breadth is not None:
+            breadth_records_by_date[inputs.market_breadth.trading_date] = inputs.market_breadth
     param_specs = {p.name: p for p in param_defs}
-    memo: dict[Expr, Sequence[Cell]] = {}
+    memo: dict[tuple[Expr, int], Sequence[Cell]] = {}
     fields: dict[str, tuple[Sequence[Cell], bool]] = {}
     current_output: str | None = None
+    current_breadth_days = breadth_days_needed
 
     def series(node: Expr) -> Sequence[Cell]:
-        if node in memo:
-            return memo[node]
+        memo_key = (node, current_breadth_days)
+        if memo_key in memo:
+            return memo[memo_key]
         where = Problem(
             "missing_input",
             "所需输入字段缺失",
@@ -502,6 +542,53 @@ def _run_plans(
                         float(amount) if amount is not None and math.isfinite(amount) and amount >= 0 else missing
                     )
             values = event_column
+        elif node.op in BREADTH_FIELDS:
+            field = BREADTH_FIELDS[node.op]
+            if current_breadth_days == 0:
+                breadth = inputs.market_breadth
+                if breadth is None:
+                    values = _Constant(replace(where, field=field), width)
+                else:
+                    field_problem = next((p for p in breadth.problems if p.field == field), None)
+                    raw_val = getattr(breadth, field)
+                    if field_problem is not None:
+                        values = _Constant(
+                            replace(where, code=field_problem.code, message=field_problem.message, field=field),
+                            width,
+                        )
+                    elif raw_val is None or not math.isfinite(raw_val):
+                        values = _Constant(replace(where, field=field), width)
+                    else:
+                        values = _Constant(float(raw_val), width)
+            else:
+                zone = ZoneInfo("Asia/Shanghai")
+                dates = (
+                    tuple(bar.start.astimezone(zone).date() for bar in bars)
+                    if bars
+                    else inputs.market_breadth_days[-width:]
+                    if inputs.market_breadth_days
+                    else tuple(sorted(breadth_records_by_date))[-width:]
+                )
+                count = min(current_breadth_days, len(dates))
+                missing = replace(where, field=field)
+                col: list[Cell] = [missing] * (len(dates) - count)
+                for day in dates[-count:]:
+                    rec = breadth_records_by_date.get(day)
+                    if rec is None:
+                        col.append(replace(missing, message="市场广度历史记录缺失"))
+                        continue
+                    field_problem = next((p for p in rec.problems if p.field == field), None)
+                    if field_problem is not None:
+                        col.append(replace(where, code=field_problem.code, message=field_problem.message, field=field))
+                        continue
+                    raw_val = getattr(rec, field)
+                    if raw_val is None or not math.isfinite(raw_val):
+                        col.append(missing)
+                    else:
+                        col.append(float(raw_val))
+                if len(col) < width:
+                    col = [missing] * (width - len(col)) + col
+                values = col
         elif node.op in HISTORY:
             field = HISTORY[node.op]
             if field not in fields:
@@ -577,12 +664,13 @@ def _run_plans(
                 values = _Constant(_compute(node, [arg[:1] for arg in args], 1, where)[0], width)
             else:
                 values = _compute(node, args, width, where)
-        memo[node] = values
+        memo[memo_key] = values
         return values
 
     results: dict[str | None, float] = {}
     for output, plan in plans.items():
         current_output = output
+        current_breadth_days = plan.deps.breadth_days
         value = series(plan.root)[-1]
         if isinstance(value, Problem):
             raise Rejected(replace(value, output=output))

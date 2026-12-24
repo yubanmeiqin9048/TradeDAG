@@ -8,7 +8,16 @@ from decimal import Decimal
 
 from contracts.cache import LruCache
 from contracts.common import BEIJING, Clock, Problem, Security
-from contracts.data import BookLevel, DragonBoard, LimitBasis, LimitEvent, Quote, SecurityFacts, Stamp
+from contracts.data import (
+    BookLevel,
+    DragonBoard,
+    LimitBasis,
+    LimitEvent,
+    MarketBreadth,
+    Quote,
+    SecurityFacts,
+    Stamp,
+)
 
 type Prices = tuple[Decimal | None, Decimal | None]
 
@@ -162,6 +171,8 @@ class MarketCache:
         self._boards = LruCache[date, DragonBoard](event_days_capacity)
         self._limit_days = LruCache[date, CachedLimitDay](event_days_capacity)
         self._closing_limits = LruCache[tuple[Security, date], CachedClosingLimit](capacity)
+        self._breadth_live: MarketBreadth | None = None
+        self._breadth_days = LruCache[date, MarketBreadth](event_days_capacity)
 
     def _today(self) -> date:
         return self._clock.now().astimezone(BEIJING).date()
@@ -722,3 +733,55 @@ class MarketCache:
         缓存通过一致性校验的单股已收盘封板补算结果。
         """
         self._closing_limits.put((_identity(security), day), CachedClosingLimit(event, basis, stamp))
+
+    def fresh_market_breadth(self) -> MarketBreadth | None:
+        """
+        返回五秒新鲜度内的当日全市场广度实时截面；过期或不存在时返回 None。
+        """
+        cached = self._breadth_live
+        if cached is not None and fresh(self._clock, cached.stamp):
+            return cached
+        return None
+
+    def store_market_breadth(self, breadth: MarketBreadth) -> None:
+        """
+        仅在采集依据仍处于当日五秒新鲜度窗口内时缓存实时全市场广度截面。
+        """
+        if fresh(self._clock, breadth.stamp):
+            self._breadth_live = breadth
+
+    def lookup_breadth_day(self, day: date, as_of: datetime) -> tuple[MarketBreadth | None, bool]:
+        """
+        查询单日已收盘全市场广度历史缓存，返回 `(缓存记录或 None, 是否处于截点前尚未收盘状态)`。
+        """
+        cutoff = min(self._clock.now(), as_of).astimezone(BEIJING)
+        if datetime.combine(day, time(15), BEIJING) > cutoff:
+            return None, True
+        cached = self._breadth_days.get(day)
+        if cached is not None and (day < self._today() or cached.stamp.received_at <= as_of):
+            return cached, False
+        return None, False
+
+    def store_breadth_day(self, day: date, record: MarketBreadth) -> None:
+        """
+        按交易日定型规则缓存已收盘全市场广度记录；含非缺失类读取故障或当日全空记录不落缓存以免阻碍重试。
+        """
+        if any(problem.code != "missing_input" for problem in record.problems):
+            return
+        has_any_metric = any(
+            getattr(record, field_name) is not None
+            for field_name in (
+                "up_count",
+                "down_count",
+                "flat_count",
+                "up_ratio",
+                "limit_up_count",
+                "limit_down_count",
+                "broken_limit_count",
+                "seal_rate",
+                "highest_board",
+                "total_amount",
+            )
+        )
+        if day < self._today() or has_any_metric:
+            self._breadth_days.put(day, record)

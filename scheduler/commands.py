@@ -16,7 +16,7 @@ from contracts.common import Clock, EntryImpact, Page, Problem, Rejected, Securi
 from contracts.data import MarketData
 from contracts.execution import BookedFill, Execution, Intent, Order, Plan, RunTradeEvidence
 from contracts.formulas import Dependencies, Formulas, FormulaSnapshot
-from contracts.ledger import Ledger, TradingEnvironment
+from contracts.ledger import TradingEnvironment, UnitRiskChange, UnitRiskLedger
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
 from contracts.sources import Sources
 from contracts.trace import (
@@ -28,6 +28,7 @@ from contracts.trace import (
     UnitTradeTrace,
 )
 from contracts.workflows import (
+    ComputeNode,
     Entry,
     EntryEvent,
     EntryEventStatus,
@@ -52,6 +53,7 @@ from contracts.workflows import (
     SortNode,
     SourceNode,
     TriggerNode,
+    UnitRiskNode,
     WatchlistEventSchedule,
     WatchlistNode,
     WatchlistWriteNode,
@@ -60,8 +62,9 @@ from contracts.workflows import (
     WorkflowDraftState,
     is_event_schedule,
 )
+from scheduler.condition_history import GLOBAL_CONTROL_SECURITY
 from scheduler.diagnostics import diagnose_graph
-from scheduler.fields import WatchlistFieldMeta, collect_available_fields
+from scheduler.fields import WatchlistFieldMeta, collect_available_fields, is_breadth_only_deps
 from scheduler.graph import Step, analyze, entry_scopes, inspect_graph, revision_impact, unit_ids, uses, watchlist_ids
 from scheduler.schedules import next_slot
 from scheduler.store import dump, identity
@@ -94,7 +97,7 @@ class WorkflowCommands:
         sources: Sources,
         market: MarketData,
         formulas: Formulas,
-        ledger: Ledger,
+        ledger: UnitRiskLedger,
         execution: Execution,
         clock: Clock,
         *,
@@ -150,9 +153,14 @@ class WorkflowCommands:
         steps = analyze(g)
         constant_uses: set[str] = set()
         constant_outputs: dict[str, frozenset[str]] = {}
+        breadth_only_uses: set[str] = set()
         signal_outputs: dict[str, set[str]] = {}
+        has_control_formula = False
         for step in steps:
             n = step.node
+            is_ctrl_node = (
+                isinstance(n.config, (ComputeNode, RouteNode)) and n.config.flow_mode == "control"
+            ) or isinstance(n.config, UnitRiskNode)
             ids = unit_ids(n.config)
             if ids and {u.unit_id for u in self.ledger.units(tx, ids) if not u.archived} != set(ids):
                 raise Rejected(Problem("invalid", "交易单元不存在或已归档", wid, node_id=n.node_id, field="unit_ids"))
@@ -163,6 +171,8 @@ class WorkflowCommands:
                             Problem("invalid", "目标股票池不存在", wid, node_id=n.node_id, field="watchlist_id")
                         )
             for u in uses(n.config):
+                if is_ctrl_node and u.security is None:
+                    has_control_formula = True
                 try:
                     deps = self.formulas.validate_use(tx, u, step.context)
                 except Rejected as exc:
@@ -181,17 +191,20 @@ class WorkflowCommands:
                     key = dump(u)
                     if deps.constant_only:
                         constant_uses.add(key)
+                    if is_breadth_only_deps(deps):
+                        breadth_only_uses.add(key)
                     if deps.constant_outputs:
                         constant_outputs[key] = frozenset(deps.constant_outputs)
                     if deps.signal_outputs:
                         signal_outputs.setdefault(u.formula_id, set()).update(deps.signal_outputs)
-        if constant_uses or constant_outputs or signal_outputs:
+        if constant_uses or constant_outputs or signal_outputs or has_control_formula:
             try:
                 steps = analyze(
                     g,
                     constant_uses=constant_uses,
                     constant_outputs=constant_outputs,
                     signal_outputs=signal_outputs,
+                    known_global_uses=constant_uses | breadth_only_uses,
                 )
             except Rejected as exc:
                 raise Rejected(replace(exc.problem, workflow_id=wid)) from exc
@@ -243,9 +256,14 @@ class WorkflowCommands:
             issues.extend(replace(p, workflow_id=wid) for p in first_pass_issues)
             constant_uses: set[str] = set()
             constant_outputs: dict[str, frozenset[str]] = {}
+            breadth_only_uses: set[str] = set()
             signal_outputs: dict[str, set[str]] = {}
+            has_control_formula = False
             for step in steps:
                 n = step.node
+                is_ctrl_node = (
+                    isinstance(n.config, (ComputeNode, RouteNode)) and n.config.flow_mode == "control"
+                ) or isinstance(n.config, UnitRiskNode)
                 ids = tuple(u for u in unit_ids(n.config) if u.strip())
                 if ids and {u.unit_id for u in self.ledger.units(tx, ids) if not u.archived} != set(ids):
                     issues.append(
@@ -260,6 +278,8 @@ class WorkflowCommands:
                 for u in uses(n.config):
                     if not u.formula_id.strip():
                         continue
+                    if is_ctrl_node and u.security is None:
+                        has_control_formula = True
                     try:
                         deps = self.formulas.validate_use(tx, u, step.context)
                     except Rejected as exc:
@@ -279,16 +299,19 @@ class WorkflowCommands:
                         key = dump(u)
                         if deps.constant_only:
                             constant_uses.add(key)
+                        if is_breadth_only_deps(deps):
+                            breadth_only_uses.add(key)
                         if deps.constant_outputs:
                             constant_outputs[key] = frozenset(deps.constant_outputs)
                         if deps.signal_outputs:
                             signal_outputs.setdefault(u.formula_id, set()).update(deps.signal_outputs)
-            if constant_uses or constant_outputs or signal_outputs:
+            if constant_uses or constant_outputs or signal_outputs or has_control_formula:
                 _, second_pass_issues = inspect_graph(
                     graph,
                     constant_uses=constant_uses,
                     constant_outputs=constant_outputs,
                     signal_outputs=signal_outputs,
+                    known_global_uses=constant_uses | breadth_only_uses,
                 )
                 issues.extend(replace(p, workflow_id=wid) for p in second_pass_issues)
 
@@ -596,6 +619,36 @@ class WorkflowCommands:
             w = self._require_workflow(tx, wid)
             return self.store.discard_draft(tx, wid, w.revision_id, self.clock.now(), draft_version)
 
+    def current_unit_risk_targets(self, tx: ReadTx, wid: str, entry_id: str) -> frozenset[str]:
+        """
+        在写入约束的同一事务中按最新修订复核入口仍覆盖的目标单元。
+        """
+        workflow = self._require_workflow(tx, wid)
+        graph = self._require_revision(tx, wid, workflow.revision_id).graph
+        return frozenset(uid for uid, eid in self._unit_risk_pairs(graph, analyze(graph)) if eid == entry_id)
+
+    @staticmethod
+    def _unit_risk_pairs(graph: Graph, steps: tuple[Step, ...]) -> frozenset[tuple[str, str]]:
+        return frozenset(
+            (uid, eid)
+            for eid, (_, scope) in entry_scopes(graph, steps).items()
+            for step in scope
+            if isinstance(step.node.config, UnitRiskNode)
+            for uid in step.node.config.unit_ids
+        )
+
+    def _reconcile_unit_risk_constraints(
+        self,
+        tx: WriteTx,
+        wid: str,
+        graph: Graph | None,
+        steps: tuple[Step, ...],
+    ) -> list[UnitRiskChange]:
+        changes: list[UnitRiskChange] = []
+        keep_pairs = self._unit_risk_pairs(graph, steps) if graph is not None else frozenset()
+        self.ledger.reconcile_workflow_risk_constraints_in_tx(tx, wid, keep_pairs, out_changes=changes)
+        return changes
+
     def save(
         self,
         wid: str,
@@ -612,6 +665,7 @@ class WorkflowCommands:
             raise Rejected(Problem("invalid", "草稿序号须为正整数", workflow_id=wid, field="draft_version"))
         self._preflight_expected_revision(wid, expected_revision_id)
         self._validate_sources(wid, graph)
+        risk_changes: list[UnitRiskChange] = []
         with self.uow.write() as tx:
             w = self._revalidate_expected_revision(tx, wid, expected_revision_id)
             if w.archived:
@@ -619,12 +673,15 @@ class WorkflowCommands:
             steps = self._validate(tx, wid, graph)
             impact = revision_impact(w, self._require_revision(tx, wid, expected_revision_id).graph, graph, steps)
             self._sync_entries(tx, wid, graph)
+            risk_changes = self._reconcile_unit_risk_constraints(tx, wid, graph, steps)
             r = Revision(wid, identity(), graph)
             self.store.insert_revision(tx, r)
             self.store.update_workflow(tx, replace(w, revision_id=r.revision_id))
             if draft_version is not None:
                 self.store.clear_draft_up_to(tx, wid, r.revision_id, draft_version, self.clock.now())
-            return SavedRevision(wid, r.revision_id, graph, impact)
+            saved = SavedRevision(wid, r.revision_id, graph, impact)
+        self.ledger.emit_unit_risk_changes(risk_changes)
+        return saved
 
     def preview_impact(self, wid: str, expected_revision_id: str, graph: Graph) -> tuple[EntryImpact, ...]:
         """
@@ -669,6 +726,7 @@ class WorkflowCommands:
         """
         批量控制入口启停或归档/恢复工作流；暂停与归档的中断、轮次撤回与未发计划失效在同一事务内。
         """
+        risk_changes: list[UnitRiskChange] = []
         with self.uow.write() as tx:
             w = self._require_workflow(tx, wid)
             if action == "restore":
@@ -708,8 +766,11 @@ class WorkflowCommands:
                     workflow_id=wid,
                 )
                 self.store.interrupt_condition_streaks(tx, workflow_id=wid)
+                risk_changes = self._reconcile_unit_risk_constraints(tx, wid, None, ())
                 self.store.update_workflow(tx, w)
-            return self._require_workflow_summary(tx, wid)
+            summary = self._require_workflow_summary(tx, wid)
+        self.ledger.emit_unit_risk_changes(risk_changes)
+        return summary
 
     def _invalidate_revoked_run_plans(
         self,
@@ -1209,6 +1270,7 @@ class WorkflowCommands:
                         unit_ids=member.unit_ids,
                         watchlist_snapshot=member.watchlist_snapshot,
                         order_event=member.order_event,
+                        unit_risk_event=member.unit_risk_event,
                         open_orders=member.open_orders,
                         cancel_actions=member.cancel_actions,
                         trade_restricted=member.trade_restricted,
@@ -1533,6 +1595,7 @@ class WorkflowCommands:
                 if current is None or current.status == "running" or current.details_pruned:
                     continue
                 protected = set(self._read_run_trade_evidence(tx, current.run_id).protected_securities)
+                protected.add((GLOBAL_CONTROL_SECURITY.market, GLOBAL_CONTROL_SECURITY.code))
                 for entry in self.store.list_all_run_member_entries(tx, current.run_id):
                     if any(action.outcome != "preview" for action in entry.member.cancel_actions):
                         sec = entry.member.security

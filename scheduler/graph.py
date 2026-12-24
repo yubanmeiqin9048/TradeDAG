@@ -2,7 +2,6 @@
 校验整图并确定拓扑顺序、端口能力、对象类型、可用排序依据及配置引用。
 """
 
-import json
 import re
 from collections import Counter, deque
 from collections.abc import Iterator, Mapping
@@ -12,10 +11,7 @@ from math import isfinite
 from types import MappingProxyType
 from typing import Literal, NoReturn
 
-from pydantic_core import to_jsonable_python
-
 from contracts.common import EntryImpact, Problem, Rejected, is_market_reference, market_for
-from contracts.data import InputSpec
 from contracts.formulas import (
     ConstantValue,
     ExpressionValue,
@@ -26,6 +22,7 @@ from contracts.formulas import (
     ValueSpec,
     iter_value_spec_uses,
 )
+from contracts.ledger import TRADING_MODE_STRICTNESS
 from contracts.workflows import (
     BUY_SIZING_MODES,
     REBALANCE_SIZING_MODES,
@@ -60,6 +57,8 @@ from contracts.workflows import (
     TakeNode,
     TradeNode,
     TriggerNode,
+    UnitRiskEventSchedule,
+    UnitRiskNode,
     WatchlistEventSchedule,
     WatchlistNode,
     WatchlistWriteNode,
@@ -73,27 +72,32 @@ from factors.validation import Selection, compile_expression
 from scheduler.diagnostics import diagnose_graph, diagnose_route_rules
 from scheduler.fields import (
     BUILTIN_EXPRESSION_FIELD_MAP,
+    DEFAULT_EXPRESSION_INPUT_SPEC,
     EVENT_FIELDS_BY_NAME,
+    MARKET_BREADTH_FIELDS_BY_NAME,
     MARKET_FIELDS_BY_NAME,
     OPEN_ORDER_FIELDS_BY_NAME,
+    ORDER_EVENT_FIELDS_BY_NAME,
     POSITION_EXPRESSION_TOKENS,
     POSITION_FIELDS_BY_NAME,
     SORT_FIELDS_BY_NAME,
     SOURCE_FIELDS_BY_NAME,
     TRADE_FIELDS_BY_NAME,
     UNIT_FIELDS_BY_NAME,
+    UNIT_RISK_EVENT_FIELDS_BY_NAME,
     UNIT_SCOPED_NAMESPACES,
     WATCHLIST_FIELDS_BY_NAME,
     ComputedFieldMeta,
     GraphCapabilities,
     builtin_expression_tokens,
     deduplicate_computed_meta,
+    dump,
+    expression_uses_stock_data,
+    is_scalar_value_spec,
     merge_upstream_capabilities,
     node_output_capabilities,
 )
 from scheduler.schedules import schedule_error
-
-DEFAULT_EXPRESSION_INPUT_SPEC = InputSpec("day", "none", False, 120)
 
 __all__ = [
     "Context",
@@ -119,18 +123,6 @@ type TradeEligibility = Literal["eligible", "restricted", "mixed"]
 
 
 _EMPTY_CONST_OUTPUTS: Mapping[str, AbstractSet[str]] = MappingProxyType({})
-
-
-def dump(value: object) -> str:
-    """
-    为公式引用等结构生成确定性 JSON 规范键，用于单轮内去重查找快照与静态校验对齐。
-
-    :param value: 待规范化的合同数据对象。
-    :return: 按键排序且不含 NaN 的紧凑 JSON 字符串。
-    """
-    return json.dumps(
-        to_jsonable_python(value), ensure_ascii=False, sort_keys=True, allow_nan=False, separators=(",", ":")
-    )
 
 
 def _comparison_operands(comparison: Comparison) -> Iterator[ValueSpec]:
@@ -344,7 +336,10 @@ class PortState:
     has_strategy_hit_count: bool = False
     has_watchlist: bool = False
     has_order_event: bool = False
+    has_unit_risk_event: bool = False
     computed_fields: tuple[ComputedFieldMeta, ...] = ()
+    start_inputs: tuple[InputBinding, ...] = ()
+    start_computed_fields: tuple[ComputedFieldMeta, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -366,7 +361,10 @@ class Step:
     has_strategy_hit_count: bool = False
     has_watchlist: bool = False
     has_order_event: bool = False
+    has_unit_risk_event: bool = False
     computed_fields: tuple[ComputedFieldMeta, ...] = ()
+    start_inputs: tuple[InputBinding, ...] = ()
+    start_computed_fields: tuple[ComputedFieldMeta, ...] = ()
 
     def output_port(self, port_id: str) -> PortState:
         """
@@ -425,6 +423,8 @@ def uses(config: NodeConfig) -> tuple[FormulaUse, ...]:
         if config.rule.pricing.value is not None:
             found.extend(iter_value_spec_uses(config.rule.pricing.value))
         return tuple(found)
+    if isinstance(config, UnitRiskNode) and config.total_position_pct is not None:
+        return tuple(iter_value_spec_uses(config.total_position_pct))
     return ()
 
 
@@ -466,13 +466,18 @@ def unit_ids(config: NodeConfig) -> tuple[str, ...]:
     返回持仓、在途委托、固定单元交易/撤单或计算/排序/筛选节点显式选择及固定引用的交易单元。
     """
     if isinstance(config, TriggerNode):
-        if isinstance(config.schedule, OrderEventSchedule):
+        if isinstance(config.schedule, (OrderEventSchedule, UnitRiskEventSchedule)):
             return tuple(dict.fromkeys(u for u in config.schedule.unit_ids if u.strip()))
         return ()
     if isinstance(config, (PositionsNode, OpenOrdersNode)):
         return config.unit_ids
     if isinstance(config, CancelNode):
         return config.unit_ids if config.unit_scope == "fixed" else ()
+    if isinstance(config, UnitRiskNode):
+        found = list(config.unit_ids)
+        if config.total_position_pct is not None:
+            found.extend(_iter_value_spec_unit_ids(config.total_position_pct))
+        return tuple(dict.fromkeys(found))
     if isinstance(config, TradeNode):
         found: list[str] = list(config.unit_ids) if config.unit_scope == "fixed" else []
         if config.rule.pricing.value is not None:
@@ -542,6 +547,15 @@ def _validate_signal_comparison(comparison: Comparison, node_id: str, port_id: s
         invalid("信号输出仅支持判断是或否", "comparisons", node_id, port=port_id)
 
 
+_CONTROL_FORBIDDEN_NAMESPACES: frozenset[str] = frozenset(
+    {"source", "watchlist", "watchlist_field", "position", "trade", "open_order", "sort"}
+)
+
+
+def _expression_uses_stock_data(sel: Selection) -> bool:
+    return expression_uses_stock_data(sel)
+
+
 def _validate_fallback(
     fallback: ValueSpec | None,
     node_id: str,
@@ -553,11 +567,14 @@ def _validate_fallback(
     has_strategy_hit_count: bool,
     has_watchlist: bool,
     has_order_event: bool = False,
+    has_unit_risk_event: bool = False,
     computed_fields: tuple[ComputedFieldMeta, ...],
     local_node_id: str | None,
     signal_outputs: Mapping[str, AbstractSet[str]],
     has_unit_scope: bool = False,
     reject_unscoped_position: bool = False,
+    control_flow: bool = False,
+    known_global_uses: AbstractSet[str] | None = None,
 ) -> None:
     if fallback is None:
         return
@@ -571,12 +588,15 @@ def _validate_fallback(
         has_strategy_hit_count=has_strategy_hit_count,
         has_watchlist=has_watchlist,
         has_order_event=has_order_event,
+        has_unit_risk_event=has_unit_risk_event,
         computed_fields=computed_fields,
         local_node_id=local_node_id,
         has_unit_scope=has_unit_scope,
         signal_outputs=signal_outputs,
         allow_signal=False,
         reject_unscoped_position=reject_unscoped_position,
+        control_flow=control_flow,
+        known_global_uses=known_global_uses,
     )
 
 
@@ -591,18 +611,28 @@ def _validate_operand(
     has_strategy_hit_count: bool = False,
     has_watchlist: bool = False,
     has_order_event: bool = False,
+    has_unit_risk_event: bool = False,
     computed_fields: tuple[ComputedFieldMeta, ...] = (),
     local_node_id: str | None = None,
     has_unit_scope: bool = False,
     signal_outputs: Mapping[str, AbstractSet[str]] = _EMPTY_CONST_OUTPUTS,
     allow_signal: bool = True,
     reject_unscoped_position: bool = False,
+    control_flow: bool = False,
+    known_global_uses: AbstractSet[str] | None = None,
 ) -> None:
     if isinstance(op, ConstantValue):
         if isinstance(op.value, bool) or not isfinite(op.value):
             invalid("常量数值无效", "comparisons", node_id, port=port_id)
         return
     if isinstance(op, SetStatValue):
+        if control_flow:
+            invalid(
+                "纯控制流节点没有输入股票集合，请在上游股票集合计算节点使用集合统计后经启动连线传递",
+                "stat",
+                node_id,
+                port=port_id,
+            )
         if op.stat == "count":
             if op.target is not None or op.condition is not None:
                 invalid("成员数统计不需要目标值或条件", "stat", node_id, port=port_id)
@@ -621,6 +651,7 @@ def _validate_operand(
                 has_strategy_hit_count=has_strategy_hit_count,
                 has_watchlist=has_watchlist,
                 has_order_event=has_order_event,
+                has_unit_risk_event=has_unit_risk_event,
                 computed_fields=computed_fields,
                 local_node_id=local_node_id,
                 has_unit_scope=has_unit_scope,
@@ -642,6 +673,7 @@ def _validate_operand(
                 has_strategy_hit_count=has_strategy_hit_count,
                 has_watchlist=has_watchlist,
                 has_order_event=has_order_event,
+                has_unit_risk_event=has_unit_risk_event,
                 computed_fields=computed_fields,
                 local_node_id=local_node_id,
                 has_unit_scope=has_unit_scope,
@@ -659,6 +691,7 @@ def _validate_operand(
             has_strategy_hit_count=has_strategy_hit_count,
             has_watchlist=has_watchlist,
             has_order_event=has_order_event,
+            has_unit_risk_event=has_unit_risk_event,
             computed_fields=computed_fields,
             local_node_id=local_node_id,
             signal_outputs=signal_outputs,
@@ -674,13 +707,31 @@ def _validate_operand(
                 node_id,
                 port=port_id,
             )
+        if control_flow and op.namespace in _CONTROL_FORBIDDEN_NAMESPACES:
+            invalid(
+                "纯控制流节点不能引用个股专属字段，仅允许参考证券行情、市场广度、固定单元风控字段、上游标量与事件字段",
+                "namespace",
+                node_id,
+                port=port_id,
+            )
         if op.namespace == "market":
             if op.field not in MARKET_FIELDS_BY_NAME:
                 invalid(f"不支持的行情字段 {op.field}", "field", node_id, port=port_id)
             if op.unit_scope != "current" or op.unit_id is not None:
                 invalid("行情字段不支持指定固定单元", "comparisons", node_id, port=port_id)
+            if control_flow and op.security is None:
+                invalid("纯控制流节点引用行情字段时必须指定参考证券或指数", "security", node_id, port=port_id)
             if op.input_spec is not None and op.input_spec.window < 1:
                 invalid("历史行情字段 K 线窗口至少为 1 根", "inputs", node_id, port=port_id)
+        elif op.namespace == "market_breadth":
+            if op.field not in MARKET_BREADTH_FIELDS_BY_NAME:
+                invalid(f"不支持的市场广度字段 {op.field}", "field", node_id, port=port_id)
+            if op.unit_scope != "current" or op.unit_id is not None:
+                invalid("市场广度字段不支持指定固定单元", "comparisons", node_id, port=port_id)
+            if op.security is not None:
+                invalid("市场广度字段不支持指定参考证券", "security", node_id, port=port_id)
+            if op.input_spec is not None and op.input_spec.window < 1:
+                invalid("市场广度历史窗口至少为 1 根", "inputs", node_id, port=port_id)
         elif op.namespace == "source":
             if op.field not in SOURCE_FIELDS_BY_NAME:
                 invalid(f"不支持的来源字段 {op.field}", "field", node_id, port=port_id)
@@ -716,6 +767,8 @@ def _validate_operand(
                     invalid("固定引用单元时必须指定交易单元", "comparisons", node_id, port=port_id)
             elif op.unit_id is not None:
                 invalid("当前单元口径不能同时指定固定单元", "comparisons", node_id, port=port_id)
+            elif control_flow:
+                invalid("纯控制流节点引用单元字段时必须指定固定交易单元", "unit_id", node_id, port=port_id)
             elif reject_unscoped_position:
                 invalid(
                     "多单元持仓排序不能直接引用未指定单元的持仓字段，请指定固定单元或先用计算节点生成综合值",
@@ -732,11 +785,13 @@ def _validate_operand(
                 )
         elif op.namespace == "event":
             if op.field not in EVENT_FIELDS_BY_NAME:
-                invalid(f"不支持的委托事件字段 {op.field}", "field", node_id, port=port_id)
+                invalid(f"不支持的事件字段 {op.field}", "field", node_id, port=port_id)
             if op.unit_scope != "current" or op.unit_id is not None:
-                invalid("委托事件字段不支持指定固定单元", "comparisons", node_id, port=port_id)
-            if not has_order_event:
+                invalid("事件字段不支持指定固定单元", "comparisons", node_id, port=port_id)
+            if op.field in ORDER_EVENT_FIELDS_BY_NAME and not has_order_event:
                 invalid("委托事件字段仅在委托事件入口下游可用", "value", node_id, port=port_id)
+            if op.field in UNIT_RISK_EVENT_FIELDS_BY_NAME and not has_unit_risk_event:
+                invalid("单元风控变化事件字段仅在单元风控变化事件入口下游可用", "value", node_id, port=port_id)
         elif op.namespace == "sort":
             if op.field not in SORT_FIELDS_BY_NAME:
                 invalid(f"不支持的排序字段 {op.field}", "field", node_id, port=port_id)
@@ -782,9 +837,12 @@ def _validate_operand(
             has_strategy_hit_count=has_strategy_hit_count,
             has_watchlist=has_watchlist,
             has_order_event=has_order_event,
+            has_unit_risk_event=has_unit_risk_event,
             computed_fields=computed_fields,
             local_node_id=local_node_id,
             signal_outputs=signal_outputs,
+            control_flow=control_flow,
+            known_global_uses=known_global_uses,
         )
         return
     if isinstance(op, ExpressionValue):
@@ -800,14 +858,25 @@ def _validate_operand(
             m.name for m in computed_fields if local_node_id is not None and m.source_node_id == local_node_id
         }
         unambiguous_computed = {name for name, count in name_counts.items() if count == 1} | local_names
-        available_builtin_vars = builtin_expression_tokens(
-            has_strategy_hit_count=has_strategy_hit_count,
-            has_watchlist=has_watchlist,
-            has_order_event=has_order_event,
-            ranked=ranked,
-            scored=scored,
-            has_unit_scope=has_holdings or has_unit_scope,
-        )
+        if control_flow:
+            available_builtin_vars = (
+                builtin_expression_tokens(
+                    has_order_event=has_order_event,
+                    has_unit_risk_event=has_unit_risk_event,
+                )
+                if (has_order_event or has_unit_risk_event)
+                else set()
+            )
+        else:
+            available_builtin_vars = builtin_expression_tokens(
+                has_strategy_hit_count=has_strategy_hit_count,
+                has_watchlist=has_watchlist,
+                has_order_event=has_order_event,
+                has_unit_risk_event=has_unit_risk_event,
+                ranked=ranked,
+                scored=scored,
+                has_unit_scope=has_holdings or has_unit_scope,
+            )
         try:
             sel = compile_expression(
                 op.text,
@@ -816,6 +885,13 @@ def _validate_operand(
             )
         except Rejected as exc:
             raise Rejected(replace(exc.problem, node_id=node_id, port_id=port_id)) from exc
+        if control_flow and op.security is None and _expression_uses_stock_data(sel):
+            invalid(
+                "纯控制流表达式引用行情或个股字段时必须指定参考证券或指数",
+                "security",
+                node_id,
+                port=port_id,
+            )
         if sel.deps.position_fields and not (has_holdings or has_unit_scope):
             invalid("当前路径缺少持仓归属，表达式不能引用持仓字段", "text", node_id, port=port_id)
         if reject_unscoped_position and (
@@ -837,9 +913,12 @@ def _validate_operand(
             has_strategy_hit_count=has_strategy_hit_count,
             has_watchlist=has_watchlist,
             has_order_event=has_order_event,
+            has_unit_risk_event=has_unit_risk_event,
             computed_fields=computed_fields,
             local_node_id=local_node_id,
             signal_outputs=signal_outputs,
+            control_flow=control_flow,
+            known_global_uses=known_global_uses,
         )
         return
     if op.use.security is not None and not is_market_reference(op.use.security):
@@ -851,6 +930,18 @@ def _validate_operand(
         )
     if not op.use.formula_id.strip():
         invalid("公式操作数须选择公式", "comparisons", node_id, port=port_id)
+    if (
+        control_flow
+        and op.use.security is None
+        and known_global_uses is not None
+        and dump(op.use) not in known_global_uses
+    ):
+        invalid(
+            "纯控制流节点引用依赖证券行情的公式时必须指定参考证券或指数",
+            "security",
+            node_id,
+            port=port_id,
+        )
     if op.output is None:
         if op.use.outputs:
             invalid("末尾未命名信号引用不能同时选择命名输出", "comparisons", node_id, port=port_id)
@@ -872,10 +963,13 @@ def _validate_operand(
             has_strategy_hit_count=has_strategy_hit_count,
             has_watchlist=has_watchlist,
             has_order_event=has_order_event,
+            has_unit_risk_event=has_unit_risk_event,
             computed_fields=computed_fields,
             local_node_id=local_node_id,
             signal_outputs=signal_outputs,
             allow_signal=False,
+            control_flow=control_flow,
+            known_global_uses=known_global_uses,
         )
     _validate_fallback(
         op.fallback,
@@ -886,9 +980,13 @@ def _validate_operand(
         has_holdings=has_holdings,
         has_strategy_hit_count=has_strategy_hit_count,
         has_watchlist=has_watchlist,
+        has_order_event=has_order_event,
+        has_unit_risk_event=has_unit_risk_event,
         computed_fields=computed_fields,
         local_node_id=local_node_id,
         signal_outputs=signal_outputs,
+        control_flow=control_flow,
+        known_global_uses=known_global_uses,
     )
 
 
@@ -903,11 +1001,14 @@ def _validate_comparison(
     has_strategy_hit_count: bool = False,
     has_watchlist: bool = False,
     has_order_event: bool = False,
+    has_unit_risk_event: bool = False,
     computed_fields: tuple[ComputedFieldMeta, ...] = (),
     local_node_id: str | None = None,
     has_unit_scope: bool = False,
     signal_outputs: Mapping[str, AbstractSet[str]] = _EMPTY_CONST_OUTPUTS,
     reject_unscoped_position: bool = False,
+    control_flow: bool = False,
+    known_global_uses: AbstractSet[str] | None = None,
 ) -> None:
     _validate_operand(
         comparison.threshold,
@@ -918,12 +1019,16 @@ def _validate_comparison(
         has_holdings=has_holdings,
         has_strategy_hit_count=has_strategy_hit_count,
         has_watchlist=has_watchlist,
+        has_order_event=has_order_event,
+        has_unit_risk_event=has_unit_risk_event,
         computed_fields=computed_fields,
         local_node_id=local_node_id,
         has_unit_scope=has_unit_scope,
         signal_outputs=signal_outputs,
         allow_signal=False,
         reject_unscoped_position=reject_unscoped_position,
+        control_flow=control_flow,
+        known_global_uses=known_global_uses,
     )
     if comparison.operator == "between":
         if comparison.upper is None:
@@ -938,12 +1043,15 @@ def _validate_comparison(
             has_strategy_hit_count=has_strategy_hit_count,
             has_watchlist=has_watchlist,
             has_order_event=has_order_event,
+            has_unit_risk_event=has_unit_risk_event,
             computed_fields=computed_fields,
             local_node_id=local_node_id,
             has_unit_scope=has_unit_scope,
             signal_outputs=signal_outputs,
             allow_signal=False,
             reject_unscoped_position=reject_unscoped_position,
+            control_flow=control_flow,
+            known_global_uses=known_global_uses,
         )
         if (
             isinstance(comparison.threshold, ConstantValue)
@@ -966,11 +1074,14 @@ def _validate_condition_group(
     has_strategy_hit_count: bool = False,
     has_watchlist: bool = False,
     has_order_event: bool = False,
+    has_unit_risk_event: bool = False,
     computed_fields: tuple[ComputedFieldMeta, ...] = (),
     local_node_id: str | None = None,
     has_unit_scope: bool = False,
     signal_outputs: Mapping[str, AbstractSet[str]] = _EMPTY_CONST_OUTPUTS,
     reject_unscoped_position: bool = False,
+    control_flow: bool = False,
+    known_global_uses: AbstractSet[str] | None = None,
 ) -> None:
     if not group.items:
         invalid("条件组至少需要一个条件或子条件组", "conditions", node_id, port=port_id)
@@ -986,11 +1097,14 @@ def _validate_condition_group(
                 has_strategy_hit_count=has_strategy_hit_count,
                 has_watchlist=has_watchlist,
                 has_order_event=has_order_event,
+                has_unit_risk_event=has_unit_risk_event,
                 computed_fields=computed_fields,
                 local_node_id=local_node_id,
                 has_unit_scope=has_unit_scope,
                 signal_outputs=signal_outputs,
                 reject_unscoped_position=reject_unscoped_position,
+                control_flow=control_flow,
+                known_global_uses=known_global_uses,
             )
             continue
         assert isinstance(cond, CompareCondition)
@@ -1004,12 +1118,15 @@ def _validate_condition_group(
             has_strategy_hit_count=has_strategy_hit_count,
             has_watchlist=has_watchlist,
             has_order_event=has_order_event,
+            has_unit_risk_event=has_unit_risk_event,
             computed_fields=computed_fields,
             local_node_id=local_node_id,
             has_unit_scope=has_unit_scope,
             signal_outputs=signal_outputs,
             allow_signal=True,
             reject_unscoped_position=reject_unscoped_position,
+            control_flow=control_flow,
+            known_global_uses=known_global_uses,
         )
         if isinstance(cond.left, FormulaOutputValue) and (
             cond.left.output is None or _is_signal_output(cond.left.use.formula_id, cond.left.output, signal_outputs)
@@ -1026,25 +1143,30 @@ def _validate_condition_group(
                 has_strategy_hit_count=has_strategy_hit_count,
                 has_watchlist=has_watchlist,
                 has_order_event=has_order_event,
+                has_unit_risk_event=has_unit_risk_event,
                 computed_fields=computed_fields,
                 local_node_id=local_node_id,
                 has_unit_scope=has_unit_scope,
                 signal_outputs=signal_outputs,
                 reject_unscoped_position=reject_unscoped_position,
+                control_flow=control_flow,
+                known_global_uses=known_global_uses,
             )
 
 
-def _ports_by_id(node: Node) -> dict[str, PortDescriptor]:
+def _ports_by_id(node: Node) -> tuple[dict[str, PortDescriptor], dict[str, PortDescriptor]]:
     if isinstance(node.config, RouteNode):
         for rule in node.config.rules:
             if not rule.port_id.strip() or rule.port_id in ROUTE_RESERVED_PORT_IDS:
                 invalid("规则端口身份为空或与保留端口冲突", "ports", node.node_id, port=rule.port_id)
-    declared: dict[str, PortDescriptor] = {}
+    in_ports: dict[str, PortDescriptor] = {}
+    out_ports: dict[str, PortDescriptor] = {}
     for port in node_ports(node.config):
-        if not port.port_id.strip() or port.port_id in declared:
+        target = in_ports if port.direction == "in" else out_ports
+        if not port.port_id.strip() or port.port_id in target:
             invalid("节点声明了空或重复端口身份", "ports", node.node_id, port=port.port_id)
-        declared[port.port_id] = port
-    return declared
+        target[port.port_id] = port
+    return in_ports, out_ports
 
 
 def analyze(
@@ -1053,6 +1175,7 @@ def analyze(
     constant_uses: AbstractSet[str] = frozenset(),
     constant_outputs: Mapping[str, AbstractSet[str]] = _EMPTY_CONST_OUTPUTS,
     signal_outputs: Mapping[str, AbstractSet[str]] = _EMPTY_CONST_OUTPUTS,
+    known_global_uses: AbstractSet[str] | None = None,
 ) -> tuple[Step, ...]:
     """
     按拓扑次序返回可独立执行的节点；校验端口身份、方向、类型、容量、交易资格限制、无环与入口覆盖，
@@ -1062,6 +1185,7 @@ def analyze(
     :param constant_uses: 已知仅依赖常量或参数的公式引用规范键集合，用于阻止纯常量条件解除不可计算交易限制。
     :param constant_outputs: 公式引用规范键到纯常量命名输出集合的映射，用于多输出条件按输出粒度校验交易资格解除。
     :param signal_outputs: 公式标识到信号类命名输出集合的映射，用于约束信号输出仅允许按是/否判断且不得作数值右操作数。
+    :param known_global_uses: 已知无需个股行情即可求值的公式引用规范键集合（纯常量或纯市场广度）；为空时跳过纯控制流公式延迟校验。
     :return: 按拓扑次序排列的已验证数据节点步骤元组。
     """
     ordered, _ = _analyze_impl(
@@ -1069,6 +1193,7 @@ def analyze(
         constant_uses=constant_uses,
         constant_outputs=constant_outputs,
         signal_outputs=signal_outputs,
+        known_global_uses=known_global_uses,
         collect=None,
     )
     return ordered
@@ -1080,6 +1205,7 @@ def inspect_graph(
     constant_uses: AbstractSet[str] = frozenset(),
     constant_outputs: Mapping[str, AbstractSet[str]] = _EMPTY_CONST_OUTPUTS,
     signal_outputs: Mapping[str, AbstractSet[str]] = _EMPTY_CONST_OUTPUTS,
+    known_global_uses: AbstractSet[str] | None = None,
 ) -> tuple[tuple[Step, ...], tuple[Problem, ...]]:
     """
     对草稿图执行与 analyze 同源的静态校验并尽可能收集全部节点与连线问题，供编辑器就地提示而不重复实现规则。
@@ -1088,6 +1214,7 @@ def inspect_graph(
     :param constant_uses: 已知仅依赖常量或参数的公式引用规范键集合。
     :param constant_outputs: 公式引用规范键到纯常量命名输出集合的映射。
     :param signal_outputs: 公式标识到信号类命名输出集合的映射。
+    :param known_global_uses: 已知无需个股行情即可求值的公式引用规范键集合。
     :return: 已解析步骤元组与收集到的全部问题元组。
     """
     issues: list[Problem] = []
@@ -1096,6 +1223,7 @@ def inspect_graph(
         constant_uses=constant_uses,
         constant_outputs=constant_outputs,
         signal_outputs=signal_outputs,
+        known_global_uses=known_global_uses,
         collect=issues,
     )
     return ordered, tuple(issues)
@@ -1109,6 +1237,7 @@ def _port_capabilities(state: PortState) -> GraphCapabilities:
         ranked=state.ranked,
         scored=state.scored,
         has_order_event=state.has_order_event,
+        has_unit_risk_event=state.has_unit_risk_event,
         computed_fields=state.computed_fields,
         holding_unit_ids=state.holding_unit_ids,
         source_strategies=state.source_strategies,
@@ -1121,6 +1250,7 @@ def _analyze_impl(
     constant_uses: AbstractSet[str],
     constant_outputs: Mapping[str, AbstractSet[str]],
     signal_outputs: Mapping[str, AbstractSet[str]],
+    known_global_uses: AbstractSet[str] | None,
     collect: list[Problem] | None,
 ) -> tuple[tuple[Step, ...], tuple[Problem, ...]]:
     def _record(problem: Problem) -> None:
@@ -1129,7 +1259,8 @@ def _analyze_impl(
         collect.append(problem)
 
     nodes: dict[str, Node] = {}
-    ports: dict[str, dict[str, PortDescriptor]] = {}
+    in_ports: dict[str, dict[str, PortDescriptor]] = {}
+    out_ports: dict[str, dict[str, PortDescriptor]] = {}
     for n in graph.nodes:
         if not n.node_id.strip() or n.node_id in nodes:
             _record(Problem("invalid", "节点标识为空或重复", node_id=n.node_id, field="node_id"))
@@ -1145,18 +1276,24 @@ def _analyze_impl(
             )
         nodes[n.node_id] = n
         try:
-            ports[n.node_id] = _ports_by_id(n)
+            n_in, n_out = _ports_by_id(n)
+            in_ports[n.node_id] = n_in
+            out_ports[n.node_id] = n_out
         except Rejected as exc:
             _record(exc.problem)
-            fallback_ports: dict[str, PortDescriptor] = {}
+            fb_in: dict[str, PortDescriptor] = {}
+            fb_out: dict[str, PortDescriptor] = {}
             for port in node_ports(n.config):
-                if port.port_id.strip() and port.port_id not in fallback_ports:
-                    fallback_ports[port.port_id] = port
-            ports[n.node_id] = fallback_ports
+                target_map = fb_in if port.direction == "in" else fb_out
+                if port.port_id.strip() and port.port_id not in target_map:
+                    target_map[port.port_id] = port
+            in_ports[n.node_id] = fb_in
+            out_ports[n.node_id] = fb_out
 
     incoming_by_port: dict[tuple[str, str], list[Edge]] = {}
     outgoing_by_port: dict[tuple[str, str], list[Edge]] = {}
     data_inputs: dict[str, list[InputBinding]] = {k: [] for k in nodes}
+    start_inputs: dict[str, list[InputBinding]] = {k: [] for k in nodes}
     parents: dict[str, list[str]] = {k: [] for k in nodes}
     children: dict[str, list[str]] = {k: [] for k in nodes}
     seen_edge_ids: set[str] = set()
@@ -1169,46 +1306,56 @@ def _analyze_impl(
             continue
         seen_edge_ids.add(e.edge_id)
 
-        source_port = ports[a].get(sp)
+        source_port = out_ports[a].get(sp)
         if source_port is None:
-            _record(
-                Problem(
-                    "invalid", "起点输出端口不存在", node_id=a, edge_id=e.edge_id, field="source_port_id", port_id=sp
+            if sp in in_ports[a]:
+                _record(
+                    Problem(
+                        "invalid",
+                        "连线起点必须是输出端口",
+                        node_id=a,
+                        edge_id=e.edge_id,
+                        field="source_port_id",
+                        port_id=sp,
+                    )
                 )
-            )
-            continue
-        if source_port.direction != "out":
-            _record(
-                Problem(
-                    "invalid",
-                    "连线起点必须是输出端口",
-                    node_id=a,
-                    edge_id=e.edge_id,
-                    field="source_port_id",
-                    port_id=sp,
+            else:
+                _record(
+                    Problem(
+                        "invalid",
+                        "起点输出端口不存在",
+                        node_id=a,
+                        edge_id=e.edge_id,
+                        field="source_port_id",
+                        port_id=sp,
+                    )
                 )
-            )
             continue
 
-        target_port = ports[b].get(tp)
+        target_port = in_ports[b].get(tp)
         if target_port is None:
-            _record(
-                Problem(
-                    "invalid", "终点输入端口不存在", node_id=b, edge_id=e.edge_id, field="target_port_id", port_id=tp
+            if tp in out_ports[b]:
+                _record(
+                    Problem(
+                        "invalid",
+                        "连线终点必须是输入端口",
+                        node_id=b,
+                        edge_id=e.edge_id,
+                        field="target_port_id",
+                        port_id=tp,
+                    )
                 )
-            )
-            continue
-        if target_port.direction != "in":
-            _record(
-                Problem(
-                    "invalid",
-                    "连线终点必须是输入端口",
-                    node_id=b,
-                    edge_id=e.edge_id,
-                    field="target_port_id",
-                    port_id=tp,
+            else:
+                _record(
+                    Problem(
+                        "invalid",
+                        "终点输入端口不存在",
+                        node_id=b,
+                        edge_id=e.edge_id,
+                        field="target_port_id",
+                        port_id=tp,
+                    )
                 )
-            )
             continue
 
         if source_port.edge_kind != e.kind or target_port.edge_kind != e.kind:
@@ -1232,6 +1379,12 @@ def _analyze_impl(
             if a not in parents[b]:
                 parents[b].append(a)
                 children[a].append(b)
+        else:
+            start_inputs[b].append(InputBinding(e.edge_id, a, sp, tp))
+            src_cfg = nodes[a].config
+            if (not isinstance(src_cfg, TriggerNode) or is_event_schedule(src_cfg.schedule)) and a not in parents[b]:
+                parents[b].append(a)
+                children[a].append(b)
 
     degree = {k: len(v) for k, v in parents.items()}
     queue = deque(k for k in nodes if not degree[k])
@@ -1240,10 +1393,12 @@ def _analyze_impl(
         k = queue.popleft()
         n = nodes[k]
         c = n.config
-        declared = ports[k]
+        declared_in = in_ports[k]
+        declared_out = out_ports[k]
         ins = data_inputs[k]
+        s_ins = start_inputs[k]
 
-        for port in declared.values():
+        for port in (*declared_in.values(), *declared_out.values()):
             connected = (
                 incoming_by_port.get((k, port.port_id), [])
                 if port.direction == "in"
@@ -1270,7 +1425,38 @@ def _analyze_impl(
                     )
                 )
 
-        if isinstance(c, SetNode):
+        start_scalars_list: list[ComputedFieldMeta] = []
+        start_has_order_event = False
+        start_has_unit_risk_event = False
+        for s_inp in s_ins:
+            src_node = nodes[s_inp.source_node_id]
+            if isinstance(src_node.config, TriggerNode):
+                if isinstance(src_node.config.schedule, OrderEventSchedule):
+                    start_has_order_event = True
+                if isinstance(src_node.config.schedule, UnitRiskEventSchedule):
+                    start_has_unit_risk_event = True
+            elif s_inp.source_node_id in steps:
+                src_port = steps[s_inp.source_node_id].output_port(s_inp.source_port_id)
+                start_scalars_list.extend(src_port.computed_fields)
+                if src_port.has_order_event:
+                    start_has_order_event = True
+                if src_port.has_unit_risk_event:
+                    start_has_unit_risk_event = True
+        start_scalars = deduplicate_computed_meta(tuple(start_scalars_list))
+        is_control_node = (isinstance(c, (ComputeNode, RouteNode)) and c.flow_mode == "control") or isinstance(
+            c, UnitRiskNode
+        )
+
+        prev_binding: InputBinding | None = None
+        prev_port: PortState | None = None
+        if is_control_node:
+            upstream = GraphCapabilities(
+                has_order_event=start_has_order_event,
+                has_unit_risk_event=start_has_unit_risk_event,
+                computed_fields=start_scalars,
+            )
+            out_caps = upstream
+        elif isinstance(c, SetNode):
             in_states = [steps[inp.source_node_id].output_port(inp.source_port_id) for inp in ins]
             if c.operation == "difference":
                 minuend_binding = next((inp for inp in ins if inp.target_port_id == "minuend"), None)
@@ -1293,8 +1479,19 @@ def _analyze_impl(
                 upstream = _port_capabilities(prev_port)
             else:
                 prev_port = None
-                upstream = GraphCapabilities()
+                upstream = GraphCapabilities(
+                    has_order_event=start_has_order_event,
+                    has_unit_risk_event=start_has_unit_risk_event,
+                    computed_fields=start_scalars,
+                )
             out_caps = node_output_capabilities(n, upstream)
+            if prev_binding is None and (start_scalars or start_has_order_event or start_has_unit_risk_event):
+                out_caps = replace(
+                    out_caps,
+                    computed_fields=deduplicate_computed_meta((*start_scalars, *out_caps.computed_fields)),
+                    has_order_event=out_caps.has_order_event or start_has_order_event,
+                    has_unit_risk_event=out_caps.has_unit_risk_event or start_has_unit_risk_event,
+                )
 
         has_holdings = out_caps.has_units
         holding_unit_ids = out_caps.holding_unit_ids
@@ -1302,6 +1499,7 @@ def _analyze_impl(
         has_strategy_hit_count = out_caps.has_source
         has_watchlist = out_caps.has_watchlist
         has_order_event = out_caps.has_order_event
+        has_unit_risk_event = out_caps.has_unit_risk_event
         computed_fields = out_caps.computed_fields
         ranked, scored = out_caps.ranked, out_caps.scored
         trade_eligibility: TradeEligibility = "eligible"
@@ -1366,15 +1564,16 @@ def _analyze_impl(
                 if prev_binding is not None and prev_port is not None:
                     trade_eligibility = prev_port.trade_eligibility
                     rank_data_backed = prev_port.rank_data_backed
-                    target_port = declared[prev_binding.target_port_id]
+                    target_port = declared_in[prev_binding.target_port_id]
                 else:
-                    target_port = next(iter(declared.values()))
+                    target_port = next(iter(declared_in.values()), None) or next(iter(declared_out.values()))
                 if isinstance(c, ComputeNode):
                     if not c.fields:
                         invalid("计算节点至少需要定义一个命名字段或公式输出", "fields", k)
                     node_display = n.name.strip() or f"计算 {k[:6]}"
                     emitted_names: set[str] = set()
                     progressive_fields: list[ComputedFieldMeta] = list(upstream.computed_fields)
+                    scalar_names_so_far: set[str] = {m.name for m in progressive_fields if m.is_scalar}
                     for item in c.fields:
                         if isinstance(item, ComputedField):
                             field_name = item.name.strip()
@@ -1392,17 +1591,27 @@ def _analyze_impl(
                                 has_strategy_hit_count=has_strategy_hit_count,
                                 has_watchlist=has_watchlist,
                                 has_order_event=has_order_event,
+                                has_unit_risk_event=has_unit_risk_event,
                                 computed_fields=tuple(progressive_fields),
                                 local_node_id=k,
                                 signal_outputs=signal_outputs,
                                 allow_signal=True,
+                                control_flow=is_control_node,
+                                known_global_uses=known_global_uses,
                             )
                             emitted_names.add(field_name)
                             is_real = _operand_is_real(
                                 item.value, rank_data_backed, constant_uses, tuple(progressive_fields)
                             )
+                            is_scalar = is_control_node or is_scalar_value_spec(
+                                item.value, scalar_names_so_far, known_global_uses=known_global_uses or frozenset()
+                            )
+                            if is_scalar:
+                                scalar_names_so_far.add(field_name)
                             progressive_fields.append(
-                                ComputedFieldMeta(k, node_display, field_name, item.unit, data_backed=is_real)
+                                ComputedFieldMeta(
+                                    k, node_display, field_name, item.unit, data_backed=is_real, is_scalar=is_scalar
+                                )
                             )
                         else:
                             if item.use.security is not None and not is_market_reference(item.use.security):
@@ -1413,6 +1622,17 @@ def _analyze_impl(
                                 )
                             if not item.use.formula_id.strip():
                                 invalid("多输出公式绑定须选择公式", "fields", k)
+                            if (
+                                is_control_node
+                                and item.use.security is None
+                                and known_global_uses is not None
+                                and dump(item.use) not in known_global_uses
+                            ):
+                                invalid(
+                                    "纯控制流节点引用依赖证券行情的公式时必须指定参考证券或指数",
+                                    "security",
+                                    k,
+                                )
                             if not item.use.outputs or len(set(item.use.outputs)) != len(item.use.outputs):
                                 invalid("多输出公式绑定须选择至少一个且不重复的命名输出", "fields", k)
                             for param_val in item.use.parameters.values():
@@ -1426,10 +1646,13 @@ def _analyze_impl(
                                     has_strategy_hit_count=has_strategy_hit_count,
                                     has_watchlist=has_watchlist,
                                     has_order_event=has_order_event,
+                                    has_unit_risk_event=has_unit_risk_event,
                                     computed_fields=tuple(progressive_fields),
                                     local_node_id=k,
                                     signal_outputs=signal_outputs,
                                     allow_signal=False,
+                                    control_flow=is_control_node,
+                                    known_global_uses=known_global_uses,
                                 )
                             _validate_fallback(
                                 item.fallback,
@@ -1441,13 +1664,22 @@ def _analyze_impl(
                                 has_strategy_hit_count=has_strategy_hit_count,
                                 has_watchlist=has_watchlist,
                                 has_order_event=has_order_event,
+                                has_unit_risk_event=has_unit_risk_event,
                                 computed_fields=tuple(progressive_fields),
                                 local_node_id=k,
                                 signal_outputs=signal_outputs,
+                                control_flow=is_control_node,
+                                known_global_uses=known_global_uses,
                             )
                             use_key = dump(item.use)
                             const_outs = constant_outputs.get(use_key, ())
                             all_const = use_key in constant_uses
+                            is_scalar = (
+                                is_control_node
+                                or item.use.security is not None
+                                or all_const
+                                or (known_global_uses is not None and use_key in known_global_uses)
+                            )
                             for out_name in item.use.outputs:
                                 field_name = item.aliases.get(out_name, out_name).strip()
                                 if (
@@ -1460,15 +1692,27 @@ def _analyze_impl(
                                     invalid(f"同一计算节点内字段名「{field_name}」不能重复", "fields", k)
                                 emitted_names.add(field_name)
                                 is_real = not (all_const or out_name in const_outs)
+                                if is_scalar:
+                                    scalar_names_so_far.add(field_name)
                                 progressive_fields.append(
-                                    ComputedFieldMeta(k, node_display, field_name, "number", data_backed=is_real)
+                                    ComputedFieldMeta(
+                                        k, node_display, field_name, "number", data_backed=is_real, is_scalar=is_scalar
+                                    )
                                 )
                     computed_fields = deduplicate_computed_meta(tuple(progressive_fields))
                 elif isinstance(c, RouteNode):
                     if c.unit_ids and (
-                        len(c.unit_ids) != len(set(c.unit_ids)) or any(not u.strip() for u in c.unit_ids)
+                        is_control_node
+                        or len(c.unit_ids) != len(set(c.unit_ids))
+                        or any(not u.strip() for u in c.unit_ids)
                     ):
-                        invalid("筛选指定的交易单元不能重复或为空", "unit_ids", k)
+                        invalid(
+                            "纯控制流条件分流不支持按单元拆分成员"
+                            if is_control_node
+                            else "筛选指定的交易单元不能重复或为空",
+                            "unit_ids",
+                            k,
+                        )
                     if c.unit_ids:
                         holding_unit_ids = frozenset(c.unit_ids)
                     route_has_unit_scope = has_holdings or bool(holding_unit_ids)
@@ -1502,9 +1746,12 @@ def _analyze_impl(
                             has_strategy_hit_count=has_strategy_hit_count,
                             has_watchlist=has_watchlist,
                             has_order_event=has_order_event,
+                            has_unit_risk_event=has_unit_risk_event,
                             computed_fields=computed_fields,
                             has_unit_scope=route_has_unit_scope,
                             signal_outputs=signal_outputs,
+                            control_flow=is_control_node,
+                            known_global_uses=known_global_uses,
                         )
                         lifts_match = _rule_lifts_match(
                             rule, rank_data_backed, constant_uses, constant_outputs, computed_fields
@@ -1540,6 +1787,7 @@ def _analyze_impl(
                             has_strategy_hit_count=has_strategy_hit_count,
                             has_watchlist=has_watchlist,
                             has_order_event=has_order_event,
+                            has_unit_risk_event=has_unit_risk_event,
                             computed_fields=computed_fields,
                             signal_outputs=signal_outputs,
                             allow_signal=True,
@@ -1605,9 +1853,9 @@ def _analyze_impl(
                         invalid("调仓节点不支持当前数量方式", "sizing", k)
 
                     val_spec = s.value
-                    if s.mode in ("all", "remaining_quota"):
+                    if s.mode == "all":
                         if val_spec is not None:
-                            invalid("全部卖出与按剩余名额分配无需填写数值", "sizing", k)
+                            invalid("全部卖出无需填写数值", "sizing", k)
                     else:
                         if val_spec is None:
                             invalid("请填写交易数量、金额或比例", "sizing", k)
@@ -1621,6 +1869,7 @@ def _analyze_impl(
                             has_strategy_hit_count=has_strategy_hit_count,
                             has_watchlist=has_watchlist,
                             has_order_event=has_order_event,
+                            has_unit_risk_event=has_unit_risk_event,
                             computed_fields=computed_fields,
                             has_unit_scope=trade_has_unit_scope,
                             signal_outputs=signal_outputs,
@@ -1635,7 +1884,6 @@ def _analyze_impl(
                             elif s.mode == "fixed_amount" and v <= 0:
                                 invalid("固定金额须大于 0", "sizing", k)
                             elif s.mode in (
-                                "available_cash_pct",
                                 "total_assets_pct",
                                 "equal_batch",
                                 "position_pct",
@@ -1666,6 +1914,7 @@ def _analyze_impl(
                             has_strategy_hit_count=has_strategy_hit_count,
                             has_watchlist=has_watchlist,
                             has_order_event=has_order_event,
+                            has_unit_risk_event=has_unit_risk_event,
                             computed_fields=computed_fields,
                             has_unit_scope=trade_has_unit_scope,
                             signal_outputs=signal_outputs,
@@ -1787,9 +2036,43 @@ def _analyze_impl(
                         or any(not u.strip() for u in c.unit_ids)
                     ):
                         invalid("须明确选择不同的交易单元", "unit_ids", k)
+                elif isinstance(c, UnitRiskNode):
+                    if (
+                        not c.unit_ids
+                        or len(c.unit_ids) != len(set(c.unit_ids))
+                        or any(not u.strip() for u in c.unit_ids)
+                    ):
+                        invalid("须明确选择不同的交易单元", "unit_ids", k)
+                    if c.trading_mode not in TRADING_MODE_STRICTNESS:
+                        invalid("目标交易模式无效", "trading_mode", k)
+                    if c.validity not in ("trading_day", "permanent"):
+                        invalid("约束有效期无效", "validity", k)
+                    if c.total_position_pct is not None:
+                        _validate_operand(
+                            c.total_position_pct,
+                            k,
+                            None,
+                            ranked=False,
+                            scored=False,
+                            has_holdings=False,
+                            has_strategy_hit_count=False,
+                            has_watchlist=False,
+                            has_order_event=has_order_event,
+                            has_unit_risk_event=has_unit_risk_event,
+                            computed_fields=computed_fields,
+                            signal_outputs=signal_outputs,
+                            allow_signal=False,
+                            control_flow=True,
+                            known_global_uses=known_global_uses,
+                        )
+                        if isinstance(c.total_position_pct, ConstantValue):
+                            v = c.total_position_pct.value
+                            if isinstance(v, bool) or not isfinite(v) or v <= 0 or v > 1:
+                                invalid("总仓位上限须在 0% 到 100% 之间（不含 0%）", "total_position_pct", k)
         except Rejected as exc:
             _record(exc.problem)
 
+        scalar_computed = tuple(m for m in computed_fields if m.is_scalar)
         context: Context = "position" if (has_holdings or bool(holding_unit_ids)) else "candidate"
         output_ports = tuple(
             PortState(
@@ -1806,11 +2089,11 @@ def _analyze_impl(
                 source_strategies=source_strategies if port.edge_kind == "data" else frozenset(),
                 has_strategy_hit_count=has_strategy_hit_count if port.edge_kind == "data" else False,
                 has_watchlist=has_watchlist if port.edge_kind == "data" else False,
-                has_order_event=has_order_event if port.edge_kind == "data" else False,
-                computed_fields=computed_fields if port.edge_kind == "data" else (),
+                has_order_event=has_order_event if port.edge_kind == "data" else start_has_order_event,
+                has_unit_risk_event=(has_unit_risk_event if port.edge_kind == "data" else start_has_unit_risk_event),
+                computed_fields=computed_fields if port.edge_kind == "data" else scalar_computed,
             )
-            for port in declared.values()
-            if port.direction == "out"
+            for port in declared_out.values()
         )
         steps[k] = Step(
             n,
@@ -1826,7 +2109,10 @@ def _analyze_impl(
             has_strategy_hit_count=has_strategy_hit_count,
             has_watchlist=has_watchlist,
             has_order_event=has_order_event,
+            has_unit_risk_event=has_unit_risk_event,
             computed_fields=computed_fields,
+            start_inputs=tuple(s_ins),
+            start_computed_fields=scalar_computed,
         )
         for child in children[k]:
             degree[child] -= 1

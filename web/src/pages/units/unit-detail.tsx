@@ -1,22 +1,35 @@
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import {
   Archive,
   ArrowDownToLine,
   ArrowUpFromLine,
   Check,
   Edit3,
+  Lock,
+  LockOpen,
   MoreHorizontal,
   PackageOpen,
   RefreshCw,
   Search,
+  ShieldAlert,
   X,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { ACCOUNT_TOPICS, RESOURCE_TOPICS, queryKeys } from "@/api/queries";
-import { api, type ReservationStatus, type Unit, type UnitConfig, type UnitConfigInput } from "@/api/resources";
+import {
+  api,
+  type ReservationStatus,
+  type SetUnitRiskOverride,
+  type TradingMode,
+  type Unit,
+  type UnitConfig,
+  type UnitConfigInput,
+} from "@/api/resources";
 import { EnvironmentPill } from "@/components/environment-pill";
 import { SecurityLabel, securityText } from "@/components/security-label";
+import { Checkbox } from "@/components/ui/checkbox";
 import { CountBadge } from "@/components/ui/count-badge";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -60,9 +73,13 @@ import { SimulationPanel } from "./simulation-panel";
 import {
   Field,
   Figure,
+  RISK_VALIDITY_LABEL,
+  TRADING_MODE_META,
   Table,
   TableSkeleton,
+  formatPctValue,
   formatSinglePositionPct,
+  formatTotalPositionCap,
   type BasicQuery,
   type Unassigned,
 } from "./shared";
@@ -135,13 +152,14 @@ function ConfigForm({
   onCancel?: () => void;
 }) {
   const base = initial ?? copyFrom?.config;
-  const initialPctText =
-    base?.max_single_position_pct != null && Number.isFinite(Number(base.max_single_position_pct))
-      ? String(Number((Number(base.max_single_position_pct) * 100).toFixed(2)))
-      : "";
+  const toPctText = (raw: string | number | null | undefined) =>
+    raw != null && Number.isFinite(Number(raw)) ? String(Number((Number(raw) * 100).toFixed(2))) : "";
   const [name, setName] = useState(copyFrom ? copyFrom.config.name + " 副本" : initial?.name ?? "");
   const [max, setMax] = useState(String(base?.max_holdings ?? 5));
-  const [maxPctText, setMaxPctText] = useState(initialPctText);
+  const [maxPctText, setMaxPctText] = useState(toPctText(base?.max_single_position_pct));
+  const [maxTotalPctText, setMaxTotalPctText] = useState(toPctText(base?.max_total_position_pct ?? "1") || "100");
+  const [defaultMode, setDefaultMode] = useState<TradingMode>(base?.default_trading_mode ?? "allow_all");
+  const [defaultTotalPctText, setDefaultTotalPctText] = useState(toPctText(base?.default_total_position_pct));
   const [environment, setEnvironment] = useState<Unit["environment"] | "">("");
   const [cash, setCash] = useState("1000000");
   const save = useAction(async (config: UnitConfigInput) => {
@@ -157,14 +175,33 @@ function ConfigForm({
   const parsedPct = trimmedPct === "" ? null : Number(trimmedPct);
   const pctValid = parsedPct === null || (Number.isFinite(parsedPct) && parsedPct > 0 && parsedPct <= 100);
   const normalizedPct = parsedPct === null ? null : String(Number((parsedPct / 100).toFixed(4)));
-  const valid = name.trim() !== "" && Number.isInteger(maxN) && maxN >= 1 && pctValid;
+
+  const trimmedMaxTotal = maxTotalPctText.trim();
+  const parsedMaxTotal = trimmedMaxTotal === "" ? Number.NaN : Number(trimmedMaxTotal);
+  const maxTotalValid = Number.isFinite(parsedMaxTotal) && parsedMaxTotal > 0 && parsedMaxTotal <= 100;
+  const normalizedMaxTotal = maxTotalValid ? String(Number((parsedMaxTotal / 100).toFixed(4))) : "1";
+
+  const trimmedDefaultTotal = defaultTotalPctText.trim();
+  const parsedDefaultTotal = trimmedDefaultTotal === "" ? null : Number(trimmedDefaultTotal);
+  const defaultTotalValid =
+    parsedDefaultTotal === null ||
+    (Number.isFinite(parsedDefaultTotal) && parsedDefaultTotal > 0 && parsedDefaultTotal <= (maxTotalValid ? parsedMaxTotal : 100));
+  const normalizedDefaultTotal = parsedDefaultTotal === null ? null : String(Number((parsedDefaultTotal / 100).toFixed(4)));
+
+  const valid = name.trim() !== "" && Number.isInteger(maxN) && maxN >= 1 && pctValid && maxTotalValid && defaultTotalValid;
   const initialNormalizedPct =
     initial?.max_single_position_pct != null ? String(Number(initial.max_single_position_pct)) : null;
+  const initialMaxTotal = initial ? String(Number(initial.max_total_position_pct)) : "1";
+  const initialDefaultTotal =
+    initial?.default_total_position_pct != null ? String(Number(initial.default_total_position_pct)) : null;
   const dirty =
     !initial ||
     name.trim() !== initial.name ||
     maxN !== initial.max_holdings ||
-    normalizedPct !== initialNormalizedPct;
+    normalizedPct !== initialNormalizedPct ||
+    normalizedMaxTotal !== initialMaxTotal ||
+    defaultMode !== initial.default_trading_mode ||
+    normalizedDefaultTotal !== initialDefaultTotal;
 
   return (
     <form
@@ -175,6 +212,9 @@ function ConfigForm({
           name: name.trim(),
           max_holdings: maxN,
           max_single_position_pct: normalizedPct,
+          max_total_position_pct: normalizedMaxTotal,
+          default_trading_mode: defaultMode,
+          default_total_position_pct: normalizedDefaultTotal,
         });
         if (unit) onDone(unit);
       }}
@@ -215,22 +255,72 @@ function ConfigForm({
         </Field>
       </div>
 
-      <Field label="单股最大仓位上限（%，选填）">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <Field label="单股最大仓位上限（%，选填）">
+          <Input
+            aria-label="单股最大仓位上限"
+            inputMode="decimal"
+            disabled={!!copyFrom}
+            value={maxPctText}
+            onChange={(e) => setMaxPctText(e.target.value)}
+            placeholder="留空表示不限，例如 30"
+            className="font-mono"
+          />
+        </Field>
+        <Field label="最大总仓位上限（%）">
+          <Input
+            aria-label="最大总仓位上限"
+            inputMode="decimal"
+            disabled={!!copyFrom}
+            value={maxTotalPctText}
+            onChange={(e) => setMaxTotalPctText(e.target.value)}
+            placeholder="例如 80 或 100"
+            className="font-mono"
+          />
+        </Field>
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <span className="text-2xs text-faint">日初默认交易模式</span>
+        <RadioGroup
+          aria-label="日初默认交易模式"
+          value={defaultMode}
+          onValueChange={(next) => {
+            if (next === "allow_all" || next === "reduce_only" || next === "paused") {
+              setDefaultMode(next);
+            }
+          }}
+          className="grid grid-cols-3 gap-2"
+        >
+          {(["allow_all", "reduce_only", "paused"] as const).map((mode) => (
+            <RadioGroupItem
+              key={mode}
+              value={mode}
+              disabled={!!copyFrom}
+              className="flex items-center justify-center rounded-md border px-2 py-2 text-2xs font-medium data-checked:border-primary data-checked:bg-muted data-checked:text-foreground"
+            >
+              {TRADING_MODE_META[mode].label}
+            </RadioGroupItem>
+          ))}
+        </RadioGroup>
+      </div>
+
+      <Field label="日初默认总仓位上限（%，选填）">
         <Input
-          aria-label="单股最大仓位上限"
+          aria-label="日初默认总仓位上限"
           inputMode="decimal"
           disabled={!!copyFrom}
-          value={maxPctText}
-          onChange={(e) => setMaxPctText(e.target.value)}
-          placeholder="留空表示不限，例如 30 表示 30%"
+          value={defaultTotalPctText}
+          onChange={(e) => setDefaultTotalPctText(e.target.value)}
+          placeholder="留空表示沿用最大总仓位上限"
           className="font-mono"
         />
-        <p className="text-2xs text-faint">仅约束主动增持；资金分配方式在工作流的交易节点内设置。</p>
+        <p className="text-2xs text-faint">跨交易日自动清除盘中锁定与仅当日约束，回落至日初默认状态。</p>
       </Field>
 
-      {!valid && (name !== "" || max !== "" || trimmedPct !== "") && (
+      {!valid && (name !== "" || max !== "" || trimmedPct !== "" || trimmedMaxTotal !== "" || trimmedDefaultTotal !== "") && (
         <p className="text-2xs text-body">
-          单元名称不能为空，持股名额上限需为大于等于 1 的整数，单股最大仓位需留空或填 0 到 100 之间的数值。
+          请填写有效名称、大于等于 1 的持股名额、0 到 100 的最大总仓位上限，且日初默认总仓位不超过最大总仓位上限。
         </p>
       )}
 
@@ -292,8 +382,11 @@ export function UnitDetail({
     }),
   );
   const archive = useAction(api.archiveUnit);
+  const clearOverride = useAction(api.clearUnitRiskOverride);
+  const clearConstraint = useAction(api.clearUnitRiskConstraint);
 
   const [editOpen, setEditOpen] = useState(false);
+  const [riskOpen, setRiskOpen] = useState(false);
   const [returnOpen, setReturnOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [posSearch, setPosSearch] = useState("");
@@ -334,6 +427,11 @@ export function UnitDetail({
       reservationsView.visible && reservations,
     );
 
+  const modeMeta = TRADING_MODE_META[unit.effective_trading_mode];
+  const metrics = unit.risk_metrics;
+  const isOverweight = metrics?.overweight_pct != null && isPositiveDecimal(metrics.overweight_pct);
+  const defaultCapDisplay = unit.config.default_total_position_pct ?? unit.config.max_total_position_pct;
+
   return (
     <div className="flex min-w-0 flex-none flex-col gap-4">
       <Card className="overflow-hidden">
@@ -342,16 +440,29 @@ export function UnitDetail({
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="truncate text-lg font-semibold">{unit.config.name}</h2>
               <EnvironmentPill environment={unit.environment} full />
+              <Badge tone={modeMeta.tone}>{modeMeta.label}</Badge>
+              {unit.manual_override?.locked_today && (
+                <Badge tone="live" dot>
+                  <Lock className="size-3" />
+                  当日锁定
+                </Badge>
+              )}
               <CopyableId value={id} prefix="U-" label="单元编号" />
               {unit.archived && <Badge>已归档</Badge>}
               {!!unit.blockers.length && <Badge tone="warn">受阻</Badge>}
             </div>
             <p className="mt-1 flex flex-wrap items-center gap-1.5 text-2xs text-faint">
+              <Tip content="永久总仓位硬顶；盘中覆写与工作流约束均不能突破此上限。">
+                <span className="cursor-default rounded bg-overlay/[.04] px-1.5 py-0.5 font-medium text-muted-foreground">
+                  {formatTotalPositionCap(unit.config.max_total_position_pct)}
+                </span>
+              </Tip>
               <Tip content="单股最大仓位上限仅约束主动买入或加仓；资金分配在交易节点设置。">
                 <span className="cursor-default rounded bg-overlay/[.04] px-1.5 py-0.5 font-medium text-muted-foreground">
                   {formatSinglePositionPct(unit.config.max_single_position_pct)}
                 </span>
               </Tip>
+              <span>· 日初 {TRADING_MODE_META[unit.config.default_trading_mode].label} / {formatPctValue(defaultCapDisplay)}</span>
               <span>· 最多持有 {max} 只</span>
               <span>· 剩余 {freeSlots} 个名额</span>
             </p>
@@ -360,6 +471,10 @@ export function UnitDetail({
           {onCopy && <Button size="sm" variant="secondary" onClick={onCopy}>复制单元</Button>}
           {!unit.archived && (
             <div className="flex flex-none flex-wrap items-center gap-2">
+              <Button size="sm" variant="secondary" onClick={() => setRiskOpen(true)}>
+                <ShieldAlert />
+                调整风控
+              </Button>
               {unit.environment === "live" && (
                 <>
                   <Button size="sm" variant="secondary" onClick={onOpenAllocate}>
@@ -441,6 +556,121 @@ export function UnitDetail({
           </div>
         </div>
 
+        <div className="grid grid-cols-2 border-t border-border-soft bg-inset/20 sm:grid-cols-5 [&>div]:px-[18px] [&>div]:py-2.5 [&>div+div]:border-l [&>div+div]:border-border-soft">
+          <Figure label="生效总仓位上限" value={formatPctValue(unit.effective_total_position_pct)} />
+          <Figure label="当前总仓位" value={formatPctValue(metrics?.current_position_pct)} />
+          <Figure label="含在途总仓位" value={formatPctValue(metrics?.position_with_open_orders_pct)} />
+          <Figure
+            label="可增持预算"
+            value={metrics?.incrementable_budget != null ? yuan(metrics.incrementable_budget) : "—"}
+            unit={metrics?.incrementable_budget != null ? "元" : undefined}
+          />
+          <Figure
+            label="超仓比例"
+            value={formatPctValue(metrics?.overweight_pct)}
+            emphasis={isOverweight ? "info" : undefined}
+          />
+        </div>
+
+        {metrics?.valuation_reason && (
+          <Banner tone="warn" variant="strip" className="border-t border-b-0 border-border-soft px-[18px] py-2">
+            <span className="font-semibold">估值不完整：</span>
+            <span className="text-body">{metrics.valuation_reason}</span>
+          </Banner>
+        )}
+
+        {unit.manual_override && (
+          <Banner tone="info" variant="strip" className="flex flex-wrap items-center justify-between gap-2 border-t border-b-0 border-border-soft px-[18px] py-2">
+            <div className="min-w-0 text-body">
+              <span className="font-semibold">
+                {unit.manual_override.locked_today ? "当日人工锁定：" : "当日人工覆写："}
+              </span>
+              <span>
+                {unit.manual_override.trading_mode ? TRADING_MODE_META[unit.manual_override.trading_mode].label : "沿用默认模式"}
+                {" · "}
+                {unit.manual_override.total_position_pct != null
+                  ? `上限 ${formatPctValue(unit.manual_override.total_position_pct)}`
+                  : "沿用默认上限"}
+                {unit.manual_override.note ? ` · ${unit.manual_override.note}` : ""}
+              </span>
+            </div>
+            {!unit.archived && (
+              <Button
+                size="sm"
+                variant="secondary"
+                pending={clearOverride.pending}
+                onClick={async () => {
+                  if (await clearOverride.run(id)) {
+                    toast.success("已解除当日人工锁定", unit.config.name);
+                    onChanged();
+                  }
+                }}
+              >
+                <LockOpen />
+                解除当日锁定
+              </Button>
+            )}
+          </Banner>
+        )}
+
+        {unit.risk_constraints.length > 0 && (
+          <div className="border-t border-border-soft px-[18px] py-2.5 text-2xs">
+            <div className="mb-1.5 font-medium text-muted-foreground">生效的工作流风控约束</div>
+            <ul className="flex flex-col gap-1.5">
+              {unit.risk_constraints.map((c) => (
+                <li
+                  key={`${c.workflow_id}-${c.entry_id}`}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border-soft bg-inset/35 px-2.5 py-1.5"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge tone={TRADING_MODE_META[c.trading_mode].tone}>
+                      {TRADING_MODE_META[c.trading_mode].label}
+                    </Badge>
+                    <span className="font-mono text-body">
+                      {c.total_position_pct != null ? `上限 ${formatPctValue(c.total_position_pct)}` : "不收紧上限"}
+                    </span>
+                    <Badge>{RISK_VALIDITY_LABEL[c.validity]}</Badge>
+                    <span className="text-faint">{c.label || `${c.workflow_id} / ${c.entry_id}`}</span>
+                    {c.run_id ? (
+                      <Link
+                        to="/workflows/$workflowId/runs/$runId"
+                        params={{ workflowId: c.workflow_id, runId: c.run_id }}
+                        className="text-2xs font-medium text-primary hover:underline"
+                      >
+                        追溯轮次
+                      </Link>
+                    ) : (
+                      <Link
+                        to="/workflows/$workflowId"
+                        params={{ workflowId: c.workflow_id }}
+                        className="text-2xs font-medium text-muted-foreground hover:text-foreground hover:underline"
+                      >
+                        查看工作流
+                      </Link>
+                    )}
+                  </div>
+                  {!unit.archived && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-6 px-2 text-2xs"
+                      pending={clearConstraint.pending}
+                      onClick={async () => {
+                        if (await clearConstraint.run(id, c.workflow_id, c.entry_id)) {
+                          toast.success("已移除风控约束", c.label || c.workflow_id);
+                          onChanged();
+                        }
+                      }}
+                    >
+                      移除
+                    </Button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
         {!!unit.blockers.length && (
           <Banner tone="warn" variant="strip" className="border-t border-b-0 border-border-soft px-[18px] py-2">
             <span className="font-semibold">单元受阻：</span>
@@ -448,7 +678,9 @@ export function UnitDetail({
           </Banner>
         )}
 
-        {archive.error && <ErrorBanner error={archive.error} className="mx-[18px] mb-3" />}
+        {(archive.error || clearOverride.error || clearConstraint.error) && (
+          <ErrorBanner error={archive.error ?? clearOverride.error ?? clearConstraint.error} className="mx-[18px] mb-3" />
+        )}
       </Card>
 
       {unit.cycle_id && (
@@ -724,6 +956,16 @@ export function UnitDetail({
         </Card>
       </div>
 
+      <UnitRiskDialog
+        open={riskOpen}
+        onOpenChange={setRiskOpen}
+        unit={unit}
+        onDone={(saved) => {
+          onChanged();
+          toast.success("风控状态已更新", `${saved.config.name} · ${TRADING_MODE_META[saved.effective_trading_mode].label}`);
+        }}
+      />
+
       <UnitConfigDialog
         open={editOpen}
         onOpenChange={setEditOpen}
@@ -788,6 +1030,146 @@ export function UnitDetail({
         }}
       />
     </div>
+  );
+}
+
+function UnitRiskDialog({
+  open,
+  onOpenChange,
+  unit,
+  onDone,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  unit: Unit;
+  onDone: (saved: Unit) => void;
+}) {
+  const toPctText = (raw: string | number | null | undefined) =>
+    raw != null && Number.isFinite(Number(raw)) ? String(Number((Number(raw) * 100).toFixed(2))) : "";
+  const [mode, setMode] = useState<TradingMode>(
+    unit.manual_override?.trading_mode ?? unit.effective_trading_mode,
+  );
+  const [capText, setCapText] = useState(
+    toPctText(unit.manual_override?.total_position_pct ?? unit.effective_total_position_pct),
+  );
+  const [lockedToday, setLockedToday] = useState(unit.manual_override?.locked_today ?? true);
+  const [note, setNote] = useState(unit.manual_override?.note ?? "");
+  const submit = useAction((body: SetUnitRiskOverride) => api.setUnitRisk(unit.unit_id, body));
+
+  const handleOpenChange = (next: boolean) => {
+    if (next) {
+      setMode(unit.manual_override?.trading_mode ?? unit.effective_trading_mode);
+      setCapText(toPctText(unit.manual_override?.total_position_pct ?? unit.effective_total_position_pct));
+      setLockedToday(unit.manual_override?.locked_today ?? true);
+      setNote(unit.manual_override?.note ?? "");
+      submit.reset();
+    }
+    onOpenChange(next);
+  };
+
+  const trimmedCap = capText.trim();
+  const parsedCap = trimmedCap === "" ? null : Number(trimmedCap);
+  const capValid = parsedCap === null || (Number.isFinite(parsedCap) && parsedCap > 0 && parsedCap <= 100);
+  const normalizedCap = parsedCap === null ? null : String(Number((parsedCap / 100).toFixed(4)));
+  const hardCapPct = Number((Number(unit.config.max_total_position_pct) * 100).toFixed(2));
+
+  return (
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>调整风控状态 · {unit.config.name}</DialogTitle>
+          <DialogDescription>
+            盘中人工设定默认锁定至当日收盘（屏蔽工作流控仓覆盖，次交易日自动解除）；总仓位上限受永久硬顶（{hardCapPct}%）封顶。
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          className="flex flex-col gap-3.5"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!capValid || submit.pending) return;
+            const saved = await submit.run({
+              trading_mode: mode,
+              total_position_pct: normalizedCap,
+              locked_today: lockedToday,
+              note: note.trim(),
+            });
+            if (saved) {
+              onOpenChange(false);
+              onDone(saved);
+            }
+          }}
+        >
+          <div className="flex flex-col gap-1.5">
+            <span className="text-2xs text-faint">交易模式</span>
+            <RadioGroup
+              aria-label="人工交易模式"
+              value={mode}
+              onValueChange={(next) => {
+                if (next === "allow_all" || next === "reduce_only" || next === "paused") {
+                  setMode(next);
+                }
+              }}
+              className="grid grid-cols-3 gap-2"
+            >
+              {(["allow_all", "reduce_only", "paused"] as const).map((item) => (
+                <RadioGroupItem
+                  key={item}
+                  value={item}
+                  className="flex items-center justify-center rounded-md border px-2 py-2 text-2xs font-medium data-checked:border-primary data-checked:bg-muted data-checked:text-foreground"
+                >
+                  {TRADING_MODE_META[item].label}
+                </RadioGroupItem>
+              ))}
+            </RadioGroup>
+          </div>
+
+          <Field label="总仓位上限（%，留空沿用日初默认）">
+            <Input
+              aria-label="人工总仓位上限"
+              inputMode="decimal"
+              value={capText}
+              onChange={(e) => setCapText(e.target.value)}
+              placeholder={`1–100（生效时受 ${hardCapPct}% 封顶）`}
+              className="font-mono"
+            />
+          </Field>
+
+          <Label className="flex cursor-pointer items-center gap-2 text-xs font-normal text-body">
+            <Checkbox
+              aria-label="锁定至当日收盘"
+              checked={lockedToday}
+              onCheckedChange={(checked) => setLockedToday(checked === true)}
+            />
+            <span>锁定至当日收盘（屏蔽工作流自动控仓）</span>
+          </Label>
+
+          <Field label="备注（选填）">
+            <Input
+              aria-label="风控备注"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="如 盘中风控减仓"
+            />
+          </Field>
+
+          {!capValid && (
+            <Banner tone="fail" variant="inline">
+              总仓位上限须留空或填 0 到 100 之间的数值
+            </Banner>
+          )}
+          {submit.error && <ErrorBanner error={submit.error} />}
+
+          <DialogFooter>
+            <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+              取消
+            </Button>
+            <Button type="submit" variant="primary" disabled={!capValid} pending={submit.pending} pendingText="保存中…">
+              保存风控
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 

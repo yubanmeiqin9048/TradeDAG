@@ -1,34 +1,114 @@
 from __future__ import annotations
 
+import json
 from collections import Counter
 from collections.abc import Mapping
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from contracts.formulas import FieldNamespace, ValueUnit
+from pydantic_core import to_jsonable_python
+
+from contracts.common import Rejected
+from contracts.data import InputSpec
+from contracts.formulas import (
+    ConstantValue,
+    Dependencies,
+    ExpressionValue,
+    FieldNamespace,
+    FieldRefValue,
+    FormulaOutputValue,
+    SetStatValue,
+    ValueSpec,
+    ValueUnit,
+)
 from contracts.workflows import (
     CancelNode,
     ComputedField,
     ComputedFormulaOutputs,
     ComputeNode,
+    Edge,
     Graph,
     Node,
     OpenOrdersNode,
     OrderEventSchedule,
     PositionsNode,
     RouteNode,
+    SecuritiesNode,
     SetNode,
     SortNode,
     SourceNode,
     TradeNode,
     TriggerNode,
+    UnitRiskEventSchedule,
+    UnitRiskNode,
     WatchlistEventSchedule,
     WatchlistNode,
 )
 from factors.language import POSITION
+from factors.validation import Selection, compile_expression
+
+DEFAULT_EXPRESSION_INPUT_SPEC = InputSpec("day", "none", False, 120)
+
+
+def dump(value: object) -> str:
+    """
+    为公式引用等结构生成确定性 JSON 规范键，用于单轮内去重查找快照与静态校验对齐。
+
+    :param value: 待规范化的合同数据对象。
+    :return: 按键排序且不含 NaN 的紧凑 JSON 字符串。
+    """
+    return json.dumps(
+        to_jsonable_python(value), ensure_ascii=False, sort_keys=True, allow_nan=False, separators=(",", ":")
+    )
+
+
+def expression_uses_stock_data(sel: Selection) -> bool:
+    """
+    判断编译后的表达式是否依赖单只证券行情、财务、持仓或代码级运算。
+    """
+    deps = sel.deps
+    return bool(
+        deps.history_fields
+        or deps.current_fields
+        or deps.fact_fields
+        or deps.position_fields
+        or deps.event_days
+        or deps.board_days
+        or deps.needs_sealed
+        or deps.uses_stock_ops
+    )
+
+
+def is_breadth_only_deps(deps: Dependencies) -> bool:
+    """
+    判断依赖闭包是否仅包含全市场广度指标且不涉及任何单股数据或单股运算。
+    """
+    return bool(
+        deps.breadth_fields
+        and not deps.history_fields
+        and not deps.current_fields
+        and not deps.fact_fields
+        and not deps.position_fields
+        and not deps.event_days
+        and not deps.board_days
+        and not deps.needs_sealed
+        and not deps.uses_stock_ops
+    )
+
 
 type FieldCategory = Literal[
-    "market", "source", "watchlist", "unit", "position", "trade", "open_order", "sort", "event", "computed"
+    "market",
+    "market_breadth",
+    "source",
+    "watchlist",
+    "unit",
+    "position",
+    "trade",
+    "open_order",
+    "sort",
+    "event",
+    "computed",
 ]
 UNIT_SCOPED_NAMESPACES: frozenset[FieldNamespace] = frozenset({"unit", "position", "trade", "open_order"})
 
@@ -75,6 +155,7 @@ class ComputedFieldMeta:
     name: str
     unit: ValueUnit = "number"
     data_backed: bool = True
+    is_scalar: bool = True
 
 
 @dataclass(frozen=True)
@@ -463,6 +544,83 @@ UNIT_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
         False,
         "交易单元最大持股数扣除持仓及在途买单占名额后的剩余名额",
     ),
+    StaticFieldSpec(
+        "unit",
+        "total_position_pct",
+        "当前总仓位",
+        "unit",
+        "percent",
+        "当前总仓位",
+        False,
+        "交易单元持仓市值占单元总资产比例（比例口径，0.5 表示 50%）；缺估值或总资产非正时不可计算",
+        keywords=("总仓位", "仓位"),
+    ),
+    StaticFieldSpec(
+        "unit",
+        "position_with_open_orders_pct",
+        "含在途总仓位",
+        "unit",
+        "percent",
+        "含在途总仓位",
+        False,
+        "交易单元（持仓市值 + 买入资金预占）占单元总资产比例（比例口径，0.5 表示 50%）；缺估值或总资产非正时不可计算",
+        keywords=("在途仓位", "总仓位"),
+    ),
+    StaticFieldSpec(
+        "unit",
+        "effective_total_position_pct",
+        "生效总仓位上限",
+        "unit",
+        "percent",
+        "生效总仓位上限",
+        False,
+        "交易单元当前合成后的生效总仓位上限（比例口径，0.8 表示 80%）",
+        keywords=("仓位上限", "总仓位"),
+    ),
+    StaticFieldSpec(
+        "unit",
+        "incrementable_budget",
+        "可增持预算",
+        "unit",
+        "yuan",
+        "可增持预算",
+        False,
+        "按生效总仓位上限计算的可增持金额（元）；上限为 100% 时恒等于可用资金，低于 100% 且缺估值时不可计算",
+        keywords=("预算", "可买金额"),
+    ),
+    StaticFieldSpec(
+        "unit",
+        "overweight_pct",
+        "超仓比例",
+        "unit",
+        "percent",
+        "超仓比例",
+        False,
+        "max(0, 当前总仓位 - 生效总仓位上限)（比例口径）；当前总仓位不可计算时不可计算",
+        keywords=("超仓", "总仓位"),
+    ),
+    StaticFieldSpec(
+        "unit",
+        "today_pnl_pct",
+        "单元当日盈亏比例",
+        "unit",
+        "percent",
+        "单元当日盈亏比例",
+        False,
+        "当日盈亏 ÷ 期初单元总资产（比例口径，-0.03 表示亏损 3%）；虚拟单元限定当前周期并排除资金调整，基准非正或缺估值时不可计算",
+        keywords=("当日盈亏", "日内亏损", "盈亏比例"),
+    ),
+    StaticFieldSpec(
+        "unit",
+        "current_drawdown_pct",
+        "单元当前回撤",
+        "unit",
+        "percent",
+        "单元当前回撤",
+        False,
+        "相对历史净值高点的回撤比例（比例口径，0.08 表示回撤 8%）；虚拟单元限定当前周期并排除资金调整，基准非正或缺估值时不可计算",
+        keywords=("回撤", "最大回撤"),
+    ),
 )
 
 POSITION_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
@@ -733,7 +891,7 @@ SORT_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
     StaticFieldSpec("sort", "score", "排序得分", "sort", "number", "排序得分", False, "上游单项或加权排序产生的得分"),
 )
 
-EVENT_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
+ORDER_EVENT_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
     StaticFieldSpec("event", "fill_price", "本笔成交价", "event", "yuan", "本笔成交价", False, "本笔成交价格（元/股）"),
     StaticFieldSpec(
         "event", "fill_shares", "本笔成交股数", "event", "shares", "本笔成交股数", False, "本笔成交股数（股）"
@@ -760,7 +918,206 @@ EVENT_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
     ),
 )
 
+UNIT_RISK_EVENT_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
+    StaticFieldSpec(
+        "event",
+        "previous_trading_mode",
+        "原交易模式",
+        "event",
+        "number",
+        "原交易模式",
+        False,
+        "变化前生效交易模式严格度编码（0 允许买卖、1 只减不增、2 暂停委托）",
+        keywords=("交易模式", "风控事件"),
+    ),
+    StaticFieldSpec(
+        "event",
+        "new_trading_mode",
+        "新交易模式",
+        "event",
+        "number",
+        "新交易模式",
+        False,
+        "变化后生效交易模式严格度编码（0 允许买卖、1 只减不增、2 暂停委托）",
+        keywords=("交易模式", "风控事件"),
+    ),
+    StaticFieldSpec(
+        "event",
+        "previous_total_position_pct",
+        "原总仓位上限",
+        "event",
+        "percent",
+        "原总仓位上限",
+        False,
+        "变化前生效总仓位上限（0..1 比例口径，0.8 表示 80%）",
+        keywords=("仓位上限", "风控事件"),
+    ),
+    StaticFieldSpec(
+        "event",
+        "new_total_position_pct",
+        "新总仓位上限",
+        "event",
+        "percent",
+        "新总仓位上限",
+        False,
+        "变化后生效总仓位上限（0..1 比例口径，0.5 表示 50%）",
+        keywords=("仓位上限", "风控事件"),
+    ),
+    StaticFieldSpec(
+        "event",
+        "current_total_position_pct",
+        "事件当前总仓位",
+        "event",
+        "percent",
+        "事件当前总仓位",
+        False,
+        "触发时目标单元当前总仓位（持仓市值 / 总资产，0..1 比例口径）；缺估值时不可计算",
+        keywords=("当前总仓位", "总仓位", "风控事件"),
+    ),
+    StaticFieldSpec(
+        "event",
+        "overweight_pct",
+        "事件超仓比例",
+        "event",
+        "percent",
+        "事件超仓比例",
+        False,
+        "触发时超仓比例（max(0, 当前总仓位 - 新上限)，0..1 比例口径）；缺估值时不可计算",
+        keywords=("超仓比例", "超仓", "风控事件"),
+    ),
+    StaticFieldSpec(
+        "event",
+        "overweight_amount",
+        "超仓金额",
+        "event",
+        "yuan",
+        "超仓金额",
+        False,
+        "触发时超仓金额（max(0, 持仓市值 - 总资产 * 新上限)，元）；缺估值时不可计算",
+        keywords=("超仓金额", "超仓", "风控事件"),
+    ),
+)
+
+EVENT_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
+    *ORDER_EVENT_FIELD_SPECS,
+    *UNIT_RISK_EVENT_FIELD_SPECS,
+)
+
+MARKET_BREADTH_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
+    StaticFieldSpec(
+        "market_breadth",
+        "up_count",
+        "全市场上涨家数",
+        "market_breadth",
+        "number",
+        "全市场上涨家数",
+        False,
+        "全市场上涨家数；缺失时不可计算，不补零",
+        keywords=("上涨家数", "广度", "涨跌"),
+    ),
+    StaticFieldSpec(
+        "market_breadth",
+        "down_count",
+        "全市场下跌家数",
+        "market_breadth",
+        "number",
+        "全市场下跌家数",
+        False,
+        "全市场下跌家数；缺失时不可计算，不补零",
+        keywords=("下跌家数", "广度", "涨跌"),
+    ),
+    StaticFieldSpec(
+        "market_breadth",
+        "flat_count",
+        "全市场平盘家数",
+        "market_breadth",
+        "number",
+        "全市场平盘家数",
+        False,
+        "全市场平盘家数；缺失时不可计算，不补零",
+        keywords=("平盘家数", "广度", "涨跌"),
+    ),
+    StaticFieldSpec(
+        "market_breadth",
+        "up_ratio",
+        "全市场上涨占比",
+        "market_breadth",
+        "percent",
+        "全市场上涨占比",
+        False,
+        "全市场上涨占比（0..1 比例口径，如 0.6 表示 60%）；缺失时不可计算，不补零",
+        keywords=("上涨占比", "广度", "涨跌"),
+    ),
+    StaticFieldSpec(
+        "market_breadth",
+        "limit_up_count",
+        "全市场涨停家数",
+        "market_breadth",
+        "number",
+        "全市场涨停家数",
+        False,
+        "全市场涨停家数；缺失时不可计算，不补零",
+        keywords=("涨停家数", "涨停", "广度"),
+    ),
+    StaticFieldSpec(
+        "market_breadth",
+        "limit_down_count",
+        "全市场跌停家数",
+        "market_breadth",
+        "number",
+        "全市场跌停家数",
+        False,
+        "全市场跌停家数；缺失时不可计算，不补零",
+        keywords=("跌停家数", "跌停", "广度"),
+    ),
+    StaticFieldSpec(
+        "market_breadth",
+        "broken_limit_count",
+        "全市场炸板家数",
+        "market_breadth",
+        "number",
+        "全市场炸板家数",
+        False,
+        "全市场炸板家数；缺失时不可计算，不补零",
+        keywords=("炸板家数", "炸板", "广度"),
+    ),
+    StaticFieldSpec(
+        "market_breadth",
+        "seal_rate",
+        "全市场封板率",
+        "market_breadth",
+        "percent",
+        "全市场封板率",
+        False,
+        "全市场封板率（0..1 比例口径，如 0.75 表示 75%）；缺失时不可计算，不补零",
+        keywords=("封板率", "封板", "广度"),
+    ),
+    StaticFieldSpec(
+        "market_breadth",
+        "highest_board",
+        "全市场最高连板数",
+        "market_breadth",
+        "number",
+        "全市场最高连板数",
+        False,
+        "全市场最高连板数；缺失时不可计算，不补零",
+        keywords=("最高连板", "连板", "广度"),
+    ),
+    StaticFieldSpec(
+        "market_breadth",
+        "total_amount",
+        "全市场成交额",
+        "market_breadth",
+        "yuan",
+        "全市场成交额",
+        False,
+        "全市场累计成交额（元）；缺失时不可计算，不补零",
+        keywords=("市场成交额", "成交额", "广度"),
+    ),
+)
+
 MARKET_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in MARKET_FIELD_SPECS}
+MARKET_BREADTH_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in MARKET_BREADTH_FIELD_SPECS}
 SOURCE_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in SOURCE_FIELD_SPECS}
 WATCHLIST_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in WATCHLIST_FIELD_SPECS}
 UNIT_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in UNIT_FIELD_SPECS}
@@ -768,6 +1125,8 @@ POSITION_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec
 TRADE_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in TRADE_FIELD_SPECS}
 OPEN_ORDER_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in OPEN_ORDER_FIELD_SPECS}
 SORT_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in SORT_FIELD_SPECS}
+ORDER_EVENT_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in ORDER_EVENT_FIELD_SPECS}
+UNIT_RISK_EVENT_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in UNIT_RISK_EVENT_FIELD_SPECS}
 EVENT_FIELDS_BY_NAME: dict[str, StaticFieldSpec] = {spec.field: spec for spec in EVENT_FIELD_SPECS}
 _LANGUAGE_POSITION_TOKENS = frozenset(POSITION)
 POSITION_EXPRESSION_TOKENS: frozenset[str] = frozenset(
@@ -794,6 +1153,7 @@ def builtin_expression_tokens(
     has_strategy_hit_count: bool = False,
     has_watchlist: bool = False,
     has_order_event: bool = False,
+    has_unit_risk_event: bool = False,
     ranked: bool = False,
     scored: bool = False,
     has_unit_scope: bool = False,
@@ -807,7 +1167,9 @@ def builtin_expression_tokens(
     if has_watchlist:
         tokens.update(spec.expression_token for spec in WATCHLIST_FIELD_SPECS)
     if has_order_event:
-        tokens.update(spec.expression_token for spec in EVENT_FIELD_SPECS)
+        tokens.update(spec.expression_token for spec in ORDER_EVENT_FIELD_SPECS)
+    if has_unit_risk_event:
+        tokens.update(spec.expression_token for spec in UNIT_RISK_EVENT_FIELD_SPECS)
     if ranked:
         tokens.add(SORT_FIELDS_BY_NAME["rank"].expression_token)
     if scored:
@@ -842,6 +1204,7 @@ def static_field_catalog() -> dict[str, list[dict[str, Any]]]:
     """
     return {
         "market": _serialize_static_specs(MARKET_FIELD_SPECS),
+        "market_breadth": _serialize_static_specs(MARKET_BREADTH_FIELD_SPECS),
         "source": _serialize_static_specs(SOURCE_FIELD_SPECS),
         "watchlist": _serialize_static_specs(WATCHLIST_FIELD_SPECS),
         "unit": _serialize_static_specs(UNIT_FIELD_SPECS),
@@ -854,6 +1217,52 @@ def static_field_catalog() -> dict[str, list[dict[str, Any]]]:
     }
 
 
+def is_scalar_value_spec(
+    spec: ValueSpec,
+    scalar_names: AbstractSet[str] = frozenset(),
+    *,
+    known_global_uses: AbstractSet[str] = frozenset(),
+) -> bool:
+    """
+    判断值来源是否与单只证券无关、可作为全局控制流标量通过启动连线向下游传递。
+    """
+    if isinstance(spec, ConstantValue):
+        return True
+    if isinstance(spec, SetStatValue):
+        return spec.stat != "share_of_sum"
+    if isinstance(spec, FieldRefValue):
+        if spec.namespace == "market_breadth":
+            return True
+        if spec.namespace == "market":
+            return spec.security is not None
+        if spec.namespace == "unit":
+            return spec.unit_scope == "fixed" and bool(spec.unit_id and spec.unit_id.strip())
+        if spec.namespace == "computed":
+            return spec.field in scalar_names
+        return spec.namespace == "event"
+    if isinstance(spec, FormulaOutputValue):
+        return spec.use.security is not None or dump(spec.use) in known_global_uses
+    if isinstance(spec, ExpressionValue):
+        if spec.security is not None:
+            return True
+        if not spec.text.strip():
+            return False
+        try:
+            sel = compile_expression(
+                spec.text,
+                spec.input_spec or DEFAULT_EXPRESSION_INPUT_SPEC,
+                external_variables=scalar_names,
+            )
+        except Rejected:
+            return False
+        if expression_uses_stock_data(sel):
+            return False
+        return bool(sel.deps.breadth_fields or sel.deps.constant_only or sel.deps.variable_fields) and set(
+            sel.deps.variable_fields
+        ).issubset(scalar_names)
+    return False
+
+
 def compute_node_emitted_fields(node: Node, *, limit: int | None = None) -> tuple[ComputedFieldMeta, ...]:
     """
     列出单个计算节点按配置顺序导出的命名字段元数据；limit 可截断到第 limit 项之前（供顺序引用）。
@@ -864,15 +1273,25 @@ def compute_node_emitted_fields(node: Node, *, limit: int | None = None) -> tupl
     display_name = node.name.strip() or f"计算 {node.node_id[:6]}"
     items = cfg.fields if limit is None else cfg.fields[:limit]
     emitted: list[ComputedFieldMeta] = []
+    scalar_names: set[str] = set()
     for item in items:
         if isinstance(item, ComputedField):
             if item.name.strip():
-                emitted.append(ComputedFieldMeta(node.node_id, display_name, item.name.strip(), item.unit))
+                clean = item.name.strip()
+                scalar = cfg.flow_mode == "control" or is_scalar_value_spec(item.value, scalar_names)
+                if scalar:
+                    scalar_names.add(clean)
+                emitted.append(ComputedFieldMeta(node.node_id, display_name, clean, item.unit, is_scalar=scalar))
         elif isinstance(item, ComputedFormulaOutputs):
+            scalar = cfg.flow_mode == "control" or item.use.security is not None
             for out_name in item.use.outputs:
                 target_name = item.aliases.get(out_name, out_name).strip()
                 if target_name:
-                    emitted.append(ComputedFieldMeta(node.node_id, display_name, target_name, "number"))
+                    if scalar:
+                        scalar_names.add(target_name)
+                    emitted.append(
+                        ComputedFieldMeta(node.node_id, display_name, target_name, "number", is_scalar=scalar)
+                    )
     return tuple(emitted)
 
 
@@ -900,6 +1319,7 @@ class GraphCapabilities:
     ranked: bool = False
     scored: bool = False
     has_order_event: bool = False
+    has_unit_risk_event: bool = False
     computed_fields: tuple[ComputedFieldMeta, ...] = ()
     holding_unit_ids: frozenset[str] = frozenset()
     source_strategies: frozenset[str] = frozenset()
@@ -932,6 +1352,7 @@ def merge_upstream_capabilities(
         ranked=preserve_order_stats and any(item.ranked for item in items),
         scored=preserve_order_stats and any(item.scored for item in items),
         has_order_event=any(item.has_order_event for item in items),
+        has_unit_risk_event=any(item.has_unit_risk_event for item in items),
         computed_fields=deduplicate_computed_meta(tuple(computed)),
         holding_unit_ids=frozenset().union(*(item.holding_unit_ids for item in items)),
         source_strategies=source_strategies,
@@ -955,6 +1376,9 @@ def node_output_capabilities(
         if isinstance(cfg.schedule, OrderEventSchedule):
             uids = frozenset(u for u in cfg.schedule.unit_ids if u.strip())
             return GraphCapabilities(has_units=True, has_order_event=True, holding_unit_ids=uids)
+        if isinstance(cfg.schedule, UnitRiskEventSchedule):
+            uids = frozenset(u for u in cfg.schedule.unit_ids if u.strip())
+            return GraphCapabilities(has_units=True, has_unit_risk_event=True, holding_unit_ids=uids)
         return GraphCapabilities()
     if isinstance(cfg, SourceNode):
         strategies = (
@@ -983,6 +1407,7 @@ def node_output_capabilities(
             ranked=upstream.ranked,
             scored=upstream.scored,
             has_order_event=upstream.has_order_event,
+            has_unit_risk_event=upstream.has_unit_risk_event,
             computed_fields=upstream.computed_fields,
             holding_unit_ids=uids,
             source_strategies=upstream.source_strategies,
@@ -997,6 +1422,7 @@ def node_output_capabilities(
             ranked=False,
             scored=False,
             has_order_event=upstream.has_order_event,
+            has_unit_risk_event=upstream.has_unit_risk_event,
             computed_fields=upstream.computed_fields,
             holding_unit_ids=upstream.holding_unit_ids,
             source_strategies=upstream.source_strategies,
@@ -1011,6 +1437,7 @@ def node_output_capabilities(
             ranked=True,
             scored=cfg.method != "lexicographic",
             has_order_event=upstream.has_order_event,
+            has_unit_risk_event=upstream.has_unit_risk_event,
             computed_fields=upstream.computed_fields,
             holding_unit_ids=upstream.holding_unit_ids,
             source_strategies=upstream.source_strategies,
@@ -1030,6 +1457,7 @@ def node_output_capabilities(
             ranked=upstream.ranked,
             scored=upstream.scored,
             has_order_event=upstream.has_order_event,
+            has_unit_risk_event=upstream.has_unit_risk_event,
             computed_fields=emitted,
             holding_unit_ids=upstream.holding_unit_ids,
             source_strategies=upstream.source_strategies,
@@ -1055,14 +1483,55 @@ def collect_available_fields(
         return ()
 
     incoming: dict[str, list[tuple[str, str]]] = {nid: [] for nid in nodes}
+    start_incoming: dict[str, list[Edge]] = {nid: [] for nid in nodes}
     for edge in graph.edges:
         if edge.source_node_id in nodes and edge.target_node_id in nodes:
-            if edge.source_port_id == "start" or edge.target_port_id == "start":
+            if edge.kind == "start":
+                start_incoming[edge.target_node_id].append(edge)
                 continue
             incoming[edge.target_node_id].append((edge.source_node_id, edge.target_port_id))
 
     memo: dict[str, GraphCapabilities] = {}
+    start_memo: dict[str, GraphCapabilities] = {}
     visiting: set[str] = set()
+    start_visiting: set[str] = set()
+
+    def start_caps(nid: str) -> GraphCapabilities:
+        if nid in start_memo:
+            return start_memo[nid]
+        if nid in start_visiting:
+            return GraphCapabilities()
+        start_visiting.add(nid)
+        gathered: list[GraphCapabilities] = []
+        for edge in start_incoming.get(nid, ()):
+            src = nodes[edge.source_node_id]
+            if isinstance(src.config, TriggerNode):
+                gathered.append(
+                    GraphCapabilities(
+                        has_order_event=isinstance(src.config.schedule, OrderEventSchedule),
+                        has_unit_risk_event=isinstance(src.config.schedule, UnitRiskEventSchedule),
+                    )
+                )
+            elif isinstance(src.config, ComputeNode):
+                base = start_caps(src.node_id) if src.config.flow_mode == "control" else upstream_caps(src.node_id)
+                emitted = deduplicate_computed_meta(
+                    tuple(m for m in (*base.computed_fields, *compute_node_emitted_fields(src)) if m.is_scalar)
+                )
+                gathered.append(
+                    GraphCapabilities(
+                        has_order_event=base.has_order_event,
+                        has_unit_risk_event=base.has_unit_risk_event,
+                        computed_fields=emitted,
+                    )
+                )
+            elif isinstance(src.config, RouteNode) and src.config.flow_mode == "control":
+                gathered.append(start_caps(src.node_id))
+            else:
+                gathered.append(start_caps(src.node_id))
+        start_visiting.remove(nid)
+        result = merge_upstream_capabilities(tuple(gathered))
+        start_memo[nid] = result
+        return result
 
     def upstream_caps(nid: str, *, only_port: str | None = None) -> GraphCapabilities:
         if only_port is None and nid in memo:
@@ -1078,12 +1547,51 @@ def collect_available_fields(
             edges_in = [(src, tp) for src, tp in edges_in if tp == "minuend"]
         src_caps = tuple(node_output_capabilities(nodes[src_id], upstream_caps(src_id)) for src_id, _ in edges_in)
         visiting.remove(nid)
-        result = merge_upstream_capabilities(src_caps)
+        merged = merge_upstream_capabilities(src_caps)
+        if not edges_in and isinstance(
+            target_node.config, (SourceNode, WatchlistNode, PositionsNode, OpenOrdersNode, SecuritiesNode)
+        ):
+            sc = start_caps(nid)
+            if sc.computed_fields or sc.has_order_event or sc.has_unit_risk_event:
+                merged = GraphCapabilities(
+                    has_source=merged.has_source,
+                    has_units=merged.has_units,
+                    has_open_orders=merged.has_open_orders,
+                    has_watchlist=merged.has_watchlist,
+                    watchlist_ids=merged.watchlist_ids,
+                    ranked=merged.ranked,
+                    scored=merged.scored,
+                    has_order_event=merged.has_order_event or sc.has_order_event,
+                    has_unit_risk_event=merged.has_unit_risk_event or sc.has_unit_risk_event,
+                    computed_fields=deduplicate_computed_meta((*sc.computed_fields, *merged.computed_fields)),
+                    holding_unit_ids=merged.holding_unit_ids,
+                    source_strategies=merged.source_strategies,
+                )
         if only_port is None:
-            memo[nid] = result
-        return result
+            memo[nid] = merged
+        return merged
 
-    caps = upstream_caps(node_id, only_port=port_id)
+    is_control = (
+        isinstance(target.config, (ComputeNode, RouteNode)) and target.config.flow_mode == "control"
+    ) or isinstance(target.config, UnitRiskNode)
+    caps = start_caps(node_id) if is_control else upstream_caps(node_id, only_port=port_id)
+    if not is_control and port_id is None:
+        sc = start_caps(node_id)
+        if sc.computed_fields or sc.has_order_event or sc.has_unit_risk_event:
+            caps = GraphCapabilities(
+                has_source=caps.has_source,
+                has_units=caps.has_units,
+                has_open_orders=caps.has_open_orders,
+                has_watchlist=caps.has_watchlist,
+                watchlist_ids=caps.watchlist_ids,
+                ranked=caps.ranked,
+                scored=caps.scored,
+                has_order_event=caps.has_order_event or sc.has_order_event,
+                has_unit_risk_event=caps.has_unit_risk_event or sc.has_unit_risk_event,
+                computed_fields=deduplicate_computed_meta((*sc.computed_fields, *caps.computed_fields)),
+                holding_unit_ids=caps.holding_unit_ids,
+                source_strategies=caps.source_strategies,
+            )
     has_source = caps.has_source
     has_units = caps.has_units
     has_open_orders = caps.has_open_orders
@@ -1092,6 +1600,7 @@ def collect_available_fields(
     ranked = caps.ranked
     scored = caps.scored
     has_order_event = caps.has_order_event
+    has_unit_risk_event = caps.has_unit_risk_event
     upstream_computed = caps.computed_fields
     if (
         isinstance(target.config, RouteNode)
@@ -1121,41 +1630,63 @@ def collect_available_fields(
             description=spec.description,
         )
 
+    keyword_index: dict[tuple[FieldNamespace, str], tuple[str, ...]] = {
+        (spec.namespace, spec.field): spec.keywords
+        for spec in (
+            *MARKET_FIELD_SPECS,
+            *MARKET_BREADTH_FIELD_SPECS,
+            *SOURCE_FIELD_SPECS,
+            *WATCHLIST_FIELD_SPECS,
+            *UNIT_FIELD_SPECS,
+            *POSITION_FIELD_SPECS,
+            *TRADE_FIELD_SPECS,
+            *OPEN_ORDER_FIELD_SPECS,
+            *SORT_FIELD_SPECS,
+            *EVENT_FIELD_SPECS,
+        )
+    }
+
     fields: list[AvailableFieldInfo] = [_static_info(spec) for spec in MARKET_FIELD_SPECS]
-    if has_source:
-        fields.extend(_static_info(spec) for spec in SOURCE_FIELD_SPECS)
-    if has_watchlist:
-        fields.extend(_static_info(spec) for spec in WATCHLIST_FIELD_SPECS)
-        if watchlist_snapshot_fields:
-            seen_wl_fields: set[str] = set()
-            for wid in wl_ids:
-                for wf in watchlist_snapshot_fields.get(wid, ()):
-                    if wf.name in seen_wl_fields:
-                        continue
-                    seen_wl_fields.add(wf.name)
-                    fields.append(
-                        AvailableFieldInfo(
-                            namespace="watchlist_field",
-                            field=wf.name,
-                            label=wf.name,
-                            display_label=wf.name,
-                            category="watchlist",
-                            unit=wf.unit,
-                            expression_token=wf.name,
-                            description=wf.description or f"入池快照命名字段「{wf.name}」",
-                        )
-                    )
-    if has_units:
+    fields.extend(_static_info(spec) for spec in MARKET_BREADTH_FIELD_SPECS)
+    if is_control:
         fields.extend(_static_info(spec) for spec in UNIT_FIELD_SPECS)
-        fields.extend(_static_info(spec) for spec in POSITION_FIELD_SPECS)
-        fields.extend(_static_info(spec) for spec in TRADE_FIELD_SPECS)
-        fields.extend(_static_info(spec) for spec in OPEN_ORDER_SUMMARY_FIELD_SPECS)
-    if has_open_orders:
-        fields.extend(_static_info(spec) for spec in OPEN_ORDER_DETAIL_FIELD_SPECS)
-    if ranked:
-        fields.extend(_static_info(spec) for spec in SORT_FIELD_SPECS if spec.field != "score" or scored)
+    else:
+        if has_source:
+            fields.extend(_static_info(spec) for spec in SOURCE_FIELD_SPECS)
+        if has_watchlist:
+            fields.extend(_static_info(spec) for spec in WATCHLIST_FIELD_SPECS)
+            if watchlist_snapshot_fields:
+                seen_wl_fields: set[str] = set()
+                for wid in wl_ids:
+                    for wf in watchlist_snapshot_fields.get(wid, ()):
+                        if wf.name in seen_wl_fields:
+                            continue
+                        seen_wl_fields.add(wf.name)
+                        fields.append(
+                            AvailableFieldInfo(
+                                namespace="watchlist_field",
+                                field=wf.name,
+                                label=wf.name,
+                                display_label=wf.name,
+                                category="watchlist",
+                                unit=wf.unit,
+                                expression_token=wf.name,
+                                description=wf.description or f"入池快照命名字段「{wf.name}」",
+                            )
+                        )
+        if has_units:
+            fields.extend(_static_info(spec) for spec in UNIT_FIELD_SPECS)
+            fields.extend(_static_info(spec) for spec in POSITION_FIELD_SPECS)
+            fields.extend(_static_info(spec) for spec in TRADE_FIELD_SPECS)
+            fields.extend(_static_info(spec) for spec in OPEN_ORDER_SUMMARY_FIELD_SPECS)
+        if has_open_orders:
+            fields.extend(_static_info(spec) for spec in OPEN_ORDER_DETAIL_FIELD_SPECS)
+        if ranked:
+            fields.extend(_static_info(spec) for spec in SORT_FIELD_SPECS if spec.field != "score" or scored)
     if has_order_event:
-        fields.extend(_static_info(spec) for spec in EVENT_FIELD_SPECS)
+        fields.extend(_static_info(spec) for spec in ORDER_EVENT_FIELD_SPECS)
+    if has_unit_risk_event:
+        fields.extend(_static_info(spec) for spec in UNIT_RISK_EVENT_FIELD_SPECS)
     for meta in all_computed:
         collision = name_counts[meta.name] > 1
         source_label = meta.source_node_name if collision else None
@@ -1187,5 +1718,6 @@ def collect_available_fields(
             or needle in f.expression_token.lower()
             or (f.source_label is not None and needle in f.source_label.lower())
             or needle in f.description.lower()
+            or any(needle in kw.lower() for kw in keyword_index.get((f.namespace, f.field), ()))
         ]
     return tuple(fields)
