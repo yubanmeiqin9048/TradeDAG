@@ -90,7 +90,10 @@ def _execution_key(rule: TradeRule) -> tuple[object, ...]:
     )
 
 
-def _valuation_price(quote: Quote | None) -> Decimal | None:
+def valuation_price(quote: Quote | None) -> Decimal | None:
+    """
+    从报价提取有效估值价（元）；优先使用有限正值的最新价，否则回退有限正值昨收。
+    """
     if quote is None:
         return None
     if quote.last is not None and quote.last.is_finite() and quote.last > 0:
@@ -394,7 +397,7 @@ class Planner:
         baselines: dict[str, _UnitBaseline] = {}
         unit_fee_errors: dict[str, Problem] = {}
         valuation_prices = {
-            sec: price for sec, quote in valuation_quotes.items() if (price := _valuation_price(quote)) is not None
+            sec: price for sec, quote in valuation_quotes.items() if (price := valuation_price(quote)) is not None
         }
         for uid in target_unit_ids:
             unit = units.get(uid)
@@ -700,7 +703,7 @@ class Planner:
                 resolved_observed_at=intent.pricing_observed_at,
             )
 
-        val_price = _valuation_price(data[0])
+        val_price = valuation_price(data[0])
         fee_fn = lambda amt, rule=baseline.fee_rule: self.ledger.cumulative_fee(rule, "buy", amt)
 
         if intent.action == "buy":

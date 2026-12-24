@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import Protocol, cast
+from typing import cast
 
 from contracts.common import BEIJING, PositionKey, Problem, Rejected, Security, Subject, deadline_after
 from contracts.data import (
@@ -37,8 +37,7 @@ from contracts.formulas import (
     ValueSpec,
     ValueUnit,
 )
-from contracts.ledger import TRADING_MODE_STRICTNESS, Position, Unit
-from contracts.runtime import ReadTx
+from contracts.ledger import TRADING_MODE_STRICTNESS, Position, Unit, compute_unit_risk_metrics
 from contracts.workflows import (
     ROUTE_INCOMPUTABLE_PORT_ID,
     ROUTE_OTHER_PORT_ID,
@@ -68,7 +67,6 @@ from factors.engine import evaluate_expression
 from factors.holding import holding_peak
 from factors.validation import compile_expression
 from market.calendar import closed_session_cutoff
-from portfolio.ledger import compute_unit_risk_metrics
 from scheduler.collections import compare_value, not_evaluated_tree, rank
 from scheduler.commands import WorkflowCommands
 from scheduler.condition_history import GLOBAL_CONTROL_SECURITY, RawRouteDecision, RouteGatingInput
@@ -90,23 +88,6 @@ from scheduler.store import dump, identity
 
 _LIVE_QUOTE_FIELDS = frozenset({"last", "change_pct", "high", "low", "volume_shares", "amount"})
 _MEMBER_EVAL_ERROR_CODES = frozenset({"missing_input", "history_short", "warmup_short", "division_by_zero", "overflow"})
-
-
-class _UnitRiskLedger(Protocol):
-    def unit_valuation_securities_in_tx(
-        self, tx: ReadTx, unit: Unit, today: date, *, include_today_postings: bool
-    ) -> tuple[Security, ...]: ...
-    def unit_pnl_and_drawdown_in_tx(
-        self,
-        tx: ReadTx,
-        unit: Unit,
-        *,
-        prices: Mapping[Security, Decimal],
-        previous_closes: Mapping[Security, Decimal],
-        today: date,
-        need_today_pnl: bool,
-        need_drawdown: bool,
-    ) -> tuple[Decimal | None, Decimal | None, str | None]: ...
 
 
 class _FieldSubsetStore[V]:
@@ -942,7 +923,7 @@ class _BatchEvaluator:
             self.check()
             try:
                 with self.service.uow.read() as tx:
-                    secs = cast(_UnitRiskLedger, self.service.ledger).unit_valuation_securities_in_tx(
+                    secs = self.service.ledger.unit_valuation_securities_in_tx(
                         tx, unit, self.day, include_today_postings=include_today_postings
                     )
             except Rejected as exc:
@@ -968,7 +949,7 @@ class _BatchEvaluator:
             self.check()
             try:
                 with self.service.uow.read() as tx:
-                    result = cast(_UnitRiskLedger, self.service.ledger).unit_pnl_and_drawdown_in_tx(
+                    result = self.service.ledger.unit_pnl_and_drawdown_in_tx(
                         tx,
                         unit,
                         prices=prices,

@@ -2,7 +2,6 @@
 校验整图并确定拓扑顺序、端口能力、对象类型、可用排序依据及配置引用。
 """
 
-import json
 import re
 from collections import Counter, deque
 from collections.abc import Iterator, Mapping
@@ -12,10 +11,7 @@ from math import isfinite
 from types import MappingProxyType
 from typing import Literal, NoReturn
 
-from pydantic_core import to_jsonable_python
-
 from contracts.common import EntryImpact, Problem, Rejected, is_market_reference, market_for
-from contracts.data import InputSpec
 from contracts.formulas import (
     ConstantValue,
     ExpressionValue,
@@ -76,6 +72,7 @@ from factors.validation import Selection, compile_expression
 from scheduler.diagnostics import diagnose_graph, diagnose_route_rules
 from scheduler.fields import (
     BUILTIN_EXPRESSION_FIELD_MAP,
+    DEFAULT_EXPRESSION_INPUT_SPEC,
     EVENT_FIELDS_BY_NAME,
     MARKET_BREADTH_FIELDS_BY_NAME,
     MARKET_FIELDS_BY_NAME,
@@ -94,13 +91,13 @@ from scheduler.fields import (
     GraphCapabilities,
     builtin_expression_tokens,
     deduplicate_computed_meta,
+    dump,
+    expression_uses_stock_data,
     is_scalar_value_spec,
     merge_upstream_capabilities,
     node_output_capabilities,
 )
 from scheduler.schedules import schedule_error
-
-DEFAULT_EXPRESSION_INPUT_SPEC = InputSpec("day", "none", False, 120)
 
 __all__ = [
     "Context",
@@ -126,18 +123,6 @@ type TradeEligibility = Literal["eligible", "restricted", "mixed"]
 
 
 _EMPTY_CONST_OUTPUTS: Mapping[str, AbstractSet[str]] = MappingProxyType({})
-
-
-def dump(value: object) -> str:
-    """
-    为公式引用等结构生成确定性 JSON 规范键，用于单轮内去重查找快照与静态校验对齐。
-
-    :param value: 待规范化的合同数据对象。
-    :return: 按键排序且不含 NaN 的紧凑 JSON 字符串。
-    """
-    return json.dumps(
-        to_jsonable_python(value), ensure_ascii=False, sort_keys=True, allow_nan=False, separators=(",", ":")
-    )
 
 
 def _comparison_operands(comparison: Comparison) -> Iterator[ValueSpec]:
@@ -568,28 +553,7 @@ _CONTROL_FORBIDDEN_NAMESPACES: frozenset[str] = frozenset(
 
 
 def _expression_uses_stock_data(sel: Selection) -> bool:
-    deps = sel.deps
-    if (
-        deps.history_fields
-        or deps.current_fields
-        or deps.fact_fields
-        or deps.position_fields
-        or deps.event_days
-        or deps.board_days
-        or deps.needs_sealed
-    ):
-        return True
-    seen: set[int] = set()
-    todo = [sel.root]
-    while todo:
-        node = todo.pop()
-        if id(node) in seen:
-            continue
-        seen.add(id(node))
-        if node.op in ("BARSCOUNT", "BARSLASTCOUNT") or node.op.startswith("CODELIKE:"):
-            return True
-        todo.extend(node.args)
-    return False
+    return expression_uses_stock_data(sel)
 
 
 def _validate_fallback(
@@ -1639,7 +1603,9 @@ def _analyze_impl(
                             is_real = _operand_is_real(
                                 item.value, rank_data_backed, constant_uses, tuple(progressive_fields)
                             )
-                            is_scalar = is_control_node or is_scalar_value_spec(item.value, scalar_names_so_far)
+                            is_scalar = is_control_node or is_scalar_value_spec(
+                                item.value, scalar_names_so_far, known_global_uses=known_global_uses or frozenset()
+                            )
                             if is_scalar:
                                 scalar_names_so_far.add(field_name)
                             progressive_fields.append(

@@ -966,3 +966,46 @@ def test_http_api_breadth_catalog_validate_and_trial_e2e(tmp_path: Path) -> None
         )
         assert resp.status_code >= 400
         assert resp.json()["code"] == "read_failed"
+
+
+def test_multi_output_breadth_history_and_live_use_per_output_breadth_days() -> None:
+    from contracts.formulas import Definition, FormulaInputs, FormulaSnapshot, FormulaUse, Output
+    from factors.engine import evaluate
+
+    now = datetime(2026, 4, 15, 10, 30, tzinfo=BEIJING)
+    d1, d2, d3, d4 = date(2026, 4, 10), date(2026, 4, 13), date(2026, 4, 14), date(2026, 4, 15)
+    history = MarketBreadthHistory(
+        stamp=_stamp(now),
+        records=(
+            _breadth(d1, now, up_count=1000, total_amount=Decimal(100)),
+            _breadth(d2, now, up_count=1500, total_amount=Decimal(200)),
+            _breadth(d3, now, up_count=2000, total_amount=Decimal(300)),
+        ),
+    )
+    live = _breadth(d4, now, up_count=3456, total_amount=Decimal(900))
+    definition = Definition(
+        formula_id="mix_live_hist",
+        name="广度混算",
+        text="AVG3:MA(全市场成交额, 3); UP:全市场上涨家数;",
+        parameters=(),
+        outputs=(Output("AVG3", "number"), Output("UP", "number")),
+    )
+    use = FormulaUse(
+        formula_id="mix_live_hist",
+        outputs=("AVG3", "UP"),
+        parameters={},
+        inputs=InputSpec("day", "none", include_in_progress=False, window=3),
+    )
+    snap = FormulaSnapshot("s1", "r1", definition, use)
+    inputs = FormulaInputs(
+        subject=Security("SH", "000001"),
+        history=None,
+        current=None,
+        position=None,
+        market_breadth=live,
+        market_breadth_history=history,
+        market_breadth_days=(d1, d2, d3),
+    )
+    result = evaluate(snap, inputs)
+    assert result["AVG3"] == pytest.approx(200.0)
+    assert result["UP"] == pytest.approx(3456.0)

@@ -98,7 +98,6 @@ def test_unit_risk_graph_validation_and_available_fields() -> None:
     assert ("unit", "current_drawdown_pct") in field_keys
     assert ("position", "shares") not in field_keys
 
-    # 允许固定单元字段作为 total_position_pct（并计入 unit_ids）
     ur_unit_ref = Node(
         "ur",
         160,
@@ -114,7 +113,6 @@ def test_unit_risk_graph_validation_and_available_fields() -> None:
     assert unit_ids(ur_unit_ref.config) == ("u1", "u-ref")
     analyze(Graph((_trigger(), ur_unit_ref), (_start_edge("e1", "trg", "ur"),)))
 
-    # 拒绝空单元列表
     with pytest.raises(Rejected):
         analyze(
             Graph(
@@ -123,7 +121,6 @@ def test_unit_risk_graph_validation_and_available_fields() -> None:
             )
         )
 
-    # 拒绝重复单元
     with pytest.raises(Rejected):
         analyze(
             Graph(
@@ -132,7 +129,6 @@ def test_unit_risk_graph_validation_and_available_fields() -> None:
             )
         )
 
-    # 拒绝常量总仓位越界或非有限值
     for bad_val in (0.0, -0.2, 1.01, nan):
         with pytest.raises(Rejected):
             analyze(
@@ -151,7 +147,6 @@ def test_unit_risk_graph_validation_and_available_fields() -> None:
                 )
             )
 
-    # 拒绝无参考证券的个股行情字段
     with pytest.raises(Rejected):
         analyze(
             Graph(
@@ -169,11 +164,9 @@ def test_unit_risk_graph_validation_and_available_fields() -> None:
             )
         )
 
-    # 拒绝无启动连线的孤立节点
     with pytest.raises(Rejected):
         analyze(Graph((_trigger(), Node("ur", 160, 0, True, UnitRiskNode("unit_risk", ("u1",), "paused"))), ()))
 
-    # 支持从纯控制流条件分流 rule 出口接入
     ctrl_route = Node(
         "rt",
         160,
@@ -256,8 +249,8 @@ def test_ledger_merge_apply_reconcile_and_hooks() -> None:
         cast(MarketData, None),
         clock,
         on_unit_risk_mode_changed=lambda _tx, uid, mode: mode_events.append((uid, mode)),
-        on_unit_risk_changed=lambda _tx, change: risk_events.append(change),
     )
+    ledger.add_unit_risk_listener(lambda _tx, change: risk_events.append(change))
     unit = ledger.create_unit(UnitConfig("风控账本", 5, max_total_position_pct=D("0.90")))
     uid = unit.unit_id
 
@@ -276,7 +269,6 @@ def test_ledger_merge_apply_reconcile_and_hooks() -> None:
     assert risk_events[0].entry_id == "e1"
     assert risk_events[0].run_id == "r1"
 
-    # 人工当日锁定生效期间：记录约束但不覆盖生效值，不触发收紧回调；解除锁定后立即生效
     mode_events.clear()
     risk_events.clear()
     ledger.set_unit_risk_override(uid, trading_mode="allow_all", total_position_pct=D("0.80"), locked_today=True)
@@ -300,7 +292,6 @@ def test_ledger_merge_apply_reconcile_and_hooks() -> None:
     assert unlocked.effective_total_position_pct == D("0.20")
     assert mode_events == [(uid, "paused")]
 
-    # 移除入口或工作流时清理残留约束并重新合成
     risk_events.clear()
     with uow.write() as tx:
         removed = ledger.reconcile_workflow_risk_constraints_in_tx(tx, "wf1", frozenset())
@@ -393,7 +384,6 @@ def test_http_unit_risk_multi_entry_alternation_parallel_permissions_and_errors(
         sim_id = sim_unit["unit_id"]
         live_id = live_unit["unit_id"]
 
-        # 工作流 A（入口 e_timing）：互斥分流交替命中（强市 -> allow_all 80%；弱市 -> paused 20%；不可计算出口不接控仓）
         wf_a = s.call("POST", "workflows", {"name": "择时工作流A"})
         wid_a = wf_a["workflow_id"]
         graph_a = {
@@ -533,7 +523,6 @@ def test_http_unit_risk_multi_entry_alternation_parallel_permissions_and_errors(
             ],
         }
 
-        # 1. 弱市：live_authorized=False -> 实盘单元仅预览不落盘；模拟单元写入 paused/0.20
         _set_breadth(s, up_ratio=D("0.30"), trading_date=today)
         run1, rev_a = _save_and_run_entry(s, wid_a, graph_a, "e_timing", live_auth=False, sim_auth=True)
         u_sim = s.call("GET", f"units/{sim_id}")
@@ -550,7 +539,6 @@ def test_http_unit_risk_multi_entry_alternation_parallel_permissions_and_errors(
         assert outcomes_weak == {sim_id: "applied", live_id: "preview"}
         assert res1["ur_strong"]["status"] == "skipped"
 
-        # 2. 不可计算出口未接控仓节点：保留原约束不变
         s.clock.at += timedelta(seconds=60)
         _set_breadth(s, up_ratio=None, trading_date=today)
         run_inc = s.call("POST", f"workflows/{wid_a}/entries/e_timing/runs", {"revision_id": rev_a})
@@ -559,7 +547,6 @@ def test_http_unit_risk_multi_entry_alternation_parallel_permissions_and_errors(
         assert u_sim["effective_trading_mode"] == "paused"
         assert D(u_sim["effective_total_position_pct"]) == D("0.2")
 
-        # 3. 公共读取失败：保留原约束不变
         s.clock.at += timedelta(seconds=60)
         s.market_capability.breadth_error = Rejected(Problem("read_failed", "上游行情中断"))
         run_fail = s.call("POST", f"workflows/{wid_a}/entries/e_timing/runs", {"revision_id": rev_a})
@@ -569,7 +556,6 @@ def test_http_unit_risk_multi_entry_alternation_parallel_permissions_and_errors(
         assert D(u_sim["effective_total_position_pct"]) == D("0.2")
         s.market_capability.breadth_error = None
 
-        # 4. 强市（互斥分支交替）：同一入口替换旧约束，模拟单元自然解锁为 allow_all / 0.80（来自上游计算字段）
         s.clock.at += timedelta(seconds=60)
         _set_breadth(s, up_ratio=D("0.75"), trading_date=today)
         run2 = s.call("POST", f"workflows/{wid_a}/entries/e_timing/runs", {"revision_id": rev_a})
@@ -580,8 +566,6 @@ def test_http_unit_risk_multi_entry_alternation_parallel_permissions_and_errors(
         assert len(u_sim["risk_constraints"]) == 1
         assert u_sim["risk_constraints"][0]["label"] == "强市放开"
 
-        # 5. 工作流 B（入口 e_dd）：同入口并行双控仓写同一单元，先取严合成（reduce_only / 0.40 / permanent）
-        #    并与工作流 A（allow_all / 0.80）跨入口取严合成
         wf_b = s.call("POST", "workflows", {"name": "回撤保护工作流B"})
         wid_b = wf_b["workflow_id"]
         graph_b = {
@@ -655,7 +639,6 @@ def test_http_unit_risk_multi_entry_alternation_parallel_permissions_and_errors(
         assert D(b_con["total_position_pct"]) == D("0.4")
         assert b_con["label"] == "只减不增；永久四成"
 
-        # 6. 动态上限求值越界/缺失：不覆写也不清空原约束，节点记录 error
         wf_err = s.call("POST", "workflows", {"name": "异常上限工作流"})
         wid_err = wf_err["workflow_id"]
         graph_err = {
@@ -701,7 +684,6 @@ def test_http_unit_risk_multi_entry_alternation_parallel_permissions_and_errors(
         assert u_sim["effective_trading_mode"] == "reduce_only"
         assert D(u_sim["effective_total_position_pct"]) == D("0.4")
 
-        # 7. 新修订移除目标单元 -> 同事务立即清理工作流 B 的残留约束
         graph_b_removed = {
             "nodes": [
                 graph_b["nodes"][0],
@@ -720,7 +702,6 @@ def test_http_unit_risk_multi_entry_alternation_parallel_permissions_and_errors(
         assert D(u_sim["effective_total_position_pct"]) == D("0.8")
         assert len(u_sim["risk_constraints"]) == 1
 
-        # 8. 归档工作流 A -> 自动清理其约束并回落日初默认状态
         s.call("POST", f"workflows/{wid_a}/archive")
         u_sim = s.call("GET", f"units/{sim_id}")
         assert u_sim["effective_trading_mode"] == "allow_all"
@@ -749,7 +730,6 @@ def test_http_unit_risk_tightening_invalidates_unsent_buys_and_cross_day_cleanup
         )
         uid = unit["unit_id"]
 
-        # 生成一笔未发送买入计划（人工确认）
         wf_buy = s.call("POST", "workflows", {"name": "买入计划工作流"})
         wid_buy = wf_buy["workflow_id"]
         graph_buy = {
@@ -816,7 +796,6 @@ def test_http_unit_risk_tightening_invalidates_unsent_buys_and_cross_day_cleanup
         assert len(pending_before) == 1
         assert pending_before[0]["side"] == "buy"
 
-        # 单元控仓节点切入 reduce_only -> 联动使未发送买入计划失效
         wf_risk = s.call("POST", "workflows", {"name": "收紧工作流"})
         wid_risk = wf_risk["workflow_id"]
         graph_risk = {
@@ -859,7 +838,6 @@ def test_http_unit_risk_tightening_invalidates_unsent_buys_and_cross_day_cleanup
         invalidated = s.call("GET", f"plans/{pending_before[0]['plan_id']}")
         assert invalidated["status"] == "invalid"
 
-        # 跨交易日后仅当日约束自动失效，单元回落 allow_all / 100%
         s.clock.at = datetime(today.year, today.month, today.day, 10, 0, tzinfo=BEIJING) + timedelta(days=1)
         next_day_unit = s.call("GET", f"units/{uid}")
         assert next_day_unit["effective_trading_mode"] == "allow_all"
@@ -885,7 +863,6 @@ def test_http_unit_risk_dry_run_isolation_projection_and_entry_delete_cleanup(tm
         )
         uid = unit["unit_id"]
 
-        # 先由正式工作流写入一个有效约束 (reduce_only / 0.70)
         wf_base = s.call("POST", "workflows", {"name": "基础约束"})
         wid_base = wf_base["workflow_id"]
         graph_base = {
@@ -926,7 +903,6 @@ def test_http_unit_risk_dry_run_isolation_projection_and_entry_delete_cleanup(tm
         }
         _save_and_run_entry(s, wid_base, graph_base, "e_base")
 
-        # 草稿试运行：并行两路控仓（paused/0.40 + allow_all/0.60），不落盘，预测合成结果为 paused / 0.40
         wf_dry = s.call("POST", "workflows", {"name": "试运行控仓"})
         wid_dry = wf_dry["workflow_id"]
         graph_dry = {
@@ -1004,13 +980,11 @@ def test_http_unit_risk_dry_run_isolation_projection_and_entry_delete_cleanup(tm
             assert item["effective_trading_mode"] == "paused"
             assert D(item["effective_total_position_pct"]) == D("0.4")
 
-        # 确认真实单元完全未被试运行污染
         after_dry = s.call("GET", f"units/{uid}")
         assert after_dry["effective_trading_mode"] == "reduce_only"
         assert D(after_dry["effective_total_position_pct"]) == D("0.7")
         assert len(after_dry["risk_constraints"]) == 1
 
-        # 人工当日锁定时，试运行预测仍反映锁定后的生效值
         s.call(
             "PUT",
             f"units/{uid}/risk",
@@ -1027,7 +1001,6 @@ def test_http_unit_risk_dry_run_isolation_projection_and_entry_delete_cleanup(tm
         assert D(locked_items[0]["effective_total_position_pct"]) == D("0.8")
         s.call("DELETE", f"units/{uid}/risk/override")
 
-        # 试运行中上限表达式越界：报告 error 且不影响真实单元
         graph_bad = {
             "nodes": [
                 graph_dry["nodes"][0],
@@ -1063,7 +1036,6 @@ def test_http_unit_risk_dry_run_isolation_projection_and_entry_delete_cleanup(tm
         )
         assert dry_bad["reports"][0]["preview_unit_risks"][0]["outcome"] == "error"
 
-        # 删除基础工作流中的触发入口 e_base -> 自动清理残留约束并回落默认 allow_all / 0.90
         wf_base_cur = s.call("GET", f"workflows/{wid_base}")
         s.call(
             "POST",
@@ -1074,3 +1046,100 @@ def test_http_unit_risk_dry_run_isolation_projection_and_entry_delete_cleanup(tm
         assert cleaned["effective_trading_mode"] == "allow_all"
         assert D(cleaned["effective_total_position_pct"]) == D("0.9")
         assert cleaned["risk_constraints"] == []
+
+
+def test_http_unit_risk_does_not_commit_when_sibling_source_fails(tmp_path, monkeypatch) -> None:
+    from contracts.common import Problem, Rejected
+    from tests.test_trading_journeys import Scene
+
+    with Scene(tmp_path).open() as s:
+        unit = s.call(
+            "POST",
+            "units",
+            {
+                "name": "同轮故障保底单元",
+                "environment": "simulated",
+                "max_holdings": 5,
+                "max_total_position_pct": "1",
+                "default_trading_mode": "allow_all",
+                "initial_cash": "100000",
+            },
+        )
+        uid = unit["unit_id"]
+        groups = s.call("GET", "strategies")
+        group = groups[0]
+        strategy_id = group["strategies"][0]["strategy_id"]
+
+        def fail_source(sid, trading_date, deadline, observed):
+            raise Rejected(Problem("read_failed", "选股来源临时中断"))
+
+        monkeypatch.setattr(s, "source", fail_source)
+
+        wf = s.call("POST", "workflows", {"name": "并行故障工作流"})
+        wid = wf["workflow_id"]
+        graph = {
+            "nodes": [
+                {
+                    "node_id": "t_mix",
+                    "name": "",
+                    "x": 0,
+                    "y": 0,
+                    "enabled": True,
+                    "config": {"kind": "trigger", "name": "混合", "schedule": {"mode": "manual"}},
+                },
+                {
+                    "node_id": "src_bad",
+                    "name": "故障来源",
+                    "x": 180,
+                    "y": -60,
+                    "enabled": True,
+                    "config": {
+                        "kind": "source",
+                        "plugin_id": group["plugin_id"],
+                        "strategy_id": strategy_id,
+                    },
+                },
+                {
+                    "node_id": "ur_ok",
+                    "name": "控仓",
+                    "x": 180,
+                    "y": 60,
+                    "enabled": True,
+                    "config": {
+                        "kind": "unit_risk",
+                        "unit_ids": [uid],
+                        "trading_mode": "paused",
+                        "total_position_pct": {"kind": "constant", "value": 0.1, "unit": "percent"},
+                        "validity": "trading_day",
+                    },
+                },
+            ],
+            "edges": [
+                {
+                    "edge_id": "e1",
+                    "kind": "start",
+                    "source_node_id": "t_mix",
+                    "source_port_id": "start",
+                    "target_node_id": "src_bad",
+                    "target_port_id": "start",
+                },
+                {
+                    "edge_id": "e2",
+                    "kind": "start",
+                    "source_node_id": "t_mix",
+                    "source_port_id": "start",
+                    "target_node_id": "ur_ok",
+                    "target_port_id": "start",
+                },
+            ],
+        }
+        run_id, _ = _save_and_run_entry(s, wid, graph, "t_mix", expected_status="partial")
+
+        after = s.call("GET", f"units/{uid}")
+        assert after["effective_trading_mode"] == "allow_all"
+        assert D(after["effective_total_position_pct"]) == D(1)
+        assert after["risk_constraints"] == []
+
+        results = {r["node_id"]: r for r in s.call("GET", f"runs/{run_id}/results")["items"]}
+        assert results["src_bad"]["status"] == "read_failed"
+        assert results["ur_ok"]["unit_risk_actions"][0]["outcome"] == "error"

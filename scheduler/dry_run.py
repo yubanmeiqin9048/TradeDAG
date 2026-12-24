@@ -271,6 +271,7 @@ def _extract_partial_graph(graph: Graph, entry_id: str, target_node_id: str | No
         for nid in tuple(reached):
             keep_ids |= _upstream_data_dependencies(graph, nid)
 
+    nodes = {n.node_id: n for n in graph.nodes}
     keep_nodes = tuple(n for n in graph.nodes if n.node_id in keep_ids)
     keep_edges = tuple(
         e
@@ -280,7 +281,7 @@ def _extract_partial_graph(graph: Graph, entry_id: str, target_node_id: str | No
         and (
             e.kind == "data"
             or e.source_node_id == entry_id
-            or not isinstance(next(n for n in graph.nodes if n.node_id == e.source_node_id).config, TriggerNode)
+            or not isinstance(nodes[e.source_node_id].config, TriggerNode)
         )
     )
     return Graph(nodes=keep_nodes, edges=keep_edges)

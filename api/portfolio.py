@@ -24,9 +24,10 @@ from contracts.ledger import (
     TradingEnvironment,
     Unit,
     UnitConfig,
+    compute_unit_risk_metrics,
 )
 from contracts.runtime import ReadTx
-from portfolio.ledger import WorkbenchLedger, compute_unit_risk_metrics
+from portfolio.ledger import WorkbenchLedger
 
 _QUOTE_TIMEOUT = timedelta(seconds=2)
 

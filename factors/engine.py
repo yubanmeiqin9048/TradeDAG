@@ -433,13 +433,15 @@ def _run_plans(
         if use.inputs.include_in_progress and inputs.market_breadth is not None:
             breadth_records_by_date[inputs.market_breadth.trading_date] = inputs.market_breadth
     param_specs = {p.name: p for p in param_defs}
-    memo: dict[Expr, Sequence[Cell]] = {}
+    memo: dict[tuple[Expr, int], Sequence[Cell]] = {}
     fields: dict[str, tuple[Sequence[Cell], bool]] = {}
     current_output: str | None = None
+    current_breadth_days = breadth_days_needed
 
     def series(node: Expr) -> Sequence[Cell]:
-        if node in memo:
-            return memo[node]
+        memo_key = (node, current_breadth_days)
+        if memo_key in memo:
+            return memo[memo_key]
         where = Problem(
             "missing_input",
             "所需输入字段缺失",
@@ -542,7 +544,7 @@ def _run_plans(
             values = event_column
         elif node.op in BREADTH_FIELDS:
             field = BREADTH_FIELDS[node.op]
-            if breadth_days_needed == 0:
+            if current_breadth_days == 0:
                 breadth = inputs.market_breadth
                 if breadth is None:
                     values = _Constant(replace(where, field=field), width)
@@ -567,7 +569,7 @@ def _run_plans(
                     if inputs.market_breadth_days
                     else tuple(sorted(breadth_records_by_date))[-width:]
                 )
-                count = min(breadth_days_needed, len(dates))
+                count = min(current_breadth_days, len(dates))
                 missing = replace(where, field=field)
                 col: list[Cell] = [missing] * (len(dates) - count)
                 for day in dates[-count:]:
@@ -662,12 +664,13 @@ def _run_plans(
                 values = _Constant(_compute(node, [arg[:1] for arg in args], 1, where)[0], width)
             else:
                 values = _compute(node, args, width, where)
-        memo[node] = values
+        memo[memo_key] = values
         return values
 
     results: dict[str | None, float] = {}
     for output, plan in plans.items():
         current_output = output
+        current_breadth_days = plan.deps.breadth_days
         value = series(plan.root)[-1]
         if isinstance(value, Problem):
             raise Rejected(replace(value, output=output))

@@ -17,7 +17,7 @@ from contracts.common import BEIJING, PositionKey, Problem, Rejected, Security
 from contracts.data import Stamp
 from contracts.execution import Batch, Intent
 from contracts.formulas import ConstantValue, Dependencies, FormulaOutputValue, FormulaSnapshot, SetStatSummary
-from contracts.ledger import UnitRiskConstraint, merge_unit_risk_constraints
+from contracts.ledger import UnitRiskChange, UnitRiskConstraint, merge_unit_risk_constraints
 from contracts.sources import SourceResult
 from contracts.watchlists import WatchlistDiff, WatchlistSkippedMember, WatchlistSnapshotField
 from contracts.workflows import (
@@ -754,7 +754,12 @@ class Round:
                 self._finish("timed_out")
                 return
             if self._pending_risk_candidates:
-                self._commit_pending_unit_risk_constraints()
+                has_public_failure = any(
+                    s.status in ("read_failed", "timed_out", "failed", "interrupted") for s in self.states.values()
+                )
+                self._commit_pending_unit_risk_constraints(
+                    abort_reason="同轮存在公共读取或执行失败，已保留原约束" if has_public_failure else None
+                )
             statuses = {s.status for s in self.states.values()}
             active_statuses = statuses - {"skipped"}
             self._finish(
@@ -940,9 +945,10 @@ class Round:
         }
         published_state: NodeResult | None = None
         published_deliveries: dict[str, PortDelivery] | None = None
+        active_start_ports: tuple[str, ...] = ()
 
         def publish(previous_error: OperationalError | None = None) -> None:
-            nonlocal published_state, published_deliveries
+            nonlocal published_state, published_deliveries, active_start_ports
             with self.service.uow.write() as tx:
                 if self.stop.is_set() or self.service._require_run(tx, self.run.run_id).status != "running":
                     raise _Interrupted
@@ -1010,6 +1016,16 @@ class Round:
                     tuple(batches),
                     condition_history=gated.history_updates,
                 )
+                active_start_ports = (
+                    tuple(
+                        ps.port.port_id
+                        for ps in step.output_ports
+                        if (ps.port.port_id == ROUTE_INCOMPUTABLE_PORT_ID and gated.incomputable)
+                        or gated.by_port.get(ps.port.port_id)
+                    )
+                    if config.flow_mode == "control"
+                    else ()
+                )
                 published_state = final_state
                 published_deliveries = deliveries_map
 
@@ -1021,6 +1037,14 @@ class Round:
                     raise
                 logger.warning("node.publish_retry", status=state.status, error_code="busy")
                 publish(exc)
+        if config.flow_mode == "control" and active_start_ports:
+            scalars, order_event, unit_risk_event = self._collect_start_context(step)
+            for pid in active_start_ports:
+                self._start_scalars[step.node.node_id, pid] = scalars
+                if order_event is not None:
+                    self._start_order_events[step.node.node_id, pid] = order_event
+                if unit_risk_event is not None:
+                    self._start_unit_risk_events[step.node.node_id, pid] = unit_risk_event
         assert published_state is not None
         assert published_deliveries is not None
         self.states[state.node_id] = published_state
@@ -1114,15 +1138,17 @@ class Round:
                 rank_data_backed=rank_backed,
             )
             self._check(e)
-            if s.node.config.flow_mode == "control":
+            if s.node.config.flow_mode == "control" and (
+                routed.gating is None or not has_stateful_rules(s.node.config)
+            ):
                 for ps in s.output_ports:
                     pid = ps.port.port_id
-                    if pid == ROUTE_INCOMPUTABLE_PORT_ID and routed.incomputable or routed.by_port.get(pid):
+                    if (pid == ROUTE_INCOMPUTABLE_PORT_ID and routed.incomputable) or routed.by_port.get(pid):
                         self._start_scalars[s.node.node_id, pid] = scalars
-                    if order_event is not None:
-                        self._start_order_events[s.node.node_id, pid] = order_event
-                    if unit_risk_event is not None:
-                        self._start_unit_risk_events[s.node.node_id, pid] = unit_risk_event
+                        if order_event is not None:
+                            self._start_order_events[s.node.node_id, pid] = order_event
+                        if unit_risk_event is not None:
+                            self._start_unit_risk_events[s.node.node_id, pid] = unit_risk_event
             incomputable_delivered = tuple(replace(m, trade_restricted=True) for m in routed.incomputable)
             deliveries = tuple(
                 PortDelivery(
@@ -1826,31 +1852,40 @@ class Round:
             unit_risk_actions=tuple(provisional),
         )
 
-    def _commit_pending_unit_risk_constraints(self) -> None:
+    def _commit_pending_unit_risk_constraints(self, *, abort_reason: str | None = None) -> None:
         svc, r = self.service, self.run
         if not self._pending_risk_node_actions:
             return
         now = svc.clock.now()
-        apply_fn = getattr(svc.ledger, "apply_entry_unit_risk_constraints_in_tx", None)
-        merged_by_unit: dict[str, UnitRiskConstraint] = {
-            uid: merge_unit_risk_constraints(items)
-            for uid, items in self._pending_risk_candidates.items()
-            if uid not in self._error_risk_units and items
-        }
+        merged_by_unit: dict[str, UnitRiskConstraint] = (
+            {}
+            if abort_reason is not None
+            else {
+                uid: merge_unit_risk_constraints(items)
+                for uid, items in self._pending_risk_candidates.items()
+                if uid not in self._error_risk_units and items
+            }
+        )
         transitions: dict[str, tuple[Any, Any]] = {}
+        committed_changes: list[UnitRiskChange] = []
         final_outcome_by_unit: dict[str, tuple[Literal["applied", "preview", "locked", "error"], bool, str | None]] = {}
         deferred_problem: Problem | None = None
         with svc.uow.write() as tx:
             if self.stop.is_set() or not svc.store.is_run_active(tx, r.run_id):
                 raise _Interrupted
             units = {u.unit_id: u for u in svc.ledger.units(tx, tuple(self._pending_risk_candidates))}
-            try:
-                perms = SubmissionGate(svc.store).require_planning(tx, r.workflow_id, r.run_id, now)
-            except Rejected as exc:
-                if exc.problem.code not in _DEFERRED_CONTROL_REJECTIONS:
-                    raise
-                deferred_problem = replace(exc.problem, workflow_id=r.workflow_id)
+            if abort_reason is not None:
+                for uid in self._pending_risk_candidates:
+                    final_outcome_by_unit[uid] = ("error", False, abort_reason)
                 perms = None
+            else:
+                try:
+                    perms = SubmissionGate(svc.store).require_planning(tx, r.workflow_id, r.run_id, now)
+                except Rejected as exc:
+                    if exc.problem.code not in _DEFERRED_CONTROL_REJECTIONS:
+                        raise
+                    deferred_problem = replace(exc.problem, workflow_id=r.workflow_id)
+                    perms = None
 
             to_apply: dict[str, UnitRiskConstraint] = {}
             for uid, merged in merged_by_unit.items():
@@ -1868,13 +1903,14 @@ class Round:
                     continue
                 to_apply[uid] = merged
 
-            if to_apply and callable(apply_fn):
-                transitions = apply_fn(
+            if to_apply:
+                transitions = svc.ledger.apply_entry_unit_risk_constraints_in_tx(
                     tx,
                     workflow_id=r.workflow_id,
                     entry_id=r.entry_id,
                     run_id=r.run_id,
                     constraints=to_apply,
+                    out_changes=committed_changes,
                 )
                 for uid in to_apply:
                     _, updated = transitions[uid]
@@ -1943,6 +1979,7 @@ class Round:
                 )
                 svc.store.publish_node_result(tx, next_state, ())
                 self.states[node_id] = next_state
+        svc.ledger.emit_unit_risk_changes(committed_changes)
 
     def _apply_source_fetch_deadline(self, node_id: str, evidence: Evidence) -> tuple[datetime, str]:
         result_bound = (evidence.deadline, evidence.deadline_reason)

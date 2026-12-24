@@ -4,7 +4,7 @@ P05 资产归属与账本合同。账户快照是外部证据而非单元余额�
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
@@ -255,9 +255,8 @@ def synthesize_unit_risk(
 
     if active_constraints:
         mode = strictest_trading_mode(c.trading_mode for c in active_constraints)
-        cap = min(
-            (hard_cap, *(c.total_position_pct for c in active_constraints if c.total_position_pct is not None)),
-        )
+        explicit_caps = [c.total_position_pct for c in active_constraints if c.total_position_pct is not None]
+        cap = min(hard_cap, *explicit_caps) if explicit_caps else default_cap
         return mode, cap, active_override, active_constraints
 
     if active_override is not None:
@@ -720,7 +719,14 @@ class Ledger(Protocol):
         account: AccountResources | None,
         *,
         valuation_prices: Mapping[Security, Decimal] | None = None,
-    ) -> Reservation: ...
+    ) -> Reservation:
+        """
+        在调用方写事务内重验资产约束并按原单身份预占，不自行提交。
+
+        :param valuation_prices: 持仓估值价格映射（单位元）；生效总仓位上限低于 100% 且买入时用于核验可增持预算，缺价则拒绝预占。
+        """
+        ...
+
     def check_reserved_submission(
         self,
         tx: ReadTx,
@@ -740,3 +746,54 @@ class Ledger(Protocol):
         self, tx: WriteTx, plan: Plan, fill: Fill, previous_shares: int, previous_amount: Decimal
     ) -> None: ...
     def release_remainder(self, tx: WriteTx, order_id: str) -> None: ...
+
+
+class UnitRiskLedger(Ledger, Protocol):
+    """
+    扩展单元风控约束写入、回收监听、提交后事件派发与盈亏估值查询的账本协议。
+    """
+
+    def add_unit_risk_listener(
+        self,
+        listener: Callable[[WriteTx, UnitRiskChange], None],
+        *,
+        on_committed: Callable[[UnitRiskChange], None] | None = None,
+    ) -> None: ...
+
+    def apply_entry_unit_risk_constraints_in_tx(
+        self,
+        tx: WriteTx,
+        *,
+        workflow_id: str,
+        entry_id: str,
+        run_id: str,
+        constraints: Mapping[str, UnitRiskConstraint],
+        out_changes: list[UnitRiskChange] | None = None,
+    ) -> dict[str, tuple[Unit, Unit]]: ...
+
+    def reconcile_workflow_risk_constraints_in_tx(
+        self,
+        tx: WriteTx,
+        workflow_id: str,
+        keep_pairs: frozenset[tuple[str, str]],
+        *,
+        out_changes: list[UnitRiskChange] | None = None,
+    ) -> int: ...
+
+    def emit_unit_risk_changes(self, changes: Sequence[UnitRiskChange]) -> None: ...
+
+    def unit_valuation_securities_in_tx(
+        self, tx: ReadTx, unit: Unit, today: date, *, include_today_postings: bool
+    ) -> tuple[Security, ...]: ...
+
+    def unit_pnl_and_drawdown_in_tx(
+        self,
+        tx: ReadTx,
+        unit: Unit,
+        *,
+        prices: Mapping[Security, Decimal],
+        previous_closes: Mapping[Security, Decimal],
+        today: date,
+        need_today_pnl: bool,
+        need_drawdown: bool,
+    ) -> tuple[Decimal | None, Decimal | None, str | None]: ...

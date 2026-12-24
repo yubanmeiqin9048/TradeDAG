@@ -114,13 +114,14 @@ import { Toggle } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { isUncertain, useAction, useCommand } from "@/hooks/use-command";
 import { Link, linkOptions, useMatch, useNavigate, useSearch } from "@tanstack/react-router";
-import { beijingDateTime, beijingTime, decimal, shares, shortId, yuan } from "@/lib/format";
+import { beijingDateTime, beijingTime, decimal, formatRatioPct, shares, shortId, yuan } from "@/lib/format";
 import { refetchAll, workbenchQueryOptions } from "@/lib/query";
 import {
   ROUTE_INCOMPUTABLE_PORT_ID,
   ROUTE_OTHER_PORT_ID,
   SET_STAT_LABELS,
   extractRunBranches,
+  isEventSchedule,
   isScalarFieldRef,
   isSignalOperand,
   nodePorts,
@@ -1436,10 +1437,10 @@ function EntryEventHistory({
                 <p className="font-mono text-muted-foreground">
                   单元 {item.unit_risk_event.unit_id} · {TRADING_MODE_LABEL[item.unit_risk_event.previous_trading_mode]}→
                   {TRADING_MODE_LABEL[item.unit_risk_event.new_trading_mode]} · 上限{" "}
-                  {(Number(item.unit_risk_event.previous_total_position_pct) * 100).toFixed(2).replace(/\.?0+$/, "")}%→
-                  {(Number(item.unit_risk_event.new_total_position_pct) * 100).toFixed(2).replace(/\.?0+$/, "")}%
+                  {formatRatioPct(item.unit_risk_event.previous_total_position_pct)}→
+                  {formatRatioPct(item.unit_risk_event.new_total_position_pct)}
                   {item.unit_risk_event.overweight_pct != null && Number(item.unit_risk_event.overweight_pct) > 0
-                    ? ` · 超仓 ${(Number(item.unit_risk_event.overweight_pct) * 100).toFixed(2).replace(/\.?0+$/, "")}%`
+                    ? ` · 超仓 ${formatRatioPct(item.unit_risk_event.overweight_pct)}`
                     : ""}
                 </p>
               )}
@@ -1945,10 +1946,7 @@ function EntryRow({
   });
   const busyRunId = trigger.error?.problem.current_run_id;
 
-  const isEventEntry =
-    entry.schedule.mode === "watchlist_event" ||
-    entry.schedule.mode === "order_event" ||
-    entry.schedule.mode === "unit_risk_event";
+  const isEventEntry = isEventSchedule(entry.schedule);
   const canRun = !isEventEntry && !trigger.pending && (!!original || (!wf.archived && !entry.paused));
   const scheduleLabel = scheduleText(entry.schedule);
 
@@ -3941,8 +3939,8 @@ export function RunDetail({
                             <p className="mt-0.5 font-mono text-muted-foreground">
                               单元风控事件：{TRADING_MODE_LABEL[hop.unit_risk_event.previous_trading_mode]}→
                               {TRADING_MODE_LABEL[hop.unit_risk_event.new_trading_mode]} · 上限{" "}
-                              {(Number(hop.unit_risk_event.previous_total_position_pct) * 100).toFixed(2).replace(/\.?0+$/, "")}%→
-                              {(Number(hop.unit_risk_event.new_total_position_pct) * 100).toFixed(2).replace(/\.?0+$/, "")}%
+                              {formatRatioPct(hop.unit_risk_event.previous_total_position_pct)}→
+                              {formatRatioPct(hop.unit_risk_event.new_total_position_pct)}
                               {hop.unit_risk_event.overweight_amount != null
                                 ? ` · 超仓 ${hop.unit_risk_event.overweight_amount} 元`
                                 : ""}
@@ -5352,12 +5350,9 @@ function Members({
             ];
             const capLabel =
               action.total_position_pct != null
-                ? `上限 ${(Number(action.total_position_pct) * 100).toFixed(2).replace(/\.?0+$/, "")}%`
+                ? `上限 ${formatRatioPct(action.total_position_pct)}`
                 : "不收紧上限";
-            const effCapLabel =
-              action.effective_total_position_pct != null
-                ? `${(Number(action.effective_total_position_pct) * 100).toFixed(2).replace(/\.?0+$/, "")}%`
-                : "—";
+            const effCapLabel = formatRatioPct(action.effective_total_position_pct);
             return (
               <div
                 key={`${action.node_id}-${action.unit_id}-${idx}`}
