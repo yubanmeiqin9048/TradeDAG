@@ -1295,16 +1295,20 @@ it("支持本地目录安装预览、重复 ID 升级引导、安装后查看版
 
   renderPluginsPage();
 
-  fireEvent.click(await screen.findByRole("tab", { name: "本地目录" }));
-  const dirInput = await screen.findByLabelText("本机源码目录路径");
-  fireEvent.change(dirInput, { target: { value: "C:\\src\\local_demo" } });
-  fireEvent.click(screen.getByRole("button", { name: "预览检查" }));
-  expect(await screen.findByText(/首次安装仅登记声明/)).toBeInTheDocument();
-  expect(screen.getByText("Python >=3.14")).toBeInTheDocument();
+  const openInstallButtons = await screen.findAllByRole("button", { name: "安装插件" });
+  fireEvent.click(openInstallButtons[0]);
+  const installDialog = await screen.findByRole("dialog");
 
-  fireEvent.click(screen.getByRole("button", { name: "确认安装" }));
+  fireEvent.click(within(installDialog).getByRole("tab", { name: "本地目录" }));
+  const dirInput = within(installDialog).getByLabelText("本机源码目录路径");
+  fireEvent.change(dirInput, { target: { value: "C:\\src\\local_demo" } });
+  fireEvent.click(within(installDialog).getByRole("button", { name: "预览检查" }));
+  expect(await within(installDialog).findByText(/首次安装仅登记声明/)).toBeInTheDocument();
+  expect(within(installDialog).getByText("Python >=3.14")).toBeInTheDocument();
+
+  fireEvent.click(within(installDialog).getByRole("button", { name: "确认安装" }));
   const endpointInput = await screen.findByLabelText(/来源地址/);
-  expect(screen.queryByText(/首次安装仅登记声明/)).not.toBeInTheDocument();
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(screen.getByText("版本 1.2.0")).toBeInTheDocument();
   expect(screen.getByText("框架 v2")).toBeInTheDocument();
   expect(screen.getByText("Python >=3.14")).toBeInTheDocument();
@@ -1313,11 +1317,16 @@ it("支持本地目录安装预览、重复 ID 升级引导、安装后查看版
   fireEvent.click(screen.getByRole("button", { name: "保存配置" }));
   await waitFor(() => expect(savedEndpoint).toBe("https://saved.example.invalid"));
 
-  fireEvent.change(dirInput, { target: { value: "C:\\src_v2\\local_demo" } });
-  fireEvent.click(screen.getByRole("button", { name: "预览检查" }));
-  expect(await screen.findByText(/请通过同 ID 升级流程更新版本/)).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "转为升级该插件" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "确认安装" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "安装插件" }));
+  const reopenDialog = await screen.findByRole("dialog");
+  fireEvent.click(within(reopenDialog).getByRole("tab", { name: "本地目录" }));
+  fireEvent.change(within(reopenDialog).getByLabelText("本机源码目录路径"), {
+    target: { value: "C:\\src_v2\\local_demo" },
+  });
+  fireEvent.click(within(reopenDialog).getByRole("button", { name: "预览检查" }));
+  expect(await within(reopenDialog).findByText(/请通过同 ID 升级流程更新版本/)).toBeInTheDocument();
+  expect(within(reopenDialog).getByRole("button", { name: "转为升级该插件" })).toBeInTheDocument();
+  expect(within(reopenDialog).getByRole("button", { name: "确认安装" })).toBeDisabled();
 });
 
 it("展示待重启依赖升级横幅、Git 更新提示、手动回退、卸载默认保留配置及开发者模式调试入口", async () => {
@@ -1544,9 +1553,77 @@ it("已安装插件预览同时存在待重启依赖时仍提供转为升级按�
   fireEvent.click(screen.getByRole("button", { name: "清除通知" }));
   await waitFor(() => expect(clearedNotices).toBe(true));
 
-  fireEvent.click(screen.getByRole("tab", { name: "本地目录" }));
-  fireEvent.change(screen.getByLabelText("本机源码目录路径"), { target: { value: "C:\\plugins\\combo" } });
-  fireEvent.click(screen.getByRole("button", { name: "预览检查" }));
-  expect(await screen.findByText(/需要替换已加载的共享依赖（live-lib>=2.0）/)).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "转为升级该插件" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "安装插件" }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("tab", { name: "本地目录" }));
+  fireEvent.change(within(dialog).getByLabelText("本机源码目录路径"), { target: { value: "C:\\plugins\\combo" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "预览检查" }));
+  expect(await within(dialog).findByText(/需要替换已加载的共享依赖（live-lib>=2.0）/)).toBeInTheDocument();
+  expect(within(dialog).getByRole("button", { name: "转为升级该插件" })).toBeInTheDocument();
+});
+
+it("安装弹窗选择 ZIP 后自动触发预览检查并支持清除重选", async () => {
+  let previewCalls = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, options?: RequestInit) => {
+      const path = new URL(input, "http://localhost").pathname;
+      if (path.endsWith("/plugins/install/preview") && options?.method === "POST") {
+        previewCalls += 1;
+        return new Response(
+          JSON.stringify({
+            plugin_id: "zip_demo",
+            name: "ZIP 演示插件",
+            version: "1.0.0",
+            framework_version: 2,
+            requires_python: ">=3.14",
+            capabilities: [
+              { capability_id: "sources", declared_version: 1, state: "discovered", reason: null },
+            ],
+            dependencies: [],
+            compatible: true,
+            already_installed: false,
+            installed_version: null,
+            can_install: true,
+            reason: null,
+            source_kind: "zip",
+            dependency_conflicts: [],
+            dependencies_to_install: [],
+            restart_packages: [],
+          }),
+        );
+      }
+      if (path.endsWith("/plugins")) {
+        return new Response(
+          JSON.stringify({
+            plugins: [],
+            capabilities: [],
+            directory_error: null,
+            developer_mode: false,
+            pending_upgrades: [],
+            upgrade_notices: [],
+          } satisfies PluginsOverview),
+        );
+      }
+      return new Response(JSON.stringify([]));
+    }),
+  );
+
+  renderPluginsPage();
+
+  const openButtons = await screen.findAllByRole("button", { name: "安装插件" });
+  fireEvent.click(openButtons[0]);
+  const dialog = await screen.findByRole("dialog");
+
+  const zipFile = new File([new Uint8Array([80, 75, 3, 4])], "zip-demo.zip", { type: "application/zip" });
+  const fileInput = within(dialog).getByLabelText("插件 ZIP 安装包");
+  fireEvent.change(fileInput, { target: { files: [zipFile] } });
+
+  expect(await within(dialog).findByText("zip-demo.zip")).toBeInTheDocument();
+  expect(await within(dialog).findByText("ZIP 演示插件")).toBeInTheDocument();
+  expect(previewCalls).toBe(1);
+
+  fireEvent.click(within(dialog).getByRole("button", { name: "移除已选 ZIP 文件" }));
+  expect(within(dialog).queryByText("zip-demo.zip")).not.toBeInTheDocument();
+  expect(within(dialog).getByText("点击选择或拖拽 .zip 安装包")).toBeInTheDocument();
 });

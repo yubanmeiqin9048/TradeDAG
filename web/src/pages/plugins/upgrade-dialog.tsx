@@ -1,5 +1,5 @@
-import { ArrowUpCircle, FolderPlus, GitBranch, SearchCheck, Upload } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ArrowUpCircle, SearchCheck } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   api,
@@ -17,16 +17,17 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
 import { useAction } from "@/hooks/use-command";
-import { buildPluginRequest, bytesToBase64 } from "@/lib/plugins";
+import { buildPluginRequest } from "@/lib/plugins";
 
-import { InstallPreviewBox } from "./install-panel";
-
-type SourceTab = "zip" | "git" | "local";
+import {
+  InstallPreviewBox,
+  PluginSourceFields,
+  readZipSelection,
+  type SourceTab,
+  type ZipSelection,
+} from "./source-picker";
 
 export function PluginUpgradeDialog({
   open,
@@ -49,15 +50,17 @@ export function PluginUpgradeDialog({
   const [directory, setDirectory] = useState("");
   const [repoUrl, setRepoUrl] = useState("");
   const [gitRef, setGitRef] = useState("");
-  const [zipFile, setZipFile] = useState<{ filename: string; base64: string } | null>(null);
+  const [zipFile, setZipFile] = useState<ZipSelection | null>(null);
   const [preview, setPreview] = useState<PluginInstallPreview | null>(null);
   const [zipError, setZipError] = useState<string | null>(null);
+  const previewSeqRef = useRef(0);
 
   const previewAction = useAction(api.previewPluginUpgrade);
   const upgradeAction = useAction(api.upgradePlugin);
 
   useEffect(() => {
     if (!open || !plugin) return;
+    previewSeqRef.current += 1;
     setPreview(null);
     setZipError(null);
     previewAction.reset();
@@ -102,22 +105,59 @@ export function PluginUpgradeDialog({
 
   const request = buildPluginRequest({ sourceTab, zipFile, repoUrl, gitRef, directory });
   const busy = previewAction.pending || upgradeAction.pending;
+  const canUpgrade = Boolean(request) && !busy && (preview === null || preview.can_install);
 
-  const handleZipChange = async (file: File | undefined) => {
+  const resetFeedback = () => {
+    previewSeqRef.current += 1;
     setPreview(null);
     setZipError(null);
     previewAction.reset();
     upgradeAction.reset();
-    if (!file) {
-      setZipFile(null);
-      return;
-    }
+  };
+
+  const runPreview = async (nextRequest: PluginInstallRequest) => {
+    const seq = ++previewSeqRef.current;
+    upgradeAction.reset();
+    const result = await previewAction.run(plugin.plugin_id, nextRequest);
+    if (seq !== previewSeqRef.current) return;
+    setPreview(result ?? null);
+  };
+
+  const handleSelectZip = async (file: File) => {
+    resetFeedback();
     try {
-      const buffer = await file.arrayBuffer();
-      setZipFile({ filename: file.name, base64: bytesToBase64(new Uint8Array(buffer)) });
+      const selection = await readZipSelection(file);
+      setZipFile(selection);
+      const nextRequest = buildPluginRequest({
+        sourceTab: "zip",
+        zipFile: selection,
+        repoUrl,
+        gitRef,
+        directory,
+      });
+      if (nextRequest) {
+        void runPreview(nextRequest);
+      }
     } catch {
       setZipFile(null);
       setZipError("读取 ZIP 文件失败，请重新选择");
+    }
+  };
+
+  const handleUpgrade = async () => {
+    if (!request || !canUpgrade) return;
+    const result = await upgradeAction.run(plugin.plugin_id, request);
+    if (!result) return;
+    if (result.status === "restart_required") {
+      toast.warn("需要重启完成升级", result.message);
+      onOpenChange(false);
+      onPendingRestart();
+      return;
+    }
+    if (result.plugin) {
+      toast.success(`已升级 ${result.plugin.name}`, result.message);
+      onOpenChange(false);
+      onUpgraded(result.plugin);
     }
   };
 
@@ -132,102 +172,52 @@ export function PluginUpgradeDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex flex-col gap-3">
-          <Tabs
-            value={sourceTab}
-            onValueChange={(value) => {
-              setSourceTab(value as SourceTab);
-              setPreview(null);
-              previewAction.reset();
-              upgradeAction.reset();
+        <form
+          className="flex flex-col gap-3.5"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (preview?.can_install) {
+              void handleUpgrade();
+            } else if (request && !preview) {
+              void runPreview(request);
+            }
+          }}
+        >
+          <PluginSourceFields
+            idPrefix="upgrade"
+            tabsAriaLabel="升级包来源"
+            zipLabel="新版 ZIP 安装包"
+            gitRefLabel="目标分支或标签"
+            localLabel="新版源码目录路径"
+            sourceTab={sourceTab}
+            onSourceTabChange={(next) => {
+              setSourceTab(next);
+              resetFeedback();
             }}
-          >
-            <TabsList aria-label="升级包来源">
-              <TabsTrigger value="zip" className="gap-1.5">
-                <Upload className="size-3.5" />
-                ZIP 上传
-              </TabsTrigger>
-              <TabsTrigger value="git" className="gap-1.5">
-                <GitBranch className="size-3.5" />
-                Git 仓库
-              </TabsTrigger>
-              <TabsTrigger value="local" className="gap-1.5">
-                <FolderPlus className="size-3.5" />
-                本地目录
-              </TabsTrigger>
-            </TabsList>
-          </Tabs>
-
-          {sourceTab === "zip" && (
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="upgrade-zip-file" className="text-body">
-                新版 ZIP 安装包
-              </Label>
-              <Input
-                id="upgrade-zip-file"
-                type="file"
-                accept=".zip,application/zip"
-                disabled={busy}
-                onChange={(event) => void handleZipChange(event.target.files?.[0])}
-              />
-              {zipFile && (
-                <p className="font-mono text-2xs text-muted-foreground">已选择：{zipFile.filename}</p>
-              )}
-            </div>
-          )}
-
-          {sourceTab === "git" && (
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_140px]">
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="upgrade-git-url" className="text-body">
-                  Git 仓库地址
-                </Label>
-                <Input
-                  id="upgrade-git-url"
-                  className="font-mono"
-                  disabled={busy}
-                  value={repoUrl}
-                  onChange={(event) => {
-                    setRepoUrl(event.target.value);
-                    setPreview(null);
-                  }}
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="upgrade-git-ref" className="text-body">
-                  目标分支或标签
-                </Label>
-                <Input
-                  id="upgrade-git-ref"
-                  className="font-mono"
-                  disabled={busy}
-                  value={gitRef}
-                  onChange={(event) => {
-                    setGitRef(event.target.value);
-                    setPreview(null);
-                  }}
-                />
-              </div>
-            </div>
-          )}
-
-          {sourceTab === "local" && (
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="upgrade-local-dir" className="text-body">
-                新版源码目录路径
-              </Label>
-              <Input
-                id="upgrade-local-dir"
-                className="font-mono"
-                disabled={busy}
-                value={directory}
-                onChange={(event) => {
-                  setDirectory(event.target.value);
-                  setPreview(null);
-                }}
-              />
-            </div>
-          )}
+            zipFile={zipFile}
+            onSelectZipFile={(file) => void handleSelectZip(file)}
+            onClearZipFile={() => {
+              resetFeedback();
+              setZipFile(null);
+            }}
+            zipChecking={sourceTab === "zip" && previewAction.pending}
+            repoUrl={repoUrl}
+            onRepoUrlChange={(value) => {
+              setRepoUrl(value);
+              resetFeedback();
+            }}
+            gitRef={gitRef}
+            onGitRefChange={(value) => {
+              setGitRef(value);
+              resetFeedback();
+            }}
+            directory={directory}
+            onDirectoryChange={(value) => {
+              setDirectory(value);
+              resetFeedback();
+            }}
+            disabled={busy}
+          />
 
           {zipError && (
             <Banner tone="fail" variant="inline" role="alert">
@@ -239,51 +229,32 @@ export function PluginUpgradeDialog({
           {preview && (
             <InstallPreviewBox preview={preview} capabilityNames={capabilityNames} />
           )}
-        </div>
 
-        <DialogFooter>
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={!request || busy}
-            pending={previewAction.pending}
-            pendingText="检查中…"
-            onClick={async () => {
-              if (!request) return;
-              const result = await previewAction.run(plugin.plugin_id, request);
-              if (result) setPreview(result);
-            }}
-          >
-            {!previewAction.pending && <SearchCheck />}
-            预览升级
-          </Button>
-          <Button
-            type="button"
-            variant="primary"
-            disabled={!request || busy || (preview !== null && !preview.can_install)}
-            pending={upgradeAction.pending}
-            pendingText="升级中…"
-            onClick={async () => {
-              if (!request) return;
-              const result = await upgradeAction.run(plugin.plugin_id, request);
-              if (!result) return;
-              if (result.status === "restart_required") {
-                toast.warn("需要重启完成升级", result.message);
-                onOpenChange(false);
-                onPendingRestart();
-                return;
-              }
-              if (result.plugin) {
-                toast.success(`已升级 ${result.plugin.name}`, result.message);
-                onOpenChange(false);
-                onUpgraded(result.plugin);
-              }
-            }}
-          >
-            {!upgradeAction.pending && <ArrowUpCircle />}
-            确认升级
-          </Button>
-        </DialogFooter>
+          <DialogFooter className="border-t border-border-soft pt-3.5">
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={!request || busy}
+              pending={previewAction.pending}
+              pendingText="检查中…"
+              onClick={() => request && void runPreview(request)}
+            >
+              {!previewAction.pending && <SearchCheck />}
+              预览升级
+            </Button>
+            <Button
+              type="button"
+              variant={canUpgrade ? "primary" : "secondary"}
+              disabled={!canUpgrade}
+              pending={upgradeAction.pending}
+              pendingText="升级中…"
+              onClick={() => void handleUpgrade()}
+            >
+              {!upgradeAction.pending && <ArrowUpCircle />}
+              确认升级
+            </Button>
+          </DialogFooter>
+        </form>
       </DialogContent>
     </Dialog>
   );

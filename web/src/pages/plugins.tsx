@@ -10,6 +10,7 @@ import {
   EyeOff,
   History,
   Package,
+  Plus,
   Puzzle,
   RefreshCw,
   RotateCcw,
@@ -77,7 +78,7 @@ import { cn } from "@/lib/utils";
 
 import { BackupsPanel } from "./plugins/backups-panel";
 import { DeveloperBar } from "./plugins/developer-bar";
-import { PluginInstallCard } from "./plugins/install-panel";
+import { PluginInstallDialog } from "./plugins/install-dialog";
 import { PendingRestartBanner } from "./plugins/pending-restart-banner";
 import { TerminalSessionBar } from "./plugins/terminal-session";
 import { PluginUpgradeDialog } from "./plugins/upgrade-dialog";
@@ -113,6 +114,7 @@ export function PluginsPage({
   const overviewEpochRef = useRef(0);
   const [checkingCapabilities, setCheckingCapabilities] = useState<ReadonlySet<string>>();
   const [configWrites, setConfigWrites] = useState<ReadonlyMap<string, ConfigWriteState>>(() => new Map());
+  const [installOpen, setInstallOpen] = useState(false);
   const [upgradeTarget, setUpgradeTarget] = useState<{
     plugin: PluginView;
     initialRequest?: PluginInstallRequest | null;
@@ -314,6 +316,8 @@ export function PluginsPage({
                 <DeveloperBar
                   developerMode={developerMode}
                   hasGitPlugins={hasGitPlugins}
+                  hasPlugins={plugins.length > 0}
+                  onOpenInstall={() => setInstallOpen(true)}
                   onUpdated={(updated) => {
                     overviewEpochRef.current += 1;
                     commitQueryData<PluginsOverview>(queryClient, queryKeys.plugins.overview, updated);
@@ -354,38 +358,6 @@ export function PluginsPage({
                     }}
                     onSaved={handleCapabilitySaved}
                   />
-
-                  <PluginInstallCard
-                    capabilityNames={capabilityNames}
-                    developerMode={developerMode}
-                    onPendingRestart={handleChanged}
-                    onSwitchToUpgrade={(pluginId, req) => {
-                      const target = plugins.find((item) => item.plugin_id === pluginId);
-                      if (target) {
-                        setUpgradeTarget({ plugin: target, initialRequest: req });
-                      }
-                    }}
-                    onInstalled={(installed) => {
-                      overviewEpochRef.current += 1;
-                      commitQueryData<PluginsOverview>(queryClient, queryKeys.plugins.overview, (prev) => {
-                        if (!prev) return prev;
-                        const exists = prev.plugins.some((item) => item.plugin_id === installed.plugin_id);
-                        return {
-                          ...prev,
-                          plugins: exists
-                            ? prev.plugins.map((item) =>
-                                item.plugin_id === installed.plugin_id ? installed : item,
-                              )
-                            : [...prev.plugins, installed].sort((a, b) =>
-                                a.plugin_id.localeCompare(b.plugin_id),
-                              ),
-                        };
-                      });
-                      void overview.refetch();
-                      void status.refetch();
-                      selectPlugin(installed.plugin_id, true);
-                    }}
-                  />
                 </div>
 
                 <div ref={configSectionRef} className="@container min-w-0">
@@ -399,6 +371,7 @@ export function PluginsPage({
                     configWrites={configWrites}
                     setConfigWrites={setConfigWrites}
                     onSelectPlugin={(id) => selectPlugin(id)}
+                    onOpenInstall={() => setInstallOpen(true)}
                     onOpenUpgrade={(target) => setUpgradeTarget({ plugin: target, initialRequest: null })}
                     onCapabilityMutateStart={() => {
                       cancelOverviewInFlight();
@@ -413,6 +386,40 @@ export function PluginsPage({
                   />
                 </div>
               </div>
+
+              <PluginInstallDialog
+                open={installOpen}
+                capabilityNames={capabilityNames}
+                developerMode={developerMode}
+                onOpenChange={setInstallOpen}
+                onPendingRestart={handleChanged}
+                onSwitchToUpgrade={(pluginId, req) => {
+                  const target = plugins.find((item) => item.plugin_id === pluginId);
+                  if (target) {
+                    setUpgradeTarget({ plugin: target, initialRequest: req });
+                  }
+                }}
+                onInstalled={(installed) => {
+                  overviewEpochRef.current += 1;
+                  commitQueryData<PluginsOverview>(queryClient, queryKeys.plugins.overview, (prev) => {
+                    if (!prev) return prev;
+                    const exists = prev.plugins.some((item) => item.plugin_id === installed.plugin_id);
+                    return {
+                      ...prev,
+                      plugins: exists
+                        ? prev.plugins.map((item) =>
+                            item.plugin_id === installed.plugin_id ? installed : item,
+                          )
+                        : [...prev.plugins, installed].sort((a, b) =>
+                            a.plugin_id.localeCompare(b.plugin_id),
+                          ),
+                    };
+                  });
+                  void overview.refetch();
+                  void status.refetch();
+                  selectPlugin(installed.plugin_id, true);
+                }}
+              />
 
               <PluginUpgradeDialog
                 open={upgradeTarget !== null}
@@ -852,6 +859,7 @@ function PluginsConfigCard({
   configWrites,
   setConfigWrites,
   onSelectPlugin,
+  onOpenInstall,
   onOpenUpgrade,
   onCapabilityMutateStart,
   onCapabilityUncertain,
@@ -867,6 +875,7 @@ function PluginsConfigCard({
   configWrites: ReadonlyMap<string, ConfigWriteState>;
   setConfigWrites: React.Dispatch<React.SetStateAction<ReadonlyMap<string, ConfigWriteState>>>;
   onSelectPlugin: (pluginId: string) => void;
+  onOpenInstall: () => void;
   onOpenUpgrade: (plugin: PluginView) => void;
   onCapabilityMutateStart: () => void;
   onCapabilityUncertain: (capabilityId: string) => void;
@@ -897,7 +906,13 @@ function PluginsConfigCard({
         <EmptyState
           icon={Puzzle}
           title="尚未发现任何插件"
-          description="可在左侧“安装插件”中通过 ZIP、Git 或本地目录安装含 plugin.toml（框架 v2）的插件；未安装插件时仍可维护工作流、公式与账本。"
+          description="可通过 ZIP 安装包、Git 仓库或本地目录安装含 plugin.toml（框架 v2）的插件；未安装插件时仍可维护工作流、公式与账本。"
+          action={
+            <Button type="button" size="sm" variant="primary" onClick={onOpenInstall}>
+              <Plus />
+              安装插件
+            </Button>
+          }
         />
       ) : (
         <>
