@@ -3,7 +3,7 @@ import { renderWithRouter as render } from "@/test/router";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { api, type Workflow } from "@/api/resources";
+import { api, type EntryOverview, type Workflow } from "@/api/resources";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { LiveProvider } from "@/hooks/use-live";
 import { resetWorkflowPrefsForTest } from "@/lib/workflow-prefs";
@@ -34,6 +34,26 @@ function wf(
   };
 }
 
+function makeEntry(id: string, name: string, opts?: Partial<EntryOverview>): EntryOverview {
+  return {
+    entry_id: id,
+    name,
+    paused: false,
+    live_authorized: false,
+    simulated_authorized: false,
+    schedule: { mode: "daily", times: ["09:26:00"] },
+    next_scheduled_at: "2026-12-25T01:26:00+00:00",
+    schedule_problem: null,
+    current_run_id: null,
+    latest_skip: null,
+    skip_count: 0,
+    queued_event_count: 0,
+    loop_blocked_event_count: 0,
+    latest_event: null,
+    ...opts,
+  };
+}
+
 afterEach(() => {
   vi.restoreAllMocks();
   resetWorkflowPrefsForTest();
@@ -44,11 +64,33 @@ it("工作流列表总览页支持搜索、置顶、快捷暂停与二次确认�
   const user = userEvent.setup();
   const onChanged = vi.fn();
   const actionSpy = vi.spyOn(api, "workflowAction").mockResolvedValue(wf("w5", "北向跟踪", { paused: true }));
+  const entryActionSpy = vi
+    .spyOn(api, "entryAction")
+    .mockResolvedValue(makeEntry("e2", "午盘调仓", { paused: false }));
+  vi.spyOn(api, "entries").mockImplementation(async (id) => {
+    if (id === "w1") {
+      return {
+        items: [
+          makeEntry("e1", "早盘选股", { live_authorized: true }),
+          makeEntry("e2", "午盘调仓", { paused: true }),
+          makeEntry("e3", "尾盘风控", { schedule: { mode: "manual" }, next_scheduled_at: null }),
+        ],
+        total: 3,
+        refreshed_at: "2026-12-24T15:00:00+00:00",
+      };
+    }
+    return { items: [], total: 0, refreshed_at: "2026-12-24T15:00:00+00:00" };
+  });
   const authSpy = vi.spyOn(api, "authorizeWorkflow").mockResolvedValue(
     wf("w5", "北向跟踪", { live_authorized: true, live_authorized_entries: 2 }),
   );
   const list = [
-    wf("w1", "阿尔法·双因子", { live_authorized_entries: 1 }),
+    wf("w1", "阿尔法·双因子", {
+      entry_count: 3,
+      running_entries: 2,
+      run_state: "partial",
+      live_authorized_entries: 1,
+    }),
     wf("w2", "竞价打板", { simulated_authorized: true, simulated_authorized_entries: 2 }),
     wf("w3", "尾盘低吸", { paused: true }),
     wf("w4", "持仓风控"),
@@ -74,6 +116,20 @@ it("工作流列表总览页支持搜索、置顶、快捷暂停与二次确认�
   expect(screen.getByText("阿尔法·双因子")).toBeInTheDocument();
   expect(screen.getByText("草稿未发布")).toBeInTheDocument();
   expect(screen.queryByText("历史策略")).not.toBeInTheDocument();
+  expect(screen.getByText("2/3 入口")).toBeInTheDocument();
+
+  // 入口明细芯片异步加载后，无需展开即可一眼看清每个入口的启动状态
+  expect(await screen.findByRole("button", { name: "入口 早盘选股：调度中" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "入口 午盘调仓：已暂停" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "入口 尾盘风控：仅手动" })).toBeInTheDocument();
+
+  // 展开入口明细面板，可直接对单个暂停入口执行恢复
+  await user.click(screen.getByRole("button", { name: "展开 阿尔法·双因子 的入口明细" }));
+  await user.click(screen.getByRole("button", { name: "恢复入口 午盘调仓" }));
+  await waitFor(() => {
+    expect(entryActionSpy).toHaveBeenCalledWith("w1", "e2", "resume");
+  });
+  await user.click(screen.getByRole("button", { name: "收起 阿尔法·双因子 的入口明细" }));
 
   const activeFilterBtn = screen.getByRole("button", { name: /全部活跃\s*5/ });
   const pausedFilterBtn = screen.getByRole("button", { name: /已暂停\s*1/ });

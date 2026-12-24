@@ -6,6 +6,7 @@ import type { ChangeTopic } from "@/api/events";
 import {
   api,
   type Definition,
+  type EntryOverview,
   type FormulaSnapshot,
   type NodeType,
   type Order,
@@ -170,6 +171,33 @@ export function statusQueryOptions() {
     queryKey: queryKeys.status,
     queryFn: (signal) => api.status(signal),
     topics: STATUS_TOPICS,
+  });
+}
+
+export async function loadAllWorkflowEntries(
+  workflowId: string,
+  signal: AbortSignal,
+): Promise<Page<EntryOverview>> {
+  const first = await api.entries(workflowId, { offset: 0, limit: 100 }, signal);
+  const items = [...first.items];
+  while (items.length < first.total) {
+    const next = await api.entries(workflowId, { offset: items.length, limit: 100 }, signal);
+    if (!next.items.length) break;
+    items.push(...next.items);
+  }
+  return { ...first, items };
+}
+
+export function workflowEntriesQueryOptions(
+  workflowId: string,
+  revisionId: string,
+  options?: { enabled?: boolean },
+) {
+  return workbenchQueryOptions<Page<EntryOverview>>({
+    queryKey: queryKeys.workflows.entries(workflowId, revisionId),
+    queryFn: (signal) => loadAllWorkflowEntries(workflowId, signal),
+    topics: ["workflows", "runs"],
+    ...options,
   });
 }
 
