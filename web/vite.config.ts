@@ -59,6 +59,7 @@ export default defineConfig({
         manualChunks(id) {
           if (id.includes("node_modules")) {
             if (id.includes("lucide-react")) return "icons";
+            if (id.includes("@xyflow")) return "xyflow";
             if (id.includes("@base-ui") || id.includes("@floating-ui")) return "base-ui";
             if (id.includes("react-dom") || id.includes("/react/") || id.includes("\\react\\")) return "react";
           }

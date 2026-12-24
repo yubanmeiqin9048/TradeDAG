@@ -388,3 +388,174 @@ export function nodeSummary(config: NodeConfig | GraphNode["config"], catalog: S
     }
   }
 }
+
+export interface NodeSummaryLines {
+  primary: string;
+  secondary?: string;
+  unconfigured?: boolean;
+}
+
+/**
+ * 节点卡片两行结构化摘要：让宽节点卡片在画布上无需点开即可一眼读懂关键参数。
+ */
+export function nodeSummaryLines(
+  config: NodeConfig | GraphNode["config"],
+  catalog: SummaryCatalog,
+): NodeSummaryLines {
+  const c = config;
+  switch (c.kind) {
+    case "trigger": {
+      const primary = scheduleShortLabel(c.schedule, catalog);
+      const defaults = getNodeTemplates().trigger_defaults;
+      const customTimeout =
+        c.run_seconds !== defaults.run_seconds ||
+        c.result_seconds !== defaults.result_seconds ||
+        c.plan_seconds !== defaults.plan_seconds;
+      const secondary = customTimeout
+        ? `轮次 ${c.run_seconds}s · 有效 ${c.result_seconds}s · 计划 ${c.plan_seconds}s`
+        : c.schedule.mode === "interval" && c.schedule.windows?.length
+          ? c.schedule.windows.map((w) => `${w.start.slice(0, 5)}-${w.end.slice(0, 5)}`).join(" / ")
+          : undefined;
+      return { primary, secondary, unconfigured: primary.includes("未选") };
+    }
+    case "source": {
+      const label = strategyLabel({ plugin_id: c.plugin_id, strategy_id: c.strategy_id }, catalog);
+      const missing = !c.plugin_id.trim() || !c.strategy_id.trim();
+      return {
+        primary: missing ? "未选外部策略" : label,
+        secondary: missing ? undefined : `来源 ${c.plugin_id}`,
+        unconfigured: missing,
+      };
+    }
+    case "watchlist": {
+      const missing = !c.watchlist_id.trim();
+      return {
+        primary: missing ? "未选股票池" : watchlistLabel(c.watchlist_id, catalog),
+        secondary: missing ? undefined : "读取当前成员及入池快照",
+        unconfigured: missing,
+      };
+    }
+    case "positions": {
+      const missing = !c.unit_ids.length;
+      const names = c.unit_ids.map((id) => unitLabelWithType(id, catalog));
+      return {
+        primary: missing ? "未选交易单元" : names.slice(0, 2).join("、") + (names.length > 2 ? ` 等 ${names.length} 个` : ""),
+        secondary: missing ? undefined : "读取当前持仓集合",
+        unconfigured: missing,
+      };
+    }
+    case "open_orders": {
+      const ids = c.unit_ids ?? [];
+      const missing = !ids.length;
+      const names = ids.map((id) => unitLabelWithType(id, catalog));
+      const parts: string[] = [];
+      if (c.side) parts.push(c.side === "buy" ? "仅买单" : "仅卖单");
+      parts.push(c.scope === "unit_managed" ? "单元内受管委托" : "当前工作流委托");
+      return {
+        primary: missing ? "未选交易单元" : names.slice(0, 2).join("、") + (names.length > 2 ? ` 等 ${names.length} 个` : ""),
+        secondary: missing ? undefined : parts.join(" · "),
+        unconfigured: missing,
+      };
+    }
+    case "securities": {
+      const missing = !c.securities.length;
+      return {
+        primary: missing
+          ? "未指定股票"
+          : c.securities.slice(0, 2).map((s) => s.name || `${s.market}.${s.code}`).join("、") +
+            (c.securities.length > 2 ? ` 等 ${c.securities.length} 只` : ""),
+        secondary: missing ? undefined : `共 ${c.securities.length} 只固定标的`,
+        unconfigured: missing,
+      };
+    }
+    case "compute": {
+      const names: string[] = [];
+      for (const item of c.fields) {
+        if (item.kind === "field") {
+          if (item.name.trim()) names.push(item.name.trim());
+        } else {
+          const aliases = item.aliases ?? {};
+          const outs = item.use.outputs.length
+            ? item.use.outputs.map((o) => aliases[o]?.trim() || o)
+            : ["信号"];
+          names.push(...outs);
+        }
+      }
+      if (!names.length) return { primary: "未配置计算字段", unconfigured: true };
+      return {
+        primary: names.slice(0, 3).join("、") + (names.length > 3 ? ` 等 ${names.length} 项` : ""),
+        secondary: `新增 ${names.length} 个计算字段`,
+      };
+    }
+    case "sort": {
+      const missing = c.terms.length === 0;
+      return {
+        primary: `${SORT_LABEL[c.method]} · ${c.terms.length} 项依据`,
+        secondary: c.top_n != null ? `仅保留前 ${c.top_n} 只` : "保留全部并附名次",
+        unconfigured: missing,
+      };
+    }
+    case "take":
+      return {
+        primary: `截取前 ${c.count} 只`,
+        secondary: "按当前有序集合位置保留",
+      };
+    case "watchlist_write": {
+      const missing = !c.watchlist_id.trim();
+      const target = missing ? "未选股票池" : watchlistLabel(c.watchlist_id, catalog);
+      const op = WATCHLIST_OPERATION_LABEL[c.operation];
+      const extras: string[] = [];
+      if (c.operation === "add" && c.update_existing) extras.push("更新快照");
+      if (c.operation !== "remove" && (c.capture_fields?.length ?? 0) > 0) {
+        extras.push(`捕获 ${c.capture_fields!.length} 字段`);
+      }
+      return {
+        primary: `${op} → ${target}`,
+        secondary: extras.length ? extras.join(" · ") : undefined,
+        unconfigured: missing,
+      };
+    }
+    case "trade": {
+      const actionLabel = TRADE_ACTION_LABEL[c.action];
+      const scope = c.unit_scope ?? "fixed";
+      const ids = c.unit_ids ?? [];
+      const missing = scope !== "inherit" && ids.length === 0;
+      const target =
+        scope === "inherit"
+          ? "沿用输入归属"
+          : missing
+            ? "未选交易单元"
+            : ids.slice(0, 2).map((id) => unitLabelWithType(id, catalog)).join("、") +
+              (ids.length > 2 ? ` 等 ${ids.length} 个` : "");
+      const sizing = tradeSizingSummaryParts(c.action, c.sizing, c.max_buy_count);
+      const rules = tradeRuleSummaryParts(c.rule ?? {});
+      return {
+        primary: `${actionLabel} · ${sizing.join(" · ")}`,
+        secondary: `${target} · ${rules.join(" · ")}`,
+        unconfigured: missing,
+      };
+    }
+    case "cancel": {
+      const scope = c.unit_scope ?? "inherit";
+      const ids = c.unit_ids ?? [];
+      const missing = scope !== "inherit" && ids.length === 0;
+      const target =
+        scope === "inherit"
+          ? "沿用输入归属"
+          : missing
+            ? "未选交易单元"
+            : ids.slice(0, 2).map((id) => unitLabelWithType(id, catalog)).join("、") +
+              (ids.length > 2 ? ` 等 ${ids.length} 个` : "");
+      const extras: string[] = [];
+      if (c.side) extras.push(c.side === "buy" ? "仅撤买单" : "仅撤卖单");
+      extras.push(c.scope === "unit_managed" ? "单元内受管委托" : "当前工作流委托");
+      return {
+        primary: `撤单 · ${target}`,
+        secondary: extras.join(" · "),
+        unconfigured: missing,
+      };
+    }
+    default:
+      return { primary: nodeSummary(config, catalog) };
+  }
+}

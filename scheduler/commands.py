@@ -540,6 +540,7 @@ class WorkflowCommands:
                     replace(e, source_node_id=entries[e.source_node_id]) if e.source_node_id in entries else e
                     for e in graph.edges
                 ),
+                annotations=graph.annotations,
             )
             return self._new(tx, name, copied)
 

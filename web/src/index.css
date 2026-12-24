@@ -1,5 +1,6 @@
 @import "tailwindcss" source("./");
 @import "tw-animate-css";
+@import "@xyflow/react/dist/style.css";
 
 
 @font-face {
@@ -361,4 +362,51 @@
 
 .animate-shake {
   animation: shake-x 0.24s ease-in-out 1;
+}
+
+/* React Flow 主题变量对齐 TradeDAG 浅色 / 深色语义令牌 */
+.tradedag-flow {
+  --xy-background-color: var(--inset);
+  --xy-edge-stroke: var(--input);
+  --xy-edge-stroke-selected: var(--primary);
+  --xy-connectionline-stroke: var(--primary);
+  --xy-connectionline-stroke-width: 2;
+  --xy-selection-background-color: rgb(94 106 210 / 0.12);
+  --xy-selection-border: 1px dashed var(--primary);
+  --xy-minimap-background-color: var(--card);
+  --xy-minimap-mask-background-color: rgb(24 24 28 / 0.08);
+  --xy-minimap-mask-stroke-color: var(--primary);
+}
+
+.dark .tradedag-flow {
+  --xy-minimap-mask-background-color: rgb(6 7 14 / 0.45);
+}
+
+.tradedag-flow .react-flow__node {
+  border: none;
+  background: transparent;
+  padding: 0;
+  box-shadow: none;
+}
+
+.tradedag-flow .react-flow__handle {
+  width: 10px;
+  height: 10px;
+  border-width: 1.5px;
+  transition: transform 150ms ease, background-color 150ms ease, border-color 150ms ease;
+}
+
+.tradedag-flow .react-flow__handle:hover {
+  transform: scale(1.35);
+}
+
+.tradedag-flow .react-flow__minimap {
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  box-shadow: var(--control-shadow);
+  overflow: hidden;
+}
+
+.tradedag-flow .react-flow__attribution {
+  display: none;
 }

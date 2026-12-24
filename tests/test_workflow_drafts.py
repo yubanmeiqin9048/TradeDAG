@@ -14,6 +14,7 @@ from contracts.common import Rejected
 from contracts.formulas import ConstantValue
 from contracts.runtime import UnitOfWork
 from contracts.workflows import (
+    CanvasAnnotation,
     Edge,
     Graph,
     ManualSchedule,
@@ -649,3 +650,48 @@ def test_http_hot_save_formula_revalidation_immediate_run_and_concurrent_revisio
         assert route_node["name"] == "旧筛选"
         old_snap = http.get(f"snapshots/{snap1_id}").json()
         assert "GAIN >= P;" in old_snap["definition"]["text"]
+
+
+def test_graph_annotations_persist_across_revisions_drafts_and_copy(
+    workflow_setup: tuple[WorkflowService, UnitOfWork, Mock, Mock, Mock, Mock, Mock, Mock],
+) -> None:
+    commands = workflow_setup[0]
+    wf = commands.create("分组注释策略")
+    ann_group = CanvasAnnotation(
+        annotation_id="ann-group-1",
+        kind="group",
+        x=16.0,
+        y=24.0,
+        width=520.0,
+        height=240.0,
+        title="早盘竞价开仓",
+        body="09:25 触发选股并筛选",
+        color="indigo",
+    )
+    ann_note = CanvasAnnotation(
+        annotation_id="ann-note-1",
+        kind="note",
+        x=560.0,
+        y=40.0,
+        width=220.0,
+        height=120.0,
+        title="风控提示",
+        body="单股仓位不超过 20%",
+        color="amber",
+    )
+    g1 = _valid_graph()
+    g2 = replace(g1, annotations=(ann_group, ann_note))
+
+    saved1 = commands.save(wf.workflow_id, wf.revision_id, g1)
+    assert revision_impact(wf, g1, g2, analyze(g2)) == ()
+
+    draft = commands.save_draft(wf.workflow_id, saved1.revision_id, 1, g2)
+    assert draft.graph.annotations == (ann_group, ann_note)
+
+    saved2 = commands.save(wf.workflow_id, saved1.revision_id, g2, draft_version=1)
+    reloaded = commands.get_revision(wf.workflow_id, saved2.revision_id)
+    assert reloaded.graph.annotations == (ann_group, ann_note)
+
+    copied = commands.copy(wf.workflow_id, "分组注释策略副本")
+    copied_rev = commands.get_revision(copied.workflow_id, copied.revision_id)
+    assert copied_rev.graph.annotations == (ann_group, ann_note)

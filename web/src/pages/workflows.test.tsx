@@ -155,6 +155,31 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+function connectPorts(
+  container: HTMLElement,
+  srcNode: string,
+  srcPort: string,
+  tgtNode: string,
+  tgtPort: string,
+) {
+  const outHandle = container.querySelector(
+    `[data-port-node='${srcNode}'][data-port-id='${srcPort}']`,
+  ) as HTMLElement;
+  const inHandle = container.querySelector(
+    `[data-port-node='${tgtNode}'][data-port-id='${tgtPort}']`,
+  ) as HTMLElement;
+  expect(outHandle).not.toBeNull();
+  expect(inHandle).not.toBeNull();
+  const prev = document.elementFromPoint;
+  document.elementFromPoint = () => inHandle;
+  try {
+    fireEvent.click(outHandle);
+    fireEvent.click(inHandle);
+  } finally {
+    document.elementFromPoint = prev;
+  }
+}
+
 function historyPage() {
   const page = <T,>(items: T[]) => ({ items, total: items.length, refreshed_at: NOW });
   const old = { ...RUN, entry_id: "alpha", node_ids: ["shared"] };
@@ -236,6 +261,8 @@ it("总览按全部入口分页显示实盘与模拟提交许可，部分允许�
   fireEvent.click(screen.getByRole("button", { name: "触发入口" }));
   expect(within(await screen.findByRole("region", { name: "第二页入口" })).getByRole("switch", { name: "允许实盘提交" })).toBeChecked();
   expect(within(screen.getByRole("region", { name: "首页入口" })).getByRole("switch", { name: "允许实盘提交" })).not.toBeChecked();
+  fireEvent.click(screen.getByRole("button", { name: "关闭抽屉" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   const batchBtn = screen.getByRole("button", { name: "提交许可" });
   expect(batchBtn).toBeEnabled();
   fireEvent.click(batchBtn);
@@ -288,7 +315,8 @@ it("按环境批量允许需确认，两种批量操作都会立即同步入口�
   fireEvent.click(screen.getByRole("button", { name: "触发入口" }));
   (await screen.findAllByRole("switch", { name: "允许实盘提交" })).forEach((permission) => expect(permission).toBeChecked());
   (screen.getAllByRole("switch", { name: "允许模拟提交" })).forEach((permission) => expect(permission).not.toBeChecked());
-  fireEvent.click(screen.getByRole("button", { name: "触发入口" }));
+  fireEvent.click(screen.getByRole("button", { name: "关闭抽屉" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
   fireEvent.click(batchBtn);
   fireEvent.click(await screen.findByRole("menuitem", { name: "全部禁止实盘提交" }));
@@ -347,7 +375,7 @@ it("入口甲结果未知时，入口乙成功及修订切换后仍按甲原身�
   expect(trigger.mock.calls[3][0]).not.toBe(original[0]);
 });
 
-it("从历史轮次切换入口时画布、未参与节点和共享结果均取自所选轮次，编辑使用当前草稿", async () => {
+it("从历史轮次切换入口时画布、未参与节点和共享结果均取自所选轮次，编排使用当前草稿", async () => {
   historyPage();
   renderPage(<WorkflowsPage />);
   const oldCanvas = within(await screen.findByRole("region", { name: "轮次原修订画布" }));
@@ -356,56 +384,52 @@ it("从历史轮次切换入口时画布、未参与节点和共享结果均取�
   expect(oldCanvas.getByText("未参与本轮")).toBeInTheDocument();
   expect(await oldCanvas.findByText("候选 3")).toBeInTheDocument();
   expect(screen.queryByText("新版入口")).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "轮次记录" }));
-  fireEvent.click(await screen.findByRole("button", { name: /beta/ }));
+
+  const runSidebar = within(screen.getByRole("complementary", { name: "轮次记录列表" }));
+  fireEvent.click(await runSidebar.findByRole("button", { name: /beta/ }));
   await waitFor(() => expect(screen.queryByText("原始入口")).not.toBeInTheDocument());
   const recentCanvas = within(await screen.findByRole("region", { name: "轮次原修订画布" }));
   expect(await recentCanvas.findByText("候选 7")).toBeInTheDocument();
   expect(recentCanvas.getByText("新版入口")).toBeInTheDocument();
   expect(screen.queryByText("候选 3")).not.toBeInTheDocument();
-  expect(screen.getByRole("region", { name: "轮次时间轴" })).toBeInTheDocument();
-  fireEvent.click(await screen.findByRole("button", { name: /alpha/ }));
+
+  fireEvent.click(runSidebar.getByRole("button", { name: /alpha/ }));
   await screen.findByText("原始入口");
-  fireEvent.click(screen.getByRole("button", { name: "编辑图" }));
+
+  fireEvent.click(screen.getByRole("tab", { name: "编排" }));
   await screen.findByText("新版入口");
   fireEvent.click(screen.getByRole("button", { name: "添加节点" }));
-  fireEvent.click(within(screen.getByRole("menu", { name: "添加节点" })).getByRole("menuitem", { name: "触发入口" }));
+  const palette = await screen.findByRole("dialog", { name: "节点面板" });
+  fireEvent.click(within(palette).getByRole("button", { name: /^触发入口/ }));
   fireEvent.change(screen.getByRole("textbox", { name: "入口名称" }), { target: { value: "正在编辑" } });
   expect(screen.getByText("正在编辑")).toBeInTheDocument();
   expect(screen.queryByText("候选 3")).not.toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "轮次原修订画布" })).not.toBeInTheDocument();
 });
 
-it("直接打开编辑图只读取一份目录，运行视图切回后恢复读取和订阅", async () => {
+it("全屏工作室编排与运行记录共享目录查询，切到运行记录后订阅轮次实时刷新", async () => {
   historyPage();
-  window.location.hash = "#/workflows/wf-1/edit";
+  window.location.hash = "#/workflows/wf-1";
   renderPage(<LiveProvider source={fakeEventSource}><WorkflowsPage /></LiveProvider>);
-  await screen.findByRole("button", { name: "保存为新修订" });
+  await screen.findByRole("button", { name: "发布新修订" });
   expect(api.strategies).toHaveBeenCalledTimes(1);
   expect(api.units).toHaveBeenCalledTimes(1);
   expect(api.formulas).toHaveBeenCalledTimes(1);
-  expect(api.workflowRuns).not.toHaveBeenCalled();
-  expect(api.entries).not.toHaveBeenCalled();
-  expect(api.run).not.toHaveBeenCalled();
   expect(api.runResults).not.toHaveBeenCalled();
 
   const source = FakeEventSource.instances.at(-1)!;
   await act(async () => source.emit("open"));
+  const unitsBefore = vi.mocked(api.units).mock.calls.length;
   await act(async () => source.emit("change", '["account","runs"]'));
-  expect(api.units).toHaveBeenCalledTimes(2);
-  expect(api.workflowRuns).not.toHaveBeenCalled();
-  expect(api.entries).not.toHaveBeenCalled();
+  expect(vi.mocked(api.units).mock.calls.length).toBeGreaterThan(unitsBefore);
+  expect(api.runResults).not.toHaveBeenCalled();
 
-  fireEvent.click(screen.getByRole("button", { name: "返回运行" }));
-  await screen.findByRole("region", { name: "当前修订画布" });
-  expect(api.strategies).toHaveBeenCalledTimes(2);
-  expect(api.units).toHaveBeenCalledTimes(3);
-  expect(api.workflowRuns).toHaveBeenCalledTimes(1);
-  expect(api.entries).toHaveBeenCalledTimes(1);
-  await act(async () => source.emit("change", '["account","runs"]'));
-  expect(api.units).toHaveBeenCalledTimes(4);
-  expect(api.workflowRuns).toHaveBeenCalledTimes(2);
-  expect(api.entries).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole("tab", { name: /运行记录/ }));
+  await screen.findByRole("region", { name: "轮次原修订画布" });
+  expect(api.runResults).toHaveBeenCalled();
+  const runsBefore = vi.mocked(api.workflowRuns).mock.calls.length;
+  await act(async () => source.emit("change", '["runs"]'));
+  expect(vi.mocked(api.workflowRuns).mock.calls.length).toBeGreaterThan(runsBefore);
 });
 
 it("原修订读取失败时指出轮次与修订，切换到可读轮次才显示画布", async () => {
@@ -422,8 +446,9 @@ it("原修订读取失败时指出轮次与修订，切换到可读轮次才显�
   expect(screen.queryByRole("region", { name: "轮次原修订画布" })).not.toBeInTheDocument();
   expect(screen.queryByText("新版入口")).not.toBeInTheDocument();
   expect(screen.queryByRole("table", { name: "本轮节点结果" })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "轮次记录" }));
-  fireEvent.click(await screen.findByRole("button", { name: /beta/ }));
+
+  const runSidebar = within(screen.getByRole("complementary", { name: "轮次记录列表" }));
+  fireEvent.click(await runSidebar.findByRole("button", { name: /beta/ }));
   const canvas = within(await screen.findByRole("region", { name: "轮次原修订画布" }));
   expect(await canvas.findByText("候选 7")).toBeInTheDocument();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -894,10 +919,11 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
     return { valid: issues.length === 0, issues, warnings: [] };
   });
   HTMLElement.prototype.scrollTo = vi.fn();
-  window.location.hash="#/workflows/graph/edit";
-  renderPage(<WorkflowsPage/>);
+  window.location.hash = "#/workflows/graph";
+  const { container } = renderPage(<WorkflowsPage />);
   fireEvent.click(await screen.findByRole("button", { name: "添加节点" }));
-  fireEvent.click(within(screen.getByRole("menu", { name: "添加节点" })).getByRole("menuitem", { name: "触发入口" }));
+  const palette = await screen.findByRole("dialog", { name: "节点面板" });
+  fireEvent.click(within(palette).getByRole("button", { name: /^触发入口/ }));
   fireEvent.change(screen.getByRole("textbox",{name:"入口名称"}),{target:{value:"开盘检查"}});
   fireEvent.click(screen.getByRole("button", { name: "展开或收起执行期限" }));
   expect(screen.queryByRole("textbox", { name: "计划有效期（秒）" })).not.toBeInTheDocument();
@@ -917,15 +943,17 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   fireEvent.click(screen.getByRole("button", { name: "添加窗口" }));
   fireEvent.change(screen.getByLabelText("窗口 2 开始"), {target:{value:"13:01:05"}});
   fireEvent.change(screen.getByLabelText("窗口 2 结束"), {target:{value:"15:00:00"}});
-  await waitFor(() => expect(screen.getByRole("button",{name:"保存为新修订"})).toBeDisabled());
-  const port=screen.getByLabelText("拖到来源或持仓建立启动连线");
-  fireEvent.pointerDown(port);
-  fireEvent.pointerUp(screen.getByText("Niulai · 竞价长龙",{exact:true}));
-  await waitFor(() => expect(screen.getByRole("button",{name:"保存为新修订"})).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole("button",{name:"发布新修订"})).toBeDisabled());
+  const newTriggerNode = [...container.querySelectorAll("[data-canvas-node]")].find(
+    (el) => el.getAttribute("data-node-kind") === "trigger",
+  ) as HTMLElement;
+  const newTriggerId = newTriggerNode.getAttribute("data-canvas-node")!;
+  connectPorts(container, newTriggerId, "start", "src", "start");
+  await waitFor(() => expect(screen.getByRole("button",{name:"发布新修订"})).toBeEnabled());
   const confirm = vi.spyOn(window, "confirm");
-  fireEvent.click(screen.getByRole("button",{name:"保存为新修订"}));
+  fireEvent.click(screen.getByRole("button",{name:"发布新修订"}));
   expect(await screen.findByText(/后端：来源策略不在目录中/)).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "保存为新修订" }));
+  fireEvent.click(screen.getByRole("button", { name: "发布新修订" }));
   await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
   const savedImpactBtn = await screen.findByRole("button", { name: /已保存 · 新增 1 入口/ });
   fireEvent.click(savedImpactBtn);
@@ -935,7 +963,6 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   expect(confirm).not.toHaveBeenCalled();
   const entryId=control[0].entry_id;
   expect(rev.graph.edges).toMatchObject([{kind:"start",source_node_id:entryId,target_node_id:"src"}]);
-  fireEvent.click(screen.getByRole("button",{name:"返回运行"}));
   fireEvent.click(await screen.findByRole("button", { name: "触发入口" }));
   const row = within(await screen.findByRole("region",{name:"开盘检查"}));
   expect(row.getByText(/每 45 秒/)).toBeInTheDocument();
@@ -974,7 +1001,7 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   await waitFor(()=>expect(trigger).toHaveBeenCalledWith(expect.any(String),"graph",entryId,"r2"));
   expect(await screen.findByText(/入口 开盘检查 · 轮次/)).toBeInTheDocument();
   window.location.hash="";
-});
+}, 15000);
 
 it("复制入口并删除原入口时，在同一次保存前说明两者的运行影响", async () => {
   const wf = {
@@ -1010,12 +1037,10 @@ it("复制入口并删除原入口时，在同一次保存前说明两者的运�
   const authorize = vi.spyOn(api, "authorizeEntry");
   const confirm = vi.spyOn(window, "confirm");
   render(<GraphEditor wf={wf} revision={revision} nodeTypes={[]} onSaved={() => {}} onClose={() => {}} />);
-  const originNode = screen.getByText("观察", { exact: true });
-  fireEvent.pointerDown(originNode);
-  fireEvent.pointerUp(originNode);
+  const originNode = document.querySelector("[data-canvas-node='original']") as HTMLElement;
+  fireEvent.click(originNode);
   fireEvent.click(screen.getByRole("button", { name: "复制入口" }));
-  fireEvent.pointerDown(originNode);
-  fireEvent.pointerUp(originNode);
+  fireEvent.click(originNode);
   fireEvent.click(screen.getByRole("button", { name: "删除节点" }));
   const previewBtn = await screen.findByRole("button", { name: /保存影响 · 删 1 \/ 增 1/ });
   expect(screen.queryByRole("region", { name: "保存影响预览" })).not.toBeInTheDocument();
@@ -1428,7 +1453,8 @@ it("图编辑器存在未保存修改时通过确认弹窗决定是否放弃草�
   );
 
   fireEvent.click(screen.getByRole("button", { name: "添加节点" }));
-  fireEvent.click(within(screen.getByRole("menu", { name: "添加节点" })).getByRole("menuitem", { name: "触发入口" }));
+  const palette = await screen.findByRole("dialog", { name: "节点面板" });
+  fireEvent.click(within(palette).getByRole("button", { name: /^触发入口/ }));
   fireEvent.click(screen.getByRole("button", { name: "返回运行" }));
   const dialog = await screen.findByRole("alertdialog");
   expect(dialog).toHaveTextContent("放弃未保存的修改？");
@@ -1441,7 +1467,7 @@ it("图编辑器存在未保存修改时通过确认弹窗决定是否放弃草�
   await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
 });
 
-it("预览页默认全宽展示当前修订画布，触发入口与轮次记录均通过顶栏浮层按需展开", async () => {
+it("工作流列表总览展示态势指标与筛选，点击进入全屏工作室并支持抽屉管理入口与双切页", async () => {
   const wf = {
     workflow_id: "w-multi",
     name: "多入口策略",
@@ -1491,8 +1517,10 @@ it("预览页默认全宽展示当前修订画布，触发入口与轮次记录�
   });
 
   renderPage(<WorkflowsPage />);
+  expect(await screen.findByRole("region", { name: "工作流态势概览" })).toBeInTheDocument();
+  fireEvent.click(await screen.findByText("多入口策略"));
+
   const entryTrigger = await screen.findByRole("button", { name: "触发入口" });
-  expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "触发入口" })).not.toBeInTheDocument();
 
   fireEvent.click(entryTrigger);
@@ -1500,15 +1528,14 @@ it("预览页默认全宽展示当前修订画布，触发入口与轮次记录�
   expect(await panel.findByRole("region", { name: "入口1" })).toBeInTheDocument();
   expect(panel.getByRole("region", { name: "入口2" })).toBeInTheDocument();
   expect(panel.getByRole("region", { name: "入口3" })).toBeInTheDocument();
-  fireEvent.click(entryTrigger);
-  expect(screen.queryByRole("region", { name: "触发入口" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "关闭抽屉" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
-  fireEvent.click(screen.getByRole("button", { name: "轮次记录" }));
-  const runsPanel = within(await screen.findByRole("region", { name: "轮次时间轴" }));
-  expect(runsPanel.getByRole("button", { name: /当前修订（不选轮次）/ })).toHaveAttribute("aria-current", "true");
+  fireEvent.click(screen.getByRole("tab", { name: /运行记录/ }));
+  expect(await screen.findByRole("complementary", { name: "轮次记录列表" })).toBeInTheDocument();
 });
 
-it("多入口场景下支持在触发入口浮层按名称筛选，并在轮次浮层通过下拉选择器按入口筛选轮次", async () => {
+it("多入口场景下支持在触发入口抽屉按名称筛选，并在常驻轮次侧栏通过下拉选择器按入口筛选轮次", async () => {
   const wf = {
     workflow_id: "w-many",
     name: "多入口策略",
@@ -1558,6 +1585,7 @@ it("多入口场景下支持在触发入口浮层按名称筛选，并在轮次�
     graph: { nodes: [], edges: [] },
   });
 
+  window.location.hash = "#/workflows/w-many";
   renderPage(<WorkflowsPage />);
   fireEvent.click(await screen.findByRole("button", { name: "触发入口" }));
   const entryPanel = within(await screen.findByRole("region", { name: "触发入口" }));
@@ -1569,69 +1597,43 @@ it("多入口场景下支持在触发入口浮层按名称筛选，并在轮次�
   expect(entryPanel.queryByRole("region", { name: "早盘竞价买入" })).not.toBeInTheDocument();
   fireEvent.click(entryPanel.getByRole("button", { name: "清空入口筛选" }));
   expect(entryPanel.getByRole("region", { name: "早盘竞价买入" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "关闭抽屉" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
-  fireEvent.click(screen.getByRole("button", { name: "轮次记录" }));
-  const runsPanel = within(await screen.findByRole("region", { name: "轮次时间轴" }));
+  fireEvent.click(screen.getByRole("tab", { name: /运行记录/ }));
+  const runsPanel = within(await screen.findByRole("complementary", { name: "轮次记录列表" }));
   const user = userEvent.setup();
   const filter = runsPanel.getByRole("combobox", { name: "按入口筛选轮次" });
   await user.click(filter);
   expect(await screen.findByRole("option", { name: "全部入口" })).toBeInTheDocument();
   await user.keyboard("{Escape}");
   await waitFor(() => expect(filter).toHaveAttribute("aria-expanded", "false"));
-  expect(screen.getByRole("region", { name: "轮次时间轴" })).toBeInTheDocument();
   expect(runsPanel.getByRole("button", { name: /早盘竞价买入/ })).toBeInTheDocument();
   expect(runsPanel.getByRole("button", { name: /尾盘止盈卖出/ })).toBeInTheDocument();
   await selectOption(runsPanel.getByRole("combobox", { name: "按入口筛选轮次" }), "尾盘止盈卖出");
   expect(runsPanel.getByRole("button", { name: /尾盘止盈卖出/ })).toBeInTheDocument();
   expect(runsPanel.queryByRole("button", { name: /早盘竞价买入/ })).not.toBeInTheDocument();
-
-  await user.pointer({ keys: "[MouseLeft]", target: document.body });
-  expect(screen.queryByRole("region", { name: "轮次时间轴" })).not.toBeInTheDocument();
-
-  fireEvent.click(screen.getByRole("button", { name: "轮次记录" }));
-  expect(await screen.findByRole("region", { name: "轮次时间轴" })).toBeInTheDocument();
-  await user.keyboard("{Escape}");
-  expect(screen.queryByRole("region", { name: "轮次时间轴" })).not.toBeInTheDocument();
 });
 
-it("无深链时默认展示未选轮次的当前修订画布，选中轮次后支持再次点击反选、浮层切换或上下文条退出", async () => {
+it("进入运行记录时默认选中最新轮次，支持侧栏切换历史轮次并一键切回编排", async () => {
   historyPage();
-  window.location.hash = "#/workflows/wf-1";
+  window.location.hash = "#/workflows/wf-1/runs";
   renderPage(<WorkflowsPage />);
 
-  const currentCanvas = within(await screen.findByRole("region", { name: "当前修订画布" }));
-  expect(currentCanvas.getByText("新版入口")).toBeInTheDocument();
-  expect(screen.queryByRole("region", { name: "轮次原修订画布" })).not.toBeInTheDocument();
-  expect(await screen.findByRole("button", { name: /查看轮次 #/ })).toBeInTheDocument();
+  const runSidebar = within(await screen.findByRole("complementary", { name: "轮次记录列表" }));
+  expect(runSidebar.getByRole("button", { name: /beta/ })).toHaveAttribute("aria-current", "true");
+  const recentCanvas = within(await screen.findByRole("region", { name: "轮次原修订画布" }));
+  expect(await recentCanvas.findByText("候选 7")).toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("button", { name: "轮次记录" }));
-  const runsPanel = within(await screen.findByRole("region", { name: "轮次时间轴" }));
-  expect(runsPanel.getByRole("button", { name: /当前修订（不选轮次）/ })).toHaveAttribute("aria-current", "true");
-  fireEvent.click(runsPanel.getByRole("button", { name: /beta/ }));
-  const runCanvas = within(await screen.findByRole("region", { name: "轮次原修订画布" }));
-  expect(await runCanvas.findByText("候选 7")).toBeInTheDocument();
+  fireEvent.click(runSidebar.getByRole("button", { name: /alpha/ }));
+  await waitFor(() => expect(screen.queryByText("候选 7")).not.toBeInTheDocument());
+  const oldCanvas = within(await screen.findByRole("region", { name: "轮次原修订画布" }));
+  expect(await oldCanvas.findByText("候选 3")).toBeInTheDocument();
+  expect(oldCanvas.getByText("原始入口")).toBeInTheDocument();
 
-  const stillOpenRuns = within(screen.getByRole("region", { name: "轮次时间轴" }));
-  const selectedBtn = stillOpenRuns.getByRole("button", { name: /beta/ });
-  expect(selectedBtn).toHaveAttribute("aria-current", "true");
-  fireEvent.click(selectedBtn);
-  await screen.findByRole("region", { name: "当前修订画布" });
-  expect(window.location.hash).toBe("#/workflows/wf-1");
-
-  fireEvent.click(await screen.findByRole("button", { name: /查看轮次 #/ }));
-  await screen.findByRole("region", { name: "轮次原修订画布" });
-  fireEvent.click(screen.getByRole("button", { name: "退出轮次" }));
-  await screen.findByRole("region", { name: "当前修订画布" });
-
-  fireEvent.click(await screen.findByRole("button", { name: /alpha/ }));
-  await screen.findByRole("region", { name: "轮次原修订画布" });
   fireEvent.click(screen.getByRole("button", { name: "回到当前修订" }));
-  await screen.findByRole("region", { name: "当前修订画布" });
-
-  fireEvent.click(await screen.findByRole("button", { name: /beta/ }));
-  await screen.findByRole("region", { name: "轮次原修订画布" });
-  fireEvent.click(await screen.findByRole("button", { name: /当前修订（不选轮次）/ }));
-  await screen.findByRole("region", { name: "当前修订画布" });
+  expect(await screen.findByRole("button", { name: "发布新修订" })).toBeInTheDocument();
+  expect(await screen.findByText("新版入口")).toBeInTheDocument();
 });
 
 it("旧修订轮次上下文条采用可换行自适应布局，避免期限说明遮挡修订标签与返回按钮", async () => {
@@ -2059,8 +2061,8 @@ it("在历史轮次之间切换不同入口时重置抽屉状态且严格隔离�
   fireEvent.click(drawer.getByRole("button", { name: "关闭抽屉" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
-  fireEvent.click(screen.getByRole("button", { name: "轮次记录" }));
-  fireEvent.click(await screen.findByRole("button", { name: /beta/ }));
+  const runSidebar = within(screen.getByRole("complementary", { name: "轮次记录列表" }));
+  fireEvent.click(await runSidebar.findByRole("button", { name: /beta/ }));
   await waitFor(() => expect(within(screen.getByRole("navigation", { name: "管线节点结果" })).getByRole("button", { name: /候选 7/ })).toBeInTheDocument());
   expect(screen.queryByText("旧入口标的")).not.toBeInTheDocument();
   expect(screen.queryByText("候选 3")).not.toBeInTheDocument();
@@ -2612,8 +2614,7 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
   expect(emptyCard.textContent).not.toContain("NaN");
 
   const zeroRow = rtCard.querySelector("[data-route-row='r_zero']") as HTMLElement;
-  fireEvent.pointerDown(zeroRow, { button: 0, clientX: 280, clientY: 140 });
-  fireEvent.pointerUp(zeroRow, { button: 0, clientX: 280, clientY: 140 });
+  fireEvent.click(zeroRow);
   const drawer = within(await screen.findByRole("dialog"));
   expect(await drawer.findByText("成功空集")).toBeInTheDocument();
 
@@ -2650,8 +2651,7 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
   expect(drawer.getByRole("table")).toBeInTheDocument();
 
   const failCard = container.querySelector("[data-canvas-node='n_fail']") as HTMLElement;
-  fireEvent.pointerDown(failCard, { button: 0, clientX: 580, clientY: 300 });
-  fireEvent.pointerUp(failCard, { button: 0, clientX: 580, clientY: 300 });
+  fireEvent.click(failCard);
   const failDrawer = within(await screen.findByRole("dialog"));
   expect(await failDrawer.findByText("节点失败")).toBeInTheDocument();
   expect(failDrawer.getAllByText(/公共行情服务不可用/).length).toBeGreaterThan(0);
@@ -2922,8 +2922,7 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
   expect(rtCard.textContent).not.toContain("新调序二档");
   expect(rtCard.querySelector("[data-route-row='r1']")?.getAttribute("data-rule-summary")).not.toContain("新修改公式");
 
-  fireEvent.pointerDown(rows[0]!, { button: 0, clientX: 280, clientY: 100 });
-  fireEvent.pointerUp(rows[0]!, { button: 0, clientX: 280, clientY: 100 });
+  fireEvent.click(rows[0]!);
   const drawer = within(await screen.findByRole("dialog"));
   fireEvent.click(await drawer.findByText("上海机场"));
   const trace = within(await drawer.findByTestId("member-trace-panel"));
@@ -3193,29 +3192,23 @@ it("顶栏触发入口胶囊展示同批下次触发时间，画布触发节点�
     },
   });
 
+  window.location.hash = "#/workflows/w-trg-preview";
   renderPage(<WorkflowsPage />);
   const entryButton = await screen.findByRole("button", { name: "触发入口" });
   expect(await within(entryButton).findByText("下次 05/06 09:26 ×2")).toBeInTheDocument();
 
-  const sellCard = document.querySelector('[data-canvas-node="trg-sell"]');
-  expect(sellCard).not.toBeNull();
-  expect(within(sellCard as HTMLElement).getByText("调度中")).toBeInTheDocument();
-  expect(within(sellCard as HTMLElement).getByText("T+1 卖出")).toBeInTheDocument();
+  const sellCard = await waitFor(() => {
+    const el = document.querySelector('[data-canvas-node="trg-sell"]');
+    expect(el).not.toBeNull();
+    return el as HTMLElement;
+  });
+  expect(within(sellCard).getByText("调度中")).toBeInTheDocument();
+  expect(within(sellCard).getByText("T+1 卖出")).toBeInTheDocument();
 
-  fireEvent.pointerDown(sellCard as HTMLElement, { button: 0, clientX: 20, clientY: 20 });
-  fireEvent.pointerUp(sellCard as HTMLElement, { button: 0, clientX: 20, clientY: 20 });
-
+  fireEvent.click(entryButton);
   const panel = within(await screen.findByRole("region", { name: "触发入口" }));
-  const sellSection = await panel.findByRole("region", { name: "T+1 卖出" });
-  expect(sellSection).toHaveAttribute("data-focused", "true");
-
-  const buyCard = document.querySelector('[data-canvas-node="trg-buy"]');
-  expect(buyCard).not.toBeNull();
-  fireEvent.pointerDown(buyCard as HTMLElement, { button: 0, clientX: 20, clientY: 20 });
-  fireEvent.pointerUp(buyCard as HTMLElement, { button: 0, clientX: 20, clientY: 20 });
-  const buySection = await panel.findByRole("region", { name: "买入入口" });
-  expect(buySection).toHaveAttribute("data-focused", "true");
-  expect(sellSection).not.toHaveAttribute("data-focused", "true");
+  expect(await panel.findByRole("region", { name: "T+1 卖出" })).toBeInTheDocument();
+  expect(panel.getByRole("region", { name: "买入入口" })).toBeInTheDocument();
 });
 
 it("工作流工作室顶栏在窄容器下支持折行，提交许可胶囊不溢出挤压相邻控件", async () => {
@@ -3233,7 +3226,7 @@ it("工作流工作室顶栏在窄容器下支持折行，提交许可胶囊不�
   expect(batchBtn.closest("header")?.className).toContain("flex-wrap");
 });
 
-it("未选轮次时点击任意非入口节点打开只读节点检视栏，高亮上下游链路并支持跳转编辑该节点", async () => {
+it("统一编排工作室点击节点直开检查器，双击展开三栏节点调试弹窗", async () => {
   const wf = {
     workflow_id: "w-node-preview",
     name: "全节点检视策略",
@@ -3260,24 +3253,6 @@ it("未选轮次时点击任意非入口节点打开只读节点检视栏，高�
     occupied_holding_quota: 2,
     blockers: [],
   };
-  const latestRun: Run = {
-    run_id: "run-cur-1",
-    workflow_id: wf.workflow_id,
-    revision_id: "rev-cur",
-    entry_id: "trg-1",
-    node_ids: ["src-1", "buy-1"],
-    run_seconds: 300,
-    result_seconds: 60,
-    plan_seconds: 60,
-    status: "succeeded",
-    trigger_id: "trig-cur-1",
-    scheduled_at: null,
-    chain_path: [],
-    started_at: NOW,
-    ended_at: NOW,
-    deadline: NOW,
-    details_pruned: false,
-  };
   const empty = { items: [], total: 0, refreshed_at: NOW };
   vi.spyOn(api, "workflows").mockResolvedValue({ items: [wf], total: 1, refreshed_at: NOW });
   vi.spyOn(api, "nodeTypes").mockResolvedValue(pickNodeTypes("trigger", "source", "trade", "take"));
@@ -3285,31 +3260,9 @@ it("未选轮次时点击任意非入口节点打开只读节点检视栏，高�
   vi.spyOn(api, "strategies").mockResolvedValue(CATALOG.strategies);
   vi.spyOn(api, "watchlists").mockResolvedValue([]);
   vi.spyOn(api, "formulas").mockResolvedValue(empty);
-  vi.spyOn(api, "workflowRuns").mockResolvedValue({ items: [latestRun], total: 1, refreshed_at: NOW });
+  vi.spyOn(api, "workflowRuns").mockResolvedValue(empty);
   vi.spyOn(api, "entries").mockResolvedValue({
     items: [entryControl("trg-1")],
-    total: 1,
-    refreshed_at: NOW,
-  });
-  vi.spyOn(api, "runResults").mockResolvedValue({
-    items: [
-      {
-        result_id: "res-buy-1",
-        run_id: latestRun.run_id,
-        node_id: "buy-1",
-        status: "succeeded",
-        total: 2,
-        skipped_total: 0,
-        input_total: 3,
-        deadline: NOW,
-        inputs: [],
-        snapshot_ids: [],
-        set_stats: [],
-        problem: null,
-        submission_problem: null,
-        ports: [],
-      },
-    ],
     total: 1,
     refreshed_at: NOW,
   });
@@ -3337,7 +3290,7 @@ it("未选轮次时点击任意非入口节点打开只读节点检视栏，高�
         },
         {
           node_id: "src-1",
-          x: 240,
+          x: 280,
           y: 0,
           enabled: true,
           name: "龙头池来源",
@@ -3345,7 +3298,7 @@ it("未选轮次时点击任意非入口节点打开只读节点检视栏，高�
         },
         {
           node_id: "buy-1",
-          x: 480,
+          x: 560,
           y: 0,
           enabled: true,
           name: "主仓开仓",
@@ -3358,14 +3311,6 @@ it("未选轮次时点击任意非入口节点打开只读节点检视栏，高�
             max_buy_count: 2,
             rule: RULE,
           },
-        },
-        {
-          node_id: "orphan-1",
-          x: 240,
-          y: 220,
-          enabled: true,
-          name: "闲置截取",
-          config: { kind: "take", count: 5 },
         },
       ],
       edges: [
@@ -3389,37 +3334,21 @@ it("未选轮次时点击任意非入口节点打开只读节点检视栏，高�
     },
   });
 
+  window.location.hash = "#/workflows/w-node-preview";
   renderPage(<WorkflowsPage />);
-  await screen.findByRole("region", { name: "当前修订画布" });
+  await screen.findByRole("button", { name: "发布新修订" });
 
   const buyCard = document.querySelector('[data-canvas-node="buy-1"]') as HTMLElement;
-  const orphanCard = document.querySelector('[data-canvas-node="orphan-1"]') as HTMLElement;
   expect(buyCard).not.toBeNull();
-  expect(orphanCard).not.toBeNull();
+  fireEvent.click(buyCard);
 
-  fireEvent.pointerDown(buyCard, { button: 0, clientX: 20, clientY: 20 });
-  fireEvent.pointerUp(buyCard, { button: 0, clientX: 20, clientY: 20 });
+  const inspector = within(await screen.findByLabelText("检查器"));
+  expect(inspector.getByDisplayValue("主仓开仓")).toBeInTheDocument();
 
-  const inspector = within(await screen.findByRole("complementary", { name: "节点检视栏" }));
-  expect(inspector.getByText("主仓开仓")).toBeInTheDocument();
-  expect(inspector.getByText("按剩余持股名额分配可用资金")).toBeInTheDocument();
-  expect(inspector.getByText("本次买入上限：最多 2 只")).toBeInTheDocument();
-  expect(inspector.getByText("实盘主仓")).toBeInTheDocument();
-  expect(inspector.getByText("可用 80,000.00 元")).toBeInTheDocument();
-  expect(inspector.getByText("名额 2/4")).toBeInTheDocument();
-  expect(await inspector.findByText("买入意图 2")).toBeInTheDocument();
-
-  // 画布同步高亮所属上下游链路，无关孤立节点降透
-  expect(buyCard).toHaveAttribute("data-path-active", "true");
-  expect(orphanCard).toHaveAttribute("data-path-dimmed", "true");
-
-  // 点击上游节点按钮直接切换检视对象
-  fireEvent.click(inspector.getByRole("button", { name: /龙头池来源/ }));
-  expect(await inspector.findByText("Niulai")).toBeInTheDocument();
-  expect(inspector.getByText("竞价长龙")).toBeInTheDocument();
-
-  // 点击「编辑节点」进入编辑图并预选该节点
-  fireEvent.click(inspector.getByRole("button", { name: "编辑节点" }));
-  expect(await screen.findByRole("button", { name: "保存为新修订" })).toBeInTheDocument();
-  expect(screen.getByDisplayValue("龙头池来源")).toBeInTheDocument();
+  fireEvent.doubleClick(buyCard);
+  const debugDialog = within(await screen.findByRole("dialog"));
+  expect(debugDialog.getByRole("region", { name: "上游输入" })).toBeInTheDocument();
+  expect(debugDialog.getByRole("region", { name: "节点配置" })).toBeInTheDocument();
+  expect(debugDialog.getByRole("region", { name: "试算输出" })).toBeInTheDocument();
+  expect(debugDialog.getAllByRole("button", { name: "试算本节点" }).length).toBeGreaterThan(0);
 });

@@ -884,15 +884,41 @@ class Edge:
     kind: Annotated[Literal["start", "data"], Field(description="启动连线或数据依赖")]
 
 
+type AnnotationKind = Literal["group", "note"]
+type AnnotationColor = Literal["neutral", "indigo", "amber", "red", "sky", "emerald"]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class CanvasAnnotation:
+    """
+    画布分组框或便签注释；仅用于编排分组与说明，不参与工作流执行。
+    """
+
+    annotation_id: Annotated[str, Field(description="画布注释或分组框稳定标识")]
+    kind: Annotated[AnnotationKind, Field(description="注释类型：group 分组框、note 便签")]
+    x: Annotated[float, Field(description="画布世界坐标 X")]
+    y: Annotated[float, Field(description="画布世界坐标 Y")]
+    width: Annotated[float, Field(gt=0, description="画布世界宽度")]
+    height: Annotated[float, Field(gt=0, description="画布世界高度")]
+    title: Annotated[str, Field(description="分组标题或便签抬头")] = ""
+    body: Annotated[str, Field(description="便签或分组补充说明")] = ""
+    color: Annotated[AnnotationColor, Field(description="轻语义色标")] = "neutral"
+
+
 @with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
 class Graph:
     """
-    整图保存的节点与连接。启动和数据连接有各自的目标约束。
+    整图保存的节点、连接与可选画布注释。启动和数据连接有各自的目标约束，注释不参与执行。
     """
 
     nodes: tuple[Node, ...]
     edges: tuple[Edge, ...]
+    annotations: Annotated[
+        tuple[CanvasAnnotation, ...],
+        Field(description="画布分组框与便签注释；仅用于编排展示，不参与执行"),
+    ] = ()
 
 
 type RouteDiagnosticKind = Literal["duplicate", "contradiction", "shadowed"]

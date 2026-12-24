@@ -36,7 +36,6 @@ import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } 
 import { ApiError } from "@/api/client";
 import {
   allWorkflowsQueryOptions,
-  formulasListQueryOptions,
   nodeTypesQueryOptions,
   queryKeys,
   revisionQueryOptions,
@@ -74,7 +73,6 @@ import { SecurityLabel, securityText } from "@/components/security-label";
 import { StatusDot } from "@/components/ui/status-dot";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { EnvironmentPill } from "@/components/environment-pill";
-import { WorkflowDock } from "@/components/workflow-dock";
 import { Badge } from "@/components/ui/badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
@@ -102,6 +100,7 @@ import {
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Progress } from "@/components/ui/progress";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -124,7 +123,6 @@ import {
   isScalarFieldRef,
   isSignalOperand,
   nodePorts,
-  reachableNodes,
   type Comparison,
   type ComparisonMeasurement,
   type ConditionEvaluation,
@@ -140,8 +138,18 @@ import {
   summarizeWorkflowEntries,
   type WorkflowTriggerSummary,
 } from "@/lib/entry-summary";
-import { computeNodeLineage, formatTradeSizingDetail } from "@/lib/node-preview";
-import { nodeSummary, SET_LABEL, SORT_LABEL, strategyLabel, unitLabel, unitLabelWithType, watchlistLabel, type SummaryCatalog } from "@/lib/node-summary";
+import { formatTradeSizingDetail } from "@/lib/node-preview";
+import {
+  nodeSummary,
+  nodeSummaryLines,
+  SET_LABEL,
+  SORT_LABEL,
+  strategyLabel,
+  unitLabel,
+  unitLabelWithType,
+  watchlistLabel,
+  type SummaryCatalog,
+} from "@/lib/node-summary";
 import {
   comparisonText,
   conditionSummary,
@@ -171,8 +179,9 @@ import {
 } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 import { useWorkflowPrefs } from "@/lib/workflow-prefs";
+import { workflowScheduleState } from "@/lib/workflow-summary";
 
-import { GraphEditor, type LeaveGuard } from "./graph-editor";
+import { GraphEditor, type LeaveGuard, type StudioEditorNav } from "./graph-editor";
 import {
   Canvas,
   KindIcon,
@@ -181,7 +190,7 @@ import {
   type PortStatOverlay,
   type TriggerNodeOverlay,
 } from "./graph-editor/canvas";
-import { NodePreviewInspector } from "./workflows/node-preview-inspector";
+import { WorkflowListPage } from "./workflows/workflow-list-page";
 
 const scheduleText = formatScheduleFull;
 const skipReason = formatSkipReason;
@@ -294,11 +303,15 @@ function TriggerHoverPreview({ summary }: { summary: WorkflowTriggerSummary }) {
 
 function useWorkflowNavigation() {
   const navigate = useNavigate();
-  return (workflowId: string, runId?: string, edit = false, nodeId?: string) => {
+  return (workflowId: string, runId?: string, runsTab = false, nodeId?: string) => {
     const search = (prev: Record<string, unknown>) => ({ ...prev, node: nodeId });
-    if (edit) void navigate({ to: "/workflows/$workflowId/edit", params: { workflowId }, search });
-    else if (runId) void navigate({ to: "/workflows/$workflowId/runs/$runId", params: { workflowId, runId }, search });
-    else void navigate({ to: "/workflows/$workflowId", params: { workflowId }, search });
+    if (runId) {
+      void navigate({ to: "/workflows/$workflowId/runs/$runId", params: { workflowId, runId }, search });
+    } else if (runsTab) {
+      void navigate({ to: "/workflows/$workflowId/runs", params: { workflowId }, search });
+    } else {
+      void navigate({ to: "/workflows/$workflowId", params: { workflowId }, search });
+    }
   };
 }
 
@@ -326,28 +339,23 @@ function resolveEntryLabel(
 export function WorkflowsPage() {
   const go = useWorkflowNavigation();
   const navigate = useNavigate();
-  const { recentIds, recordVisit } = useWorkflowPrefs();
+  const { recordVisit } = useWorkflowPrefs();
   const workflows = useQuery(allWorkflowsQueryOptions());
-  const workflow = useMatch({ from: "/workflows/$workflowId", shouldThrow: false });
-  const run = useMatch({ from: "/workflows/$workflowId/runs/$runId", shouldThrow: false });
-  const editor = useMatch({ from: "/workflows/$workflowId/edit", shouldThrow: false });
-  const link = { workflow: workflow?.params.workflowId, run: run?.params.runId, edit: !!editor };
+  const workflowMatch = useMatch({ from: "/workflows/$workflowId", shouldThrow: false });
+  const runsMatch = useMatch({ from: "/workflows/$workflowId/runs", shouldThrow: false });
+  const runMatch = useMatch({ from: "/workflows/$workflowId/runs/$runId", shouldThrow: false });
+  const workflowId = workflowMatch?.params.workflowId;
+  const runId = runMatch?.params.runId;
+  const studioTab: "orchestrate" | "runs" = runsMatch || runMatch ? "runs" : "orchestrate";
   const { status: statusFilter, node: initialNodeId } = useSearch({ from: "/workflows" });
-  const [showArchived, setShowArchived] = useState(false);
+
   const [createOpen, setCreateOpen] = useState(false);
+  const [listRenameTarget, setListRenameTarget] = useState<Workflow | null>(null);
+  const [listCopyTarget, setListCopyTarget] = useState<Workflow | null>(null);
   const editorLeaveGuard = useRef<LeaveGuard | null>(null);
+
   const all = workflows.data?.items ?? [];
-  const runningOnly = statusFilter === "running";
-  const list = all.filter((w) => {
-    if (w.workflow_id === link.workflow) return true;
-    if (runningOnly) return !w.archived && !w.paused;
-    return showArchived || !w.archived;
-  });
-  const archivedCount = all.filter((w) => w.archived).length;
-  const remembered = !link.workflow && !runningOnly
-    ? recentIds.map((id) => list.find((w) => w.workflow_id === id)).find(Boolean)
-    : undefined;
-  const current = all.find((w) => w.workflow_id === link.workflow) ?? remembered ?? list[0];
+  const current = workflowId ? all.find((w) => w.workflow_id === workflowId) : undefined;
 
   useEffect(() => {
     if (current?.workflow_id) recordVisit(current.workflow_id);
@@ -359,54 +367,69 @@ export function WorkflowsPage() {
     else proceed();
   };
 
-  const handleSelectWorkflow = (w: Workflow) => leaveEditorThen(() => go(w.workflow_id));
-
-  const switcher = (
-    <div className="flex min-w-0 flex-wrap items-center gap-2">
-      <WorkflowDock
-        variant="header"
-        list={list}
-        current={current}
-        archivedCount={runningOnly ? 0 : archivedCount}
-        showArchived={showArchived}
-        onShowArchived={setShowArchived}
-        poll={{ error: workflows.error, loading: workflows.isPending }}
-        onSelect={handleSelectWorkflow}
-        onCreate={() => setCreateOpen(true)}
-        onChanged={() => void workflows.refetch()}
+  const listDialogs = (
+    <>
+      <WorkflowFormDialog
+        open={createOpen}
+        onOpenChange={setCreateOpen}
+        title="新建工作流"
+        description="创建后直接进入全屏编排工作室，可添加触发入口、条件分流与交易节点。"
+        submitLabel="创建工作流"
+        action={api.createWorkflow}
+        onDone={(w) => {
+          void workflows.refetch();
+          toast.success("已创建工作流", w.name);
+          go(w.workflow_id);
+        }}
       />
-      {runningOnly && (
-        <span className="inline-flex h-6 items-center gap-1.5 rounded-md border border-border-soft bg-inset px-2 text-2xs font-medium text-body">
-          <StatusDot tone="ok" />
-          <span>仅看运行中（{list.length}）</span>
-          <button
-            type="button"
-            onClick={() => void navigate({ to: "/workflows" })}
-            className="ml-0.5 cursor-pointer rounded px-1 text-faint hover:bg-overlay/10 hover:text-foreground"
-            aria-label="清除运行中筛选"
-          >
-            查看全部
-          </button>
-        </span>
-      )}
-    </div>
+      <WorkflowFormDialog
+        open={Boolean(listRenameTarget)}
+        onOpenChange={(open) => !open && setListRenameTarget(null)}
+        title="重命名工作流"
+        description="仅修改显示名称，不会产生新修订，也不影响现有调度或提交许可。"
+        submitLabel="保存名称"
+        initial={listRenameTarget?.name ?? ""}
+        action={(name) => api.renameWorkflow(listRenameTarget!.workflow_id, name)}
+        onDone={(w) => {
+          void workflows.refetch();
+          toast.success("已更新工作流名称", w.name);
+        }}
+      />
+      <WorkflowFormDialog
+        open={Boolean(listCopyTarget)}
+        onOpenChange={(open) => !open && setListCopyTarget(null)}
+        title="复制为新工作流"
+        description="副本会复制当前修订的节点图与触发设置；所有入口默认暂停且禁止提交，不继承轮次历史。"
+        submitLabel="创建副本"
+        initial={listCopyTarget ? `${listCopyTarget.name} 副本` : ""}
+        action={(name) => api.copyWorkflow(listCopyTarget!.workflow_id, name)}
+        onDone={(w) => {
+          void workflows.refetch();
+          toast.success("已创建工作流副本", w.name);
+          go(w.workflow_id);
+        }}
+      />
+    </>
   );
 
-  const createDialog = (
-    <WorkflowFormDialog
-      open={createOpen}
-      onOpenChange={setCreateOpen}
-      title="新建工作流"
-      description="创建后会打开空白工作室，可在编辑模式添加触发入口与处理节点。"
-      submitLabel="创建工作流"
-      action={api.createWorkflow}
-      onDone={(w) => {
-        void workflows.refetch();
-        toast.success("已创建工作流", w.name);
-        go(w.workflow_id);
-      }}
-    />
-  );
+  if (!workflowId) {
+    return (
+      <>
+        <WorkflowListPage
+          workflows={all}
+          loading={workflows.isPending}
+          error={workflows.error}
+          initialFilter={statusFilter}
+          onRefresh={() => workflows.refetch()}
+          onChanged={() => void workflows.refetch()}
+          onCreate={() => setCreateOpen(true)}
+          onRename={setListRenameTarget}
+          onCopy={setListCopyTarget}
+        />
+        {listDialogs}
+      </>
+    );
+  }
 
   if (current) {
     return (
@@ -414,55 +437,49 @@ export function WorkflowsPage() {
         <WorkflowStudio
           key={current.workflow_id}
           wf={current}
-          runId={link.run}
-          editing={link.edit}
+          allWorkflows={all}
+          tab={studioTab}
+          runId={runId}
           initialNodeId={initialNodeId}
           onChanged={() => void workflows.refetch()}
-          switcher={switcher}
+          onBackToList={() => leaveEditorThen(() => void navigate({ to: "/workflows" }))}
+          onSelectWorkflow={(w) => leaveEditorThen(() => go(w.workflow_id))}
+          onCreateWorkflow={() => setCreateOpen(true)}
           leaveGuard={editorLeaveGuard}
         />
-        {createDialog}
+        {listDialogs}
       </>
     );
   }
+
   return (
     <>
       <Studio>
-        <header className="flex h-14 flex-none items-center gap-3 border-b px-4">{switcher}</header>
+        <header className="flex h-12 flex-none items-center gap-2 border-b border-border bg-card px-4">
+          <Button size="sm" variant="ghost" onClick={() => void navigate({ to: "/workflows" })}>
+            <ArrowLeft />
+            工作流列表
+          </Button>
+        </header>
         {workflows.isPending ? (
           <StudioBodySkeleton />
-        ) : workflows.error ? (
-          <div className="grid flex-1 place-items-center p-6">
-            <EmptyState
-              tone="warn"
-              title="工作流列表读取失败"
-              description={workflows.error.problem.message}
-              action={
-                <Button size="sm" onClick={() => void workflows.refetch()}>
-                  <RotateCcw />
-                  重试读取
-                </Button>
-              }
-            />
-          </div>
         ) : (
           <div className="grid flex-1 place-items-center p-6">
             <EmptyState
               icon={WorkflowIcon}
-              tone="primary"
-              title="尚无工作流"
-              description="新建后在这里编辑节点图、管理触发入口，并查看每一轮的计算与执行结果。"
+              tone={workflows.error ? "warn" : "mute"}
+              title={workflows.error ? "工作流列表读取失败" : "未找到该工作流"}
+              description={workflows.error?.problem.message ?? `工作流 ${workflowId} 不存在或已被移除。`}
               action={
-                <Button variant="primary" onClick={() => setCreateOpen(true)}>
-                  <Plus />
-                  新建工作流
+                <Button size="sm" variant="secondary" onClick={() => void navigate({ to: "/workflows" })}>
+                  返回工作流列表
                 </Button>
               }
             />
           </div>
         )}
       </Studio>
-      {createDialog}
+      {listDialogs}
     </>
   );
 }
@@ -619,42 +636,137 @@ function resolveDeepLinkedRun(
   return fetchedRun?.run_id === runId && fetchedRun.workflow_id === workflowId ? fetchedRun : undefined;
 }
 
-/** 工作流运行态的单层顶栏：左侧身份与独立状态摘要，右侧运行控制、编辑图入口与侧栏开关。 */
+/** 工作室左上角轻量快切器：无需退出全屏即可在工作流间跳转。 */
+function StudioWorkflowSwitcher({
+  current,
+  workflows,
+  onSelect,
+  onCreate,
+}: {
+  current: Workflow;
+  workflows: Workflow[];
+  onSelect: (w: Workflow) => void;
+  onCreate: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [schedLabel, schedTone] = workflowScheduleState(current);
+  const needle = query.trim().toLowerCase();
+  const visible = useMemo(() => {
+    const base = workflows.filter((w) => !w.archived || w.workflow_id === current.workflow_id);
+    if (!needle) return base;
+    return base.filter((w) => w.name.toLowerCase().includes(needle));
+  }, [workflows, current.workflow_id, needle]);
+
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setQuery("");
+      }}
+    >
+      <PopoverTrigger
+        aria-label={`切换工作流，当前：${current.name}`}
+        className="inline-flex h-8 max-w-[240px] cursor-pointer items-center gap-2 rounded-lg border border-transparent px-2 text-left transition-colors hover:border-border-soft hover:bg-inset/70 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+      >
+        <StatusDot tone={schedTone} pulse={schedTone === "live"} />
+        <span className="truncate text-[13px] font-semibold text-foreground">{current.name}</span>
+        <span className="hidden flex-none text-2xs text-faint sm:inline">{schedLabel}</span>
+        <ChevronDown aria-hidden className="size-3.5 flex-none text-faint" />
+      </PopoverTrigger>
+      <PopoverContent align="start" sideOffset={6} className="w-[296px] overflow-hidden p-0">
+        <div className="flex items-center gap-2 border-b border-border-soft bg-inset/50 px-3 py-2">
+          <Search aria-hidden className="size-3.5 flex-none text-faint" />
+          <input
+            type="text"
+            aria-label="搜索工作流"
+            placeholder="快速切换工作流…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            className="min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-faint focus:outline-none"
+          />
+          <Button
+            size="sm"
+            variant="secondary"
+            className="h-6 px-2 text-2xs"
+            onClick={() => {
+              setOpen(false);
+              onCreate();
+            }}
+          >
+            <Plus className="size-3" />
+            新建
+          </Button>
+        </div>
+        <ul className="max-h-72 overflow-y-auto p-1">
+          {visible.map((w) => {
+            const on = w.workflow_id === current.workflow_id;
+            const [sLabel, sTone] = workflowScheduleState(w);
+            return (
+              <li key={w.workflow_id}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpen(false);
+                    if (!on) onSelect(w);
+                  }}
+                  className={cn(
+                    "flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors",
+                    on ? "bg-inset font-medium text-foreground" : "text-body hover:bg-overlay/[.04]",
+                  )}
+                >
+                  <StatusDot tone={sTone} />
+                  <span className="min-w-0 flex-1 truncate">{w.name}</span>
+                  <span className="flex-none text-2xs text-faint">{sLabel}</span>
+                  {on && <Check aria-hidden className="size-3.5 flex-none text-primary" />}
+                </button>
+              </li>
+            );
+          })}
+          {visible.length === 0 && (
+            <li className="px-3 py-4 text-center text-2xs text-faint">没有匹配的工作流</li>
+          )}
+        </ul>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** 统一沉浸式全屏工作流工作室：单层 48px 顶栏 + 双切页（编排 | 运行记录）。 */
 function WorkflowStudio({
   wf,
+  allWorkflows,
+  tab,
   runId,
-  editing,
   initialNodeId,
   onChanged,
-  switcher,
+  onBackToList,
+  onSelectWorkflow,
+  onCreateWorkflow,
   leaveGuard,
 }: {
   wf: Workflow;
+  allWorkflows: Workflow[];
+  tab: "orchestrate" | "runs";
   runId?: string;
-  /** 由深链 #/workflows/{id}/edit 决定，刷新或收藏后仍回到编辑状态。 */
-  editing: boolean;
-  /** 由 ?node= 传入的目标节点，供进入编辑图或轮次视图时自动定位。 */
   initialNodeId?: string;
   onChanged: () => void;
-  /** 顶栏左侧内嵌的工作流快切条。 */
-  switcher: ReactNode;
-  /** 编辑器登记的离开守卫，切换模式或工作流前调用。 */
+  onBackToList: () => void;
+  onSelectWorkflow: (w: Workflow) => void;
+  onCreateWorkflow: () => void;
   leaveGuard: RefObject<LeaveGuard | null>;
 }) {
   const go = useWorkflowNavigation();
   const id = wf.workflow_id;
-  const isEditing = editing && !wf.archived;
-  const runViewPollsEnabled = !isEditing;
   const nodeTypes = useQuery(nodeTypesQueryOptions());
-  const strategies = useQuery(strategiesQueryOptions({ enabled: runViewPollsEnabled }));
-  const units = useQuery(unitsPageQueryOptions({ limit: 200 }, { enabled: runViewPollsEnabled }));
-  const watchlists = useQuery(watchlistsQueryOptions({ enabled: runViewPollsEnabled }));
-  const formulas = useQuery(formulasListQueryOptions(500, { enabled: runViewPollsEnabled }));
+  const strategies = useQuery({ ...strategiesQueryOptions(), enabled: tab === "runs" });
+  const units = useQuery({ ...unitsPageQueryOptions({ limit: 200 }), enabled: tab === "runs" });
+  const watchlists = useQuery({ ...watchlistsQueryOptions(), enabled: tab === "runs" });
   const runs = useQuery(
     workbenchQueryOptions({
       queryKey: queryKeys.workflows.runs(id, 50),
       queryFn: (s) => api.workflowRuns(id, { limit: 50 }, s),
-      enabled: runViewPollsEnabled,
       topics: ["runs"],
     }),
   );
@@ -667,75 +779,18 @@ function WorkflowStudio({
     workbenchQueryOptions({
       queryKey: queryKeys.workflows.entries(id, wf.revision_id),
       queryFn: (s) => allPages((offset) => api.entries(id, { offset, limit: 100 }, s)),
-      enabled: runViewPollsEnabled,
       topics: ["workflows", "runs"],
     }),
   );
+
   const [form, setForm] = useState<"rename" | "copy">();
   const [confirmState, setConfirmState] = useState<
     "archive" | { kind: "authorize"; environment: TradingEnvironment; entry?: EntryOverview }
   >();
   const [entryFilter, setEntryFilter] = useState<string>();
-  const [inspectorTab, setInspectorTab] = useState<"entries" | "runs" | null>(null);
-  const [focusedEntryId, setFocusedEntryId] = useState<string>();
-  const [inspectedNode, setInspectedNode] = useState<{ nodeId: string; portId?: string } | null>(null);
+  const [entriesSheetOpen, setEntriesSheetOpen] = useState(false);
   const [skipInspectorEntryId, setSkipInspectorEntryId] = useState<string>();
-  const inspectorRef = useRef<HTMLElement>(null);
-  const inspectorTriggersRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (isEditing || runId) {
-      setInspectedNode(null);
-    }
-  }, [isEditing, runId]);
-
-  useEffect(() => {
-    if (!inspectorTab && !inspectedNode) return;
-    const isPortaledPopup = (target: Element | null) =>
-      Boolean(
-        target?.closest(
-          '[data-base-ui-portal], [role="listbox"], [role="dialog"], [role="alertdialog"], [role="menu"]',
-        ),
-      );
-    const hasOpenPopup = () =>
-      Boolean(
-        inspectorRef.current?.querySelector('[aria-expanded="true"]') ||
-          document.querySelector(
-            '[role="dialog"][data-open], [role="alertdialog"][data-open], [role="listbox"][data-open], [role="menu"][data-open]',
-          ),
-      );
-
-    const onPointerDown = (e: PointerEvent) => {
-      if (confirmState || form) return;
-      const target = e.target as Element | null;
-      if (!target) return;
-      if (inspectorRef.current?.contains(target)) return;
-      if (target.closest('[data-studio-inspector="true"]')) return;
-      if (inspectorTriggersRef.current?.contains(target)) return;
-      if (target.closest("[data-canvas-node]")) return;
-      if (isPortaledPopup(target)) return;
-      setSkipInspectorEntryId(undefined);
-      setFocusedEntryId(undefined);
-      setInspectorTab(null);
-      setInspectedNode(null);
-    };
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      if (confirmState || form || hasOpenPopup()) return;
-      setSkipInspectorEntryId(undefined);
-      setFocusedEntryId(undefined);
-      setInspectorTab(null);
-      setInspectedNode(null);
-    };
-
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown, true);
-    };
-  }, [inspectorTab, inspectedNode, confirmState, form]);
   const kindName = (kind: string) =>
     nodeTypes.data?.find((t) => t.kind === kind)?.name ??
     (kind === "trigger" ? "触发入口" : kind === "trade" ? "交易" : kind);
@@ -750,7 +805,7 @@ function WorkflowStudio({
     workbenchQueryOptions({
       queryKey: queryKeys.runs.detail(runId ?? ""),
       queryFn: (s) => api.run(runId!, s),
-      enabled: runViewPollsEnabled && Boolean(runId && !listedRun),
+      enabled: tab === "runs" && Boolean(runId && !listedRun),
       topics: ["runs"],
     }),
   );
@@ -758,10 +813,10 @@ function WorkflowStudio({
   const latest = runList[0];
   const [followLatestRun, setFollowLatestRun] = useState(false);
   useEffect(() => {
-    if (!followLatestRun || !latest || latest.run_id === runId) return;
+    if (tab !== "runs" || !followLatestRun || !latest || latest.run_id === runId) return;
     go(id, latest.run_id);
-  }, [followLatestRun, latest?.run_id, runId, id, go]);
-  const currentRun = resolveDeepLinkedRun(runId, listedRun, fetchedRun, id);
+  }, [tab, followLatestRun, latest?.run_id, runId, id, go]);
+
   const entryList = entries.data?.items ?? [];
   const skipInspectorEntry = skipInspectorEntryId
     ? entryList.find((e) => e.entry_id === skipInspectorEntryId)
@@ -772,24 +827,24 @@ function WorkflowStudio({
     loading: entries.isPending,
     error: Boolean(entries.error),
   });
-  const toggleInspector = (tab: "entries" | "runs") => {
-    setSkipInspectorEntryId(undefined);
-    setFocusedEntryId(undefined);
-    setInspectedNode(null);
-    setInspectorTab((prev) => (prev === tab ? null : tab));
-  };
-  const openEntryInspector = (entryId: string) => {
-    setSkipInspectorEntryId(undefined);
-    setInspectedNode(null);
-    setFocusedEntryId(entryId);
-    setInspectorTab("entries");
-  };
-  const openNodeInspector = (nodeId: string, portId?: string) => {
-    setSkipInspectorEntryId(undefined);
-    setFocusedEntryId(undefined);
-    setInspectorTab(null);
-    setInspectedNode({ nodeId, portId });
-  };
+
+  const triggerOverlay = useMemo(() => {
+    const map = new Map<string, TriggerNodeOverlay>();
+    for (const entry of entryList) {
+      const state = describeEntryState(entry, {
+        workflowPaused: wf.paused,
+        workflowArchived: wf.archived,
+      });
+      map.set(entry.entry_id, {
+        statusLabel: state.statusLabel,
+        tone: state.tone,
+        pulse: state.pulse,
+        title: `${state.scheduleCompact} · ${state.triggerLine}`,
+      });
+    }
+    return map;
+  }, [entryList, wf.paused, wf.archived]);
+
   const hasLiveAllowed = entryList.some((entry) => entry.live_authorized);
   const hasLiveBlocked = entryList.some((entry) => !entry.live_authorized);
   const hasSimAllowed = entryList.some((entry) => entry.simulated_authorized);
@@ -807,6 +862,9 @@ function WorkflowStudio({
   const shownRuns = entryFilter ? runList.filter((r) => r.entry_id === entryFilter) : runList;
   const hasEntryFilter = (entries.data?.total ?? 0) > 1 || Boolean(entryFilter);
   const orphanFilter = entryFilter && !entryList.some((e) => e.entry_id === entryFilter) ? entryFilter : undefined;
+
+  const resolvedDeepRun = resolveDeepLinkedRun(runId, listedRun, fetchedRun, id);
+  const activeRun = runId ? resolvedDeepRun : shownRuns[0];
 
   const runAction = async (a: "archive" | "restore" | "pause" | "resume") => {
     if (await action.run(id, a)) {
@@ -843,6 +901,15 @@ function WorkflowStudio({
     }
   };
 
+  const switchTab = (next: "orchestrate" | "runs") => {
+    if (next === tab) return;
+    if (next === "runs") {
+      go(id, undefined, true);
+    } else {
+      go(id);
+    }
+  };
+
   const permissionSummary = (
     <>
       <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
@@ -857,223 +924,161 @@ function WorkflowStudio({
     </>
   );
 
-  const topBar = (
-    <header className="flex min-h-[48px] flex-none flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border bg-card px-3 py-1.5 sm:px-4 @[760px]:h-[48px] @[760px]:flex-nowrap @[760px]:gap-x-3 @[760px]:py-0">
-      <div className="order-1 flex min-w-0 flex-1 items-center gap-2 @[760px]:flex-initial">
-        {switcher}
-        {wf.archived && <Badge tone="mute">已归档</Badge>}
-      </div>
-
-      {!wf.archived && (
-        <div className="order-3 flex basis-full items-center gap-2 border-t border-border-soft/75 pt-1.5 @[760px]:order-2 @[760px]:basis-auto @[760px]:border-t-0 @[760px]:pt-0">
-          {entryList.length > 0 ? (
-            <DropdownMenu>
-              <Tip content="点击按环境批量调整全部入口提交许可">
-                <DropdownMenuTrigger
-                  render={
-                    <button
-                      type="button"
-                      aria-label="提交许可"
-                      disabled={!canChangeSubmission}
-                      className="inline-flex h-7 max-w-full shrink-0 cursor-pointer items-center gap-2 overflow-hidden rounded-md border border-border-soft bg-inset/60 px-2.5 text-2xs text-body transition-colors hover:border-border hover:bg-accent/70 hover:text-foreground disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                    >
-                      {permissionSummary}
-                      <ChevronDown aria-hidden className="size-3 flex-none text-faint" />
-                    </button>
-                  }
-                />
-              </Tip>
-              <DropdownMenuContent align="start">
-                {hasLiveBlocked && (
-                  <DropdownMenuItem
-                    onClick={() => setConfirmState({ kind: "authorize", environment: "live" })}
-                  >
-                    <ShieldCheck />
-                    全部允许实盘提交
-                  </DropdownMenuItem>
-                )}
-                {hasLiveAllowed && (
-                  <DropdownMenuItem onClick={() => void runAuthorize("live", false)}>
-                    <ShieldOff />
-                    全部禁止实盘提交
-                  </DropdownMenuItem>
-                )}
-                <DropdownMenuSeparator />
-                {hasSimBlocked && (
-                  <DropdownMenuItem
-                    onClick={() => setConfirmState({ kind: "authorize", environment: "simulated" })}
-                  >
-                    <ShieldCheck />
-                    全部允许模拟提交
-                  </DropdownMenuItem>
-                )}
-                {hasSimAllowed && (
-                  <DropdownMenuItem onClick={() => void runAuthorize("simulated", false)}>
-                    <ShieldOff />
-                    全部禁止模拟提交
-                  </DropdownMenuItem>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          ) : (
-            <div className="inline-flex h-7 max-w-full shrink-0 items-center gap-2 overflow-hidden rounded-md border border-border-soft bg-inset/45 px-2.5 text-2xs text-muted-foreground">
-              {permissionSummary}
-            </div>
-          )}
-        </div>
-      )}
-
-      <div className="order-2 ml-auto flex flex-none items-center gap-1.5 sm:gap-2 @[760px]:order-3">
-        <div
-          ref={inspectorTriggersRef}
-          className="inline-flex items-center gap-0.5 rounded-lg border border-border-soft/75 bg-inset p-0.5"
+  const studioLeft = (
+    <div className="flex min-w-0 items-center gap-1.5">
+      <Tip content="返回工作流列表">
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={onBackToList}
+          className="-ml-1.5 h-8 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
         >
-          <Tip
-            side="bottom"
-            align="end"
-            className={inspectorTab === "entries" ? undefined : "max-w-none p-0"}
-            content={
-              inspectorTab === "entries" ? (
-                "收起触发入口面板"
-              ) : (
-                <TriggerHoverPreview summary={triggerSummary} />
-              )
-            }
-          >
-            <button
-              type="button"
-              aria-label="触发入口"
-              aria-pressed={inspectorTab === "entries"}
-              onClick={() => toggleInspector("entries")}
-              className={cn(
-                "inline-flex h-6 flex-none cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                inspectorTab === "entries"
-                  ? "bg-card text-foreground shadow-control ring-1 ring-border-soft dark:bg-accent dark:ring-border"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {triggerSummary.showPlayIcon ? (
-                <Play aria-hidden className="size-3.5 flex-none text-muted-foreground" />
-              ) : (
-                <StatusDot tone={triggerSummary.tone} pulse={triggerSummary.pulse} />
-              )}
-              <span
-                className={cn(
-                  "hidden whitespace-nowrap @[920px]:inline",
-                  triggerSummary.tabular && "font-mono text-[11.5px] tabular-nums",
-                  triggerSummary.tone === "ok" || triggerSummary.tone === "live"
-                    ? "text-foreground"
-                    : undefined,
-                )}
-              >
-                {triggerSummary.capsuleLabel}
-              </span>
-              {entries.data && <CountBadge value={entries.data.total} />}
-            </button>
-          </Tip>
-          <Tip content="轮次记录">
-            <button
-              type="button"
-              aria-label="轮次记录"
-              aria-pressed={inspectorTab === "runs"}
-              onClick={() => toggleInspector("runs")}
-              className={cn(
-                "inline-flex h-6 flex-none cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                inspectorTab === "runs"
-                  ? "bg-card text-foreground shadow-control ring-1 ring-border-soft dark:bg-accent dark:ring-border"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {currentRun ? (
-                <StatusDot tone={RUN_STATUS[currentRun.status][1]} pulse={currentRun.status === "running"} />
-              ) : (
-                <History aria-hidden className="size-3.5 flex-none text-muted-foreground" />
-              )}
-              <span className="hidden whitespace-nowrap @[1020px]:inline">轮次记录</span>
-              {currentRun ? (
-                <span className="rounded bg-inset px-1 py-0.5 font-mono text-[10.5px] leading-none text-foreground tabular-nums">
-                  {shortId(currentRun.run_id, "#")}
-                </span>
-              ) : (
-                runs.data && runs.data.total > 0 && <CountBadge value={runs.data.total} />
-              )}
-            </button>
-          </Tip>
-        </div>
+          <ArrowLeft className="size-3.5" />
+          <span className="hidden sm:inline">列表</span>
+        </Button>
+      </Tip>
+      <span aria-hidden className="h-4 w-px flex-none bg-border-soft" />
+      <StudioWorkflowSwitcher
+        current={wf}
+        workflows={allWorkflows}
+        onSelect={onSelectWorkflow}
+        onCreate={onCreateWorkflow}
+      />
+      {wf.archived && <Badge tone="mute">已归档</Badge>}
+    </div>
+  );
 
-        {wf.archived ? (
-          <Tip content="恢复工作流">
-            <Button
-              size="sm"
-              variant="secondary"
-              aria-label="恢复工作流"
-              disabled={action.pending}
-              onClick={() => runAction("restore")}
-              className="w-7 px-0 @[560px]:w-auto @[560px]:px-2.5"
-            >
-              <RotateCcw />
-              <span className="hidden @[560px]:inline">恢复工作流</span>
-            </Button>
-          </Tip>
-        ) : (
-          <Tip content="编辑图">
-            <Button
-              size="sm"
-              variant="secondary"
-              aria-label="编辑图"
-              onClick={() => go(id, undefined, true)}
-              className="w-7 px-0 @[560px]:w-auto @[560px]:px-2.5"
-            >
-              <Pencil />
-              <span className="hidden @[560px]:inline">编辑图</span>
-            </Button>
-          </Tip>
+  const hasRunning = runList.some((r) => r.status === "running");
+
+  const studioCenter = (
+    <div
+      role="tablist"
+      aria-label="工作室视图"
+      className="inline-flex items-center gap-0.5 rounded-lg border border-border-soft/80 bg-inset p-0.5"
+    >
+      <button
+        type="button"
+        role="tab"
+        aria-selected={tab === "orchestrate"}
+        onClick={() => switchTab("orchestrate")}
+        className={cn(
+          "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+          tab === "orchestrate"
+            ? "bg-card text-foreground shadow-control ring-1 ring-border-soft dark:bg-accent dark:ring-border"
+            : "text-muted-foreground hover:text-foreground",
         )}
+      >
+        <Pencil aria-hidden className="size-3.5" />
+        <span>编排</span>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={tab === "runs"}
+        onClick={() => switchTab("runs")}
+        className={cn(
+          "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+          tab === "runs"
+            ? "bg-card text-foreground shadow-control ring-1 ring-border-soft dark:bg-accent dark:ring-border"
+            : "text-muted-foreground hover:text-foreground",
+        )}
+      >
+        {hasRunning ? (
+          <StatusDot tone="live" pulse />
+        ) : (
+          <History aria-hidden className="size-3.5" />
+        )}
+        <span>运行记录</span>
+        {runs.data && runs.data.total > 0 && <CountBadge value={runs.data.total} />}
+      </button>
+    </div>
+  );
 
-        <MoreMenu
-          items={[
-            ...(!wf.archived
-              ? wf.run_state === "partial"
-                ? [
-                    {
-                      label: "全部恢复",
-                      icon: <Play />,
-                      disabled: action.pending,
-                      onSelect: () => runAction("resume"),
-                    },
-                    {
-                      label: "全部暂停",
-                      icon: <Pause />,
-                      disabled: action.pending,
-                      onSelect: () => runAction("pause"),
-                    },
-                  ]
-                : [
-                    {
-                      label: wf.paused ? "恢复调度" : "暂停调度",
-                      icon: wf.paused ? <Play /> : <Pause />,
-                      disabled: action.pending,
-                      onSelect: () => runAction(wf.paused ? "resume" : "pause"),
-                    },
-                  ]
-              : []),
-            { label: "改名…", icon: <PenLine />, onSelect: () => setForm("rename") },
-            { label: "复制为新工作流…", icon: <Copy />, onSelect: () => setForm("copy") },
-            ...(wf.archived
-              ? []
-              : [
-                  {
-                    label: "归档工作流…",
-                    icon: <Archive />,
-                    danger: true,
-                    disabled: action.pending,
-                    onSelect: () => setConfirmState("archive"),
-                  },
-                ]),
-          ]}
-        />
-      </div>
-    </header>
+  const entriesTrigger = (
+    <Tip
+      side="bottom"
+      align="end"
+      className="max-w-none p-0"
+      content={<TriggerHoverPreview summary={triggerSummary} />}
+    >
+      <Button
+        size="sm"
+        variant="secondary"
+        aria-label="触发入口"
+        onClick={() => {
+          setSkipInspectorEntryId(undefined);
+          setEntriesSheetOpen(true);
+        }}
+        className="h-8 gap-1.5 px-2.5 text-xs"
+      >
+        {triggerSummary.showPlayIcon ? (
+          <Play aria-hidden className="size-3.5 flex-none text-muted-foreground" />
+        ) : (
+          <StatusDot tone={triggerSummary.tone} pulse={triggerSummary.pulse} />
+        )}
+        <span
+          className={cn(
+            "hidden whitespace-nowrap @[960px]:inline",
+            triggerSummary.tabular && "font-mono tabular-nums",
+          )}
+        >
+          {triggerSummary.capsuleLabel}
+        </span>
+        {entries.data && <CountBadge value={entries.data.total} />}
+      </Button>
+    </Tip>
+  );
+
+  const moreMenu = (
+    <MoreMenu
+      items={[
+        ...(!wf.archived
+          ? wf.run_state === "partial"
+            ? [
+                {
+                  label: "全部恢复",
+                  icon: <Play />,
+                  disabled: action.pending,
+                  onSelect: () => runAction("resume"),
+                },
+                {
+                  label: "全部暂停",
+                  icon: <Pause />,
+                  disabled: action.pending,
+                  onSelect: () => runAction("pause"),
+                },
+              ]
+            : [
+                {
+                  label: wf.paused ? "恢复调度" : "暂停调度",
+                  icon: wf.paused ? <Play /> : <Pause />,
+                  disabled: action.pending,
+                  onSelect: () => runAction(wf.paused ? "resume" : "pause"),
+                },
+              ]
+          : []),
+        { label: "改名…", icon: <PenLine />, onSelect: () => setForm("rename") },
+        { label: "复制为新工作流…", icon: <Copy />, onSelect: () => setForm("copy") },
+        ...(wf.archived
+          ? [
+              {
+                label: "恢复工作流",
+                icon: <RotateCcw />,
+                disabled: action.pending,
+                onSelect: () => runAction("restore"),
+              },
+            ]
+          : [
+              {
+                label: "归档工作流…",
+                icon: <Archive />,
+                danger: true,
+                disabled: action.pending,
+                onSelect: () => setConfirmState("archive"),
+              },
+            ]),
+      ]}
+    />
   );
 
   const banners = (
@@ -1110,6 +1115,54 @@ function WorkflowStudio({
 
   const dialogs = (
     <>
+      <Sheet open={entriesSheetOpen} onOpenChange={setEntriesSheetOpen} side="right">
+        <SheetContent className="flex w-[min(440px,94vw)] flex-col overflow-hidden p-0">
+          <SheetHeader className="flex-none border-b border-border-soft bg-inset/50 px-4 py-3">
+            <SheetTitle className="text-sm font-semibold">触发入口与执行许可</SheetTitle>
+            <SheetDescription className="text-2xs">
+              按入口单独控制暂停、立即运行与实盘/模拟提交许可；正式运行使用已发布修订。
+            </SheetDescription>
+          </SheetHeader>
+          <SheetBody className="flex min-h-0 flex-1 flex-col overflow-hidden p-0">
+            <EntriesSheetPanel
+              wf={wf}
+              entries={entries}
+              entryList={entryList}
+              skipEntry={skipInspectorEntry}
+              onOpenSkip={(entry) => setSkipInspectorEntryId(entry.entry_id)}
+              onCloseSkip={() => setSkipInspectorEntryId(undefined)}
+              canChangeSubmission={canChangeSubmission}
+              permissionSummary={permissionSummary}
+              hasLiveBlocked={hasLiveBlocked}
+              hasLiveAllowed={hasLiveAllowed}
+              hasSimBlocked={hasSimBlocked}
+              hasSimAllowed={hasSimAllowed}
+              onBatchAuthorize={(environment, next) => {
+                if (next) setConfirmState({ kind: "authorize", environment });
+                else void runAuthorize(environment, false);
+              }}
+              onSubmissionChange={(entry, environment, next) => {
+                if (next) setConfirmState({ kind: "authorize", environment, entry });
+                else void runAuthorize(environment, false, entry);
+              }}
+              onOpenEdit={() => {
+                setEntriesSheetOpen(false);
+                go(id);
+              }}
+              onNavigateRun={(targetRunId) => {
+                setEntriesSheetOpen(false);
+                go(id, targetRunId);
+              }}
+              onRun={(run) => {
+                void runs.refetch();
+                setEntriesSheetOpen(false);
+                go(id, run.run_id);
+              }}
+            />
+          </SheetBody>
+        </SheetContent>
+      </Sheet>
+
       <WorkflowFormDialog
         open={form === "rename"}
         onOpenChange={(open) => !open && setForm(undefined)}
@@ -1174,67 +1227,29 @@ function WorkflowStudio({
     </>
   );
 
-  const inspectorBody = inspectorTab ? (
-    <StudioInspectorContent
-      tab={inspectorTab}
-      onTabChange={(next) => {
-        setSkipInspectorEntryId(undefined);
-        if (next !== "entries") setFocusedEntryId(undefined);
-        setInspectorTab(next);
-      }}
-      onClose={() => {
-        setSkipInspectorEntryId(undefined);
-        setFocusedEntryId(undefined);
-        setInspectorTab(null);
-      }}
-      wf={wf}
-      entries={entries}
-      entryList={entryList}
-      focusedEntryId={focusedEntryId}
-      skipEntry={skipInspectorEntry}
-      onOpenSkip={(entry) => setSkipInspectorEntryId(entry.entry_id)}
-      onCloseSkip={() => setSkipInspectorEntryId(undefined)}
-      canChangeSubmission={canChangeSubmission}
-      onSubmissionChange={(entry, environment, next) => {
-        if (next) setConfirmState({ kind: "authorize", environment, entry });
-        else void runAuthorize(environment, false, entry);
-      }}
-      onOpenEdit={() => {
-        setInspectorTab(null);
-        go(id, undefined, true);
-      }}
-      onNavigateRun={(targetRunId) => {
-        setInspectorTab(null);
-        go(id, targetRunId);
-      }}
-      onRun={(run) => {
-        void runs.refetch();
-        setInspectorTab(null);
-        go(id, run.run_id);
-      }}
-      runs={runs}
-      runList={runList}
-      shownRuns={shownRuns}
-      currentRun={currentRun}
-      runId={runId}
-      entryNames={entryNamesById}
-      entryFilter={entryFilter}
-      hasEntryFilter={hasEntryFilter}
-      orphanFilter={orphanFilter}
-      onEntryFilterChange={setEntryFilter}
-      onSelectRun={(targetRunId) => {
-        setFollowLatestRun(false);
-        go(id, targetRunId);
-      }}
-    />
-  ) : null;
-
-  if (isEditing) {
+  if (tab === "orchestrate") {
     return (
       <>
         <Studio>
-          <CurrentGraph wf={wf} editing initialNodeId={initialNodeId} nodeTypes={nodeTypes.data} kindName={kindName}
-            catalog={catalog} onSaved={onChanged} leaveGuard={leaveGuard} />
+          <OrchestrateView
+            wf={wf}
+            initialNodeId={initialNodeId}
+            nodeTypes={nodeTypes.data}
+            onSaved={() => {
+              onChanged();
+              void entries.refetch();
+            }}
+            onClose={onBackToList}
+            leaveGuard={leaveGuard}
+            studioNav={{
+              left: studioLeft,
+              center: studioCenter,
+              rightBefore: entriesTrigger,
+              rightAfter: moreMenu,
+            }}
+            triggerOverlay={triggerOverlay}
+            banners={banners}
+          />
         </Studio>
         {dialogs}
       </>
@@ -1244,15 +1259,165 @@ function WorkflowStudio({
   return (
     <>
       <Studio>
-        {topBar}
+        <header className="flex min-h-[48px] flex-none flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border bg-card px-3 py-1.5 sm:px-4">
+          {studioLeft}
+          <div className="mx-auto flex flex-none items-center">{studioCenter}</div>
+          <div className="flex flex-none items-center gap-1.5 sm:gap-2">
+            {!wf.archived && entryList.length > 0 ? (
+              <DropdownMenu>
+                <Tip content="点击按环境批量调整全部入口提交许可">
+                  <DropdownMenuTrigger
+                    render={
+                      <button
+                        type="button"
+                        aria-label="提交许可"
+                        disabled={!canChangeSubmission}
+                        className="hidden h-8 shrink-0 cursor-pointer items-center gap-2 overflow-hidden rounded-md border border-border-soft bg-inset/60 px-2.5 text-2xs text-body transition-colors hover:border-border hover:bg-accent/70 hover:text-foreground disabled:pointer-events-none disabled:opacity-50 xl:inline-flex"
+                      >
+                        {permissionSummary}
+                        <ChevronDown aria-hidden className="size-3 flex-none text-faint" />
+                      </button>
+                    }
+                  />
+                </Tip>
+                <DropdownMenuContent align="end">
+                  {hasLiveBlocked && (
+                    <DropdownMenuItem
+                      onClick={() => setConfirmState({ kind: "authorize", environment: "live" })}
+                    >
+                      <ShieldCheck />
+                      全部允许实盘提交
+                    </DropdownMenuItem>
+                  )}
+                  {hasLiveAllowed && (
+                    <DropdownMenuItem onClick={() => void runAuthorize("live", false)}>
+                      <ShieldOff />
+                      全部禁止实盘提交
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuSeparator />
+                  {hasSimBlocked && (
+                    <DropdownMenuItem
+                      onClick={() => setConfirmState({ kind: "authorize", environment: "simulated" })}
+                    >
+                      <ShieldCheck />
+                      全部允许模拟提交
+                    </DropdownMenuItem>
+                  )}
+                  {hasSimAllowed && (
+                    <DropdownMenuItem onClick={() => void runAuthorize("simulated", false)}>
+                      <ShieldOff />
+                      全部禁止模拟提交
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : !wf.archived ? (
+              <div className="hidden h-8 shrink-0 items-center gap-2 overflow-hidden rounded-md border border-border-soft bg-inset/45 px-2.5 text-2xs text-muted-foreground xl:inline-flex">
+                {permissionSummary}
+              </div>
+            ) : null}
+            {entriesTrigger}
+            {moreMenu}
+          </div>
+        </header>
+
         {banners}
 
-        <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-            {currentRun ? (
+        {/* 常驻双栏回放布局：左侧固定轮次列表，右侧同构 React Flow 画布 + 详情检视 */}
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          <aside
+            aria-label="轮次记录列表"
+            className="flex w-[276px] flex-none flex-col border-r border-border-soft bg-card lg:w-[296px]"
+          >
+            <PanelHeader
+              title="轮次记录"
+              count={runs.data && (runs.data.total > runList.length ? `${runList.length}/${runs.data.total}` : runList.length)}
+              aside={
+                <>
+                  {hasEntryFilter && (
+                    <Select
+                      value={entryFilter ?? null}
+                      items={[
+                        { value: null, label: "全部入口" },
+                        ...entryList.map((e) => ({ value: e.entry_id, label: e.name })),
+                        ...(orphanFilter ? [{ value: orphanFilter, label: orphanFilter }] : []),
+                      ]}
+                      onValueChange={(next) => setEntryFilter(next ?? undefined)}
+                    >
+                      <SelectTrigger
+                        size="sm"
+                        aria-label="按入口筛选轮次"
+                        className="h-6 w-auto max-w-[120px] gap-1 border-border-soft bg-card px-2 text-2xs shadow-none"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent align="end" className="min-w-[180px] max-w-[260px]">
+                        <SelectItem value={null}>全部入口</SelectItem>
+                        {entryList.map((e) => (
+                          <SelectItem key={e.entry_id} value={e.entry_id}>
+                            <span className="flex min-w-0 items-center gap-1.5">
+                              <StatusDot tone={e.paused ? "warn" : "ok"} />
+                              <span className="truncate">{e.name}</span>
+                            </span>
+                          </SelectItem>
+                        ))}
+                        {orphanFilter && (
+                          <SelectItem value={orphanFilter}>
+                            <span className="font-mono">{orphanFilter}</span>
+                          </SelectItem>
+                        )}
+                      </SelectContent>
+                    </Select>
+                  )}
+                  <RefreshButton
+                    tip="刷新轮次记录"
+                    aria-label="刷新轮次时间轴"
+                    refreshing={runs.isRefetching}
+                    onRefresh={() => refetchAll(runs)}
+                  />
+                </>
+              }
+            />
+            {runs.isPending && !runs.data ? (
+              <div className="space-y-2 p-3">
+                <Skeleton className="h-5 w-16" />
+                <Skeleton className="h-11 w-full rounded-lg" />
+                <Skeleton className="h-11 w-full rounded-lg" />
+                <Skeleton className="h-11 w-full rounded-lg" />
+              </div>
+            ) : (
+              <>
+                <RunList
+                  runs={shownRuns}
+                  currentId={activeRun?.run_id}
+                  revisionId={wf.revision_id}
+                  entryNames={entryNamesById}
+                  onSelect={(targetRunId) => {
+                    setFollowLatestRun(false);
+                    go(id, targetRunId);
+                  }}
+                />
+                <PollStatus
+                  poll={{ error: runs.error, loading: runs.isPending }}
+                  compact
+                  empty={entryFilter && runList.length ? "该入口暂无记录" : "尚无运行轮次"}
+                  emptyHint={
+                    entryFilter && runList.length
+                      ? "当前筛选入口暂无执行记录"
+                      : "点击右上角「触发入口」立即运行第一轮"
+                  }
+                  count={shownRuns.length}
+                />
+              </>
+            )}
+          </aside>
+
+          <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            {activeRun ? (
               <RunHistory
-                key={currentRun.run_id}
-                run={currentRun}
+                key={activeRun.run_id}
+                run={activeRun}
                 initialNodeId={initialNodeId}
                 kindName={kindName}
                 catalog={catalog}
@@ -1261,13 +1426,9 @@ function WorkflowStudio({
                 latestRunId={latest?.run_id}
                 onToggleFollowLatest={(next) => {
                   setFollowLatestRun(next);
-                  if (next && latest && latest.run_id !== currentRun.run_id) {
+                  if (next && latest && latest.run_id !== activeRun.run_id) {
                     go(id, latest.run_id);
                   }
-                }}
-                onClearRun={() => {
-                  setFollowLatestRun(false);
-                  go(id);
                 }}
               />
             ) : runId ? (
@@ -1281,54 +1442,38 @@ function WorkflowStudio({
                     title={selectedRun.error ? "轮次读取失败" : "未找到此工作流的轮次"}
                     description={selectedRun.error?.problem.message ?? `轮次 ${runId} 不存在或不属于当前工作流。`}
                     action={
-                      <Button size="sm" onClick={() => go(id)}>
-                        回到当前修订
+                      <Button size="sm" variant="secondary" onClick={() => go(id, undefined, true)}>
+                        返回轮次记录
                       </Button>
                     }
                   />
                 )}
               </div>
             ) : (
-              <CurrentGraph
-                wf={wf}
-                editing={false}
-                nodeTypes={nodeTypes.data}
-                kindName={kindName}
-                catalog={catalog}
-                formulas={formulas.data?.items ?? []}
-                runs={runList}
-                onSaved={onChanged}
-                leaveGuard={leaveGuard}
-                latestRun={latest}
-                runsLoading={runs.isPending}
-                entries={entryList}
-                focusedEntryId={inspectorTab === "entries" ? focusedEntryId : undefined}
-                inspectedNode={inspectedNode}
-                onSelectEntry={openEntryInspector}
-                onSelectNode={openNodeInspector}
-                onFocusNodePort={(portId) => setInspectedNode((prev) => (prev ? { ...prev, portId } : null))}
-                onClearFocusedEntry={() => setFocusedEntryId(undefined)}
-                onClearNodeInspection={() => setInspectedNode(null)}
-                onEditNode={(nodeId) => go(id, undefined, true, nodeId)}
-                onOpenRun={(targetRunId, nodeId) => {
-                  setInspectorTab(null);
-                  setInspectedNode(null);
-                  go(id, targetRunId, false, nodeId);
-                }}
-              />
+              <div className="grid flex-1 place-items-center p-6">
+                <EmptyState
+                  icon={History}
+                  tone="mute"
+                  title="尚无正式运行轮次"
+                  description="在「编排」中搭建并发布节点图后，可在触发入口中手动触发或等待定时/事件调度执行。"
+                  action={
+                    <div className="flex items-center gap-2">
+                      <Button size="sm" variant="secondary" onClick={() => go(id)}>
+                        <Pencil />
+                        回到编排
+                      </Button>
+                      {!wf.archived && (
+                        <Button size="sm" variant="primary" onClick={() => setEntriesSheetOpen(true)}>
+                          <Play />
+                          打开触发入口
+                        </Button>
+                      )}
+                    </div>
+                  }
+                />
+              </div>
             )}
-          </div>
-
-          {inspectorTab && (
-            <aside
-              ref={inspectorRef}
-              data-studio-inspector="true"
-              aria-label={inspectorTab === "entries" ? "触发入口检视栏" : "轮次记录检视栏"}
-              className="absolute top-2.5 right-2.5 bottom-2.5 z-30 flex min-h-0 w-[min(392px,calc(100%-20px))] flex-col overflow-hidden rounded-xl border border-border bg-card shadow-popover"
-            >
-              {inspectorBody}
-            </aside>
-          )}
+          </main>
         </div>
       </Studio>
       {dialogs}
@@ -1527,10 +1672,7 @@ function SkipHistory({
   );
 }
 
-function StudioInspectorContent({
-  tab,
-  onTabChange,
-  onClose,
+function EntriesSheetPanel({
   wf,
   entries,
   entryList,
@@ -1539,25 +1681,17 @@ function StudioInspectorContent({
   onOpenSkip,
   onCloseSkip,
   canChangeSubmission,
+  permissionSummary,
+  hasLiveBlocked,
+  hasLiveAllowed,
+  hasSimBlocked,
+  hasSimAllowed,
+  onBatchAuthorize,
   onSubmissionChange,
   onOpenEdit,
   onNavigateRun,
   onRun,
-  runs,
-  runList,
-  shownRuns,
-  currentRun,
-  runId,
-  entryNames,
-  entryFilter,
-  hasEntryFilter,
-  orphanFilter,
-  onEntryFilterChange,
-  onSelectRun,
 }: {
-  tab: "entries" | "runs";
-  onTabChange: (tab: "entries" | "runs") => void;
-  onClose: () => void;
   wf: Workflow;
   entries: UseQueryResult<Page<EntryOverview>, ApiError>;
   entryList: EntryOverview[];
@@ -1566,21 +1700,16 @@ function StudioInspectorContent({
   onOpenSkip: (entry: EntryOverview) => void;
   onCloseSkip: () => void;
   canChangeSubmission: boolean;
+  permissionSummary: ReactNode;
+  hasLiveBlocked: boolean;
+  hasLiveAllowed: boolean;
+  hasSimBlocked: boolean;
+  hasSimAllowed: boolean;
+  onBatchAuthorize: (environment: TradingEnvironment, next: boolean) => void;
   onSubmissionChange: (entry: EntryOverview, environment: TradingEnvironment, next: boolean) => void;
   onOpenEdit: () => void;
   onNavigateRun: (runId: string) => void;
   onRun: (run: Run) => void;
-  runs: UseQueryResult<Page<Run>, ApiError>;
-  runList: Run[];
-  shownRuns: Run[];
-  currentRun?: Run;
-  runId?: string;
-  entryNames: Map<string, string>;
-  entryFilter?: string;
-  hasEntryFilter: boolean;
-  orphanFilter?: string;
-  onEntryFilterChange: (next: string | undefined) => void;
-  onSelectRun: (runId: string | undefined) => void;
 }) {
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
@@ -1601,272 +1730,165 @@ function StudioInspectorContent({
     if (pausedCount > 0) summaryParts.push(`${pausedCount} 暂停`);
   }
 
-  const unselected = !currentRun && !runId;
-
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-card">
-      <div className="flex h-10 flex-none items-center justify-between gap-2 border-b border-border-soft bg-inset/50 px-3">
-        <div
-          role="tablist"
-          aria-label="工作室检视视图"
-          className="inline-flex items-center gap-0.5 rounded-lg border border-border-soft/75 bg-inset p-0.5"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "entries"}
-            onClick={() => onTabChange("entries")}
-            className={cn(
-              "inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-2xs transition-colors",
-              tab === "entries"
-                ? "bg-card font-medium text-foreground shadow-control ring-1 ring-border-soft dark:bg-accent dark:ring-border"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <span>触发入口</span>
-            {entries.data && <CountBadge value={entries.data.total} />}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "runs"}
-            onClick={() => onTabChange("runs")}
-            className={cn(
-              "inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-2xs transition-colors",
-              tab === "runs"
-                ? "bg-card font-medium text-foreground shadow-control ring-1 ring-border-soft dark:bg-accent dark:ring-border"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <span>轮次记录</span>
-            {runs.data && <CountBadge value={runs.data.total} />}
-          </button>
-        </div>
-        <Button
-          size="icon"
-          variant="ghost"
-          aria-label="关闭检视栏"
-          onClick={onClose}
-          className="size-7 text-faint hover:text-foreground"
-        >
-          <X className="size-3.5" />
-        </Button>
-      </div>
-
-      {tab === "entries" ? (
-        skipEntry ? (
-          <section aria-label={`跳过记录 · ${skipEntry.name}`} className="flex min-h-0 flex-1 flex-col bg-card">
-            <div className="flex flex-none items-center gap-2 border-b border-border-soft px-3 py-2">
-              <Button size="sm" variant="ghost" onClick={onCloseSkip} className="h-6 gap-1 px-1.5 text-2xs">
-                <ArrowLeft className="size-3" />
-                返回触发入口
-              </Button>
-              <span className="min-w-0 truncate text-xs font-medium text-foreground">
-                跳过记录 · {skipEntry.name}
-              </span>
-            </div>
-            <div className="min-h-0 flex-1 overflow-y-auto p-3">
-              <SkipHistory
-                id={wf.workflow_id}
-                entry={skipEntry}
-                pageSize={30}
-                onNavigateRun={(targetRunId) => {
-                  onCloseSkip();
-                  onNavigateRun(targetRunId);
-                }}
-              />
-            </div>
-          </section>
-        ) : (
-          <section aria-label="触发入口" className="flex min-h-0 flex-1 flex-col bg-card">
-            <PanelHeader
-              title="触发入口"
-              count={entries.data?.total}
-              aside={
-                summaryParts.length > 0 ? (
-                  <span
-                    className={cn(
-                      "truncate text-2xs font-normal",
-                      runningCount > 0 ? "text-foreground" : "text-faint",
-                    )}
-                  >
-                    {summaryParts.join(" · ")}
-                  </span>
-                ) : undefined
+      {!skipEntry && !wf.archived && entryList.length > 0 && (
+        <div className="flex flex-none items-center justify-between gap-2 border-b border-border-soft bg-inset/40 px-3 py-2">
+          <div className="flex min-w-0 items-center gap-2 text-2xs text-body">
+            {permissionSummary}
+          </div>
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  aria-label="批量提交许可"
+                  disabled={!canChangeSubmission}
+                  className="h-6 flex-none gap-1 px-2 text-2xs"
+                >
+                  <span>批量许可</span>
+                  <ChevronDown aria-hidden className="size-3 text-faint" />
+                </Button>
               }
             />
-            {entries.isPending && !entries.data ? (
-              <div className="space-y-2 p-3">
-                <Skeleton className="h-16 w-full rounded-md" />
-                <Skeleton className="h-16 w-full rounded-md" />
-              </div>
-            ) : entryList.length > 0 ? (
-              <>
-                {showSearch && (
-                  <div className="relative flex-none border-b border-border-soft bg-background px-2.5 py-1.5">
-                    <Search
-                      aria-hidden
-                      className="pointer-events-none absolute top-1/2 left-4.5 size-3 -translate-y-1/2 text-faint"
-                    />
-                    <Input
-                      aria-label="筛选触发入口"
-                      placeholder="按名称筛选入口…"
-                      value={query}
-                      onChange={(e) => setQuery(e.target.value)}
-                      className="h-6.5 pr-6 pl-6.5 text-2xs shadow-none"
-                    />
-                    {query && (
-                      <button
-                        type="button"
-                        aria-label="清空入口筛选"
-                        onClick={() => setQuery("")}
-                        className="absolute top-1/2 right-4 grid size-4 -translate-y-1/2 place-items-center rounded text-faint hover:text-foreground"
-                      >
-                        <X className="size-3" />
-                      </button>
-                    )}
-                  </div>
-                )}
-                {shownEntries.length > 0 ? (
-                  <div className="min-h-0 flex-1 divide-y divide-border-soft overflow-y-auto">
-                    {shownEntries.map((entry) => (
-                      <EntryRow
-                        key={entry.entry_id}
-                        wf={wf}
-                        entry={entry}
-                        focused={focusedEntryId === entry.entry_id}
-                        refresh={() => void entries.refetch()}
-                        canChangeSubmission={canChangeSubmission}
-                        onSubmissionChange={(environment, next) => onSubmissionChange(entry, environment, next)}
-                        onOpenSkipDrawer={() => onOpenSkip(entry)}
-                        onNavigateRun={onNavigateRun}
-                        onRun={onRun}
-                      />
-                    ))}
-                  </div>
-                ) : (
-                  <p className="px-3 py-4 text-center text-2xs text-faint">没有匹配的触发入口</p>
-                )}
-              </>
-            ) : (
-              <div className="flex flex-col gap-2 px-3 py-3">
-                <span className="text-2xs leading-relaxed text-muted-foreground">
-                  {entries.error ? entries.error.problem.message : "尚无触发入口 · 进入「编辑图」添加触发入口并连线"}
-                </span>
-                {!wf.archived && !entries.error && (
-                  <Button size="sm" variant="secondary" className="self-start" onClick={onOpenEdit}>
-                    <Pencil />
-                    去编辑图添加
-                  </Button>
-                )}
-              </div>
-            )}
-          </section>
-        )
+            <DropdownMenuContent align="end">
+              {hasLiveBlocked && (
+                <DropdownMenuItem onClick={() => onBatchAuthorize("live", true)}>
+                  <ShieldCheck />
+                  全部允许实盘提交
+                </DropdownMenuItem>
+              )}
+              {hasLiveAllowed && (
+                <DropdownMenuItem onClick={() => onBatchAuthorize("live", false)}>
+                  <ShieldOff />
+                  全部禁止实盘提交
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuSeparator />
+              {hasSimBlocked && (
+                <DropdownMenuItem onClick={() => onBatchAuthorize("simulated", true)}>
+                  <ShieldCheck />
+                  全部允许模拟提交
+                </DropdownMenuItem>
+              )}
+              {hasSimAllowed && (
+                <DropdownMenuItem onClick={() => onBatchAuthorize("simulated", false)}>
+                  <ShieldOff />
+                  全部禁止模拟提交
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      )}
+
+      {skipEntry ? (
+        <section aria-label={`跳过记录 · ${skipEntry.name}`} className="flex min-h-0 flex-1 flex-col bg-card">
+          <div className="flex flex-none items-center gap-2 border-b border-border-soft px-3 py-2">
+            <Button size="sm" variant="ghost" onClick={onCloseSkip} className="h-6 gap-1 px-1.5 text-2xs">
+              <ArrowLeft className="size-3" />
+              返回触发入口
+            </Button>
+            <span className="min-w-0 truncate text-xs font-medium text-foreground">
+              跳过记录 · {skipEntry.name}
+            </span>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto p-3">
+            <SkipHistory
+              id={wf.workflow_id}
+              entry={skipEntry}
+              pageSize={30}
+              onNavigateRun={(targetRunId) => {
+                onCloseSkip();
+                onNavigateRun(targetRunId);
+              }}
+            />
+          </div>
+        </section>
       ) : (
-        <section aria-label="轮次时间轴" className="flex min-h-0 flex-1 flex-col bg-background">
+        <section aria-label="触发入口" className="flex min-h-0 flex-1 flex-col bg-card">
           <PanelHeader
-            title="轮次记录"
-            count={runs.data && (runs.data.total > runList.length ? `${runList.length}/${runs.data.total}` : runList.length)}
+            title="触发入口"
+            count={entries.data?.total}
             aside={
-              <>
-                {hasEntryFilter && (
-                  <Select
-                    value={entryFilter ?? null}
-                    items={[
-                      { value: null, label: "全部入口" },
-                      ...entryList.map((e) => ({ value: e.entry_id, label: e.name })),
-                      ...(orphanFilter ? [{ value: orphanFilter, label: orphanFilter }] : []),
-                    ]}
-                    onValueChange={(next) => onEntryFilterChange(next ?? undefined)}
-                  >
-                    <SelectTrigger
-                      size="sm"
-                      aria-label="按入口筛选轮次"
-                      className={cn(
-                        "h-6 w-auto max-w-[136px] gap-1 px-2 text-2xs shadow-none",
-                        entryFilter
-                          ? "border-border-soft bg-inset font-medium text-foreground"
-                          : "border-border-soft bg-card text-body",
-                      )}
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent align="end" className="min-w-[180px] max-w-[260px]">
-                      <SelectItem value={null}>全部入口</SelectItem>
-                      {entryList.map((e) => (
-                        <SelectItem key={e.entry_id} value={e.entry_id}>
-                          <span className="flex min-w-0 items-center gap-1.5">
-                            <StatusDot tone={e.paused ? "warn" : "ok"} />
-                            <span className="truncate">{e.name}</span>
-                          </span>
-                        </SelectItem>
-                      ))}
-                      {orphanFilter && (
-                        <SelectItem value={orphanFilter}>
-                          <span className="font-mono">{orphanFilter}</span>
-                        </SelectItem>
-                      )}
-                    </SelectContent>
-                  </Select>
-                )}
-                <RefreshButton
-                  tip="刷新轮次记录"
-                  aria-label="刷新轮次时间轴"
-                  refreshing={runs.isRefetching}
-                  onRefresh={() => refetchAll(runs)}
-                />
-              </>
+              summaryParts.length > 0 ? (
+                <span
+                  className={cn(
+                    "truncate text-2xs font-normal",
+                    runningCount > 0 ? "text-foreground" : "text-faint",
+                  )}
+                >
+                  {summaryParts.join(" · ")}
+                </span>
+              ) : undefined
             }
           />
-          <button
-            type="button"
-            aria-current={unselected || undefined}
-            onClick={() => onSelectRun(undefined)}
-            className={cn(
-              "flex flex-none items-center gap-2 border-b border-border-soft px-3 py-2 text-left transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset",
-              unselected && "bg-muted/75",
-            )}
-          >
-            <GitBranch aria-hidden className="size-3.5 flex-none text-muted-foreground" />
-            <span className="min-w-0 flex-1">
-              <span className="block text-xs font-medium text-foreground">当前修订（不选轮次）</span>
-              <span className="block font-mono text-2xs text-faint">
-                {shortId(wf.revision_id, "r-")} · 仅预览当前图
-              </span>
-            </span>
-            {unselected && <Check aria-hidden className="size-3.5 flex-none text-foreground" />}
-          </button>
-          {runs.isPending && !runs.data ? (
-            <div className="space-y-2 px-3.5 py-3">
-              <Skeleton className="h-5 w-16" />
-              <Skeleton className="h-11 w-full rounded-lg" />
-              <Skeleton className="h-11 w-full rounded-lg" />
-              <Skeleton className="h-11 w-full rounded-lg" />
+          {entries.isPending && !entries.data ? (
+            <div className="space-y-2 p-3">
+              <Skeleton className="h-16 w-full rounded-md" />
+              <Skeleton className="h-16 w-full rounded-md" />
             </div>
-          ) : (
+          ) : entryList.length > 0 ? (
             <>
-              <RunList
-                runs={shownRuns}
-                currentId={currentRun?.run_id}
-                revisionId={wf.revision_id}
-                entryNames={entryNames}
-                onSelect={(r) => onSelectRun(r === currentRun?.run_id ? undefined : r)}
-              />
-              <PollStatus
-                poll={{ error: runs.error, loading: runs.isPending }}
-                compact
-                empty={entryFilter && runList.length ? "该入口暂无记录" : "尚无轮次"}
-                emptyHint={
-                  entryFilter && runList.length
-                    ? "当前筛选入口在最近轮次中没有执行记录"
-                    : wf.paused || wf.archived
-                      ? undefined
-                      : "切到「触发入口」点「立即运行」发起第一轮"
-                }
-                count={shownRuns.length}
-              />
+              {showSearch && (
+                <div className="relative flex-none border-b border-border-soft bg-background px-2.5 py-1.5">
+                  <Search
+                    aria-hidden
+                    className="pointer-events-none absolute top-1/2 left-4.5 size-3 -translate-y-1/2 text-faint"
+                  />
+                  <Input
+                    aria-label="筛选触发入口"
+                    placeholder="按名称筛选入口…"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    className="h-6.5 pr-6 pl-6.5 text-2xs shadow-none"
+                  />
+                  {query && (
+                    <button
+                      type="button"
+                      aria-label="清空入口筛选"
+                      onClick={() => setQuery("")}
+                      className="absolute top-1/2 right-4 grid size-4 -translate-y-1/2 place-items-center rounded text-faint hover:text-foreground"
+                    >
+                      <X className="size-3" />
+                    </button>
+                  )}
+                </div>
+              )}
+              {shownEntries.length > 0 ? (
+                <div className="min-h-0 flex-1 divide-y divide-border-soft overflow-y-auto">
+                  {shownEntries.map((entry) => (
+                    <EntryRow
+                      key={entry.entry_id}
+                      wf={wf}
+                      entry={entry}
+                      focused={focusedEntryId === entry.entry_id}
+                      refresh={() => void entries.refetch()}
+                      canChangeSubmission={canChangeSubmission}
+                      onSubmissionChange={(environment, next) => onSubmissionChange(entry, environment, next)}
+                      onOpenSkipDrawer={() => onOpenSkip(entry)}
+                      onNavigateRun={onNavigateRun}
+                      onRun={onRun}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <p className="px-3 py-4 text-center text-2xs text-faint">没有匹配的触发入口</p>
+              )}
             </>
+          ) : (
+            <div className="flex flex-col gap-2 px-3 py-3">
+              <span className="text-2xs leading-relaxed text-muted-foreground">
+                {entries.error ? entries.error.problem.message : "尚无触发入口 · 在编排画布中添加触发入口并发布修订"}
+              </span>
+              {!wf.archived && !entries.error && (
+                <Button size="sm" variant="secondary" className="self-start" onClick={onOpenEdit}>
+                  <Pencil />
+                  回到编排添加
+                </Button>
+              )}
+            </div>
           )}
         </section>
       )}
@@ -2146,60 +2168,34 @@ function RunSkeleton() {
 }
 
 /** 当前修订：编辑模式下进入图编辑器；运行模式下只读展示当前修订画布与未接入口的节点。 */
-function CurrentGraph({
+/** 编排视图加载器：取得当前修订与节点类型后直接渲染统一编排画布。 */
+function OrchestrateView({
   wf,
-  editing,
   initialNodeId,
   nodeTypes,
-  kindName,
-  catalog,
-  formulas = [],
-  runs = [],
   onSaved,
+  onClose,
   leaveGuard,
-  latestRun,
-  runsLoading,
-  entries: entryOverviews = [],
-  focusedEntryId,
-  inspectedNode,
-  onSelectEntry,
-  onSelectNode,
-  onFocusNodePort,
-  onClearFocusedEntry,
-  onClearNodeInspection,
-  onEditNode,
-  onOpenRun,
+  studioNav,
+  triggerOverlay,
+  banners,
 }: {
   wf: Workflow;
-  editing: boolean;
   initialNodeId?: string;
   nodeTypes?: NodeType[];
-  kindName: (k: string) => string;
-  catalog: NodeCatalog;
-  formulas?: Definition[];
-  runs?: Run[];
   onSaved: () => void;
+  onClose: () => void;
   leaveGuard: RefObject<LeaveGuard | null>;
-  /** 最近一轮（无论当前修订或旧修订），用于在上下文条提供快捷跳转。 */
-  latestRun?: Run;
-  runsLoading?: boolean;
-  entries?: EntryOverview[];
-  focusedEntryId?: string;
-  inspectedNode?: { nodeId: string; portId?: string } | null;
-  onSelectEntry?: (entryId: string) => void;
-  onSelectNode?: (nodeId: string, portId?: string) => void;
-  onFocusNodePort?: (portId: string | undefined) => void;
-  onClearFocusedEntry?: () => void;
-  onClearNodeInspection?: () => void;
-  onEditNode?: (nodeId: string) => void;
-  onOpenRun?: (runId: string, nodeId?: string) => void;
+  studioNav: StudioEditorNav;
+  triggerOverlay?: Map<string, TriggerNodeOverlay>;
+  banners?: ReactNode;
 }) {
-  const go = useWorkflowNavigation();
   const revision = useQuery({
     ...revisionQueryOptions(wf.workflow_id, wf.revision_id),
     placeholderData: keepPreviousData,
   });
-  if (editing && revision.data && nodeTypes) {
+
+  if (revision.data && nodeTypes) {
     return (
       <GraphEditor
         wf={wf}
@@ -2207,202 +2203,52 @@ function CurrentGraph({
         nodeTypes={nodeTypes}
         initialNodeId={initialNodeId}
         onSaved={onSaved}
-        onClose={() => go(wf.workflow_id)}
+        onClose={onClose}
         leaveGuard={leaveGuard}
+        studioNav={studioNav}
+        readOnly={wf.archived}
+        triggerOverlay={triggerOverlay}
+        banners={banners}
       />
     );
   }
-  const graph = revision.data?.graph;
-  if (editing || !graph) {
-    const fallbackBar = editing ? (
-      <header className="flex h-[48px] flex-none items-center gap-2 border-b border-border-soft bg-background px-4">
-        <Button size="sm" variant="ghost" className="-ml-1.5 text-foreground" onClick={() => go(wf.workflow_id)}>
-          <ArrowLeft />
-          返回运行
-        </Button>
-        <span className="h-4 w-px bg-border-soft" aria-hidden />
-        <span className="truncate text-[13px] font-semibold text-foreground">{wf.name}</span>
-      </header>
-    ) : null;
-    if (revision.error) {
-      return (
-        <div className="flex min-h-0 flex-1 flex-col">
-          {fallbackBar}
-          <div className="grid flex-1 place-items-center p-6">
-            <EmptyState
-              tone="warn"
-              title="当前修订读取失败"
-              description={revision.error.problem.message}
-              action={
-                <Button size="sm" onClick={() => void revision.refetch()}>
-                  <RotateCcw />
-                  重试读取
-                </Button>
-              }
-            />
-          </div>
-        </div>
-      );
-    }
-    return (
-      <div className="flex min-h-0 flex-1 flex-col">
-        {fallbackBar}
-        <RunSkeleton />
-      </div>
-    );
-  }
-  const entries = graph.nodes.filter((n) => n.config.kind === "trigger").map((n) => n.node_id);
-  const entryById = new Map(entryOverviews.map((item) => [item.entry_id, item]));
-  const reachable = reachableNodes(graph, entries);
-  const overlay = new Map<string, Overlay>();
-  for (const n of graph.nodes) {
-    if (n.config.kind === "trigger") {
-      const overview = entryById.get(n.node_id);
-      if (overview) {
-        const state = describeEntryState(overview, {
-          workflowPaused: wf.paused,
-          workflowArchived: wf.archived,
-        });
-        const trigger: TriggerNodeOverlay = {
-          statusLabel: state.statusLabel,
-          tone: state.tone,
-          pulse: state.pulse,
-          title: `${state.scheduleCompact} · ${state.triggerLine}`,
-        };
-        overlay.set(n.node_id, { tone: state.tone, trigger });
-      }
-      continue;
-    }
-    if (!reachable.has(n.node_id)) overlay.set(n.node_id, { label: "未参与运行", tone: "mute", quiet: true });
-  }
-  const inspectedGraphNode =
-    inspectedNode ? graph.nodes.find((n) => n.node_id === inspectedNode.nodeId) : undefined;
-  const lineageHighlight = inspectedGraphNode
-    ? computeNodeLineage(graph, inspectedGraphNode.node_id, inspectedNode?.portId).highlight
-    : focusedEntryId && graph.nodes.some((n) => n.node_id === focusedEntryId)
-      ? computeNodeLineage(graph, focusedEntryId).highlight
-      : undefined;
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <ContextStrip>
-        <span className="flex flex-none items-center gap-1.5 text-2xs font-semibold text-body">
-          <GitBranch aria-hidden className="size-3.5 text-muted-foreground" />
-          <span>当前修订</span>
-          <span className="rounded border border-border-soft bg-card px-1.5 py-0.5 font-mono font-medium text-foreground">
-            {shortId(wf.revision_id, "r-")}
-          </span>
-        </span>
-        <span className="h-3 w-px flex-none bg-border" aria-hidden />
-        <span className="flex-none text-2xs text-muted-foreground">{graph.nodes.length} 个节点 · {graph.edges.length} 条连线</span>
-        {wf.has_draft && (
-          <Tip content="立即运行采用已保存正式修订；点击编辑图可恢复或放弃未保存草稿">
-            <Badge tone="warn" dot>
-              有未保存草稿
-            </Badge>
-          </Tip>
-        )}
-        {latestRun ? (
-          latestRun.revision_id !== wf.revision_id ? (
-            <span className="ml-auto flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs text-faint">
-              <span>当前修订尚无轮次 · 最近一轮使用旧修订 {shortId(latestRun.revision_id, "r-")}</span>
-              <button type="button" className="shrink-0 font-medium text-foreground hover:underline" onClick={() => go(wf.workflow_id, latestRun.run_id)}>
-                查看轮次 {shortId(latestRun.run_id, "#")}
-              </button>
-            </span>
+      <header className="flex h-[48px] flex-none items-center justify-between gap-2 border-b border-border bg-card px-4">
+        {studioNav.left}
+        <div className="mx-auto flex items-center">{studioNav.center}</div>
+        <div className="flex items-center gap-1.5">
+          {revision.error ? (
+            <>
+              {studioNav.rightBefore}
+              {studioNav.rightAfter}
+            </>
           ) : (
-            <span className="ml-auto flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs text-faint">
-              <span>最近一轮 {beijingTime(latestRun.started_at)}（{RUN_STATUS[latestRun.status][0]}）</span>
-              <button type="button" className="shrink-0 font-medium text-foreground hover:underline" onClick={() => go(wf.workflow_id, latestRun.run_id)}>
-                查看轮次 {shortId(latestRun.run_id, "#")}
-              </button>
-            </span>
-          )
-        ) : !runsLoading ? (
-          <span className="ml-auto min-w-0 text-2xs text-faint">尚无轮次 · 点击任意节点可检视配置，运行后查看结果</span>
-        ) : null}
-      </ContextStrip>
-      {graph.nodes.length ? (
-        <section aria-label="当前修订画布" className="relative min-h-0 flex-1">
-          <Canvas
-            graph={graph}
-            kindName={kindName}
-            formulas={formulas}
-            selection={
-              inspectedGraphNode
-                ? { node: inspectedGraphNode.node_id, portId: inspectedNode?.portId }
-                : focusedEntryId
-                  ? { node: focusedEntryId }
-                  : undefined
-            }
-            summary={(id) => nodeSummary(graph.nodes.find((n) => n.node_id === id)!.config, catalog)}
-            overlay={overlay}
-            highlight={lineageHighlight}
-            onSelect={(sel) => {
-              if (sel && "node" in sel) {
-                const target = graph.nodes.find((n) => n.node_id === sel.node);
-                if (target?.config.kind === "trigger") {
-                  onSelectEntry?.(target.node_id);
-                  return;
-                }
-                if (target) {
-                  onSelectNode?.(target.node_id, sel.portId);
-                  return;
-                }
-              }
-              onClearFocusedEntry?.();
-              onClearNodeInspection?.();
-            }}
-          />
-          {inspectedGraphNode && (
-            <aside
-              data-studio-inspector="true"
-              aria-label="节点检视栏"
-              className="absolute top-2.5 right-2.5 bottom-2.5 z-30 flex min-h-0 w-[min(392px,calc(100%-20px))] flex-col overflow-hidden rounded-xl border border-border bg-card shadow-popover"
-            >
-              <NodePreviewInspector
-                wf={wf}
-                graph={graph}
-                node={inspectedGraphNode}
-                focusedPortId={inspectedNode?.portId}
-                kindName={kindName}
-                catalog={{
-                  strategies: catalog.strategies,
-                  units: catalog.units,
-                  watchlists: catalog.watchlists ?? [],
-                  formulas,
-                }}
-                entries={entryOverviews}
-                runs={runs}
-                latestRun={latestRun}
-                onClose={() => onClearNodeInspection?.()}
-                onEditNode={(nodeId) => onEditNode?.(nodeId)}
-                onSelectNode={(nodeId, portId) => onSelectNode?.(nodeId, portId)}
-                onSelectEntry={(entryId) => onSelectEntry?.(entryId)}
-                onFocusPort={(portId) => onFocusNodePort?.(portId)}
-                onOpenRun={(targetRunId, nodeId) =>
-                  onOpenRun ? onOpenRun(targetRunId, nodeId) : go(wf.workflow_id, targetRunId, false, nodeId)
-                }
-              />
-            </aside>
+            <>
+              <Skeleton className="h-8 w-20 rounded-md" />
+              <Skeleton className="h-8 w-16 rounded-md" />
+            </>
           )}
-        </section>
-      ) : (
-        <div className="relative grid flex-1 place-items-center p-6">
+        </div>
+      </header>
+      {banners}
+      {revision.error ? (
+        <div className="grid flex-1 place-items-center p-6">
           <EmptyState
-            icon={Layers}
-            tone="primary"
-            title="该修订还没有节点"
-            description="进入编辑图模式添加触发入口、选股来源与筛选排序节点，保存后即可运行。"
+            tone="warn"
+            title="当前修订读取失败"
+            description={revision.error.problem.message}
             action={
-              !wf.archived && (
-                <Button variant="primary" size="sm" onClick={() => go(wf.workflow_id, undefined, true)}>
-                  <Pencil />
-                  进入编辑图
-                </Button>
-              )
+              <Button size="sm" variant="secondary" onClick={() => void revision.refetch()}>
+                <RotateCcw />
+                重试读取
+              </Button>
             }
           />
         </div>
+      ) : (
+        <RunSkeleton />
       )}
     </div>
   );
@@ -3441,6 +3287,7 @@ export function RunDetail({
         label: showLabel,
         tone: tradeResultCompleted ? "mute" : tone,
         count,
+        outputTotal: known ? r.total : undefined,
         title: r.problem?.message ?? r.submission_problem?.message,
         inputTotal: r.input_total,
         known,
@@ -3789,8 +3636,10 @@ export function RunDetail({
           graph={graph}
           kindName={kindName}
           formulas={runFormulas}
+          editable={false}
           selection={drawerResult ? { node: drawerResult.node_id, portId: drawerPortId } : undefined}
           summary={(id) => nodeSummary(nodes.find((n) => n.node_id === id)!.config, catalog)}
+          summaryLines={(id) => nodeSummaryLines(nodes.find((n) => n.node_id === id)!.config, catalog)}
           overlay={overlay}
           highlight={pathHighlight}
           onSelect={(s) => {

@@ -345,7 +345,7 @@ export function ComputeForm({
         securities: [],
         positions: [],
         workflow_id: editorContext?.workflowId ?? null,
-        graph: editorContext?.graph ?? null,
+        graph: editorContext?.graph ? { annotations: [], ...editorContext.graph } : null,
         node_id: editorContext?.nodeId ?? null,
         field_index: safeFieldIndex,
         value_spec: valueSpec,

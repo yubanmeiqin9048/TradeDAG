@@ -104,6 +104,7 @@ export function buildDryRunOverlay(graph: Graph, report: DryRunEntryReport): Map
         label: statusLabel,
         tone: statusTone,
         count: known ? `${r.total} 只` : undefined,
+        outputTotal: known ? r.total : undefined,
         title: r.problem?.message,
         inputTotal: r.input_total,
         known,

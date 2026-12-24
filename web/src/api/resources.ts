@@ -107,8 +107,9 @@ export type BookedFill = S["BookedFill"];
 export type NodeType = S["NodeType"];
 export type NodeCategory = NodeType["category"];
 export type NodeTemplatesCatalog = S["NodeTemplatesCatalog"];
-export type WorkflowDraft = S["WorkflowDraft"];
-export type WorkflowDraftState = S["WorkflowDraftState"];
+export type WorkflowDraft = Omit<S["WorkflowDraft"], "graph"> & { graph: GraphInput };
+export type WorkflowDraftState = Omit<S["WorkflowDraftState"], "draft"> & { draft?: WorkflowDraft | null };
+export type SavedRevision = Omit<S["SavedRevision"], "graph"> & { graph: Revision["graph"] };
 export type DryRunSourceKind = S["DryRunSourceKind"];
 export type DryRunStatus = S["DryRunStatus"];
 export type DryRunEventSample = S["DryRunEventSample"];
@@ -120,8 +121,16 @@ export type DryRunPreviewCancel = S["DryRunPreviewCancel"];
 export type DryRunEntryReport = S["DryRunEntryReport"];
 export type DryRunResponse = S["DryRunResponse"];
 export type DryRunResetResult = S["DryRunResetResult"];
-export type DryRunRequest = S["DryRunRequest"];
-export type SaveDraft = S["SaveDraft"];
+type RelaxedGraph<G extends { annotations: unknown }> = Omit<G, "annotations"> & {
+  annotations?: G["annotations"];
+};
+
+function ensureApiGraph(graph: GraphInput): S["Graph-Input"] {
+  return { annotations: [], ...graph };
+}
+
+export type DryRunRequest = Omit<S["DryRunRequest"], "graph"> & { graph: GraphInput };
+export type SaveDraft = Omit<S["SaveDraft"], "graph"> & { graph: GraphInput };
 export type Definition = S["Definition"];
 export type DefinitionInput = S["Definition"];
 export type FormulaInputRequirement = S["FormulaInputRequirement"];
@@ -145,7 +154,7 @@ export type CancelActionOutcome = S["CancelActionOutcome"];
 export type OrderEventKind = S["OrderEventKind"];
 export type ComputedValue = S["ComputedValue"];
 export type AvailableField = S["AvailableField"];
-export type AvailableFieldsRequest = S["AvailableFieldsRequest"];
+export type AvailableFieldsRequest = Omit<S["AvailableFieldsRequest"], "graph"> & { graph: GraphInput };
 export type AvailableFieldsResponse = S["AvailableFieldsResponse"];
 export type StaticFieldItem = S["StaticFieldItem"];
 export type FieldCatalog = S["FieldCatalogResponse"];
@@ -177,10 +186,12 @@ export type EntryOverview = S["EntryOverview"];
 export type ScheduleSkip = S["ScheduleSkip"];
 export type WatchlistEventSchedule = S["WatchlistEventSchedule"];
 export type OrderEventSchedule = S["OrderEventSchedule"];
-export type Revision = S["Revision"];
+export type Revision = Omit<S["Revision"], "graph"> & {
+  graph: RelaxedGraph<S["Revision"]["graph"]>;
+};
 export type GraphNode = S["Node-Output"];
-export type GraphInput = S["Graph-Input"];
-export type SaveGraph = S["SaveGraph"];
+export type GraphInput = RelaxedGraph<S["Graph-Input"]>;
+export type SaveGraph = Omit<S["SaveGraph"], "graph"> & { graph: GraphInput };
 export type NodeResult = S["NodeResult"];
 export type PortResult = S["PortResult"];
 export type ResultStatus = S["ResultStatus"];
@@ -363,15 +374,18 @@ export const api = {
       path: { workflow_id: id },
       body: { environment, authorized },
     }),
-  revision: (wid: string, rid: string, signal?: AbortSignal) =>
+  revision: (wid: string, rid: string, signal?: AbortSignal): Promise<Revision> =>
     openapiCall("GET", "/api/workbench/workflows/{workflow_id}/revisions/{revision_id}", {
       path: { workflow_id: wid, revision_id: rid },
       signal,
     }),
-  workflowDraft: (id: string, signal?: AbortSignal) =>
+  workflowDraft: (id: string, signal?: AbortSignal): Promise<WorkflowDraftState> =>
     openapiCall("GET", "/api/workbench/workflows/{workflow_id}/draft", { path: { workflow_id: id }, signal }),
-  saveWorkflowDraft: (id: string, body: SaveDraft) =>
-    openapiCall("PUT", "/api/workbench/workflows/{workflow_id}/draft", { path: { workflow_id: id }, body }),
+  saveWorkflowDraft: (id: string, body: SaveDraft): Promise<WorkflowDraft> =>
+    openapiCall("PUT", "/api/workbench/workflows/{workflow_id}/draft", {
+      path: { workflow_id: id },
+      body: { ...body, graph: ensureApiGraph(body.graph) },
+    }),
   discardWorkflowDraft: (id: string, draftVersion?: number) =>
     openapiCall("DELETE", "/api/workbench/workflows/{workflow_id}/draft", {
       path: { workflow_id: id },
@@ -380,11 +394,14 @@ export const api = {
   inspectGraph: (id: string, graph: GraphInput, signal?: AbortSignal) =>
     openapiCall("POST", "/api/workbench/workflows/{workflow_id}/inspect", {
       path: { workflow_id: id },
-      body: graph,
+      body: ensureApiGraph(graph),
       signal,
     }),
   dryRunWorkflow: (id: string, body: DryRunRequest) =>
-    openapiCall("POST", "/api/workbench/workflows/{workflow_id}/dry-run", { path: { workflow_id: id }, body }),
+    openapiCall("POST", "/api/workbench/workflows/{workflow_id}/dry-run", {
+      path: { workflow_id: id },
+      body: { ...body, graph: ensureApiGraph(body.graph) },
+    }),
   resetDryRunSession: (id: string, sessionId: string) =>
     openapiCall("POST", "/api/workbench/workflows/{workflow_id}/dry-run/reset", {
       path: { workflow_id: id },
@@ -399,13 +416,19 @@ export const api = {
   listAvailableFields: (id: string, body: AvailableFieldsRequest, signal?: AbortSignal) =>
     openapiCall("POST", "/api/workbench/workflows/{workflow_id}/fields", {
       path: { workflow_id: id },
-      body,
+      body: { ...body, graph: ensureApiGraph(body.graph) },
       signal,
     }),
-  saveRevision: (id: string, body: SaveGraph) =>
-    openapiCall("POST", "/api/workbench/workflows/{workflow_id}/revisions", { path: { workflow_id: id }, body }),
+  saveRevision: (id: string, body: SaveGraph): Promise<SavedRevision> =>
+    openapiCall("POST", "/api/workbench/workflows/{workflow_id}/revisions", {
+      path: { workflow_id: id },
+      body: { ...body, graph: ensureApiGraph(body.graph) },
+    }),
   revisionImpact: (id: string, body: SaveGraph) =>
-    openapiCall("POST", "/api/workbench/workflows/{workflow_id}/revision-impact", { path: { workflow_id: id }, body }),
+    openapiCall("POST", "/api/workbench/workflows/{workflow_id}/revision-impact", {
+      path: { workflow_id: id },
+      body: { ...body, graph: ensureApiGraph(body.graph) },
+    }),
   workflowRuns: (id: string, q: Paging, signal?: AbortSignal) =>
     openapiCall("GET", "/api/workbench/workflows/{workflow_id}/runs", { path: { workflow_id: id }, query: q, signal }),
   entries: (id: string, q: Paging, signal?: AbortSignal) =>

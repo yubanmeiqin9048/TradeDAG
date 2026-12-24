@@ -180,12 +180,15 @@ export function Shell({
   route,
   tabs,
   from,
+  immersive = false,
   children,
 }: {
   route: Route;
   tabs?: WorkspaceTab[];
   /** 跨页跳转的来源深链，存在时在顶栏下方显示返回条。 */
   from?: string;
+  /** 沉浸式全屏工作区模式（如工作流工作室）：自动隐藏外层导航侧栏与全局顶栏。 */
+  immersive?: boolean;
   children: ReactNode;
 }) {
   const now = useNow();
@@ -272,6 +275,18 @@ export function Shell({
       link
     );
   };
+
+  if (immersive) {
+    return (
+      <div className="flex h-full min-w-0 flex-col bg-background">
+        <QuickSwitcher headless />
+        {from && <ReturnBar from={from} />}
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          {children}
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-full min-w-0 bg-sidebar">

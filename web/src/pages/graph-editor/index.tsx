@@ -1,11 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
+  BoxSelect,
   Check,
-  ChevronDown,
   CircleExclamationPoint,
   CircleHelp,
   ClipboardPaste,
+  Columns3,
   Copy,
   GitBranch,
   LayoutGrid,
@@ -17,6 +18,7 @@ import {
   Redo2,
   Save,
   ShieldCheck,
+  StickyNote,
   Trash2,
   Undo2,
   X,
@@ -35,18 +37,19 @@ import {
   type DryRunEventSample,
   type DryRunResponse,
   type EntryImpact,
-  type NodeCategory,
   type NodeType,
   type Revision,
   type Workflow,
 } from "@/api/resources";
 import {
   DryRunResultDrawer,
-  DryRunToolbar,
   buildDryRunOverlay,
   buildEventSampleInput,
   type ManualSampleDraft,
 } from "./dry-run-panel";
+import { DryRunControl } from "./dry-run-popover";
+import { NodeDebugModal } from "./node-debug-modal";
+import { QuickNodePalette } from "./quick-node-palette";
 import { EntryImpactPopover, summarizeEntryImpact } from "@/components/entry-impact";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -56,11 +59,8 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuGroup,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
-  DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
@@ -76,6 +76,7 @@ import {
   canConnectPorts,
   cloneSubgraph,
   compatibleInputPorts,
+  createAnnotation,
   defaultConfig,
   entryHasTradePath,
   defaultInputPort,
@@ -88,8 +89,12 @@ import {
   placeBranchChild,
   placeNewNode,
   reachableNodes,
+  removeAnnotation,
   removeEdge,
   removeNodes,
+  updateAnnotation,
+  type AnnotationKind,
+  type CanvasAnnotation,
   type DraftNode,
   type Edge,
   type Graph,
@@ -99,7 +104,7 @@ import {
   type PortDescriptor,
 } from "@/lib/graph";
 import { TRADE_ACTION_LABEL } from "@/lib/labels";
-import { nodeDisplayTitle, nodeSummary } from "@/lib/node-summary";
+import { nodeDisplayTitle, nodeSummary, nodeSummaryLines } from "@/lib/node-summary";
 import {
   ROUTE_MODES,
   addRouteRule,
@@ -113,7 +118,6 @@ import { cn } from "@/lib/utils";
 import {
   Canvas,
   KindIcon,
-  NODE_DRAG_MIME,
   NODE_H,
   NODE_W,
   normalizeNodeSelection,
@@ -122,6 +126,7 @@ import {
   type CanvasHandle,
   type Overlay,
   type Selection,
+  type TriggerNodeOverlay,
 } from "./canvas";
 import { NodeForm, type Catalog } from "./node-form";
 
@@ -129,19 +134,13 @@ const MAX_HISTORY = 50;
 const DRAFT_AUTOSAVE_MS = 300;
 const GRAPH_INSPECT_DEBOUNCE_MS = 120;
 
-const MENU_CATEGORIES: ReadonlyArray<{ key: NodeCategory; label: string }> = [
-  { key: "trigger", label: "触发" },
-  { key: "fetch", label: "获取" },
-  { key: "process", label: "处理" },
-  { key: "action", label: "执行" },
-];
-
 function normalizeGraphNodes(g: Graph): Graph {
   return {
     ...blankGraph(),
     ...g,
     nodes: (g.nodes ?? []).map((n) => ({ ...n, name: n.name ?? "" })),
     edges: g.edges ?? [],
+    annotations: g.annotations ?? [],
   };
 }
 
@@ -216,6 +215,13 @@ function CanvasMenu({ x, y, label, onClose, children, className }: {
 /** 离开编辑器前的异步确认守卫：无未保存修改时立即执行，有修改时弹出确认弹窗。 */
 export type LeaveGuard = (proceed: () => void) => void;
 
+export interface StudioEditorNav {
+  left?: ReactNode;
+  center?: ReactNode;
+  rightBefore?: ReactNode;
+  rightAfter?: ReactNode;
+}
+
 export function GraphEditor({
   wf,
   revision,
@@ -224,15 +230,27 @@ export function GraphEditor({
   onSaved,
   onClose,
   leaveGuard,
+  studioNav,
+  readOnly = false,
+  triggerOverlay,
+  banners,
 }: {
   wf: Workflow;
   revision: Revision;
   nodeTypes: NodeType[];
-  /** 从预览态「编辑节点」跳入时预选并聚焦的节点。 */
+  /** 从外部深链跳入时预选并聚焦的节点。 */
   initialNodeId?: string;
   onSaved: () => void;
   onClose: () => void;
   leaveGuard?: RefObject<LeaveGuard | null>;
+  /** 嵌入统一工作室顶栏时的插槽；省略时使用独立顶栏（便于单测与独立嵌入）。 */
+  studioNav?: StudioEditorNav;
+  /** 已归档工作流仅允许查看画布与节点配置，不允许修改草稿或发布。 */
+  readOnly?: boolean;
+  /** 触发入口节点顶栏状态胶囊数据。 */
+  triggerOverlay?: Map<string, TriggerNodeOverlay>;
+  /** 顶部状态横幅（如全局暂停或归档提示）。 */
+  banners?: ReactNode;
 }) {
   const base = useMemo(() => {
     const g = toDraft(revision);
@@ -334,6 +352,8 @@ export function GraphEditor({
   const contextMenu =
     menu && menu !== "add" && menu.kind !== "quick" && menu.kind !== "insert-edge" ? menu : null;
   const [checked, setChecked] = useState<string>();
+  const [debugModalNodeId, setDebugModalNodeId] = useState<string | null>(null);
+  const [dryDrawerExpanded, setDryDrawerExpanded] = useState(false);
   const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null);
   const [pendingRuleDelete, setPendingRuleDelete] = useState<{
     nodeId: string;
@@ -749,7 +769,7 @@ export function GraphEditor({
     const starts = graph.edges
       .filter((e) => e.kind === "start" && e.source_node_id === node.node_id)
       .map((e) => ({ ...e, edge_id: newId("e"), source_node_id: copy.node_id }));
-    update({ nodes: [...graph.nodes, copy], edges: [...graph.edges, ...starts] });
+    update({ ...graph, nodes: [...graph.nodes, copy], edges: [...graph.edges, ...starts] });
     setSel({ node: copy.node_id });
     toast.info("已复制触发入口", copy.config.name);
   };
@@ -794,7 +814,11 @@ export function GraphEditor({
     });
 
     const clipIds = clip.nodes.map((node) => node.node_id);
-    const { graph: withClones, newIds } = cloneSubgraph(clip, clipIds, { dx, dy });
+    const { graph: withClones, newIds } = cloneSubgraph(
+      { nodes: clip.nodes, edges: clip.edges, annotations: [] },
+      clipIds,
+      { dx, dy },
+    );
     update({
       ...current,
       nodes: [...current.nodes, ...withClones.nodes.slice(clip.nodes.length)],
@@ -1025,10 +1049,37 @@ export function GraphEditor({
     setSel((prev) => (prev && "edge" in prev && prev.edge === edgeId ? undefined : prev));
   };
 
+  const addAnnotation = (kind: AnnotationKind, worldPos?: { x: number; y: number }) => {
+    const pos = worldPos ?? canvasRef.current?.getViewportCenter() ?? { x: 160, y: 120 };
+    const created = createAnnotation(kind, pos);
+    const cur = graphRef.current;
+    update({ ...cur, annotations: [...(cur.annotations ?? []), created] });
+    setSel({ annotation: created.annotation_id });
+  };
+
+  const handleUpdateAnnotation = (annotationId: string, patch: Partial<CanvasAnnotation>) => {
+    const cur = graphRef.current;
+    const next = updateAnnotation(cur, annotationId, patch);
+    if (next !== cur) update(next);
+  };
+
+  const handleDeleteAnnotation = (annotationId: string) => {
+    const cur = graphRef.current;
+    const next = removeAnnotation(cur, annotationId);
+    if (next !== cur) update(next);
+    setSel((prev) =>
+      prev && "annotation" in prev && prev.annotation === annotationId ? undefined : prev,
+    );
+  };
+
   const removeSelected = () => {
-    if (!sel) return;
+    if (!sel || readOnly) return;
     if ("edge" in sel) {
       handleDeleteEdge(sel.edge);
+      return;
+    }
+    if ("annotation" in sel) {
+      handleDeleteAnnotation(sel.annotation);
       return;
     }
     update(removeNodes(graph, selectedNodeIds(sel)));
@@ -1075,6 +1126,9 @@ export function GraphEditor({
     setDryRunResult(res);
     setDryReportIdx(0);
     setDryFocusedNodeId(targetNodeId ?? null);
+    if (!debugModalNodeId) {
+      setDryDrawerExpanded(true);
+    }
   };
 
   const resetDryRun = async () => {
@@ -1197,6 +1251,11 @@ export function GraphEditor({
         }
         return;
       }
+      if (!mod && !e.altKey && (e.key === "/" || e.key === "Tab") && !readOnly && !debugModalNodeId) {
+        e.preventDefault();
+        setMenu((cur) => (cur === "add" ? null : "add"));
+        return;
+      }
       if (!mod && !e.altKey && key === "f") {
         e.preventDefault();
         canvasRef.current?.fit();
@@ -1262,188 +1321,235 @@ export function GraphEditor({
     const n = graph.nodes.find((x) => x.node_id === id);
     return n ? `${nodeDisplayTitle(n, kindName)} · ${summary(id)}` : id;
   };
+  const summaryLinesOf = useCallback(
+    (id: string) => {
+      const n = graph.nodes.find((x) => x.node_id === id);
+      return n ? nodeSummaryLines(n.config, catalog) : { primary: "" };
+    },
+    [graph.nodes, catalog],
+  );
+  const debugModalNode = debugModalNodeId
+    ? graph.nodes.find((n) => n.node_id === debugModalNodeId)
+    : undefined;
 
-  const groups = MENU_CATEGORIES.map(({ key, label: group }) => ({
-    key,
-    group,
-    types: nodeTypes.filter((t) => t.category === key),
-  })).filter((g) => g.types.length);
   const nodeIssues = node ? issues.filter((i) => i.node_id === node.node_id) : [];
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex min-h-[48px] flex-none flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border bg-card px-3 py-1.5 sm:px-4">
-        <Button size="sm" variant="ghost" onClick={close} className="-ml-1.5 shrink-0 text-foreground">
-          <ArrowLeft />
-          返回运行
-        </Button>
-        <span className="h-4 w-px flex-none bg-border-soft" aria-hidden />
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="max-w-[180px] truncate text-[13px] font-semibold text-foreground">{wf.name}</span>
-          <Tip content={`当前底稿修订：${revId}`}>
-            <span className="hidden font-mono text-2xs text-faint xl:inline">
-              底稿 {shortId(revId, "r-")} · {graph.nodes.length} 节点 · {graph.edges.length} 连线
-            </span>
-          </Tip>
-          {hasUnsavedChanges && (
-            <>
-              <Badge tone="warn" dot>
-                未保存
-              </Badge>
-              {draftState === "saving" ? (
-                <span className="text-2xs text-faint">暂存中…</span>
-              ) : hasServerDraft ? (
-                <span className="text-2xs text-faint">草稿已暂存</span>
-              ) : null}
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={discardingDraft}
-                onClick={() => void discardDraft()}
-                className="h-7 px-2 text-2xs text-muted-foreground hover:text-fail-fg"
-              >
-                放弃草稿
-              </Button>
-            </>
+        {studioNav?.left ? (
+          <div className="flex min-w-0 items-center gap-2">
+            {studioNav.left}
+            {!readOnly && hasUnsavedChanges && (
+              <>
+                <Badge tone="warn" dot>
+                  未发布
+                </Badge>
+                {draftState === "saving" ? (
+                  <span className="hidden text-2xs text-faint xl:inline">暂存中…</span>
+                ) : hasServerDraft ? (
+                  <span className="hidden text-2xs text-faint xl:inline">草稿已暂存</span>
+                ) : null}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={discardingDraft}
+                  onClick={() => void discardDraft()}
+                  className="h-7 px-2 text-2xs text-muted-foreground hover:text-fail-fg"
+                >
+                  放弃草稿
+                </Button>
+              </>
+            )}
+          </div>
+        ) : (
+          <>
+            <Button size="sm" variant="ghost" onClick={close} className="-ml-1.5 shrink-0 text-foreground">
+              <ArrowLeft />
+              返回运行
+            </Button>
+            <span className="h-4 w-px flex-none bg-border-soft" aria-hidden />
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="max-w-[180px] truncate text-[13px] font-semibold text-foreground">{wf.name}</span>
+              <Tip content={`当前底稿修订：${revId}`}>
+                <span className="hidden font-mono text-2xs text-faint xl:inline">
+                  底稿 {shortId(revId, "r-")} · {graph.nodes.length} 节点 · {graph.edges.length} 连线
+                </span>
+              </Tip>
+              {hasUnsavedChanges && (
+                <>
+                  <Badge tone="warn" dot>
+                    未保存
+                  </Badge>
+                  {draftState === "saving" ? (
+                    <span className="text-2xs text-faint">暂存中…</span>
+                  ) : hasServerDraft ? (
+                    <span className="text-2xs text-faint">草稿已暂存</span>
+                  ) : null}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={discardingDraft}
+                    onClick={() => void discardDraft()}
+                    className="h-7 px-2 text-2xs text-muted-foreground hover:text-fail-fg"
+                  >
+                    放弃草稿
+                  </Button>
+                </>
+              )}
+            </div>
+          </>
+        )}
+
+        {studioNav?.center && (
+          <div className="mx-auto flex flex-none items-center">{studioNav.center}</div>
+        )}
+
+        <div className={cn("flex flex-wrap items-center gap-1.5", !studioNav?.center && "ml-auto")}>
+          {!readOnly && (
+            <div className="flex flex-none items-center gap-0.5 border-r border-border-soft pr-1.5">
+              <Tip content="撤销（Ctrl+Z）">
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  aria-label="撤销"
+                  disabled={past.length === 0}
+                  onClick={undo}
+                >
+                  <Undo2 />
+                </Button>
+              </Tip>
+              <Tip content="重做（Ctrl+Y）">
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  aria-label="重做"
+                  disabled={future.length === 0}
+                  onClick={redo}
+                >
+                  <Redo2 />
+                </Button>
+              </Tip>
+              <Tip content="按拓扑数据流向自动分层对齐节点">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={graph.nodes.length === 0}
+                  onClick={handleAutoLayout}
+                >
+                  <LayoutGrid />
+                  <span className="hidden xl:inline">自动排版</span>
+                </Button>
+              </Tip>
+            </div>
           )}
-        </div>
 
-        <div className="ml-1 flex flex-none items-center gap-0.5 border-l border-border-soft pl-2">
-          <Tip content="撤销（Ctrl+Z）">
-            <Button
-              size="icon"
-              variant="ghost"
-              aria-label="撤销"
-              disabled={past.length === 0}
-              onClick={undo}
-            >
-              <Undo2 />
-            </Button>
-          </Tip>
-          <Tip content="重做（Ctrl+Y）">
-            <Button
-              size="icon"
-              variant="ghost"
-              aria-label="重做"
-              disabled={future.length === 0}
-              onClick={redo}
-            >
-              <Redo2 />
-            </Button>
-          </Tip>
-          <Tip content="按拓扑数据流向自动分层对齐节点">
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={graph.nodes.length === 0}
-              onClick={handleAutoLayout}
-            >
-              <LayoutGrid />
-              自动排版
-            </Button>
-          </Tip>
-        </div>
-
-        <div className="ml-auto flex flex-wrap items-center gap-1.5">
           {issues.length ? (
             <Badge tone="fail">{issues.length} 个问题</Badge>
           ) : problem ? (
             <Badge tone="fail">后端未通过</Badge>
           ) : checked === structure ? (
-            <span className="inline-flex items-center gap-1 px-1.5 text-2xs font-medium text-ok-fg">
+            <span className="hidden items-center gap-1 px-1 text-2xs font-medium text-ok-fg 2xl:inline-flex">
               <Check aria-hidden className="size-3" />
-              后端校验通过
+              校验通过
             </span>
           ) : null}
           {warnings.length > 0 && <Badge tone="warn">{warnings.length} 项警告</Badge>}
-          <EntryImpactPopover
-            load={structuralDirty && issues.length === 0 ? preview : undefined}
-            savedEntries={!dirty ? savedImpact : undefined}
-          />
-          <Popover>
-            <Tip content="编排指南">
-              <PopoverTrigger
-                render={
-                  <Button size="icon" variant="ghost" aria-label="编排指南">
-                    <CircleHelp />
-                  </Button>
-                }
+
+          {!readOnly && (
+            <EntryImpactPopover
+              load={structuralDirty && issues.length === 0 ? preview : undefined}
+              savedEntries={!dirty ? savedImpact : undefined}
+            />
+          )}
+
+          {studioNav?.rightBefore}
+
+          {!readOnly && (
+            <>
+              <DryRunControl
+                workflowId={wf.workflow_id}
+                graph={graph}
+                hasUnsavedChanges={hasUnsavedChanges}
+                selectedEntryId={dryEntryId}
+                onSelectEntryId={(next) => {
+                  setDryEntryId(next);
+                  setDryRealSamples([]);
+                  setDrySampleId("");
+                }}
+                selectedSampleId={drySampleId}
+                onSelectSampleId={setDrySampleId}
+                realSamples={dryRealSamples}
+                onSamplesLoaded={(samples) => {
+                  setDryRealSamples(samples);
+                  setDrySampleId(samples[0]?.sample_id ?? "manual");
+                }}
+                manualDraft={dryManualDraft}
+                onChangeManualDraft={setDryManualDraft}
+                units={catalog.units}
+                pending={dryRunAction.pending}
+                resetting={dryResetAction.pending}
+                onRun={() => void runDryRun()}
+                onReset={() => void resetDryRun()}
               />
-            </Tip>
-            <PopoverContent align="end" className="w-80 p-4">
-              <h3 className="text-xs font-semibold">快速编排步骤</h3>
-              <p className="mt-1 text-xs leading-relaxed text-faint">
-                点击画布上的任意节点即可在右侧打开属性检查器；悬停或选中连线可点击删除按钮、右键或按 Delete 删除。
-              </p>
-              <ol className="mt-3 flex flex-col gap-2 text-xs text-body">
-                {[
-                  "点击左上角「添加节点」添加「触发入口」，设置调度与时限",
-                  "从入口右侧端口拖线到来源或持仓，建立启动连线",
-                  "依次连接筛选、集合、排序、截取等处理节点",
-                  "可点击「自动排版」一键对齐，Ctrl+S 保存为新修订",
-                ].map((step, i) => (
-                  <li key={step} className="flex gap-2">
-                    <span className="grid size-5 flex-none place-items-center rounded-full bg-muted font-mono text-2xs text-muted-foreground">
-                      {i + 1}
-                    </span>
-                    <span className="leading-5">{step}</span>
-                  </li>
-                ))}
-              </ol>
-            </PopoverContent>
-          </Popover>
-          <span className="mx-0.5 h-4 w-px bg-border-soft" aria-hidden />
-          <Button
-            size="sm"
-            variant="secondary"
-            pending={check.pending}
-            pendingText="校验中…"
-            onClick={() => void runCheck()}
-          >
-            {!check.pending && <ShieldCheck />}
-            后端校验
-          </Button>
-          <Tip content="保存为新修订（Ctrl+S）">
-            <Button
-              size="sm"
-              variant="primary"
-              disabled={!canSave}
-              pending={save.pending}
-              pendingText="保存中…"
-              onClick={() => void runSave()}
-            >
-              {!save.pending && <Save />}
-              保存为新修订
-            </Button>
-          </Tip>
+
+              <Tip content="运行整图后端语义校验">
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  aria-label="后端校验"
+                  pending={check.pending}
+                  onClick={() => void runCheck()}
+                >
+                  <ShieldCheck className="size-4" />
+                </Button>
+              </Tip>
+
+              <Popover>
+                <Tip content="编排指南与快捷键">
+                  <PopoverTrigger
+                    render={
+                      <Button size="icon" variant="ghost" aria-label="编排指南">
+                        <CircleHelp />
+                      </Button>
+                    }
+                  />
+                </Tip>
+                <PopoverContent align="end" className="w-80 p-4">
+                  <h3 className="text-xs font-semibold">快捷编排与调试</h3>
+                  <p className="mt-1 text-xs leading-relaxed text-faint">
+                    编辑自动暂存为草稿，不影响线上运行；点击「发布新修订」后才对后续正式轮次生效。
+                  </p>
+                  <ul className="mt-3 flex flex-col gap-1.5 text-2xs text-body">
+                    <li>• 按 <kbd className="rounded border bg-inset px-1 font-mono">/</kbd> 或双击画布空白处快捷搜索添加节点</li>
+                    <li>• <strong>双击任意节点</strong>打开三栏调试视窗（输入 | 配置 | 输出）</li>
+                    <li>• 从输出端口拖到空白处可就地新建并连接下游节点</li>
+                    <li>• 悬停连线中点可插入节点或删除连线；<kbd className="rounded border bg-inset px-1 font-mono">Ctrl+S</kbd> 发布新修订</li>
+                  </ul>
+                </PopoverContent>
+              </Popover>
+
+              <Tip content="发布为正式新修订（Ctrl+S）">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={!canSave}
+                  pending={save.pending}
+                  pendingText="发布中…"
+                  onClick={() => void runSave()}
+                >
+                  {!save.pending && <Save />}
+                  {studioNav ? "发布新修订" : "保存为新修订"}
+                </Button>
+              </Tip>
+            </>
+          )}
+
+          {studioNav?.rightAfter}
         </div>
       </header>
 
-      <DryRunToolbar
-        workflowId={wf.workflow_id}
-        graph={graph}
-        hasUnsavedChanges={hasUnsavedChanges}
-        selectedEntryId={dryEntryId}
-        onSelectEntryId={(next) => {
-          setDryEntryId(next);
-          setDryRealSamples([]);
-          setDrySampleId("");
-        }}
-        selectedSampleId={drySampleId}
-        onSelectSampleId={setDrySampleId}
-        realSamples={dryRealSamples}
-        onSamplesLoaded={(samples) => {
-          setDryRealSamples(samples);
-          setDrySampleId(samples[0]?.sample_id ?? "manual");
-        }}
-        manualDraft={dryManualDraft}
-        onChangeManualDraft={setDryManualDraft}
-        units={catalog.units}
-        pending={dryRunAction.pending}
-        resetting={dryResetAction.pending}
-        onRun={() => void runDryRun()}
-        onReset={() => void resetDryRun()}
-      />
+      {banners}
 
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
@@ -1452,13 +1558,23 @@ export function GraphEditor({
             graph={graph}
             kindName={kindName}
             summary={summary}
+            summaryLines={summaryLinesOf}
             selection={sel}
             flagged={flagged}
             overlay={overlay}
+            triggerOverlay={triggerOverlay}
             formulas={catalog.formulas}
-            onAddRouteRule={handleAddRouteRule}
-            onReorderRouteRules={handleReorderRouteRules}
-            onRenameRouteRule={handleRenameRouteRule}
+            editable={!readOnly}
+            onDoubleClickNode={(nodeId) => {
+              setSel({ node: nodeId });
+              if (!readOnly) setDebugModalNodeId(nodeId);
+            }}
+            onRunToNode={readOnly ? undefined : (nodeId) => void runDryRun(nodeId)}
+            onAddRouteRule={readOnly ? undefined : handleAddRouteRule}
+            onReorderRouteRules={readOnly ? undefined : handleReorderRouteRules}
+            onRenameRouteRule={readOnly ? undefined : handleRenameRouteRule}
+            onUpdateAnnotation={readOnly ? undefined : handleUpdateAnnotation}
+            onDeleteAnnotation={readOnly ? undefined : handleDeleteAnnotation}
             onSelect={(next) => {
               setSel(next);
               setMenu(null);
@@ -1466,52 +1582,72 @@ export function GraphEditor({
                 setDryFocusedNodeId(next.node);
               }
             }}
-            onMoveNodes={moveNodes}
-            onConnect={connect}
-            onDeleteEdge={handleDeleteEdge}
-            onInsertOnEdge={(edgeId, screenPos) => {
-              setMenu({
-                kind: "insert-edge",
-                edgeId,
-                clientX: screenPos.x,
-                clientY: screenPos.y,
-              });
-            }}
-            onDropLink={(sourceId, worldPos, screenPos, sourcePortId) => {
-              setMenu({
-                kind: "quick",
-                sourceId,
-                sourcePortId,
-                worldPos,
-                clientX: screenPos.x,
-                clientY: screenPos.y,
-              });
-            }}
-            onQuickAddFrom={(sourceId, screenPos, sourcePortId) => {
-              setMenu({
-                kind: "quick",
-                sourceId,
-                sourcePortId,
-                clientX: screenPos.x,
-                clientY: screenPos.y,
-              });
-            }}
-            onQuickAddAt={(worldPos, screenPos) => {
-              setMenu({
-                kind: "quick",
-                worldPos,
-                clientX: screenPos.x,
-                clientY: screenPos.y,
-              });
-            }}
-            onDropNodeKind={(kind, worldPos) => {
-              setMenu(null);
-              createNodeAt(kind, worldPos, { avoidOverlap: false });
-            }}
-            onContextMenu={setMenu}
+            onMoveNodes={readOnly ? undefined : moveNodes}
+            onConnect={readOnly ? undefined : connect}
+            onDeleteEdge={readOnly ? undefined : handleDeleteEdge}
+            onInsertOnEdge={
+              readOnly
+                ? undefined
+                : (edgeId, screenPos) => {
+                    setMenu({
+                      kind: "insert-edge",
+                      edgeId,
+                      clientX: screenPos.x,
+                      clientY: screenPos.y,
+                    });
+                  }
+            }
+            onDropLink={
+              readOnly
+                ? undefined
+                : (sourceId, worldPos, screenPos, sourcePortId) => {
+                    setMenu({
+                      kind: "quick",
+                      sourceId,
+                      sourcePortId,
+                      worldPos,
+                      clientX: screenPos.x,
+                      clientY: screenPos.y,
+                    });
+                  }
+            }
+            onQuickAddFrom={
+              readOnly
+                ? undefined
+                : (sourceId, screenPos, sourcePortId) => {
+                    setMenu({
+                      kind: "quick",
+                      sourceId,
+                      sourcePortId,
+                      clientX: screenPos.x,
+                      clientY: screenPos.y,
+                    });
+                  }
+            }
+            onQuickAddAt={
+              readOnly
+                ? undefined
+                : (worldPos, screenPos) => {
+                    setMenu({
+                      kind: "quick",
+                      worldPos,
+                      clientX: screenPos.x,
+                      clientY: screenPos.y,
+                    });
+                  }
+            }
+            onDropNodeKind={
+              readOnly
+                ? undefined
+                : (kind, worldPos) => {
+                    setMenu(null);
+                    createNodeAt(kind, worldPos, { avoidOverlap: false });
+                  }
+            }
+            onContextMenu={readOnly ? undefined : setMenu}
           />
 
-          {selectedIds.length > 1 && (
+          {selectedIds.length > 1 && !readOnly && (
             <div
               data-canvas-ui
               className="absolute top-13 left-1/2 z-20 flex max-w-[calc(100%-24px)] -translate-x-1/2 flex-wrap items-center justify-center gap-1 rounded-lg border border-border bg-card/95 px-2.5 py-1 shadow-control backdrop-blur-xs sm:top-3"
@@ -1558,47 +1694,45 @@ export function GraphEditor({
             </div>
           )}
 
-          <DropdownMenu
-            open={menu === "add"}
-            onOpenChange={(open) => setMenu(open ? "add" : null)}
-            modal={false}
-          >
-            <DropdownMenuTrigger
+          {!readOnly && (
+            <QuickNodePalette
+              open={menu === "add"}
+              onOpenChange={(open) => setMenu(open ? "add" : null)}
+              nodeTypes={nodeTypes}
+              onAddNode={(kind) => addNode(kind)}
+              onAddAnnotation={(kind) => addAnnotation(kind)}
+            />
+          )}
+
+          {dryRunResult && !dryDrawerExpanded && activeDryReport && (
+            <div
               data-canvas-ui
-              className="group absolute top-3 left-3 z-20 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card/95 px-3 text-xs font-medium text-foreground shadow-control backdrop-blur-xs transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring data-popup-open:bg-muted"
+              className="absolute bottom-3 left-3 z-20 flex items-center gap-2 rounded-lg border border-border bg-card/95 px-3 py-1.5 text-xs shadow-popover backdrop-blur-xs"
             >
-              <Plus aria-hidden className="size-3.5 text-muted-foreground" />
-              <span>添加节点</span>
-              <ChevronDown aria-hidden className="size-3.5 text-faint transition-transform group-data-popup-open:rotate-180" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align="start"
-              aria-label="添加节点"
-              className="flex max-h-[min(420px,var(--available-height))] w-48 flex-col gap-2 rounded-xl p-1.5"
-            >
-              {groups.map(({ group, types }) => (
-                <DropdownMenuGroup key={group} className="flex shrink-0 flex-col gap-0.5">
-                  <DropdownMenuLabel>{group}</DropdownMenuLabel>
-                  {types.map((t) => (
-                    <DropdownMenuItem
-                      key={t.kind}
-                      draggable
-                      onDragStart={(e) => {
-                        e.dataTransfer.setData(NODE_DRAG_MIME, t.kind);
-                        e.dataTransfer.effectAllowed = "copy";
-                      }}
-                      onDragEnd={() => setMenu(null)}
-                      onClick={() => addNode(t.kind as NodeKind)}
-                      className="h-8 shrink-0 rounded-lg px-2"
-                    >
-                      <KindIcon kind={t.kind} className="size-5" />
-                      <span className="min-w-0 flex-1 truncate">{t.name}</span>
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuGroup>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+              <Badge tone={activeDryReport.status === "succeeded" ? "ok" : activeDryReport.status === "partial" ? "warn" : "fail"}>
+                试运行
+              </Badge>
+              <span className="text-body">
+                {activeDryReport.entry_name} · {activeDryReport.node_results.length} 步
+              </span>
+              <Button
+                size="sm"
+                variant="secondary"
+                className="h-6 px-2 text-2xs"
+                onClick={() => setDryDrawerExpanded(true)}
+              >
+                展开明细
+              </Button>
+              <button
+                type="button"
+                aria-label="清除试运行叠加"
+                onClick={() => setDryRunResult(null)}
+                className="grid size-5 place-items-center rounded text-faint hover:bg-accent hover:text-foreground"
+              >
+                <X className="size-3" />
+              </button>
+            </div>
+          )}
         </div>
 
         {node && (
@@ -1689,6 +1823,17 @@ export function GraphEditor({
                     </Button>
                   </Tip>
                 )}
+                <Tip content="展开三栏调试（输入 | 配置 | 输出）">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="size-7 shrink-0 p-0"
+                    aria-label="展开三栏调试"
+                    onClick={() => setDebugModalNodeId(node.node_id)}
+                  >
+                    <Columns3 className="size-3.5" />
+                  </Button>
+                </Tip>
                 <Tip content="运行到此节点（试运行）">
                   <Button
                     size="sm"
@@ -1884,7 +2029,7 @@ export function GraphEditor({
         </section>
       )}
 
-      {dryRunResult && (
+      {dryRunResult && dryDrawerExpanded && (
         <DryRunResultDrawer
           graph={graph}
           response={dryRunResult}
@@ -1896,7 +2041,37 @@ export function GraphEditor({
             setSel({ node: nid });
             canvasRef.current?.focusNode(nid);
           }}
-          onClose={() => setDryRunResult(null)}
+          onClose={() => setDryDrawerExpanded(false)}
+        />
+      )}
+
+      {debugModalNode && (
+        <NodeDebugModal
+          open={Boolean(debugModalNode)}
+          onOpenChange={(open) => !open && setDebugModalNodeId(null)}
+          workflowId={wf.workflow_id}
+          graph={graph}
+          node={debugModalNode}
+          nodeTypes={nodeTypes}
+          kindName={kindName}
+          catalog={catalog}
+          labelOf={label}
+          issues={issues}
+          warnings={warnings}
+          dryRunReport={activeDryReport}
+          dryRunPending={dryRunAction.pending}
+          focusedPortId={
+            sel && "node" in sel && sel.node === debugModalNode.node_id ? sel.portId : undefined
+          }
+          onFocusPort={(portId) => setSel({ node: debugModalNode.node_id, portId })}
+          onChangeNode={(patch) => putNode(debugModalNode.node_id, patch)}
+          onDeleteRule={(portId) => handleRequestDeleteRule(debugModalNode.node_id, portId)}
+          onRunToNode={() => void runDryRun(debugModalNode.node_id)}
+          hasTradePath={
+            debugModalNode.config.kind === "trigger"
+              ? entryHasTradePath(graph, debugModalNode.node_id)
+              : true
+          }
         />
       )}
 
@@ -1975,6 +2150,17 @@ export function GraphEditor({
                 <span className="font-mono text-[10px] text-faint">Ctrl+D</span>
               </DropdownMenuItem>
               <DropdownMenuSeparator />
+              <DropdownMenuItem
+                className="h-7 px-2"
+                onClick={() => {
+                  setMenu(null);
+                  setSel({ node: contextMenu.nodeId });
+                  setDebugModalNodeId(contextMenu.nodeId);
+                }}
+              >
+                <Columns3 className="size-3.5 text-muted-foreground" />
+                <span>三栏调试（输入/输出）</span>
+              </DropdownMenuItem>
               <DropdownMenuItem
                 className="h-7 px-2"
                 onClick={() => {
@@ -2059,7 +2245,7 @@ export function GraphEditor({
                     kind: "quick",
                     clientX: contextMenu.clientX,
                     clientY: contextMenu.clientY,
-                    worldPos: { x: contextMenu.worldX, y: contextMenu.worldY },
+                    worldPos: contextMenu.worldPos,
                   });
                 }}
               >
@@ -2067,9 +2253,23 @@ export function GraphEditor({
                 <span>在此添加节点…</span>
               </DropdownMenuItem>
               <DropdownMenuItem
+                className="h-7 px-2"
+                onClick={() => addAnnotation("group", contextMenu.worldPos)}
+              >
+                <BoxSelect className="size-3.5 text-muted-foreground" />
+                <span>添加分组框</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                className="h-7 px-2"
+                onClick={() => addAnnotation("note", contextMenu.worldPos)}
+              >
+                <StickyNote className="size-3.5 text-muted-foreground" />
+                <span>添加便签注释</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem
                 disabled={!clipboardRef.current?.nodes.length}
                 className="h-7 px-2"
-                onClick={() => pasteClipboard({ x: contextMenu.worldX, y: contextMenu.worldY })}
+                onClick={() => pasteClipboard(contextMenu.worldPos)}
               >
                 <ClipboardPaste className="size-3.5 text-muted-foreground" />
                 <span className="flex-1">粘贴</span>

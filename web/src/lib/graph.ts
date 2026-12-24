@@ -8,7 +8,10 @@ import { getNodeTemplates, getNodeTypes, getSecurityRules, getTradeRules } from 
 
 type S = components["schemas"];
 
-export type Graph = S["Graph-Input"];
+export type CanvasAnnotation = S["CanvasAnnotation"];
+export type AnnotationKind = S["AnnotationKind"];
+export type AnnotationColor = S["AnnotationColor"];
+export type Graph = Omit<S["Graph-Input"], "annotations"> & { annotations?: CanvasAnnotation[] };
 export type GraphWarning = S["GraphWarning"];
 export type RouteDiagnosticKind = S["RouteDiagnosticKind"];
 export type DraftNode = S["Node-Input"];
@@ -70,7 +73,50 @@ export function newId(prefix: string): string {
 
 /** 创建空画布。 */
 export function blankGraph(): Graph {
-  return { nodes: [], edges: [] };
+  return { nodes: [], edges: [], annotations: [] };
+}
+
+/** 创建分组框或便签注释。 */
+export function createAnnotation(
+  kind: AnnotationKind,
+  pos: { x: number; y: number },
+  opts?: Partial<Pick<CanvasAnnotation, "width" | "height" | "title" | "body" | "color">>,
+): CanvasAnnotation {
+  return {
+    annotation_id: newId(kind === "group" ? "grp" : "note"),
+    kind,
+    x: snapCoord(pos.x),
+    y: snapCoord(pos.y),
+    width: opts?.width ?? (kind === "group" ? 560 : 240),
+    height: opts?.height ?? (kind === "group" ? 280 : 128),
+    title: opts?.title ?? (kind === "group" ? "新建分组" : "便签"),
+    body: opts?.body ?? "",
+    color: opts?.color ?? (kind === "group" ? "indigo" : "amber"),
+  };
+}
+
+/** 更新画布注释属性。 */
+export function updateAnnotation(
+  g: Graph,
+  annotationId: string,
+  patch: Partial<CanvasAnnotation>,
+): Graph {
+  const list = g.annotations ?? [];
+  if (!list.some((a) => a.annotation_id === annotationId)) return g;
+  return {
+    ...g,
+    annotations: list.map((a) => (a.annotation_id === annotationId ? { ...a, ...patch } : a)),
+  };
+}
+
+/** 删除画布注释。 */
+export function removeAnnotation(g: Graph, annotationId: string): Graph {
+  const list = g.annotations ?? [];
+  if (!list.some((a) => a.annotation_id === annotationId)) return g;
+  return {
+    ...g,
+    annotations: list.filter((a) => a.annotation_id !== annotationId),
+  };
 }
 
 export function defaultInputs(): InputSpec {
@@ -699,9 +745,9 @@ export function downstreamNodes(g: Pick<Graph, "nodes" | "edges">, startId: stri
 }
 
 const SNAP_GRID = 8;
-const PLACE_NODE_W = 176;
-const PLACE_ROUTE_W = 192;
-const PLACE_NODE_H = 68;
+const PLACE_NODE_W = 240;
+const PLACE_ROUTE_W = 264;
+const PLACE_NODE_H = 88;
 const snapCoord = (v: number) => Math.round(v / SNAP_GRID) * SNAP_GRID;
 
 /** 为新节点找一个不与现有节点重叠的落位坐标（按 8px 网格对齐）。 */
@@ -709,7 +755,7 @@ export function placeNewNode(
   nodes: ReadonlyArray<Pick<DraftNode, "x" | "y">>,
   preferred: { x: number; y: number },
   stepX = 32,
-  stepY = 96,
+  stepY = 120,
 ): { x: number; y: number } {
   let x = snapCoord(preferred.x);
   let y = snapCoord(preferred.y);
@@ -728,16 +774,16 @@ export function placeNewNode(
 export function placeBranchChild(g: Pick<Graph, "nodes" | "edges">, sourceId: string): { x: number; y: number } {
   const source = g.nodes.find((n) => n.node_id === sourceId);
   if (!source) return placeNewNode(g.nodes, { x: 248, y: 48 });
-  const stepX = source.config.kind === "route" ? PLACE_ROUTE_W + 52 : PLACE_NODE_W + 48;
+  const stepX = source.config.kind === "route" ? PLACE_ROUTE_W + 72 : PLACE_NODE_W + 64;
   const children = g.edges
     .filter((e) => e.source_node_id === sourceId)
     .map((e) => g.nodes.find((n) => n.node_id === e.target_node_id))
     .filter((n): n is DraftNode => !!n);
   const preferred =
     children.length > 0
-      ? { x: Math.max(source.x + stepX, ...children.map((c) => c.x)), y: Math.max(...children.map((c) => c.y)) + 96 }
+      ? { x: Math.max(source.x + stepX, ...children.map((c) => c.x)), y: Math.max(...children.map((c) => c.y)) + 120 }
       : { x: source.x + stepX, y: source.y };
-  return placeNewNode(g.nodes, preferred, 0, 96);
+  return placeNewNode(g.nodes, preferred, 0, 120);
 }
 
 /**
@@ -985,12 +1031,12 @@ export function entryHasTradePath(g: Graph, entryId: string): boolean {
   return g.nodes.some((n) => covered.has(n.node_id) && n.config.kind === "trade");
 }
 
-const LAYOUT_X0 = 248;
-const LAYOUT_Y0 = 48;
-const LAYOUT_COL_GAP = 224;
-const LAYOUT_ROUTE_COL_GAP = 248;
-const LAYOUT_ROW_GAP = 96;
-const LAYOUT_COMPONENT_GAP = 32;
+const LAYOUT_X0 = 80;
+const LAYOUT_Y0 = 64;
+const LAYOUT_COL_GAP = 304;
+const LAYOUT_ROUTE_COL_GAP = 336;
+const LAYOUT_ROW_GAP = 124;
+const LAYOUT_COMPONENT_GAP = 56;
 const LAYOUT_GRID = 8;
 
 function estimatedNodeRowSpan(n: DraftNode, edges: readonly Edge[]): number {

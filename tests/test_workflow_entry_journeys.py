@@ -105,7 +105,7 @@ def test_entry_cannot_borrow_another_input(tmp_path: Path):
         failure = response.json()
         assert (failure["entry_id"], failure["node_id"], failure["edge_id"]) == ("first", "union", "b-union")
         graph["edges"].extend([edge("first", "b", "start"), edge("second", "a", "start")])
-        assert s.call("POST", path, body)["graph"] == graph
+        assert s.call("POST", path, body)["graph"] == {**graph, "annotations": []}
 
 
 def test_manual_entries_isolate_waiting_runs_and_shared_results(tmp_path: Path):
