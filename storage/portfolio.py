@@ -368,6 +368,22 @@ def _save_lot_consumptions(conn: Connection, consumptions: tuple[LotConsumption,
         )
 
 
+def _decode_risk_constraint(row: tuple[object, ...]) -> UnitRiskConstraint:
+    uid, wf_id, entry_id, mode, cap, validity, day, run_id, updated, label = row
+    return UnitRiskConstraint(
+        unit_id=str(uid),
+        workflow_id=str(wf_id),
+        entry_id=str(entry_id),
+        trading_mode=cast(TradingMode, mode),
+        total_position_pct=Decimal(str(cap)) if cap is not None else None,
+        validity=cast(RiskConstraintValidity, validity),
+        trading_date=date.fromisoformat(str(day)),
+        run_id=str(run_id) if run_id is not None else None,
+        updated_at=datetime.fromisoformat(str(updated)),
+        label=str(label),
+    )
+
+
 class PortfolioStore:
     """
     资产归属、账本记账与预占的类型化存储访问接口；封装明细查询、稳定排序、十进制聚合与多行原子写入，不暴露表名、SQL 或底层连接。
@@ -1487,25 +1503,13 @@ class PortfolioStore:
             where = f" WHERE unit_id IN ({placeholders})"
             args.extend(unique)
         grouped: defaultdict[str, list[UnitRiskConstraint]] = defaultdict(list)
-        for uid, wf_id, entry_id, mode, cap, validity, day, run_id, updated, label in conn.execute(
+        for row in conn.execute(
             "SELECT unit_id, workflow_id, entry_id, trading_mode, total_position_pct, validity, trading_date, "
             f"run_id, updated_at, label FROM wb_unit_risk_constraint{where} ORDER BY unit_id, workflow_id, entry_id",
             args,
         ):
-            grouped[str(uid)].append(
-                UnitRiskConstraint(
-                    unit_id=str(uid),
-                    workflow_id=str(wf_id),
-                    entry_id=str(entry_id),
-                    trading_mode=cast(TradingMode, mode),
-                    total_position_pct=Decimal(str(cap)) if cap is not None else None,
-                    validity=cast(RiskConstraintValidity, validity),
-                    trading_date=date.fromisoformat(str(day)),
-                    run_id=str(run_id) if run_id is not None else None,
-                    updated_at=datetime.fromisoformat(str(updated)),
-                    label=str(label),
-                )
-            )
+            constraint = _decode_risk_constraint(row)
+            grouped[constraint.unit_id].append(constraint)
         return {uid: tuple(items) for uid, items in grouped.items()}
 
     def list_workflow_risk_constraints(self, tx: ReadTx, workflow_id: str) -> tuple[UnitRiskConstraint, ...]:
@@ -1518,21 +1522,7 @@ class PortfolioStore:
             "ORDER BY unit_id, entry_id",
             (workflow_id,),
         )
-        return tuple(
-            UnitRiskConstraint(
-                unit_id=str(uid),
-                workflow_id=str(wf_id),
-                entry_id=str(entry_id),
-                trading_mode=cast(TradingMode, mode),
-                total_position_pct=Decimal(str(cap)) if cap is not None else None,
-                validity=cast(RiskConstraintValidity, validity),
-                trading_date=date.fromisoformat(str(day)),
-                run_id=str(run_id) if run_id is not None else None,
-                updated_at=datetime.fromisoformat(str(updated)),
-                label=str(label),
-            )
-            for uid, wf_id, entry_id, mode, cap, validity, day, run_id, updated, label in rows
-        )
+        return tuple(_decode_risk_constraint(row) for row in rows)
 
     def save_unit_risk_constraint(self, tx: WriteTx, constraint: UnitRiskConstraint) -> None:
         """

@@ -87,7 +87,6 @@ class WorkbenchLedger(ExternalSettlement):
         unit_references: Callable[[ReadTx, str], tuple[str, ...]] | None = None,
         end_simulation_cycle: Callable[[WriteTx, str, str], None] | None = None,
         on_unit_risk_mode_changed: Callable[[WriteTx, str, TradingMode], None] | None = None,
-        on_unit_risk_changed: Callable[[WriteTx, UnitRiskChange], None] | None = None,
     ) -> None:
         self.uow = uow
         self.market = market
@@ -96,7 +95,6 @@ class WorkbenchLedger(ExternalSettlement):
         self.unit_references = unit_references
         self.end_simulation_cycle = end_simulation_cycle
         self.on_unit_risk_mode_changed = on_unit_risk_mode_changed
-        self.on_unit_risk_changed = on_unit_risk_changed
         self._unit_risk_listeners: list[Callable[[WriteTx, UnitRiskChange], None]] = []
         self._unit_risk_committed_listeners: list[Callable[[UnitRiskChange], None]] = []
 
@@ -369,6 +367,13 @@ class WorkbenchLedger(ExternalSettlement):
         for listener in self._unit_risk_committed_listeners:
             listener(change)
 
+    def emit_unit_risk_changes(self, changes: Sequence[UnitRiskChange]) -> None:
+        """
+        在调用方写事务提交后通知已注册的风控变更提交后监听器。
+        """
+        for change in changes:
+            self._emit_risk_committed(change)
+
     def _notify_risk_change(
         self,
         tx: WriteTx,
@@ -398,8 +403,6 @@ class WorkbenchLedger(ExternalSettlement):
             entry_id=entry_id,
             run_id=run_id,
         )
-        if self.on_unit_risk_changed is not None:
-            self.on_unit_risk_changed(tx, change)
         for listener in self._unit_risk_listeners:
             listener(tx, change)
         return change
@@ -478,6 +481,7 @@ class WorkbenchLedger(ExternalSettlement):
         entry_id: str,
         run_id: str,
         constraints: Mapping[str, UnitRiskConstraint],
+        out_changes: list[UnitRiskChange] | None = None,
     ) -> dict[str, tuple[Unit, Unit]]:
         """
         在同一写事务内按触发入口原子替换目标交易单元的风控约束，并在生效状态变化时触发监听回调。
@@ -491,7 +495,11 @@ class WorkbenchLedger(ExternalSettlement):
             previous = self.get_unit(tx, uid)
             self.store.save_unit_risk_constraint(tx, constraint)
             updated = self.get_unit(tx, uid)
-            self._notify_risk_change(tx, previous, updated, workflow_id=workflow_id, entry_id=entry_id, run_id=run_id)
+            change = self._notify_risk_change(
+                tx, previous, updated, workflow_id=workflow_id, entry_id=entry_id, run_id=run_id
+            )
+            if change is not None and out_changes is not None:
+                out_changes.append(change)
             transitions[uid] = (previous, updated)
         return transitions
 
@@ -500,6 +508,8 @@ class WorkbenchLedger(ExternalSettlement):
         tx: WriteTx,
         workflow_id: str,
         keep_pairs: frozenset[tuple[str, str]],
+        *,
+        out_changes: list[UnitRiskChange] | None = None,
     ) -> int:
         """
         在同一写事务内清理工作流不再覆盖的 `(unit_id, entry_id)` 残留约束并重算受影响单元生效风控状态。
@@ -517,7 +527,9 @@ class WorkbenchLedger(ExternalSettlement):
         after = {u.unit_id: u for u in self.units(tx, affected_ids)}
         for uid in affected_ids:
             if uid in before and uid in after:
-                self._notify_risk_change(tx, before[uid], after[uid], workflow_id=workflow_id)
+                change = self._notify_risk_change(tx, before[uid], after[uid], workflow_id=workflow_id)
+                if change is not None and out_changes is not None:
+                    out_changes.append(change)
         return len(orphans)
 
     def adjust_cash(self, unit_id: str, cycle_id: str, amount: Decimal) -> Unit:

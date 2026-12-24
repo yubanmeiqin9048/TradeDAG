@@ -19,6 +19,7 @@ from contracts.workflows import (
     MemberOpenOrder,
     SetNode,
     SortNode,
+    UnitRiskEventFacts,
 )
 
 
@@ -69,7 +70,7 @@ def _merge_order_event(members: Sequence[Member]):
     return None
 
 
-def _merge_unit_risk_event(members: Sequence[Member]):
+def _merge_unit_risk_event(members: Sequence[Member]) -> UnitRiskEventFacts | None:
     for member in members:
         if member.unit_risk_event is not None:
             return member.unit_risk_event

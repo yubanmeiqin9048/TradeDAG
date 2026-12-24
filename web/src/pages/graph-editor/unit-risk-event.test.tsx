@@ -249,8 +249,11 @@ describe("UnitRiskEventSchedule (#293)", () => {
       expect.objectContaining({ event_type: "unit_risk_event", unit_ids: ["u-live"] }),
       expect.anything(),
     );
+    expect(screen.getByLabelText("样本原交易模式")).toBeInTheDocument();
+    expect(screen.getByLabelText("样本原上限")).toBeInTheDocument();
     expect(screen.getByLabelText("样本新上限")).toBeInTheDocument();
     expect(screen.getByLabelText("样本当前总仓位")).toBeInTheDocument();
+    expect(screen.getByLabelText("样本超仓比例")).toBeInTheDocument();
     expect(screen.getByLabelText("样本超仓金额")).toBeInTheDocument();
   });
 

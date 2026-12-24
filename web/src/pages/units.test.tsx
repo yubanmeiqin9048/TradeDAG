@@ -947,9 +947,16 @@ it("支持盘中人工风控覆写锁定、展示实时仓位与可增持预算�
 
   render(<UnitsPage embedded />);
   expect(await screen.findByRole("heading", { name: "择时风控单元" })).toBeInTheDocument();
-  expect(screen.getByText("37.5%")).toBeInTheDocument();
-  expect(screen.getByText("38.75%")).toBeInTheDocument();
-  expect(screen.getByText("9,000.00")).toBeInTheDocument();
+  const listRow = within(screen.getByRole("button", { name: /择时风控单元/ }));
+  expect(listRow.getByText("约束 1")).toBeInTheDocument();
+  expect(listRow.getByText("50%")).toBeInTheDocument();
+  expect(listRow.getByText("37.5%")).toBeInTheDocument();
+  expect(listRow.getByText("38.75%")).toBeInTheDocument();
+  expect(listRow.getByText("9,000.00")).toBeInTheDocument();
+  expect(listRow.getByText("0%")).toBeInTheDocument();
+  expect(screen.getAllByText("37.5%").length).toBeGreaterThanOrEqual(2);
+  expect(screen.getAllByText("38.75%").length).toBeGreaterThanOrEqual(2);
+  expect(screen.getAllByText("9,000.00").length).toBeGreaterThanOrEqual(2);
   expect(screen.getByText("指数走弱控仓")).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "调整风控" }));
@@ -966,7 +973,7 @@ it("支持盘中人工风控覆写锁定、展示实时仓位与可增持预算�
     ]),
   );
   expect(await screen.findByText(/当日人工锁定/)).toBeInTheDocument();
-  expect(await screen.findByText("33,000.00")).toBeInTheDocument();
+  await waitFor(() => expect(screen.getAllByText("33,000.00").length).toBeGreaterThanOrEqual(2));
 
   fireEvent.click(screen.getByRole("button", { name: "解除当日锁定" }));
   await waitFor(() => expect(actions).toContainEqual(["DELETE /risk/override"]));
@@ -975,4 +982,34 @@ it("支持盘中人工风控覆写锁定、展示实时仓位与可增持预算�
   fireEvent.click(screen.getByRole("button", { name: "移除" }));
   await waitFor(() => expect(actions).toContainEqual(["DELETE /risk/constraints/wf-1/entry-1"]));
   await waitFor(() => expect(screen.queryByText("指数走弱控仓")).toBeNull());
+});
+
+it("单元列表在估值缺失时将仓位、含在途、可增持与超仓稳妥显示为 —", async () => {
+  const unvalued: Unit = {
+    ...UNIT_A,
+    config: { ...UNIT_A.config, name: "缺估值单元", max_total_position_pct: "0.60" },
+    effective_total_position_pct: "0.60",
+    risk_metrics: {
+      market_value: null,
+      total_assets: null,
+      current_position_pct: null,
+      position_with_open_orders_pct: null,
+      incrementable_budget: null,
+      overweight_pct: null,
+      valuation_reason: "行情暂不可用",
+    },
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string) => {
+      const path = new URL(input, "http://localhost").pathname;
+      if (path.endsWith("/units")) return Response.json({ items: [unvalued], total: 1, refreshed_at: NOW });
+      if (path.includes("/account")) return Response.json({ code: "not_found", message: "无账户" }, { status: 404 });
+      return Response.json({ items: [], total: 0, refreshed_at: NOW });
+    }),
+  );
+  render(<UnitsPage embedded />);
+  const row = within(await screen.findByRole("button", { name: /缺估值单元/ }));
+  expect(row.getByText("60%")).toBeInTheDocument();
+  expect(row.getAllByText("—")).toHaveLength(4);
 });

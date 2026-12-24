@@ -5,14 +5,14 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
 import type { ApiError } from "@/api/client";
-import { api, type RiskConstraintValidity, type TradingMode } from "@/api/resources";
+import { api, type TradingMode } from "@/api/resources";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DataTable, DataTableBody, DataTableHead, DataTableHeader, DataTableRow } from "@/components/ui/table";
 import { Label } from "@/components/ui/label";
 import { toast } from "@/components/ui/toast";
 import { isNonZeroDecimal, signedYuan } from "@/lib/decimal";
-import { UNKNOWN, beijingTime } from "@/lib/format";
-import type { Tone } from "@/lib/labels";
+import { UNKNOWN, beijingTime, formatRatioPct } from "@/lib/format";
+import { RISK_VALIDITY_LABEL, TRADING_MODE_LABEL, TRADING_MODE_TONE, type Tone } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
 export type Reconciliation = Awaited<ReturnType<typeof api.refreshAccount>>;
@@ -39,37 +39,28 @@ export type AllocationPreset = {
   initialLots?: LotDraft[];
 };
 
+export { RISK_VALIDITY_LABEL };
+
 export const TRADING_MODE_META: Record<TradingMode, { label: string; tone: Tone }> = {
-  allow_all: { label: "允许买卖", tone: "ok" },
-  reduce_only: { label: "只减不增", tone: "warn" },
-  paused: { label: "暂停委托", tone: "fail" },
+  allow_all: { label: TRADING_MODE_LABEL.allow_all, tone: TRADING_MODE_TONE.allow_all },
+  reduce_only: { label: TRADING_MODE_LABEL.reduce_only, tone: TRADING_MODE_TONE.reduce_only },
+  paused: { label: TRADING_MODE_LABEL.paused, tone: TRADING_MODE_TONE.paused },
 };
 
-export const RISK_VALIDITY_LABEL: Record<RiskConstraintValidity, string> = {
-  trading_day: "仅当日",
-  permanent: "持续有效",
-};
-
-export function formatPctValue(ratio: string | number | null | undefined): string {
-  if (ratio == null || ratio === "") return "—";
-  const num = Number(ratio);
-  if (!Number.isFinite(num)) return "—";
-  return `${Number((num * 100).toFixed(2))}%`;
-}
+export const formatPctValue = formatRatioPct;
 
 export function formatSinglePositionPct(ratio: string | number | null | undefined): string {
   if (ratio == null || ratio === "") return "单股仓位不限";
   const num = Number(ratio);
   if (!Number.isFinite(num) || num <= 0) return "单股仓位不限";
-  const pct = Number((num * 100).toFixed(2));
-  return `单股上限 ${pct}%`;
+  return `单股上限 ${formatRatioPct(num)}`;
 }
 
 export function formatTotalPositionCap(ratio: string | number | null | undefined): string {
   if (ratio == null || ratio === "") return "总仓位上限 100%";
   const num = Number(ratio);
   if (!Number.isFinite(num) || num <= 0) return "总仓位上限 100%";
-  return `总仓位上限 ${Number((num * 100).toFixed(2))}%`;
+  return `总仓位上限 ${formatRatioPct(num)}`;
 }
 
 const RECONCILIATION_LABELS = {

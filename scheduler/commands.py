@@ -16,7 +16,7 @@ from contracts.common import Clock, EntryImpact, Page, Problem, Rejected, Securi
 from contracts.data import MarketData
 from contracts.execution import BookedFill, Execution, Intent, Order, Plan, RunTradeEvidence
 from contracts.formulas import Dependencies, Formulas, FormulaSnapshot
-from contracts.ledger import Ledger, TradingEnvironment
+from contracts.ledger import TradingEnvironment, UnitRiskChange, UnitRiskLedger
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
 from contracts.sources import Sources
 from contracts.trace import (
@@ -64,7 +64,7 @@ from contracts.workflows import (
 )
 from scheduler.condition_history import GLOBAL_CONTROL_SECURITY
 from scheduler.diagnostics import diagnose_graph
-from scheduler.fields import WatchlistFieldMeta, collect_available_fields
+from scheduler.fields import WatchlistFieldMeta, collect_available_fields, is_breadth_only_deps
 from scheduler.graph import Step, analyze, entry_scopes, inspect_graph, revision_impact, unit_ids, uses, watchlist_ids
 from scheduler.schedules import next_slot
 from scheduler.store import dump, identity
@@ -97,7 +97,7 @@ class WorkflowCommands:
         sources: Sources,
         market: MarketData,
         formulas: Formulas,
-        ledger: Ledger,
+        ledger: UnitRiskLedger,
         execution: Execution,
         clock: Clock,
         *,
@@ -191,15 +191,7 @@ class WorkflowCommands:
                     key = dump(u)
                     if deps.constant_only:
                         constant_uses.add(key)
-                    if (
-                        deps.breadth_fields
-                        and not deps.history_fields
-                        and not deps.current_fields
-                        and not deps.fact_fields
-                        and not deps.position_fields
-                        and not deps.event_days
-                        and not deps.board_days
-                    ):
+                    if is_breadth_only_deps(deps):
                         breadth_only_uses.add(key)
                     if deps.constant_outputs:
                         constant_outputs[key] = frozenset(deps.constant_outputs)
@@ -307,15 +299,7 @@ class WorkflowCommands:
                         key = dump(u)
                         if deps.constant_only:
                             constant_uses.add(key)
-                        if (
-                            deps.breadth_fields
-                            and not deps.history_fields
-                            and not deps.current_fields
-                            and not deps.fact_fields
-                            and not deps.position_fields
-                            and not deps.event_days
-                            and not deps.board_days
-                        ):
+                        if is_breadth_only_deps(deps):
                             breadth_only_uses.add(key)
                         if deps.constant_outputs:
                             constant_outputs[key] = frozenset(deps.constant_outputs)
@@ -641,13 +625,11 @@ class WorkflowCommands:
         wid: str,
         graph: Graph | None,
         steps: tuple[Step, ...],
-    ) -> None:
-        reconcile = getattr(self.ledger, "reconcile_workflow_risk_constraints_in_tx", None)
-        if not callable(reconcile):
-            return
+    ) -> list[UnitRiskChange]:
+        changes: list[UnitRiskChange] = []
         if graph is None:
-            reconcile(tx, wid, frozenset())
-            return
+            self.ledger.reconcile_workflow_risk_constraints_in_tx(tx, wid, frozenset(), out_changes=changes)
+            return changes
         keep_pairs = frozenset(
             (uid, eid)
             for eid, (_, scope) in entry_scopes(graph, steps).items()
@@ -655,7 +637,8 @@ class WorkflowCommands:
             if isinstance(step.node.config, UnitRiskNode)
             for uid in step.node.config.unit_ids
         )
-        reconcile(tx, wid, keep_pairs)
+        self.ledger.reconcile_workflow_risk_constraints_in_tx(tx, wid, keep_pairs, out_changes=changes)
+        return changes
 
     def save(
         self,
@@ -673,6 +656,7 @@ class WorkflowCommands:
             raise Rejected(Problem("invalid", "草稿序号须为正整数", workflow_id=wid, field="draft_version"))
         self._preflight_expected_revision(wid, expected_revision_id)
         self._validate_sources(wid, graph)
+        risk_changes: list[UnitRiskChange] = []
         with self.uow.write() as tx:
             w = self._revalidate_expected_revision(tx, wid, expected_revision_id)
             if w.archived:
@@ -680,13 +664,15 @@ class WorkflowCommands:
             steps = self._validate(tx, wid, graph)
             impact = revision_impact(w, self._require_revision(tx, wid, expected_revision_id).graph, graph, steps)
             self._sync_entries(tx, wid, graph)
-            self._reconcile_unit_risk_constraints(tx, wid, graph, steps)
+            risk_changes = self._reconcile_unit_risk_constraints(tx, wid, graph, steps)
             r = Revision(wid, identity(), graph)
             self.store.insert_revision(tx, r)
             self.store.update_workflow(tx, replace(w, revision_id=r.revision_id))
             if draft_version is not None:
                 self.store.clear_draft_up_to(tx, wid, r.revision_id, draft_version, self.clock.now())
-            return SavedRevision(wid, r.revision_id, graph, impact)
+            saved = SavedRevision(wid, r.revision_id, graph, impact)
+        self.ledger.emit_unit_risk_changes(risk_changes)
+        return saved
 
     def preview_impact(self, wid: str, expected_revision_id: str, graph: Graph) -> tuple[EntryImpact, ...]:
         """
@@ -731,6 +717,7 @@ class WorkflowCommands:
         """
         批量控制入口启停或归档/恢复工作流；暂停与归档的中断、轮次撤回与未发计划失效在同一事务内。
         """
+        risk_changes: list[UnitRiskChange] = []
         with self.uow.write() as tx:
             w = self._require_workflow(tx, wid)
             if action == "restore":
@@ -770,9 +757,11 @@ class WorkflowCommands:
                     workflow_id=wid,
                 )
                 self.store.interrupt_condition_streaks(tx, workflow_id=wid)
-                self._reconcile_unit_risk_constraints(tx, wid, None, ())
+                risk_changes = self._reconcile_unit_risk_constraints(tx, wid, None, ())
                 self.store.update_workflow(tx, w)
-            return self._require_workflow_summary(tx, wid)
+            summary = self._require_workflow_summary(tx, wid)
+        self.ledger.emit_unit_risk_changes(risk_changes)
+        return summary
 
     def _invalidate_revoked_run_plans(
         self,

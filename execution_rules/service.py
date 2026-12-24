@@ -56,7 +56,7 @@ from .matching import (
     matching_demands,
     recover_simulated_orders,
 )
-from .planning import EXPIRED_REASON, PLANNED_REASON, Planner, _valuation_price
+from .planning import EXPIRED_REASON, PLANNED_REASON, Planner, valuation_price
 from .rules import (
     cancel_rejection_reason,
     cancellable,
@@ -1218,7 +1218,7 @@ class WorkbenchExecution(Planner):
         if not held:
             return {}
         prices: dict[Security, Decimal] = {}
-        target_price = _valuation_price(target_quote)
+        target_price = valuation_price(target_quote)
         for sec in held:
             if target_quote is not None and sec == plan.position.security and target_price is not None:
                 prices[sec] = target_price
@@ -1227,7 +1227,7 @@ class WorkbenchExecution(Planner):
                 quote = self.market.quote(sec, plan.deadline)
             except Rejected, TimeoutError, OSError:
                 continue
-            if (px := _valuation_price(quote)) is not None:
+            if (px := valuation_price(quote)) is not None:
                 prices[sec] = px
         return prices
 

@@ -8,6 +8,7 @@ import {
   type DryRunEventSampleInput,
   type DryRunResponse,
   type EventSamplesQuery,
+  type TradingMode,
   type Unit,
   type Watchlist,
 } from "@/api/resources";
@@ -15,7 +16,14 @@ import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { formatRatioPct } from "@/lib/format";
 import { RESULT_STATUS, RISK_VALIDITY_LABEL, TRADING_MODE_LABEL, UNIT_RISK_OUTCOME_LABEL, type Tone } from "@/lib/labels";
+
+const TRADING_MODE_OPTIONS: readonly [TradingMode, string][] = [
+  ["allow_all", TRADING_MODE_LABEL.allow_all],
+  ["reduce_only", TRADING_MODE_LABEL.reduce_only],
+  ["paused", TRADING_MODE_LABEL.paused],
+];
 import { ROUTE_INCOMPUTABLE_PORT_ID, type DraftNode, type Graph } from "@/lib/graph";
 import { cn } from "@/lib/utils";
 
@@ -127,8 +135,8 @@ export interface ManualSampleDraft {
   fillPrice: string;
   fillShares: string;
   unitId: string;
-  prevTradingMode?: "allow_all" | "reduce_only" | "paused";
-  newTradingMode?: "allow_all" | "reduce_only" | "paused";
+  prevTradingMode?: TradingMode;
+  newTradingMode?: TradingMode;
   prevCapPct?: string;
   newCapPct?: string;
   currentPosPct?: string;
@@ -427,17 +435,28 @@ export function DryRunToolbar({
                       className="w-auto min-w-[96px] max-w-[160px]"
                     />
                   )}
-                  <Select<"allow_all" | "reduce_only" | "paused">
+                  <Select<TradingMode>
+                    size="sm"
+                    ariaLabel="样本原交易模式"
+                    value={manualDraft.prevTradingMode ?? "allow_all"}
+                    options={TRADING_MODE_OPTIONS}
+                    onChange={(prevTradingMode) => onChangeManualDraft({ ...manualDraft, prevTradingMode })}
+                    className="w-[96px]"
+                  />
+                  <Select<TradingMode>
                     size="sm"
                     ariaLabel="样本新交易模式"
                     value={manualDraft.newTradingMode ?? "reduce_only"}
-                    options={[
-                      ["allow_all", "允许买卖"],
-                      ["reduce_only", "只减不增"],
-                      ["paused", "暂停委托"],
-                    ]}
+                    options={TRADING_MODE_OPTIONS}
                     onChange={(newTradingMode) => onChangeManualDraft({ ...manualDraft, newTradingMode })}
                     className="w-[96px]"
+                  />
+                  <Input
+                    aria-label="样本原上限"
+                    value={manualDraft.prevCapPct ?? "1"}
+                    onChange={(e) => onChangeManualDraft({ ...manualDraft, prevCapPct: e.target.value })}
+                    placeholder="原上限 1"
+                    className="h-7 w-20 font-mono text-xs"
                   />
                   <Input
                     aria-label="样本新上限"
@@ -451,6 +470,13 @@ export function DryRunToolbar({
                     value={manualDraft.currentPosPct ?? "0.7"}
                     onChange={(e) => onChangeManualDraft({ ...manualDraft, currentPosPct: e.target.value })}
                     placeholder="当前仓位 0.7"
+                    className="h-7 w-20 font-mono text-xs"
+                  />
+                  <Input
+                    aria-label="样本超仓比例"
+                    value={manualDraft.overweightPct ?? ""}
+                    onChange={(e) => onChangeManualDraft({ ...manualDraft, overweightPct: e.target.value })}
+                    placeholder="超仓比例"
                     className="h-7 w-20 font-mono text-xs"
                   />
                   <Input
@@ -799,13 +825,8 @@ export function DryRunResultDrawer({
             {(report.preview_unit_risks ?? []).map((item, idx) => {
               const [outcomeLabel, outcomeTone] = UNIT_RISK_OUTCOME_LABEL[item.outcome] ?? [item.outcome, "mute" as Tone];
               const capText =
-                item.total_position_pct != null
-                  ? `上限 ${(Number(item.total_position_pct) * 100).toFixed(2).replace(/\.?0+$/, "")}%`
-                  : "不收紧上限";
-              const effCapText =
-                item.effective_total_position_pct != null
-                  ? `${(Number(item.effective_total_position_pct) * 100).toFixed(2).replace(/\.?0+$/, "")}%`
-                  : "—";
+                item.total_position_pct != null ? `上限 ${formatRatioPct(item.total_position_pct)}` : "不收紧上限";
+              const effCapText = formatRatioPct(item.effective_total_position_pct);
               return (
                 <div
                   key={`${item.node_id}-${item.unit_id}-${idx}`}

@@ -1239,6 +1239,8 @@ function UnitRiskForm({
               value={c.total_position_pct}
               formulas={catalog.formulas}
               fields={availableFields}
+              units={editorContext?.units ?? catalog.units}
+              controlFlow
               ariaPrefix="总仓位上限"
               defaultUnit="percent"
               lockUnit

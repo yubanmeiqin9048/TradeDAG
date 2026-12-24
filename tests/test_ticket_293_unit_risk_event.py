@@ -208,20 +208,33 @@ def test_unit_risk_event_fields_available_downstream_without_order_event_leak() 
     with pytest.raises(Rejected, match="单元风控变化事件"):
         analyze(wrong_graph)
 
-    _ = Security("SZ", "000001")
 
-
-def _wait_until(predicate, *, timeout: float = 10.0, message: str = "等待异步状态超时", wake=None) -> None:
+def _wait_until(
+    predicate,
+    *,
+    timeout: float = 10.0,
+    message: str = "等待异步状态超时",
+    wake=None,
+    describe=None,
+) -> None:
     from time import monotonic, sleep
 
     deadline = monotonic() + timeout
+    last_state = None
     while monotonic() < deadline:
         if predicate():
             return
+        if describe is not None:
+            last_state = describe()
         if wake is not None:
             wake()
         sleep(0.02)
-    assert predicate(), message
+    if predicate():
+        return
+    if describe is not None:
+        last_state = describe()
+    detail = f"{message}；最后状态：{last_state!r}" if describe is not None else message
+    raise AssertionError(detail)
 
 
 def _save_and_enable(s, wid: str, graph: dict, entry_ids: tuple[str, ...], *, sim_auth: bool = True) -> str:
@@ -336,10 +349,8 @@ def test_unit_risk_event_tightening_filters_masked_sources_and_overweight_gate(t
             },
         )
         uid = unit["unit_id"]
-        # 买入 5000 股 * 10 元 = 50000 持仓市值，剩 50000 现金 -> 当前总仓位 50%
         _seed_holding(s, unit, sec, 5000, Decimal(10))
 
-        # 建立 3 个监听入口：mode_only、cap_overweight、any_all
         wf_evt = s.call("POST", "workflows", {"name": "监听入口组"})
         wid_evt = wf_evt["workflow_id"]
         graph_evt = {
@@ -380,7 +391,6 @@ def test_unit_risk_event_tightening_filters_masked_sources_and_overweight_gate(t
         }
         _save_and_enable(s, wid_evt, graph_evt, ("e_mode", "e_cap_ow"))
 
-        # 1. 上限下调到 0.60（当前 50% 未超仓）-> e_mode 不触发，e_cap_ow 因未超仓跳过
         s.call(
             "PUT",
             f"units/{uid}/risk",
@@ -390,19 +400,18 @@ def test_unit_risk_event_tightening_filters_masked_sources_and_overweight_gate(t
         _wait_until(
             lambda: len(s.call("GET", f"workflows/{wid_evt}/entries/e_cap_ow/events")["items"]) == 1,
             wake=s.wake_scheduler,
+            describe=lambda: s.call("GET", f"workflows/{wid_evt}/entries/e_cap_ow/events")["items"],
         )
         assert s.call("GET", f"workflows/{wid_evt}/entries/e_mode/events")["items"] == []
         cap_ev1 = s.call("GET", f"workflows/{wid_evt}/entries/e_cap_ow/events")["items"][0]
         assert cap_ev1["status"] == "expired"
         assert "未超仓" in (cap_ev1["reason"] or "")
 
-        # 2. 先放回 1.00（放宽不触发）
         s.call("DELETE", f"units/{uid}/risk/override")
         s.wake_scheduler()
         assert s.call("GET", f"workflows/{wid_evt}/entries/e_mode/events")["items"] == []
         assert len(s.call("GET", f"workflows/{wid_evt}/entries/e_cap_ow/events")["items"]) == 1
 
-        # 3. 人工锁定在 paused / 0.30（同时模式变严+上限下调，当前 50% > 30% 超仓 20%、超仓金额 20000 元）
         s.clock.at += timedelta(seconds=1)
         s.call(
             "PUT", f"units/{uid}/risk", {"trading_mode": "paused", "total_position_pct": "0.30", "locked_today": True}
@@ -430,7 +439,6 @@ def test_unit_risk_event_tightening_filters_masked_sources_and_overweight_gate(t
         assert Decimal(ur_facts["overweight_pct"]) == expected_ow_pct
         assert Decimal(ur_facts["overweight_amount"]) == expected_ow_amt
 
-        # 4. 单一来源写入更宽松约束，但被 locked_today / 更严约束遮蔽 -> 最终生效未变，不产生新事件
         wf_masked = s.call("POST", "workflows", {"name": "被遮蔽来源"})
         wid_masked = wf_masked["workflow_id"]
         graph_masked = {
@@ -534,7 +542,6 @@ def test_unit_risk_event_anti_loop_blocks_cyclic_entry_chain(tmp_path) -> None:
         )
         uid = unit["unit_id"]
 
-        # 自循环：unit_risk_event -> unit_risk（进一步下调上限）-> 再次命中同一入口 -> loop_blocked
         wf = s.call("POST", "workflows", {"name": "防循环测试"})
         wid = wf["workflow_id"]
         graph = {
@@ -567,7 +574,6 @@ def test_unit_risk_event_anti_loop_blocks_cyclic_entry_chain(tmp_path) -> None:
         }
         _save_and_enable(s, wid, graph, ("e_loop",))
 
-        # 外部人工将上限下调至 0.5 -> 触发 e_loop 第 1 次 -> e_loop 再写入 paused/0.2 -> 再入队命中 loop_blocked
         s.call(
             "PUT",
             f"units/{uid}/risk",
@@ -617,10 +623,8 @@ def test_e2e_breadth_timing_tightens_invalidates_plans_rebalances_cancels_and_re
             },
         )
         uid = unit["unit_id"]
-        # 持仓 6000 股 * 10 元 = 60000，现金 40000 -> 当前总仓位 60%
         _seed_holding(s, unit, sec_held, 6000, Decimal(10))
 
-        # 1. 创建一笔在途买单（sec_open，auto 提交但保持挂单未成交）
         wf_open = s.call("POST", "workflows", {"name": "挂单买流"})
         wid_open = wf_open["workflow_id"]
         g_open = {
@@ -661,7 +665,6 @@ def test_e2e_breadth_timing_tightens_invalidates_plans_rebalances_cancels_and_re
         _wait_until(lambda: s.call("GET", "orders")["total"] == 1, wake=s.wake_scheduler)
         open_order_id = s.call("GET", "orders")["items"][0]["order_id"]
 
-        # 2. 创建一笔待确认人工买单计划（sec_pending）
         wf_pend = s.call("POST", "workflows", {"name": "待确认买流"})
         wid_pend = wf_pend["workflow_id"]
         g_pend = {
@@ -701,9 +704,6 @@ def test_e2e_breadth_timing_tightens_invalidates_plans_rebalances_cancels_and_re
         _trigger_and_wait(s, wid_pend, "t_p", rev_pend, "pend-buy-1")
         pending_plan_id = s.call("GET", "plans?status=pending")["items"][0]["plan_id"]
 
-        # 3. 响应工作流：监听 unit_risk_event（any_tightening, only_when_overweight=True）
-        #    out 持仓 -> rebalance 等比缩减（持仓占比 * 新总仓位上限 / 事件当前总仓位）
-        #    start -> open_orders(unit_managed, buy) -> cancel
         wf_resp = s.call("POST", "workflows", {"name": "风控响应降仓撤单流"})
         wid_resp = wf_resp["workflow_id"]
         g_resp = {
@@ -775,7 +775,6 @@ def test_e2e_breadth_timing_tightens_invalidates_plans_rebalances_cancels_and_re
         }
         _save_and_enable(s, wid_resp, g_resp, ("e_risk",))
 
-        # 4. 择时控制流：market_breadth.up_ratio < 0.4 -> reduce_only / 0.30；>= 0.4 -> allow_all / 1.0
         wf_timing = s.call("POST", "workflows", {"name": "市场广度择时流"})
         wid_timing = wf_timing["workflow_id"]
         g_timing = {
@@ -848,7 +847,6 @@ def test_e2e_breadth_timing_tightens_invalidates_plans_rebalances_cancels_and_re
         }
         rev_timing = _save_and_enable(s, wid_timing, g_timing, ("t_tm",))
 
-        # 弱市触发 -> 自动失效待确认买单 + 触发显式降仓（6000 -> 3000 股，卖出 3000 股）+ 撤销在途买单
         s.market_capability.breadth_live = _breadth(s.clock.now(), Decimal("0.2"))
         _trigger_and_wait(s, wid_timing, "t_tm", rev_timing, "timing-weak")
         assert s.call("GET", f"plans/{pending_plan_id}")["status"] == "invalid"
@@ -867,24 +865,20 @@ def test_e2e_breadth_timing_tightens_invalidates_plans_rebalances_cancels_and_re
             wake=s.wake_scheduler,
         )
 
-        # 验证显式卖出降仓计划（6000 -> 3000 股，卖出 3000 股）
         pending_after = s.call("GET", "plans?status=pending")["items"]
         sell_plans = [p for p in pending_after if p["side"] == "sell" and p["position"]["security"]["code"] == "000001"]
         assert len(sell_plans) == 1
         assert sell_plans[0]["shares"] == 3000
 
-        # 验证显式撤销在途买单（open_order_id）
         cnl_order = s.call("GET", f"orders/{open_order_id}")
         assert cnl_order["cancel_state"] in ("requested", "confirmed")
 
-        # 验证运行追溯记录保留 unit_risk_event 事实与派生链
         trace = s.call("GET", f"runs/{resp_run_id}/member-trace?market=SZ&code=000001")
         assert any(hop["unit_risk_event"] is not None for hop in trace["hops"])
         resp_run = s.call("GET", f"runs/{resp_run_id}")
         assert resp_run["event_id"] == resp_ev["event_id"]
         assert len(resp_run["chain_path"]) >= 2
 
-        # 5. 试运行：真实事件样本 + 手填样本（均不写入正式状态；先取消待确认卖单以避免正式未发计划阻断预览）
         s.call("POST", f"plans/{sell_plans[0]['plan_id']}/cancel")
         samples_resp = s.call("GET", f"workflows/{wid_resp}/entries/e_risk/event-samples")
         assert samples_resp["event_type"] == "unit_risk_event"
@@ -934,7 +928,6 @@ def test_e2e_breadth_timing_tightens_invalidates_plans_rebalances_cancels_and_re
         assert dry_manual["reports"][0]["event_sample_manual"] is True
         assert dry_manual["reports"][0]["preview_plans"][0]["shares"] == 4000
 
-        # 6. 强市恢复 -> 推进时钟超过 5 秒实时广度缓存，单元恢复 allow_all / 1.0，不触发新的收紧事件，且可重新规划买入
         s.clock.at += timedelta(seconds=10)
         s.market_capability.breadth_live = _breadth(s.clock.now(), Decimal("0.75"))
         _trigger_and_wait(s, wid_timing, "t_tm", rev_timing, "timing-recover")
@@ -950,3 +943,275 @@ def test_e2e_breadth_timing_tightens_invalidates_plans_rebalances_cancels_and_re
             if p["side"] == "buy" and p["position"]["security"]["code"] == "600000"
         ]
         assert len(reopened_buys) == 1
+
+
+def test_unit_risk_event_keeps_queued_on_transient_read_failure(tmp_path, monkeypatch) -> None:
+    from contracts.common import Problem, Rejected
+    from tests.test_trading_journeys import Scene
+
+    sec = Security("SZ", "000002", "万科A")
+    with Scene(tmp_path).open() as s:
+        s.clock.at = datetime(2026, 12, 24, 10, 0, tzinfo=BEIJING)
+        unit = s.call(
+            "POST",
+            "units",
+            {
+                "name": "临时读取失败单元",
+                "environment": "simulated",
+                "max_holdings": 5,
+                "max_total_position_pct": "1",
+                "default_trading_mode": "allow_all",
+                "initial_cash": "100000",
+            },
+        )
+        uid = unit["unit_id"]
+        _seed_holding(s, unit, sec, 6000, Decimal(10))
+
+        orig_quote_many = s.market_capability.quote_many
+
+        def fail_transient(secs, deadline, *, fields, stop=None):
+            raise Rejected(Problem("read_failed", "行情临时超时"))
+
+        monkeypatch.setattr(s.market_capability, "quote_many", fail_transient)
+
+        wf_evt = s.call("POST", "workflows", {"name": "临时故障监听"})
+        wid_evt = wf_evt["workflow_id"]
+        graph_evt = {
+            "nodes": [
+                _node(
+                    "e_ow",
+                    {
+                        "kind": "trigger",
+                        "name": "仅超仓",
+                        "schedule": {
+                            "mode": "unit_risk_event",
+                            "unit_ids": [uid],
+                            "change_kind": "cap_lowered",
+                            "only_when_overweight": True,
+                        },
+                    },
+                ),
+                _node("tk", {"kind": "take", "count": 5}, x=180),
+            ],
+            "edges": [_edge_dict("e1", "e_ow", "out", "tk", "in")],
+        }
+        _save_and_enable(s, wid_evt, graph_evt, ("e_ow",))
+        s.call("PUT", f"units/{uid}/risk", {"total_position_pct": "0.30", "locked_today": False})
+        s.http.app.state.workflows.dispatch_queued_events(s.clock.now())
+        items = s.call("GET", f"workflows/{wid_evt}/entries/e_ow/events")["items"]
+        assert len(items) == 1
+        assert items[0]["status"] == "queued"
+
+        monkeypatch.setattr(s.market_capability, "quote_many", orig_quote_many)
+        s.clock.at += timedelta(seconds=1)
+        s.http.app.state.workflows.dispatch_queued_events(s.clock.now())
+        _wait_until(
+            lambda: s.call("GET", f"workflows/{wid_evt}/entries/e_ow/events")["items"][0]["status"] == "dispatched",
+            wake=s.wake_scheduler,
+            describe=lambda: s.call("GET", f"workflows/{wid_evt}/entries/e_ow/events")["items"],
+        )
+
+
+def test_unit_risk_node_and_archive_emit_committed_callback_immediately(tmp_path) -> None:
+    from tests.test_trading_journeys import Scene
+
+    with Scene(tmp_path).open() as s:
+        s.clock.at = datetime(2026, 12, 24, 10, 0, tzinfo=BEIJING)
+        unit = s.call(
+            "POST",
+            "units",
+            {
+                "name": "提交后回调单元",
+                "environment": "simulated",
+                "max_holdings": 5,
+                "max_total_position_pct": "1",
+                "default_trading_mode": "allow_all",
+                "initial_cash": "100000",
+            },
+        )
+        uid = unit["unit_id"]
+        committed: list[tuple[str, str, Decimal]] = []
+        s.http.app.state.ledger.add_unit_risk_listener(
+            lambda _tx, _change: None,
+            on_committed=lambda change: committed.append((change.unit_id, change.new_mode, change.new_cap)),
+        )
+
+        wf_evt = s.call("POST", "workflows", {"name": "即时派发监听"})
+        wid_evt = wf_evt["workflow_id"]
+        g_evt = {
+            "nodes": [
+                _node(
+                    "e_risk",
+                    {
+                        "kind": "trigger",
+                        "name": "即时监听",
+                        "schedule": {
+                            "mode": "unit_risk_event",
+                            "unit_ids": [uid],
+                            "change_kind": "any_tightening",
+                            "only_when_overweight": False,
+                        },
+                    },
+                ),
+                _node("tk", {"kind": "take", "count": 5}, x=180),
+            ],
+            "edges": [_edge_dict("e1", "e_risk", "out", "tk", "in")],
+        }
+        _save_and_enable(s, wid_evt, g_evt, ("e_risk",))
+
+        wf_src = s.call("POST", "workflows", {"name": "控仓源"})
+        wid_src = wf_src["workflow_id"]
+        g_src = {
+            "nodes": [
+                _node("t_src", {"kind": "trigger", "name": "控仓", "schedule": {"mode": "manual"}}),
+                _node(
+                    "ur",
+                    {
+                        "kind": "unit_risk",
+                        "unit_ids": [uid],
+                        "trading_mode": "paused",
+                        "total_position_pct": {"kind": "constant", "value": 0.4, "unit": "percent"},
+                    },
+                    x=180,
+                ),
+            ],
+            "edges": [_edge_dict("e1", "t_src", "start", "ur", "start", "start")],
+        }
+        rev_src = _save_and_enable(s, wid_src, g_src, ("t_src",))
+        _trigger_and_wait(s, wid_src, "t_src", rev_src, "immediate-commit")
+        assert committed == [(uid, "paused", Decimal("0.4"))]
+        _wait_until(
+            lambda: any(
+                e["status"] == "dispatched"
+                for e in s.call("GET", f"workflows/{wid_evt}/entries/e_risk/events")["items"]
+            ),
+            timeout=2.0,
+            wake=None,
+            describe=lambda: s.call("GET", f"workflows/{wid_evt}/entries/e_risk/events")["items"],
+        )
+
+        s.call("POST", f"workflows/{wid_src}/archive")
+        assert committed[-1] == (uid, "allow_all", Decimal(1))
+
+
+def test_control_route_propagates_event_facts_only_to_active_post_gating_ports(tmp_path) -> None:
+    from tests.test_trading_journeys import Scene
+
+    with Scene(tmp_path).open() as s:
+        s.clock.at = datetime(2026, 12, 24, 10, 0, tzinfo=BEIJING)
+        unit = s.call(
+            "POST",
+            "units",
+            {
+                "name": "门控传播单元",
+                "environment": "simulated",
+                "max_holdings": 5,
+                "max_total_position_pct": "1",
+                "default_trading_mode": "allow_all",
+                "initial_cash": "100000",
+            },
+        )
+        uid = unit["unit_id"]
+        wf = s.call("POST", "workflows", {"name": "控制分流门控"})
+        wid = wf["workflow_id"]
+        graph = {
+            "nodes": [
+                _node(
+                    "e_risk",
+                    {
+                        "kind": "trigger",
+                        "name": "风控事件",
+                        "schedule": {
+                            "mode": "unit_risk_event",
+                            "unit_ids": [uid],
+                            "change_kind": "any_tightening",
+                            "only_when_overweight": False,
+                        },
+                    },
+                ),
+                _node(
+                    "rt",
+                    {
+                        "kind": "route",
+                        "flow_mode": "control",
+                        "match_mode": "exclusive",
+                        "show_other": True,
+                        "rules": [
+                            {
+                                "port_id": "gated_hit",
+                                "name": "连2次才放行",
+                                "condition": {
+                                    "kind": "group",
+                                    "combine": "all",
+                                    "items": [
+                                        {
+                                            "kind": "compare",
+                                            "left": {"kind": "constant", "value": 1, "unit": "number"},
+                                            "comparison": {
+                                                "operator": "eq",
+                                                "threshold": {"kind": "constant", "value": 1, "unit": "number"},
+                                            },
+                                        }
+                                    ],
+                                },
+                                "confirmation": {"mode": "consecutive_count", "count": 2},
+                                "pass_mode": "every_match",
+                            }
+                        ],
+                    },
+                    x=180,
+                ),
+                _node(
+                    "c_hit",
+                    {
+                        "kind": "compute",
+                        "flow_mode": "control",
+                        "fields": [
+                            {
+                                "kind": "field",
+                                "name": "cap",
+                                "unit": "percent",
+                                "value": {"kind": "field", "namespace": "event", "field": "new_total_position_pct"},
+                            }
+                        ],
+                    },
+                    x=360,
+                    y=-40,
+                ),
+            ],
+            "edges": [
+                _edge_dict("e1", "e_risk", "start", "rt", "start", "start"),
+                _edge_dict("e2", "rt", "gated_hit", "c_hit", "start", "start"),
+            ],
+        }
+        _save_and_enable(s, wid, graph, ("e_risk",))
+
+        orig_execute = s.http.app.state.workflows._workers
+        assert orig_execute is not None
+        from scheduler.runner import Round
+
+        captured: list[tuple[dict, dict, dict]] = []
+        orig_publish = Round._publish_gated_route
+
+        def spy_publish(self, step, state, gating):
+            res = orig_publish(self, step, state, gating)
+            captured.append(
+                (dict(self._start_scalars), dict(self._start_order_events), dict(self._start_unit_risk_events))
+            )
+            return res
+
+        Round._publish_gated_route = spy_publish
+        try:
+            s.call("PUT", f"units/{uid}/risk", {"total_position_pct": "0.80", "locked_today": False})
+            _wait_until(
+                lambda: len(captured) == 1,
+                wake=s.wake_scheduler,
+                describe=lambda: s.call("GET", f"workflows/{wid}/entries/e_risk/events")["items"],
+            )
+            scalars_1, order_1, risk_1 = captured[0]
+            assert ("rt", "gated_hit") not in scalars_1
+            assert ("rt", "gated_hit") not in order_1
+            assert ("rt", "gated_hit") not in risk_1
+            assert ("rt", "other") not in risk_1
+        finally:
+            Round._publish_gated_route = orig_publish

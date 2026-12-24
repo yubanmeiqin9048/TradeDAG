@@ -78,6 +78,11 @@ def test_synthesize_unit_risk_defaults_constraints_locking_and_cross_day() -> No
     assert (mode, cap) == ("reduce_only", D("0.40"))
     assert len(cons) == 2
 
+    c_no_cap = _constraint(workflow_id="wf-3", entry_id="e3", mode="reduce_only", cap=None, validity="trading_day")
+    mode, cap, ov, cons = synthesize_unit_risk(cfg, None, (c_no_cap,), DAY1)
+    assert (mode, cap) == ("reduce_only", D("0.50"))
+    assert cons == (c_no_cap,)
+
     locked = UnitManualRiskOverride(
         trading_mode="allow_all",
         total_position_pct=D("0.95"),

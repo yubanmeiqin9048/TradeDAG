@@ -363,6 +363,7 @@ def dependencies(plans: dict[str | None, Selection]) -> Dependencies:
         signal_outputs=tuple(sorted({name for d in deps for name in d.signal_outputs})),
         variable_fields=tuple(sorted({f for d in deps for f in d.variable_fields})),
         dynamic_parameters=tuple(sorted({f for d in deps for f in d.dynamic_parameters})),
+        uses_stock_ops=any(d.uses_stock_ops for d in deps),
     )
 
 
@@ -427,6 +428,7 @@ def _select(
     event_days = min_bars if event_fields - {"dragon_board"} else 0
     variable_fields = tuple(sorted(op.removeprefix("VAR:") for op in ops if op.startswith("VAR:")))
     dynamic_parameters = tuple(sorted(op.removeprefix("PARAM:") for op in ops if op.startswith("PARAM:")))
+    uses_stock_ops = bool(ops & {"BARSCOUNT", "BARSLASTCOUNT"}) or any(op.startswith("CODELIKE:") for op in ops)
     has_member_data = bool(
         hist
         or cur
@@ -436,8 +438,8 @@ def _select(
         or breadth_fields
         or variable_fields
         or dynamic_parameters
-        or (ops & {"BARSCOUNT", "BARSLASTCOUNT"})
-    ) or any(op.startswith("CODELIKE:") for op in ops)
+        or uses_stock_ops
+    )
     is_constant = not (has_member_data or board_days)
     is_signal = name is not None and any(o.name == name and o.kind == "signal" for o in definition.outputs)
     deps = Dependencies(
@@ -457,6 +459,7 @@ def _select(
         signal_outputs=(name,) if (is_signal and name is not None) else (),
         variable_fields=variable_fields,
         dynamic_parameters=dynamic_parameters,
+        uses_stock_ops=uses_stock_ops,
     )
     return Selection(root, deps, stock_bars if uses_stock else 0)
 

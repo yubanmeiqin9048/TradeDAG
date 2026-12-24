@@ -23,7 +23,14 @@ from contracts.execution import (
     OrderTerminalNotification,
 )
 from contracts.formulas import Formulas, FormulaSnapshot
-from contracts.ledger import TRADING_MODE_STRICTNESS, Ledger, Position, Unit, UnitRiskChange
+from contracts.ledger import (
+    TRADING_MODE_STRICTNESS,
+    Position,
+    Unit,
+    UnitRiskChange,
+    UnitRiskLedger,
+    compute_unit_risk_metrics,
+)
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
 from contracts.sources import Sources
 from contracts.watchlists import WatchlistDiff
@@ -72,8 +79,8 @@ _DEFAULT_MAX_CHAIN_DEPTH = 12
 _DEFAULT_HIGH_FREQ_WINDOW_SECONDS = 10
 _DEFAULT_HIGH_FREQ_MAX_EVENTS = 20
 _CENT = Decimal("0.01")
-_RATIO_QUANT = Decimal("0.000001")
 _ZERO = Decimal(0)
+_TRANSIENT_QUOTE_CODES = frozenset({"read_failed", "timeout"})
 
 
 def _compute_unit_risk_overweight(
@@ -82,23 +89,13 @@ def _compute_unit_risk_overweight(
     prices: Mapping[Security, Decimal],
     cap: Decimal,
 ) -> tuple[Decimal | None, Decimal | None, Decimal | None]:
-    active = [p for p in positions if p.shares > 0]
-    if not active:
-        if unit.cash > _ZERO:
-            return _ZERO, _ZERO, _ZERO
+    metrics = compute_unit_risk_metrics(replace(unit, effective_total_position_pct=cap), positions, prices)
+    if metrics.market_value is None or metrics.total_assets is None or metrics.overweight_pct is None:
         return None, None, None
-    if any((px := prices.get(p.position.security)) is None or not px.is_finite() or px <= _ZERO for p in active):
-        return None, None, None
-    market_value = sum((Decimal(p.shares) * prices[p.position.security] for p in active), _ZERO).quantize(
+    overweight_amount = max(_ZERO, metrics.market_value - metrics.total_assets * cap).quantize(
         _CENT, rounding=ROUND_HALF_UP
     )
-    total_assets = unit.cash + market_value
-    if total_assets <= _ZERO:
-        return None, None, None
-    current_pct = (market_value / total_assets).quantize(_RATIO_QUANT, rounding=ROUND_HALF_UP)
-    overweight_pct = max(_ZERO, current_pct - cap)
-    overweight_amount = max(_ZERO, market_value - total_assets * cap).quantize(_CENT, rounding=ROUND_HALF_UP)
-    return current_pct, overweight_pct, overweight_amount
+    return metrics.current_position_pct, metrics.overweight_pct, overweight_amount
 
 
 class WorkflowService(WorkflowCommands):
@@ -112,7 +109,7 @@ class WorkflowService(WorkflowCommands):
         sources: Sources,
         market: MarketData,
         formulas: Formulas,
-        ledger: Ledger,
+        ledger: UnitRiskLedger,
         execution: Execution,
         clock: Clock,
         *,
@@ -151,12 +148,10 @@ class WorkflowService(WorkflowCommands):
         add_order_listener = getattr(execution, "add_order_event_listener", None)
         if callable(add_order_listener):
             add_order_listener(self.enqueue_order_events_in_tx, self.dispatch_queued_events)
-        add_risk_listener = getattr(ledger, "add_unit_risk_listener", None)
-        if callable(add_risk_listener):
-            add_risk_listener(
-                self.enqueue_unit_risk_change_in_tx,
-                on_committed=lambda _change: self.dispatch_queued_events(),
-            )
+        ledger.add_unit_risk_listener(
+            self.enqueue_unit_risk_change_in_tx,
+            on_committed=lambda _change: self.dispatch_queued_events(),
+        )
 
     def dry_run(
         self,
@@ -820,7 +815,9 @@ class WorkflowService(WorkflowCommands):
             )
             self._enqueue_matched_event_in_tx(tx, target, evt, incoming_path=incoming_path, now=now)
 
-    def _fetch_unit_risk_event_valuations(self, current: datetime) -> tuple[dict[Security, Decimal], set[Security]]:
+    def _fetch_unit_risk_event_valuations(
+        self, current: datetime
+    ) -> tuple[dict[Security, Decimal], set[Security], set[Security]]:
         with self.uow.read() as tx:
             queued = self.store.list_queued_events(tx)
             risk_unit_ids = tuple(
@@ -831,21 +828,25 @@ class WorkflowService(WorkflowCommands):
                 )
             )
             if not risk_unit_ids:
-                return {}, set()
+                return {}, set(), set()
             positions = self.ledger.positions(tx, risk_unit_ids)
             secs = tuple(dict.fromkeys(p.position.security for p in positions if p.shares > 0))
         if not secs:
-            return {}, set()
+            return {}, set(), set()
         attempted = set(secs)
         try:
             collected = self.market.quote_many(secs, deadline_after(current, 10), fields=("last",))
-        except Rejected:
-            return {}, attempted
+        except Rejected as exc:
+            transient = attempted if exc.problem.code in _TRANSIENT_QUOTE_CODES else set()
+            return {}, attempted, transient
         prices: dict[Security, Decimal] = {}
+        transient_failed: set[Security] = set()
         for sec, item in collected.items():
             if isinstance(item, Quote) and item.last is not None and item.last.is_finite() and item.last > _ZERO:
                 prices[sec] = item.last
-        return prices, attempted
+            elif isinstance(item, Problem) and item.code in _TRANSIENT_QUOTE_CODES:
+                transient_failed.add(sec)
+        return prices, attempted, transient_failed
 
     def dispatch_queued_events(self, now: datetime | None = None) -> None:
         """
@@ -855,7 +856,7 @@ class WorkflowService(WorkflowCommands):
             if self._closed:
                 return
             current = self.clock.now() if now is None else now
-        risk_prices, attempted_secs = self._fetch_unit_risk_event_valuations(current)
+        risk_prices, attempted_secs, transient_failed_secs = self._fetch_unit_risk_event_valuations(current)
         pending: list[Round] = []
         with self._lock:
             if self._closed:
@@ -925,6 +926,8 @@ class WorkflowService(WorkflowCommands):
                         evt = replace(evt, unit_risk_event=enriched_ur, securities=held_secs)
                         if entry.config.schedule.only_when_overweight:
                             if overweight_pct is None:
+                                if any(sec in transient_failed_secs for sec in held_secs):
+                                    continue
                                 self.store.update_entry_event(
                                     tx,
                                     replace(

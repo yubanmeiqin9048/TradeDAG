@@ -1124,3 +1124,66 @@ def test_control_flow_unit_risk_fields_e2e(tmp_path: Path) -> None:
             "当日盈亏": 0.0,
             "当前回撤": 0.0,
         }
+
+
+def test_is_scalar_value_spec_allows_breadth_only_expression_and_global_formula_use() -> None:
+    from contracts.data import InputSpec
+    from contracts.formulas import ExpressionValue, FormulaOutputValue, FormulaUse
+    from contracts.workflows import (
+        ComputedField,
+        ComputeNode,
+        Edge,
+        Graph,
+        ManualSchedule,
+        Node,
+        SecuritiesNode,
+        TriggerNode,
+    )
+    from scheduler.fields import collect_available_fields, compute_node_emitted_fields, is_scalar_value_spec
+    from scheduler.store import dump
+
+    breadth_expr = ExpressionValue("全市场上涨占比")
+    stock_expr = ExpressionValue("C / REF(C, 1) - 1")
+    codelike_expr = ExpressionValue("CODELIKE('60')")
+    global_use = FormulaUse("f_breadth", ("UP_RATIO",), {}, InputSpec("day", "none", True, 60))
+    global_formula = FormulaOutputValue(global_use, "UP_RATIO")
+
+    assert is_scalar_value_spec(breadth_expr) is True
+    assert is_scalar_value_spec(stock_expr) is False
+    assert is_scalar_value_spec(codelike_expr) is False
+    assert is_scalar_value_spec(global_formula) is False
+    assert is_scalar_value_spec(global_formula, known_global_uses=frozenset({dump(global_use)})) is True
+
+    stocks_comp = Node(
+        "comp_s",
+        240,
+        0,
+        True,
+        ComputeNode(
+            "compute",
+            (
+                ComputedField("breadth_ratio", breadth_expr, "percent"),
+                ComputedField("stock_ret", stock_expr, "percent"),
+            ),
+            flow_mode="stocks",
+        ),
+    )
+    emitted = {m.name: m.is_scalar for m in compute_node_emitted_fields(stocks_comp)}
+    assert emitted == {"breadth_ratio": True, "stock_ret": False}
+
+    graph = Graph(
+        (
+            Node("t", 0, 0, True, TriggerNode("trigger", "入口", ManualSchedule("manual"))),
+            Node("s", 120, 0, True, SecuritiesNode("securities", (SEC_A,))),
+            stocks_comp,
+            Node("ctrl", 360, 0, True, ComputeNode("compute", (), flow_mode="control")),
+        ),
+        (
+            Edge("e1", "t", "start", "s", "start", "start"),
+            Edge("e2", "s", "out", "comp_s", "in", "data"),
+            Edge("e3", "comp_s", "start", "ctrl", "start", "start"),
+        ),
+    )
+    downstream_names = {(f.namespace, f.field) for f in collect_available_fields(graph, "ctrl")}
+    assert ("computed", "breadth_ratio") in downstream_names
+    assert ("computed", "stock_ret") not in downstream_names

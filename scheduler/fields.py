@@ -1,13 +1,20 @@
 from __future__ import annotations
 
+import json
 from collections import Counter
 from collections.abc import Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from pydantic_core import to_jsonable_python
+
+from contracts.common import Rejected
+from contracts.data import InputSpec
 from contracts.formulas import (
     ConstantValue,
+    Dependencies,
+    ExpressionValue,
     FieldNamespace,
     FieldRefValue,
     FormulaOutputValue,
@@ -39,6 +46,56 @@ from contracts.workflows import (
     WatchlistNode,
 )
 from factors.language import POSITION
+from factors.validation import Selection, compile_expression
+
+DEFAULT_EXPRESSION_INPUT_SPEC = InputSpec("day", "none", False, 120)
+
+
+def dump(value: object) -> str:
+    """
+    为公式引用等结构生成确定性 JSON 规范键，用于单轮内去重查找快照与静态校验对齐。
+
+    :param value: 待规范化的合同数据对象。
+    :return: 按键排序且不含 NaN 的紧凑 JSON 字符串。
+    """
+    return json.dumps(
+        to_jsonable_python(value), ensure_ascii=False, sort_keys=True, allow_nan=False, separators=(",", ":")
+    )
+
+
+def expression_uses_stock_data(sel: Selection) -> bool:
+    """
+    判断编译后的表达式是否依赖单只证券行情、财务、持仓或代码级运算。
+    """
+    deps = sel.deps
+    return bool(
+        deps.history_fields
+        or deps.current_fields
+        or deps.fact_fields
+        or deps.position_fields
+        or deps.event_days
+        or deps.board_days
+        or deps.needs_sealed
+        or deps.uses_stock_ops
+    )
+
+
+def is_breadth_only_deps(deps: Dependencies) -> bool:
+    """
+    判断依赖闭包是否仅包含全市场广度指标且不涉及任何单股数据或单股运算。
+    """
+    return bool(
+        deps.breadth_fields
+        and not deps.history_fields
+        and not deps.current_fields
+        and not deps.fact_fields
+        and not deps.position_fields
+        and not deps.event_days
+        and not deps.board_days
+        and not deps.needs_sealed
+        and not deps.uses_stock_ops
+    )
+
 
 type FieldCategory = Literal[
     "market",
@@ -1160,7 +1217,12 @@ def static_field_catalog() -> dict[str, list[dict[str, Any]]]:
     }
 
 
-def is_scalar_value_spec(spec: ValueSpec, scalar_names: AbstractSet[str] = frozenset()) -> bool:
+def is_scalar_value_spec(
+    spec: ValueSpec,
+    scalar_names: AbstractSet[str] = frozenset(),
+    *,
+    known_global_uses: AbstractSet[str] = frozenset(),
+) -> bool:
     """
     判断值来源是否与单只证券无关、可作为全局控制流标量通过启动连线向下游传递。
     """
@@ -1179,8 +1241,26 @@ def is_scalar_value_spec(spec: ValueSpec, scalar_names: AbstractSet[str] = froze
             return spec.field in scalar_names
         return spec.namespace == "event"
     if isinstance(spec, FormulaOutputValue):
-        return spec.use.security is not None
-    return spec.security is not None
+        return spec.use.security is not None or dump(spec.use) in known_global_uses
+    if isinstance(spec, ExpressionValue):
+        if spec.security is not None:
+            return True
+        if not spec.text.strip():
+            return False
+        try:
+            sel = compile_expression(
+                spec.text,
+                spec.input_spec or DEFAULT_EXPRESSION_INPUT_SPEC,
+                external_variables=scalar_names,
+            )
+        except Rejected:
+            return False
+        if expression_uses_stock_data(sel):
+            return False
+        return bool(sel.deps.breadth_fields or sel.deps.constant_only or sel.deps.variable_fields) and set(
+            sel.deps.variable_fields
+        ).issubset(scalar_names)
+    return False
 
 
 def compute_node_emitted_fields(node: Node, *, limit: int | None = None) -> tuple[ComputedFieldMeta, ...]:

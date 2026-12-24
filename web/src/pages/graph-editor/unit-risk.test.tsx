@@ -121,6 +121,40 @@ describe("Ticket #292 单元控仓节点、试运行预览与约束追溯 UI", (
     expect(latest.label).toBe("趋势破位");
   });
 
+  it("UnitRiskForm 在 total_position_pct 选用 unit 字段时传递 controlFlow 与 units 以允许选择固定 unit_id", () => {
+    const initial: Extract<NodeConfig, { kind: "unit_risk" }> = {
+      kind: "unit_risk",
+      unit_ids: ["u-sim-1"],
+      trading_mode: "allow_all",
+      total_position_pct: {
+        kind: "field",
+        namespace: "unit",
+        field: "effective_total_position_pct",
+        unit_scope: "current",
+        unit_id: null,
+      },
+      validity: "trading_day",
+      label: "",
+    };
+
+    function Harness() {
+      const [cfg, setCfg] = useState<NodeConfig>(initial);
+      return (
+        <NodeForm
+          config={cfg}
+          catalog={CATALOG}
+          inputs={[]}
+          editorContext={{ units: [SAMPLE_UNIT] }}
+          onChange={setCfg}
+        />
+      );
+    }
+
+    render(<Harness />);
+    expect(screen.getByRole("combobox", { name: "总仓位上限 目标交易单元" })).toBeInTheDocument();
+    expect(screen.queryByRole("radiogroup", { name: "总仓位上限 单元作用域" })).not.toBeInTheDocument();
+  });
+
   it("DryRunResultDrawer 展示预览控仓页签及拟写入与预计合成状态", () => {
     const graph: Graph = {
       nodes: [

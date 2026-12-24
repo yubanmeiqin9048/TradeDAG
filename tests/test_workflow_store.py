@@ -415,7 +415,7 @@ def test_same_second_savepoint_rolls_back_failing_entry_and_suppresses_stale_not
     from contracts.data import InputSpec, MarketData
     from contracts.execution import Execution
     from contracts.formulas import Definition, FormulaUse, Output
-    from contracts.ledger import Ledger
+    from contracts.ledger import UnitRiskLedger
     from contracts.sources import SourceResult, Sources, Strategy
     from contracts.workflows import Comparison, RouteNode, RouteRule
     from factors.service import FormulaService
@@ -430,7 +430,7 @@ def test_same_second_savepoint_rolls_back_failing_entry_and_suppresses_stale_not
     formula_store = FormulaStore()
     formulas = FormulaService(uow, WorkflowReferences(store), formula_store)
     sources, market, ledger, execution, clock = (
-        create_autospec(t, instance=True) for t in (Sources, MarketData, Ledger, Execution, Clock)
+        create_autospec(t, instance=True) for t in (Sources, MarketData, UnitRiskLedger, Execution, Clock)
     )
     start = datetime(2026, 11, 20, 9, 30, 0, tzinfo=BEIJING)
     due = start + timedelta(seconds=5)

@@ -443,6 +443,7 @@ class Dependencies:
     breadth_live: bool = False
     variable_fields: tuple[str, ...] = ()
     dynamic_parameters: tuple[str, ...] = ()
+    uses_stock_ops: bool = False
 
 
 class References(Protocol):
