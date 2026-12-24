@@ -52,6 +52,8 @@ EXPECTED_PORTFOLIO_TABLES = (
     "wb_external_order",
     "wb_cash_sync",
     "wb_day_start_position",
+    "wb_unit_risk_override",
+    "wb_unit_risk_constraint",
 )
 
 
