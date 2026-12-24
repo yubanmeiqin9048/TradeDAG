@@ -258,7 +258,8 @@ def install_portfolio_tables(conn: Connection) -> None:
             trading_date TEXT NOT NULL,
             locked_today INTEGER NOT NULL CHECK(locked_today IN (0,1)),
             updated_at TEXT NOT NULL,
-            note TEXT NOT NULL DEFAULT ''
+            note TEXT NOT NULL DEFAULT '',
+            until_cleared INTEGER NOT NULL CHECK(until_cleared IN (0,1))
         )""",
         """CREATE TABLE wb_unit_risk_constraint (
             unit_id TEXT NOT NULL REFERENCES wb_unit(id),
@@ -271,6 +272,9 @@ def install_portfolio_tables(conn: Connection) -> None:
             run_id TEXT,
             updated_at TEXT NOT NULL,
             label TEXT NOT NULL DEFAULT '',
+            permanent_mode TEXT,
+            permanent_cap TEXT,
+            permanent_label TEXT NOT NULL DEFAULT '',
             PRIMARY KEY(unit_id, workflow_id, entry_id)
         )""",
     ):
@@ -345,12 +349,31 @@ PORTFOLIO_SCHEMA = SchemaComponent(
         ),
         ChangeRule(
             "wb_unit_risk_override",
-            ("trading_mode", "total_position_pct", "trading_date", "locked_today", "updated_at", "note"),
+            (
+                "trading_mode",
+                "total_position_pct",
+                "trading_date",
+                "locked_today",
+                "updated_at",
+                "note",
+                "until_cleared",
+            ),
             ("account",),
         ),
         ChangeRule(
             "wb_unit_risk_constraint",
-            ("trading_mode", "total_position_pct", "validity", "trading_date", "run_id", "updated_at", "label"),
+            (
+                "trading_mode",
+                "total_position_pct",
+                "validity",
+                "trading_date",
+                "run_id",
+                "updated_at",
+                "label",
+                "permanent_mode",
+                "permanent_cap",
+                "permanent_label",
+            ),
             ("account",),
         ),
     ),
@@ -369,7 +392,21 @@ def _save_lot_consumptions(conn: Connection, consumptions: tuple[LotConsumption,
 
 
 def _decode_risk_constraint(row: tuple[object, ...]) -> UnitRiskConstraint:
-    uid, wf_id, entry_id, mode, cap, validity, day, run_id, updated, label = row
+    (
+        uid,
+        wf_id,
+        entry_id,
+        mode,
+        cap,
+        validity,
+        day,
+        run_id,
+        updated,
+        label,
+        permanent_mode,
+        permanent_cap,
+        permanent_label,
+    ) = row
     return UnitRiskConstraint(
         unit_id=str(uid),
         workflow_id=str(wf_id),
@@ -381,6 +418,9 @@ def _decode_risk_constraint(row: tuple[object, ...]) -> UnitRiskConstraint:
         run_id=str(run_id) if run_id is not None else None,
         updated_at=datetime.fromisoformat(str(updated)),
         label=str(label),
+        permanent_mode=cast(TradingMode | None, permanent_mode),
+        permanent_cap=Decimal(str(permanent_cap)) if permanent_cap is not None else None,
+        permanent_label=str(permanent_label),
     )
 
 
@@ -1443,7 +1483,7 @@ class PortfolioStore:
             where = f" WHERE unit_id IN ({placeholders})"
             args.extend(unique)
         rows = conn.execute(
-            "SELECT unit_id, trading_mode, total_position_pct, trading_date, locked_today, updated_at, note "
+            "SELECT unit_id, trading_mode, total_position_pct, trading_date, locked_today, updated_at, note, until_cleared "
             f"FROM wb_unit_risk_override{where}",
             args,
         )
@@ -1455,8 +1495,9 @@ class PortfolioStore:
                 locked_today=bool(locked),
                 updated_at=datetime.fromisoformat(str(updated)),
                 note=str(note),
+                until_cleared=bool(until_cleared),
             )
-            for uid, mode, cap, day, locked, updated, note in rows
+            for uid, mode, cap, day, locked, updated, note, until_cleared in rows
         }
 
     def save_unit_risk_override(self, tx: WriteTx, unit_id: str, override: UnitManualRiskOverride) -> None:
@@ -1464,12 +1505,12 @@ class PortfolioStore:
         写入或替换指定交易单元的人工风控覆写记录。
         """
         _write_conn(tx).execute(
-            "INSERT INTO wb_unit_risk_override(unit_id, trading_mode, total_position_pct, trading_date, locked_today, updated_at, note) "
-            "VALUES(?,?,?,?,?,?,?) "
+            "INSERT INTO wb_unit_risk_override(unit_id, trading_mode, total_position_pct, trading_date, locked_today, updated_at, note, until_cleared) "
+            "VALUES(?,?,?,?,?,?,?,?) "
             "ON CONFLICT(unit_id) DO UPDATE SET "
             "trading_mode=excluded.trading_mode, total_position_pct=excluded.total_position_pct, "
             "trading_date=excluded.trading_date, locked_today=excluded.locked_today, "
-            "updated_at=excluded.updated_at, note=excluded.note",
+            "updated_at=excluded.updated_at, note=excluded.note, until_cleared=excluded.until_cleared",
             (
                 unit_id,
                 override.trading_mode,
@@ -1478,6 +1519,7 @@ class PortfolioStore:
                 int(override.locked_today),
                 override.updated_at.isoformat(),
                 override.note,
+                int(override.until_cleared),
             ),
         )
 
@@ -1505,7 +1547,7 @@ class PortfolioStore:
         grouped: defaultdict[str, list[UnitRiskConstraint]] = defaultdict(list)
         for row in conn.execute(
             "SELECT unit_id, workflow_id, entry_id, trading_mode, total_position_pct, validity, trading_date, "
-            f"run_id, updated_at, label FROM wb_unit_risk_constraint{where} ORDER BY unit_id, workflow_id, entry_id",
+            f"run_id, updated_at, label, permanent_mode, permanent_cap, permanent_label FROM wb_unit_risk_constraint{where} ORDER BY unit_id, workflow_id, entry_id",
             args,
         ):
             constraint = _decode_risk_constraint(row)
@@ -1518,7 +1560,7 @@ class PortfolioStore:
         """
         rows = _read_conn(tx).execute(
             "SELECT unit_id, workflow_id, entry_id, trading_mode, total_position_pct, validity, trading_date, "
-            "run_id, updated_at, label FROM wb_unit_risk_constraint WHERE workflow_id=? "
+            "run_id, updated_at, label, permanent_mode, permanent_cap, permanent_label FROM wb_unit_risk_constraint WHERE workflow_id=? "
             "ORDER BY unit_id, entry_id",
             (workflow_id,),
         )
@@ -1530,12 +1572,13 @@ class PortfolioStore:
         """
         _write_conn(tx).execute(
             "INSERT INTO wb_unit_risk_constraint("
-            "unit_id, workflow_id, entry_id, trading_mode, total_position_pct, validity, trading_date, run_id, updated_at, label"
-            ") VALUES(?,?,?,?,?,?,?,?,?,?) "
+            "unit_id, workflow_id, entry_id, trading_mode, total_position_pct, validity, trading_date, run_id, updated_at, label, "
+            "permanent_mode, permanent_cap, permanent_label) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) "
             "ON CONFLICT(unit_id, workflow_id, entry_id) DO UPDATE SET "
             "trading_mode=excluded.trading_mode, total_position_pct=excluded.total_position_pct, "
             "validity=excluded.validity, trading_date=excluded.trading_date, "
-            "run_id=excluded.run_id, updated_at=excluded.updated_at, label=excluded.label",
+            "run_id=excluded.run_id, updated_at=excluded.updated_at, label=excluded.label, "
+            "permanent_mode=excluded.permanent_mode, permanent_cap=excluded.permanent_cap, permanent_label=excluded.permanent_label",
             (
                 constraint.unit_id,
                 constraint.workflow_id,
@@ -1547,6 +1590,9 @@ class PortfolioStore:
                 constraint.run_id,
                 constraint.updated_at.isoformat(),
                 constraint.label,
+                constraint.permanent_mode,
+                str(constraint.permanent_cap) if constraint.permanent_cap is not None else None,
+                constraint.permanent_label,
             ),
         )
 
@@ -1560,11 +1606,30 @@ class PortfolioStore:
         )
         return cursor.rowcount > 0
 
+    def expiring_unit_risk_dates(self, tx: ReadTx, today: date) -> dict[str, date]:
+        """
+        返回尚未完成跨日复位的单元及其上次有效交易日。
+        """
+        rows = _read_conn(tx).execute(
+            "SELECT unit_id, MAX(trading_date) FROM ("
+            "SELECT unit_id, trading_date FROM wb_unit_risk_override WHERE until_cleared=0 "
+            "UNION ALL SELECT unit_id, trading_date FROM wb_unit_risk_constraint "
+            "WHERE validity='trading_day' OR permanent_mode IS NOT NULL) WHERE trading_date!=? GROUP BY unit_id",
+            (today.isoformat(),),
+        )
+        return {str(uid): date.fromisoformat(str(day)) for uid, day in rows}
+
     def prune_expired_unit_risk_state(self, tx: WriteTx, today: date) -> None:
         """
         清除非当前交易日的人工覆写与仅当日有效的过期风控约束，保留持续有效约束。
         """
         day = today.isoformat()
         conn = _write_conn(tx)
-        conn.execute("DELETE FROM wb_unit_risk_override WHERE trading_date!=?", (day,))
+        conn.execute("DELETE FROM wb_unit_risk_override WHERE trading_date!=? AND until_cleared=0", (day,))
         conn.execute("DELETE FROM wb_unit_risk_constraint WHERE validity='trading_day' AND trading_date!=?", (day,))
+        conn.execute(
+            "UPDATE wb_unit_risk_constraint SET trading_mode=permanent_mode, total_position_pct=permanent_cap, "
+            "label=permanent_label, permanent_mode=NULL, permanent_cap=NULL, permanent_label='' "
+            "WHERE permanent_mode IS NOT NULL AND trading_date!=?",
+            (day,),
+        )

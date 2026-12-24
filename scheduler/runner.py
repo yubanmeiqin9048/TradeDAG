@@ -15,6 +15,7 @@ from typing import Any, Literal
 
 from contracts.common import BEIJING, PositionKey, Problem, Rejected, Security
 from contracts.data import Stamp
+from contracts.dry_run import DryRunEventSample
 from contracts.execution import Batch, Intent
 from contracts.formulas import ConstantValue, Dependencies, FormulaOutputValue, FormulaSnapshot, SetStatSummary
 from contracts.ledger import UnitRiskChange, UnitRiskConstraint, merge_unit_risk_constraints
@@ -348,6 +349,34 @@ def _merge_computed_values(
     for cv in extra:
         merged[(cv.source_node_id, cv.name)] = cv
     return tuple(merged[key] for key in sorted(merged))
+
+
+def _collect_start_context(
+    step: Step,
+    states: dict[str, NodeResult],
+    start_scalars: dict[tuple[str, str], tuple[ComputedValue, ...]],
+    order_events: dict[tuple[str, str], OrderEventFacts],
+    risk_events: dict[tuple[str, str], UnitRiskEventFacts],
+    event: EntryEvent | DryRunEventSample | None,
+) -> tuple[tuple[ComputedValue, ...], OrderEventFacts | None, UnitRiskEventFacts | None]:
+    scalars: tuple[ComputedValue, ...] = ()
+    order_event = None
+    unit_risk_event = None
+    for inp in step.start_inputs:
+        upstream = states.get(inp.source_node_id)
+        if upstream is None:
+            if event is not None:
+                order_event = order_event or event.order_event
+                unit_risk_event = unit_risk_event or event.unit_risk_event
+            continue
+        status = next((port.status for port in upstream.ports if port.port_id == inp.source_port_id), upstream.status)
+        if status not in ("succeeded", "partial"):
+            continue
+        key = (inp.source_node_id, inp.source_port_id)
+        scalars = _merge_computed_values(scalars, start_scalars.get(key, ()))
+        order_event = order_event or order_events.get(key)
+        unit_risk_event = unit_risk_event or risk_events.get(key)
+    return scalars, order_event, unit_risk_event
 
 
 def _upstream_control_action(
@@ -1081,26 +1110,9 @@ class Round:
     def _collect_start_context(
         self, s: Step
     ) -> tuple[tuple[ComputedValue, ...], OrderEventFacts | None, UnitRiskEventFacts | None]:
-        scalars: tuple[ComputedValue, ...] = ()
-        order_event: OrderEventFacts | None = None
-        unit_risk_event: UnitRiskEventFacts | None = None
-        for inp in s.start_inputs:
-            if inp.source_node_id in self.states:
-                if self._port_status(inp.source_node_id, inp.source_port_id) not in ("succeeded", "partial"):
-                    continue
-                scalars = _merge_computed_values(
-                    scalars, self._start_scalars.get((inp.source_node_id, inp.source_port_id), ())
-                )
-                if order_event is None:
-                    order_event = self._start_order_events.get((inp.source_node_id, inp.source_port_id))
-                if unit_risk_event is None:
-                    unit_risk_event = self._start_unit_risk_events.get((inp.source_node_id, inp.source_port_id))
-            elif self.event is not None:
-                if order_event is None and self.event.order_event is not None:
-                    order_event = self.event.order_event
-                if unit_risk_event is None and self.event.unit_risk_event is not None:
-                    unit_risk_event = self.event.unit_risk_event
-        return scalars, order_event, unit_risk_event
+        return _collect_start_context(
+            s, self.states, self._start_scalars, self._start_order_events, self._start_unit_risk_events, self.event
+        )
 
     def _execute_node(
         self,
@@ -1888,6 +1900,7 @@ class Round:
                     perms = None
 
             to_apply: dict[str, UnitRiskConstraint] = {}
+            targets = svc.current_unit_risk_targets(tx, r.workflow_id, r.entry_id) if perms is not None else frozenset()
             for uid, merged in merged_by_unit.items():
                 unit = units.get(uid)
                 if unit is None:
@@ -1896,6 +1909,9 @@ class Round:
                 if perms is None:
                     msg = deferred_problem.message if deferred_problem is not None else "当前入口暂不可写入风控约束"
                     final_outcome_by_unit[uid] = ("preview", False, msg)
+                    continue
+                if uid not in targets:
+                    final_outcome_by_unit[uid] = ("preview", False, "最新修订已移除该入口的控仓目标")
                     continue
                 if not perms.allows(unit.environment):
                     env_name = "实盘" if unit.environment == "live" else "模拟"
@@ -1918,7 +1934,7 @@ class Round:
                         final_outcome_by_unit[uid] = (
                             "locked",
                             True,
-                            "当日人工锁定生效，未覆盖人工设定；已记录最新约束供解除锁定后生效",
+                            "人工锁定生效，未覆盖人工设定；已记录最新约束供解除锁定后生效",
                         )
                     else:
                         final_outcome_by_unit[uid] = ("applied", True, None)

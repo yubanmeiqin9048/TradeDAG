@@ -445,7 +445,7 @@ class BatchTrialRequest(Form):
     mode: Literal["security", "holding", "collection"] = Field(
         description="试算范围：security 单股、holding 单份持仓、collection 当前集合"
     )
-    security: Security | None = Field(default=None, description="单股试算目标证券或参考指数")
+    security: Security | None = Field(default=None, description="单股试算目标证券或参考指数；纯市场广度公式可省略")
     position: PositionKey | None = Field(default=None, description="单份持仓试算目标（交易单元 + 证券）")
     securities: tuple[Security, ...] = Field(default=(), description="集合试算显式指定的证券列表")
     positions: tuple[PositionKey, ...] = Field(default=(), description="集合试算显式指定的持仓列表")

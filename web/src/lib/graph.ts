@@ -256,6 +256,7 @@ export function resolveDefinitionInputRequirement(
   }
   const usesEventFields = reqs.some((r) => r.uses_event_fields);
   const usesPositionFields = reqs.some((r) => r.uses_position_fields);
+  const breadthOnly = reqs.every((r) => r.breadth_only);
   const minimumBars = reqs.reduce((acc, r) => Math.max(acc, r.minimum_bars), 0);
   if (reqs.some((r) => r.mode === "closed_day")) {
     return {
@@ -270,6 +271,7 @@ export function resolveDefinitionInputRequirement(
   if (reqs.some((r) => r.mode === "kline")) {
     return {
       mode: "kline",
+      breadth_only: breadthOnly,
       uses_history: reqs.some((r) => r.uses_history),
       uses_event_fields: usesEventFields,
       uses_dragon_board: false,
@@ -279,6 +281,7 @@ export function resolveDefinitionInputRequirement(
   }
   return {
     mode: "none",
+    breadth_only: breadthOnly,
     uses_history: false,
     uses_event_fields: false,
     uses_dragon_board: false,

@@ -35,7 +35,7 @@ from contracts.workflows import (
     WatchlistNode,
 )
 from factors.service import FormulaService
-from factors.validation import compile_expression, select, validate_definition
+from factors.validation import compile_expression, dependencies, select, validate_definition
 from scheduler.calculation import (
     Evidence,
     RoundCache,
@@ -48,7 +48,12 @@ from scheduler.calculation import (
     global_control_member,
 )
 from scheduler.collections import combine, order_key
-from scheduler.fields import BUILTIN_EXPRESSION_FIELD_MAP, MARKET_BREADTH_FIELDS_BY_NAME, MARKET_FIELDS_BY_NAME
+from scheduler.fields import (
+    BUILTIN_EXPRESSION_FIELD_MAP,
+    MARKET_BREADTH_FIELDS_BY_NAME,
+    MARKET_FIELDS_BY_NAME,
+    is_breadth_only_deps,
+)
 from scheduler.graph import DEFAULT_EXPRESSION_INPUT_SPEC, uses
 from scheduler.runner import PinnedServiceView, pin_providers
 from scheduler.service import WorkflowService
@@ -455,6 +460,17 @@ def _collect_item_inputs(
     return snapshot
 
 
+def _is_breadth_trial(definition: Definition | None, use: FormulaUse | None, spec: ValueSpec | None) -> bool:
+    if definition is not None and use is not None:
+        deps = dependencies(select(definition, use))
+        return is_breadth_only_deps(deps) and not deps.dynamic_parameters
+    if isinstance(spec, ExpressionValue):
+        return is_breadth_only_deps(
+            compile_expression(spec.text, spec.input_spec or DEFAULT_EXPRESSION_INPUT_SPEC).deps
+        )
+    return isinstance(spec, FieldRefValue) and spec.namespace == "market_breadth"
+
+
 def run_batch_trial(
     formulas: FormulaService,
     workflows: WorkflowService | None,
@@ -534,12 +550,14 @@ def _run_batch_trial_pinned(
     evidence = Evidence(deadline)
     cache = RoundCache()
 
-    if mode == "security":
-        if security is None:
+    if mode == "security" and security is None:
+        if not _is_breadth_trial(definition, use, value_spec or expression):
             raise Rejected(Problem("invalid", "单股试算须指定证券或参考指数", field="security"))
+        members: tuple[Member, ...] = (global_control_member(),)
+    elif mode == "security" and security is not None:
         if not is_market_reference(security):
             raise Rejected(Problem("unsupported", "不支持该证券市场或品种。", subject=security))
-        members: tuple[Member, ...] = (
+        members = (
             Member(security, (), {}, (), None, None, None, None).with_name(
                 security.name or market.cached_name(security)
             ),

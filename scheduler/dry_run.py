@@ -99,6 +99,7 @@ from scheduler.graph import Step, entry_scopes, uses
 from scheduler.runner import (
     PinnedServiceView,
     PortDelivery,
+    _collect_start_context,
     _input_total,
     _merge_computed_values,
     _trade_intents,
@@ -1090,28 +1091,14 @@ class _DryRunExecutor:
     def _collect_start_context(
         self, s: Step
     ) -> tuple[tuple[ComputedValue, ...], OrderEventFacts | None, UnitRiskEventFacts | None]:
-        scalars: tuple[ComputedValue, ...] = ()
-        order_event: OrderEventFacts | None = None
-        unit_risk_event: UnitRiskEventFacts | None = None
-        for inp in s.start_inputs:
-            if inp.source_node_id in self._states:
-                up = self._states[inp.source_node_id]
-                ps = next((p.status for p in up.ports if p.port_id == inp.source_port_id), up.status)
-                if ps not in ("succeeded", "partial"):
-                    continue
-                scalars = _merge_computed_values(
-                    scalars, self._start_scalars.get((inp.source_node_id, inp.source_port_id), ())
-                )
-                if order_event is None:
-                    order_event = self._start_order_events.get((inp.source_node_id, inp.source_port_id))
-                if unit_risk_event is None:
-                    unit_risk_event = self._start_unit_risk_events.get((inp.source_node_id, inp.source_port_id))
-            elif self.event_sample is not None:
-                if order_event is None and self.event_sample.order_event is not None:
-                    order_event = self.event_sample.order_event
-                if unit_risk_event is None and self.event_sample.unit_risk_event is not None:
-                    unit_risk_event = self.event_sample.unit_risk_event
-        return scalars, order_event, unit_risk_event
+        return _collect_start_context(
+            s,
+            self._states,
+            self._start_scalars,
+            self._start_order_events,
+            self._start_unit_risk_events,
+            self.event_sample,
+        )
 
     def _run_step(
         self,

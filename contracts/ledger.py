@@ -5,7 +5,7 @@ P05 资产归属与账本合同。账户快照是外部证据而非单元余额�
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING, Annotated, Literal, Protocol
@@ -123,7 +123,7 @@ class UnitConfig:
 @dataclass(frozen=True)
 class UnitManualRiskOverride:
     """
-    盘中人工风控覆写记录；仅在 trading_date 等于当前北京交易日时生效，locked_today 为真时屏蔽自动控仓覆盖。
+    盘中人工风控覆写当日有效；模拟重置产生的暂停锁定持续至用户主动恢复。
     """
 
     trading_mode: Annotated[TradingMode | None, Field(description="人工设定的交易模式；为空表示沿用日初默认交易模式")]
@@ -135,6 +135,7 @@ class UnitManualRiskOverride:
     locked_today: Annotated[bool, Field(description="是否锁定至当日收盘；锁定时屏蔽自动控仓写入")]
     updated_at: Annotated[datetime, Field(description="最近一次人工修改时间")]
     note: Annotated[str, Field(description="人工修改备注说明")] = ""
+    until_cleared: Annotated[bool, Field(description="是否持续锁定至人工解除或重新设定")] = field(default_factory=bool)
 
 
 @dataclass(frozen=True)
@@ -156,6 +157,9 @@ class UnitRiskConstraint:
     run_id: Annotated[str | None, Field(description="产生本次约束的工作流轮次身份")]
     updated_at: Annotated[datetime, Field(description="约束更新时间")]
     label: Annotated[str, Field(description="面向用户的来源说明或标签")] = ""
+    permanent_mode: Annotated[TradingMode | None, Field(description="混合有效期约束次日起保留的模式")] = None
+    permanent_cap: Annotated[Decimal | None, Field(description="混合有效期约束次日起保留的上限")] = None
+    permanent_label: Annotated[str, Field(description="混合有效期约束次日起保留的标签")] = field(default_factory=str)
 
 
 @dataclass(frozen=True)
@@ -178,7 +182,7 @@ class UnitRiskChange:
 def merge_unit_risk_constraints(constraints: Sequence[UnitRiskConstraint]) -> UnitRiskConstraint:
     """
     将同一触发入口（unit_id, workflow_id, entry_id）在单轮并行激活的多条控仓约束取严合并为一条。
-    模式按暂停委托 > 只减不增 > 允许买卖，总仓位上限取非空最小值，有效期若任一为持续有效则取持续有效。
+    模式取最严，总仓位上限取非空最小值；混合有效期时另存次日起仍有效的合成结果。
     """
     if not constraints:
         raise ValueError("待合并的风控约束不能为空")
@@ -186,9 +190,8 @@ def merge_unit_risk_constraints(constraints: Sequence[UnitRiskConstraint]) -> Un
     mode = strictest_trading_mode(c.trading_mode for c in constraints)
     caps = [c.total_position_pct for c in constraints if c.total_position_pct is not None]
     cap = min(caps) if caps else None
-    validity: RiskConstraintValidity = (
-        "permanent" if any(c.validity == "permanent" for c in constraints) else "trading_day"
-    )
+    permanent = [c for c in constraints if c.validity == "permanent"]
+    remaining = merge_unit_risk_constraints(permanent) if 0 < len(permanent) < len(constraints) else None
     labels = tuple(dict.fromkeys(c.label.strip() for c in constraints if c.label.strip()))
     return UnitRiskConstraint(
         unit_id=first.unit_id,
@@ -196,11 +199,14 @@ def merge_unit_risk_constraints(constraints: Sequence[UnitRiskConstraint]) -> Un
         entry_id=first.entry_id,
         trading_mode=mode,
         total_position_pct=cap,
-        validity=validity,
+        validity="permanent" if permanent else "trading_day",
         trading_date=first.trading_date,
         run_id=first.run_id,
         updated_at=max(c.updated_at for c in constraints),
         label="；".join(labels),
+        permanent_mode=remaining.trading_mode if remaining else None,
+        permanent_cap=remaining.total_position_pct if remaining else None,
+        permanent_label=remaining.label if remaining else "",
     )
 
 
@@ -245,15 +251,24 @@ def synthesize_unit_risk(
     default_cap = (
         hard_cap if config.default_total_position_pct is None else min(hard_cap, config.default_total_position_pct)
     )
-    active_constraints = tuple(c for c in constraints if c.validity == "permanent" or c.trading_date == today)
-    active_override = override if override is not None and override.trading_date == today else None
+    active_constraints = tuple(
+        replace(
+            constraint,
+            trading_mode=constraint.permanent_mode,
+            total_position_pct=constraint.permanent_cap,
+            label=constraint.permanent_label,
+            permanent_mode=None,
+            permanent_cap=None,
+            permanent_label="",
+        )
+        if constraint.trading_date != today and constraint.permanent_mode is not None
+        else constraint
+        for constraint in constraints
+        if constraint.validity == "permanent" or constraint.trading_date == today
+    )
+    active_override = override if override and (override.until_cleared or override.trading_date == today) else None
 
-    if active_override is not None and active_override.locked_today:
-        mode = active_override.trading_mode or config.default_trading_mode
-        raw_cap = active_override.total_position_pct if active_override.total_position_pct is not None else default_cap
-        return mode, min(hard_cap, raw_cap), active_override, active_constraints
-
-    if active_constraints:
+    if active_constraints and not (active_override and active_override.locked_today):
         mode = strictest_trading_mode(c.trading_mode for c in active_constraints)
         explicit_caps = [c.total_position_pct for c in active_constraints if c.total_position_pct is not None]
         cap = min(hard_cap, *explicit_caps) if explicit_caps else default_cap
@@ -264,7 +279,7 @@ def synthesize_unit_risk(
         raw_cap = active_override.total_position_pct if active_override.total_position_pct is not None else default_cap
         return mode, min(hard_cap, raw_cap), active_override, active_constraints
 
-    return config.default_trading_mode, min(hard_cap, default_cap), None, ()
+    return config.default_trading_mode, default_cap, None, ()
 
 
 def compute_unit_risk_metrics(
@@ -759,6 +774,8 @@ class UnitRiskLedger(Ledger, Protocol):
         *,
         on_committed: Callable[[UnitRiskChange], None] | None = None,
     ) -> None: ...
+
+    def rollover_unit_risk_in_tx(self, tx: WriteTx, today: date) -> list[UnitRiskChange]: ...
 
     def apply_entry_unit_risk_constraints_in_tx(
         self,

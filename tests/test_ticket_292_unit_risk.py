@@ -1048,6 +1048,105 @@ def test_http_unit_risk_dry_run_isolation_projection_and_entry_delete_cleanup(tm
         assert cleaned["risk_constraints"] == []
 
 
+def test_parallel_daily_and_permanent_constraints_keep_only_permanent_terms_next_day(tmp_path) -> None:
+    from tests.test_trading_journeys import Scene
+
+    with Scene(tmp_path).open() as scene:
+        uid = scene.call(
+            "POST",
+            "units",
+            {
+                "name": "混合期限",
+                "environment": "simulated",
+                "max_holdings": 5,
+                "initial_cash": "100000",
+            },
+        )["unit_id"]
+        workflow = scene.graph(
+            {
+                "daily": {
+                    "kind": "unit_risk",
+                    "unit_ids": [uid],
+                    "trading_mode": "paused",
+                    "validity": "trading_day",
+                    "total_position_pct": {"kind": "constant", "value": 0.2, "unit": "percent"},
+                    "label": "临时",
+                },
+                "long": {
+                    "kind": "unit_risk",
+                    "unit_ids": [uid],
+                    "trading_mode": "reduce_only",
+                    "validity": "permanent",
+                    "total_position_pct": {"kind": "constant", "value": 0.7, "unit": "percent"},
+                    "label": "长期",
+                },
+            },
+            [],
+            entries={"entry": ["daily", "long"]},
+        )
+        scene.run(*workflow, advance_clock=False)
+        current = scene.call("GET", f"units/{uid}")
+        assert len(current["risk_constraints"]) == 1
+        assert current["effective_trading_mode"] == "paused"
+        assert D(current["effective_total_position_pct"]) == D("0.2")
+        scene.advance(scene.clock.now() + timedelta(days=1))
+        next_day = scene.call("GET", f"units/{uid}")
+        (remaining,) = next_day["risk_constraints"]
+        assert remaining["label"] == "长期"
+        assert next_day["effective_trading_mode"] == "reduce_only"
+        assert D(next_day["effective_total_position_pct"]) == D("0.7")
+
+
+def test_running_revision_only_writes_targets_still_covered_by_current_entry(tmp_path, monkeypatch) -> None:
+    from threading import Event
+
+    from tests.test_trading_journeys import Scene, source
+
+    with Scene(tmp_path).open() as scene:
+        removed, retained = [
+            scene.call(
+                "POST",
+                "units",
+                {
+                    "name": name,
+                    "environment": "simulated",
+                    "max_holdings": 5,
+                    "initial_cash": "100000",
+                },
+            )["unit_id"]
+            for name in ("移除", "保留")
+        ]
+        wid, revision = scene.graph(
+            {
+                "source": source("morning_star"),
+                "risk": {"kind": "unit_risk", "unit_ids": [removed, retained], "trading_mode": "paused"},
+            },
+            [],
+            entries={"entry": ["source", "risk"]},
+        )
+        graph = scene.call("GET", f"workflows/{wid}/revisions/{revision}")["graph"]
+        next(node for node in graph["nodes"] if node["node_id"] == "risk")["config"]["unit_ids"] = [retained]
+        reading, release = Event(), Event()
+        original = scene.source
+
+        def delayed_source(*args, **kwargs):
+            reading.set()
+            assert release.wait(10), "未完成修订保存"
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(scene, "source", delayed_source)
+        run_id = scene.run(wid, revision, wait=False)
+        try:
+            assert reading.wait(5), scene.call("GET", f"runs/{run_id}")
+            scene.call("POST", f"workflows/{wid}/revisions", {"expected_revision_id": revision, "graph": graph})
+        finally:
+            release.set()
+        scene.wait_run(run_id, advance_clock=False)
+        assert scene.call("GET", f"units/{removed}")["risk_constraints"] == []
+        (constraint,) = scene.call("GET", f"units/{retained}")["risk_constraints"]
+        assert constraint["run_id"] == run_id
+
+
 def test_http_unit_risk_does_not_commit_when_sibling_source_fails(tmp_path, monkeypatch) -> None:
     from contracts.common import Problem, Rejected
     from tests.test_trading_journeys import Scene

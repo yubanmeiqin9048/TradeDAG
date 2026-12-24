@@ -119,8 +119,8 @@ def test_synthesize_unit_risk_defaults_constraints_locking_and_cross_day() -> No
     assert (mode, cap, ov, cons) == ("reduce_only", D("0.50"), None, ())
 
 
-def test_portfolio_store_risk_tables_v22_and_change_topics() -> None:
-    assert SCHEMA_VERSION == 22
+def test_portfolio_store_risk_tables_v23_and_change_topics() -> None:
+    assert SCHEMA_VERSION == 23
     topics: list[tuple[ChangeTopic, ...]] = []
     uow = MemoryUnitOfWork(on_change=topics.append)
     store = PortfolioStore()

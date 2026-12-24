@@ -73,6 +73,9 @@ class FormulaInputRequirement:
     uses_dragon_board: Annotated[bool, Field(description="是否依赖龙虎榜上榜事件（最多回看 60 日）")] = False
     uses_position_fields: Annotated[bool, Field(description="是否依赖持仓字段")] = False
     minimum_bars: Annotated[int, Field(ge=0, description="默认参数下所需的最低 K 线或事件回看根数")] = 0
+    breadth_only: Annotated[bool, Field(description="是否仅依赖市场广度，可不指定证券试算")] = field(
+        default_factory=bool
+    )
 
 
 @dataclass(frozen=True)

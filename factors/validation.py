@@ -246,6 +246,12 @@ def _requirement_for_root(root: Expr, info: dict[Expr, tuple[str, int, bool]]) -
         uses_dragon_board=uses_dragon_board,
         uses_position_fields=uses_position_fields,
         minimum_bars=bars,
+        breadth_only=bool(ops.intersection(BREADTH_FIELDS))
+        and not uses_stock
+        and not uses_position_fields
+        and not ops.intersection(CURRENT)
+        and not ops.intersection(FACTS)
+        and not any(op.partition(":")[0] in TEXT_FUNCTIONS for op in ops),
     )
 
 
@@ -270,6 +276,7 @@ def enrich_definition(definition: Definition) -> Definition:
         uses_dragon_board=uses_dragon_board,
         uses_position_fields=uses_position_fields,
         minimum_bars=max((r.minimum_bars for r in all_reqs), default=0),
+        breadth_only=bool(all_reqs) and all(req.breadth_only for req in all_reqs),
     )
     enriched_outputs = tuple(
         replace(out, input_requirement=per_output.get(out.name, FormulaInputRequirement()))
@@ -428,7 +435,9 @@ def _select(
     event_days = min_bars if event_fields - {"dragon_board"} else 0
     variable_fields = tuple(sorted(op.removeprefix("VAR:") for op in ops if op.startswith("VAR:")))
     dynamic_parameters = tuple(sorted(op.removeprefix("PARAM:") for op in ops if op.startswith("PARAM:")))
-    uses_stock_ops = bool(ops & {"BARSCOUNT", "BARSLASTCOUNT"}) or any(op.startswith("CODELIKE:") for op in ops)
+    uses_stock_ops = (uses_stock and bool(ops & {"BARSCOUNT", "BARSLASTCOUNT"})) or any(
+        op.startswith("CODELIKE:") for op in ops
+    )
     has_member_data = bool(
         hist
         or cur

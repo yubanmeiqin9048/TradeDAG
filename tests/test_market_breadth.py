@@ -818,6 +818,7 @@ def test_http_api_breadth_catalog_validate_and_trial_e2e(tmp_path: Path) -> None
         )
         assert val_res["valid"] is True
         assert val_res["input_requirement"]["minimum_bars"] == 3
+        assert val_res["input_requirement"]["breadth_only"] is True
 
         market_cap = s.market_capability
         market_cap.calls.clear()
@@ -844,7 +845,6 @@ def test_http_api_breadth_catalog_validate_and_trial_e2e(tmp_path: Path) -> None
             "formulas/trial-batch",
             {
                 "mode": "security",
-                "security": {"market": "SH", "code": "000001"},
                 "definition": {
                     "formula_id": "b_live",
                     "name": "实时广度",
@@ -870,7 +870,6 @@ def test_http_api_breadth_catalog_validate_and_trial_e2e(tmp_path: Path) -> None
             "formulas/trial-batch",
             {
                 "mode": "security",
-                "security": {"market": "SH", "code": "000001"},
                 "expression": {"kind": "expression", "text": "全市场封板率"},
             },
         )
@@ -882,7 +881,6 @@ def test_http_api_breadth_catalog_validate_and_trial_e2e(tmp_path: Path) -> None
             "formulas/trial-batch",
             {
                 "mode": "security",
-                "security": {"market": "SH", "code": "000001"},
                 "value_spec": {"kind": "field", "namespace": "market_breadth", "field": "limit_up_count"},
             },
         )
@@ -895,7 +893,6 @@ def test_http_api_breadth_catalog_validate_and_trial_e2e(tmp_path: Path) -> None
             "formulas/trial-batch",
             {
                 "mode": "security",
-                "security": {"market": "SH", "code": "000001"},
                 "definition": {
                     "formula_id": "b_hist",
                     "name": "历史广度均额",

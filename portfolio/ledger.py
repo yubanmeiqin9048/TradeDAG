@@ -117,6 +117,11 @@ class WorkbenchLedger(ExternalSettlement):
         """
         按稳定顺序返回单元；空筛选表示账户内全部单元，可按交易环境过滤。
         """
+        return self._units_at(tx, unit_ids, self.clock.now().astimezone(BEIJING).date(), environment)
+
+    def _units_at(
+        self, tx: ReadTx, unit_ids: tuple[str, ...], today: date, environment: TradingEnvironment | None = None
+    ) -> tuple[Unit, ...]:
         records = self.store.list_units(tx, unit_ids, environment=environment)
         if not records:
             return ()
@@ -126,7 +131,6 @@ class WorkbenchLedger(ExternalSettlement):
         blockers = self.store.list_unit_differences(tx)
         overrides = self.store.list_unit_risk_overrides(tx, scoped_ids)
         constraints = self.store.list_unit_risk_constraints(tx, scoped_ids)
-        today = self.clock.now().astimezone(BEIJING).date()
         for lot in self.lots(tx, scoped_ids):
             holdings[lot.position.unit_id].add(lot.position.security)
         for r in self.store.list_active_unit_reservations(tx, scoped_ids):
@@ -328,7 +332,7 @@ class WorkbenchLedger(ExternalSettlement):
 
     def reset_simulation(self, unit_id: str, cycle_id: str, initial_cash: Decimal) -> Unit:
         """
-        同一事务内结束本单元的旧周期并开启空仓新周期，同时写入当日锁定的暂停委托人工覆写。
+        同一事务内结束本单元的旧周期并开启空仓新周期，同时暂停委托直至人工恢复。
         """
         with self.uow.write() as tx:
             unit = self._simulation(tx, unit_id, cycle_id)
@@ -341,13 +345,37 @@ class WorkbenchLedger(ExternalSettlement):
                     self.release_remainder(tx, reservation.order_id)
             self.store.end_cycle(tx, cycle_id, at, unit.cash)
             self.store.start_cycle(tx, unit_id, uuid4().hex, at, initial_cash)
-            self.store.prune_expired_unit_risk_state(tx, today)
+            changes = self.rollover_unit_risk_in_tx(tx, today)
             self.store.save_unit_risk_override(
                 tx,
                 unit_id,
-                UnitManualRiskOverride("paused", None, today, True, at, _SIM_RESET_PAUSE_NOTE),
+                UnitManualRiskOverride("paused", None, today, True, at, _SIM_RESET_PAUSE_NOTE, until_cleared=True),
             )
-            return self.get_unit(tx, unit_id)
+            updated = self.get_unit(tx, unit_id)
+            change = self._notify_risk_change(tx, unit, updated)
+        self.emit_unit_risk_changes(changes)
+        self._emit_risk_committed(change)
+        return updated
+
+    def rollover_unit_risk_in_tx(self, tx: WriteTx, today: date) -> list[UnitRiskChange]:
+        """
+        原子结转过期约束和人工覆写；清理记录与计划失效、事件入队共同提交，重复调用不再通知。
+        """
+        expiring = self.store.expiring_unit_risk_dates(tx, today)
+        if not expiring:
+            return []
+        previous = {
+            unit.unit_id: unit
+            for day in set(expiring.values())
+            for unit in self._units_at(tx, tuple(uid for uid, prior in expiring.items() if prior == day), day)
+        }
+        self.store.prune_expired_unit_risk_state(tx, today)
+        changes = []
+        for unit in self._units_at(tx, tuple(expiring), today):
+            change = self._notify_risk_change(tx, previous[unit.unit_id], unit)
+            if change is not None:
+                changes.append(change)
+        return changes
 
     def _invalidate_for_mode_change(
         self,
@@ -432,7 +460,7 @@ class WorkbenchLedger(ExternalSettlement):
                 raise Rejected(Problem("blocked", "已归档单元不能修改风控状态"))
             at = self.clock.now()
             today = at.astimezone(BEIJING).date()
-            self.store.prune_expired_unit_risk_state(tx, today)
+            changes = self.rollover_unit_risk_in_tx(tx, today)
             self.store.save_unit_risk_override(
                 tx,
                 unit_id,
@@ -440,6 +468,7 @@ class WorkbenchLedger(ExternalSettlement):
             )
             updated = self.get_unit(tx, unit_id)
             change = self._notify_risk_change(tx, unit, updated)
+        self.emit_unit_risk_changes(changes)
         self._emit_risk_committed(change)
         return updated
 
@@ -451,10 +480,11 @@ class WorkbenchLedger(ExternalSettlement):
         with self.uow.write() as tx:
             previous = self.get_unit(tx, unit_id)
             today = self.clock.now().astimezone(BEIJING).date()
-            self.store.prune_expired_unit_risk_state(tx, today)
+            changes = self.rollover_unit_risk_in_tx(tx, today)
             self.store.delete_unit_risk_override(tx, unit_id)
             updated = self.get_unit(tx, unit_id)
             change = self._notify_risk_change(tx, previous, updated)
+        self.emit_unit_risk_changes(changes)
         self._emit_risk_committed(change)
         return updated
 
@@ -466,10 +496,11 @@ class WorkbenchLedger(ExternalSettlement):
         with self.uow.write() as tx:
             previous = self.get_unit(tx, unit_id)
             today = self.clock.now().astimezone(BEIJING).date()
-            self.store.prune_expired_unit_risk_state(tx, today)
+            changes = self.rollover_unit_risk_in_tx(tx, today)
             self.store.delete_unit_risk_constraint(tx, unit_id, workflow_id, entry_id)
             updated = self.get_unit(tx, unit_id)
             change = self._notify_risk_change(tx, previous, updated)
+        self.emit_unit_risk_changes(changes)
         self._emit_risk_committed(change)
         return updated
 
@@ -489,7 +520,9 @@ class WorkbenchLedger(ExternalSettlement):
         if not constraints:
             return {}
         today = self.clock.now().astimezone(BEIJING).date()
-        self.store.prune_expired_unit_risk_state(tx, today)
+        changes = self.rollover_unit_risk_in_tx(tx, today)
+        if out_changes is not None:
+            out_changes.extend(changes)
         transitions: dict[str, tuple[Unit, Unit]] = {}
         for uid, constraint in constraints.items():
             previous = self.get_unit(tx, uid)
@@ -515,7 +548,9 @@ class WorkbenchLedger(ExternalSettlement):
         在同一写事务内清理工作流不再覆盖的 `(unit_id, entry_id)` 残留约束并重算受影响单元生效风控状态。
         """
         today = self.clock.now().astimezone(BEIJING).date()
-        self.store.prune_expired_unit_risk_state(tx, today)
+        changes = self.rollover_unit_risk_in_tx(tx, today)
+        if out_changes is not None:
+            out_changes.extend(changes)
         existing = self.store.list_workflow_risk_constraints(tx, workflow_id)
         orphans = [c for c in existing if (c.unit_id, c.entry_id) not in keep_pairs]
         if not orphans:
@@ -573,9 +608,11 @@ class WorkbenchLedger(ExternalSettlement):
             unit = self.get_unit(tx, unit_id)
             if unit.archived or config.max_holdings < unit.occupied_holding_quota:
                 raise Rejected(Problem("blocked", "单元已归档或名额小于已有占用"))
+            changes = self.rollover_unit_risk_in_tx(tx, self.clock.now().astimezone(BEIJING).date())
             self.store.update_unit_config(tx, unit_id, config)
             updated = self.get_unit(tx, unit_id)
             change = self._notify_risk_change(tx, unit, updated)
+        self.emit_unit_risk_changes(changes)
         self._emit_risk_committed(change)
         return updated
 

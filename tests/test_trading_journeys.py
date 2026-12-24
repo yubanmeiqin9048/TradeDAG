@@ -8,7 +8,7 @@ from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
-from threading import Event
+from threading import Event, Lock
 from time import monotonic, sleep
 from uuid import uuid4
 
@@ -59,9 +59,14 @@ BASE = "http://127.0.0.1:9001"
 
 
 class Window(Control):
-    def send(self, request, gate):
-        self.contract = f"{len(self.commands) + 1:04d}"
-        return super().send(request, gate)
+    def __init__(self, clock: Clock) -> None:
+        super().__init__(clock)
+        self._command_lock = Lock()
+
+    def _send_command(self, command: str) -> str:
+        with self._command_lock:
+            self.commands.append(command)
+            return f"{len(self.commands):04d}"
 
 
 class OfflineMarketCapability(MarketCapability):

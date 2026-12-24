@@ -2821,7 +2821,7 @@ export interface components {
              * @enum {string}
              */
             mode: "security" | "holding" | "collection";
-            /** @description 单股试算目标证券或参考指数 */
+            /** @description 单股试算目标证券或参考指数；纯市场广度公式可省略 */
             security?: components["schemas"]["Security-Input"] | null;
             /** @description 单份持仓试算目标（交易单元 + 证券） */
             position?: components["schemas"]["PositionKey-Input"] | null;
@@ -4904,6 +4904,11 @@ export interface components {
              * @default 0
              */
             minimum_bars: number;
+            /**
+             * Breadth Only
+             * @description 是否仅依赖市场广度，可不指定证券试算
+             */
+            breadth_only?: boolean;
         };
         /**
          * FormulaKeywordItem
@@ -11992,7 +11997,7 @@ export interface components {
         };
         /**
          * UnitManualRiskOverride
-         * @description 盘中人工风控覆写记录；仅在 trading_date 等于当前北京交易日时生效，locked_today 为真时屏蔽自动控仓覆盖。
+         * @description 盘中人工风控覆写当日有效；模拟重置产生的暂停锁定持续至用户主动恢复。
          */
         UnitManualRiskOverride: {
             /** @description 人工设定的交易模式；为空表示沿用日初默认交易模式 */
@@ -12025,6 +12030,11 @@ export interface components {
              * @default
              */
             note: string;
+            /**
+             * Until Cleared
+             * @description 是否持续锁定至人工解除或重新设定
+             */
+            until_cleared?: boolean;
         };
         /**
          * UnitRiskAction
@@ -12141,6 +12151,18 @@ export interface components {
              * @default
              */
             label: string;
+            /** @description 混合有效期约束次日起保留的模式 */
+            permanent_mode?: components["schemas"]["TradingMode"] | null;
+            /**
+             * Permanent Cap
+             * @description 混合有效期约束次日起保留的上限
+             */
+            permanent_cap?: string | null;
+            /**
+             * Permanent Label
+             * @description 混合有效期约束次日起保留的标签
+             */
+            permanent_label?: string;
         };
         /** @enum {string} */
         UnitRiskEventChangeKind: "mode_tightened" | "cap_lowered" | "any_tightening";

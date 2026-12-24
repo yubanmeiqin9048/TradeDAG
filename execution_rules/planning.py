@@ -1617,6 +1617,8 @@ class Planner:
             else "交易单元已切入暂停委托模式，未发送计划已失效"
         )
         for p in self.store.list_unsent_plans(tx):
+            if p.position.unit_id == unit_id and p.deadline <= self.clock.now():
+                continue
             if p.position.unit_id != unit_id:
                 continue
             if side is not None and p.side != side:

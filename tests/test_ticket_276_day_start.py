@@ -47,7 +47,7 @@ def _open_ledger(db: WorkbenchDatabase, now: datetime) -> tuple[WorkbenchLedger,
 
 
 def test_day_start_baseline_persists_across_intraday_reopen_and_isolates_units_and_cycles(tmp_path: Path) -> None:
-    assert SCHEMA_VERSION == 22
+    assert SCHEMA_VERSION == 23
     root = tmp_path / "wb"
     db = replace(WorkbenchDatabase.initialize(root), synchronous="OFF")
     now = datetime(2026, 11, 23, 10, 5, tzinfo=BJ)

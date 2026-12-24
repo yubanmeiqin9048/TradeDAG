@@ -619,6 +619,24 @@ class WorkflowCommands:
             w = self._require_workflow(tx, wid)
             return self.store.discard_draft(tx, wid, w.revision_id, self.clock.now(), draft_version)
 
+    def current_unit_risk_targets(self, tx: ReadTx, wid: str, entry_id: str) -> frozenset[str]:
+        """
+        在写入约束的同一事务中按最新修订复核入口仍覆盖的目标单元。
+        """
+        workflow = self._require_workflow(tx, wid)
+        graph = self._require_revision(tx, wid, workflow.revision_id).graph
+        return frozenset(uid for uid, eid in self._unit_risk_pairs(graph, analyze(graph)) if eid == entry_id)
+
+    @staticmethod
+    def _unit_risk_pairs(graph: Graph, steps: tuple[Step, ...]) -> frozenset[tuple[str, str]]:
+        return frozenset(
+            (uid, eid)
+            for eid, (_, scope) in entry_scopes(graph, steps).items()
+            for step in scope
+            if isinstance(step.node.config, UnitRiskNode)
+            for uid in step.node.config.unit_ids
+        )
+
     def _reconcile_unit_risk_constraints(
         self,
         tx: WriteTx,
@@ -627,16 +645,7 @@ class WorkflowCommands:
         steps: tuple[Step, ...],
     ) -> list[UnitRiskChange]:
         changes: list[UnitRiskChange] = []
-        if graph is None:
-            self.ledger.reconcile_workflow_risk_constraints_in_tx(tx, wid, frozenset(), out_changes=changes)
-            return changes
-        keep_pairs = frozenset(
-            (uid, eid)
-            for eid, (_, scope) in entry_scopes(graph, steps).items()
-            for step in scope
-            if isinstance(step.node.config, UnitRiskNode)
-            for uid in step.node.config.unit_ids
-        )
+        keep_pairs = self._unit_risk_pairs(graph, steps) if graph is not None else frozenset()
         self.ledger.reconcile_workflow_risk_constraints_in_tx(tx, wid, keep_pairs, out_changes=changes)
         return changes
 

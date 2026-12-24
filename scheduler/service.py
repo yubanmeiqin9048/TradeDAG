@@ -87,9 +87,9 @@ def _compute_unit_risk_overweight(
     unit: Unit,
     positions: Sequence[Position],
     prices: Mapping[Security, Decimal],
-    cap: Decimal,
 ) -> tuple[Decimal | None, Decimal | None, Decimal | None]:
-    metrics = compute_unit_risk_metrics(replace(unit, effective_total_position_pct=cap), positions, prices)
+    cap = unit.effective_total_position_pct
+    metrics = compute_unit_risk_metrics(unit, positions, prices)
     if metrics.market_value is None or metrics.total_assets is None or metrics.overweight_pct is None:
         return None, None, None
     overweight_amount = max(_ZERO, metrics.market_value - metrics.total_assets * cap).quantize(
@@ -862,6 +862,8 @@ class WorkflowService(WorkflowCommands):
             if self._closed:
                 return
             with self.uow.write() as tx:
+                current = max(current, self.clock.now())
+                self.ledger.rollover_unit_risk_in_tx(tx, current.astimezone(BEIJING).date())
                 self.store.expire_queued_events(
                     tx,
                     now=current,
@@ -869,10 +871,10 @@ class WorkflowService(WorkflowCommands):
                     only_overdue=True,
                 )
                 queued = self.store.list_queued_events(tx)
-                dispatched_entries: set[tuple[str, str]] = set()
+                blocked_entries: set[tuple[str, str]] = set()
                 for evt in queued:
                     key = (evt.workflow_id, evt.entry_id)
-                    if key in dispatched_entries:
+                    if key in blocked_entries:
                         continue
                     wf = self.store.get_workflow(tx, evt.workflow_id)
                     entry = self.store.get_entry(tx, evt.workflow_id, evt.entry_id) if wf is not None else None
@@ -894,6 +896,7 @@ class WorkflowService(WorkflowCommands):
                         )
                         continue
                     if self.store.find_active_run_id(tx, evt.workflow_id, evt.entry_id) is not None:
+                        blocked_entries.add(key)
                         continue
                     if isinstance(entry.config.schedule, UnitRiskEventSchedule) and evt.unit_risk_event is not None:
                         ur = evt.unit_risk_event
@@ -913,9 +916,10 @@ class WorkflowService(WorkflowCommands):
                         positions = self.ledger.positions(tx, (ur.unit_id,))
                         held_secs = tuple(dict.fromkeys(p.position.security for p in positions if p.shares > 0))
                         if any(sec not in attempted_secs for sec in held_secs):
+                            blocked_entries.add(key)
                             continue
                         current_pct, overweight_pct, overweight_amount = _compute_unit_risk_overweight(
-                            unit_obj, positions, risk_prices, ur.new_total_position_pct
+                            unit_obj, positions, risk_prices
                         )
                         enriched_ur = replace(
                             ur,
@@ -927,6 +931,7 @@ class WorkflowService(WorkflowCommands):
                         if entry.config.schedule.only_when_overweight:
                             if overweight_pct is None:
                                 if any(sec in transient_failed_secs for sec in held_secs):
+                                    blocked_entries.add(key)
                                     continue
                                 self.store.update_entry_event(
                                     tx,
@@ -945,8 +950,8 @@ class WorkflowService(WorkflowCommands):
                                         evt,
                                         status="expired",
                                         reason=(
-                                            f"当前未超仓（当前总仓位 {current_pct} ≤ 新上限 "
-                                            f"{ur.new_total_position_pct}），跳过触发"
+                                            f"当前未超仓（当前总仓位 {current_pct} ≤ 生效上限 "
+                                            f"{unit_obj.effective_total_position_pct}），跳过触发"
                                         ),
                                         updated_at=current,
                                     ),
@@ -991,7 +996,7 @@ class WorkflowService(WorkflowCommands):
                         if runner is not None:
                             runner.release_pins()
                         raise
-                    dispatched_entries.add(key)
+                    blocked_entries.add(key)
                     pending.append(runner)
             for runner in pending:
                 self._start(runner)
@@ -1009,6 +1014,8 @@ class WorkflowService(WorkflowCommands):
             if self._last_tick is None or at > self._last_tick:
                 pending: list[Round] = []
                 with self.uow.write() as tx:
+                    if self._last_tick is None or at.date() != self._last_tick.date():
+                        self.ledger.rollover_unit_risk_in_tx(tx, at.date())
                     for run in self.store.list_active_runs(tx):
                         if now >= run.deadline:
                             self._end(tx, run, "timed_out")
@@ -1102,6 +1109,7 @@ class WorkflowService(WorkflowCommands):
                 reason="工作台重启，排队事件已失效不补发",
             )
             self._last_tick = now.astimezone(BEIJING).replace(microsecond=0)
+            self.ledger.rollover_unit_risk_in_tx(tx, self._last_tick.date())
 
     def close(self) -> None:
         """

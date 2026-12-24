@@ -215,26 +215,20 @@ def _wait_until(
     timeout: float = 10.0,
     message: str = "等待异步状态超时",
     wake=None,
-    describe=None,
+    describe,
 ) -> None:
     from time import monotonic, sleep
 
     deadline = monotonic() + timeout
-    last_state = None
     while monotonic() < deadline:
         if predicate():
             return
-        if describe is not None:
-            last_state = describe()
         if wake is not None:
             wake()
         sleep(0.02)
     if predicate():
         return
-    if describe is not None:
-        last_state = describe()
-    detail = f"{message}；最后状态：{last_state!r}" if describe is not None else message
-    raise AssertionError(detail)
+    raise AssertionError(f"{message}；最后状态：{describe()!r}")
 
 
 def _save_and_enable(s, wid: str, graph: dict, entry_ids: tuple[str, ...], *, sim_auth: bool = True) -> str:
@@ -262,6 +256,7 @@ def _trigger_and_wait(s, wid: str, entry_id: str, rev_id: str, key: str) -> dict
     _wait_until(
         lambda: s.call("GET", f"runs/{rid}")["status"] != "running",
         message=f"等待轮次 {rid} 结束超时",
+        describe=lambda: s.call("GET", f"runs/{rid}"),
         wake=s.wake_scheduler,
     )
     return s.call("GET", f"runs/{rid}")
@@ -422,6 +417,9 @@ def test_unit_risk_event_tightening_filters_masked_sources_and_overweight_gate(t
                 and s.call("GET", f"workflows/{wid_evt}/entries/e_mode/events")["items"][0]["status"] == "dispatched"
                 and s.call("GET", f"workflows/{wid_evt}/entries/e_cap_ow/events")["items"][0]["status"] == "dispatched"
             ),
+            describe=lambda: [
+                s.call("GET", f"workflows/{wid_evt}/entries/{eid}/events") for eid in ("e_mode", "e_cap_ow")
+            ],
             wake=s.wake_scheduler,
         )
         ev_cap = s.call("GET", f"workflows/{wid_evt}/entries/e_cap_ow/events")["items"][0]
@@ -515,7 +513,11 @@ def test_unit_risk_event_missing_valuation_skips_when_only_overweight(tmp_path, 
         _save_and_enable(s, wid_evt, graph_evt, ("e_ow",))
         s.call("PUT", f"units/{uid}/risk", {"total_position_pct": "0.50", "locked_today": False})
         _wait_until(
-            lambda: len(s.call("GET", f"workflows/{wid_evt}/entries/e_ow/events")["items"]) == 1,
+            lambda: any(
+                item["status"] == "expired"
+                for item in s.call("GET", f"workflows/{wid_evt}/entries/e_ow/events")["items"]
+            ),
+            describe=lambda: s.call("GET", f"workflows/{wid_evt}/entries/e_ow/events"),
             wake=s.wake_scheduler,
         )
         ev = s.call("GET", f"workflows/{wid_evt}/entries/e_ow/events")["items"][0]
@@ -583,6 +585,7 @@ def test_unit_risk_event_anti_loop_blocks_cyclic_entry_chain(tmp_path) -> None:
             lambda: any(
                 e["status"] == "loop_blocked" for e in s.call("GET", f"workflows/{wid}/entries/e_loop/events")["items"]
             ),
+            describe=lambda: s.call("GET", f"workflows/{wid}/entries/e_loop/events"),
             wake=s.wake_scheduler,
         )
         events = s.call("GET", f"workflows/{wid}/entries/e_loop/events")["items"]
@@ -662,7 +665,11 @@ def test_e2e_breadth_timing_tightens_invalidates_plans_rebalances_cancels_and_re
         }
         rev_open = _save_and_enable(s, wid_open, g_open, ("t_o",))
         _trigger_and_wait(s, wid_open, "t_o", rev_open, "open-buy-1")
-        _wait_until(lambda: s.call("GET", "orders")["total"] == 1, wake=s.wake_scheduler)
+        _wait_until(
+            lambda: s.call("GET", "orders")["total"] == 1,
+            wake=s.wake_scheduler,
+            describe=lambda: s.call("GET", "orders"),
+        )
         open_order_id = s.call("GET", "orders")["items"][0]["order_id"]
 
         wf_pend = s.call("POST", "workflows", {"name": "待确认买流"})
@@ -856,12 +863,14 @@ def test_e2e_breadth_timing_tightens_invalidates_plans_rebalances_cancels_and_re
                 e["status"] == "dispatched" and e["run_id"]
                 for e in s.call("GET", f"workflows/{wid_resp}/entries/e_risk/events")["items"]
             ),
+            describe=lambda: s.call("GET", f"workflows/{wid_resp}/entries/e_risk/events"),
             wake=s.wake_scheduler,
         )
         resp_ev = s.call("GET", f"workflows/{wid_resp}/entries/e_risk/events")["items"][0]
         resp_run_id = resp_ev["run_id"]
         _wait_until(
             lambda: s.call("GET", f"runs/{resp_run_id}")["status"] != "running",
+            describe=lambda: s.call("GET", f"runs/{resp_run_id}"),
             wake=s.wake_scheduler,
         )
 
@@ -945,6 +954,97 @@ def test_e2e_breadth_timing_tightens_invalidates_plans_rebalances_cancels_and_re
         assert len(reopened_buys) == 1
 
 
+def _risk_unit(scene, name: str, *, default_mode: str = "allow_all") -> dict:
+    return scene.call(
+        "POST",
+        "units",
+        {
+            "name": name,
+            "environment": "simulated",
+            "max_holdings": 5,
+            "default_trading_mode": default_mode,
+            "initial_cash": "100000",
+        },
+    )
+
+
+def _risk_listener(scene, unit_ids: list[str], *, overweight: bool = False) -> str:
+    workflow_id, _ = scene.graph(
+        {
+            "entry": {
+                "kind": "trigger",
+                "name": "监听收紧",
+                "schedule": {
+                    "mode": "unit_risk_event",
+                    "unit_ids": unit_ids,
+                    "change_kind": "any_tightening",
+                    "only_when_overweight": overweight,
+                },
+            },
+            "take": {"kind": "take", "count": 5},
+        },
+        [("entry", "take")],
+        entries={"entry": []},
+    )
+    return f"workflows/{workflow_id}/entries/entry/events"
+
+
+def test_rollover_and_reset_each_tighten_once_and_reset_waits_for_manual_release(tmp_path) -> None:
+    from tests.test_trading_journeys import Scene, trade
+
+    with Scene(tmp_path).open() as scene:
+        scene.advance(datetime(2026, 12, 23, 10, tzinfo=BEIJING))
+        unit = _risk_unit(scene, "默拒单元", default_mode="reduce_only")
+        uid = unit["unit_id"]
+        events = _risk_listener(scene, [uid])
+        scene.call("PUT", f"units/{uid}/risk", {"trading_mode": "allow_all"})
+        workflow = scene.graph(
+            {"sec": {"kind": "securities", "securities": [{"market": "SH", "code": "600001"}]}, "buy": trade(uid)},
+            [("sec", "buy")],
+            entries={"entry": ["sec"]},
+        )
+        scene.run(*workflow, advance_clock=False)
+        plan = scene.call("GET", "plans?status=pending")["items"][0]
+        scene.advance(scene.clock.now() + timedelta(days=1))
+        invalid = scene.call("GET", f"plans/{plan['plan_id']}")
+        assert invalid["status"] == "invalid"
+        (first,) = scene.call("GET", events)["items"]
+        assert first["unit_risk_event"]["previous_trading_mode"] == "allow_all"
+        assert first["unit_risk_event"]["new_trading_mode"] == "reduce_only"
+        scene.wait_run(first["run_id"], advance_clock=False)
+        scene.call("POST", f"units/{uid}/reset", {"cycle_id": unit["cycle_id"], "initial_cash": "5000"})
+        reset, previous = scene.call("GET", events)["items"]
+        assert previous["event_id"] == first["event_id"]
+        assert reset["unit_risk_event"]["new_trading_mode"] == "paused"
+        scene.wait_run(reset["run_id"], advance_clock=False)
+        scene.advance(scene.clock.now() + timedelta(days=1))
+        assert scene.call("GET", f"units/{uid}")["effective_trading_mode"] == "paused"
+        assert scene.call("GET", events)["total"] == 2
+        restored = scene.call("DELETE", f"units/{uid}/risk/override")
+        assert restored["effective_trading_mode"] == "reduce_only"
+
+
+def test_risk_event_expires_during_valuation(tmp_path, monkeypatch) -> None:
+    from tests.test_trading_journeys import Scene
+
+    with Scene(tmp_path).open() as scene:
+        unit = _risk_unit(scene, "行情耗时")
+        uid = unit["unit_id"]
+        _seed_holding(scene, unit, Security("SZ", "000002"), 6000, Decimal(10))
+        events = _risk_listener(scene, [uid])
+        original = scene.market_capability.quote_many
+
+        def slow_quotes(*args, **kwargs):
+            quotes = original(*args, **kwargs)
+            scene.clock.at += timedelta(seconds=301)
+            return quotes
+
+        monkeypatch.setattr(scene.market_capability, "quote_many", slow_quotes)
+        scene.call("PUT", f"units/{uid}/risk", {"total_position_pct": "0.3"})
+        (event,) = scene.call("GET", events)["items"]
+        assert event["status"] == "expired" and event["run_id"] is None
+
+
 def test_unit_risk_event_keeps_queued_on_transient_read_failure(tmp_path, monkeypatch) -> None:
     from contracts.common import Problem, Rejected
     from tests.test_trading_journeys import Scene
@@ -974,42 +1074,23 @@ def test_unit_risk_event_keeps_queued_on_transient_read_failure(tmp_path, monkey
 
         monkeypatch.setattr(s.market_capability, "quote_many", fail_transient)
 
-        wf_evt = s.call("POST", "workflows", {"name": "临时故障监听"})
-        wid_evt = wf_evt["workflow_id"]
-        graph_evt = {
-            "nodes": [
-                _node(
-                    "e_ow",
-                    {
-                        "kind": "trigger",
-                        "name": "仅超仓",
-                        "schedule": {
-                            "mode": "unit_risk_event",
-                            "unit_ids": [uid],
-                            "change_kind": "cap_lowered",
-                            "only_when_overweight": True,
-                        },
-                    },
-                ),
-                _node("tk", {"kind": "take", "count": 5}, x=180),
-            ],
-            "edges": [_edge_dict("e1", "e_ow", "out", "tk", "in")],
-        }
-        _save_and_enable(s, wid_evt, graph_evt, ("e_ow",))
+        other = _risk_unit(s, "空仓单元")["unit_id"]
+        events = _risk_listener(s, [uid, other], overweight=True)
         s.call("PUT", f"units/{uid}/risk", {"total_position_pct": "0.30", "locked_today": False})
-        s.http.app.state.workflows.dispatch_queued_events(s.clock.now())
-        items = s.call("GET", f"workflows/{wid_evt}/entries/e_ow/events")["items"]
-        assert len(items) == 1
-        assert items[0]["status"] == "queued"
+        s.call("PUT", f"units/{other}/risk", {"total_position_pct": "0.2"})
+        assert [event["status"] for event in s.call("GET", events)["items"]] == ["queued", "queued"]
+        s.call("PUT", f"units/{uid}/risk", {"total_position_pct": "0.90"})
 
         monkeypatch.setattr(s.market_capability, "quote_many", orig_quote_many)
-        s.clock.at += timedelta(seconds=1)
-        s.http.app.state.workflows.dispatch_queued_events(s.clock.now())
-        _wait_until(
-            lambda: s.call("GET", f"workflows/{wid_evt}/entries/e_ow/events")["items"][0]["status"] == "dispatched",
-            wake=s.wake_scheduler,
-            describe=lambda: s.call("GET", f"workflows/{wid_evt}/entries/e_ow/events")["items"],
-        )
+        s.advance(s.clock.now() + timedelta(seconds=1))
+        items = s.call("GET", events)["items"]
+        assert [event["status"] for event in items] == ["expired", "expired"]
+        facts = next(event["unit_risk_event"] for event in items if event["unit_risk_event"]["unit_id"] == uid)
+        assert Decimal(facts["previous_total_position_pct"]) == 1
+        assert Decimal(facts["new_total_position_pct"]) == Decimal("0.30")
+        assert Decimal(facts["overweight_pct"]) == Decimal(facts["overweight_amount"]) == 0
+        s.call("PUT", f"units/{uid}/risk", {"total_position_pct": "0.30"})
+        assert s.call("GET", events)["items"][0]["status"] == "dispatched"
 
 
 def test_unit_risk_node_and_archive_emit_committed_callback_immediately(tmp_path) -> None:
