@@ -220,11 +220,11 @@ it("Ctrl+C/V 保存的草稿使用副本内部连线和计算字段来源", asyn
       nodes: [
         {
           node_id: "producer", x: 0, y: 0, enabled: true, name: "原值",
-          config: { kind: "compute", fields: [{ kind: "field", name: "分数", unit: "number", value: constantOperand(3) }] },
+          config: { kind: "compute", flow_mode: "stocks", fields: [{ kind: "field", name: "分数", unit: "number", value: constantOperand(3) }] },
         },
         {
           node_id: "consumer", x: 300, y: 0, enabled: true, name: "复用",
-          config: { kind: "compute", fields: [{
+          config: { kind: "compute", flow_mode: "stocks", fields: [{
             kind: "field", name: "引用", unit: "number",
             value: fieldRefOperand("computed", "分数", { source_node_id: "producer" }),
           }] },
@@ -284,7 +284,7 @@ it("支持智能落位连线、右键一键克隆下游分支及 Ctrl+D 批量�
           enabled: true,
           name: "",
           config: {
-            kind: "route",
+            kind: "route", flow_mode: "stocks",
             match_mode: "exclusive",
             show_other: true,
             show_incomputable: false, unit_ids: [],
@@ -374,7 +374,7 @@ it("自动排版保留重复分支及其连线", async () => {
           enabled: true,
           name: "",
           config: {
-            kind: "route",
+            kind: "route", flow_mode: "stocks",
             match_mode: "exclusive",
             show_other: true,
             show_incomputable: false, unit_ids: [],
@@ -388,7 +388,7 @@ it("自动排版保留重复分支及其连线", async () => {
           enabled: true,
           name: "",
           config: {
-            kind: "route",
+            kind: "route", flow_mode: "stocks",
             match_mode: "exclusive",
             show_other: true,
             show_incomputable: false, unit_ids: [],
@@ -756,7 +756,7 @@ it("多路互斥规则：画布点击定位、双击改名、拖动调序保接�
           enabled: true,
           name: "",
           config: {
-            kind: "route",
+            kind: "route", flow_mode: "stocks",
             match_mode: "exclusive",
             show_other: true,
             show_incomputable: false, unit_ids: [],
@@ -985,7 +985,7 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
           enabled: true,
           name: "",
           config: {
-            kind: "route",
+            kind: "route", flow_mode: "stocks",
             match_mode: "exclusive",
             show_other: true,
             show_incomputable: false, unit_ids: [],
@@ -1050,7 +1050,7 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
           enabled: true,
           name: "",
           config: {
-            kind: "route",
+            kind: "route", flow_mode: "stocks",
             match_mode: "exclusive",
             show_other: true,
             show_incomputable: false, unit_ids: [],
@@ -1181,7 +1181,7 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
   fireEvent.keyDown(window, { key: "s", ctrlKey: true });
   await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
   expect(savedRevision?.graph.nodes.find((n) => n.node_id === "n-r1")?.config).toMatchObject({
-    kind: "route",
+    kind: "route", flow_mode: "stocks",
     match_mode: "exclusive",
     show_incomputable: true, unit_ids: [],
   });
@@ -1312,7 +1312,7 @@ it("页面可将同一条件分流的两个出口连到同一并集与差集并�
           enabled: true,
           name: "",
           config: {
-            kind: "route",
+            kind: "route", flow_mode: "stocks",
             match_mode: "exclusive",
             show_other: true,
             show_incomputable: false, unit_ids: [],
@@ -1326,7 +1326,7 @@ it("页面可将同一条件分流的两个出口连到同一并集与差集并�
           enabled: true,
           name: "",
           config: {
-            kind: "route",
+            kind: "route", flow_mode: "stocks",
             match_mode: "exclusive",
             show_other: true,
             show_incomputable: false, unit_ids: [],
@@ -1493,7 +1493,7 @@ it("页面配置排序名次与得分分流及截取，保存重开后保留；�
           enabled: true,
           name: "",
           config: {
-            kind: "route",
+            kind: "route", flow_mode: "stocks",
             match_mode: "exclusive",
             show_other: true,
             show_incomputable: false, unit_ids: [],
@@ -1732,7 +1732,7 @@ test("编辑器展示规则遮蔽非阻断警告且允许保存，调序后警�
           enabled: true,
           name: "",
           config: {
-            kind: "route",
+            kind: "route", flow_mode: "stocks",
             match_mode: "exclusive",
             show_other: true,
             show_incomputable: false, unit_ids: [],

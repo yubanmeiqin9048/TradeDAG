@@ -309,7 +309,7 @@ export function nodeSummary(config: NodeConfig | GraphNode["config"], catalog: S
       }
       if (!names.length) return "未配置计算项";
       const preview = names.length <= 2 ? names.join("、") : `${names.slice(0, 2).join("、")} 等`;
-      return `计算 ${names.length} 项：${preview}`;
+      return `${c.flow_mode === "control" ? "控制流 · " : ""}计算 ${names.length} 项：${preview}`;
     }
     case "route": {
       const base =
@@ -332,6 +332,7 @@ export function nodeSummary(config: NodeConfig | GraphNode["config"], catalog: S
         if (c.rules.some((r) => confirmationSummary(r))) extras.push("含频控");
         if (!c.show_other) extras.push("隐其他");
       }
+      if (c.flow_mode === "control") extras.unshift("控制流");
       if (c.show_incomputable) extras.push("显不可计算");
       return extras.length ? `${base} · ${extras.join(" · ")}` : base;
     }

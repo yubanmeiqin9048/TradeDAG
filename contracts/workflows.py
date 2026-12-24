@@ -36,6 +36,7 @@ from .watchlists import WatchlistDiff, WatchlistMember, WatchlistWriteOperation
 type BeijingTime = Annotated[str, Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$")]
 type PortDirection = Literal["in", "out"]
 type PortDataType = Literal["stocks"]
+type FlowMode = Literal["stocks", "control"]
 
 
 @dataclass(frozen=True)
@@ -277,7 +278,7 @@ __all_reexports__ = (
 
 ROUTE_OTHER_PORT_ID = "other"
 ROUTE_INCOMPUTABLE_PORT_ID = "incomputable"
-ROUTE_RESERVED_PORT_IDS: frozenset[str] = frozenset({"in", ROUTE_OTHER_PORT_ID, ROUTE_INCOMPUTABLE_PORT_ID})
+ROUTE_RESERVED_PORT_IDS: frozenset[str] = frozenset({"in", "start", ROUTE_OTHER_PORT_ID, ROUTE_INCOMPUTABLE_PORT_ID})
 ROUTE_RESERVED_RULE_NAMES: tuple[str, ...] = ("其他", "不可计算")
 
 
@@ -340,6 +341,10 @@ class RouteNode:
         tuple[str, ...],
         Field(description="可选显式指定的交易单元列表，用于在普通股票集合上按各单元持仓或空仓分别判断"),
     ] = ()
+    flow_mode: Annotated[
+        FlowMode,
+        Field(description="节点运行模式：stocks 逐股分流（默认），control 无股票输入的纯控制流门控"),
+    ] = "stocks"
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -392,6 +397,10 @@ class ComputeNode:
         tuple[ComputeFieldSpec, ...],
         Field(description="按顺序求值的命名字段与多输出公式列表，至少一项"),
     ]
+    flow_mode: Annotated[
+        FlowMode,
+        Field(description="节点运行模式：stocks 处理股票集合（默认），control 无股票输入的纯控制流"),
+    ] = "stocks"
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -803,6 +812,43 @@ def node_ports(config: NodeConfig) -> tuple[PortDescriptor, ...]:
             PortDescriptor("out", "out", "data", "输出", _STOCKS_DATA_TYPES, min_edges=0, max_edges=None),
         )
     if isinstance(config, RouteNode):
+        if config.flow_mode == "control":
+            return (
+                PortDescriptor("start", "in", "start", "启动", (), min_edges=1, max_edges=None),
+                *(
+                    PortDescriptor(
+                        rule.port_id,
+                        "out",
+                        "start",
+                        rule.name.strip() or f"规则 {idx}",
+                        (),
+                        min_edges=0,
+                        max_edges=None,
+                        dynamic=True,
+                    )
+                    for idx, rule in enumerate(config.rules, 1)
+                ),
+                PortDescriptor(
+                    ROUTE_OTHER_PORT_ID,
+                    "out",
+                    "start",
+                    "其他",
+                    (),
+                    min_edges=0,
+                    max_edges=None,
+                    dynamic=False,
+                ),
+                PortDescriptor(
+                    ROUTE_INCOMPUTABLE_PORT_ID,
+                    "out",
+                    "start",
+                    "不可计算",
+                    (),
+                    min_edges=0,
+                    max_edges=None,
+                    dynamic=False,
+                ),
+            )
         return (
             PortDescriptor("in", "in", "data", "输入", _STOCKS_DATA_TYPES, min_edges=1, max_edges=1),
             *(
@@ -839,7 +885,18 @@ def node_ports(config: NodeConfig) -> tuple[PortDescriptor, ...]:
                 dynamic=False,
             ),
         )
-    if isinstance(config, (ComputeNode, SortNode, TakeNode)):
+    if isinstance(config, ComputeNode):
+        if config.flow_mode == "control":
+            return (
+                PortDescriptor("start", "in", "start", "启动", (), min_edges=1, max_edges=None),
+                PortDescriptor("start", "out", "start", "启动", (), min_edges=0, max_edges=None),
+            )
+        return (
+            PortDescriptor("in", "in", "data", "输入", _STOCKS_DATA_TYPES, min_edges=1, max_edges=1),
+            PortDescriptor("out", "out", "data", "输出", _STOCKS_DATA_TYPES, min_edges=0, max_edges=None),
+            PortDescriptor("start", "out", "start", "启动", (), min_edges=0, max_edges=None),
+        )
+    if isinstance(config, (SortNode, TakeNode)):
         return (
             PortDescriptor("in", "in", "data", "输入", _STOCKS_DATA_TYPES, min_edges=1, max_edges=1),
             PortDescriptor("out", "out", "data", "输出", _STOCKS_DATA_TYPES, min_edges=0, max_edges=None),
@@ -1166,6 +1223,7 @@ type ResultStatus = Literal[
     "running",
     "succeeded",
     "partial",
+    "skipped",
     "disabled",
     "read_failed",
     "not_computable",

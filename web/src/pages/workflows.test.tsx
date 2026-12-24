@@ -97,7 +97,7 @@ const FILTER_NODE: GraphNode = {
   enabled: true,
   name: "",
   config: {
-    kind: "route",
+    kind: "route", flow_mode: "stocks",
     match_mode: "exclusive",
     show_other: true,
     unit_ids: [],
@@ -1294,7 +1294,7 @@ it("多出口条件分流泳道按出口命名分支、展示对应出口计数�
       enabled: true,
       name: "",
       config: {
-        kind: "route",
+        kind: "route", flow_mode: "stocks",
         match_mode: "independent",
         show_other: true,
         show_incomputable: false, unit_ids: [],
@@ -1699,7 +1699,7 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
     enabled: true,
     name: "",
     config: {
-      kind: "route",
+      kind: "route", flow_mode: "stocks",
       match_mode: "exclusive",
       show_other: true,
       unit_ids: [],
@@ -2173,7 +2173,7 @@ it("跨因子比较成员明细展示两侧实测值（含双均线与动态区�
     enabled: true,
     name: "",
     config: {
-      kind: "route",
+      kind: "route", flow_mode: "stocks",
       match_mode: "exclusive",
       show_other: true,
       show_incomputable: true, unit_ids: [],
@@ -2324,7 +2324,7 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
     enabled: true,
     name: "",
     config: {
-      kind: "route",
+      kind: "route", flow_mode: "stocks",
       match_mode: "exclusive",
       show_other: true,
       show_incomputable: false, unit_ids: [],
@@ -2390,7 +2390,7 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
     enabled: true,
     name: "",
     config: {
-      kind: "route",
+      kind: "route", flow_mode: "stocks",
       match_mode: "exclusive",
       show_other: true,
       show_incomputable: false, unit_ids: [],
@@ -2680,7 +2680,7 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
     text: "价:C+100;",
   };
   const origRouteConfig: Extract<GraphNode["config"], { kind: "route" }> = {
-    kind: "route",
+    kind: "route", flow_mode: "stocks",
     match_mode: independent ? "independent" : "exclusive",
     show_other: true,
     show_incomputable: true, unit_ids: [],
@@ -2876,7 +2876,7 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
     edge_ids: [],
     hops: (independent ? ["r1", "r2"] : ["r1"]).map((port_id) => ({
         node_id: "rt",
-        node_kind: "route",
+        node_kind: "route", flow_mode: "stocks",
         node_name: "条件分流",
         result_id: "res-old-rt",
         result_status: "succeeded",

@@ -70,7 +70,7 @@ export function fieldOperandText(op: Extract<NumericOperand, { kind: "field" }>)
       ? op.field || "未选计算字段"
       : fieldLabel(op.namespace, op.field) ?? (op.field || "未选字段");
   const sec = op.security ? `${op.security.market}.${op.security.code}.` : "";
-  if (op.namespace === "position" && op.unit_scope === "fixed" && op.unit_id) {
+  if ((op.namespace === "position" || op.namespace === "unit") && op.unit_scope === "fixed" && op.unit_id) {
     return `${sec}${base}(固定单元)`;
   }
   return `${sec}${base}`;

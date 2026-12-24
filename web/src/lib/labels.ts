@@ -37,6 +37,10 @@ export const TRADE_ACTION_LABEL: Record<TradeAction, string> = {
   sell: "卖出",
   rebalance: "调仓",
 };
+export const FLOW_MODE_LABEL: Record<"stocks" | "control", string> = {
+  stocks: "股票集合",
+  control: "控制流",
+};
 export const ENVIRONMENT_LABEL: Record<TradingEnvironment, string> = { live: "实盘", simulated: "模拟" };
 export const ENVIRONMENT_TRADE_LABEL: Record<TradingEnvironment, string> = {
   live: "实盘交易",
@@ -76,6 +80,7 @@ export const RESULT_STATUS: Record<NodeResult["status"], [string, Tone]> = {
   running: ["计算中", "live"],
   succeeded: ["成功", "ok"],
   partial: ["完成（有跳过）", "warn"],
+  skipped: ["未触发", "mute"],
   disabled: ["已停用", "mute"],
   read_failed: ["读取失败", "fail"],
   not_computable: ["不可计算", "warn"],

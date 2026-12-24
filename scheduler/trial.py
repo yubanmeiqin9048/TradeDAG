@@ -45,6 +45,7 @@ from scheduler.calculation import (
     calculate,
     calculate_compute,
     calculate_route,
+    global_control_member,
 )
 from scheduler.collections import combine, order_key
 from scheduler.fields import BUILTIN_EXPRESSION_FIELD_MAP, MARKET_BREADTH_FIELDS_BY_NAME, MARKET_FIELDS_BY_NAME
@@ -316,6 +317,83 @@ def _resolve_draft_input_members(
             in_rows = port_rows.get((incoming[nid][0][0], incoming[nid][0][1]), ()) if incoming[nid] else ()
             valid = tuple(m for m in in_rows if m.problem is None)
             port_rows[nid, "out"] = valid[: cfg.count]
+
+    if isinstance(target.config, (ComputeNode, RouteNode)) and target.config.flow_mode == "control":
+        start_incoming: dict[str, list[tuple[str, str]]] = {nid: [] for nid in nodes}
+        for edge in graph.edges:
+            if edge.source_node_id in nodes and edge.target_node_id in nodes and edge.kind == "start":
+                start_incoming[edge.target_node_id].append((edge.source_node_id, edge.source_port_id))
+        scalar_order: list[str] = []
+        visited: set[str] = set()
+
+        def _visit_start(nid: str) -> None:
+            for src_id, _ in start_incoming.get(nid, ()):
+                if src_id not in visited:
+                    visited.add(src_id)
+                    _visit_start(src_id)
+                    scalar_order.append(src_id)
+
+        _visit_start(target_node_id)
+        scalars_by_node: dict[str, tuple] = {}
+        for nid in scalar_order:
+            n = nodes[nid]
+            if isinstance(n.config, ComputeNode):
+                if n.config.flow_mode == "control":
+                    up_scalars = tuple(
+                        cv for src_id, _ in start_incoming.get(nid, ()) for cv in scalars_by_node.get(src_id, ())
+                    )
+                    in_rows: tuple[Member, ...] = (global_control_member(up_scalars),)
+                else:
+                    in_rows = _resolve_draft_input_members(
+                        graph,
+                        nid,
+                        field_index=None,
+                        formulas=formulas,
+                        workflows=workflows,
+                        market=market,
+                        ledger=ledger,
+                        clock=clock,
+                        cache=cache,
+                        evidence=evidence,
+                    )
+                snaps = _build_ephemeral_snapshots(formulas, uses(n.config))
+                res_members = calculate_compute(
+                    cast(WorkflowService, proxy_service),
+                    nid,
+                    n.name,
+                    n.config,
+                    in_rows,
+                    snaps,
+                    cache,
+                    evidence,
+                    60,
+                    lambda: None,
+                )
+                scalars_by_node[nid] = res_members[0].computed_fields if res_members else ()
+            else:
+                scalars_by_node[nid] = tuple(
+                    cv for src_id, _ in start_incoming.get(nid, ()) for cv in scalars_by_node.get(src_id, ())
+                )
+        upstream_scalars = tuple(
+            cv for src_id, _ in start_incoming.get(target_node_id, ()) for cv in scalars_by_node.get(src_id, ())
+        )
+        members = (global_control_member(upstream_scalars),)
+        if isinstance(target.config, ComputeNode) and field_index is not None and field_index > 0:
+            partial_cfg = ComputeNode("compute", target.config.fields[:field_index], flow_mode="control")
+            snaps = _build_ephemeral_snapshots(formulas, uses(partial_cfg))
+            members = calculate_compute(
+                cast(WorkflowService, proxy_service),
+                target.node_id,
+                target.name,
+                partial_cfg,
+                members,
+                snaps,
+                cache,
+                evidence,
+                60,
+                lambda: None,
+            )
+        return members
 
     if not incoming[target_node_id]:
         return ()

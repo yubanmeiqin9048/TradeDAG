@@ -504,20 +504,112 @@ export function nodePorts(config: NodeConfig): PortDescriptor[] {
     return structuredClone(templates.set_ports[config.operation] ?? []);
   }
   if (config.kind === "route") {
-    const fixed = templates.route_fixed_ports;
-    const ins = fixed.filter((p) => p.direction === "in");
-    const outs = fixed.filter((p) => p.direction === "out");
+    const isControl = config.flow_mode === "control";
+    const inPort: PortDescriptor = isControl
+      ? {
+          port_id: "start",
+          direction: "in",
+          edge_kind: "start",
+          label: "启动",
+          data_types: [],
+          min_edges: 1,
+          max_edges: null,
+          dynamic: false,
+        }
+      : structuredClone(templates.route_fixed_ports.find((p) => p.direction === "in")!);
+    const outs: PortDescriptor[] = isControl
+      ? [
+          {
+            port_id: ROUTE_OTHER_PORT_ID,
+            direction: "out",
+            edge_kind: "start",
+            label: "其他",
+            data_types: [],
+            min_edges: 0,
+            max_edges: null,
+            dynamic: false,
+          },
+          {
+            port_id: ROUTE_INCOMPUTABLE_PORT_ID,
+            direction: "out",
+            edge_kind: "start",
+            label: "不可计算",
+            data_types: [],
+            min_edges: 0,
+            max_edges: null,
+            dynamic: false,
+          },
+        ]
+      : structuredClone(templates.route_fixed_ports.filter((p) => p.direction === "out"));
     const dynamicRules: PortDescriptor[] = config.rules.map((rule, idx) => ({
       port_id: rule.port_id,
       direction: "out",
-      edge_kind: "data",
+      edge_kind: isControl ? "start" : "data",
       label: rule.name.trim() || `规则 ${idx + 1}`,
-      data_types: [...STOCKS_DATA_TYPES],
+      data_types: isControl ? [] : [...STOCKS_DATA_TYPES],
       min_edges: 0,
       max_edges: null,
       dynamic: true,
     }));
-    return [...structuredClone(ins), ...dynamicRules, ...structuredClone(outs)];
+    return [inPort, ...dynamicRules, ...outs];
+  }
+  if (config.kind === "compute") {
+    if (config.flow_mode === "control") {
+      return [
+        {
+          port_id: "start",
+          direction: "in",
+          edge_kind: "start",
+          label: "启动",
+          data_types: [],
+          min_edges: 1,
+          max_edges: null,
+          dynamic: false,
+        },
+        {
+          port_id: "start",
+          direction: "out",
+          edge_kind: "start",
+          label: "启动",
+          data_types: [],
+          min_edges: 0,
+          max_edges: null,
+          dynamic: false,
+        },
+      ];
+    }
+    return [
+      {
+        port_id: "in",
+        direction: "in",
+        edge_kind: "data",
+        label: "输入",
+        data_types: [...STOCKS_DATA_TYPES],
+        min_edges: 1,
+        max_edges: 1,
+        dynamic: false,
+      },
+      {
+        port_id: "out",
+        direction: "out",
+        edge_kind: "data",
+        label: "输出",
+        data_types: [...STOCKS_DATA_TYPES],
+        min_edges: 0,
+        max_edges: null,
+        dynamic: false,
+      },
+      {
+        port_id: "start",
+        direction: "out",
+        edge_kind: "start",
+        label: "启动",
+        data_types: [],
+        min_edges: 0,
+        max_edges: null,
+        dynamic: false,
+      },
+    ];
   }
   const nodeType = getNodeTypes().find((t) => t.kind === config.kind);
   return structuredClone(nodeType?.ports ?? []);
@@ -531,8 +623,14 @@ export function outputPorts(config: NodeConfig): PortDescriptor[] {
   return nodePorts(config).filter((p) => p.direction === "out");
 }
 
-export function findPort(config: NodeConfig, portId: string): PortDescriptor | undefined {
-  return nodePorts(config).find((p) => p.port_id === portId);
+export function findPort(
+  config: NodeConfig,
+  portId: string,
+  direction?: PortDescriptor["direction"],
+): PortDescriptor | undefined {
+  return nodePorts(config).find(
+    (p) => p.port_id === portId && (direction === undefined || p.direction === direction),
+  );
 }
 
 export function defaultOutputPort(config: NodeConfig): PortDescriptor | undefined {
@@ -573,11 +671,10 @@ export function defaultInputPort(
   });
 }
 
-function createsDataCycle(g: Pick<Graph, "edges">, sourceNodeId: string, targetNodeId: string): boolean {
+function createsCycle(g: Pick<Graph, "edges">, sourceNodeId: string, targetNodeId: string): boolean {
   if (sourceNodeId === targetNodeId) return true;
   const out = new Map<string, string[]>();
   for (const e of g.edges) {
-    if (e.kind !== "data") continue;
     const list = out.get(e.source_node_id) ?? [];
     list.push(e.target_node_id);
     out.set(e.source_node_id, list);
@@ -612,13 +709,19 @@ export function canConnectPorts(
   if (!sourceNode || !targetNode) return { ok: false, reason: "连线两端节点不存在" };
   if (sourceNodeId === targetNodeId) return { ok: false, reason: "图中不能有循环" };
 
-  const sourcePort = findPort(sourceNode.config, sourcePortId);
-  if (!sourcePort) return { ok: false, reason: "起点输出端口不存在" };
-  if (sourcePort.direction !== "out") return { ok: false, reason: "连线起点必须是输出端口" };
+  const sourcePort = findPort(sourceNode.config, sourcePortId, "out");
+  if (!sourcePort) {
+    return findPort(sourceNode.config, sourcePortId, "in")
+      ? { ok: false, reason: "连线起点必须是输出端口" }
+      : { ok: false, reason: "起点输出端口不存在" };
+  }
 
-  const targetPort = findPort(targetNode.config, targetPortId);
-  if (!targetPort) return { ok: false, reason: "终点输入端口不存在" };
-  if (targetPort.direction !== "in") return { ok: false, reason: "连线终点必须是输入端口" };
+  const targetPort = findPort(targetNode.config, targetPortId, "in");
+  if (!targetPort) {
+    return findPort(targetNode.config, targetPortId, "out")
+      ? { ok: false, reason: "连线终点必须是输入端口" }
+      : { ok: false, reason: "终点输入端口不存在" };
+  }
 
   if (sourcePort.edge_kind !== targetPort.edge_kind) {
     return { ok: false, reason: "连线类型与端口不匹配" };
@@ -647,9 +750,9 @@ export function canConnectPorts(
     if (!sourcePort.data_types.some((t) => targetPort.data_types.includes(t))) {
       return { ok: false, reason: "端口数据类型不匹配" };
     }
-    if (createsDataCycle(g, sourceNodeId, targetNodeId)) {
-      return { ok: false, reason: "图中不能有循环" };
-    }
+  }
+  if (createsCycle(g, sourceNodeId, targetNodeId)) {
+    return { ok: false, reason: "图中不能有循环" };
   }
 
   return { ok: true, kind: sourcePort.edge_kind };

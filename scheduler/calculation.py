@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import cast
+from typing import Protocol, cast
 
 from contracts.common import BEIJING, PositionKey, Problem, Rejected, Security, Subject, deadline_after
 from contracts.data import (
@@ -35,8 +35,10 @@ from contracts.formulas import (
     SetStatSummary,
     SetStatValue,
     ValueSpec,
+    ValueUnit,
 )
 from contracts.ledger import Position, Unit
+from contracts.runtime import ReadTx
 from contracts.workflows import (
     ROUTE_INCOMPUTABLE_PORT_ID,
     ROUTE_OTHER_PORT_ID,
@@ -53,6 +55,7 @@ from contracts.workflows import (
     Member,
     MemberHolding,
     MemberOpenOrder,
+    OrderEventFacts,
     RouteNode,
     RuleEvaluation,
     SortNode,
@@ -63,9 +66,10 @@ from factors.engine import evaluate_expression
 from factors.holding import holding_peak
 from factors.validation import compile_expression
 from market.calendar import closed_session_cutoff
+from portfolio.ledger import compute_unit_risk_metrics
 from scheduler.collections import compare_value, not_evaluated_tree, rank
 from scheduler.commands import WorkflowCommands
-from scheduler.condition_history import RawRouteDecision, RouteGatingInput
+from scheduler.condition_history import GLOBAL_CONTROL_SECURITY, RawRouteDecision, RouteGatingInput
 from scheduler.fields import (
     BUILTIN_EXPRESSION_FIELD_MAP,
     MARKET_BREADTH_FIELDS_BY_NAME,
@@ -75,12 +79,30 @@ from scheduler.fields import (
     TRADE_FIELDS_BY_NAME,
     UNIT_FIELDS_BY_NAME,
     UNIT_SCOPED_NAMESPACES,
+    is_scalar_value_spec,
 )
 from scheduler.graph import DEFAULT_EXPRESSION_INPUT_SPEC, uses
 from scheduler.store import dump, identity
 
 _LIVE_QUOTE_FIELDS = frozenset({"last", "change_pct", "high", "low", "volume_shares", "amount"})
 _MEMBER_EVAL_ERROR_CODES = frozenset({"missing_input", "history_short", "warmup_short", "division_by_zero", "overflow"})
+
+
+class _UnitRiskLedger(Protocol):
+    def unit_valuation_securities_in_tx(
+        self, tx: ReadTx, unit: Unit, today: date, *, include_today_postings: bool
+    ) -> tuple[Security, ...]: ...
+    def unit_pnl_and_drawdown_in_tx(
+        self,
+        tx: ReadTx,
+        unit: Unit,
+        *,
+        prices: Mapping[Security, Decimal],
+        previous_closes: Mapping[Security, Decimal],
+        today: date,
+        need_today_pnl: bool,
+        need_drawdown: bool,
+    ) -> tuple[Decimal | None, Decimal | None, str | None]: ...
 
 
 class _FieldSubsetStore[V]:
@@ -137,6 +159,10 @@ class RoundCache:
         self._unit_day_start: dict[tuple[str, date], tuple[dict[Security, int], Stamp]] = {}
         self._unit_trade_fills: dict[str, tuple[tuple[FillRecord, ...], Stamp]] = {}
         self._unit_open_orders: dict[str, tuple[tuple[OpenOrderSnapshot, ...], Stamp]] = {}
+        self._unit_pnl_securities: dict[tuple[str, date, bool], tuple[tuple[Security, ...], Stamp]] = {}
+        self._unit_pnl_metrics: dict[
+            tuple[str, date, bool, bool], tuple[tuple[Decimal | None, Decimal | None, str | None], Stamp]
+        ] = {}
 
     def formula_key(self, snap: FormulaSnapshot) -> tuple[str, tuple[tuple[str, float | str], ...]]:
         """
@@ -387,6 +413,32 @@ class RoundCache:
             self._unit_open_orders[unit_id] = cached
         return cached
 
+    def get_unit_pnl_securities(
+        self, key: tuple[str, date, bool], loader: Callable[[], tuple[tuple[Security, ...], Stamp]]
+    ) -> tuple[tuple[Security, ...], Stamp]:
+        """
+        复用本轮指定交易单元盈亏与回撤估值所需的证券集合与采集依据。
+        """
+        cached = self._unit_pnl_securities.get(key)
+        if cached is None:
+            cached = loader()
+            self._unit_pnl_securities[key] = cached
+        return cached
+
+    def get_unit_pnl_metrics(
+        self,
+        key: tuple[str, date, bool, bool],
+        loader: Callable[[], tuple[tuple[Decimal | None, Decimal | None, str | None], Stamp]],
+    ) -> tuple[tuple[Decimal | None, Decimal | None, str | None], Stamp]:
+        """
+        复用本轮指定交易单元当日盈亏比例、当前回撤及缺失原因与采集依据。
+        """
+        cached = self._unit_pnl_metrics.get(key)
+        if cached is None:
+            cached = loader()
+            self._unit_pnl_metrics[key] = cached
+        return cached
+
     def get_or_compute_signal(self, key: tuple, compute: Callable[[], bool]) -> bool:
         """
         复用本轮筛选信号公式的布尔判定结果。
@@ -588,14 +640,36 @@ class RouteCalculation:
     set_stats: tuple[SetStatSummary, ...] = ()
 
 
+def global_control_member(
+    computed_fields: tuple[ComputedValue, ...] = (),
+    order_event: OrderEventFacts | None = None,
+) -> Member:
+    """
+    构造纯控制流节点求值使用的单全局哨兵成员，携带上游传递的命名标量字段与可选委托事件事实。
+    """
+    return Member(
+        GLOBAL_CONTROL_SECURITY,
+        (),
+        {},
+        (),
+        None,
+        None,
+        None,
+        None,
+        computed_fields=computed_fields,
+        order_event=order_event,
+    )
+
+
 @dataclass(frozen=True)
 class ComputeCalculation:
     """
-    计算节点单次求值的成员结果与集合统计汇总。
+    计算节点单次求值的成员结果、可选控制流标量出口字段与集合统计汇总。
     """
 
     members: tuple[Member, ...]
     set_stats: tuple[SetStatSummary, ...] = ()
+    scalar_fields: tuple[ComputedValue, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -855,6 +929,93 @@ class _BatchEvaluator:
         proof.add(stamp, self.ttl)
         return orders
 
+    def _get_unit_pnl_securities(
+        self, unit: Unit, proof: Evidence, *, include_today_postings: bool
+    ) -> tuple[Security, ...]:
+        def load() -> tuple[tuple[Security, ...], Stamp]:
+            self.check()
+            try:
+                with self.service.uow.read() as tx:
+                    secs = cast(_UnitRiskLedger, self.service.ledger).unit_valuation_securities_in_tx(
+                        tx, unit, self.day, include_today_postings=include_today_postings
+                    )
+            except Rejected as exc:
+                raise Rejected(replace(exc.problem, node_id=self.node_id)) from exc
+            stamp = Stamp(identity(), self.service.clock.now(), None, self.day, "ledger.risk")
+            return secs, stamp
+
+        secs, stamp = self.round_cache.get_unit_pnl_securities((unit.unit_id, self.day, include_today_postings), load)
+        proof.add(stamp, self.ttl)
+        return secs
+
+    def _get_unit_pnl_metrics(
+        self,
+        unit: Unit,
+        proof: Evidence,
+        *,
+        prices: Mapping[Security, Decimal],
+        previous_closes: Mapping[Security, Decimal],
+        need_today_pnl: bool,
+        need_drawdown: bool,
+    ) -> tuple[Decimal | None, Decimal | None, str | None]:
+        def load() -> tuple[tuple[Decimal | None, Decimal | None, str | None], Stamp]:
+            self.check()
+            try:
+                with self.service.uow.read() as tx:
+                    result = cast(_UnitRiskLedger, self.service.ledger).unit_pnl_and_drawdown_in_tx(
+                        tx,
+                        unit,
+                        prices=prices,
+                        previous_closes=previous_closes,
+                        today=self.day,
+                        need_today_pnl=need_today_pnl,
+                        need_drawdown=need_drawdown,
+                    )
+            except Rejected as exc:
+                raise Rejected(replace(exc.problem, node_id=self.node_id)) from exc
+            stamp = Stamp(identity(), self.service.clock.now(), None, self.day, "ledger.risk")
+            return result, stamp
+
+        result, stamp = self.round_cache.get_unit_pnl_metrics(
+            (unit.unit_id, self.day, need_today_pnl, need_drawdown), load
+        )
+        proof.add(stamp, self.ttl)
+        return result
+
+    def _fetch_unit_quotes(
+        self,
+        securities: Sequence[Security],
+        fields: tuple[str, ...],
+        proof: Evidence,
+    ) -> tuple[dict[Security, Decimal], dict[Security, Decimal], Problem | None]:
+        need_set = frozenset(fields)
+        unique_secs = tuple(dict.fromkeys(securities))
+        missing_secs = tuple(sec for sec in unique_secs if self._lookup_quote(sec, need_set) is None)
+        if missing_secs:
+            self.check()
+            try:
+                collected = self.service.market.quote_many(missing_secs, self.evidence.deadline, fields=fields)
+            except Rejected as exc:
+                raise Rejected(replace(exc.problem, node_id=self.node_id)) from exc
+            for sec, q_val in collected.items():
+                self._store_quote(sec, need_set, q_val)
+        prices: dict[Security, Decimal] = {}
+        prev_closes: dict[Security, Decimal] = {}
+        for sec in unique_secs:
+            q = self._lookup_quote(sec, need_set)
+            if isinstance(q, Problem):
+                if q.code not in _MEMBER_EVAL_ERROR_CODES:
+                    raise Rejected(replace(q, node_id=self.node_id, field="last"))
+                return prices, prev_closes, replace(q, node_id=self.node_id)
+            if q is None:
+                continue
+            proof.add(q.stamp, self.ttl)
+            if q.last is not None and q.last.is_finite() and q.last > 0:
+                prices[sec] = q.last
+            if q.previous_close is not None and q.previous_close.is_finite() and q.previous_close > 0:
+                prev_closes[sec] = q.previous_close
+        return prices, prev_closes, None
+
     def _compute_unit_valuation(
         self, unit_id: str, proof: Evidence
     ) -> tuple[Decimal | None, Decimal | None, Problem | None]:
@@ -864,37 +1025,83 @@ class _BatchEvaluator:
         positions = self._get_unit_positions(unit_id, proof)
         if not positions:
             return Decimal(0), unit.cash, None
-        need_set = frozenset(("last",))
-        missing_secs = tuple(sec for sec in positions if self._lookup_quote(sec, need_set) is None)
-        if missing_secs:
-            self.check()
-            try:
-                collected = self.service.market.quote_many(missing_secs, self.evidence.deadline, fields=("last",))
-            except Rejected as exc:
-                raise Rejected(replace(exc.problem, node_id=self.node_id)) from exc
-            for sec, q_val in collected.items():
-                self._store_quote(sec, need_set, q_val)
-        total_mv = Decimal(0)
-        for sec, pos in positions.items():
-            q = self._lookup_quote(sec, need_set)
-            if isinstance(q, Problem):
-                if q.code not in _MEMBER_EVAL_ERROR_CODES:
-                    raise Rejected(replace(q, node_id=self.node_id, field="last"))
-                return None, None, replace(q, node_id=self.node_id)
-            if q is None or q.last is None or not q.last.is_finite() or q.last <= 0:
+        prices, _, err = self._fetch_unit_quotes(tuple(positions), ("last",), proof)
+        if err is not None:
+            return None, None, err
+        metrics = compute_unit_risk_metrics(unit, tuple(positions.values()), prices)
+        if metrics.market_value is None or metrics.total_assets is None:
+            return (
+                None,
+                None,
+                Problem(
+                    "missing_input",
+                    metrics.valuation_reason or "单元持仓缺少有效最新价，无法计算单元市值与总资产",
+                    node_id=self.node_id,
+                    field="last",
+                ),
+            )
+        return metrics.market_value, metrics.total_assets, None
+
+    def _compute_unit_risk_field(
+        self, unit: Unit, field_name: str, proof: Evidence
+    ) -> tuple[Decimal | None, Problem | None]:
+        if field_name == "effective_total_position_pct":
+            return unit.effective_total_position_pct, None
+        if field_name == "incrementable_budget" and unit.effective_total_position_pct == Decimal(1):
+            return max(Decimal(0), unit.cash - unit.reserved_cash), None
+        if field_name in ("today_pnl_pct", "current_drawdown_pct"):
+            need_today_pnl = field_name == "today_pnl_pct"
+            secs = self._get_unit_pnl_securities(unit, proof, include_today_postings=need_today_pnl)
+            quote_fields = ("last", "previous_close") if need_today_pnl else ("last",)
+            prices, prev_closes, err = self._fetch_unit_quotes(secs, quote_fields, proof)
+            if err is not None:
+                return None, err
+            today_pct, dd_pct, reason = self._get_unit_pnl_metrics(
+                unit,
+                proof,
+                prices=prices,
+                previous_closes=prev_closes,
+                need_today_pnl=need_today_pnl,
+                need_drawdown=not need_today_pnl,
+            )
+            val = today_pct if field_name == "today_pnl_pct" else dd_pct
+            if val is None:
                 return (
-                    None,
                     None,
                     Problem(
                         "missing_input",
-                        f"单元持仓 {sec.market}.{sec.code} 缺少有效最新价，无法计算单元市值与总资产",
+                        reason or f"无法计算单元字段 {field_name}",
                         node_id=self.node_id,
-                        field="last",
+                        field=field_name,
                     ),
                 )
-            proof.add(q.stamp, self.ttl)
-            total_mv += q.last * pos.shares
-        return total_mv, unit.cash + total_mv, None
+            return val, None
+
+        positions = self._get_unit_positions(unit.unit_id, proof)
+        prices, _, err = self._fetch_unit_quotes(tuple(positions), ("last",), proof) if positions else ({}, {}, None)
+        if err is not None:
+            return None, err
+        metrics = compute_unit_risk_metrics(unit, tuple(positions.values()), prices)
+        metric_map = {
+            "market_value": metrics.market_value,
+            "total_assets": metrics.total_assets,
+            "total_position_pct": metrics.current_position_pct,
+            "position_with_open_orders_pct": metrics.position_with_open_orders_pct,
+            "incrementable_budget": metrics.incrementable_budget,
+            "overweight_pct": metrics.overweight_pct,
+        }
+        val = metric_map[field_name]
+        if val is None:
+            return (
+                None,
+                Problem(
+                    "missing_input",
+                    metrics.valuation_reason or f"无法计算单元字段 {field_name}",
+                    node_id=self.node_id,
+                    field=field_name,
+                ),
+            )
+        return val, None
 
     def _classify_input_error(
         self, snap: FormulaSnapshot, member: Member, exc: Rejected, output: str | None = None
@@ -2182,8 +2389,7 @@ def _evaluate_field_ref(
                 rem = max(0, unit.config.max_holdings - unit.occupied_holding_quota)
                 out[m.subject] = _OperandResult(updated, value=float(rem), data_backed=True)
             else:
-                mv, total_assets, prob = evaluator._compute_unit_valuation(unit.unit_id, proof)
-                val_dec = mv if op.field == "market_value" else total_assets
+                val_dec, prob = evaluator._compute_unit_risk_field(unit, op.field, proof)
                 if prob is not None or val_dec is None:
                     out[m.subject] = _OperandResult(
                         updated,
@@ -3319,54 +3525,59 @@ def calculate_route(
     :param rank_data_backed: 上游携带的排序名次或评分是否基于非纯常量数据因子。
     :return: 各出口的确定和未知归属，以及本节点与上游的不可计算清单。
     """
-    uses_current_pos = _route_uses_position_fields(service, config, snapshots)
-    per_unit = bool(config.unit_ids) or (
-        uses_current_pos
-        and any(
-            m.problem is None
-            and (
-                len(m.unit_ids) > 1
-                or len(m.holdings) > 1
-                or (len(m.unit_ids) == 1 and not isinstance(m.subject, PositionKey))
-            )
-            for m in rows
-        )
-    )
-    eval_rows: tuple[Member, ...]
-    if per_unit:
-        expanded: list[Member] = []
-        for m in rows:
-            if m.problem is not None:
-                expanded.append(m)
-                continue
-            if config.unit_ids:
-                target_units = config.unit_ids
-            else:
-                target_units = (
-                    m.unit_ids
-                    or tuple(h.unit_id for h in m.holdings)
-                    or ((m.subject.unit_id,) if isinstance(m.subject, PositionKey) else ())
-                )
-            if target_units:
-                by_uid = {h.unit_id: h for h in m.holdings}
-                for uid in target_units:
-                    holding = by_uid.get(uid)
-                    uid_orders = tuple(o for o in m.open_orders if o.unit_id == uid)
-                    expanded.append(
-                        replace(
-                            m,
-                            subject=PositionKey(uid, m.security),
-                            unit_ids=(uid,),
-                            holdings=(holding,) if holding is not None else (),
-                            open_orders=uid_orders,
-                            shares=holding.shares if holding is not None else None,
-                        )
-                    )
-            else:
-                expanded.append(m)
-        eval_rows = tuple(expanded)
+    if config.flow_mode == "control":
+        uses_current_pos = False
+        per_unit = False
+        eval_rows = rows if rows else (global_control_member(),)
     else:
-        eval_rows = rows
+        uses_current_pos = _route_uses_position_fields(service, config, snapshots)
+        per_unit = bool(config.unit_ids) or (
+            uses_current_pos
+            and any(
+                m.problem is None
+                and (
+                    len(m.unit_ids) > 1
+                    or len(m.holdings) > 1
+                    or (len(m.unit_ids) == 1 and not isinstance(m.subject, PositionKey))
+                )
+                for m in rows
+            )
+        )
+        eval_rows: tuple[Member, ...]
+        if per_unit:
+            expanded: list[Member] = []
+            for m in rows:
+                if m.problem is not None:
+                    expanded.append(m)
+                    continue
+                if config.unit_ids:
+                    target_units = config.unit_ids
+                else:
+                    target_units = (
+                        m.unit_ids
+                        or tuple(h.unit_id for h in m.holdings)
+                        or ((m.subject.unit_id,) if isinstance(m.subject, PositionKey) else ())
+                    )
+                if target_units:
+                    by_uid = {h.unit_id: h for h in m.holdings}
+                    for uid in target_units:
+                        holding = by_uid.get(uid)
+                        uid_orders = tuple(o for o in m.open_orders if o.unit_id == uid)
+                        expanded.append(
+                            replace(
+                                m,
+                                subject=PositionKey(uid, m.security),
+                                unit_ids=(uid,),
+                                holdings=(holding,) if holding is not None else (),
+                                open_orders=uid_orders,
+                                shares=holding.shares if holding is not None else None,
+                            )
+                        )
+                else:
+                    expanded.append(m)
+            eval_rows = tuple(expanded)
+        else:
+            eval_rows = rows
 
     evaluator = _BatchEvaluator(
         service, node_id, eval_rows, cache, evidence, ttl, check, raw_input_rows=rows, per_unit=per_unit
@@ -3528,16 +3739,85 @@ def calculate_compute_detailed(
     """
     顺序求值计算节点的命名字段与多输出公式，固定计算时点与结果到成员上，并返回集合统计汇总。
     """
-    evaluator = _BatchEvaluator(service, node_id, rows, cache, evidence, ttl, check)
+    is_control = config.flow_mode == "control"
+    eval_rows = (rows if rows else (global_control_member(),)) if is_control else rows
+    evaluator = _BatchEvaluator(service, node_id, eval_rows, cache, evidence, ttl, check)
     computed_at = service.clock.now()
     display_name = node_name.strip() or f"计算 {node_id[:6]}"
-    active = [m for m in rows if m.subject not in evaluator.skipped]
+    active = [m for m in eval_rows if m.subject not in evaluator.skipped]
     current_member = {m.subject: m for m in active}
     local_computed: dict[Subject, dict[str, ComputedValue]] = {m.subject: {} for m in active}
+    scalar_names: set[str] = {
+        cv.name for m in active for cv in m.computed_fields if is_control or cv.stat_summary is not None
+    }
+    scalar_values: dict[str, ComputedValue] = {}
+
+    def _eval_empty_scalar(spec: ValueSpec, field_name: str, unit: ValueUnit) -> ComputedValue | None:
+        if isinstance(spec, SetStatValue):
+            summary, _, _ = _compute_set_stat_slice(
+                spec,
+                (),
+                {},
+                evaluator,
+                snapshots,
+                rank_data_backed=rank_data_backed,
+                local_computed={},
+                label=field_name,
+            )
+            evaluator.record_set_stat(field_name, summary)
+            if (
+                summary.problem is not None
+                and spec.fallback is not None
+                and summary.problem.code in {"missing_input", "division_by_zero"}
+            ):
+                fb = _eval_empty_scalar(spec.fallback, field_name, unit)
+                if fb is not None:
+                    return replace(fb, stat_summary=summary)
+            return ComputedValue(
+                source_node_id=node_id,
+                source_node_name=display_name,
+                name=field_name,
+                value=summary.value if summary.problem is None else None,
+                unit=unit,
+                computed_at=computed_at,
+                problem=summary.problem,
+                stat_summary=summary,
+            )
+        sentinel = global_control_member()
+        empty_eval = _BatchEvaluator(service, node_id, (sentinel,), cache, evidence, ttl, check)
+        empty_res = _evaluate_operand(
+            spec,
+            [sentinel],
+            empty_eval,
+            snapshots,
+            rank_data_backed=rank_data_backed,
+            local_computed={sentinel.subject: dict(scalar_values)},
+            stat_label=field_name,
+        )
+        res = empty_res[sentinel.subject]
+        if res.stat_summary is not None:
+            evaluator.record_set_stat(field_name, res.stat_summary)
+        return ComputedValue(
+            source_node_id=node_id,
+            source_node_name=display_name,
+            name=field_name,
+            value=res.value if res.problem is None else None,
+            unit=unit,
+            computed_at=computed_at,
+            problem=res.problem,
+            stat_summary=res.stat_summary,
+        )
 
     for item in config.fields:
         if isinstance(item, ComputedField):
             field_name = item.name.strip()
+            is_scalar = is_control or is_scalar_value_spec(item.value, scalar_names)
+            if not active and is_scalar:
+                cv_empty = _eval_empty_scalar(item.value, field_name, item.unit)
+                if cv_empty is not None:
+                    scalar_names.add(field_name)
+                    scalar_values[field_name] = cv_empty
+                continue
             evaluated = _evaluate_operand(
                 item.value,
                 [current_member[m.subject] for m in active],
@@ -3550,7 +3830,7 @@ def calculate_compute_detailed(
             for m in active:
                 res = evaluated[m.subject]
                 current_member[m.subject] = res.member
-                local_computed[m.subject][field_name] = ComputedValue(
+                cv = ComputedValue(
                     source_node_id=node_id,
                     source_node_name=display_name,
                     name=field_name,
@@ -3560,6 +3840,10 @@ def calculate_compute_detailed(
                     problem=res.problem,
                     stat_summary=res.stat_summary,
                 )
+                local_computed[m.subject][field_name] = cv
+                if is_scalar and field_name not in scalar_values:
+                    scalar_names.add(field_name)
+                    scalar_values[field_name] = cv
         else:
             snap = snapshots[dump(item.use)]
             param_values, updated_members = _resolve_dynamic_params(
@@ -3577,6 +3861,7 @@ def calculate_compute_detailed(
                 security_override=item.use.security,
                 parameter_values=param_values if has_dyn else None,
             )
+            is_scalar = is_control or item.use.security is not None
             for out_name in item.use.outputs:
                 field_name = item.aliases.get(out_name, out_name).strip()
                 per_out: dict[Subject, _OperandResult] = {}
@@ -3609,7 +3894,7 @@ def calculate_compute_detailed(
                 for m in active:
                     res = per_out[m.subject]
                     current_member[m.subject] = res.member
-                    local_computed[m.subject][field_name] = ComputedValue(
+                    cv = ComputedValue(
                         source_node_id=node_id,
                         source_node_name=display_name,
                         name=field_name,
@@ -3618,10 +3903,14 @@ def calculate_compute_detailed(
                         computed_at=computed_at,
                         problem=res.problem,
                     )
+                    local_computed[m.subject][field_name] = cv
+                    if is_scalar and field_name not in scalar_values:
+                        scalar_names.add(field_name)
+                        scalar_values[field_name] = cv
 
     evaluator.finalize_evidence(m.subject for m in active)
     result: list[Member] = []
-    for m in rows:
+    for m in eval_rows:
         if m.subject in evaluator.skipped:
             result.append(evaluator.skipped[m.subject])
             continue
@@ -3631,7 +3920,19 @@ def calculate_compute_detailed(
             merged[(cv.source_node_id, cv.name)] = cv
         ordered_fields = tuple(merged[key] for key in sorted(merged))
         result.append(replace(cur, computed_fields=ordered_fields))
-    return ComputeCalculation(tuple(result), evaluator.set_stat_summaries())
+    merged_scalars: dict[tuple[str, str], ComputedValue] = {
+        (cv.source_node_id, cv.name): cv
+        for m in active
+        for cv in current_member[m.subject].computed_fields
+        if is_control
+    }
+    for cv in scalar_values.values():
+        merged_scalars[(cv.source_node_id, cv.name)] = cv
+    return ComputeCalculation(
+        tuple(result),
+        evaluator.set_stat_summaries(),
+        tuple(merged_scalars[key] for key in sorted(merged_scalars)),
+    )
 
 
 def calculate_compute(

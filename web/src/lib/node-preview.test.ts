@@ -64,7 +64,7 @@ const GRAPH_NODES: GraphNode[] = [
     enabled: true,
     name: "",
     config: {
-      kind: "route",
+      kind: "route", flow_mode: "stocks",
       match_mode: "exclusive",
       unit_ids: [],
       show_other: false,
@@ -192,7 +192,7 @@ describe("node-preview helpers", () => {
 
   it("提取计算、分流与排序节点中引用的去重公式 ID", () => {
     const computeCfg: GraphNode["config"] = {
-      kind: "compute",
+      kind: "compute", flow_mode: "stocks",
       fields: [
         {
           kind: "formula_outputs",

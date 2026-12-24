@@ -3217,6 +3217,11 @@ export interface components {
              * @description 按顺序求值的命名字段与多输出公式列表，至少一项
              */
             fields: components["schemas"]["ComputeFieldSpec-Input"][];
+            /**
+             * @description 节点运行模式：stocks 处理股票集合（默认），control 无股票输入的纯控制流
+             * @default stocks
+             */
+            flow_mode: components["schemas"]["FlowMode"];
         };
         /**
          * ComputeNode
@@ -3234,6 +3239,11 @@ export interface components {
              * @description 按顺序求值的命名字段与多输出公式列表，至少一项
              */
             fields: components["schemas"]["ComputeFieldSpec-Output"][];
+            /**
+             * @description 节点运行模式：stocks 处理股票集合（默认），control 无股票输入的纯控制流
+             * @default stocks
+             */
+            flow_mode: components["schemas"]["FlowMode"];
         };
         /**
          * ComputedField
@@ -4784,6 +4794,8 @@ export interface components {
              */
             fee: string;
         };
+        /** @enum {string} */
+        FlowMode: "stocks" | "control";
         /**
          * FormulaFieldItem
          * @description 公式语言内置字段元数据。
@@ -9873,7 +9885,7 @@ export interface components {
             store_id: string;
         };
         /** @enum {string} */
-        ResultStatus: "waiting" | "running" | "succeeded" | "partial" | "disabled" | "read_failed" | "not_computable" | "blocked" | "timed_out" | "expired" | "interrupted" | "failed";
+        ResultStatus: "waiting" | "running" | "succeeded" | "partial" | "skipped" | "disabled" | "read_failed" | "not_computable" | "blocked" | "timed_out" | "expired" | "interrupted" | "failed";
         /**
          * RetentionSettings
          * @description 工作台统一的运行明细保留策略；仅约束非交易受保护的普通逐股中间明细。
@@ -9966,6 +9978,11 @@ export interface components {
              * @default []
              */
             unit_ids: string[];
+            /**
+             * @description 节点运行模式：stocks 逐股分流（默认），control 无股票输入的纯控制流门控
+             * @default stocks
+             */
+            flow_mode: components["schemas"]["FlowMode"];
         };
         /**
          * RouteNode
@@ -10009,6 +10026,11 @@ export interface components {
              * @default []
              */
             unit_ids: string[];
+            /**
+             * @description 节点运行模式：stocks 逐股分流（默认），control 无股票输入的纯控制流门控
+             * @default stocks
+             */
+            flow_mode: components["schemas"]["FlowMode"];
         };
         /**
          * RouteRule

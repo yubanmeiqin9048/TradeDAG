@@ -330,7 +330,7 @@ it("条件分流节点按规则数动态增高，展示序号/名称/摘要/接�
         enabled: true,
         name: "",
         config: {
-          kind: "route",
+          kind: "route", flow_mode: "stocks",
           match_mode: "exclusive",
           show_other: true,
           show_incomputable: false, unit_ids: [],
@@ -429,7 +429,7 @@ it("条件分流节点按规则数动态增高，展示序号/名称/摘要/接�
       {
         ...twoRulesGraph.nodes[0]!,
         config: {
-          kind: "route",
+          kind: "route", flow_mode: "stocks",
           match_mode: "exclusive",
           show_other: true,
           show_incomputable: false, unit_ids: [],
@@ -536,7 +536,7 @@ it("同一分流多个出口接入同一集合运算渲染独立曲线、支持�
         enabled: true,
         name: "",
         config: {
-          kind: "route",
+          kind: "route", flow_mode: "stocks",
           match_mode: "exclusive",
           show_other: true,
           show_incomputable: false, unit_ids: [],
@@ -619,7 +619,7 @@ it("运行画布展示条件分流输入数、各出口数量与占比、异常�
         enabled: true,
         name: "",
         config: {
-          kind: "route",
+          kind: "route", flow_mode: "stocks",
           match_mode: "exclusive",
           show_other: true,
           show_incomputable: false, unit_ids: [],
@@ -664,7 +664,7 @@ it("运行画布展示条件分流输入数、各出口数量与占比、异常�
         enabled: true,
         name: "",
         config: {
-          kind: "route",
+          kind: "route", flow_mode: "stocks",
           match_mode: "exclusive",
           show_other: true,
           show_incomputable: false, unit_ids: [],
@@ -796,7 +796,7 @@ it("普通节点与单规则条件分流共享统一高度与主端口基线，�
         enabled: true,
         name: "",
         config: {
-          kind: "route",
+          kind: "route", flow_mode: "stocks",
           match_mode: "exclusive",
           show_other: false,
           show_incomputable: false, unit_ids: [],
@@ -932,7 +932,7 @@ it("运行画布展开条件分流全部出口时自动避让下方整排与右�
     enabled: true,
     name: "",
     config: {
-      kind: "route",
+      kind: "route", flow_mode: "stocks",
       match_mode: "exclusive",
       show_other: false,
       show_incomputable: false, unit_ids: [],
@@ -1014,7 +1014,7 @@ it("多出口分流节点的每个可见出口均提供独立「＋」按钮并�
         enabled: true,
         name: "涨幅分流",
         config: {
-          kind: "route",
+          kind: "route", flow_mode: "stocks",
           match_mode: "exclusive",
           show_other: true,
           show_incomputable: false, unit_ids: [],

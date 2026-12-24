@@ -2176,6 +2176,7 @@ function ConditionGroupEditor({
   onChange,
   formulas,
   editorContext,
+  controlFlow = false,
   depth = 0,
   pathLabel = "",
   actionsStickyAtPanelBottom = true,
@@ -2185,6 +2186,7 @@ function ConditionGroupEditor({
   onChange: (next: GroupCfg) => void;
   formulas: Definition[];
   editorContext?: EditorContext;
+  controlFlow?: boolean;
   depth?: number;
   pathLabel?: string;
   actionsStickyAtPanelBottom?: boolean;
@@ -2256,6 +2258,7 @@ function ConditionGroupEditor({
                 onChange={(nextChild) => putItem(i, nextChild)}
                 formulas={formulas}
                 editorContext={editorContext}
+                controlFlow={controlFlow}
                 depth={depth + 1}
                 pathLabel={itemPath}
                 onRemove={() => removeItem(i)}
@@ -2281,6 +2284,8 @@ function ConditionGroupEditor({
                     value={item.left}
                     formulas={formulas}
                     fields={fields}
+                    units={editorContext?.units}
+                    controlFlow={controlFlow}
                     onChange={(left) => {
                       const nextLeftIsSignal = isSignalOperand(left, formulas);
                       let nextComparison = item.comparison;
@@ -2306,6 +2311,8 @@ function ConditionGroupEditor({
                       comparison={item.comparison}
                       formulas={formulas}
                       fields={fields}
+                      units={editorContext?.units}
+                      controlFlow={controlFlow}
                       onChange={(comparison) => putItem(i, { ...item, comparison })}
                     />
                   )}
@@ -2514,6 +2521,26 @@ function RouteForm({
         title="分流规则"
         aside={`${c.rules.length} 路`}
       >
+        <Field
+          label="运行模式"
+          tip="股票集合模式逐股分流；控制流模式无需股票输入，按全局事实、固定单元风控指标或上游标量门控下游分支。"
+        >
+          <Segmented<"stocks" | "control">
+            label="条件分流运行模式"
+            value={c.flow_mode ?? "stocks"}
+            options={[
+              ["stocks", "股票集合"],
+              ["control", "控制流"],
+            ]}
+            onChange={(flow_mode) =>
+              onChange({
+                ...c,
+                flow_mode,
+                unit_ids: flow_mode === "control" ? [] : c.unit_ids,
+              })
+            }
+          />
+        </Field>
         {c.rules.length >= 2 && (
           <Field
             label="匹配模式"
@@ -2743,6 +2770,7 @@ function RouteForm({
         onChange={(condition) => updateRule(activeIdx, { ...activeRule, condition }, true)}
         formulas={formulas}
         editorContext={editorContext}
+        controlFlow={c.flow_mode === "control"}
         actionsStickyAtPanelBottom={false}
       />
 
@@ -2849,7 +2877,7 @@ function RouteForm({
               </Field>
             </div>
 
-            {activeUnits.length > 0 && (
+            {c.flow_mode !== "control" && activeUnits.length > 0 && (
               <div className="border-t border-border-soft pt-3">
                 <Field
                   label="按交易单元判断"
@@ -3014,12 +3042,16 @@ function ComparisonForm({
   label,
   formulas,
   fields,
+  units,
+  controlFlow = false,
   onChange,
 }: {
   comparison: Comparison;
   label: string;
   formulas: Definition[];
   fields: readonly AvailableField[];
+  units?: readonly Unit[];
+  controlFlow?: boolean;
   onChange: (value: Comparison) => void;
 }) {
   const between = comparison.operator === "between";
@@ -3049,6 +3081,8 @@ function ComparisonForm({
         value={comparison.threshold}
         formulas={formulas}
         fields={fields}
+        units={units}
+        controlFlow={controlFlow}
         allowSignal={false}
         onChange={(threshold) => onChange({ ...comparison, threshold })}
       />
@@ -3059,6 +3093,8 @@ function ComparisonForm({
             value={upperOp}
             formulas={formulas}
             fields={fields}
+            units={units}
+            controlFlow={controlFlow}
             allowSignal={false}
             onChange={(upper) => onChange({ ...comparison, upper })}
           />

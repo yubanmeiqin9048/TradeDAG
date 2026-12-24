@@ -2,21 +2,32 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Mapping
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from contracts.formulas import FieldNamespace, ValueUnit
+from contracts.formulas import (
+    ConstantValue,
+    FieldNamespace,
+    FieldRefValue,
+    FormulaOutputValue,
+    SetStatValue,
+    ValueSpec,
+    ValueUnit,
+)
 from contracts.workflows import (
     CancelNode,
     ComputedField,
     ComputedFormulaOutputs,
     ComputeNode,
+    Edge,
     Graph,
     Node,
     OpenOrdersNode,
     OrderEventSchedule,
     PositionsNode,
     RouteNode,
+    SecuritiesNode,
     SetNode,
     SortNode,
     SourceNode,
@@ -85,6 +96,7 @@ class ComputedFieldMeta:
     name: str
     unit: ValueUnit = "number"
     data_backed: bool = True
+    is_scalar: bool = True
 
 
 @dataclass(frozen=True)
@@ -472,6 +484,83 @@ UNIT_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
         "单元剩余持股名额",
         False,
         "交易单元最大持股数扣除持仓及在途买单占名额后的剩余名额",
+    ),
+    StaticFieldSpec(
+        "unit",
+        "total_position_pct",
+        "当前总仓位",
+        "unit",
+        "percent",
+        "当前总仓位",
+        False,
+        "交易单元持仓市值占单元总资产比例（比例口径，0.5 表示 50%）；缺估值或总资产非正时不可计算",
+        keywords=("总仓位", "仓位"),
+    ),
+    StaticFieldSpec(
+        "unit",
+        "position_with_open_orders_pct",
+        "含在途总仓位",
+        "unit",
+        "percent",
+        "含在途总仓位",
+        False,
+        "交易单元（持仓市值 + 买入资金预占）占单元总资产比例（比例口径，0.5 表示 50%）；缺估值或总资产非正时不可计算",
+        keywords=("在途仓位", "总仓位"),
+    ),
+    StaticFieldSpec(
+        "unit",
+        "effective_total_position_pct",
+        "生效总仓位上限",
+        "unit",
+        "percent",
+        "生效总仓位上限",
+        False,
+        "交易单元当前合成后的生效总仓位上限（比例口径，0.8 表示 80%）",
+        keywords=("仓位上限", "总仓位"),
+    ),
+    StaticFieldSpec(
+        "unit",
+        "incrementable_budget",
+        "可增持预算",
+        "unit",
+        "yuan",
+        "可增持预算",
+        False,
+        "按生效总仓位上限计算的可增持金额（元）；上限为 100% 时恒等于可用资金，低于 100% 且缺估值时不可计算",
+        keywords=("预算", "可买金额"),
+    ),
+    StaticFieldSpec(
+        "unit",
+        "overweight_pct",
+        "超仓比例",
+        "unit",
+        "percent",
+        "超仓比例",
+        False,
+        "max(0, 当前总仓位 - 生效总仓位上限)（比例口径）；当前总仓位不可计算时不可计算",
+        keywords=("超仓", "总仓位"),
+    ),
+    StaticFieldSpec(
+        "unit",
+        "today_pnl_pct",
+        "单元当日盈亏比例",
+        "unit",
+        "percent",
+        "单元当日盈亏比例",
+        False,
+        "当日盈亏 ÷ 期初单元总资产（比例口径，-0.03 表示亏损 3%）；虚拟单元限定当前周期并排除资金调整，基准非正或缺估值时不可计算",
+        keywords=("当日盈亏", "日内亏损", "盈亏比例"),
+    ),
+    StaticFieldSpec(
+        "unit",
+        "current_drawdown_pct",
+        "单元当前回撤",
+        "unit",
+        "percent",
+        "单元当前回撤",
+        False,
+        "相对历史净值高点的回撤比例（比例口径，0.08 表示回撤 8%）；虚拟单元限定当前周期并排除资金调整，基准非正或缺估值时不可计算",
+        keywords=("回撤", "最大回撤"),
     ),
 )
 
@@ -979,6 +1068,29 @@ def static_field_catalog() -> dict[str, list[dict[str, Any]]]:
     }
 
 
+def is_scalar_value_spec(spec: ValueSpec, scalar_names: AbstractSet[str] = frozenset()) -> bool:
+    """
+    判断值来源是否与单只证券无关、可作为全局控制流标量通过启动连线向下游传递。
+    """
+    if isinstance(spec, ConstantValue):
+        return True
+    if isinstance(spec, SetStatValue):
+        return spec.stat != "share_of_sum"
+    if isinstance(spec, FieldRefValue):
+        if spec.namespace == "market_breadth":
+            return True
+        if spec.namespace == "market":
+            return spec.security is not None
+        if spec.namespace == "unit":
+            return spec.unit_scope == "fixed" and bool(spec.unit_id and spec.unit_id.strip())
+        if spec.namespace == "computed":
+            return spec.field in scalar_names
+        return spec.namespace == "event"
+    if isinstance(spec, FormulaOutputValue):
+        return spec.use.security is not None
+    return spec.security is not None
+
+
 def compute_node_emitted_fields(node: Node, *, limit: int | None = None) -> tuple[ComputedFieldMeta, ...]:
     """
     列出单个计算节点按配置顺序导出的命名字段元数据；limit 可截断到第 limit 项之前（供顺序引用）。
@@ -989,15 +1101,25 @@ def compute_node_emitted_fields(node: Node, *, limit: int | None = None) -> tupl
     display_name = node.name.strip() or f"计算 {node.node_id[:6]}"
     items = cfg.fields if limit is None else cfg.fields[:limit]
     emitted: list[ComputedFieldMeta] = []
+    scalar_names: set[str] = set()
     for item in items:
         if isinstance(item, ComputedField):
             if item.name.strip():
-                emitted.append(ComputedFieldMeta(node.node_id, display_name, item.name.strip(), item.unit))
+                clean = item.name.strip()
+                scalar = cfg.flow_mode == "control" or is_scalar_value_spec(item.value, scalar_names)
+                if scalar:
+                    scalar_names.add(clean)
+                emitted.append(ComputedFieldMeta(node.node_id, display_name, clean, item.unit, is_scalar=scalar))
         elif isinstance(item, ComputedFormulaOutputs):
+            scalar = cfg.flow_mode == "control" or item.use.security is not None
             for out_name in item.use.outputs:
                 target_name = item.aliases.get(out_name, out_name).strip()
                 if target_name:
-                    emitted.append(ComputedFieldMeta(node.node_id, display_name, target_name, "number"))
+                    if scalar:
+                        scalar_names.add(target_name)
+                    emitted.append(
+                        ComputedFieldMeta(node.node_id, display_name, target_name, "number", is_scalar=scalar)
+                    )
     return tuple(emitted)
 
 
@@ -1180,14 +1302,44 @@ def collect_available_fields(
         return ()
 
     incoming: dict[str, list[tuple[str, str]]] = {nid: [] for nid in nodes}
+    start_incoming: dict[str, list[Edge]] = {nid: [] for nid in nodes}
     for edge in graph.edges:
         if edge.source_node_id in nodes and edge.target_node_id in nodes:
-            if edge.source_port_id == "start" or edge.target_port_id == "start":
+            if edge.kind == "start":
+                start_incoming[edge.target_node_id].append(edge)
                 continue
             incoming[edge.target_node_id].append((edge.source_node_id, edge.target_port_id))
 
     memo: dict[str, GraphCapabilities] = {}
+    start_memo: dict[str, GraphCapabilities] = {}
     visiting: set[str] = set()
+    start_visiting: set[str] = set()
+
+    def start_caps(nid: str) -> GraphCapabilities:
+        if nid in start_memo:
+            return start_memo[nid]
+        if nid in start_visiting:
+            return GraphCapabilities()
+        start_visiting.add(nid)
+        gathered: list[GraphCapabilities] = []
+        for edge in start_incoming.get(nid, ()):
+            src = nodes[edge.source_node_id]
+            if isinstance(src.config, TriggerNode):
+                gathered.append(GraphCapabilities(has_order_event=isinstance(src.config.schedule, OrderEventSchedule)))
+            elif isinstance(src.config, ComputeNode):
+                base = start_caps(src.node_id) if src.config.flow_mode == "control" else upstream_caps(src.node_id)
+                emitted = deduplicate_computed_meta(
+                    tuple(m for m in (*base.computed_fields, *compute_node_emitted_fields(src)) if m.is_scalar)
+                )
+                gathered.append(GraphCapabilities(has_order_event=base.has_order_event, computed_fields=emitted))
+            elif isinstance(src.config, RouteNode) and src.config.flow_mode == "control":
+                gathered.append(start_caps(src.node_id))
+            else:
+                gathered.append(start_caps(src.node_id))
+        start_visiting.remove(nid)
+        result = merge_upstream_capabilities(tuple(gathered))
+        start_memo[nid] = result
+        return result
 
     def upstream_caps(nid: str, *, only_port: str | None = None) -> GraphCapabilities:
         if only_port is None and nid in memo:
@@ -1203,12 +1355,47 @@ def collect_available_fields(
             edges_in = [(src, tp) for src, tp in edges_in if tp == "minuend"]
         src_caps = tuple(node_output_capabilities(nodes[src_id], upstream_caps(src_id)) for src_id, _ in edges_in)
         visiting.remove(nid)
-        result = merge_upstream_capabilities(src_caps)
+        merged = merge_upstream_capabilities(src_caps)
+        if not edges_in and isinstance(
+            target_node.config, (SourceNode, WatchlistNode, PositionsNode, OpenOrdersNode, SecuritiesNode)
+        ):
+            sc = start_caps(nid)
+            if sc.computed_fields or sc.has_order_event:
+                merged = GraphCapabilities(
+                    has_source=merged.has_source,
+                    has_units=merged.has_units,
+                    has_open_orders=merged.has_open_orders,
+                    has_watchlist=merged.has_watchlist,
+                    watchlist_ids=merged.watchlist_ids,
+                    ranked=merged.ranked,
+                    scored=merged.scored,
+                    has_order_event=merged.has_order_event or sc.has_order_event,
+                    computed_fields=deduplicate_computed_meta((*sc.computed_fields, *merged.computed_fields)),
+                    holding_unit_ids=merged.holding_unit_ids,
+                    source_strategies=merged.source_strategies,
+                )
         if only_port is None:
-            memo[nid] = result
-        return result
+            memo[nid] = merged
+        return merged
 
-    caps = upstream_caps(node_id, only_port=port_id)
+    is_control = isinstance(target.config, (ComputeNode, RouteNode)) and target.config.flow_mode == "control"
+    caps = start_caps(node_id) if is_control else upstream_caps(node_id, only_port=port_id)
+    if not is_control and port_id is None:
+        sc = start_caps(node_id)
+        if sc.computed_fields:
+            caps = GraphCapabilities(
+                has_source=caps.has_source,
+                has_units=caps.has_units,
+                has_open_orders=caps.has_open_orders,
+                has_watchlist=caps.has_watchlist,
+                watchlist_ids=caps.watchlist_ids,
+                ranked=caps.ranked,
+                scored=caps.scored,
+                has_order_event=caps.has_order_event,
+                computed_fields=deduplicate_computed_meta((*sc.computed_fields, *caps.computed_fields)),
+                holding_unit_ids=caps.holding_unit_ids,
+                source_strategies=caps.source_strategies,
+            )
     has_source = caps.has_source
     has_units = caps.has_units
     has_open_orders = caps.has_open_orders
@@ -1264,38 +1451,41 @@ def collect_available_fields(
 
     fields: list[AvailableFieldInfo] = [_static_info(spec) for spec in MARKET_FIELD_SPECS]
     fields.extend(_static_info(spec) for spec in MARKET_BREADTH_FIELD_SPECS)
-    if has_source:
-        fields.extend(_static_info(spec) for spec in SOURCE_FIELD_SPECS)
-    if has_watchlist:
-        fields.extend(_static_info(spec) for spec in WATCHLIST_FIELD_SPECS)
-        if watchlist_snapshot_fields:
-            seen_wl_fields: set[str] = set()
-            for wid in wl_ids:
-                for wf in watchlist_snapshot_fields.get(wid, ()):
-                    if wf.name in seen_wl_fields:
-                        continue
-                    seen_wl_fields.add(wf.name)
-                    fields.append(
-                        AvailableFieldInfo(
-                            namespace="watchlist_field",
-                            field=wf.name,
-                            label=wf.name,
-                            display_label=wf.name,
-                            category="watchlist",
-                            unit=wf.unit,
-                            expression_token=wf.name,
-                            description=wf.description or f"入池快照命名字段「{wf.name}」",
-                        )
-                    )
-    if has_units:
+    if is_control:
         fields.extend(_static_info(spec) for spec in UNIT_FIELD_SPECS)
-        fields.extend(_static_info(spec) for spec in POSITION_FIELD_SPECS)
-        fields.extend(_static_info(spec) for spec in TRADE_FIELD_SPECS)
-        fields.extend(_static_info(spec) for spec in OPEN_ORDER_SUMMARY_FIELD_SPECS)
-    if has_open_orders:
-        fields.extend(_static_info(spec) for spec in OPEN_ORDER_DETAIL_FIELD_SPECS)
-    if ranked:
-        fields.extend(_static_info(spec) for spec in SORT_FIELD_SPECS if spec.field != "score" or scored)
+    else:
+        if has_source:
+            fields.extend(_static_info(spec) for spec in SOURCE_FIELD_SPECS)
+        if has_watchlist:
+            fields.extend(_static_info(spec) for spec in WATCHLIST_FIELD_SPECS)
+            if watchlist_snapshot_fields:
+                seen_wl_fields: set[str] = set()
+                for wid in wl_ids:
+                    for wf in watchlist_snapshot_fields.get(wid, ()):
+                        if wf.name in seen_wl_fields:
+                            continue
+                        seen_wl_fields.add(wf.name)
+                        fields.append(
+                            AvailableFieldInfo(
+                                namespace="watchlist_field",
+                                field=wf.name,
+                                label=wf.name,
+                                display_label=wf.name,
+                                category="watchlist",
+                                unit=wf.unit,
+                                expression_token=wf.name,
+                                description=wf.description or f"入池快照命名字段「{wf.name}」",
+                            )
+                        )
+        if has_units:
+            fields.extend(_static_info(spec) for spec in UNIT_FIELD_SPECS)
+            fields.extend(_static_info(spec) for spec in POSITION_FIELD_SPECS)
+            fields.extend(_static_info(spec) for spec in TRADE_FIELD_SPECS)
+            fields.extend(_static_info(spec) for spec in OPEN_ORDER_SUMMARY_FIELD_SPECS)
+        if has_open_orders:
+            fields.extend(_static_info(spec) for spec in OPEN_ORDER_DETAIL_FIELD_SPECS)
+        if ranked:
+            fields.extend(_static_info(spec) for spec in SORT_FIELD_SPECS if spec.field != "score" or scored)
     if has_order_event:
         fields.extend(_static_info(spec) for spec in EVENT_FIELD_SPECS)
     for meta in all_computed:

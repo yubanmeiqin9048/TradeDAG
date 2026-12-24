@@ -50,7 +50,7 @@ describe("Ticket #270 ComputeNode 与批量试算 UI", () => {
           x: 100,
           y: 0,
           enabled: true,
-          config: { kind: "compute", fields: [{ ...defaultComputedField("动量"), value: expressionOperand("涨跌幅") }] },
+          config: { kind: "compute", flow_mode: "stocks", fields: [{ ...defaultComputedField("动量"), value: expressionOperand("涨跌幅") }] },
         },
         {
           node_id: "c2",
@@ -58,7 +58,7 @@ describe("Ticket #270 ComputeNode 与批量试算 UI", () => {
           x: 100,
           y: 100,
           enabled: true,
-          config: { kind: "compute", fields: [{ ...defaultComputedField("动量"), value: expressionOperand("C/O-1") }] },
+          config: { kind: "compute", flow_mode: "stocks", fields: [{ ...defaultComputedField("动量"), value: expressionOperand("C/O-1") }] },
         },
         { node_id: "u", name: "", x: 200, y: 0, enabled: true, config: { kind: "set", operation: "union" } },
         {
@@ -68,7 +68,7 @@ describe("Ticket #270 ComputeNode 与批量试算 UI", () => {
           y: 0,
           enabled: true,
           config: {
-            kind: "compute",
+            kind: "compute", flow_mode: "stocks",
             fields: [
               { kind: "field", name: "止盈阈值", unit: "percent", value: constantOperand(0.1, "percent") },
               { kind: "field", name: "超额", unit: "percent", value: expressionOperand("") },
@@ -217,7 +217,7 @@ describe("Ticket #270 ComputeNode 与批量试算 UI", () => {
     });
 
     const initial: ComputeNode = {
-      kind: "compute",
+      kind: "compute", flow_mode: "stocks",
       fields: [
         {
           kind: "field",

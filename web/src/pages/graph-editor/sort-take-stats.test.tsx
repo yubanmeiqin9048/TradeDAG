@@ -123,7 +123,7 @@ describe("Ticket #271 集合统计、组合排序与截取 UI", () => {
 
   it("计算节点支持切换值来源为集合统计并配置条件占比与个体占总和比例", async () => {
     let latest: ComputeNode = {
-      kind: "compute",
+      kind: "compute", flow_mode: "stocks",
       fields: [
         {
           kind: "field",
