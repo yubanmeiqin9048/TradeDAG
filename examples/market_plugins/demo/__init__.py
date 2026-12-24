@@ -1,14 +1,16 @@
 """
-最小离线插件示例（行情来源能力 v3）；不连接外部行情节点，可复制后替换为实际行情接入。
+最小离线插件示例（行情来源能力 v4）；不连接外部行情节点，可复制后替换为实际行情接入。
 """
 
-from datetime import datetime
+from datetime import date, datetime
 
 from app.plugin_api import (
     ConfigField,
     ConfigValue,
     History,
     InputSpec,
+    MarketBreadth,
+    MarketBreadthHistory,
     PluginContext,
     Problem,
     Quote,
@@ -23,7 +25,7 @@ from app.plugin_api.market import MarketCapability
 
 class _DemoMarket(MarketCapability):
     """
-    只演示行情来源能力 v3 契约；未实现的读取明确抛出 Rejected，避免返回伪造或补零数据。
+    只演示行情来源能力 v4 契约；未实现的读取明确抛出 Rejected，避免返回伪造或补零数据。
     """
 
     def __init__(self, server: str, timeout_seconds: int) -> None:
@@ -137,6 +139,41 @@ class _DemoMarket(MarketCapability):
         del security, spec, as_of, deadline
         self._check_stop(stop)
         raise Rejected(Problem("unsupported", "开发示例尚未实现历史 K 线读取"))
+
+    def market_breadth(self, deadline: datetime, *, stop: StopSignal | None = None) -> MarketBreadth:
+        """
+        读取当日全市场广度实时截面；比例字段采用 0..1 口径，成交额单位为元，缺失保持 None 不补零。
+
+        :param deadline: 本次读取的绝对截止时点。
+        :param stop: 可选协作停止信号。
+        :return: 全市场广度实时截面对象。
+        :raises Rejected: 示例尚未接入外部行情，固定抛出 Rejected。
+        """
+        del deadline
+        self._check_stop(stop)
+        raise Rejected(Problem("unsupported", "开发示例尚未实现全市场广度实时截面读取"))
+
+    def market_breadth_history(
+        self,
+        days: tuple[date, ...],
+        as_of: datetime,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> MarketBreadthHistory:
+        """
+        按升序读取已收盘交易日的全市场广度日线历史窗口；缺失日期不补零。
+
+        :param days: 升序排列的已收盘交易日元组。
+        :param as_of: 历史窗口截止时刻。
+        :param deadline: 本次读取的绝对截止时点。
+        :param stop: 可选协作停止信号。
+        :return: 全市场广度历史序列对象。
+        :raises Rejected: 示例尚未接入外部行情，固定抛出 Rejected。
+        """
+        del days, as_of, deadline
+        self._check_stop(stop)
+        raise Rejected(Problem("unsupported", "开发示例尚未实现全市场广度历史序列读取"))
 
 
 class Plugin(BasePlugin):

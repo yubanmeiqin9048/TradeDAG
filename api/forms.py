@@ -213,7 +213,17 @@ class AvailableField(Form):
     label: str = Field(description="字段业务名称（无冲突时不带来源前缀）")
     display_label: str = Field(description="展示名称；存在异源同名冲突时附加来源节点名称")
     category: Literal[
-        "market", "source", "watchlist", "unit", "position", "trade", "open_order", "sort", "event", "computed"
+        "market",
+        "market_breadth",
+        "source",
+        "watchlist",
+        "unit",
+        "position",
+        "trade",
+        "open_order",
+        "sort",
+        "event",
+        "computed",
     ] = Field(description="业务分组")
     unit: ValueUnit = Field(description="展示与输入单位提示")
     expression_token: str = Field(description="可直接插入内联表达式的标识文本")
@@ -242,7 +252,17 @@ class StaticFieldItem(Form):
     field: str = Field(description="字段标识")
     label: str = Field(description="字段中文展示名称")
     category: Literal[
-        "market", "source", "watchlist", "unit", "position", "trade", "open_order", "sort", "event", "computed"
+        "market",
+        "market_breadth",
+        "source",
+        "watchlist",
+        "unit",
+        "position",
+        "trade",
+        "open_order",
+        "sort",
+        "event",
+        "computed",
     ] = Field(description="业务分组")
     unit: ValueUnit = Field(description="展示与输入单位提示")
     expression_token: str = Field(description="可直接插入内联表达式的标识文本")
@@ -257,6 +277,7 @@ class FieldCatalogGroups(Form):
     """
 
     market: tuple[StaticFieldItem, ...] = Field(description="行情与证券资料字段")
+    market_breadth: tuple[StaticFieldItem, ...] = Field(description="全市场广度统计字段")
     source: tuple[StaticFieldItem, ...] = Field(description="选股来源字段")
     watchlist: tuple[StaticFieldItem, ...] = Field(description="股票池入池快照字段")
     unit: tuple[StaticFieldItem, ...] = Field(description="交易单元字段")
@@ -285,7 +306,7 @@ class FormulaFieldItem(Form):
     """
 
     name: str = Field(description="字段标识符")
-    group: Literal["history", "position", "facts", "extension"] = Field(description="字段分组")
+    group: Literal["history", "position", "facts", "extension", "market_breadth"] = Field(description="字段分组")
     summary: str = Field(description="字段中文口径说明")
     keywords: tuple[str, ...] = Field(default=(), description="中文业务补全检索词")
 
@@ -309,6 +330,7 @@ class FormulaLanguageCatalog(Form):
     fact_symbols: tuple[str, ...] = Field(description="非 FINANCE 编码的证券资料字段名")
     position: tuple[str, ...] = Field(description="公式语言内置持仓字段名")
     event_fields: tuple[str, ...] = Field(description="逐日事件序列字段名")
+    breadth_fields: tuple[str, ...] = Field(description="全市场广度字段名")
     dynainfo_codes: tuple[int, ...] = Field(description="受支持的 DYNAINFO 整数编码")
     finance_codes: tuple[int, ...] = Field(description="受支持的 FINANCE 整数编码")
     arity: dict[str, int] = Field(description="函数名到固定参数个数的映射")

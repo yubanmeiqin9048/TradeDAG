@@ -16707,6 +16707,7 @@
             "type": "string",
             "enum": [
               "market",
+              "market_breadth",
               "source",
               "watchlist",
               "unit",
@@ -20151,6 +20152,14 @@
             "title": "Market",
             "description": "行情与证券资料字段"
           },
+          "market_breadth": {
+            "items": {
+              "$ref": "#/components/schemas/StaticFieldItem"
+            },
+            "type": "array",
+            "title": "Market Breadth",
+            "description": "全市场广度统计字段"
+          },
           "source": {
             "items": {
               "$ref": "#/components/schemas/StaticFieldItem"
@@ -20228,6 +20237,7 @@
         "type": "object",
         "required": [
           "market",
+          "market_breadth",
           "source",
           "watchlist",
           "unit",
@@ -20298,6 +20308,7 @@
         "type": "string",
         "enum": [
           "market",
+          "market_breadth",
           "source",
           "watchlist",
           "watchlist_field",
@@ -20760,7 +20771,8 @@
               "history",
               "position",
               "facts",
-              "extension"
+              "extension",
+              "market_breadth"
             ],
             "title": "Group",
             "description": "字段分组"
@@ -20949,6 +20961,14 @@
             "title": "Event Fields",
             "description": "逐日事件序列字段名"
           },
+          "breadth_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Breadth Fields",
+            "description": "全市场广度字段名"
+          },
           "dynainfo_codes": {
             "items": {
               "type": "integer"
@@ -21030,6 +21050,7 @@
           "fact_symbols",
           "position",
           "event_fields",
+          "breadth_fields",
           "dynainfo_codes",
           "finance_codes",
           "arity",
@@ -32511,6 +32532,7 @@
             "type": "string",
             "enum": [
               "market",
+              "market_breadth",
               "source",
               "watchlist",
               "unit",

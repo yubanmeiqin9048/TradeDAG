@@ -83,6 +83,7 @@ const ADJUST_OPTIONS: [InputSpec["adjustment"], string][] = INPUT_ADJUSTMENT_OPT
 const CATEGORY_LABEL: Record<AvailableField["category"], string> = {
   computed: "计算",
   market: "行情",
+  market_breadth: "市场广度",
   source: "来源",
   watchlist: "股票池",
   unit: "单元",
@@ -118,7 +119,7 @@ export function useAvailableFields(
     if (editorContext?.availableFields) {
       return [...editorContext.availableFields];
     }
-    return catalog.fields.market.map((spec) => ({
+    return [...catalog.fields.market, ...catalog.fields.market_breadth].map((spec) => ({
       ...spec,
       display_label: spec.label,
       disambiguate_source: false,
@@ -189,16 +190,30 @@ export function SearchableFieldPicker({
   onPick: (field: AvailableField) => void;
 }) {
   const [query, setQuery] = useState("");
+  const [category, setCategory] = useState<"all" | AvailableField["category"]>("all");
+  const categories = useMemo(() => {
+    const present = new Set(fields.map((f) => f.category));
+    return (Object.keys(CATEGORY_LABEL) as AvailableField["category"][]).filter((cat) => present.has(cat));
+  }, [fields]);
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return fields;
-    return fields.filter((f) =>
-      [f.label, f.display_label, f.field, f.expression_token, f.source_label ?? "", f.description]
+    return fields.filter((f) => {
+      if (category !== "all" && f.category !== category) return false;
+      if (!q) return true;
+      return [
+        f.label,
+        f.display_label,
+        f.field,
+        f.expression_token,
+        CATEGORY_LABEL[f.category],
+        f.source_label ?? "",
+        f.description,
+      ]
         .join(" ")
         .toLowerCase()
-        .includes(q),
-    );
-  }, [fields, query]);
+        .includes(q);
+    });
+  }, [fields, query, category]);
 
   return (
     <div className="flex flex-col gap-1.5 rounded-lg border border-border-soft bg-card p-2">
@@ -212,6 +227,39 @@ export function SearchableFieldPicker({
           className="h-7 pl-7 text-xs"
         />
       </div>
+      {categories.length > 1 && (
+        <div role="group" aria-label="可用字段分组筛选" className="flex flex-wrap gap-1">
+          <button
+            type="button"
+            aria-pressed={category === "all"}
+            onClick={() => setCategory("all")}
+            className={cn(
+              "cursor-pointer rounded px-1.5 py-0.5 text-[10px] transition-colors",
+              category === "all"
+                ? "bg-secondary font-medium text-foreground ring-1 ring-input"
+                : "bg-inset text-faint hover:text-foreground",
+            )}
+          >
+            全部
+          </button>
+          {categories.map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              aria-pressed={category === cat}
+              onClick={() => setCategory(cat)}
+              className={cn(
+                "cursor-pointer rounded px-1.5 py-0.5 text-[10px] transition-colors",
+                category === cat
+                  ? "bg-secondary font-medium text-foreground ring-1 ring-input"
+                  : "bg-inset text-faint hover:text-foreground",
+              )}
+            >
+              {CATEGORY_LABEL[cat]}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="max-h-40 divide-y divide-border-soft/60 overflow-y-auto">
         {filtered.length === 0 ? (
           <p className="py-2 text-center text-2xs text-faint">没有匹配的可用字段</p>

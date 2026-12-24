@@ -47,7 +47,7 @@ from scheduler.calculation import (
     calculate_route,
 )
 from scheduler.collections import combine, order_key
-from scheduler.fields import BUILTIN_EXPRESSION_FIELD_MAP, MARKET_FIELDS_BY_NAME
+from scheduler.fields import BUILTIN_EXPRESSION_FIELD_MAP, MARKET_BREADTH_FIELDS_BY_NAME, MARKET_FIELDS_BY_NAME
 from scheduler.graph import DEFAULT_EXPRESSION_INPUT_SPEC, uses
 from scheduler.runner import PinnedServiceView, pin_providers
 from scheduler.service import WorkflowService
@@ -365,6 +365,12 @@ def _collect_item_inputs(
                     snapshot[f"{prefix}{spec.label}"] = float(v / 100) if spec.quote_field == "change_pct" else float(v)
     for cv in member.computed_fields:
         snapshot[cv.name] = cv.value
+    cached_breadth = evaluator.round_cache.cached_market_breadth()
+    if cached_breadth is not None:
+        for spec in MARKET_BREADTH_FIELDS_BY_NAME.values():
+            bv = getattr(cached_breadth, spec.field, None)
+            if bv is not None:
+                snapshot[spec.label] = float(bv)
     if param_values:
         for k, v in param_values.items():
             snapshot[f"参数.{k}"] = v if isinstance(v, (int, float)) else None

@@ -75,6 +75,9 @@ class FormulaService:
             or inputs.facts is not None
             or inputs.limit_events is not None
             or inputs.dragon_boards
+            or inputs.market_breadth is not None
+            or inputs.market_breadth_history is not None
+            or bool(inputs.market_breadth_days)
             or inputs.variables
             or inputs.parameter_values
             or not history.bars
