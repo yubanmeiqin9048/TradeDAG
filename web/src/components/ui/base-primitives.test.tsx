@@ -195,29 +195,44 @@ it("FormulaEditor 补全浮层通过 Base UI Popover 呈现并接受补全且不
   expect(screen.queryByRole("listbox", { name: "补全候选" })).not.toBeInTheDocument();
 });
 
-it("StatusDot 与 Badge 的 ok 态渲染实心圆白勾，其余语义保持圆点以清晰区分", () => {
+it("StatusDot 与 Badge 遵循暗座舱注意力分层：ok 静默无勾、live 用靛蓝圆点、warn/fail 用淡底语义胶囊", () => {
   const { container } = render(
     <div>
       <span data-testid="dot-ok"><StatusDot tone="ok" /></span>
       <span data-testid="dot-live"><StatusDot tone="live" /></span>
+      <span data-testid="dot-mute"><StatusDot tone="mute" /></span>
       <Badge tone="ok" dot>已核对</Badge>
       <Badge tone="ok">全部就绪</Badge>
       <Badge tone="live" dot>跟踪中</Badge>
+      <Badge tone="warn" dot>结果未知</Badge>
+      <Badge tone="fail" dot>失败</Badge>
     </div>,
   );
 
-  expect(screen.getByTestId("dot-ok").querySelector("svg[data-status-indicator='ok-check']")).toBeInTheDocument();
+  expect(screen.getByTestId("dot-ok").querySelector("i.bg-hint")).toBeInTheDocument();
+  expect(screen.getByTestId("dot-ok").querySelector("svg")).toBeNull();
   expect(screen.getByTestId("dot-live").querySelector("i.bg-info")).toBeInTheDocument();
-  expect(screen.getByTestId("dot-live").querySelector("svg")).toBeNull();
+  expect(screen.getByTestId("dot-mute").querySelector("i.border-faint")).toBeInTheDocument();
 
   const reconciled = screen.getByText("已核对");
-  expect(reconciled.querySelector("svg[data-status-indicator='ok-check']")).toBeInTheDocument();
+  expect(reconciled.querySelector("svg")).toBeNull();
   expect(reconciled.querySelector("i")).toBeNull();
+  expect(reconciled).toHaveClass("bg-inset", "text-body");
 
   const ready = screen.getByText("全部就绪");
   expect(ready.querySelector("svg")).toBeNull();
+  expect(ready.querySelector("i")).toBeNull();
 
   const tracking = screen.getByText("跟踪中");
   expect(tracking.querySelector("i.bg-info")).toBeInTheDocument();
+
+  const unknown = screen.getByText("结果未知");
+  expect(unknown.querySelector("i")).toBeNull();
+  expect(unknown).toHaveClass("bg-warn-surface", "text-warn-fg", "border-warn-border");
+
+  const failed = screen.getByText("失败");
+  expect(failed.querySelector("i")).toBeNull();
+  expect(failed).toHaveClass("bg-fail-surface", "text-fail-fg", "border-fail-border");
+
   expect(container.querySelector(".bg-ok")).toBeNull();
 });

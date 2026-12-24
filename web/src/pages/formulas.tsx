@@ -393,7 +393,7 @@ export function FormulasPage() {
                                   已修改
                                 </Badge>
                               )}
-                              {!builtin && !d.archived && <Badge tone="live" dot>自定义</Badge>}
+                              {!builtin && !d.archived && <Badge tone="mute">自定义</Badge>}
                               {d.archived && <Badge>已归档</Badge>}
                             </span>
                           </div>

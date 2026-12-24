@@ -547,16 +547,24 @@ function SystemPulse({
         aria-label={`系统运行状态：${pillLabel}`}
         className={cn(
           "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 text-2xs font-medium transition-[color,background-color,border-color,transform] duration-150 active:scale-[0.98]",
-          pillTone === "fail" || pillTone === "warn"
-            ? "border border-border-soft bg-inset text-body hover:bg-accent/70"
-            : pillTone === "mute"
-              ? "text-muted-foreground hover:bg-accent/70 hover:text-foreground"
-              : "text-body hover:bg-accent/70",
+          pillTone === "fail"
+            ? "border border-fail-border bg-fail-surface text-fail-fg hover:bg-fail-surface/80"
+            : pillTone === "warn"
+              ? "border border-warn-border bg-warn-surface text-warn-fg hover:bg-warn-surface/80"
+              : pillTone === "mute"
+                ? "text-muted-foreground hover:bg-accent/70 hover:text-foreground"
+                : "text-muted-foreground hover:bg-accent/70 hover:text-foreground",
         )}
       >
-        <StatusDot tone={pillTone} ring />
+        {pillTone === "ok" ? (
+          <Activity aria-hidden className="size-3.5 flex-none text-muted-foreground" />
+        ) : pillTone === "mute" ? (
+          <WifiOff aria-hidden className="size-3.5 flex-none text-faint" />
+        ) : (
+          <StatusDot tone={pillTone} />
+        )}
         <span>{compact ? shortLabel : pillLabel}</span>
-        {status.error && status.data && <AlertTriangle aria-hidden className="size-3 text-body" />}
+        {status.error && status.data && <AlertTriangle aria-hidden className="size-3 text-warn-fg" />}
       </PopoverTrigger>
 
       <PopoverContent align="end" className="flex max-h-[min(520px,var(--available-height))] w-[min(368px,calc(100vw-1rem))] flex-col p-0">
@@ -582,7 +590,7 @@ function SystemPulse({
           <div className="flex flex-none items-center justify-between gap-2 border-b border-border-soft bg-card px-3.5 py-2 text-2xs">
             <div className="flex min-w-0 items-center gap-1.5">
               {live.connected ? (
-                <Radio aria-hidden className="size-3.5 flex-none text-ok-fg" />
+                <Radio aria-hidden className="size-3.5 flex-none text-info-fg" />
               ) : (
                 <WifiOff aria-hidden className="size-3.5 flex-none text-muted-foreground" />
               )}
@@ -624,11 +632,11 @@ function SystemPulse({
                 return (
                   <li key={s.service} className="flex flex-col gap-1 py-2.5">
                     <div className="flex items-center gap-2">
-                      <StatusDot tone={tone} ring />
+                      <StatusDot tone={tone} ring={tone === "fail" || tone === "warn"} />
                       <span className="text-xs font-medium text-foreground">{SERVICE[s.service]}</span>
                       <div className="ml-auto flex items-center gap-1">
                         {pluginBadge && <Badge tone={pluginBadge[1]}>{pluginBadge[0]}</Badge>}
-                        <Badge tone={tone} dot>
+                        <Badge tone={tone}>
                           {label}
                         </Badge>
                       </div>

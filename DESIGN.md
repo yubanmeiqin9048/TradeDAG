@@ -22,9 +22,13 @@ colors:
   ok-fg: "#4b56c0"
   warn: "#c86d0c"
   warn-fg: "#9a4d09"
+  warn-surface: "#fdf6ed"
+  warn-border: "#f2d9b8"
   destructive: "#d13438"
   destructive-foreground: "#ffffff"
   fail-fg: "#b02227"
+  fail-surface: "#fdf2f2"
+  fail-border: "#f4cfd1"
   background: "#f9f9fa"
   sidebar: "#efeff0"
   sidebar-inset: "#e1e1e2"
@@ -66,7 +70,11 @@ colors:
   dark-loss: "#30a46c"
   dark-ok: "#6e79e8"
   dark-warn: "#e59326"
+  dark-warn-surface: "#2a231b"
+  dark-warn-border: "#4a3822"
   dark-destructive: "#e5484d"
+  dark-fail-surface: "#2c1d22"
+  dark-fail-border: "#4f2a31"
 typography:
   headline:
     fontFamily: "Geist, PingFang SC, Microsoft YaHei UI, Noto Sans SC, system-ui, sans-serif"
@@ -196,9 +204,9 @@ TradeDAG 采用无色系骨架、微浮内嵌画布与单一克制交互强调�
 - **A 股盈亏涨跌色** (`--gain` / `--gain-fg` 红盈；`--loss` / `--loss-fg` 绿亏): 专用于总览绩效盈亏、收益曲线、回撤数值与胜率分布条，与买卖方向彻底解耦。
 
 ### Tertiary
-- **完成/正常靛蓝** (`--ok` / `--ok-fg`): 与主控同源的 Linear 靛蓝（浅 `#5e6ad2` / 深 `#6e79e8`），与 A 股亏损绿（`--loss`）彻底解耦，确保全站非亏损场景零绿色；`StatusDot` 与 `Badge` 在 `ok` 态渲染实心靛蓝圆白勾，与进行中圆点靠形状明确区分；刷新与复制成功等瞬时反馈复用浅靛蓝确认。
-- **警示琥珀** (`--warn` / `--warn-fg`): `commit_unknown` 结果未知、服务受限、待补证据、常规倒计时与「模拟」圆点。
-- **危险红** (`--destructive` / `--destructive-foreground` / `--fail-fg`): 撤单/取消/归档高危按钮、待确认红点计数与紧迫倒计时（≤15s）。
+- **正常静默基线** (`ok` / `mute` 中性灰阶，瞬时回执用 `--ok` / `--ok-fg`): 遵循暗座舱（Dark Cockpit）注意力分层原则，全站非亏损场景零绿色，且常规正常/可用/已通过/已完成态不点亮高饱和主色、不加小圆钩——`StatusDot` 在 `ok` 态使用安静的中性石墨圆点（`--hint`）、`mute` 态使用空心浅灰圆环（`--faint`），`Badge` 在 `ok` / `mute` 态呈无点无勾的中性胶囊，把靛蓝实心主控彻底还给交互控件与实时进行中状态；仅复制/刷新/保存等瞬时确认复用浅靛蓝反馈。
+- **警示琥珀** (`--warn` / `--warn-fg` / `--warn-surface` / `--warn-border`): `commit_unknown` 结果未知、服务受限、待补证据、常规倒计时与「模拟」圆点；`Badge` 使用极淡琥珀底色 + 细边 + 深琥珀字（无圆点），在静默基线上瞬间可扫读。
+- **危险红** (`--destructive` / `--destructive-foreground` / `--fail-fg` / `--fail-surface` / `--fail-border`): 撤单/取消/归档高危按钮、待确认红点计数、紧迫倒计时（≤15s）与失败/阻断/拒单态；`Badge` 使用极淡红底 + 细边 + 深红字（无圆点）。
 - **公式语法色** (`--syntax-*`): 仅用于公式编辑器词法高亮。
 
 ### Neutral
@@ -209,7 +217,7 @@ TradeDAG 采用无色系骨架、微浮内嵌画布与单一克制交互强调�
 - **发丝边框** (`--border` / `--border-soft` / `--input` / `--slot`): 细腻冷灰/靛灰线，层次清晰不喧宾夺主。
 
 ### Named Rules
-**The Achromatic Chrome Rule.** 导航、主按钮、分段切换与普通选中态一律使用中性黑白灰阶，交互激活态（开关、复选框、聚焦环）与健康/完成对勾采用单一克制靛蓝强调色；绿色严格专留给 A 股亏损（`--loss`），高饱和色彩留给买卖方向、盈亏与真正的警示/失败状态。
+**The Achromatic Chrome Rule.** 导航、分段切换、普通选中态与正常/完成基线（`ok`）一律遵循暗座舱无色系灰阶，不加亮色圆钩；单一克制靛蓝强调色专留给稀缺主按钮、激活态交互控件（开关、复选框、聚焦环）与实时进行中/实盘圆点；绿色严格专留给 A 股亏损（`--loss`），淡底语义胶囊留给真正的警示（`warn`）与失败（`fail`）状态。
 
 **The Semantic Token Only Rule.** 组件层只引用语义令牌，不得硬编码十六进制色值或 `white/`、`black/` 透明叠加。
 
@@ -292,8 +300,8 @@ TradeDAG 采用无色系骨架、微浮内嵌画布与单一克制交互强调�
 Base UI `Button` + `pending`（自动禁用、`aria-busy` 与旋转图标）与四档高度 `lg` 36 / `md` 32 / `sm` 28 / `icon` 28×28；按压 `active:translate-y-[0.5px] active:scale-[0.98]`。Primary：墨黑实底（深色柔白）+ 反色文字，悬停 `--primary-hover`、按下 `--primary-edge`；Secondary：卡面 + 发丝边框，悬停 `--accent`；Ghost：透明无边框，悬停 `--accent`；Danger：危险红实底 + 纯白文字，仅用于高危确认。
 
 ### Badges, Dots & Environment Pills
-- Badge（`h-5`、`8px` 圆角）：五类语义均中性底 + 正文色（`ok` 用 `--inset`，其余 `--muted`，`mute` 弱化文字），`live`/`warn`/`fail` 默认前置 `5px` 语义圆点，`ok` 开启 `dot` 时前置 `11px` Linear 实心靛蓝圆白勾。
-- StatusDot（`ok` 为 `12px`/`14px` 实心靛蓝圆白勾，其余为 `6px`/`8px` 全圆角圆点）：五类语义状态指示，支持 `ring` 与 `pulse`，通过「对勾 vs 圆点」区分完成/就绪态与进行中/警示/失败态。
+- Badge（`h-5`、`8px` 圆角）：正交三态视觉语法——`ok` / `mute` 为静默中性胶囊（`ok` 用 `--inset` + `--body`，`mute` 用 `--muted` + `--muted-foreground`，均无点无勾）；`live` 为中性胶囊前置 `5px` 靛蓝圆点（仅进行中/实时态使用圆点）；`warn` 与 `fail` 为极淡语义底色 + 细边 + 深语义文字（`--warn-surface`/`--warn-border`/`--warn-fg` 与 `--fail-surface`/`--fail-border`/`--fail-fg`，无圆点）。
+- StatusDot（统一 `6px`/`8px` 全圆角圆点，无对勾）：`live` 实心靛蓝、`warn` 实心琥珀、`fail` 实心红、`ok` 静默中性石墨实点（`--hint`）、`mute` 空心浅灰圆环（`--faint`）；顶栏 `SystemPulse` 在健康常态以低调单色 `Activity` 图标呈现，仅受限或异常时切换淡琥珀/淡红胶囊。
 - EnvironmentPill（`18px` 高、`4px` 圆角）：`--muted` 底 + 发丝边框，前置 `6px` 圆点（实盘 `--info`，模拟 `--warn`），`full` 显示「实盘交易/模拟交易」。
 - CountBadge：`18px` 等宽计数微丸（`--muted` 底）。
 

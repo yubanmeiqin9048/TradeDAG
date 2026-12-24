@@ -44,13 +44,13 @@ function DockPermissionTag({ w }: { w: Workflow }) {
     <span className="flex flex-none items-center gap-1">
       {showLive && (
         <span className="inline-flex h-4 items-center gap-1 rounded-md border border-border-soft bg-card px-1 font-mono text-[10px] leading-none font-medium text-muted-foreground tabular-nums">
-          <i aria-hidden className={cn("size-1 rounded-full", live.level === "all" ? "bg-ok" : "bg-warn")} />
+          <i aria-hidden className={cn("size-1 rounded-full", live.level === "all" ? "bg-hint" : "bg-warn")} />
           {live.level === "partial" ? `实${live.shortLabel}` : "实"}
         </span>
       )}
       {showSim && (
         <span className="inline-flex h-4 items-center gap-1 rounded-md border border-border-soft bg-card px-1 font-mono text-[10px] leading-none font-medium text-muted-foreground tabular-nums">
-          <i aria-hidden className={cn("size-1 rounded-full", sim.level === "all" ? "bg-ok" : "bg-warn")} />
+          <i aria-hidden className={cn("size-1 rounded-full", sim.level === "all" ? "bg-hint" : "bg-warn")} />
           {sim.level === "partial" ? `模${sim.shortLabel}` : "模"}
         </span>
       )}
