@@ -26,7 +26,7 @@ export const tabs = {
     { id: "fee-rule", label: "交易费率", to: "/units/fee-rule" },
   ],
   settings: [
-    { id: "plugins", label: "插件与终端", to: "/plugins" },
+    { id: "plugins", label: "插件管理", to: "/plugins" },
     { id: "backups", label: "数据备份", to: "/plugins/backups" },
   ],
 } as const;

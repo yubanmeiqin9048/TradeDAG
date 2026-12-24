@@ -81,7 +81,7 @@ market = 3
    ./.venv/bin/python -m app.plugin_api check "/path/to/tradedag-demo" --config "/path/to/demo.json"
    ```
 
-4. 打开 **设置 → 插件与接入**（`#/plugins`），点击顶部 **安装插件**，选择来源并执行：
+4. 打开 **设置 → 插件管理**（`#/plugins`），点击顶部 **安装插件**，选择来源并执行：
    - **预览检查**（`POST /api/workbench/plugins/install/preview`）：校验 `pyproject.toml` 清单、框架主版本、Python 要求、能力版本、联合依赖冲突、待重启依赖及重复安装状态，不修改虚拟环境、不调用 `start()`；选择 ZIP 后自动触发预览检查。
    - **确认安装**（`POST /api/workbench/plugins/install`）：登记为 **未选用**（`unselected`），不会自动接管任何能力。
    - 若环境中已存在相同 `plugin_id`，安装请求返回冲突（HTTP `409`）并引导转为同 ID 升级流程，原有版本、配置、选用与工作流引用保持不变。

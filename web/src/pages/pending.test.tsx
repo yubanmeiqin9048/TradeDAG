@@ -397,7 +397,7 @@ it("筛选胶囊联动队列、支持键盘上下键切换选中项，并支持�
   renderPending();
 
   expect(await screen.findByText(/1 项运行条件受限/)).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: /插件与接入/ })).toHaveAttribute("href", "/#/plugins");
+  expect(screen.getByRole("link", { name: /插件管理/ })).toHaveAttribute("href", "/#/plugins");
 
   const toolbar = within(screen.getByRole("toolbar", { name: "队列分类筛选" }));
   const firstRow = screen.getByRole("row", { name: /600000/ });

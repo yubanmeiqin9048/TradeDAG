@@ -421,7 +421,7 @@ export function NodePreviewInspector({
                 search={{ from }}
                 className="inline-flex items-center gap-1 text-2xs font-medium text-foreground hover:underline"
               >
-                <span>前往插件与终端检查</span>
+                <span>前往插件管理检查</span>
                 <ArrowUpRight className="size-3" />
               </Link>
             )}

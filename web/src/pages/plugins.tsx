@@ -233,7 +233,7 @@ export function PluginsPage({
             <TabsList aria-label="插件与系统管理切页">
               <TabsTrigger value="plugins" className="gap-1.5 px-3">
                 <Puzzle className="size-3.5" />
-                <span>插件与接入</span>
+                <span>插件管理</span>
                 {plugins.length > 0 && <CountBadge value={plugins.length} />}
               </TabsTrigger>
               <TabsTrigger value="backups" className="gap-1.5 px-3">

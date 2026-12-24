@@ -44,7 +44,7 @@ const PAGE_TARGETS: PageTarget[] = [
   { id: "workflows", label: "工作流", hint: "策略 · 节点图与运行记录", to: "/workflows", keywords: "workflows gongzuoliu 策略", icon: WorkflowIcon },
   { id: "formulas", label: "公式库", hint: "策略 · 通达信公式因子", to: "/formulas", keywords: "formulas gongshi 因子", icon: FileCode2 },
   { id: "units", label: "交易单元", hint: "账户账本 · 资金与持仓", to: "/units", keywords: "units ledger 账户 单元", icon: Wallet },
-  { id: "plugins", label: "插件与终端", hint: "设置 · 外部接入与备份", to: "/plugins", keywords: "plugins settings 设置 终端", icon: Settings2 },
+  { id: "plugins", label: "插件管理", hint: "设置 · 外部接入与备份", to: "/plugins", keywords: "plugins settings 设置 终端", icon: Settings2 },
 ];
 
 type PaletteItem =

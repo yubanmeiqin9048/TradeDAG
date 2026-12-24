@@ -148,7 +148,7 @@ function serviceFallbackReason(service: ServiceStatus): string {
 
 function serviceTargetLink(service: ServiceStatus["service"]): { route: Route; to: PagePath; label: string } {
   if (service === "sources" || service === "market" || service === "terminal") {
-    return { route: "plugins", to: "/plugins", label: "前往插件与接入" };
+    return { route: "plugins", to: "/plugins", label: "前往插件管理" };
   }
   if (service === "reconciliation") {
     return { route: "units", to: "/units", label: "前往账户核对" };

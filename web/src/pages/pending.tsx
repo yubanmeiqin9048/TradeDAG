@@ -540,7 +540,7 @@ export function PendingPage() {
                 variant="inline"
                 action={
                   <ButtonLink to="/plugins" size="sm" variant="secondary" className="gap-1 border-border-soft">
-                    插件与接入
+                    插件管理
                     <ArrowUpRight className="size-3" />
                   </ButtonLink>
                 }

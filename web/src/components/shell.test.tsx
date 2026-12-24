@@ -103,7 +103,7 @@ it("导航包含分组扁平 6 个一级入口及底部设置，顶栏以单一�
   expect(diag.getByText("终端未连接，无法提交新委托")).toBeInTheDocument();
   expect(diag.getByText("插件已启动，但最近外部读取失败")).toBeInTheDocument();
   expect(diag.queryByText("日历")).not.toBeInTheDocument();
-  expect(diag.getAllByRole("link", { name: /前往插件与接入/ })[0]).toHaveAttribute("href", "/#/plugins");
+  expect(diag.getAllByRole("link", { name: /前往插件管理/ })[0]).toHaveAttribute("href", "/#/plugins");
   expect(diag.queryByRole("link", { name: /前往账户核对/ })).not.toBeInTheDocument();
 
   vi.mocked(api.status).mockResolvedValue(HEALTHY_STATUS);
