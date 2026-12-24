@@ -5,7 +5,13 @@
  * - 严格按精确到秒的触发时刻判断同批并发数量（×N），不与总入口数混淆。
  */
 import type { EntryOverview, ScheduleSkip } from "@/api/resources";
-import { ORDER_EVENT_KIND_LABEL, ORDER_EVENT_KIND_SHORT, type Tone } from "@/lib/labels";
+import {
+  ORDER_EVENT_KIND_LABEL,
+  ORDER_EVENT_KIND_SHORT,
+  UNIT_RISK_EVENT_CHANGE_LABEL,
+  UNIT_RISK_EVENT_CHANGE_SHORT,
+  type Tone,
+} from "@/lib/labels";
 
 const BEIJING_PARTS = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Shanghai",
@@ -72,6 +78,10 @@ export function formatScheduleCompact(schedule: EntryOverview["schedule"]): stri
       return `股票池${schedule.change === "joined" ? "加入" : "移出"}事件`;
     case "order_event":
       return `委托${ORDER_EVENT_KIND_SHORT[schedule.event_kind]}`;
+    case "unit_risk_event": {
+      const ow = schedule.only_when_overweight ? "·超仓" : "";
+      return `单元风控${UNIT_RISK_EVENT_CHANGE_SHORT[schedule.change_kind ?? "any_tightening"]}${ow}`;
+    }
   }
 }
 
@@ -92,6 +102,10 @@ export function formatScheduleFull(schedule: EntryOverview["schedule"]): string 
       const scopeText = schedule.scope === "units" ? "指定交易单元" : "本工作流";
       const sideText = schedule.side === "buy" ? " · 仅买入" : schedule.side === "sell" ? " · 仅卖出" : "";
       return `委托事件 · ${ORDER_EVENT_KIND_LABEL[schedule.event_kind]}（${scopeText}${sideText}）`;
+    }
+    case "unit_risk_event": {
+      const owText = schedule.only_when_overweight ? " · 仅当前超仓时触发" : "";
+      return `单元风控事件 · ${UNIT_RISK_EVENT_CHANGE_LABEL[schedule.change_kind ?? "any_tightening"]}${owText}`;
     }
   }
 }
@@ -213,7 +227,11 @@ export function describeEntryState(
       next: null,
     };
   }
-  if (entry.schedule.mode === "watchlist_event" || entry.schedule.mode === "order_event") {
+  if (
+    entry.schedule.mode === "watchlist_event" ||
+    entry.schedule.mode === "order_event" ||
+    entry.schedule.mode === "unit_risk_event"
+  ) {
     const queued = entry.queued_event_count ?? 0;
     const blocked = entry.loop_blocked_event_count ?? 0;
     const detail =

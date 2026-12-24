@@ -366,6 +366,12 @@ export function GraphEditor({
     fillPrice: "10.00",
     fillShares: "100",
     unitId: "",
+    prevTradingMode: "allow_all",
+    newTradingMode: "reduce_only",
+    prevCapPct: "1",
+    newCapPct: "0.5",
+    currentPosPct: "0.7",
+    overweightAmount: "20000",
   });
   const [dryRunResult, setDryRunResult] = useState<DryRunResponse | null>(null);
   const [dryReportIdx, setDryReportIdx] = useState(0);

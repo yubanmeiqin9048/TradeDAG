@@ -80,6 +80,7 @@ import {
   PRICING_MODE_LABEL,
   RISK_VALIDITY_LABEL,
   TRADING_MODE_LABEL,
+  UNIT_RISK_EVENT_CHANGE_LABEL,
   pricingOffsetLabel,
   TRADING_SESSIONS,
   sessionsText,
@@ -333,6 +334,8 @@ function scheduleSummary(schedule: Of<"trigger">["schedule"]): string {
       return `股票池${schedule.change === "joined" ? "加入" : "移出"}`;
     case "order_event":
       return `委托·${ORDER_EVENT_KIND_LABEL[schedule.event_kind]}`;
+    case "unit_risk_event":
+      return `单元风控·${UNIT_RISK_EVENT_CHANGE_LABEL[schedule.change_kind ?? "any_tightening"]}${schedule.only_when_overweight ? "·超仓" : ""}`;
   }
 }
 
@@ -362,6 +365,7 @@ function ScheduleForm({
             ["interval", "交易日窗口内固定间隔"],
             ["watchlist_event", "股票池变化事件"],
             ["order_event", "委托事件"],
+            ["unit_risk_event", "单元风控变化事件"],
           ]}
           onChange={(mode) => {
             const next = defaultSchedule(mode);
@@ -639,6 +643,62 @@ function ScheduleForm({
                 ["sell", "仅卖出"],
               ]}
               onChange={(val) => change({ ...schedule, side: val === "all" ? null : val })}
+            />
+          </Field>
+        </>
+      )}
+
+      {schedule.mode === "unit_risk_event" && (
+        <>
+          <Field
+            label="监听交易单元"
+            tip="仅在目标单元最终生效的交易模式变严或总仓位上限下调时触发；单一来源被遮蔽未改变最终结果时不触发。"
+          >
+            <div className="flex flex-wrap gap-1.5">
+              {activeUnits.map((u) => {
+                const selected = (schedule.unit_ids ?? []).includes(u.unit_id);
+                return (
+                  <button
+                    key={u.unit_id}
+                    type="button"
+                    onClick={() => {
+                      const prev = schedule.unit_ids ?? [];
+                      const next = selected ? prev.filter((id) => id !== u.unit_id) : [...prev, u.unit_id];
+                      change({ ...schedule, unit_ids: next });
+                    }}
+                    className={cn(
+                      "rounded-md border px-2 py-1 text-2xs transition-colors",
+                      selected
+                        ? "border-primary bg-primary/10 font-medium text-foreground"
+                        : "border-border-soft bg-card text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {u.config.name}
+                  </button>
+                );
+              })}
+            </div>
+          </Field>
+          <Field label="收紧条件">
+            <Segmented
+              label="风控收紧条件"
+              value={schedule.change_kind ?? "any_tightening"}
+              options={[
+                ["any_tightening", "任一收紧"],
+                ["mode_tightened", "模式变严"],
+                ["cap_lowered", "上限下调"],
+              ]}
+              onChange={(change_kind) => change({ ...schedule, change_kind })}
+            />
+          </Field>
+          <Field
+            label="触发限制"
+            tip="启用后在派发前按最新持仓估值核验当前总仓位是否高于新上限；未超仓或缺估值时不触发。"
+          >
+            <Check
+              checked={schedule.only_when_overweight ?? false}
+              onChange={(only_when_overweight) => change({ ...schedule, only_when_overweight })}
+              label="仅在当前已超仓时触发"
             />
           </Field>
         </>

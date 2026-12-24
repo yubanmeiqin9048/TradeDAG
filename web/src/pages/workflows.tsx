@@ -1432,10 +1432,22 @@ function EntryEventHistory({
                   </Button>
                 )}
               </div>
-              {item.reason && <p className="text-muted-foreground">{item.reason}</p>}
-              {item.status === "loop_blocked" && item.chain_path.length > 0 && (
-                <p className="font-mono text-[10px] text-faint">路径：{item.chain_path.join(" → ")}</p>
+              {item.unit_risk_event && (
+                <p className="font-mono text-muted-foreground">
+                  单元 {item.unit_risk_event.unit_id} · {TRADING_MODE_LABEL[item.unit_risk_event.previous_trading_mode]}→
+                  {TRADING_MODE_LABEL[item.unit_risk_event.new_trading_mode]} · 上限{" "}
+                  {(Number(item.unit_risk_event.previous_total_position_pct) * 100).toFixed(2).replace(/\.?0+$/, "")}%→
+                  {(Number(item.unit_risk_event.new_total_position_pct) * 100).toFixed(2).replace(/\.?0+$/, "")}%
+                  {item.unit_risk_event.overweight_pct != null && Number(item.unit_risk_event.overweight_pct) > 0
+                    ? ` · 超仓 ${(Number(item.unit_risk_event.overweight_pct) * 100).toFixed(2).replace(/\.?0+$/, "")}%`
+                    : ""}
+                </p>
               )}
+              {item.reason && <p className="text-muted-foreground">{item.reason}</p>}
+              {(item.status === "loop_blocked" || item.event_type === "unit_risk_event") &&
+                item.chain_path.length > 0 && (
+                  <p className="font-mono text-[10px] text-faint">路径：{item.chain_path.join(" → ")}</p>
+                )}
             </li>
           );
         })}
@@ -1933,7 +1945,10 @@ function EntryRow({
   });
   const busyRunId = trigger.error?.problem.current_run_id;
 
-  const isEventEntry = entry.schedule.mode === "watchlist_event" || entry.schedule.mode === "order_event";
+  const isEventEntry =
+    entry.schedule.mode === "watchlist_event" ||
+    entry.schedule.mode === "order_event" ||
+    entry.schedule.mode === "unit_risk_event";
   const canRun = !isEventEntry && !trigger.pending && (!!original || (!wf.archived && !entry.paused));
   const scheduleLabel = scheduleText(entry.schedule);
 
@@ -3704,6 +3719,19 @@ export function RunDetail({
           <Badge tone={tone} dot={tone === "live" || tone === "ok"}>
             {runStatusLabel}
           </Badge>
+          {run.event_id && (
+            <Badge
+              tone="live"
+              title={
+                run.chain_path && run.chain_path.length > 0
+                  ? `事件链路：${run.chain_path.join(" → ")}`
+                  : `触发事件：${run.event_id}`
+              }
+            >
+              事件触发
+              {run.chain_path && run.chain_path.length > 0 ? ` · ${run.chain_path.join(" → ")}` : ""}
+            </Badge>
+          )}
           {run.details_pruned && (
             <Badge tone="mute" title="非交易受保护的普通逐股中间明细已按保留天数清理，摘要与交易依据仍保留">
               已清理
@@ -3907,6 +3935,17 @@ export function RunDetail({
                           {hop.order_event && (
                             <p className="mt-0.5 font-mono text-muted-foreground">
                               委托事件：累计成交 {hop.order_event.cumulative_filled_shares} 股
+                            </p>
+                          )}
+                          {hop.unit_risk_event && (
+                            <p className="mt-0.5 font-mono text-muted-foreground">
+                              单元风控事件：{TRADING_MODE_LABEL[hop.unit_risk_event.previous_trading_mode]}→
+                              {TRADING_MODE_LABEL[hop.unit_risk_event.new_trading_mode]} · 上限{" "}
+                              {(Number(hop.unit_risk_event.previous_total_position_pct) * 100).toFixed(2).replace(/\.?0+$/, "")}%→
+                              {(Number(hop.unit_risk_event.new_total_position_pct) * 100).toFixed(2).replace(/\.?0+$/, "")}%
+                              {hop.unit_risk_event.overweight_amount != null
+                                ? ` · 超仓 ${hop.unit_risk_event.overweight_amount} 元`
+                                : ""}
                             </p>
                           )}
                           {hop.problem && <p className="mt-0.5 text-warn-text">{hop.problem.message}</p>}

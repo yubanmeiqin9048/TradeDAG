@@ -3770,7 +3770,7 @@ export interface components {
              * @description 样本稳定标识；真实记录对应原事件或成交标识，手填样本为 manual
              */
             sample_id: string;
-            /** @description 事件类型：watchlist_event 或 order_event */
+            /** @description 事件类型：watchlist_event、order_event 或 unit_risk_event */
             event_type: components["schemas"]["EntryEventKind"];
             /**
              * Event Time
@@ -3790,10 +3790,12 @@ export interface components {
              * @default
              */
             label: string;
-            /** @description 股票池变化事件样本事实；委托事件为空 */
+            /** @description 股票池变化事件样本事实；其他事件为空 */
             watchlist_event?: components["schemas"]["WatchlistEventFacts-Output"] | null;
-            /** @description 委托成交或终结事件样本事实；股票池事件为空 */
+            /** @description 委托成交或终结事件样本事实；其他事件为空 */
             order_event?: components["schemas"]["OrderEventFacts-Output"] | null;
+            /** @description 单元风控变化事件样本事实；其他事件为空 */
+            unit_risk_event?: components["schemas"]["UnitRiskEventFacts-Output"] | null;
         };
         /**
          * DryRunEventSampleInput
@@ -3820,6 +3822,8 @@ export interface components {
             watchlist_event?: components["schemas"]["WatchlistEventFacts-Input"] | null;
             /** @description 委托成交或终结事件样本载荷 */
             order_event?: components["schemas"]["OrderEventFacts-Input"] | null;
+            /** @description 单元风控变化事件样本载荷 */
+            unit_risk_event?: components["schemas"]["UnitRiskEventFacts-Input"] | null;
         };
         /**
          * DryRunPortMembers
@@ -4144,7 +4148,7 @@ export interface components {
              * @description 目标事件入口标识
              */
             entry_id: string;
-            /** @description 事件大类：watchlist_event 或 order_event */
+            /** @description 事件大类：watchlist_event、order_event 或 unit_risk_event */
             event_type: components["schemas"]["EntryEventKind"];
             /** @description 事件处理状态：queued 排队中、dispatched 已派发、deduped 已去重、expired 已过期、loop_blocked 防循环阻断 */
             status: components["schemas"]["EntryEventStatus"];
@@ -4207,9 +4211,11 @@ export interface components {
             watchlist_event?: components["schemas"]["WatchlistEventFacts-Output"] | null;
             /** @description 委托事件原始事实 */
             order_event?: components["schemas"]["OrderEventFacts-Output"] | null;
+            /** @description 单元风控变化事件原始事实 */
+            unit_risk_event?: components["schemas"]["UnitRiskEventFacts-Output"] | null;
         };
         /** @enum {string} */
-        EntryEventKind: "watchlist_event" | "order_event";
+        EntryEventKind: "watchlist_event" | "order_event" | "unit_risk_event";
         /** @enum {string} */
         EntryEventStatus: "queued" | "dispatched" | "deduped" | "expired" | "loop_blocked";
         /**
@@ -4313,7 +4319,7 @@ export interface components {
             /** @description 最近一条事件排队、派发、去重、过期或防循环记录 */
             latest_event?: components["schemas"]["EntryEvent"] | null;
         };
-        EntrySchedule: components["schemas"]["ManualSchedule"] | components["schemas"]["DailySchedule"] | components["schemas"]["IntervalSchedule"] | components["schemas"]["WatchlistEventSchedule"] | components["schemas"]["OrderEventSchedule"];
+        EntrySchedule: components["schemas"]["ManualSchedule"] | components["schemas"]["DailySchedule"] | components["schemas"]["IntervalSchedule"] | components["schemas"]["WatchlistEventSchedule"] | components["schemas"]["OrderEventSchedule"] | components["schemas"]["UnitRiskEventSchedule"];
         /**
          * EventSamplesResponse
          * @description 指定事件入口近期匹配的真实事件样本列表，按事件发生时刻倒序排列。
@@ -5506,6 +5512,8 @@ export interface components {
             watchlist_snapshot?: components["schemas"]["WatchlistMember-Output"] | null;
             /** @description 来自委托事件入口携带的冻结成交或终结事实，供下游引用事件字段 */
             order_event?: components["schemas"]["OrderEventFacts-Output"] | null;
+            /** @description 来自单元风控变化入口携带的冻结收紧与超仓事实，供下游引用事件字段 */
+            unit_risk_event?: components["schemas"]["UnitRiskEventFacts-Output"] | null;
             /**
              * Open Orders
              * @description 该证券在各交易单元下的未终结在途委托快照，按原单身份去重
@@ -5835,6 +5843,8 @@ export interface components {
             watchlist_snapshot?: components["schemas"]["WatchlistMember-Output"] | null;
             /** @description 成员携带的冻结委托事件事实 */
             order_event?: components["schemas"]["OrderEventFacts-Output"] | null;
+            /** @description 成员携带的冻结单元风控变化事件事实 */
+            unit_risk_event?: components["schemas"]["UnitRiskEventFacts-Output"] | null;
             /**
              * Open Orders
              * @description 成员携带的在途委托快照
@@ -12131,6 +12141,167 @@ export interface components {
              * @default
              */
             label: string;
+        };
+        /** @enum {string} */
+        UnitRiskEventChangeKind: "mode_tightened" | "cap_lowered" | "any_tightening";
+        /**
+         * UnitRiskEventFacts
+         * @description 交易单元最终生效风控状态收紧时固定下来的变化与超仓事实。
+         *     交易模式在表达式与条件比较中以严格度数值编码（allow_all=0、reduce_only=1、paused=2），
+         *     仓位比例为 0..1 小数口径，超仓金额单位为元。
+         */
+        "UnitRiskEventFacts-Input": {
+            /**
+             * Unit Id
+             * @description 发生风控收紧的目标交易单元标识
+             */
+            unit_id: string;
+            /** @description 本次收紧类型：mode_tightened 仅模式变严、cap_lowered 仅上限下调、any_tightening 同时收紧 */
+            change_kind: components["schemas"]["UnitRiskEventChangeKind"];
+            /** @description 变化前生效交易模式 */
+            previous_trading_mode: components["schemas"]["TradingMode"];
+            /** @description 变化后生效交易模式 */
+            new_trading_mode: components["schemas"]["TradingMode"];
+            /**
+             * Previous Total Position Pct
+             * @description 变化前生效总仓位上限（0..1 比例口径）
+             */
+            previous_total_position_pct: number | string;
+            /**
+             * New Total Position Pct
+             * @description 变化后生效总仓位上限（0..1 比例口径）
+             */
+            new_total_position_pct: number | string;
+            /**
+             * Event Time
+             * Format: date-time
+             * @description 风控状态收紧生效的原始时刻
+             */
+            event_time: string;
+            /**
+             * Current Total Position Pct
+             * @description 当前总仓位（持仓市值 / 单元总资产，0..1 比例口径）；缺估值或总资产非正时为空
+             */
+            current_total_position_pct?: number | string | null;
+            /**
+             * Overweight Pct
+             * @description 超仓比例（max(0, 当前总仓位 - 新上限)，0..1 比例口径）；当前总仓位不可计算时为空
+             */
+            overweight_pct?: number | string | null;
+            /**
+             * Overweight Amount
+             * @description 超仓金额（max(0, 持仓市值 - 单元总资产 * 新上限)，元）；缺估值或总资产非正时为空
+             */
+            overweight_amount?: number | string | null;
+            /**
+             * Source Workflow Id
+             * @description 引发变更的工作流标识；人工或配置变更时为空
+             */
+            source_workflow_id?: string | null;
+            /**
+             * Source Entry Id
+             * @description 引发变更的入口标识；人工或配置变更时为空
+             */
+            source_entry_id?: string | null;
+            /**
+             * Source Run Id
+             * @description 引发变更的轮次标识；人工或配置变更时为空
+             */
+            source_run_id?: string | null;
+        };
+        /**
+         * UnitRiskEventFacts
+         * @description 交易单元最终生效风控状态收紧时固定下来的变化与超仓事实。
+         *     交易模式在表达式与条件比较中以严格度数值编码（allow_all=0、reduce_only=1、paused=2），
+         *     仓位比例为 0..1 小数口径，超仓金额单位为元。
+         */
+        "UnitRiskEventFacts-Output": {
+            /**
+             * Unit Id
+             * @description 发生风控收紧的目标交易单元标识
+             */
+            unit_id: string;
+            /** @description 本次收紧类型：mode_tightened 仅模式变严、cap_lowered 仅上限下调、any_tightening 同时收紧 */
+            change_kind: components["schemas"]["UnitRiskEventChangeKind"];
+            /** @description 变化前生效交易模式 */
+            previous_trading_mode: components["schemas"]["TradingMode"];
+            /** @description 变化后生效交易模式 */
+            new_trading_mode: components["schemas"]["TradingMode"];
+            /**
+             * Previous Total Position Pct
+             * @description 变化前生效总仓位上限（0..1 比例口径）
+             */
+            previous_total_position_pct: string;
+            /**
+             * New Total Position Pct
+             * @description 变化后生效总仓位上限（0..1 比例口径）
+             */
+            new_total_position_pct: string;
+            /**
+             * Event Time
+             * Format: date-time
+             * @description 风控状态收紧生效的原始时刻
+             */
+            event_time: string;
+            /**
+             * Current Total Position Pct
+             * @description 当前总仓位（持仓市值 / 单元总资产，0..1 比例口径）；缺估值或总资产非正时为空
+             */
+            current_total_position_pct?: string | null;
+            /**
+             * Overweight Pct
+             * @description 超仓比例（max(0, 当前总仓位 - 新上限)，0..1 比例口径）；当前总仓位不可计算时为空
+             */
+            overweight_pct?: string | null;
+            /**
+             * Overweight Amount
+             * @description 超仓金额（max(0, 持仓市值 - 单元总资产 * 新上限)，元）；缺估值或总资产非正时为空
+             */
+            overweight_amount?: string | null;
+            /**
+             * Source Workflow Id
+             * @description 引发变更的工作流标识；人工或配置变更时为空
+             */
+            source_workflow_id?: string | null;
+            /**
+             * Source Entry Id
+             * @description 引发变更的入口标识；人工或配置变更时为空
+             */
+            source_entry_id?: string | null;
+            /**
+             * Source Run Id
+             * @description 引发变更的轮次标识；人工或配置变更时为空
+             */
+            source_run_id?: string | null;
+        };
+        /**
+         * UnitRiskEventSchedule
+         * @description 监听目标交易单元最终生效风控状态的收紧变化（模式变严或总仓位上限下调）；
+         *     单一来源变更但未改变最终生效结果时不触发，触发轮次输出目标单元当前持仓集合与变化/超仓事实。
+         */
+        UnitRiskEventSchedule: {
+            /**
+             * @description 单元风控变化事件触发 (enum property replaced by openapi-typescript)
+             * @enum {string}
+             */
+            mode: "unit_risk_event";
+            /**
+             * Unit Ids
+             * @description 监听的交易单元标识列表，至少选择一个交易单元
+             * @default []
+             */
+            unit_ids: string[];
+            /**
+             * @description 收紧触发条件：mode_tightened 模式变严、cap_lowered 上限下调、any_tightening 任一收紧
+             * @default any_tightening
+             */
+            change_kind: components["schemas"]["UnitRiskEventChangeKind"];
+            /**
+             * Only When Overweight
+             * @description 是否仅在目标单元当前总仓位高于新上限时触发；缺持仓估值无法确认超仓时不触发
+             * @default false
+             */
+            only_when_overweight: boolean;
         };
         /**
          * UnitRiskMetrics
@@ -19530,6 +19701,8 @@ export interface operations {
                 side?: components["schemas"]["Side"] | null;
                 unit_ids?: string[] | null;
                 node_ids?: string[] | null;
+                change_kind?: components["schemas"]["UnitRiskEventChangeKind"] | null;
+                only_when_overweight?: boolean | null;
                 limit?: number;
             };
             header?: never;

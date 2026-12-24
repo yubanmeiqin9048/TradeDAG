@@ -112,6 +112,7 @@ type OrderEventKind = Literal[
     "any_terminal",
 ]
 type OrderEventScope = Literal["current_workflow", "units"]
+type UnitRiskEventChangeKind = Literal["mode_tightened", "cap_lowered", "any_tightening"]
 
 
 @dataclass(frozen=True)
@@ -148,17 +149,45 @@ class OrderEventSchedule:
     side: Annotated[Side | None, Field(description="可选买卖方向筛选；为空表示买卖均可")] = None
 
 
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class UnitRiskEventSchedule:
+    """
+    监听目标交易单元最终生效风控状态的收紧变化（模式变严或总仓位上限下调）；
+    单一来源变更但未改变最终生效结果时不触发，触发轮次输出目标单元当前持仓集合与变化/超仓事实。
+    """
+
+    mode: Annotated[Literal["unit_risk_event"], Field(description="单元风控变化事件触发")]
+    unit_ids: Annotated[
+        tuple[str, ...],
+        Field(description="监听的交易单元标识列表，至少选择一个交易单元"),
+    ] = ()
+    change_kind: Annotated[
+        UnitRiskEventChangeKind,
+        Field(description="收紧触发条件：mode_tightened 模式变严、cap_lowered 上限下调、any_tightening 任一收紧"),
+    ] = "any_tightening"
+    only_when_overweight: Annotated[
+        bool,
+        Field(description="是否仅在目标单元当前总仓位高于新上限时触发；缺持仓估值无法确认超仓时不触发"),
+    ] = False
+
+
 type EntrySchedule = Annotated[
-    ManualSchedule | DailySchedule | IntervalSchedule | WatchlistEventSchedule | OrderEventSchedule,
+    ManualSchedule
+    | DailySchedule
+    | IntervalSchedule
+    | WatchlistEventSchedule
+    | OrderEventSchedule
+    | UnitRiskEventSchedule,
     Field(discriminator="mode"),
 ]
 
 
 def is_event_schedule(schedule: EntrySchedule) -> bool:
     """
-    判断入口调度是否属于事件驱动模式（股票池变化或委托事件）。
+    判断入口调度是否属于事件驱动模式（股票池变化、委托事件或单元风控变化）。
     """
-    return isinstance(schedule, (WatchlistEventSchedule, OrderEventSchedule))
+    return isinstance(schedule, (WatchlistEventSchedule, OrderEventSchedule, UnitRiskEventSchedule))
 
 
 @dataclass(frozen=True)
@@ -654,7 +683,7 @@ def default_pricing_for_mode(mode: PricingMode) -> Pricing:
 
 
 def default_schedule_for_mode(
-    mode: Literal["manual", "daily", "interval", "watchlist_event", "order_event"],
+    mode: Literal["manual", "daily", "interval", "watchlist_event", "order_event", "unit_risk_event"],
 ) -> EntrySchedule:
     """
     返回指定触发调度模式的默认 EntrySchedule 模板。
@@ -667,6 +696,8 @@ def default_schedule_for_mode(
         return IntervalSchedule("interval", 60, (ScheduleWindow("09:30:00", "11:30:00"),))
     if mode == "watchlist_event":
         return WatchlistEventSchedule("watchlist_event", "", "joined")
+    if mode == "unit_risk_event":
+        return UnitRiskEventSchedule("unit_risk_event", ())
     return OrderEventSchedule("order_event", "each_fill")
 
 
@@ -1112,7 +1143,7 @@ class ScheduleSkip:
 
 
 type EntryEventStatus = Literal["queued", "dispatched", "deduped", "expired", "loop_blocked"]
-type EntryEventKind = Literal["watchlist_event", "order_event"]
+type EntryEventKind = Literal["watchlist_event", "order_event", "unit_risk_event"]
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -1167,6 +1198,42 @@ class OrderEventFacts:
 
 @with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
+class UnitRiskEventFacts:
+    """
+    交易单元最终生效风控状态收紧时固定下来的变化与超仓事实。
+    交易模式在表达式与条件比较中以严格度数值编码（allow_all=0、reduce_only=1、paused=2），
+    仓位比例为 0..1 小数口径，超仓金额单位为元。
+    """
+
+    unit_id: Annotated[str, Field(description="发生风控收紧的目标交易单元标识")]
+    change_kind: Annotated[
+        UnitRiskEventChangeKind,
+        Field(description="本次收紧类型：mode_tightened 仅模式变严、cap_lowered 仅上限下调、any_tightening 同时收紧"),
+    ]
+    previous_trading_mode: Annotated[TradingMode, Field(description="变化前生效交易模式")]
+    new_trading_mode: Annotated[TradingMode, Field(description="变化后生效交易模式")]
+    previous_total_position_pct: Annotated[Decimal, Field(description="变化前生效总仓位上限（0..1 比例口径）")]
+    new_total_position_pct: Annotated[Decimal, Field(description="变化后生效总仓位上限（0..1 比例口径）")]
+    event_time: Annotated[datetime, Field(description="风控状态收紧生效的原始时刻")]
+    current_total_position_pct: Annotated[
+        Decimal | None,
+        Field(description="当前总仓位（持仓市值 / 单元总资产，0..1 比例口径）；缺估值或总资产非正时为空"),
+    ] = None
+    overweight_pct: Annotated[
+        Decimal | None,
+        Field(description="超仓比例（max(0, 当前总仓位 - 新上限)，0..1 比例口径）；当前总仓位不可计算时为空"),
+    ] = None
+    overweight_amount: Annotated[
+        Decimal | None,
+        Field(description="超仓金额（max(0, 持仓市值 - 单元总资产 * 新上限)，元）；缺估值或总资产非正时为空"),
+    ] = None
+    source_workflow_id: Annotated[str | None, Field(description="引发变更的工作流标识；人工或配置变更时为空")] = None
+    source_entry_id: Annotated[str | None, Field(description="引发变更的入口标识；人工或配置变更时为空")] = None
+    source_run_id: Annotated[str | None, Field(description="引发变更的轮次标识；人工或配置变更时为空")] = None
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
 class EntryEvent:
     """
     事件入口的排队、派发、去重、过期与防循环记录，供运行视图追溯与异常高频联动排查。
@@ -1175,7 +1242,9 @@ class EntryEvent:
     event_id: Annotated[str, Field(description="入口内去重使用的稳定事件身份")]
     workflow_id: Annotated[str, Field(description="目标工作流标识")]
     entry_id: Annotated[str, Field(description="目标事件入口标识")]
-    event_type: Annotated[EntryEventKind, Field(description="事件大类：watchlist_event 或 order_event")]
+    event_type: Annotated[
+        EntryEventKind, Field(description="事件大类：watchlist_event、order_event 或 unit_risk_event")
+    ]
     status: Annotated[
         EntryEventStatus,
         Field(
@@ -1194,6 +1263,7 @@ class EntryEvent:
     securities: Annotated[tuple[Security, ...], Field(description="本次事件携带的相关证券列表")] = ()
     watchlist_event: Annotated[WatchlistEventFacts | None, Field(description="股票池事件原始事实")] = None
     order_event: Annotated[OrderEventFacts | None, Field(description="委托事件原始事实")] = None
+    unit_risk_event: Annotated[UnitRiskEventFacts | None, Field(description="单元风控变化事件原始事实")] = None
 
 
 @dataclass(frozen=True)
@@ -1607,6 +1677,10 @@ class Member:
         OrderEventFacts | None,
         Field(description="来自委托事件入口携带的冻结成交或终结事实，供下游引用事件字段"),
     ] = None
+    unit_risk_event: Annotated[
+        UnitRiskEventFacts | None,
+        Field(description="来自单元风控变化入口携带的冻结收紧与超仓事实，供下游引用事件字段"),
+    ] = None
     open_orders: Annotated[
         tuple[MemberOpenOrder, ...],
         Field(description="该证券在各交易单元下的未终结在途委托快照，按原单身份去重"),
@@ -1704,6 +1778,10 @@ class MemberTraceHop:
     order_event: Annotated[
         OrderEventFacts | None,
         Field(description="成员携带的冻结委托事件事实"),
+    ] = None
+    unit_risk_event: Annotated[
+        UnitRiskEventFacts | None,
+        Field(description="成员携带的冻结单元风控变化事件事实"),
     ] = None
     open_orders: Annotated[
         tuple[MemberOpenOrder, ...],

@@ -24,6 +24,7 @@ import type {
   TradeAction,
   TradingEnvironment,
   TradingMode,
+  UnitRiskEventChangeKind,
   UnitRiskOutcome,
   ValueUnit,
   WatchlistLifetime,
@@ -207,6 +208,18 @@ export const ORDER_EVENT_KIND_SHORT: Record<OrderEventKind, string> = {
   cancelled_remainder: "已撤余量",
   rejected_or_unsent: "拒单/未发",
   any_terminal: "任意终结",
+};
+
+export const UNIT_RISK_EVENT_CHANGE_LABEL: Record<UnitRiskEventChangeKind, string> = {
+  mode_tightened: "模式变严",
+  cap_lowered: "总仓位上限下调",
+  any_tightening: "任一收紧",
+};
+
+export const UNIT_RISK_EVENT_CHANGE_SHORT: Record<UnitRiskEventChangeKind, string> = {
+  mode_tightened: "模式变严",
+  cap_lowered: "上限下调",
+  any_tightening: "任一收紧",
 };
 
 export const PRICING_SOURCE_KIND: Record<PricingSourceKind, string> = {

@@ -227,10 +227,12 @@ def test_paused_simulation_cannot_submit_a_new_plan_to_live_account(tmp_path: Pa
         scene.call("POST", path + "/reset", {"cycle_id": sim["cycle_id"], "initial_cash": "5000"})
         wid, rev = scene.graph({"source": source("auction_long"), "buy": trade(sim["unit_id"])}, [("source", "buy")])
         with patch.object(scene.window, "identity", wraps=scene.window.identity) as terminal:
-            scene.run(wid, rev)
-            pending = scene.call("GET", "plans?status=pending")["items"]
-            response = scene.http.post(f"plans/{pending[0]['plan_id']}/confirm")
-            assert response.is_error and "暂停委托" in response.json()["message"]
+            run_id = scene.run(wid, rev)
+            assert scene.call("GET", "plans?status=pending")["items"] == []
+            (batch,) = scene.call("GET", f"batches?run_id={run_id}")["items"]
+            skips = scene.call("GET", f"batches/{batch['batch_id']}/skips")["items"]
+            assert any("暂停委托" in skip["reason"] for skip in skips)
+            assert scene.call("GET", "orders")["total"] == 0
             terminal.assert_not_called()
             assert not scene.window.commands
 

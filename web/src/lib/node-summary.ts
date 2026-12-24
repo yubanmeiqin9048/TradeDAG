@@ -29,6 +29,7 @@ import {
   RISK_VALIDITY_LABEL,
   TRADE_ACTION_LABEL,
   TRADING_MODE_LABEL,
+  UNIT_RISK_EVENT_CHANGE_SHORT,
   WATCHLIST_OPERATION_LABEL,
   pricingOffsetLabel,
 } from "@/lib/labels";
@@ -229,6 +230,17 @@ function scheduleShortLabel(
     const kind = ORDER_EVENT_KIND_SHORT[schedule.event_kind] ?? schedule.event_kind;
     const side = schedule.side === "buy" ? "买入" : schedule.side === "sell" ? "卖出" : "";
     return `委托${side}${kind}`;
+  }
+  if (schedule.mode === "unit_risk_event") {
+    const ids = schedule.unit_ids ?? [];
+    const target = !ids.length
+      ? "未选单元"
+      : ids.length <= 2
+        ? ids.map((id) => (catalog ? unitLabel(id, catalog) : shortId(id, "U-"))).join("、")
+        : `${ids.length} 个单元`;
+    const kind = UNIT_RISK_EVENT_CHANGE_SHORT[schedule.change_kind ?? "any_tightening"];
+    const ow = schedule.only_when_overweight ? " · 仅超仓" : "";
+    return `${target} · ${kind}${ow}`;
   }
   const win = schedule.windows?.length ? `（${schedule.windows.length} 时段）` : "";
   return `每 ${schedule.seconds}s${win}`;

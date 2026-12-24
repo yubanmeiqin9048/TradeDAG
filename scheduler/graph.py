@@ -61,6 +61,7 @@ from contracts.workflows import (
     TakeNode,
     TradeNode,
     TriggerNode,
+    UnitRiskEventSchedule,
     UnitRiskNode,
     WatchlistEventSchedule,
     WatchlistNode,
@@ -79,12 +80,14 @@ from scheduler.fields import (
     MARKET_BREADTH_FIELDS_BY_NAME,
     MARKET_FIELDS_BY_NAME,
     OPEN_ORDER_FIELDS_BY_NAME,
+    ORDER_EVENT_FIELDS_BY_NAME,
     POSITION_EXPRESSION_TOKENS,
     POSITION_FIELDS_BY_NAME,
     SORT_FIELDS_BY_NAME,
     SOURCE_FIELDS_BY_NAME,
     TRADE_FIELDS_BY_NAME,
     UNIT_FIELDS_BY_NAME,
+    UNIT_RISK_EVENT_FIELDS_BY_NAME,
     UNIT_SCOPED_NAMESPACES,
     WATCHLIST_FIELDS_BY_NAME,
     ComputedFieldMeta,
@@ -348,6 +351,7 @@ class PortState:
     has_strategy_hit_count: bool = False
     has_watchlist: bool = False
     has_order_event: bool = False
+    has_unit_risk_event: bool = False
     computed_fields: tuple[ComputedFieldMeta, ...] = ()
     start_inputs: tuple[InputBinding, ...] = ()
     start_computed_fields: tuple[ComputedFieldMeta, ...] = ()
@@ -372,6 +376,7 @@ class Step:
     has_strategy_hit_count: bool = False
     has_watchlist: bool = False
     has_order_event: bool = False
+    has_unit_risk_event: bool = False
     computed_fields: tuple[ComputedFieldMeta, ...] = ()
     start_inputs: tuple[InputBinding, ...] = ()
     start_computed_fields: tuple[ComputedFieldMeta, ...] = ()
@@ -476,7 +481,7 @@ def unit_ids(config: NodeConfig) -> tuple[str, ...]:
     返回持仓、在途委托、固定单元交易/撤单或计算/排序/筛选节点显式选择及固定引用的交易单元。
     """
     if isinstance(config, TriggerNode):
-        if isinstance(config.schedule, OrderEventSchedule):
+        if isinstance(config.schedule, (OrderEventSchedule, UnitRiskEventSchedule)):
             return tuple(dict.fromkeys(u for u in config.schedule.unit_ids if u.strip()))
         return ()
     if isinstance(config, (PositionsNode, OpenOrdersNode)):
@@ -598,6 +603,7 @@ def _validate_fallback(
     has_strategy_hit_count: bool,
     has_watchlist: bool,
     has_order_event: bool = False,
+    has_unit_risk_event: bool = False,
     computed_fields: tuple[ComputedFieldMeta, ...],
     local_node_id: str | None,
     signal_outputs: Mapping[str, AbstractSet[str]],
@@ -618,6 +624,7 @@ def _validate_fallback(
         has_strategy_hit_count=has_strategy_hit_count,
         has_watchlist=has_watchlist,
         has_order_event=has_order_event,
+        has_unit_risk_event=has_unit_risk_event,
         computed_fields=computed_fields,
         local_node_id=local_node_id,
         has_unit_scope=has_unit_scope,
@@ -640,6 +647,7 @@ def _validate_operand(
     has_strategy_hit_count: bool = False,
     has_watchlist: bool = False,
     has_order_event: bool = False,
+    has_unit_risk_event: bool = False,
     computed_fields: tuple[ComputedFieldMeta, ...] = (),
     local_node_id: str | None = None,
     has_unit_scope: bool = False,
@@ -679,6 +687,7 @@ def _validate_operand(
                 has_strategy_hit_count=has_strategy_hit_count,
                 has_watchlist=has_watchlist,
                 has_order_event=has_order_event,
+                has_unit_risk_event=has_unit_risk_event,
                 computed_fields=computed_fields,
                 local_node_id=local_node_id,
                 has_unit_scope=has_unit_scope,
@@ -700,6 +709,7 @@ def _validate_operand(
                 has_strategy_hit_count=has_strategy_hit_count,
                 has_watchlist=has_watchlist,
                 has_order_event=has_order_event,
+                has_unit_risk_event=has_unit_risk_event,
                 computed_fields=computed_fields,
                 local_node_id=local_node_id,
                 has_unit_scope=has_unit_scope,
@@ -717,6 +727,7 @@ def _validate_operand(
             has_strategy_hit_count=has_strategy_hit_count,
             has_watchlist=has_watchlist,
             has_order_event=has_order_event,
+            has_unit_risk_event=has_unit_risk_event,
             computed_fields=computed_fields,
             local_node_id=local_node_id,
             signal_outputs=signal_outputs,
@@ -810,11 +821,13 @@ def _validate_operand(
                 )
         elif op.namespace == "event":
             if op.field not in EVENT_FIELDS_BY_NAME:
-                invalid(f"不支持的委托事件字段 {op.field}", "field", node_id, port=port_id)
+                invalid(f"不支持的事件字段 {op.field}", "field", node_id, port=port_id)
             if op.unit_scope != "current" or op.unit_id is not None:
-                invalid("委托事件字段不支持指定固定单元", "comparisons", node_id, port=port_id)
-            if not has_order_event:
+                invalid("事件字段不支持指定固定单元", "comparisons", node_id, port=port_id)
+            if op.field in ORDER_EVENT_FIELDS_BY_NAME and not has_order_event:
                 invalid("委托事件字段仅在委托事件入口下游可用", "value", node_id, port=port_id)
+            if op.field in UNIT_RISK_EVENT_FIELDS_BY_NAME and not has_unit_risk_event:
+                invalid("单元风控变化事件字段仅在单元风控变化事件入口下游可用", "value", node_id, port=port_id)
         elif op.namespace == "sort":
             if op.field not in SORT_FIELDS_BY_NAME:
                 invalid(f"不支持的排序字段 {op.field}", "field", node_id, port=port_id)
@@ -860,6 +873,7 @@ def _validate_operand(
             has_strategy_hit_count=has_strategy_hit_count,
             has_watchlist=has_watchlist,
             has_order_event=has_order_event,
+            has_unit_risk_event=has_unit_risk_event,
             computed_fields=computed_fields,
             local_node_id=local_node_id,
             signal_outputs=signal_outputs,
@@ -882,13 +896,19 @@ def _validate_operand(
         unambiguous_computed = {name for name, count in name_counts.items() if count == 1} | local_names
         if control_flow:
             available_builtin_vars = (
-                builtin_expression_tokens(has_order_event=has_order_event) if has_order_event else set()
+                builtin_expression_tokens(
+                    has_order_event=has_order_event,
+                    has_unit_risk_event=has_unit_risk_event,
+                )
+                if (has_order_event or has_unit_risk_event)
+                else set()
             )
         else:
             available_builtin_vars = builtin_expression_tokens(
                 has_strategy_hit_count=has_strategy_hit_count,
                 has_watchlist=has_watchlist,
                 has_order_event=has_order_event,
+                has_unit_risk_event=has_unit_risk_event,
                 ranked=ranked,
                 scored=scored,
                 has_unit_scope=has_holdings or has_unit_scope,
@@ -929,6 +949,7 @@ def _validate_operand(
             has_strategy_hit_count=has_strategy_hit_count,
             has_watchlist=has_watchlist,
             has_order_event=has_order_event,
+            has_unit_risk_event=has_unit_risk_event,
             computed_fields=computed_fields,
             local_node_id=local_node_id,
             signal_outputs=signal_outputs,
@@ -978,6 +999,7 @@ def _validate_operand(
             has_strategy_hit_count=has_strategy_hit_count,
             has_watchlist=has_watchlist,
             has_order_event=has_order_event,
+            has_unit_risk_event=has_unit_risk_event,
             computed_fields=computed_fields,
             local_node_id=local_node_id,
             signal_outputs=signal_outputs,
@@ -995,6 +1017,7 @@ def _validate_operand(
         has_strategy_hit_count=has_strategy_hit_count,
         has_watchlist=has_watchlist,
         has_order_event=has_order_event,
+        has_unit_risk_event=has_unit_risk_event,
         computed_fields=computed_fields,
         local_node_id=local_node_id,
         signal_outputs=signal_outputs,
@@ -1014,6 +1037,7 @@ def _validate_comparison(
     has_strategy_hit_count: bool = False,
     has_watchlist: bool = False,
     has_order_event: bool = False,
+    has_unit_risk_event: bool = False,
     computed_fields: tuple[ComputedFieldMeta, ...] = (),
     local_node_id: str | None = None,
     has_unit_scope: bool = False,
@@ -1032,6 +1056,7 @@ def _validate_comparison(
         has_strategy_hit_count=has_strategy_hit_count,
         has_watchlist=has_watchlist,
         has_order_event=has_order_event,
+        has_unit_risk_event=has_unit_risk_event,
         computed_fields=computed_fields,
         local_node_id=local_node_id,
         has_unit_scope=has_unit_scope,
@@ -1054,6 +1079,7 @@ def _validate_comparison(
             has_strategy_hit_count=has_strategy_hit_count,
             has_watchlist=has_watchlist,
             has_order_event=has_order_event,
+            has_unit_risk_event=has_unit_risk_event,
             computed_fields=computed_fields,
             local_node_id=local_node_id,
             has_unit_scope=has_unit_scope,
@@ -1084,6 +1110,7 @@ def _validate_condition_group(
     has_strategy_hit_count: bool = False,
     has_watchlist: bool = False,
     has_order_event: bool = False,
+    has_unit_risk_event: bool = False,
     computed_fields: tuple[ComputedFieldMeta, ...] = (),
     local_node_id: str | None = None,
     has_unit_scope: bool = False,
@@ -1106,6 +1133,7 @@ def _validate_condition_group(
                 has_strategy_hit_count=has_strategy_hit_count,
                 has_watchlist=has_watchlist,
                 has_order_event=has_order_event,
+                has_unit_risk_event=has_unit_risk_event,
                 computed_fields=computed_fields,
                 local_node_id=local_node_id,
                 has_unit_scope=has_unit_scope,
@@ -1126,6 +1154,7 @@ def _validate_condition_group(
             has_strategy_hit_count=has_strategy_hit_count,
             has_watchlist=has_watchlist,
             has_order_event=has_order_event,
+            has_unit_risk_event=has_unit_risk_event,
             computed_fields=computed_fields,
             local_node_id=local_node_id,
             has_unit_scope=has_unit_scope,
@@ -1150,6 +1179,7 @@ def _validate_condition_group(
                 has_strategy_hit_count=has_strategy_hit_count,
                 has_watchlist=has_watchlist,
                 has_order_event=has_order_event,
+                has_unit_risk_event=has_unit_risk_event,
                 computed_fields=computed_fields,
                 local_node_id=local_node_id,
                 has_unit_scope=has_unit_scope,
@@ -1243,6 +1273,7 @@ def _port_capabilities(state: PortState) -> GraphCapabilities:
         ranked=state.ranked,
         scored=state.scored,
         has_order_event=state.has_order_event,
+        has_unit_risk_event=state.has_unit_risk_event,
         computed_fields=state.computed_fields,
         holding_unit_ids=state.holding_unit_ids,
         source_strategies=state.source_strategies,
@@ -1432,16 +1463,21 @@ def _analyze_impl(
 
         start_scalars_list: list[ComputedFieldMeta] = []
         start_has_order_event = False
+        start_has_unit_risk_event = False
         for s_inp in s_ins:
             src_node = nodes[s_inp.source_node_id]
             if isinstance(src_node.config, TriggerNode):
                 if isinstance(src_node.config.schedule, OrderEventSchedule):
                     start_has_order_event = True
+                if isinstance(src_node.config.schedule, UnitRiskEventSchedule):
+                    start_has_unit_risk_event = True
             elif s_inp.source_node_id in steps:
                 src_port = steps[s_inp.source_node_id].output_port(s_inp.source_port_id)
                 start_scalars_list.extend(src_port.computed_fields)
                 if src_port.has_order_event:
                     start_has_order_event = True
+                if src_port.has_unit_risk_event:
+                    start_has_unit_risk_event = True
         start_scalars = deduplicate_computed_meta(tuple(start_scalars_list))
         is_control_node = (isinstance(c, (ComputeNode, RouteNode)) and c.flow_mode == "control") or isinstance(
             c, UnitRiskNode
@@ -1452,6 +1488,7 @@ def _analyze_impl(
         if is_control_node:
             upstream = GraphCapabilities(
                 has_order_event=start_has_order_event,
+                has_unit_risk_event=start_has_unit_risk_event,
                 computed_fields=start_scalars,
             )
             out_caps = upstream
@@ -1480,14 +1517,16 @@ def _analyze_impl(
                 prev_port = None
                 upstream = GraphCapabilities(
                     has_order_event=start_has_order_event,
+                    has_unit_risk_event=start_has_unit_risk_event,
                     computed_fields=start_scalars,
                 )
             out_caps = node_output_capabilities(n, upstream)
-            if prev_binding is None and start_scalars:
+            if prev_binding is None and (start_scalars or start_has_order_event or start_has_unit_risk_event):
                 out_caps = replace(
                     out_caps,
                     computed_fields=deduplicate_computed_meta((*start_scalars, *out_caps.computed_fields)),
                     has_order_event=out_caps.has_order_event or start_has_order_event,
+                    has_unit_risk_event=out_caps.has_unit_risk_event or start_has_unit_risk_event,
                 )
 
         has_holdings = out_caps.has_units
@@ -1496,6 +1535,7 @@ def _analyze_impl(
         has_strategy_hit_count = out_caps.has_source
         has_watchlist = out_caps.has_watchlist
         has_order_event = out_caps.has_order_event
+        has_unit_risk_event = out_caps.has_unit_risk_event
         computed_fields = out_caps.computed_fields
         ranked, scored = out_caps.ranked, out_caps.scored
         trade_eligibility: TradeEligibility = "eligible"
@@ -1587,6 +1627,7 @@ def _analyze_impl(
                                 has_strategy_hit_count=has_strategy_hit_count,
                                 has_watchlist=has_watchlist,
                                 has_order_event=has_order_event,
+                                has_unit_risk_event=has_unit_risk_event,
                                 computed_fields=tuple(progressive_fields),
                                 local_node_id=k,
                                 signal_outputs=signal_outputs,
@@ -1639,6 +1680,7 @@ def _analyze_impl(
                                     has_strategy_hit_count=has_strategy_hit_count,
                                     has_watchlist=has_watchlist,
                                     has_order_event=has_order_event,
+                                    has_unit_risk_event=has_unit_risk_event,
                                     computed_fields=tuple(progressive_fields),
                                     local_node_id=k,
                                     signal_outputs=signal_outputs,
@@ -1656,6 +1698,7 @@ def _analyze_impl(
                                 has_strategy_hit_count=has_strategy_hit_count,
                                 has_watchlist=has_watchlist,
                                 has_order_event=has_order_event,
+                                has_unit_risk_event=has_unit_risk_event,
                                 computed_fields=tuple(progressive_fields),
                                 local_node_id=k,
                                 signal_outputs=signal_outputs,
@@ -1737,6 +1780,7 @@ def _analyze_impl(
                             has_strategy_hit_count=has_strategy_hit_count,
                             has_watchlist=has_watchlist,
                             has_order_event=has_order_event,
+                            has_unit_risk_event=has_unit_risk_event,
                             computed_fields=computed_fields,
                             has_unit_scope=route_has_unit_scope,
                             signal_outputs=signal_outputs,
@@ -1777,6 +1821,7 @@ def _analyze_impl(
                             has_strategy_hit_count=has_strategy_hit_count,
                             has_watchlist=has_watchlist,
                             has_order_event=has_order_event,
+                            has_unit_risk_event=has_unit_risk_event,
                             computed_fields=computed_fields,
                             signal_outputs=signal_outputs,
                             allow_signal=True,
@@ -1858,6 +1903,7 @@ def _analyze_impl(
                             has_strategy_hit_count=has_strategy_hit_count,
                             has_watchlist=has_watchlist,
                             has_order_event=has_order_event,
+                            has_unit_risk_event=has_unit_risk_event,
                             computed_fields=computed_fields,
                             has_unit_scope=trade_has_unit_scope,
                             signal_outputs=signal_outputs,
@@ -1902,6 +1948,7 @@ def _analyze_impl(
                             has_strategy_hit_count=has_strategy_hit_count,
                             has_watchlist=has_watchlist,
                             has_order_event=has_order_event,
+                            has_unit_risk_event=has_unit_risk_event,
                             computed_fields=computed_fields,
                             has_unit_scope=trade_has_unit_scope,
                             signal_outputs=signal_outputs,
@@ -2045,6 +2092,7 @@ def _analyze_impl(
                             has_strategy_hit_count=False,
                             has_watchlist=False,
                             has_order_event=has_order_event,
+                            has_unit_risk_event=has_unit_risk_event,
                             computed_fields=computed_fields,
                             signal_outputs=signal_outputs,
                             allow_signal=False,
@@ -2076,6 +2124,7 @@ def _analyze_impl(
                 has_strategy_hit_count=has_strategy_hit_count if port.edge_kind == "data" else False,
                 has_watchlist=has_watchlist if port.edge_kind == "data" else False,
                 has_order_event=has_order_event if port.edge_kind == "data" else start_has_order_event,
+                has_unit_risk_event=(has_unit_risk_event if port.edge_kind == "data" else start_has_unit_risk_event),
                 computed_fields=computed_fields if port.edge_kind == "data" else scalar_computed,
             )
             for port in declared_out.values()
@@ -2094,6 +2143,7 @@ def _analyze_impl(
             has_strategy_hit_count=has_strategy_hit_count,
             has_watchlist=has_watchlist,
             has_order_event=has_order_event,
+            has_unit_risk_event=has_unit_risk_event,
             computed_fields=computed_fields,
             start_inputs=tuple(s_ins),
             start_computed_fields=scalar_computed,
