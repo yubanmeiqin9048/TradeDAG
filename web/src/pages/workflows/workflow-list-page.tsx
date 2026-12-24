@@ -41,7 +41,7 @@ import {
   DataTableHeader,
   DataTableRow,
 } from "@/components/ui/table";
-import { Toggle, ToggleGroup } from "@/components/ui/toggle-group";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { toast } from "@/components/ui/toast";
 import { useAction } from "@/hooks/use-command";
@@ -212,11 +212,32 @@ export function WorkflowListPage({
               if (v) setFilter(v);
             }}
             aria-label="筛选工作流状态"
+            className="max-w-full flex-wrap"
           >
-            <Toggle value="active">全部活跃（{activeWorkflows.length}）</Toggle>
-            <Toggle value="running">运行中（{runningCount}）</Toggle>
-            <Toggle value="paused">已暂停（{pausedCount}）</Toggle>
-            <Toggle value="archived">已归档（{archivedCount}）</Toggle>
+            {(
+              [
+                { value: "active", label: "全部活跃", count: activeWorkflows.length },
+                { value: "running", label: "运行中", count: runningCount },
+                { value: "paused", label: "已暂停", count: pausedCount },
+                { value: "archived", label: "已归档", count: archivedCount },
+              ] as const
+            ).map((opt) => (
+              <ToggleGroupItem
+                key={opt.value}
+                value={opt.value}
+                className="h-7 shrink-0 gap-1.5 px-2.5 text-xs whitespace-nowrap"
+              >
+                <span>{opt.label}</span>
+                <span
+                  className={cn(
+                    "font-mono text-2xs font-medium tabular-nums",
+                    filter === opt.value ? "text-muted-foreground" : "text-faint",
+                  )}
+                >
+                  {opt.count}
+                </span>
+              </ToggleGroupItem>
+            ))}
           </ToggleGroup>
 
           <div className="relative min-w-[200px] flex-1 sm:max-w-xs">

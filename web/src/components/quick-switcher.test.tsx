@@ -53,6 +53,7 @@ it("工作流列表总览页支持搜索、置顶、快捷暂停与二次确认�
     wf("w3", "尾盘低吸", { paused: true }),
     wf("w4", "持仓风控"),
     wf("w5", "北向跟踪", { has_draft: true }),
+    wf("w6", "历史策略", { archived: true }),
   ];
 
   render(
@@ -72,6 +73,29 @@ it("工作流列表总览页支持搜索、置顶、快捷暂停与二次确认�
 
   expect(screen.getByText("阿尔法·双因子")).toBeInTheDocument();
   expect(screen.getByText("草稿未发布")).toBeInTheDocument();
+  expect(screen.queryByText("历史策略")).not.toBeInTheDocument();
+
+  const activeFilterBtn = screen.getByRole("button", { name: /全部活跃\s*5/ });
+  const pausedFilterBtn = screen.getByRole("button", { name: /已暂停\s*1/ });
+  const archivedFilterBtn = screen.getByRole("button", { name: /已归档\s*1/ });
+  expect(activeFilterBtn).toHaveAttribute("aria-pressed", "true");
+  expect(activeFilterBtn).toHaveAttribute("data-pressed");
+  expect(activeFilterBtn.className).toContain("data-pressed:bg-card");
+
+  await user.click(pausedFilterBtn);
+  expect(pausedFilterBtn).toHaveAttribute("aria-pressed", "true");
+  expect(activeFilterBtn).toHaveAttribute("aria-pressed", "false");
+  expect(screen.getByText("尾盘低吸")).toBeInTheDocument();
+  expect(screen.queryByText("阿尔法·双因子")).not.toBeInTheDocument();
+
+  await user.click(archivedFilterBtn);
+  expect(archivedFilterBtn).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByText("历史策略")).toBeInTheDocument();
+  expect(screen.queryByText("尾盘低吸")).not.toBeInTheDocument();
+
+  await user.click(activeFilterBtn);
+  expect(activeFilterBtn).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByText("阿尔法·双因子")).toBeInTheDocument();
 
   const search = screen.getByLabelText("搜索工作流");
   await user.type(search, "北向");
