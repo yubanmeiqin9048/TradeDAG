@@ -1,3 +1,6 @@
+import base64
+import io
+import zipfile
 from dataclasses import replace
 from pathlib import Path
 
@@ -102,6 +105,19 @@ class Plugin(BasePlugin):
     return plugin_dir
 
 
+def _zip_payload(directory: Path, filename: str = "plugin.zip") -> dict[str, str]:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for file_path in sorted(directory.rglob("*")):
+            if file_path.is_file():
+                zf.write(file_path, arcname=file_path.relative_to(directory).as_posix())
+    return {
+        "source_kind": "zip",
+        "filename": filename,
+        "content_base64": base64.b64encode(buf.getvalue()).decode("ascii"),
+    }
+
+
 def _offline_deps(tmp_path: Path) -> DependencyManager:
     class _Inspector:
         def installed_distributions(self):
@@ -128,7 +144,7 @@ def _offline_deps(tmp_path: Path) -> DependencyManager:
     return DependencyManager(inspector=_Inspector(), installer=_Installer(), host_pyproject=pyproject)
 
 
-def test_local_install_api_preview_presave_duplicate_and_reopen(tmp_path: Path) -> None:
+def test_zip_install_api_preview_presave_duplicate_and_reopen(tmp_path: Path) -> None:
     state_root = tmp_path / "shared_state"
     backend = IsolatedPackageBackend(tmp_path / "shared_site")
     data_a = tmp_path / "data_a"
@@ -149,11 +165,15 @@ def test_local_install_api_preview_presave_duplicate_and_reopen(tmp_path: Path) 
         ) as app,
         _client(app) as http,
     ):
-        legacy = http.post("plugins/install", json={"source_kind": "local", "directory": str(legacy_v1)})
+        # 托管安装接口不再接受已收敛的 local 复制安装来源
+        removed_local = http.post("plugins/install", json={"source_kind": "local", "directory": str(src_v1)})
+        assert removed_local.status_code == 422
+
+        legacy = http.post("plugins/install", json=_zip_payload(legacy_v1, "legacy.zip"))
         assert legacy.status_code == 422
         assert "pyproject.toml" in legacy.json()["message"]
 
-        preview = http.post("plugins/install/preview", json={"source_kind": "local", "directory": str(src_v1)})
+        preview = http.post("plugins/install/preview", json=_zip_payload(src_v1, "alpha-1.2.3.zip"))
         assert preview.status_code == 200
         preview_body = preview.json()
         assert preview_body["plugin_id"] == "alpha_src"
@@ -165,7 +185,7 @@ def test_local_install_api_preview_presave_duplicate_and_reopen(tmp_path: Path) 
         assert preview_body["already_installed"] is False
         assert preview_body["can_install"] is True
 
-        installed = http.post("plugins/install", json={"source_kind": "local", "directory": str(src_v1)})
+        installed = http.post("plugins/install", json=_zip_payload(src_v1, "alpha-1.2.3.zip"))
         assert installed.status_code == 200
         installed_body = installed.json()["plugin"]
         assert installed_body["plugin_id"] == "alpha_src"
@@ -189,14 +209,14 @@ def test_local_install_api_preview_presave_duplicate_and_reopen(tmp_path: Path) 
         assert saved.json()["secrets"]["token"] is True
         assert "SECRET_A" not in saved.text
 
-        dup_preview = http.post("plugins/install/preview", json={"source_kind": "local", "directory": str(src_v2)})
+        dup_preview = http.post("plugins/install/preview", json=_zip_payload(src_v2, "alpha-2.0.0.zip"))
         assert dup_preview.status_code == 200
         assert dup_preview.json()["already_installed"] is True
         assert dup_preview.json()["installed_version"] == "1.2.3"
         assert dup_preview.json()["can_install"] is False
         assert "升级" in dup_preview.json()["reason"]
 
-        dup_install = http.post("plugins/install", json={"source_kind": "local", "directory": str(src_v2)})
+        dup_install = http.post("plugins/install", json=_zip_payload(src_v2, "alpha-2.0.0.zip"))
         assert dup_install.status_code == 409
         assert "升级" in dup_install.json()["message"]
 
@@ -246,7 +266,7 @@ def test_shared_packages_isolate_data_dirs_and_backup_restore_handles_missing_pl
         ) as app,
         _client(app) as http,
     ):
-        assert http.post("plugins/install", json={"source_kind": "local", "directory": str(src)}).status_code == 200
+        assert http.post("plugins/install", json=_zip_payload(src, "shared_src.zip")).status_code == 200
         assert (
             http.put(
                 "plugins/shared_src/config",

@@ -61,7 +61,8 @@ _ROLLBACK_DIR_NAME = "rollback"
 _STAGING_DIR_NAME = "staging"
 _STATE_VERSION = 1
 
-type ManagedInstallSource = Literal["local", "zip", "git"]
+type ManagedInstallSource = Literal["zip", "git"]
+type PreviewSourceKind = Literal["zip", "git", "editable"]
 
 
 @dataclass(frozen=True)
@@ -183,7 +184,7 @@ class LocalInstallPreview:
     installed_version: str | None
     can_install: bool
     reason: str | None
-    source_kind: ManagedInstallSource = "local"
+    source_kind: PreviewSourceKind = "zip"
     dependency_conflicts: tuple[str, ...] = ()
     dependencies_to_install: tuple[str, ...] = ()
     restart_packages: tuple[str, ...] = ()
@@ -516,7 +517,7 @@ def _parse_state(raw: object) -> _StoreState:
                 or operation not in ("install", "upgrade")
                 or not package_name
                 or not version
-                or source_kind not in ("local", "zip", "git")
+                or source_kind not in ("zip", "git")
                 or not staged_dir
                 or not created_at
                 or not isinstance(raw_deps, list)
@@ -955,7 +956,7 @@ class PluginPackageStore:
         self,
         source_directory: Path,
         *,
-        source_kind: ManagedInstallSource,
+        source_kind: PreviewSourceKind,
         capability_versions: Mapping[str, int],
         dependency_manager: DependencyManager | None = None,
         existing_dependencies: Mapping[str, tuple[str, ...]] | None = None,
@@ -1033,7 +1034,19 @@ class PluginPackageStore:
             deps_to_install = (*dep_plan.to_install, *dep_plan.to_upgrade)
             restart_pkgs = dep_plan.restart_required
 
-        if upgrade_target is None and already_installed:
+        if source_kind == "editable":
+            if existing_pkg is not None and not existing_pkg.editable:
+                can_install = False
+                reason = reason or "该 plugin_id 已存在非可编辑安装版本，请先卸载后再链接本地源码"
+            elif dep_conflicts:
+                can_install = False
+                reason = dep_conflicts[0]
+            elif not compatible:
+                can_install = False
+                reason = reason or ("；".join(compat_reasons) if compat_reasons else "插件与当前宿主环境不兼容")
+            else:
+                can_install = True
+        elif upgrade_target is None and already_installed:
             can_install = False
             reason = reason or "插件已安装，请通过同 ID 升级流程更新版本"
         elif dep_conflicts:
@@ -1552,6 +1565,7 @@ __all__ = [
     "PipPackageBackend",
     "PluginPackageBackend",
     "PluginPackageStore",
+    "PreviewSourceKind",
     "RollbackSnapshot",
     "UpdateCheckRecord",
     "UpgradeNotice",

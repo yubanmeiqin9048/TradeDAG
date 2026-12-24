@@ -6,7 +6,7 @@ status: accepted
 
 为让用户在工作台持续运行期间配置和更新插件，调整 [ADR-0012](0012-generic-plugin-framework.md) 中仅在启动时发现和应用插件变更的约定。保存配置或能力选择、安装和升级均自动触发加载或切换。宿主和插件继续共用进程与虚拟环境，插件本身采用标准 Python 包（`pyproject.toml` + `[project.entry-points."tradedag.plugins"]` + `[tool.tradedag]`），由工作台通过标准 `importlib.metadata` 与 `pip` 自动发现与管理依赖，避免为每个插件常驻独立进程的开销，也不再混用源码目录或检查 `.git`。
 
-ZIP、Git 和本地目录共用一套预览、安装、升级、回退和卸载流程。开发者模式支持通过标准可编辑安装（`pip install -e`）直接链接本地源码目录并手动重载，卸载仅移除虚拟环境链接而不触碰原目录。工作台支持对绑定了上游仓库地址（Git 安装源或 `[project.urls].Repository`）的插件自动检查版本更新，由用户决定升级时机。
+ZIP 与 Git 两种标准分发来源共用一套预览、安装、升级、回退和卸载流程。开发者模式支持对本地源码目录执行预览检查并通过标准可编辑安装（`pip install -e`）直接链接与手动重载，卸载仅移除虚拟环境链接而不触碰原目录。工作台支持对绑定了上游仓库地址（Git 安装源或 `[project.urls].Repository`）的插件自动检查版本更新，由用户决定升级时机。
 
 ## 框架 v2
 

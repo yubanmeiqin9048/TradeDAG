@@ -25,7 +25,7 @@ import {
   InstallPreviewBox,
   PluginSourceFields,
   readZipSelection,
-  type SourceTab,
+  type ManagedSourceTab,
   type ZipSelection,
 } from "./source-picker";
 
@@ -46,8 +46,7 @@ export function PluginUpgradeDialog({
   onUpgraded: (plugin: PluginView) => void;
   onPendingRestart: () => void;
 }) {
-  const [sourceTab, setSourceTab] = useState<SourceTab>("zip");
-  const [directory, setDirectory] = useState("");
+  const [sourceTab, setSourceTab] = useState<ManagedSourceTab>("zip");
   const [repoUrl, setRepoUrl] = useState("");
   const [gitRef, setGitRef] = useState("");
   const [zipFile, setZipFile] = useState<ZipSelection | null>(null);
@@ -67,7 +66,6 @@ export function PluginUpgradeDialog({
     upgradeAction.reset();
     if (initialRequest) {
       setSourceTab(initialRequest.source_kind);
-      setDirectory(initialRequest.directory ?? "");
       setRepoUrl(initialRequest.repo_url ?? "");
       setGitRef(initialRequest.ref ?? "");
       if (initialRequest.source_kind === "zip" && initialRequest.content_base64) {
@@ -85,17 +83,9 @@ export function PluginUpgradeDialog({
       setSourceTab("git");
       setRepoUrl(repo);
       setGitRef(plugin.latest_tag ?? plugin.source_ref ?? "main");
-      setDirectory("");
-      setZipFile(null);
-    } else if (plugin.source_kind === "local") {
-      setSourceTab("local");
-      setDirectory(plugin.source_location ?? "");
-      setRepoUrl("");
-      setGitRef("");
       setZipFile(null);
     } else {
       setSourceTab("zip");
-      setDirectory("");
       setRepoUrl("");
       setGitRef("");
       setZipFile(null);
@@ -104,7 +94,7 @@ export function PluginUpgradeDialog({
 
   if (!plugin) return null;
 
-  const request = buildPluginRequest({ sourceTab, zipFile, repoUrl, gitRef, directory });
+  const request = buildPluginRequest({ sourceTab, zipFile, repoUrl, gitRef });
   const busy = previewAction.pending || upgradeAction.pending;
   const canUpgrade = Boolean(request) && !busy && (preview === null || preview.can_install);
 
@@ -134,7 +124,6 @@ export function PluginUpgradeDialog({
         zipFile: selection,
         repoUrl,
         gitRef,
-        directory,
       });
       if (nextRequest) {
         void runPreview(nextRequest);
@@ -189,11 +178,12 @@ export function PluginUpgradeDialog({
             tabsAriaLabel="升级包来源"
             zipLabel="新版 ZIP 安装包"
             gitRefLabel="目标分支或标签"
-            localLabel="新版源码目录路径"
             sourceTab={sourceTab}
             onSourceTabChange={(next) => {
-              setSourceTab(next);
-              resetFeedback();
+              if (next === "zip" || next === "git") {
+                setSourceTab(next);
+                resetFeedback();
+              }
             }}
             zipFile={zipFile}
             onSelectZipFile={(file) => void handleSelectZip(file)}
@@ -210,11 +200,6 @@ export function PluginUpgradeDialog({
             gitRef={gitRef}
             onGitRefChange={(value) => {
               setGitRef(value);
-              resetFeedback();
-            }}
-            directory={directory}
-            onDirectoryChange={(value) => {
-              setDirectory(value);
               resetFeedback();
             }}
             disabled={busy}

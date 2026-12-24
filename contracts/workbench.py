@@ -616,7 +616,7 @@ class PendingPluginUpgradeView(Form):
     plugin_id: str = Field(description="目标插件标识")
     operation: Literal["install", "upgrade"] = Field(description="操作类型：首次安装或升级")
     version: str = Field(description="待应用的语义化版本号")
-    source_kind: Literal["local", "zip", "git"] = Field(description="安装包来源类型")
+    source_kind: Literal["zip", "git"] = Field(description="安装包来源类型")
     packages: tuple[str, ...] = Field(description="需在重启期间更新的已加载共享依赖规范")
     created_at: datetime = Field(description="进入待重启队列的时间")
 
@@ -697,7 +697,7 @@ class MultipleCapabilitySelection(Form):
 
 class LocalPluginInstallRequest(Form):
     """
-    从本机源码目录预览或安装插件的请求体。
+    开发者模式下预览或以可编辑方式链接本机插件源码目录的请求体。
     """
 
     directory: StrictStr = Field(min_length=1, description="本机插件源码目录路径")
@@ -705,11 +705,10 @@ class LocalPluginInstallRequest(Form):
 
 class PluginInstallRequest(Form):
     """
-    统一插件安装或升级请求体，支持本地目录、ZIP（Base64）与 Git 分支或标签三种来源。
+    统一插件安装或升级请求体，支持 ZIP（Base64）与 Git 分支或标签两种来源。
     """
 
-    source_kind: Literal["local", "zip", "git"] = Field(description="安装包来源类型")
-    directory: StrictStr | None = Field(default=None, description="source_kind 为 local 时的本机目录路径")
+    source_kind: Literal["zip", "git"] = Field(description="安装包来源类型")
     filename: StrictStr | None = Field(default=None, description="source_kind 为 zip 时的原始文件名")
     content_base64: StrictStr | None = Field(default=None, description="source_kind 为 zip 时的 Base64 编码压缩包内容")
     repo_url: StrictStr | None = Field(default=None, description="source_kind 为 git 时的仓库地址")
@@ -791,7 +790,7 @@ class PluginInstallPreview(Form):
     installed_version: str | None = Field(description="已安装版本号；未安装或未知时为空")
     can_install: bool = Field(description="是否允许执行本次安装或升级（不含需重启冲突阻断）")
     reason: str | None = Field(description="脱敏后的不兼容、依赖冲突、需重启或重复安装升级指引")
-    source_kind: Literal["local", "zip", "git"] = Field(default="local", description="安装包来源类型")
+    source_kind: Literal["zip", "git", "editable"] = Field(default="zip", description="安装包来源类型")
     dependency_conflicts: tuple[str, ...] = Field(default=(), description="联合依赖检查发现的冲突说明列表")
     dependencies_to_install: tuple[str, ...] = Field(default=(), description="安装时将自动补齐或升级的依赖")
     restart_packages: tuple[str, ...] = Field(default=(), description="因已加载而需用户重启后替换的依赖")

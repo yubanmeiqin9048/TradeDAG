@@ -90,7 +90,6 @@ from app.plugin_sources import (
     decode_zip_base64,
     find_latest_git_update,
     materialize_git,
-    materialize_local,
     materialize_zip,
     sanitize_repo_url,
     validate_git_ref,
@@ -910,7 +909,6 @@ class _CandidateBuildFailure(RuntimeError):
 
 
 class _SourceOptions(TypedDict, total=False):
-    directory: str | None
     filename: str | None
     content_base64: str | None
     repo_url: str | None
@@ -1281,17 +1279,6 @@ class PluginManager:
         staging_root: Path,
         **source: Unpack[_SourceOptions],
     ) -> tuple[Path, str | None, str | None, str | None]:
-        if source_kind == "local":
-            directory = source.get("directory")
-            if not directory or not directory.strip():
-                raise Rejected(Problem("invalid", "插件源码目录不能为空"))
-            resolved = Path(directory.strip()).expanduser()
-            try:
-                resolved_abs = resolved.resolve()
-            except OSError as exc:
-                raise Rejected(Problem("invalid", "插件源码目录不存在或无法访问")) from exc
-            staged = materialize_local(resolved_abs, staging_root)
-            return staged, str(resolved_abs), None, None
         if source_kind == "zip":
             filename = source.get("filename")
             content_base64 = source.get("content_base64")
@@ -1322,25 +1309,10 @@ class PluginManager:
         **source: Unpack[_SourceOptions],
     ) -> LocalInstallPreview:
         """
-        统一预览本地目录、ZIP 或 Git 来源的 `pyproject.toml` 清单、兼容性、依赖冲突与重复安装状态；不修改虚拟环境。
+        统一预览 ZIP 或 Git 来源的 `pyproject.toml` 清单、兼容性、依赖冲突与重复安装状态；不修改虚拟环境。
         """
         store = self._require_store()
         existing_deps = {pid: tuple(deps) for pid, deps in self._collect_plugin_dependencies().items()}
-        if source_kind == "local":
-            directory = source.get("directory")
-            if not directory or not directory.strip():
-                raise Rejected(Problem("invalid", "插件源码目录不能为空"))
-            resolved = Path(directory.strip()).expanduser().resolve()
-            preview, _ = store.preview_source(
-                resolved,
-                source_kind="local",
-                capability_versions=self._capability_versions(),
-                dependency_manager=self._dependency_manager,
-                existing_dependencies=existing_deps,
-                upgrade_target=upgrade_target,
-            )
-            return preview
-
         with store.staging_area() as staging_root:
             staged, _, _, _ = self._materialize_source(
                 source_kind,
@@ -1363,7 +1335,7 @@ class PluginManager:
         **source: Unpack[_SourceOptions],
     ) -> PluginOperationOutcome:
         """
-        通过标准 Python 包流程从本地目录、ZIP 或 Git 首次安装插件；不自动选用能力，已加载依赖需替换时等待重启。
+        通过标准 Python 包流程从 ZIP 或 Git 首次安装插件；不自动选用能力，已加载依赖需替换时等待重启。
         """
         store = self._require_store()
         with self._mutation_lock, store.staging_area() as staging_root:
@@ -1873,11 +1845,37 @@ class PluginManager:
         """
         return self._require_store().set_developer_mode(enabled)
 
+    def preview_developer_source(self, source_directory: Path) -> LocalInstallPreview:
+        """
+        开发者模式下预览本机插件源码目录的 `pyproject.toml` 清单、兼容性与联合依赖冲突；不修改虚拟环境。
+        """
+        store = self._require_store()
+        if not store.developer_mode():
+            raise Rejected(Problem("unsupported", "请先开启开发者模式后再预览或链接本地源码"))
+        try:
+            resolved = source_directory.expanduser().resolve()
+            is_dir = resolved.is_dir()
+        except OSError as exc:
+            raise Rejected(Problem("invalid", "插件源码目录不存在或无法访问")) from exc
+        if not is_dir:
+            raise Rejected(Problem("invalid", "插件源码目录不存在或不是有效目录"))
+        existing_deps = {pid: tuple(deps) for pid, deps in self._collect_plugin_dependencies().items()}
+        preview, _ = store.preview_source(
+            resolved,
+            source_kind="editable",
+            capability_versions=self._capability_versions(),
+            dependency_manager=self._dependency_manager,
+            existing_dependencies=existing_deps,
+        )
+        return preview
+
     def load_developer_source(self, source_directory: Path) -> PluginRecord:
         """
         开发者模式下以标准可编辑方式（`pip install -e`）链接本机源码目录，不复制或修改原目录。
         """
         store = self._require_store()
+        if not store.developer_mode():
+            raise Rejected(Problem("unsupported", "请先开启开发者模式后再链接本地源码"))
         with self._mutation_lock:
             installed_pkg = store.install_editable(
                 source_directory,

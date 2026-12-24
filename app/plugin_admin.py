@@ -400,11 +400,10 @@ class PluginAdmin:
         self, request: PluginInstallRequest, *, upgrade_target: str | None = None
     ) -> PluginInstallPreview:
         """
-        统一预览本地目录、ZIP 或 Git 安装包的清单、兼容性、依赖冲突与重复安装状态。
+        统一预览 ZIP 或 Git 安装包的清单、兼容性、依赖冲突与重复安装状态。
         """
         preview = self.manager.preview_install_source(
             request.source_kind,
-            directory=request.directory,
             filename=request.filename,
             content_base64=request.content_base64,
             repo_url=request.repo_url,
@@ -415,11 +414,10 @@ class PluginAdmin:
 
     def install_plugin(self, request: PluginInstallRequest) -> PluginOperationResult:
         """
-        统一从本地目录、ZIP 或 Git 首次安装插件；不自动选用任何能力。
+        统一从 ZIP 或 Git 首次安装插件；不自动选用任何能力。
         """
         outcome = self.manager.install_from_source(
             request.source_kind,
-            directory=request.directory,
             filename=request.filename,
             content_base64=request.content_base64,
             repo_url=request.repo_url,
@@ -429,12 +427,11 @@ class PluginAdmin:
 
     def upgrade_plugin(self, plugin_id: str, request: PluginInstallRequest) -> PluginOperationResult:
         """
-        统一从本地目录、ZIP 或 Git 升级同 `plugin_id` 插件；失败自动恢复原版本。
+        统一从 ZIP 或 Git 升级同 `plugin_id` 插件；失败自动恢复原版本。
         """
         outcome = self.manager.upgrade_plugin(
             plugin_id,
             request.source_kind,
-            directory=request.directory,
             filename=request.filename,
             content_base64=request.content_base64,
             repo_url=request.repo_url,
@@ -487,13 +484,23 @@ class PluginAdmin:
         self.manager.set_developer_mode(enabled)
         return self.overview()
 
+    def preview_developer_source(self, directory: str) -> PluginInstallPreview:
+        """
+        开发者模式下预览本地源码目录的清单、兼容性与依赖冲突，不修改虚拟环境。
+        """
+        cleaned = directory.strip()
+        if not cleaned:
+            raise Rejected(Problem("invalid", "插件源码目录不能为空"))
+        return self._preview_view(self.manager.preview_developer_source(Path(cleaned)))
+
     def load_developer_source(self, directory: str) -> PluginView:
         """
-        开发者模式下直接登记本地源码目录，不复制原工作树。
+        开发者模式下以可编辑方式链接本地源码目录，不复制或修改原工作树。
         """
-        if not directory.strip():
+        cleaned = directory.strip()
+        if not cleaned:
             raise Rejected(Problem("invalid", "插件源码目录不能为空"))
-        return self._plugin_view(self.manager.load_developer_source(Path(directory)))
+        return self._plugin_view(self.manager.load_developer_source(Path(cleaned)))
 
     def reload_plugin(self, plugin_id: str) -> PluginView:
         """

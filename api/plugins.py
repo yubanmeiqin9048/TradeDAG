@@ -36,7 +36,7 @@ def list_plugins(admin: AdminDep) -> PluginsOverview:
 @router.post("/plugins/install/preview", operation_id="preview_plugin_install")
 def preview_plugin_install(admin: AdminDep, body: PluginInstallRequest) -> PluginInstallPreview:
     """
-    统一预览本地目录、ZIP 或 Git 来源的清单、兼容性、依赖冲突与重复安装状态。
+    统一预览 ZIP 或 Git 来源的清单、兼容性、依赖冲突与重复安装状态。
     """
     return admin.plugins.preview_install(body)
 
@@ -44,7 +44,7 @@ def preview_plugin_install(admin: AdminDep, body: PluginInstallRequest) -> Plugi
 @router.post("/plugins/install", operation_id="install_plugin")
 def install_plugin(admin: AdminDep, body: PluginInstallRequest) -> PluginOperationResult:
     """
-    统一从本地目录、ZIP 或 Git 首次安装插件；不自动选用能力，需替换已加载依赖时进入待重启状态。
+    统一从 ZIP 或 Git 首次安装插件；不自动选用能力，需替换已加载依赖时进入待重启状态。
     """
     result = admin.plugins.install_plugin(body)
     admin.on_status_change()
@@ -81,10 +81,18 @@ def set_plugin_developer_mode(admin: AdminDep, body: DeveloperModeRequest) -> Pl
     return result
 
 
+@router.post("/plugins/developer/preview", operation_id="preview_developer_plugin_source")
+def preview_developer_plugin_source(admin: AdminDep, body: LocalPluginInstallRequest) -> PluginInstallPreview:
+    """
+    开发者模式下预览本机源码目录的清单、兼容性与依赖冲突，不修改虚拟环境。
+    """
+    return admin.plugins.preview_developer_source(body.directory)
+
+
 @router.post("/plugins/developer/load", operation_id="load_developer_plugin_source")
 def load_developer_plugin_source(admin: AdminDep, body: LocalPluginInstallRequest) -> PluginView:
     """
-    开发者模式下直接登记本地源码目录路径，不复制或修改原目录与版本库。
+    开发者模式下以可编辑方式链接本地源码目录，不复制或修改原目录与版本库。
     """
     result = admin.plugins.load_developer_source(body.directory)
     admin.on_status_change()
@@ -124,7 +132,7 @@ def preview_plugin_upgrade(admin: AdminDep, plugin_id: str, body: PluginInstallR
 @router.post("/plugins/{plugin_id}/upgrade", operation_id="upgrade_plugin")
 def upgrade_plugin(admin: AdminDep, plugin_id: str, body: PluginInstallRequest) -> PluginOperationResult:
     """
-    从本地目录、ZIP 或 Git 升级同 ID 插件；校验配置与选用，失败自动恢复，成功保留单步回退快照。
+    从 ZIP 或 Git 升级同 ID 插件；校验配置与选用，失败自动恢复，成功保留单步回退快照。
     """
     result = admin.plugins.upgrade_plugin(plugin_id, body)
     admin.on_status_change()

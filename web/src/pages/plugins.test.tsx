@@ -1153,13 +1153,13 @@ it("分别展示终端登录、身份与完整核对结果，并在失败后提�
   expect(termSection.queryByText(/完整核对通过前已阻止新委托/)).not.toBeInTheDocument();
 });
 
-it("支持本地目录安装预览、重复 ID 升级引导、安装后查看版本能力并预保存配置", async () => {
+it("默认模式仅提供 ZIP 与 Git 安装来源，支持预览、重复 ID 升级引导、安装后查看版本能力并预保存配置", async () => {
   let installed = false;
   let savedEndpoint = "https://example.invalid";
 
   const makeInstalledPlugin = (): PluginView => ({
-    plugin_id: "local_demo",
-    name: "本地演示插件",
+    plugin_id: "git_demo",
+    name: "Git 演示插件",
     version: "1.2.0",
     framework_version: 2,
     requires_python: ">=3.14",
@@ -1167,7 +1167,7 @@ it("支持本地目录安装预览、重复 ID 升级引导、安装后查看版
     reason: "已安装，尚未启用；请按需配置并在能力选用中启用",
     dependencies: ["demo-sdk>=1.0"],
     configurable: true,
-    source_kind: "local",
+    source_kind: "git",
     editable: false,
     can_rollback: false,
     can_reload: false,
@@ -1186,8 +1186,8 @@ it("支持本地目录安装预览、重复 ID 升级引导、安装后查看版
         if (!installed) {
           return new Response(
             JSON.stringify({
-              plugin_id: "local_demo",
-              name: "本地演示插件",
+              plugin_id: "git_demo",
+              name: "Git 演示插件",
               version: "1.2.0",
               framework_version: 2,
               requires_python: ">=3.14",
@@ -1200,8 +1200,7 @@ it("支持本地目录安装预览、重复 ID 升级引导、安装后查看版
               installed_version: null,
               can_install: true,
               reason: null,
-              source_kind: "local",
-    editable: false,
+              source_kind: "git",
               dependency_conflicts: [],
               dependencies_to_install: [],
               restart_packages: [],
@@ -1210,8 +1209,8 @@ it("支持本地目录安装预览、重复 ID 升级引导、安装后查看版
         }
         return new Response(
           JSON.stringify({
-            plugin_id: "local_demo",
-            name: "本地演示插件",
+            plugin_id: "git_demo",
+            name: "Git 演示插件",
             version: "2.0.0",
             framework_version: 2,
             requires_python: ">=3.14",
@@ -1224,8 +1223,7 @@ it("支持本地目录安装预览、重复 ID 升级引导、安装后查看版
             installed_version: "1.2.0",
             can_install: false,
             reason: "插件已安装，请通过同 ID 升级流程更新版本",
-            source_kind: "local",
-    editable: false,
+            source_kind: "git",
             dependency_conflicts: [],
             dependencies_to_install: [],
             restart_packages: [],
@@ -1240,17 +1238,17 @@ it("支持本地目录安装预览、重复 ID 升级引导、安装后查看版
             plugin: makeInstalledPlugin(),
             pending_upgrade: null,
             installed_dependencies: [],
-            message: "已安装本地演示插件 1.2.0",
+            message: "已安装 Git 演示插件 1.2.0",
           }),
         );
       }
-      if (path.endsWith("/plugins/local_demo/config") && options?.method === "PUT") {
+      if (path.endsWith("/plugins/git_demo/config") && options?.method === "PUT") {
         const body = JSON.parse(String(options.body)) as { values: { endpoint: string } };
         savedEndpoint = body.values.endpoint;
         return new Response(
           JSON.stringify({
-            plugin_id: "local_demo",
-            name: "本地演示插件",
+            plugin_id: "git_demo",
+            name: "Git 演示插件",
             fields: [
               { key: "endpoint", label: "来源地址", kind: "text", description: "服务地址", required: true, choices: [], default: "https://example.invalid" },
             ],
@@ -1259,11 +1257,11 @@ it("支持本地目录安装预览、重复 ID 升级引导、安装后查看版
           } satisfies PluginConfigView),
         );
       }
-      if (path.endsWith("/plugins/local_demo/config")) {
+      if (path.endsWith("/plugins/git_demo/config")) {
         return new Response(
           JSON.stringify({
-            plugin_id: "local_demo",
-            name: "本地演示插件",
+            plugin_id: "git_demo",
+            name: "Git 演示插件",
             fields: [
               { key: "endpoint", label: "来源地址", kind: "text", description: "服务地址", required: true, choices: [], default: "https://example.invalid" },
             ],
@@ -1291,9 +1289,9 @@ it("支持本地目录安装预览、重复 ID 升级引导、安装后查看版
               },
             ],
             directory_error: null,
-    developer_mode: false,
-    pending_upgrades: [],
-    upgrade_notices: [],
+            developer_mode: false,
+            pending_upgrades: [],
+            upgrade_notices: [],
           } satisfies PluginsOverview),
         );
       }
@@ -1307,9 +1305,15 @@ it("支持本地目录安装预览、重复 ID 升级引导、安装后查看版
   fireEvent.click(openInstallButtons[0]);
   const installDialog = await screen.findByRole("dialog");
 
-  fireEvent.click(within(installDialog).getByRole("tab", { name: "本地目录" }));
-  const dirInput = within(installDialog).getByLabelText("本机源码目录路径");
-  fireEvent.change(dirInput, { target: { value: "C:\\src\\local_demo" } });
+  expect(within(installDialog).queryByRole("tab", { name: "本地源码" })).not.toBeInTheDocument();
+  expect(within(installDialog).queryByRole("tab", { name: "本地目录" })).not.toBeInTheDocument();
+  fireEvent.click(within(installDialog).getByRole("tab", { name: "Git 仓库" }));
+  fireEvent.change(within(installDialog).getByLabelText("Git 仓库地址"), {
+    target: { value: "https://github.com/org/tradedag-git-demo.git" },
+  });
+  fireEvent.change(within(installDialog).getByLabelText("分支或标签"), {
+    target: { value: "v1.2.0" },
+  });
   fireEvent.click(within(installDialog).getByRole("button", { name: "预览检查" }));
   expect(await within(installDialog).findByText(/首次安装仅登记声明/)).toBeInTheDocument();
   expect(within(installDialog).getByText("Python >=3.14")).toBeInTheDocument();
@@ -1327,9 +1331,12 @@ it("支持本地目录安装预览、重复 ID 升级引导、安装后查看版
 
   fireEvent.click(screen.getByRole("button", { name: "安装插件" }));
   const reopenDialog = await screen.findByRole("dialog");
-  fireEvent.click(within(reopenDialog).getByRole("tab", { name: "本地目录" }));
-  fireEvent.change(within(reopenDialog).getByLabelText("本机源码目录路径"), {
-    target: { value: "C:\\src_v2\\local_demo" },
+  fireEvent.click(within(reopenDialog).getByRole("tab", { name: "Git 仓库" }));
+  fireEvent.change(within(reopenDialog).getByLabelText("Git 仓库地址"), {
+    target: { value: "https://github.com/org/tradedag-git-demo.git" },
+  });
+  fireEvent.change(within(reopenDialog).getByLabelText("分支或标签"), {
+    target: { value: "v2.0.0" },
   });
   fireEvent.click(within(reopenDialog).getByRole("button", { name: "预览检查" }));
   expect(await within(reopenDialog).findByText(/请通过同 ID 升级流程更新版本/)).toBeInTheDocument();
@@ -1529,8 +1536,7 @@ it("已安装插件预览同时存在待重启依赖时仍提供转为升级按�
             installed_version: "2.1.0",
             can_install: false,
             reason: "插件已安装，请通过同 ID 升级流程更新版本",
-            source_kind: "local",
-    editable: false,
+            source_kind: "git",
             dependency_conflicts: [],
             dependencies_to_install: [],
             restart_packages: ["live-lib>=2.0"],
@@ -1565,11 +1571,18 @@ it("已安装插件预览同时存在待重启依赖时仍提供转为升级按�
 
   fireEvent.click(screen.getByRole("button", { name: "安装插件" }));
   const dialog = await screen.findByRole("dialog");
-  fireEvent.click(within(dialog).getByRole("tab", { name: "本地目录" }));
-  fireEvent.change(within(dialog).getByLabelText("本机源码目录路径"), { target: { value: "C:\\plugins\\combo" } });
+  fireEvent.click(within(dialog).getByRole("tab", { name: "Git 仓库" }));
+  fireEvent.change(within(dialog).getByLabelText("Git 仓库地址"), {
+    target: { value: "https://github.com/org/tradedag-combo.git" },
+  });
   fireEvent.click(within(dialog).getByRole("button", { name: "预览检查" }));
   expect(await within(dialog).findByText(/需要替换已加载的共享依赖（live-lib>=2.0）/)).toBeInTheDocument();
-  expect(within(dialog).getByRole("button", { name: "转为升级该插件" })).toBeInTheDocument();
+  fireEvent.click(within(dialog).getByRole("button", { name: "转为升级该插件" }));
+
+  const upgradeDialog = await screen.findByRole("dialog");
+  expect(within(upgradeDialog).getByText("升级插件：全能接入插件")).toBeInTheDocument();
+  expect(within(upgradeDialog).queryByRole("tab", { name: "本地源码" })).not.toBeInTheDocument();
+  expect(within(upgradeDialog).queryByRole("tab", { name: "本地目录" })).not.toBeInTheDocument();
 });
 
 it("安装弹窗选择 ZIP 后自动触发预览检查并支持清除重选", async () => {
@@ -1636,4 +1649,109 @@ it("安装弹窗选择 ZIP 后自动触发预览检查并支持清除重选", as
   fireEvent.click(within(dialog).getByRole("button", { name: "移除已选 ZIP 文件" }));
   expect(within(dialog).queryByText("zip-demo.zip")).not.toBeInTheDocument();
   expect(within(dialog).getByText("点击选择或拖拽 .zip 安装包")).toBeInTheDocument();
+});
+
+it("开发者模式下安装弹窗展示本地源码切页（无复制安装分支），支持预览检查并直连加载", async () => {
+  let loadedDir = "";
+  const linkedPlugin: PluginView = {
+    plugin_id: "dev_demo",
+    name: "开发源码插件",
+    version: "0.1.0",
+    framework_version: 2,
+    requires_python: ">=3.14",
+    state: "unselected",
+    reason: null,
+    dependencies: ["dev-lib>=1.0"],
+    configurable: true,
+    source_kind: "editable",
+    source_location: "C:\\workspace\\tradedag-dev-demo",
+    editable: true,
+    can_rollback: false,
+    can_reload: true,
+    reload_epoch: 0,
+    is_managed: false,
+    capabilities: [
+      { capability_id: "sources", declared_version: 1, state: "unselected", selected: false, reason: null },
+    ],
+  };
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, options?: RequestInit) => {
+      const path = new URL(input, "http://localhost").pathname;
+      if (path.endsWith("/plugins/developer/preview") && options?.method === "POST") {
+        return new Response(
+          JSON.stringify({
+            plugin_id: "dev_demo",
+            name: "开发源码插件",
+            version: "0.1.0",
+            framework_version: 2,
+            requires_python: ">=3.14",
+            capabilities: [
+              { capability_id: "sources", declared_version: 1, state: "discovered", reason: null },
+            ],
+            dependencies: ["dev-lib>=1.0"],
+            compatible: true,
+            already_installed: false,
+            installed_version: null,
+            can_install: true,
+            reason: null,
+            source_kind: "editable",
+            dependency_conflicts: [],
+            dependencies_to_install: ["dev-lib>=1.0"],
+            restart_packages: [],
+          }),
+        );
+      }
+      if (path.endsWith("/plugins/developer/load") && options?.method === "POST") {
+        loadedDir = (JSON.parse(String(options.body)) as { directory: string }).directory;
+        return new Response(JSON.stringify(linkedPlugin));
+      }
+      if (path.endsWith("/plugins/dev_demo/config")) {
+        return new Response(
+          JSON.stringify({
+            plugin_id: "dev_demo",
+            name: "开发源码插件",
+            fields: [],
+            values: {},
+            secrets: {},
+          } satisfies PluginConfigView),
+        );
+      }
+      if (path.endsWith("/plugins")) {
+        return new Response(
+          JSON.stringify({
+            plugins: loadedDir ? [linkedPlugin] : [],
+            capabilities: [],
+            directory_error: null,
+            developer_mode: true,
+            pending_upgrades: [],
+            upgrade_notices: [],
+          } satisfies PluginsOverview),
+        );
+      }
+      return new Response(JSON.stringify([]));
+    }),
+  );
+
+  renderPluginsPage();
+
+  const openButtons = await screen.findAllByRole("button", { name: "安装插件" });
+  fireEvent.click(openButtons[0]);
+  const dialog = await screen.findByRole("dialog");
+
+  fireEvent.click(within(dialog).getByRole("tab", { name: "本地源码" }));
+  expect(within(dialog).queryByRole("button", { name: "复制安装" })).not.toBeInTheDocument();
+  expect(within(dialog).queryByRole("button", { name: "源码直连" })).not.toBeInTheDocument();
+
+  fireEvent.change(within(dialog).getByLabelText("本机源码目录路径"), {
+    target: { value: "C:\\workspace\\tradedag-dev-demo" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "预览检查" }));
+  expect(await within(dialog).findByText(/源码直连不会自动安装第三方依赖/)).toBeInTheDocument();
+  expect(within(dialog).getByText(/以可编辑方式链接本地源码/)).toBeInTheDocument();
+
+  fireEvent.click(within(dialog).getByRole("button", { name: "链接本地源码" }));
+  await waitFor(() => expect(loadedDir).toBe("C:\\workspace\\tradedag-dev-demo"));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });

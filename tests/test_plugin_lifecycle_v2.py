@@ -201,7 +201,7 @@ class _FakeGitRunner(GitRunner):
         return self._tags.get(repo_url, ())
 
 
-def test_unified_zip_git_and_local_install_repository_binding_and_manual_upgrade(tmp_path: Path) -> None:
+def test_unified_zip_and_git_install_repository_binding_and_manual_upgrade(tmp_path: Path) -> None:
     state_root = tmp_path / "state"
     backend = IsolatedPackageBackend(tmp_path / "site")
     deps, _, _ = _make_deps(tmp_path)
@@ -215,7 +215,6 @@ def test_unified_zip_git_and_local_install_repository_binding_and_manual_upgrade
     )
     git_v1 = _write_source_pkg(tmp_path / "git_v1", plugin_id="git_plug", version="1.0.0", tag_value="GIT1")
     git_v2 = _write_source_pkg(tmp_path / "git_v2", plugin_id="git_plug", version="1.2.0", tag_value="GIT2")
-    local_src = _write_source_pkg(tmp_path / "local_src", plugin_id="local_plug", version="1.0.0", tag_value="LOC1")
 
     git_runner = _FakeGitRunner(
         repos={
@@ -256,10 +255,6 @@ def test_unified_zip_git_and_local_install_repository_binding_and_manual_upgrade
         )
         assert g_res.status_code == 200
         assert g_res.json()["plugin"]["installed_commit"] == "aaa111"
-
-        # 本地目录安装
-        l_res = http.post("plugins/install", json={"source_kind": "local", "directory": str(local_src)})
-        assert l_res.status_code == 200
 
         # 统一检查上游更新：Git 安装和 ZIP 绑定 Repository 的插件均检测到新版本
         checked = http.post("plugins/updates/check")
@@ -302,7 +297,13 @@ def test_upgrade_failure_auto_rolls_back_and_manual_rollback_protects_cleared_se
         ) as app,
         _client(app) as http,
     ):
-        assert http.post("plugins/install", json={"source_kind": "local", "directory": str(src_v1)}).status_code == 200
+        assert (
+            http.post(
+                "plugins/install",
+                json={"source_kind": "zip", "filename": "rb_v1.zip", "content_base64": _zip_dir_b64(src_v1)},
+            ).status_code
+            == 200
+        )
         assert (
             http.put(
                 "plugins/rb_plug/config", json={"values": {"endpoint": "https://ok.invalid", "token": "TOP"}}
@@ -312,7 +313,10 @@ def test_upgrade_failure_auto_rolls_back_and_manual_rollback_protects_cleared_se
         assert http.put("plugins/capabilities/sources", json={"plugin_ids": ["rb_plug"]}).status_code == 200
 
         # 启动失败的升级自动回滚并保留 1.0.0
-        bad_up = http.post("plugins/rb_plug/upgrade", json={"source_kind": "local", "directory": str(src_bad)})
+        bad_up = http.post(
+            "plugins/rb_plug/upgrade",
+            json={"source_kind": "zip", "filename": "rb_bad.zip", "content_base64": _zip_dir_b64(src_bad)},
+        )
         assert bad_up.status_code >= 400
         after_fail = next(p for p in http.get("plugins").json()["plugins"] if p["plugin_id"] == "rb_plug")
         assert after_fail["version"] == "1.0.0"
@@ -320,7 +324,10 @@ def test_upgrade_failure_auto_rolls_back_and_manual_rollback_protects_cleared_se
 
         # 升级到 2.0.0，显式清空 secret，再手动回退到 1.0.0：secret 不得恢复
         assert (
-            http.post("plugins/rb_plug/upgrade", json={"source_kind": "local", "directory": str(src_v2)}).status_code
+            http.post(
+                "plugins/rb_plug/upgrade",
+                json={"source_kind": "zip", "filename": "rb_v2.zip", "content_base64": _zip_dir_b64(src_v2)},
+            ).status_code
             == 200
         )
         assert http.delete("plugins/rb_plug/secrets/token").status_code == 200
@@ -367,14 +374,23 @@ def test_dependency_conflict_missing_install_and_loaded_restart_queue(tmp_path: 
         ) as app,
         _client(app) as http,
     ):
-        c_res = http.post("plugins/install", json={"source_kind": "local", "directory": str(conflict_src)})
+        c_res = http.post(
+            "plugins/install",
+            json={"source_kind": "zip", "filename": "conflict.zip", "content_base64": _zip_dir_b64(conflict_src)},
+        )
         assert c_res.status_code == 409
 
-        ok_res = http.post("plugins/install", json={"source_kind": "local", "directory": str(missing_src)})
+        ok_res = http.post(
+            "plugins/install",
+            json={"source_kind": "zip", "filename": "missing.zip", "content_base64": _zip_dir_b64(missing_src)},
+        )
         assert ok_res.status_code == 200
         assert "fresh-lib" in current
 
-        rt_res = http.post("plugins/install", json={"source_kind": "local", "directory": str(restart_src)})
+        rt_res = http.post(
+            "plugins/install",
+            json={"source_kind": "zip", "filename": "restart.zip", "content_base64": _zip_dir_b64(restart_src)},
+        )
         assert rt_res.status_code == 200
         assert rt_res.json()["status"] == "restart_required"
         assert len(http.get("plugins").json()["pending_upgrades"]) == 1
@@ -409,11 +425,26 @@ def test_developer_editable_link_same_version_reload_and_clean_uninstall(tmp_pat
         ) as app,
         _client(app) as http,
     ):
+        # 未开启开发者模式时禁止预览或链接本地源码
+        assert http.post("plugins/developer/preview", json={"directory": str(dev_dir)}).status_code == 422
+        assert http.post("plugins/developer/load", json={"directory": str(dev_dir)}).status_code == 422
+
         assert http.put("plugins/developer-mode", json={"enabled": True}).status_code == 200
+        dev_preview = http.post("plugins/developer/preview", json={"directory": str(dev_dir)})
+        assert dev_preview.status_code == 200
+        assert dev_preview.json()["source_kind"] == "editable"
+        assert dev_preview.json()["can_install"] is True
+
         loaded = http.post("plugins/developer/load", json={"directory": str(dev_dir)})
         assert loaded.status_code == 200
         assert loaded.json()["editable"] is True
         assert loaded.json()["source_kind"] == "editable"
+
+        # 再次预览已存在的可编辑源码链接仍允许更新路径
+        repreview = http.post("plugins/developer/preview", json={"directory": str(dev_dir)})
+        assert repreview.status_code == 200
+        assert repreview.json()["already_installed"] is True
+        assert repreview.json()["can_install"] is True
 
         assert http.put("plugins/capabilities/sources", json={"plugin_ids": ["dev_plug"]}).status_code == 200
 

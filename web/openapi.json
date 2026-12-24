@@ -103,7 +103,7 @@
           "P08"
         ],
         "summary": "Preview Plugin Install",
-        "description": "统一预览本地目录、ZIP 或 Git 来源的清单、兼容性、依赖冲突与重复安装状态。",
+        "description": "统一预览 ZIP 或 Git 来源的清单、兼容性、依赖冲突与重复安装状态。",
         "operationId": "preview_plugin_install",
         "requestBody": {
           "content": {
@@ -205,7 +205,7 @@
           "P08"
         ],
         "summary": "Install Plugin",
-        "description": "统一从本地目录、ZIP 或 Git 首次安装插件；不自动选用能力，需替换已加载依赖时进入待重启状态。",
+        "description": "统一从 ZIP 或 Git 首次安装插件；不自动选用能力，需替换已加载依赖时进入待重启状态。",
         "operationId": "install_plugin",
         "requestBody": {
           "content": {
@@ -587,13 +587,115 @@
         }
       }
     },
+    "/api/workbench/plugins/developer/preview": {
+      "post": {
+        "tags": [
+          "P08"
+        ],
+        "summary": "Preview Developer Plugin Source",
+        "description": "开发者模式下预览本机源码目录的清单、兼容性与依赖冲突，不修改虚拟环境。",
+        "operationId": "preview_developer_plugin_source",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalPluginInstallRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginInstallPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workbench/plugins/developer/load": {
       "post": {
         "tags": [
           "P08"
         ],
         "summary": "Load Developer Plugin Source",
-        "description": "开发者模式下直接登记本地源码目录路径，不复制或修改原目录与版本库。",
+        "description": "开发者模式下以可编辑方式链接本地源码目录，不复制或修改原目录与版本库。",
         "operationId": "load_developer_plugin_source",
         "requestBody": {
           "content": {
@@ -1021,7 +1123,7 @@
           "P08"
         ],
         "summary": "Upgrade Plugin",
-        "description": "从本地目录、ZIP 或 Git 升级同 ID 插件；校验配置与选用，失败自动恢复，成功保留单步回退快照。",
+        "description": "从 ZIP 或 Git 升级同 ID 插件；校验配置与选用，失败自动恢复，成功保留单步回退快照。",
         "operationId": "upgrade_plugin",
         "parameters": [
           {
@@ -21641,7 +21743,7 @@
           "directory"
         ],
         "title": "LocalPluginInstallRequest",
-        "description": "从本机源码目录预览或安装插件的请求体。"
+        "description": "开发者模式下预览或以可编辑方式链接本机插件源码目录的请求体。"
       },
       "Lot": {
         "properties": {
@@ -27331,7 +27433,6 @@
           "source_kind": {
             "type": "string",
             "enum": [
-              "local",
               "zip",
               "git"
             ],
@@ -28399,13 +28500,13 @@
           "source_kind": {
             "type": "string",
             "enum": [
-              "local",
               "zip",
-              "git"
+              "git",
+              "editable"
             ],
             "title": "Source Kind",
             "description": "安装包来源类型",
-            "default": "local"
+            "default": "zip"
           },
           "dependency_conflicts": {
             "items": {
@@ -28459,24 +28560,11 @@
           "source_kind": {
             "type": "string",
             "enum": [
-              "local",
               "zip",
               "git"
             ],
             "title": "Source Kind",
             "description": "安装包来源类型"
-          },
-          "directory": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Directory",
-            "description": "source_kind 为 local 时的本机目录路径"
           },
           "filename": {
             "anyOf": [
@@ -28533,7 +28621,7 @@
           "source_kind"
         ],
         "title": "PluginInstallRequest",
-        "description": "统一插件安装或升级请求体，支持本地目录、ZIP（Base64）与 Git 分支或标签三种来源。"
+        "description": "统一插件安装或升级请求体，支持 ZIP（Base64）与 Git 分支或标签两种来源。"
       },
       "PluginOperationResult": {
         "properties": {

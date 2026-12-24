@@ -223,6 +223,8 @@ export const api = {
   clearPluginUpgradeNotices: () => openapiCall("DELETE", "/api/workbench/plugins/notices"),
   setPluginDeveloperMode: (enabled: boolean) =>
     openapiCall("PUT", "/api/workbench/plugins/developer-mode", { body: { enabled } }),
+  previewDeveloperPluginSource: (directory: string) =>
+    openapiCall("POST", "/api/workbench/plugins/developer/preview", { body: { directory } }),
   loadDeveloperPluginSource: (directory: string) =>
     openapiCall("POST", "/api/workbench/plugins/developer/load", { body: { directory } }),
   reloadPlugin: (pluginId: string) =>

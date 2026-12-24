@@ -906,7 +906,7 @@ function PluginsConfigCard({
         <EmptyState
           icon={Puzzle}
           title="尚未发现任何插件"
-          description="可通过 ZIP 安装包、Git 仓库或本地目录安装标准 Python 插件包（pyproject.toml）；未安装插件时仍可维护工作流、公式与账本。"
+          description="可通过 ZIP 安装包或 Git 仓库安装标准 Python 插件包（pyproject.toml），开发者模式下支持直连本地源码；未安装插件时仍可维护工作流、公式与账本。"
           action={
             <Button type="button" size="sm" variant="primary" onClick={onOpenInstall}>
               <Plus />

@@ -101,8 +101,8 @@ def test_install_discover_upgrade_rollback_and_uninstall_standard_package(tmp_pa
 
     installed = store.install_new(
         src_v1,
-        source_kind="local",
-        source_location=str(src_v1),
+        source_kind="zip",
+        source_location="alpha-1.0.0.zip",
         source_ref=None,
         installed_commit=None,
         capability_versions={"sources": 1},
@@ -110,7 +110,7 @@ def test_install_discover_upgrade_rollback_and_uninstall_standard_package(tmp_pa
     assert installed.plugin_id == "alpha"
     assert installed.package_name == "tradedag-alpha"
     assert installed.manifest is not None and installed.manifest.version == "1.0.0"
-    assert installed.source_kind == "local"
+    assert installed.source_kind == "zip"
     assert installed.repository_url == "https://github.com/org/tradedag-alpha.git"
     assert installed.editable is False
     assert store.has_rollback("alpha") is False
@@ -119,8 +119,8 @@ def test_install_discover_upgrade_rollback_and_uninstall_standard_package(tmp_pa
     with pytest.raises(Rejected) as dup:
         store.install_new(
             src_v2,
-            source_kind="local",
-            source_location=str(src_v2),
+            source_kind="zip",
+            source_location="alpha-2.0.0.zip",
             source_ref=None,
             installed_commit=None,
             capability_versions={"sources": 1},
@@ -147,7 +147,7 @@ def test_install_discover_upgrade_rollback_and_uninstall_standard_package(tmp_pa
     # 手动单步回退至 1.0.0
     with store.rollback_installed("alpha") as rolled:
         assert rolled.manifest is not None and rolled.manifest.version == "1.0.0"
-        assert rolled.source_kind == "local"
+        assert rolled.source_kind == "zip"
     assert store.has_rollback("alpha") is False
 
     # 卸载从虚拟环境移除
@@ -178,14 +178,19 @@ def test_editable_link_protects_source_and_never_resurrects_on_uninstall(tmp_pat
     assert linked.source_location == str(dev_src.resolve())
     assert linked.repository_url == "https://github.com/org/tradedag-dev-alpha.git"
 
-    # 可编辑安装禁止托管覆盖升级
+    # 可编辑安装允许再次预览重连，且禁止托管覆盖升级
+    editable_preview, _ = store.preview_source(dev_src, source_kind="editable", capability_versions={"sources": 1})
+    assert editable_preview.source_kind == "editable"
+    assert editable_preview.already_installed is True
+    assert editable_preview.can_install is True
+
     with (
         pytest.raises(Rejected) as upg_err,
         store.upgrade_installed(
             "dev_alpha",
             dev_src,
-            source_kind="local",
-            source_location=str(dev_src),
+            source_kind="zip",
+            source_location="dev_alpha.zip",
             source_ref=None,
             installed_commit=None,
             capability_versions={"sources": 1},
@@ -237,7 +242,7 @@ def test_pending_restart_upgrades_apply_and_clear_on_boot(tmp_path: Path) -> Non
     dep_mgr = DependencyManager(inspector=_Inspector(), installer=_Installer(), host_pyproject=host_py)
     preview, plan = store.preview_source(
         src_v1,
-        source_kind="local",
+        source_kind="zip",
         capability_versions={"sources": 1},
         dependency_manager=dep_mgr,
     )
@@ -260,8 +265,8 @@ def test_pending_restart_upgrades_apply_and_clear_on_boot(tmp_path: Path) -> Non
         operation="install",
         manifest=manifest,
         staged_directory=src_v1,
-        source_kind="local",
-        source_location=str(src_v1),
+        source_kind="zip",
+        source_location="dep_plug-1.0.0.zip",
         source_ref=None,
         installed_commit=None,
         dep_plan=plan,

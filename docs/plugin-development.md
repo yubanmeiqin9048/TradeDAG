@@ -62,13 +62,13 @@ market = 3
 
 插件发现完全依托当前虚拟环境的标准 `entry_points(group="tradedag.plugins")` 与 PEP 610 `direct_url.json`；工作台仅在独立状态目录保存开发者开关、上游更新检查缓存、单步回退快照与待重启队列，不再与插件源码目录混用。插件配置、敏感凭据、能力选用、工作流和交易数据仍按各数据目录独立保存（`workbench.json` 与 `workbench.sqlite3`）。切换数据目录或恢复备份时按 `plugin_id` 关联已安装插件，若对应插件未安装则保留引用并显示为 `not_found`（未发现／不可用）。
 
-### 三种安装来源（ZIP / Git / 本地目录）
+### 安装来源（ZIP / Git 与开发者本地源码）
 
-三种来源共用同一套暂存校验、`pyproject.toml` 静态兼容性检查、联合依赖检查与标准 `pip` 安装/升级流程：
+普通安装与升级支持 **ZIP 上传** 与 **Git 仓库** 两种标准分发来源，共用同一套暂存校验、`pyproject.toml` 静态兼容性检查、联合依赖检查与标准 `pip` 安装/升级流程；本地源码目录仅在开发者模式下以标准可编辑方式（`pip install -e`）直连调试，不提供重复的本地复制安装入口：
 
 1. **ZIP 上传**（`source_kind = "zip"`）：支持根层或单一顶层目录包含 `pyproject.toml` 的压缩包；自动拒绝路径越界（zip-slip）、绝对路径、符号链接、加密条目、缺失 `pyproject.toml` 与超限压缩包。
 2. **Git 仓库**（`source_kind = "git"`）：支持指定分支或标签，登记脱敏仓库地址、引用与完整提交 SHA；工作台可自动检查绑定了上游仓库地址插件的版本标签（`POST /api/workbench/plugins/updates/check`），升级始终由用户手动发起。
-3. **本地目录**（`source_kind = "local"` / 开发者可编辑链接 `editable`）：常规安装构建并装入虚拟环境；开发者模式下支持标准可编辑安装（`pip install -e`），只写入虚拟环境链接，不复制、不修改也不删除本地源码目录。离线检查命令如下：
+3. **本地源码**（仅开发者模式，`editable`）：开启开发者模式后在安装弹窗中提供 **本地源码** 切页，支持预览检查（`POST /api/workbench/plugins/developer/preview`）与标准可编辑链接（`POST /api/workbench/plugins/developer/load`，底层执行 `pip install --no-deps -e`），只写入虚拟环境链接，不复制、不修改也不删除本地源码目录。离线检查命令如下：
 
    ```powershell
    .\.venv\Scripts\python.exe -m app.plugin_api check C:\路径\tradedag-demo
@@ -102,7 +102,7 @@ market = 3
 
 开发者模式是工作台级开关（`PUT /api/workbench/plugins/developer-mode`）。开启后：
 
-- 界面展示插件源码路径，并开放 **从本地源码直接加载**（`POST /api/workbench/plugins/developer/load`），通过标准可编辑安装（`pip install -e`）直接关联原目录而不复制文件。
+- 界面展示插件源码路径，并在安装弹窗开放 **本地源码** 切页，支持预览检查（`POST /api/workbench/plugins/developer/preview`）与 **链接本地源码**（`POST /api/workbench/plugins/developer/load`），通过标准可编辑安装（`pip install -e`）直接关联原目录而不复制文件。
 - 开放 **手动重载**（`POST /api/workbench/plugins/{plugin_id}/reload`）：即使版本号未变，也会绕过 `.pyc` 字节码缓存重新读取 `pyproject.toml`、源码与资源文件，并以递增的重载代次切换运行实例，避免旧缓存掩盖修改。
 - 卸载可编辑源码包仅移除项目虚拟环境中的链接，绝不删除或修改开发者本地源码目录。
 

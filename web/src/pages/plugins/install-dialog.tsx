@@ -26,7 +26,6 @@ import {
   InstallPreviewBox,
   PluginSourceFields,
   readZipSelection,
-  type LocalInstallMode,
   type SourceTab,
   type ZipSelection,
 } from "./source-picker";
@@ -49,7 +48,6 @@ export function PluginInstallDialog({
   onSwitchToUpgrade: (pluginId: string, request: PluginInstallRequest) => void;
 }) {
   const [sourceTab, setSourceTab] = useState<SourceTab>("zip");
-  const [localMode, setLocalMode] = useState<LocalInstallMode>("managed");
   const [directory, setDirectory] = useState("");
   const [repoUrl, setRepoUrl] = useState("");
   const [gitRef, setGitRef] = useState("main");
@@ -61,13 +59,13 @@ export function PluginInstallDialog({
 
   const previewAction = useAction(api.previewPluginInstall);
   const installAction = useAction(api.installPlugin);
+  const devPreviewAction = useAction(api.previewDeveloperPluginSource);
   const devLoadAction = useAction(api.loadDeveloperPluginSource);
 
   useEffect(() => {
     if (!open) return;
     previewSeqRef.current += 1;
     setSourceTab("zip");
-    setLocalMode("managed");
     setDirectory("");
     setRepoUrl("");
     setGitRef("main");
@@ -77,36 +75,68 @@ export function PluginInstallDialog({
     setZipError(null);
     previewAction.reset();
     installAction.reset();
+    devPreviewAction.reset();
     devLoadAction.reset();
   }, [open]);
 
   useEffect(() => {
-    if (!developerMode && localMode === "dev_source") {
-      setLocalMode("managed");
+    if (!developerMode && sourceTab === "editable") {
+      setSourceTab("zip");
     }
-  }, [developerMode, localMode]);
+  }, [developerMode, sourceTab]);
 
-  const request = buildPluginRequest({ sourceTab, zipFile, repoUrl, gitRef, directory });
-  const requestKey = request ? JSON.stringify(request) : "";
+  const isDevDirect = sourceTab === "editable" && developerMode;
+  const trimmedDir = directory.trim();
+  const managedRequest =
+    sourceTab === "zip" || sourceTab === "git"
+      ? buildPluginRequest({ sourceTab, zipFile, repoUrl, gitRef })
+      : null;
+  const requestKey = isDevDirect
+    ? trimmedDir
+      ? `editable:${trimmedDir}`
+      : ""
+    : managedRequest
+      ? JSON.stringify(managedRequest)
+      : "";
   const activePreview = preview && previewKey === requestKey ? preview : null;
-  const isDevDirect = sourceTab === "local" && developerMode && localMode === "dev_source";
-  const busy = previewAction.pending || installAction.pending || devLoadAction.pending;
-  const canInstall = Boolean(request) && !busy && (!activePreview || activePreview.can_install);
+  const previewPending = previewAction.pending || devPreviewAction.pending;
+  const busy = previewPending || installAction.pending || devLoadAction.pending;
+  const canPreview = isDevDirect ? Boolean(trimmedDir) : Boolean(managedRequest);
+  const canSubmit = canPreview && !busy && (!activePreview || activePreview.can_install);
 
   const resetFeedback = () => {
     previewSeqRef.current += 1;
     previewAction.reset();
     installAction.reset();
+    devPreviewAction.reset();
     devLoadAction.reset();
     setZipError(null);
   };
 
-  const runPreview = async (nextRequest: PluginInstallRequest) => {
+  const runManagedPreview = async (nextRequest: PluginInstallRequest) => {
     const seq = ++previewSeqRef.current;
     const nextKey = JSON.stringify(nextRequest);
     installAction.reset();
+    devPreviewAction.reset();
     devLoadAction.reset();
     const result = await previewAction.run(nextRequest);
+    if (seq !== previewSeqRef.current) return;
+    if (result) {
+      setPreview(result);
+      setPreviewKey(nextKey);
+    } else {
+      setPreview(null);
+      setPreviewKey("");
+    }
+  };
+
+  const runDevPreview = async (dir: string) => {
+    const seq = ++previewSeqRef.current;
+    const nextKey = `editable:${dir}`;
+    previewAction.reset();
+    installAction.reset();
+    devLoadAction.reset();
+    const result = await devPreviewAction.run(dir);
     if (seq !== previewSeqRef.current) return;
     if (result) {
       setPreview(result);
@@ -129,10 +159,9 @@ export function PluginInstallDialog({
         zipFile: selection,
         repoUrl,
         gitRef,
-        directory,
       });
       if (nextRequest) {
-        void runPreview(nextRequest);
+        void runManagedPreview(nextRequest);
       }
     } catch {
       setZipFile(null);
@@ -162,18 +191,18 @@ export function PluginInstallDialog({
   };
 
   const handleInstall = async () => {
-    if (!request || !canInstall) return;
+    if (!managedRequest || !canSubmit) return;
     previewAction.reset();
-    const result = await installAction.run(request);
+    const result = await installAction.run(managedRequest);
     if (result) handleOutcome(result);
   };
 
   const handleDevLoad = async () => {
-    const dir = directory.trim();
-    if (!dir || busy) return;
+    if (!trimmedDir || !canSubmit) return;
     previewAction.reset();
     installAction.reset();
-    const loaded = await devLoadAction.run(dir);
+    devPreviewAction.reset();
+    const loaded = await devLoadAction.run(trimmedDir);
     if (loaded) {
       toast.success("已直接加载本地源码", "原源码目录与版本库受保护，不会复制或删除");
       onOpenChange(false);
@@ -196,11 +225,15 @@ export function PluginInstallDialog({
           onSubmit={(event) => {
             event.preventDefault();
             if (isDevDirect) {
-              void handleDevLoad();
+              if (activePreview?.can_install) {
+                void handleDevLoad();
+              } else if (trimmedDir && !activePreview) {
+                void runDevPreview(trimmedDir);
+              }
             } else if (activePreview?.can_install) {
               void handleInstall();
-            } else if (request && !activePreview) {
-              void runPreview(request);
+            } else if (managedRequest && !activePreview) {
+              void runManagedPreview(managedRequest);
             }
           }}
         >
@@ -210,6 +243,7 @@ export function PluginInstallDialog({
             zipLabel="插件 ZIP 安装包"
             gitRefLabel="分支或标签"
             localLabel="本机源码目录路径"
+            allowLocalSource={developerMode}
             sourceTab={sourceTab}
             onSourceTabChange={(next) => {
               setSourceTab(next);
@@ -239,15 +273,6 @@ export function PluginInstallDialog({
               setDirectory(value);
               resetFeedback();
             }}
-            localMode={developerMode ? localMode : undefined}
-            onLocalModeChange={
-              developerMode
-                ? (mode) => {
-                    setLocalMode(mode);
-                    resetFeedback();
-                  }
-                : undefined
-            }
             disabled={busy}
           />
 
@@ -256,17 +281,19 @@ export function PluginInstallDialog({
               {zipError}
             </Banner>
           )}
-          <ErrorBanner error={previewAction.error ?? installAction.error ?? devLoadAction.error} />
+          <ErrorBanner
+            error={previewAction.error ?? installAction.error ?? devPreviewAction.error ?? devLoadAction.error}
+          />
 
-          {!isDevDirect && activePreview && (
+          {activePreview && (
             <InstallPreviewBox
               preview={activePreview}
               capabilityNames={capabilityNames}
               onSwitchToUpgrade={
-                request && activePreview.already_installed
+                managedRequest && activePreview.already_installed
                   ? () => {
                       onOpenChange(false);
-                      onSwitchToUpgrade(activePreview.plugin_id, request);
+                      onSwitchToUpgrade(activePreview.plugin_id, managedRequest);
                     }
                   : undefined
               }
@@ -274,47 +301,48 @@ export function PluginInstallDialog({
           )}
 
           <DialogFooter className="border-t border-border-soft pt-3.5">
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={!canPreview || busy}
+              pending={previewPending}
+              pendingText="检查中…"
+              onClick={() => {
+                if (isDevDirect) {
+                  if (trimmedDir) void runDevPreview(trimmedDir);
+                } else if (managedRequest) {
+                  void runManagedPreview(managedRequest);
+                }
+              }}
+            >
+              {!previewPending && <SearchCheck />}
+              预览检查
+            </Button>
+
             {isDevDirect ? (
-              <>
-                <Button type="button" variant="ghost" disabled={busy} onClick={() => onOpenChange(false)}>
-                  取消
-                </Button>
-                <Button
-                  type="submit"
-                  variant="primary"
-                  disabled={!directory.trim() || busy}
-                  pending={devLoadAction.pending}
-                  pendingText="加载中…"
-                >
-                  {!devLoadAction.pending && <Code2 />}
-                  从本地源码直接加载
-                </Button>
-              </>
+              <Button
+                type="button"
+                variant={canSubmit ? "primary" : "secondary"}
+                disabled={!canSubmit}
+                pending={devLoadAction.pending}
+                pendingText="加载中…"
+                onClick={() => void handleDevLoad()}
+              >
+                {!devLoadAction.pending && <Code2 />}
+                链接本地源码
+              </Button>
             ) : (
-              <>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  disabled={!request || busy}
-                  pending={previewAction.pending}
-                  pendingText="检查中…"
-                  onClick={() => request && void runPreview(request)}
-                >
-                  {!previewAction.pending && <SearchCheck />}
-                  预览检查
-                </Button>
-                <Button
-                  type="button"
-                  variant={canInstall ? "primary" : "secondary"}
-                  disabled={!canInstall}
-                  pending={installAction.pending}
-                  pendingText="安装中…"
-                  onClick={() => void handleInstall()}
-                >
-                  {!installAction.pending && <FolderPlus />}
-                  确认安装
-                </Button>
-              </>
+              <Button
+                type="button"
+                variant={canSubmit ? "primary" : "secondary"}
+                disabled={!canSubmit}
+                pending={installAction.pending}
+                pendingText="安装中…"
+                onClick={() => void handleInstall()}
+              >
+                {!installAction.pending && <FolderPlus />}
+                确认安装
+              </Button>
             )}
           </DialogFooter>
         </form>

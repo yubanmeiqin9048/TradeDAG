@@ -15,7 +15,6 @@ from app.plugin_sources import (
     compare_semver,
     find_latest_git_update,
     materialize_git,
-    materialize_local,
     materialize_zip,
 )
 from contracts.common import Rejected
@@ -113,31 +112,6 @@ def test_materialize_zip_rejects_traversal_symlink_missing_manifest_and_oversize
 
     with pytest.raises(Rejected) as exc:
         materialize_zip(valid_zip, tmp_path / "oversize_uncompressed", max_uncompressed_bytes=512)
-    assert exc.value.problem.code == "invalid"
-
-
-def test_materialize_local_copies_cleanly_and_rejects_symlinks(tmp_path: Path) -> None:
-    src = tmp_path / "src" / "tradedag-local_pkg"
-    (src / "pkg_local_pkg").mkdir(parents=True)
-    (src / PLUGIN_MANIFEST_NAME).write_text(_manifest_text("local_pkg"), encoding="utf-8")
-    (src / "pkg_local_pkg" / "__init__.py").write_text("x = 1\n", encoding="utf-8")
-    (src / "__pycache__").mkdir()
-    (src / "__pycache__" / "a.pyc").write_bytes(b"pyc")
-
-    staged = materialize_local(src, tmp_path / "staging")
-    assert staged.name == "local_pkg"
-    assert (staged / PLUGIN_MANIFEST_NAME).is_file()
-    assert not (staged / "__pycache__").exists()
-
-    target = tmp_path / "outside.txt"
-    target.write_text("secret", encoding="utf-8")
-    link = src / "escape"
-    try:
-        link.symlink_to(target)
-    except OSError:
-        pytest.skip("当前环境无创建符号链接权限")
-    with pytest.raises(Rejected) as exc:
-        materialize_local(src, tmp_path / "staging_link")
     assert exc.value.problem.code == "invalid"
 
 

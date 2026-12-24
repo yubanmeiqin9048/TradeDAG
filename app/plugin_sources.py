@@ -379,43 +379,6 @@ def materialize_zip(
             shutil.rmtree(extract_root, ignore_errors=True)
 
 
-def materialize_local(source_directory: Path, staging_root: Path) -> Path:
-    """
-    校验本地插件包目录的 `pyproject.toml` 并拒绝符号链接，返回解析后的源码目录副本供预览与打包安装。
-    """
-    try:
-        resolved = source_directory.expanduser().resolve()
-        is_dir = resolved.is_dir()
-    except OSError as exc:
-        raise Rejected(Problem("invalid", "插件源码目录不存在或无法访问")) from exc
-    if not is_dir:
-        raise Rejected(Problem("invalid", "插件源码目录不存在或不是有效目录"))
-
-    raw_source = source_directory.expanduser()
-    for root_path, dirnames, filenames in raw_source.walk(follow_symlinks=False):
-        dirnames[:] = [name for name in dirnames if name != ".git" and not _should_ignore_name(name)]
-        for name in (*dirnames, *filenames):
-            if name == ".git" or _should_ignore_name(name):
-                continue
-            entry = root_path / name
-            if entry.is_symlink():
-                raise Rejected(Problem("invalid", "本地插件目录不允许包含符号链接"))
-
-    plugin_id = _read_manifest_plugin_id(resolved)
-    staging_root.mkdir(parents=True, exist_ok=True)
-    destination = staging_root / plugin_id
-    if destination.exists():
-        shutil.rmtree(destination, ignore_errors=True)
-    ignore = shutil.ignore_patterns(
-        "__pycache__", "*.pyc", "*.pyo", ".git", ".pytest_cache", ".ruff_cache", ".mypy_cache"
-    )
-    try:
-        shutil.copytree(resolved, destination, ignore=ignore)
-    except OSError as exc:
-        raise Rejected(Problem("read_failed", "复制插件暂存内容失败，请检查权限与磁盘空间")) from exc
-    return destination
-
-
 def materialize_git(
     runner: GitRunner,
     repo_url: str,
@@ -459,7 +422,6 @@ __all__ = [
     "decode_zip_base64",
     "find_latest_git_update",
     "materialize_git",
-    "materialize_local",
     "materialize_zip",
     "sanitize_repo_url",
     "validate_git_ref",

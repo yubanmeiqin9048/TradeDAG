@@ -35,7 +35,7 @@ export interface paths {
         put?: never;
         /**
          * Preview Plugin Install
-         * @description 统一预览本地目录、ZIP 或 Git 来源的清单、兼容性、依赖冲突与重复安装状态。
+         * @description 统一预览 ZIP 或 Git 来源的清单、兼容性、依赖冲突与重复安装状态。
          */
         post: operations["preview_plugin_install"];
         delete?: never;
@@ -55,7 +55,7 @@ export interface paths {
         put?: never;
         /**
          * Install Plugin
-         * @description 统一从本地目录、ZIP 或 Git 首次安装插件；不自动选用能力，需替换已加载依赖时进入待重启状态。
+         * @description 统一从 ZIP 或 Git 首次安装插件；不自动选用能力，需替换已加载依赖时进入待重启状态。
          */
         post: operations["install_plugin"];
         delete?: never;
@@ -124,6 +124,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/plugins/developer/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Developer Plugin Source
+         * @description 开发者模式下预览本机源码目录的清单、兼容性与依赖冲突，不修改虚拟环境。
+         */
+        post: operations["preview_developer_plugin_source"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/plugins/developer/load": {
         parameters: {
             query?: never;
@@ -135,7 +155,7 @@ export interface paths {
         put?: never;
         /**
          * Load Developer Plugin Source
-         * @description 开发者模式下直接登记本地源码目录路径，不复制或修改原目录与版本库。
+         * @description 开发者模式下以可编辑方式链接本地源码目录，不复制或修改原目录与版本库。
          */
         post: operations["load_developer_plugin_source"];
         delete?: never;
@@ -215,7 +235,7 @@ export interface paths {
         put?: never;
         /**
          * Upgrade Plugin
-         * @description 从本地目录、ZIP 或 Git 升级同 ID 插件；校验配置与选用，失败自动恢复，成功保留单步回退快照。
+         * @description 从 ZIP 或 Git 升级同 ID 插件；校验配置与选用，失败自动恢复，成功保留单步回退快照。
          */
         post: operations["upgrade_plugin"];
         delete?: never;
@@ -5260,7 +5280,7 @@ export interface components {
         };
         /**
          * LocalPluginInstallRequest
-         * @description 从本机源码目录预览或安装插件的请求体。
+         * @description 开发者模式下预览或以可编辑方式链接本机插件源码目录的请求体。
          */
         LocalPluginInstallRequest: {
             /**
@@ -8388,7 +8408,7 @@ export interface components {
              * @description 安装包来源类型
              * @enum {string}
              */
-            source_kind: "local" | "zip" | "git";
+            source_kind: "zip" | "git";
             /**
              * Packages
              * @description 需在重启期间更新的已加载共享依赖规范
@@ -8910,10 +8930,10 @@ export interface components {
             /**
              * Source Kind
              * @description 安装包来源类型
-             * @default local
+             * @default zip
              * @enum {string}
              */
-            source_kind: "local" | "zip" | "git";
+            source_kind: "zip" | "git" | "editable";
             /**
              * Dependency Conflicts
              * @description 联合依赖检查发现的冲突说明列表
@@ -8935,7 +8955,7 @@ export interface components {
         };
         /**
          * PluginInstallRequest
-         * @description 统一插件安装或升级请求体，支持本地目录、ZIP（Base64）与 Git 分支或标签三种来源。
+         * @description 统一插件安装或升级请求体，支持 ZIP（Base64）与 Git 分支或标签两种来源。
          */
         PluginInstallRequest: {
             /**
@@ -8943,12 +8963,7 @@ export interface components {
              * @description 安装包来源类型
              * @enum {string}
              */
-            source_kind: "local" | "zip" | "git";
-            /**
-             * Directory
-             * @description source_kind 为 local 时的本机目录路径
-             */
-            directory?: string | null;
+            source_kind: "zip" | "git";
             /**
              * Filename
              * @description source_kind 为 zip 时的原始文件名
@@ -13005,6 +13020,93 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PluginsOverview"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    preview_developer_plugin_source: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalPluginInstallRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginInstallPreview"];
                 };
             };
             /** @description 正文无法解析 */

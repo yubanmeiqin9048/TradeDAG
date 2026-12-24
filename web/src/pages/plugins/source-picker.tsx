@@ -1,4 +1,4 @@
-import { Code2, FileArchive, FolderPlus, GitBranch, Package, Upload, X } from "lucide-react";
+import { Code2, FileArchive, GitBranch, Package, Upload, X } from "lucide-react";
 import { useRef, useState } from "react";
 
 import type { PluginInstallPreview } from "@/api/resources";
@@ -11,8 +11,8 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { bytesToBase64 } from "@/lib/plugins";
 import { cn } from "@/lib/utils";
 
-export type SourceTab = "zip" | "git" | "local";
-export type LocalInstallMode = "managed" | "dev_source";
+export type ManagedSourceTab = "zip" | "git";
+export type SourceTab = ManagedSourceTab | "editable";
 
 export interface ZipSelection {
   filename: string;
@@ -193,7 +193,8 @@ export function PluginSourceFields({
   tabsAriaLabel,
   zipLabel,
   gitRefLabel,
-  localLabel,
+  localLabel = "本机源码目录路径",
+  allowLocalSource = false,
   sourceTab,
   onSourceTabChange,
   zipFile,
@@ -204,17 +205,16 @@ export function PluginSourceFields({
   onRepoUrlChange,
   gitRef,
   onGitRefChange,
-  directory,
+  directory = "",
   onDirectoryChange,
-  localMode,
-  onLocalModeChange,
   disabled,
 }: {
   idPrefix: string;
   tabsAriaLabel: string;
   zipLabel: string;
   gitRefLabel: string;
-  localLabel: string;
+  localLabel?: string;
+  allowLocalSource?: boolean;
   sourceTab: SourceTab;
   onSourceTabChange: (next: SourceTab) => void;
   zipFile: ZipSelection | null;
@@ -225,10 +225,8 @@ export function PluginSourceFields({
   onRepoUrlChange: (value: string) => void;
   gitRef: string;
   onGitRefChange: (value: string) => void;
-  directory: string;
-  onDirectoryChange: (value: string) => void;
-  localMode?: LocalInstallMode;
-  onLocalModeChange?: (mode: LocalInstallMode) => void;
+  directory?: string;
+  onDirectoryChange?: (value: string) => void;
   disabled?: boolean;
 }) {
   return (
@@ -237,7 +235,10 @@ export function PluginSourceFields({
         value={sourceTab}
         onValueChange={(value) => onSourceTabChange(value as SourceTab)}
       >
-        <TabsList aria-label={tabsAriaLabel} className="grid w-full grid-cols-3">
+        <TabsList
+          aria-label={tabsAriaLabel}
+          className={cn("grid w-full", allowLocalSource ? "grid-cols-3" : "grid-cols-2")}
+        >
           <TabsTrigger value="zip" disabled={disabled} className="gap-1.5">
             <Upload aria-hidden className="size-3.5" />
             ZIP 上传
@@ -246,10 +247,12 @@ export function PluginSourceFields({
             <GitBranch aria-hidden className="size-3.5" />
             Git 仓库
           </TabsTrigger>
-          <TabsTrigger value="local" disabled={disabled} className="gap-1.5">
-            <FolderPlus aria-hidden className="size-3.5" />
-            本地目录
-          </TabsTrigger>
+          {allowLocalSource && (
+            <TabsTrigger value="editable" disabled={disabled} className="gap-1.5">
+              <Code2 aria-hidden className="size-3.5" />
+              本地源码
+            </TabsTrigger>
+          )}
         </TabsList>
       </Tabs>
 
@@ -296,70 +299,22 @@ export function PluginSourceFields({
         </div>
       )}
 
-      {sourceTab === "local" && (
-        <div className="flex flex-col gap-2.5">
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor={`${idPrefix}-local-dir`} className="text-body">
-              {localLabel}
-            </Label>
-            <Input
-              id={`${idPrefix}-local-dir`}
-              className="font-mono"
-              disabled={disabled}
-              placeholder="例如 C:\plugins\demo 或 /path/to/demo"
-              value={directory}
-              onChange={(event) => onDirectoryChange(event.target.value)}
-            />
-            <p className="text-2xs leading-relaxed text-faint">
-              目录须包含标准 pyproject.toml（声明 [tool.tradedag] 与 tradedag.plugins 入口点）。
-            </p>
-          </div>
-
-          {localMode && onLocalModeChange && (
-            <div className="flex flex-col gap-1.5 rounded-lg bg-inset/60 p-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-2xs font-medium text-foreground">
-                  <Code2 aria-hidden className="size-3.5 text-muted-foreground" />
-                  导入方式
-                </span>
-                <div className="inline-flex rounded-md bg-card p-0.5 ring-1 ring-border-soft">
-                  <button
-                    type="button"
-                    disabled={disabled}
-                    aria-pressed={localMode === "managed"}
-                    onClick={() => onLocalModeChange("managed")}
-                    className={cn(
-                      "cursor-pointer rounded px-2 py-0.5 text-2xs transition-colors",
-                      localMode === "managed"
-                        ? "bg-inset font-medium text-foreground"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    复制安装
-                  </button>
-                  <button
-                    type="button"
-                    disabled={disabled}
-                    aria-pressed={localMode === "dev_source"}
-                    onClick={() => onLocalModeChange("dev_source")}
-                    className={cn(
-                      "cursor-pointer rounded px-2 py-0.5 text-2xs transition-colors",
-                      localMode === "dev_source"
-                        ? "bg-inset font-medium text-foreground"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    源码直连
-                  </button>
-                </div>
-              </div>
-              <p className="text-2xs leading-relaxed text-faint">
-                {localMode === "dev_source"
-                  ? "以可编辑方式（pip install -e）链接原目录供开发调试，卸载仅移除链接，不修改本地目录。"
-                  : "构建并安装为项目虚拟环境中的标准 Python 插件包，支持统一升级与回退。"}
-              </p>
-            </div>
-          )}
+      {allowLocalSource && sourceTab === "editable" && (
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor={`${idPrefix}-local-dir`} className="text-body">
+            {localLabel}
+          </Label>
+          <Input
+            id={`${idPrefix}-local-dir`}
+            className="font-mono"
+            disabled={disabled}
+            placeholder="例如 C:\plugins\demo 或 /path/to/demo"
+            value={directory}
+            onChange={(event) => onDirectoryChange?.(event.target.value)}
+          />
+          <p className="text-2xs leading-relaxed text-faint">
+            以可编辑方式（pip install -e）直接链接原目录供开发调试，卸载仅移除虚拟环境链接，不修改或删除本地目录。目录须包含声明 [tool.tradedag] 与 tradedag.plugins 入口点的 pyproject.toml。
+          </p>
         </div>
       )}
     </div>
@@ -412,7 +367,9 @@ export function InstallPreviewBox({
 
       {preview.dependencies_to_install && preview.dependencies_to_install.length > 0 && (
         <p className="text-2xs text-muted-foreground">
-          将自动补齐或更新依赖：{preview.dependencies_to_install.join("、")}
+          {preview.source_kind === "editable"
+            ? `当前虚拟环境缺少或待更新的声明依赖：${preview.dependencies_to_install.join("、")}（源码直连不会自动安装第三方依赖）`
+            : `将自动补齐或更新依赖：${preview.dependencies_to_install.join("、")}`}
         </p>
       )}
 
@@ -422,7 +379,7 @@ export function InstallPreviewBox({
           variant="inline"
           role="alert"
           action={
-            preview.already_installed && onSwitchToUpgrade ? (
+            preview.source_kind !== "editable" && preview.already_installed && onSwitchToUpgrade ? (
               <Button type="button" size="sm" variant="secondary" onClick={onSwitchToUpgrade}>
                 转为升级该插件
               </Button>
@@ -431,6 +388,18 @@ export function InstallPreviewBox({
         >
           {preview.dependency_conflicts.join("；")}
         </Banner>
+      ) : preview.source_kind === "editable" ? (
+        !preview.can_install ? (
+          <Banner tone="fail" variant="inline" role="alert">
+            {preview.reason ?? "无法以可编辑方式链接该本地源码"}
+          </Banner>
+        ) : (
+          <Banner tone="ok" variant="inline" role="status">
+            {preview.already_installed
+              ? `校验通过；当前已存在可编辑源码链接${preview.installed_version ? `（版本 ${preview.installed_version}）` : ""}，确认后将更新链接路径。`
+              : "校验通过；确认后将以可编辑方式链接本地源码，首次登记不会自动选用任何能力。"}
+          </Banner>
+        )
       ) : preview.already_installed && onSwitchToUpgrade ? (
         <Banner
           tone="warn"
