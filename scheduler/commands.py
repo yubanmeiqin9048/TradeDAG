@@ -28,6 +28,7 @@ from contracts.trace import (
     UnitTradeTrace,
 )
 from contracts.workflows import (
+    ComputeNode,
     Entry,
     EntryEvent,
     EntryEventStatus,
@@ -150,9 +151,12 @@ class WorkflowCommands:
         steps = analyze(g)
         constant_uses: set[str] = set()
         constant_outputs: dict[str, frozenset[str]] = {}
+        breadth_only_uses: set[str] = set()
         signal_outputs: dict[str, set[str]] = {}
+        has_control_formula = False
         for step in steps:
             n = step.node
+            is_ctrl_node = isinstance(n.config, (ComputeNode, RouteNode)) and n.config.flow_mode == "control"
             ids = unit_ids(n.config)
             if ids and {u.unit_id for u in self.ledger.units(tx, ids) if not u.archived} != set(ids):
                 raise Rejected(Problem("invalid", "交易单元不存在或已归档", wid, node_id=n.node_id, field="unit_ids"))
@@ -163,6 +167,8 @@ class WorkflowCommands:
                             Problem("invalid", "目标股票池不存在", wid, node_id=n.node_id, field="watchlist_id")
                         )
             for u in uses(n.config):
+                if is_ctrl_node and u.security is None:
+                    has_control_formula = True
                 try:
                     deps = self.formulas.validate_use(tx, u, step.context)
                 except Rejected as exc:
@@ -181,17 +187,28 @@ class WorkflowCommands:
                     key = dump(u)
                     if deps.constant_only:
                         constant_uses.add(key)
+                    if (
+                        deps.breadth_fields
+                        and not deps.history_fields
+                        and not deps.current_fields
+                        and not deps.fact_fields
+                        and not deps.position_fields
+                        and not deps.event_days
+                        and not deps.board_days
+                    ):
+                        breadth_only_uses.add(key)
                     if deps.constant_outputs:
                         constant_outputs[key] = frozenset(deps.constant_outputs)
                     if deps.signal_outputs:
                         signal_outputs.setdefault(u.formula_id, set()).update(deps.signal_outputs)
-        if constant_uses or constant_outputs or signal_outputs:
+        if constant_uses or constant_outputs or signal_outputs or has_control_formula:
             try:
                 steps = analyze(
                     g,
                     constant_uses=constant_uses,
                     constant_outputs=constant_outputs,
                     signal_outputs=signal_outputs,
+                    known_global_uses=constant_uses | breadth_only_uses,
                 )
             except Rejected as exc:
                 raise Rejected(replace(exc.problem, workflow_id=wid)) from exc
@@ -243,9 +260,12 @@ class WorkflowCommands:
             issues.extend(replace(p, workflow_id=wid) for p in first_pass_issues)
             constant_uses: set[str] = set()
             constant_outputs: dict[str, frozenset[str]] = {}
+            breadth_only_uses: set[str] = set()
             signal_outputs: dict[str, set[str]] = {}
+            has_control_formula = False
             for step in steps:
                 n = step.node
+                is_ctrl_node = isinstance(n.config, (ComputeNode, RouteNode)) and n.config.flow_mode == "control"
                 ids = tuple(u for u in unit_ids(n.config) if u.strip())
                 if ids and {u.unit_id for u in self.ledger.units(tx, ids) if not u.archived} != set(ids):
                     issues.append(
@@ -260,6 +280,8 @@ class WorkflowCommands:
                 for u in uses(n.config):
                     if not u.formula_id.strip():
                         continue
+                    if is_ctrl_node and u.security is None:
+                        has_control_formula = True
                     try:
                         deps = self.formulas.validate_use(tx, u, step.context)
                     except Rejected as exc:
@@ -279,16 +301,27 @@ class WorkflowCommands:
                         key = dump(u)
                         if deps.constant_only:
                             constant_uses.add(key)
+                        if (
+                            deps.breadth_fields
+                            and not deps.history_fields
+                            and not deps.current_fields
+                            and not deps.fact_fields
+                            and not deps.position_fields
+                            and not deps.event_days
+                            and not deps.board_days
+                        ):
+                            breadth_only_uses.add(key)
                         if deps.constant_outputs:
                             constant_outputs[key] = frozenset(deps.constant_outputs)
                         if deps.signal_outputs:
                             signal_outputs.setdefault(u.formula_id, set()).update(deps.signal_outputs)
-            if constant_uses or constant_outputs or signal_outputs:
+            if constant_uses or constant_outputs or signal_outputs or has_control_formula:
                 _, second_pass_issues = inspect_graph(
                     graph,
                     constant_uses=constant_uses,
                     constant_outputs=constant_outputs,
                     signal_outputs=signal_outputs,
+                    known_global_uses=constant_uses | breadth_only_uses,
                 )
                 issues.extend(replace(p, workflow_id=wid) for p in second_pass_issues)
 

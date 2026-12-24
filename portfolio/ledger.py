@@ -44,6 +44,7 @@ from storage.portfolio import ActiveCycleBaseline, ExternalLotDeduction, LedgerP
 from .book import ZERO
 from .external import ExternalSettlement
 from .settlement import CENT
+from .valuation import compute_unit_pnl_and_drawdown
 
 DEFAULT_SIMULATION_FEE = FeeRule(Decimal("0.00025"), Decimal(5), Decimal("0.00001"), Decimal("0.0005"))
 _ONE = Decimal(1)
@@ -263,6 +264,70 @@ class WorkbenchLedger(ExternalSettlement):
         在调用方只读事务快照内读取活动状态的在途预占记录。
         """
         return self.store.list_active_unit_reservations(tx, unit_ids)
+
+    def active_lots_in_tx(self, tx: ReadTx, unit_ids: tuple[str, ...] = ()) -> tuple[Lot, ...]:
+        """
+        在调用方只读事务快照内读取活动持仓批次（模拟单元自动限定在当前未结束周期）。
+        """
+        return self.store.list_active_lots(tx, unit_ids)
+
+    def cycle_adjustments_on_date_in_tx(self, tx: ReadTx, cycle_id: str, trading_date: date) -> Decimal:
+        """
+        在调用方只读事务快照内读取指定模拟周期在目标北京自然日的资金调整净额（元）。
+        """
+        return self.store.sum_cycle_adjustments_on_date(tx, cycle_id, trading_date)
+
+    def unit_valuation_securities_in_tx(
+        self, tx: ReadTx, unit: Unit, today: date, *, include_today_postings: bool
+    ) -> tuple[Security, ...]:
+        """
+        在调用方只读事务快照内收集单元盈亏与回撤估值所需的去重证券列表。
+        """
+        active_lots = self.store.list_active_lots(tx, (unit.unit_id,))
+        secs = [lot.position.security for lot in active_lots if lot.remaining_shares > 0]
+        if include_today_postings:
+            postings = self.store.list_ledger_postings(tx, (unit.unit_id,))
+            secs.extend(p.security for p in postings if p.trading_date == today)
+        return tuple(dict.fromkeys(secs))
+
+    def unit_pnl_and_drawdown_in_tx(
+        self,
+        tx: ReadTx,
+        unit: Unit,
+        *,
+        prices: Mapping[Security, Decimal],
+        previous_closes: Mapping[Security, Decimal],
+        today: date,
+        need_today_pnl: bool,
+        need_drawdown: bool,
+    ) -> tuple[Decimal | None, Decimal | None, str | None]:
+        """
+        在调用方只读事务快照内复用账本 FIFO 记账与净值曲线口径计算单元当日盈亏比例与当前回撤（0..1 小数）。
+        """
+        postings = self.store.list_ledger_postings(tx, (unit.unit_id,))
+        active_lots = self.store.list_active_lots(tx, (unit.unit_id,))
+        baseline = (
+            self.store.list_active_cycle_baselines(tx, (unit.unit_id,)).get(unit.unit_id)
+            if unit.environment == "simulated"
+            else None
+        )
+        today_adj = (
+            self.store.sum_cycle_adjustments_on_date(tx, unit.cycle_id, today)
+            if unit.environment == "simulated" and unit.cycle_id is not None
+            else ZERO
+        )
+        return compute_unit_pnl_and_drawdown(
+            unit=unit,
+            postings=postings,
+            active_lots=active_lots,
+            cycle_baseline=baseline,
+            today_adjustment=today_adj,
+            prices=prices,
+            previous_closes=previous_closes,
+            today=today,
+            need_today_pnl=need_today_pnl,
+            need_drawdown=need_drawdown,
+        )
 
     def change_revisions_in_tx(self, tx: ReadTx) -> dict[ChangeTopic, int]:
         """

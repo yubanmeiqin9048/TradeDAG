@@ -15,7 +15,7 @@ from typing import Literal, cast
 
 from pydantic import TypeAdapter
 
-from contracts.common import ChangeTopic, PositionKey, Security, Side
+from contracts.common import BEIJING, ChangeTopic, PositionKey, Security, Side
 from contracts.execution import Fill, Plan
 from contracts.ledger import (
     AccountHolding,
@@ -734,6 +734,19 @@ class PortfolioStore:
             )
             for uid, cid, started, initial in cycles
         }
+
+    def sum_cycle_adjustments_on_date(self, tx: ReadTx, cycle_id: str, trading_date: date) -> Decimal:
+        """
+        汇总指定模拟周期在目标北京时间自然日内发生的资金调整净额（元）。
+        """
+        total = _ZERO
+        for adjusted, amount in _read_conn(tx).execute(
+            "SELECT adjusted, amount FROM wb_adjustment WHERE cycle_id=?",
+            (cycle_id,),
+        ):
+            if datetime.fromisoformat(str(adjusted)).astimezone(BEIJING).date() == trading_date:
+                total += Decimal(str(amount))
+        return total
 
     def read_change_revisions(self, tx: ReadTx) -> dict[ChangeTopic, int]:
         """

@@ -18131,6 +18131,11 @@
             "type": "array",
             "title": "Fields",
             "description": "按顺序求值的命名字段与多输出公式列表，至少一项"
+          },
+          "flow_mode": {
+            "$ref": "#/components/schemas/FlowMode",
+            "description": "节点运行模式：stocks 处理股票集合（默认），control 无股票输入的纯控制流",
+            "default": "stocks"
           }
         },
         "additionalProperties": false,
@@ -18157,6 +18162,11 @@
             "type": "array",
             "title": "Fields",
             "description": "按顺序求值的命名字段与多输出公式列表，至少一项"
+          },
+          "flow_mode": {
+            "$ref": "#/components/schemas/FlowMode",
+            "description": "节点运行模式：stocks 处理股票集合（默认），control 无股票输入的纯控制流",
+            "default": "stocks"
           }
         },
         "additionalProperties": false,
@@ -20999,6 +21009,13 @@
         ],
         "title": "FillRecord",
         "description": "面向全局成交记录与总览最近成交的已入账成交视图；合并成交明细、原单、计划、批次与账本费用，不混入实盘外部人工成交。"
+      },
+      "FlowMode": {
+        "type": "string",
+        "enum": [
+          "stocks",
+          "control"
+        ]
       },
       "FormulaFieldItem": {
         "properties": {
@@ -30676,6 +30693,7 @@
           "running",
           "succeeded",
           "partial",
+          "skipped",
           "disabled",
           "read_failed",
           "not_computable",
@@ -30838,6 +30856,11 @@
             "title": "Unit Ids",
             "description": "可选显式指定的交易单元列表，用于在普通股票集合上按各单元持仓或空仓分别判断",
             "default": []
+          },
+          "flow_mode": {
+            "$ref": "#/components/schemas/FlowMode",
+            "description": "节点运行模式：stocks 逐股分流（默认），control 无股票输入的纯控制流门控",
+            "default": "stocks"
           }
         },
         "additionalProperties": false,
@@ -30895,6 +30918,11 @@
             "title": "Unit Ids",
             "description": "可选显式指定的交易单元列表，用于在普通股票集合上按各单元持仓或空仓分别判断",
             "default": []
+          },
+          "flow_mode": {
+            "$ref": "#/components/schemas/FlowMode",
+            "description": "节点运行模式：stocks 逐股分流（默认），control 无股票输入的纯控制流门控",
+            "default": "stocks"
           }
         },
         "additionalProperties": false,

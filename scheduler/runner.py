@@ -34,6 +34,7 @@ from contracts.workflows import (
     Node,
     NodeResult,
     OpenOrdersNode,
+    OrderEventFacts,
     PortResult,
     PositionsNode,
     ResultStatus,
@@ -62,6 +63,7 @@ from scheduler.calculation import (
     calculate_sort,
     calculate_trade_pricing,
     evaluate_trade_sizing,
+    global_control_member,
     trade_member_units,
 )
 from scheduler.collections import combine, order_key
@@ -293,6 +295,7 @@ def _sync_ports(
     deliveries: dict[str, PortDelivery] | None = None,
     *,
     input_total: int | None = None,
+    control_route: bool = False,
 ) -> tuple[PortResult, ...]:
     if not state.ports:
         return ()
@@ -305,10 +308,15 @@ def _sync_ports(
     updated: list[PortResult] = []
     for port in state.ports:
         delivery = deliveries.get(port.port_id, PortDelivery(port.port_id))
-        port_status: ResultStatus = (
-            "not_computable" if status == "not_computable" else "partial" if delivery.skipped else "succeeded"
-        )
         port_total = len(delivery.delivered)
+        if status == "not_computable":
+            port_status: ResultStatus = "not_computable"
+        elif control_route:
+            port_status = "succeeded" if port_total > 0 else "skipped"
+        elif delivery.skipped:
+            port_status = "partial"
+        else:
+            port_status = "succeeded"
         hit_ratio = (
             port_total / effective_input if effective_input > 0 and port_status in ("succeeded", "partial") else None
         )
@@ -323,6 +331,36 @@ def _sync_ports(
             )
         )
     return tuple(updated)
+
+
+def _merge_computed_values(
+    base: tuple[ComputedValue, ...], extra: tuple[ComputedValue, ...]
+) -> tuple[ComputedValue, ...]:
+    if not extra:
+        return base
+    merged: dict[tuple[str, str], ComputedValue] = {(cv.source_node_id, cv.name): cv for cv in base}
+    for cv in extra:
+        merged[(cv.source_node_id, cv.name)] = cv
+    return tuple(merged[key] for key in sorted(merged))
+
+
+def _upstream_control_action(
+    step: Step,
+    states: dict[str, NodeResult],
+    port_status: Callable[[str, str], ResultStatus],
+) -> Literal["run", "skip", "block"]:
+    for inp in step.inputs:
+        ps = port_status(inp.source_node_id, inp.source_port_id)
+        if ps == "skipped":
+            return "skip"
+        if ps not in ("succeeded", "partial"):
+            return "block"
+    start_statuses = [
+        port_status(inp.source_node_id, inp.source_port_id) for inp in step.start_inputs if inp.source_node_id in states
+    ]
+    if start_statuses and not any(ps in ("succeeded", "partial") for ps in start_statuses):
+        return "skip" if all(ps == "skipped" for ps in start_statuses) else "block"
+    return "run"
 
 
 class PinnedServiceView:
@@ -392,6 +430,8 @@ class Round:
     _trade_sizing: dict[str, dict[tuple[Security, str], tuple[Decimal | None, Decimal | None, str | None]]] = field(
         default_factory=dict
     )
+    _start_scalars: dict[tuple[str, str], tuple[ComputedValue, ...]] = field(default_factory=dict)
+    _start_order_events: dict[tuple[str, str], OrderEventFacts] = field(default_factory=dict)
 
     def release_pins(self) -> None:
         """
@@ -426,6 +466,8 @@ class Round:
         self._trade_pricing.clear()
         self._trade_sizing.clear()
         self._source_snapshots.clear()
+        self._start_scalars.clear()
+        self._start_order_events.clear()
         cache = RoundCache()
         plans = _RoundPlans(self.steps)
         next_read: dict[str, datetime] = {}
@@ -482,10 +524,16 @@ class Round:
                             problem=None,
                             ports=_sync_ports(state, "disabled"),
                         )
-                    elif any(
-                        self._port_status(inp.source_node_id, inp.source_port_id) not in ("succeeded", "partial")
-                        for inp in step.inputs
-                    ):
+                    elif (action := _upstream_control_action(step, self.states, self._port_status)) == "skip":
+                        state = replace(
+                            state,
+                            status="skipped",
+                            total=0,
+                            skipped_total=0,
+                            problem=None,
+                            ports=_sync_ports(state, "skipped"),
+                        )
+                    elif action == "block":
                         block_msg = "上游未完整成功"
                         if isinstance(step.node.config, WatchlistWriteNode):
                             block_msg = (
@@ -565,7 +613,12 @@ class Round:
                                     skipped_total = outcome.skipped_total
                                 effective_input = total + skipped_total if not step.inputs else state.input_total
                                 next_ports = _sync_ports(
-                                    state, outcome.status, deliveries_by_port, input_total=effective_input
+                                    state,
+                                    outcome.status,
+                                    deliveries_by_port,
+                                    input_total=effective_input,
+                                    control_route=isinstance(step.node.config, RouteNode)
+                                    and step.node.config.flow_mode == "control",
                                 )
                             else:
                                 delivery = deliveries_by_port.get("", PortDelivery(""))
@@ -684,11 +737,12 @@ class Round:
                 self._finish("timed_out")
                 return
             statuses = {s.status for s in self.states.values()}
+            active_statuses = statuses - {"skipped"}
             self._finish(
                 "succeeded"
-                if statuses == {"succeeded"}
+                if active_statuses == {"succeeded"}
                 else "partial"
-                if statuses & {"succeeded", "partial"}
+                if active_statuses & {"succeeded", "partial"}
                 else "failed"
             )
         except _Interrupted:
@@ -924,7 +978,12 @@ class Round:
                     status=status,
                     total=routed_total,
                     skipped_total=len(gated.skipped),
-                    ports=_sync_ports(state, status, deliveries_map),
+                    ports=_sync_ports(
+                        state,
+                        status,
+                        deliveries_map,
+                        control_route=config.flow_mode == "control",
+                    ),
                 )
                 self.service.store.publish_node_result(
                     tx,
@@ -976,6 +1035,22 @@ class Round:
             return self._rank_backed.get((inp.source_node_id, inp.source_port_id), False)
         return False
 
+    def _collect_start_context(self, s: Step) -> tuple[tuple[ComputedValue, ...], OrderEventFacts | None]:
+        scalars: tuple[ComputedValue, ...] = ()
+        order_event: OrderEventFacts | None = None
+        for inp in s.start_inputs:
+            if inp.source_node_id in self.states:
+                if self._port_status(inp.source_node_id, inp.source_port_id) not in ("succeeded", "partial"):
+                    continue
+                scalars = _merge_computed_values(
+                    scalars, self._start_scalars.get((inp.source_node_id, inp.source_port_id), ())
+                )
+                if order_event is None:
+                    order_event = self._start_order_events.get((inp.source_node_id, inp.source_port_id))
+            elif order_event is None and self.event is not None and self.event.order_event is not None:
+                order_event = self.event.order_event
+        return scalars, order_event
+
     def _execute_node(
         self,
         s: Step,
@@ -986,8 +1061,16 @@ class Round:
         if isinstance(s.node.config, TriggerNode):
             return self._execute_event_trigger(s, e)
         if isinstance(s.node.config, RouteNode):
-            inp = s.inputs[0]
-            members = rows[inp.source_node_id, inp.source_port_id]
+            if s.node.config.flow_mode == "control":
+                scalars, order_event = self._collect_start_context(s)
+                members: tuple[Member, ...] = (global_control_member(scalars, order_event=order_event),)
+                rank_backed = False
+            else:
+                inp = s.inputs[0]
+                members = rows[inp.source_node_id, inp.source_port_id]
+                scalars = ()
+                order_event = None
+                rank_backed = self._rank_backed.get((inp.source_node_id, inp.source_port_id), True)
             routed = calculate_route(
                 self.service,
                 s.node.node_id,
@@ -998,9 +1081,16 @@ class Round:
                 e,
                 self.run.result_seconds,
                 lambda: self._check(e),
-                rank_data_backed=self._rank_backed.get((inp.source_node_id, inp.source_port_id), True),
+                rank_data_backed=rank_backed,
             )
             self._check(e)
+            if s.node.config.flow_mode == "control":
+                for ps in s.output_ports:
+                    pid = ps.port.port_id
+                    if pid == ROUTE_INCOMPUTABLE_PORT_ID and routed.incomputable or routed.by_port.get(pid):
+                        self._start_scalars[s.node.node_id, pid] = scalars
+                    if order_event is not None:
+                        self._start_order_events[s.node.node_id, pid] = order_event
             incomputable_delivered = tuple(replace(m, trade_restricted=True) for m in routed.incomputable)
             deliveries = tuple(
                 PortDelivery(
@@ -1027,8 +1117,15 @@ class Round:
                 set_stats=routed.set_stats,
             )
         if isinstance(s.node.config, ComputeNode):
-            inp = s.inputs[0]
-            members = rows[inp.source_node_id, inp.source_port_id]
+            if s.node.config.flow_mode == "control":
+                scalars, order_event = self._collect_start_context(s)
+                members = (global_control_member(scalars, order_event=order_event),)
+                rank_backed = False
+            else:
+                inp = s.inputs[0]
+                members = rows[inp.source_node_id, inp.source_port_id]
+                order_event = None
+                rank_backed = self._rank_backed.get((inp.source_node_id, inp.source_port_id), True)
             comp = calculate_compute_detailed(
                 self.service,
                 s.node.node_id,
@@ -1040,7 +1137,7 @@ class Round:
                 e,
                 self.run.result_seconds,
                 lambda: self._check(e),
-                rank_data_backed=self._rank_backed.get((inp.source_node_id, inp.source_port_id), True),
+                rank_data_backed=rank_backed,
             )
             self._check(e)
             skipped = tuple(m for m in comp.members if m.problem is not None)
@@ -1051,10 +1148,24 @@ class Round:
             else:
                 status = "partial" if skipped else "succeeded"
                 problem = None
-            port_id = s.output_ports[0].port.port_id if s.output_ports else ""
+            self._start_scalars[s.node.node_id, "start"] = comp.scalar_fields
+            if order_event is not None:
+                self._start_order_events[s.node.node_id, "start"] = order_event
+            if s.node.config.flow_mode == "control":
+                return NodeExecution(
+                    status,
+                    (PortDelivery("start", result, skipped),),
+                    problem,
+                    skipped_total=len(skipped),
+                    set_stats=comp.set_stats,
+                )
+            start_member = global_control_member(comp.scalar_fields, order_event=order_event)
             return NodeExecution(
                 status,
-                (PortDelivery(port_id, result, skipped),),
+                (
+                    PortDelivery("out", result, skipped),
+                    PortDelivery("start", (start_member,), ()),
+                ),
                 problem,
                 skipped_total=len(skipped),
                 set_stats=comp.set_stats,
@@ -1102,6 +1213,17 @@ class Round:
         fetched = self._execute(s, rows, cache, e)
         if isinstance(fetched, SourceResult):
             return fetched
+        if isinstance(s.node.config, (SourceNode, WatchlistNode, PositionsNode, OpenOrdersNode, SecuritiesNode)):
+            scalars, order_event = self._collect_start_context(s)
+            if scalars or order_event is not None:
+                fetched = tuple(
+                    replace(
+                        m,
+                        computed_fields=_merge_computed_values(scalars, m.computed_fields),
+                        order_event=m.order_event or order_event,
+                    )
+                    for m in fetched
+                )
         if isinstance(s.node.config, TradeNode):
             inherit_units = s.node.config.unit_scope == "inherit"
             missing_units = (
@@ -1248,6 +1370,8 @@ class Round:
                     order_event=oe,
                 ).with_name(oe.security.name or svc.market.cached_name(oe.security))
             )
+        if evt.order_event is not None:
+            self._start_order_events[s.node.node_id, "start"] = evt.order_event
         ordered = tuple(members)
         return NodeExecution(
             "succeeded",

@@ -73,6 +73,7 @@ from scheduler.calculation import (
     calculate_sort,
     calculate_trade_pricing,
     evaluate_trade_sizing,
+    global_control_member,
     trade_member_units,
 )
 from scheduler.collections import combine, order_key
@@ -83,7 +84,15 @@ from scheduler.condition_history import (
     rule_is_stateful,
 )
 from scheduler.graph import Step, entry_scopes, uses
-from scheduler.runner import PinnedServiceView, PortDelivery, _input_total, _trade_intents, pin_providers
+from scheduler.runner import (
+    PinnedServiceView,
+    PortDelivery,
+    _input_total,
+    _merge_computed_values,
+    _trade_intents,
+    _upstream_control_action,
+    pin_providers,
+)
 from scheduler.store import dump, identity
 from scheduler.watchlists import WatchlistWriteEntry
 
@@ -196,20 +205,28 @@ def _reachable_from_trigger(graph: Graph, trigger_id: str) -> set[str]:
             if dst not in reached:
                 reached.add(dst)
                 queue.append(dst)
+        for dst in outgoing_start.get(cur, ()):
+            if dst not in reached:
+                reached.add(dst)
+                queue.append(dst)
     return reached
 
 
 def _upstream_data_dependencies(graph: Graph, target_node_id: str) -> set[str]:
     nodes = {n.node_id: n for n in graph.nodes}
-    incoming_data: dict[str, list[str]] = {}
+    incoming_deps: dict[str, list[str]] = {}
     for e in graph.edges:
-        if e.kind == "data" and e.source_node_id in nodes and e.target_node_id in nodes:
-            incoming_data.setdefault(e.target_node_id, []).append(e.source_node_id)
+        if (
+            e.source_node_id in nodes
+            and e.target_node_id in nodes
+            and (e.kind == "data" or not isinstance(nodes[e.source_node_id].config, TriggerNode))
+        ):
+            incoming_deps.setdefault(e.target_node_id, []).append(e.source_node_id)
     needed: set[str] = {target_node_id}
     queue: deque[str] = deque([target_node_id])
     while queue:
         cur = queue.popleft()
-        for src in incoming_data.get(cur, ()):
+        for src in incoming_deps.get(cur, ()):
             if src not in needed:
                 needed.add(src)
                 queue.append(src)
@@ -242,7 +259,11 @@ def _extract_partial_graph(graph: Graph, entry_id: str, target_node_id: str | No
         for e in graph.edges
         if e.source_node_id in keep_ids
         and e.target_node_id in keep_ids
-        and (e.kind == "data" or e.source_node_id == entry_id)
+        and (
+            e.kind == "data"
+            or e.source_node_id == entry_id
+            or not isinstance(next(n for n in graph.nodes if n.node_id == e.source_node_id).config, TriggerNode)
+        )
     )
     return Graph(nodes=keep_nodes, edges=keep_edges)
 
@@ -670,11 +691,15 @@ class _DryRunExecutor:
         ] = {}
         self._watchlist_diffs: list[WatchlistDiff] = []
         self._preview_cancels: list[DryRunPreviewCancel] = []
+        self._start_scalars: dict[tuple[str, str], tuple[ComputedValue, ...]] = {}
+        self._start_order_events: dict[tuple[str, str], OrderEventFacts] = {}
+        self._states: dict[str, NodeResult] = {}
 
     def execute(self) -> DryRunEntryReport:
         cache = RoundCache()
         rows: dict[tuple[str, str], tuple[Member, ...]] = {}
         states: dict[str, NodeResult] = {}
+        self._states = states
         port_members_map: dict[str, tuple[DryRunPortMembers, ...]] = {}
 
         for step in self.steps:
@@ -700,9 +725,24 @@ class _DryRunExecutor:
         for step in self.steps:
             nid = step.node.node_id
             state = states[nid]
-            blocked_reason = self._upstream_blocked_reason(step, states)
+            action = _upstream_control_action(
+                step,
+                states,
+                lambda snid, spid: next(
+                    (p.status for p in states[snid].ports if p.port_id == spid), states[snid].status
+                ),
+            )
+            if action == "skip":
+                status: ResultStatus = "skipped"
+                ports = tuple(
+                    replace(p, status=status, total=0, skipped_total=0, input_total=0, hit_ratio=None)
+                    for p in state.ports
+                )
+                states[nid] = replace(state, status=status, problem=None, ports=ports)
+                continue
+            blocked_reason = self._upstream_blocked_reason(step, states) if action == "block" else None
             if blocked_reason is not None:
-                status: ResultStatus = "blocked"
+                status = "blocked"
                 ports = tuple(
                     replace(p, status=status, total=0, skipped_total=0, input_total=0, hit_ratio=None)
                     for p in state.ports
@@ -791,11 +831,12 @@ class _DryRunExecutor:
         preview_plans, preview_skips = self._preview_trade_batch(states, rows)
 
         ordered_results = tuple(states[s.node.node_id] for s in self.steps)
-        any_failed = any(nr.status in ("failed", "read_failed", "timed_out", "expired") for nr in ordered_results)
-        any_partial = any(nr.status in ("partial", "blocked", "not_computable") for nr in ordered_results)
-        all_failed = bool(ordered_results) and all(
+        active_results = tuple(nr for nr in ordered_results if nr.status != "skipped")
+        any_failed = any(nr.status in ("failed", "read_failed", "timed_out", "expired") for nr in active_results)
+        any_partial = any(nr.status in ("partial", "blocked", "not_computable") for nr in active_results)
+        all_failed = bool(active_results) and all(
             nr.status in ("failed", "read_failed", "timed_out", "expired", "blocked", "not_computable")
-            for nr in ordered_results
+            for nr in active_results
         )
         run_status: DryRunStatus
         if all_failed:
@@ -876,11 +917,29 @@ class _DryRunExecutor:
             for k, h in list(hist_map.items()):
                 hist_map[k] = replace(
                     h,
-                    consecutive_count=0,
-                    sustained_since=None,
-                    last_match=None,
+                    streak_count=0,
+                    streak_started_at=None,
+                    last_status="interrupted",
                     last_observed_at=observed_at,
                 )
+
+    def _collect_start_context(self, s: Step) -> tuple[tuple[ComputedValue, ...], OrderEventFacts | None]:
+        scalars: tuple[ComputedValue, ...] = ()
+        order_event: OrderEventFacts | None = None
+        for inp in s.start_inputs:
+            if inp.source_node_id in self._states:
+                up = self._states[inp.source_node_id]
+                ps = next((p.status for p in up.ports if p.port_id == inp.source_port_id), up.status)
+                if ps not in ("succeeded", "partial"):
+                    continue
+                scalars = _merge_computed_values(
+                    scalars, self._start_scalars.get((inp.source_node_id, inp.source_port_id), ())
+                )
+                if order_event is None:
+                    order_event = self._start_order_events.get((inp.source_node_id, inp.source_port_id))
+            elif order_event is None and self.event_sample is not None and self.event_sample.order_event is not None:
+                order_event = self.event_sample.order_event
+        return scalars, order_event
 
     def _run_step(
         self,
@@ -903,8 +962,15 @@ class _DryRunExecutor:
             return self._run_route(s, state, rows, cache, e, input_total)
 
         if isinstance(c, ComputeNode):
-            inp = s.inputs[0]
-            members = rows[inp.source_node_id, inp.source_port_id]
+            if c.flow_mode == "control":
+                scalars, order_event = self._collect_start_context(s)
+                members: tuple[Member, ...] = (global_control_member(scalars, order_event=order_event),)
+                rank_backed = False
+            else:
+                inp = s.inputs[0]
+                members = rows[inp.source_node_id, inp.source_port_id]
+                order_event = None
+                rank_backed = self._rank_backed.get((inp.source_node_id, inp.source_port_id), True)
             comp = calculate_compute_detailed(
                 svc,
                 s.node.node_id,
@@ -916,7 +982,7 @@ class _DryRunExecutor:
                 e,
                 self.entry_config.result_seconds,
                 lambda: self._check_deadline(e),
-                rank_data_backed=self._rank_backed.get((inp.source_node_id, inp.source_port_id), True),
+                rank_data_backed=rank_backed,
             )
             skipped = tuple(m for m in comp.members if m.problem is not None)
             result = tuple(m for m in comp.members if m.problem is None)
@@ -924,8 +990,17 @@ class _DryRunExecutor:
                 "not_computable" if (skipped and not result) else ("partial" if skipped else "succeeded")
             )
             problem = skipped[0].problem if status == "not_computable" else None
-            port_id = s.output_ports[0].port.port_id if s.output_ports else ""
-            deliveries = (PortDelivery(port_id, result, skipped),)
+            self._start_scalars[s.node.node_id, "start"] = comp.scalar_fields
+            if order_event is not None:
+                self._start_order_events[s.node.node_id, "start"] = order_event
+            if c.flow_mode == "control":
+                deliveries: tuple[PortDelivery, ...] = (PortDelivery("start", result, skipped),)
+            else:
+                start_member = global_control_member(comp.scalar_fields, order_event=order_event)
+                deliveries = (
+                    PortDelivery("out", result, skipped),
+                    PortDelivery("start", (start_member,), ()),
+                )
             return (
                 self._build_node_result(
                     state,
@@ -1014,6 +1089,17 @@ class _DryRunExecutor:
                 None,
             )
 
+        if isinstance(c, (SourceNode, WatchlistNode, PositionsNode, OpenOrdersNode, SecuritiesNode)):
+            scalars, order_event = self._collect_start_context(s)
+            if scalars or order_event is not None:
+                fetched = tuple(
+                    replace(
+                        m,
+                        computed_fields=_merge_computed_values(scalars, m.computed_fields),
+                        order_event=m.order_event or order_event,
+                    )
+                    for m in fetched
+                )
         if isinstance(c, TradeNode):
             inherit_units = c.unit_scope == "inherit"
             missing_units = (
@@ -1179,8 +1265,16 @@ class _DryRunExecutor:
     ) -> tuple[NodeResult, tuple[PortDelivery, ...]]:
         cfg = s.node.config
         assert isinstance(cfg, RouteNode)
-        inp = s.inputs[0]
-        members = rows[inp.source_node_id, inp.source_port_id]
+        if cfg.flow_mode == "control":
+            scalars, order_event = self._collect_start_context(s)
+            members: tuple[Member, ...] = (global_control_member(scalars, order_event=order_event),)
+            rank_backed = False
+        else:
+            inp = s.inputs[0]
+            members = rows[inp.source_node_id, inp.source_port_id]
+            scalars = ()
+            order_event = None
+            rank_backed = self._rank_backed.get((inp.source_node_id, inp.source_port_id), True)
         routed = calculate_route(
             self.service,
             s.node.node_id,
@@ -1191,7 +1285,7 @@ class _DryRunExecutor:
             e,
             self.entry_config.result_seconds,
             lambda: self._check_deadline(e),
-            rank_data_backed=self._rank_backed.get((inp.source_node_id, inp.source_port_id), True),
+            rank_data_backed=rank_backed,
         )
         if routed.gating is not None and has_stateful_rules(cfg):
             observed_at = self.fetched_at
@@ -1220,6 +1314,13 @@ class _DryRunExecutor:
                 key = (h.node_id, h.port_id, h.fingerprint, h.trading_date)
                 hist_map = self.session.condition_history.setdefault(key, {})
                 hist_map[(h.unit_id, h.security)] = h
+            if cfg.flow_mode == "control":
+                for ps in s.output_ports:
+                    pid = ps.port.port_id
+                    if (pid == ROUTE_INCOMPUTABLE_PORT_ID and gated.incomputable) or gated.by_port.get(pid):
+                        self._start_scalars[s.node.node_id, pid] = scalars
+                        if order_event is not None:
+                            self._start_order_events[s.node.node_id, pid] = order_event
             incomputable_delivered = tuple(replace(m, trade_restricted=True) for m in gated.incomputable)
             deliveries = tuple(
                 PortDelivery(
@@ -1247,10 +1348,18 @@ class _DryRunExecutor:
                     total_override=routed_total,
                     skipped_override=len(gated.skipped),
                     set_stats=routed.set_stats,
+                    control_route=cfg.flow_mode == "control",
                 ),
                 deliveries,
             )
 
+        if cfg.flow_mode == "control":
+            for ps in s.output_ports:
+                pid = ps.port.port_id
+                if (pid == ROUTE_INCOMPUTABLE_PORT_ID and routed.incomputable) or routed.by_port.get(pid):
+                    self._start_scalars[s.node.node_id, pid] = scalars
+                    if order_event is not None:
+                        self._start_order_events[s.node.node_id, pid] = order_event
         incomputable_delivered = tuple(replace(m, trade_restricted=True) for m in routed.incomputable)
         deliveries = tuple(
             PortDelivery(
@@ -1278,6 +1387,7 @@ class _DryRunExecutor:
                 total_override=routed_total,
                 skipped_override=len(routed.skipped),
                 set_stats=routed.set_stats,
+                control_route=cfg.flow_mode == "control",
             ),
             deliveries,
         )
@@ -1728,6 +1838,7 @@ class _DryRunExecutor:
         total_override: int | None = None,
         skipped_override: int | None = None,
         set_stats: tuple = (),
+        control_route: bool = False,
     ) -> NodeResult:
         by_port = {d.port_id: d for d in deliveries}
         ports = tuple(
@@ -1736,7 +1847,11 @@ class _DryRunExecutor:
                 run_id=p.run_id,
                 node_id=p.node_id,
                 port_id=p.port_id,
-                status=status,
+                status=(
+                    ("succeeded" if p.port_id in by_port and by_port[p.port_id].delivered else "skipped")
+                    if control_route and status != "not_computable"
+                    else status
+                ),
                 total=len(by_port[p.port_id].delivered) if p.port_id in by_port else 0,
                 skipped_total=len(by_port[p.port_id].skipped) if p.port_id in by_port else 0,
                 input_total=input_total,

@@ -65,7 +65,7 @@ const GRAPH: Revision["graph"] = {
       y: 0,
       enabled: true,
       config: {
-        kind: "route",
+        kind: "route", flow_mode: "stocks",
         match_mode: "independent",
         show_other: true,
         show_incomputable: false,

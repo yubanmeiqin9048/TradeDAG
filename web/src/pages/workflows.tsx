@@ -3421,7 +3421,7 @@ export function RunDetail({
         for (const p of r.ports) {
           const portKnown = p.status === "succeeded" || p.status === "partial";
           const connected = graph.edges.some(
-            (e) => e.kind === "data" && e.source_node_id === id && e.source_port_id === p.port_id,
+            (e) => e.source_node_id === id && e.source_port_id === p.port_id,
           );
           portsOverlay[p.port_id] = {
             portId: p.port_id,
@@ -3441,6 +3441,7 @@ export function RunDetail({
         label: showLabel,
         tone: tradeResultCompleted ? "mute" : tone,
         count,
+        quiet: r.status === "skipped",
         title: r.problem?.message ?? r.submission_problem?.message,
         inputTotal: r.input_total,
         known,
@@ -5115,7 +5116,7 @@ function Members({
                 <TabsList aria-label="输出端口">
                   {result.ports.map((p) => {
                     const connected = edges.some(
-                      (e) => e.kind === "data" && e.source_node_id === result.node_id && e.source_port_id === p.port_id,
+                      (e) => e.source_node_id === result.node_id && e.source_port_id === p.port_id,
                     );
                     const portKnown = p.status === "succeeded" || p.status === "partial";
                     const ratio = formatPortRatio(calcPortRatioPercent(p.total, result.input_total, portKnown));

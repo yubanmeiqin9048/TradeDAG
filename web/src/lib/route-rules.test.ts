@@ -51,7 +51,7 @@ type RouteConfig = Extract<NodeConfig, { kind: "route" }>;
 
 function tierConfig(): RouteConfig {
   return {
-    kind: "route",
+    kind: "route", flow_mode: "stocks",
     match_mode: "exclusive",
     show_other: true,
     show_incomputable: false,

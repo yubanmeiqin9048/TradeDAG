@@ -166,7 +166,7 @@ function portPoint(
   edges: readonly Edge[] = [],
   hasRunPorts = false,
 ): { x: number; y: number } {
-  const port = findPort(node.config, portId);
+  const port = findPort(node.config, portId, fallbackDirection);
   const direction = port?.direction ?? fallbackDirection;
   const y = node.y + portOffsetYForNode(node, portId, direction, edges, hasRunPorts);
   const x = direction === "in" ? node.x - 4 : node.x + nodeWidth(node, hasRunPorts);
@@ -1506,7 +1506,7 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                 if (link && link.from !== n.node_id) {
                   e.stopPropagation();
                   const sourceNode = byId.get(link.from);
-                  const sourcePort = sourceNode ? findPort(sourceNode.config, link.fromPort) : undefined;
+                  const sourcePort = sourceNode ? findPort(sourceNode.config, link.fromPort, "out") : undefined;
                   const available = sourcePort ? compatibleInputPorts(graph, n, sourcePort) : [];
                   if (available.length > 1) {
                     onConnect?.(link.from, link.fromPort, n.node_id, "");
@@ -1586,6 +1586,15 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                       {kindName(kind)}
                     </span>
                   )}
+                  {(n.config.kind === "compute" || n.config.kind === "route") &&
+                    n.config.flow_mode === "control" && (
+                      <span
+                        data-flow-mode="control"
+                        className="flex-none rounded bg-muted px-1.5 py-0.5 text-[9.5px] leading-none font-medium text-foreground"
+                      >
+                        控制流
+                      </span>
+                    )}
                   {n.config.kind === "route" &&
                     n.config.rules.length >= 2 &&
                     (() => {
@@ -1688,11 +1697,13 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                     const isDropHere =
                       dropRuleTarget?.nodeId === n.node_id && dropRuleTarget.index === idx;
                     const liveSummary = ruleSummary(rule, formulas ?? []);
+                    const isControlRoute = n.config.kind === "route" && n.config.flow_mode === "control";
                     const portStat = res?.ports?.[rule.port_id];
                     const portKnown =
                       portStat !== undefined &&
                       (portStat.status === "succeeded" || portStat.status === "partial");
-                    const isZeroHit = Boolean(portKnown && portStat.total === 0);
+                    const isSkippedPort = portStat?.status === "skipped";
+                    const isZeroHit = Boolean(isSkippedPort || (portKnown && portStat.total === 0));
                     const isPortPathActive = Boolean(
                       highlight?.portKeys.has(`${n.node_id}:${rule.port_id}`),
                     );
@@ -1833,17 +1844,30 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                             {!portStat.connected && (
                               <span className="rounded bg-card px-1 text-[9px] text-faint">未连</span>
                             )}
-                            <span
-                              className={cn(
-                                "font-semibold",
-                                isZeroHit ? "text-faint" : "text-foreground",
-                              )}
-                            >
-                              {portKnown ? portStat.total : "—"}
-                            </span>
-                            <span className="text-faint">
-                              {portKnown ? formatPortRatio(portStat.ratioPercent) : "—"}
-                            </span>
+                            {isControlRoute ? (
+                              <span
+                                className={cn(
+                                  "font-sans font-medium",
+                                  portKnown && portStat.total > 0 ? "text-foreground" : "text-faint",
+                                )}
+                              >
+                                {isSkippedPort ? "未触发" : portKnown && portStat.total > 0 ? "已激活" : "—"}
+                              </span>
+                            ) : (
+                              <>
+                                <span
+                                  className={cn(
+                                    "font-semibold",
+                                    isZeroHit ? "text-faint" : "text-foreground",
+                                  )}
+                                >
+                                  {portKnown ? portStat.total : "—"}
+                                </span>
+                                <span className="text-faint">
+                                  {portKnown ? formatPortRatio(portStat.ratioPercent) : "—"}
+                                </span>
+                              </>
+                            )}
                           </span>
                         )}
                       </div>
@@ -1851,11 +1875,13 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                   })}
                   {showRouteOther &&
                     (() => {
+                      const isControlRoute = n.config.kind === "route" && n.config.flow_mode === "control";
                       const portStat = res?.ports?.[ROUTE_OTHER_PORT_ID];
                       const portKnown =
                         portStat !== undefined &&
                         (portStat.status === "succeeded" || portStat.status === "partial");
-                      const isZeroHit = Boolean(portKnown && portStat.total === 0);
+                      const isSkippedPort = portStat?.status === "skipped";
+                      const isZeroHit = Boolean(isSkippedPort || (portKnown && portStat.total === 0));
                       const isPortPathActive = Boolean(
                         highlight?.portKeys.has(`${n.node_id}:${ROUTE_OTHER_PORT_ID}`),
                       );
@@ -1889,12 +1915,25 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                               {!portStat.connected && (
                                 <span className="rounded bg-card/85 px-1 text-[9px] text-faint">未连</span>
                               )}
-                              <span className={cn("font-semibold", isZeroHit ? "text-faint" : "text-foreground")}>
-                                {portKnown ? portStat.total : "—"}
-                              </span>
-                              <span className="text-faint">
-                                {portKnown ? formatPortRatio(portStat.ratioPercent) : "—"}
-                              </span>
+                              {isControlRoute ? (
+                                <span
+                                  className={cn(
+                                    "font-sans font-medium",
+                                    portKnown && portStat.total > 0 ? "text-foreground" : "text-faint",
+                                  )}
+                                >
+                                  {isSkippedPort ? "未触发" : portKnown && portStat.total > 0 ? "已激活" : "—"}
+                                </span>
+                              ) : (
+                                <>
+                                  <span className={cn("font-semibold", isZeroHit ? "text-faint" : "text-foreground")}>
+                                    {portKnown ? portStat.total : "—"}
+                                  </span>
+                                  <span className="text-faint">
+                                    {portKnown ? formatPortRatio(portStat.ratioPercent) : "—"}
+                                  </span>
+                                </>
+                              )}
                             </span>
                           ) : null}
                         </div>
@@ -1902,11 +1941,13 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                     })()}
                   {showRouteInc &&
                     (() => {
+                      const isControlRoute = n.config.kind === "route" && n.config.flow_mode === "control";
                       const portStat = res?.ports?.[ROUTE_INCOMPUTABLE_PORT_ID];
                       const portKnown =
                         portStat !== undefined &&
                         (portStat.status === "succeeded" || portStat.status === "partial");
-                      const isZeroHit = Boolean(portKnown && portStat.total === 0);
+                      const isSkippedPort = portStat?.status === "skipped";
+                      const isZeroHit = Boolean(isSkippedPort || (portKnown && portStat.total === 0));
                       const isPortPathActive = Boolean(
                         highlight?.portKeys.has(`${n.node_id}:${ROUTE_INCOMPUTABLE_PORT_ID}`),
                       );
@@ -1944,17 +1985,30 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(
                               {!portStat.connected && (
                                 <span className="rounded bg-card/85 px-1 text-[9px] text-faint">未连</span>
                               )}
-                              <span
-                                className={cn(
-                                  "font-semibold",
-                                  isZeroHit ? "text-faint" : "text-body",
-                                )}
-                              >
-                                {portKnown ? portStat.total : "—"}
-                              </span>
-                              <span className="text-faint">
-                                {portKnown ? formatPortRatio(portStat.ratioPercent) : "—"}
-                              </span>
+                              {isControlRoute ? (
+                                <span
+                                  className={cn(
+                                    "font-sans font-medium",
+                                    hasIncHits ? "text-body" : "text-faint",
+                                  )}
+                                >
+                                  {isSkippedPort ? "未触发" : hasIncHits ? "已激活" : "—"}
+                                </span>
+                              ) : (
+                                <>
+                                  <span
+                                    className={cn(
+                                      "font-semibold",
+                                      isZeroHit ? "text-faint" : "text-body",
+                                    )}
+                                  >
+                                    {portKnown ? portStat.total : "—"}
+                                  </span>
+                                  <span className="text-faint">
+                                    {portKnown ? formatPortRatio(portStat.ratioPercent) : "—"}
+                                  </span>
+                                </>
+                              )}
                             </span>
                           ) : null}
                         </div>

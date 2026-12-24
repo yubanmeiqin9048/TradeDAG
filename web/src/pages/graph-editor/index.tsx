@@ -1776,6 +1776,7 @@ export function GraphEditor({
                   workflowId: wf.workflow_id,
                   nodeId: node.node_id,
                   graph,
+                  units: catalog.units,
                 }}
                 onChange={(config) => putNode(node.node_id, { config })}
                 routeContext={

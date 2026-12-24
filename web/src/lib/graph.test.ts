@@ -261,14 +261,14 @@ describe("工作流图端口、连线与布局纯逻辑", () => {
         node("trg", defaultConfig("trigger")),
         node("src", { kind: "source", plugin_id: "niulai", strategy_id: "s1" }),
         node("r1", {
-          kind: "route",
+          kind: "route", flow_mode: "stocks",
           match_mode: "exclusive",
           rules: [rule("tier-20", "高档", 20), rule("tier-10", "中档", 10)],
           show_other: true,
           show_incomputable: true,
           unit_ids: [],
         }),
-        node("r2", { kind: "route", match_mode: "exclusive", rules: [rule("sub-1", "子档", 30)], show_other: true, show_incomputable: false, unit_ids: [] }),
+        node("r2", { kind: "route", flow_mode: "stocks", match_mode: "exclusive", rules: [rule("sub-1", "子档", 30)], show_other: true, show_incomputable: false, unit_ids: [] }),
         node("u", { kind: "set", operation: "union" }),
         node("inter", { kind: "set", operation: "intersection" }),
         node("diff", { kind: "set", operation: "difference" }),
@@ -362,11 +362,11 @@ describe("工作流图端口、连线与布局纯逻辑", () => {
 
   it("克隆子图时只重映射组内计算字段来源", () => {
     const first = node("first", {
-      kind: "compute",
+      kind: "compute", flow_mode: "stocks",
       fields: [{ kind: "field", name: "value", unit: "number", value: constantOperand(1) }],
     });
     const second = node("second", {
-      kind: "compute",
+      kind: "compute", flow_mode: "stocks",
       fields: [
         {
           kind: "field",

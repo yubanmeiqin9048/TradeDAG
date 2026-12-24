@@ -31,7 +31,7 @@ const routeCfg = (
   name = "满足",
   show_incomputable = false,
 ): NodeConfig => ({
-  kind: "route",
+  kind: "route", flow_mode: "stocks",
   match_mode: "exclusive",
   show_other: true,
   show_incomputable, unit_ids: [],
@@ -69,7 +69,7 @@ it("同一条件组内多个公式输出分别设置区间与比较阈值，保�
   await selectOption(screen.getByRole("combobox", { name: "比较 比较符" }), /小于等于/);
   fireEvent.change(screen.getByLabelText("比较 右侧 数值"), { target: { value: "5" } });
   expect(saved!).toMatchObject({
-    kind: "route",
+    kind: "route", flow_mode: "stocks",
     match_mode: "exclusive",
     rules: [{
       port_id: "rule-1", custom_name: false, pass_mode: "every_match" as const, condition: {
@@ -479,7 +479,7 @@ it("支持编辑、保存和重开嵌套条件组，组内逻辑与顶层逻辑�
   fireEvent.change(within(subGroup).getByLabelText("比较 右侧 数值"), { target: { value: "5" } });
 
   expect(saved!).toMatchObject({
-    kind: "route",
+    kind: "route", flow_mode: "stocks",
     match_mode: "exclusive",
     rules: [
       {
@@ -554,9 +554,9 @@ it("条件分流可展开与隐藏未连接的不可计算出口，已连接时�
   expect(toggle).not.toBeChecked();
   expect(toggle).toBeEnabled();
   fireEvent.click(toggle);
-  expect(latest).toMatchObject({ kind: "route", show_incomputable: true, unit_ids: [] });
+  expect(latest).toMatchObject({ kind: "route", flow_mode: "stocks", show_incomputable: true, unit_ids: [] });
   fireEvent.click(toggle);
-  expect(latest).toMatchObject({ kind: "route", show_incomputable: false, unit_ids: [] });
+  expect(latest).toMatchObject({ kind: "route", flow_mode: "stocks", show_incomputable: false, unit_ids: [] });
   unmount();
 
   render(<Harness connected={true} />);
@@ -571,7 +571,7 @@ it("条件分流可展开与隐藏未连接的不可计算出口，已连接时�
 it("条件分流面板支持多规则复制、自动/自定义命名与唯一性保护、兜底显隐锁定和最后一路不可删", () => {
   let saved: NodeConfig;
   const initial: NodeConfig = {
-    kind: "route",
+    kind: "route", flow_mode: "stocks",
     match_mode: "exclusive",
     show_other: true,
     show_incomputable: false, unit_ids: [],
@@ -721,7 +721,7 @@ it("统一数值操作数面板支持两侧独立选同公式不同参数、套�
     await selectOption(rightPresetSelect, "20日均线");
 
     expect(saved!).toMatchObject({
-      kind: "route",
+      kind: "route", flow_mode: "stocks",
       match_mode: "exclusive",
       rules: [
         {
@@ -875,7 +875,7 @@ test("RouteForm 对后端返回的遮蔽、重复与区间矛盾警告在对应�
   });
 
   const routeConfig: NodeConfig = {
-    kind: "route",
+    kind: "route", flow_mode: "stocks",
     match_mode: "exclusive",
     show_other: true,
     show_incomputable: false,
@@ -1470,7 +1470,7 @@ it("触发入口支持多时刻每日调度、默认收起执行期限并在纯�
 
 it("筛选节点支持确认方式（连续次数/持续秒数）、放行方式与逐单元判断配置，单路隐藏模式切换", () => {
   let latest: NodeConfig = {
-    kind: "route",
+    kind: "route", flow_mode: "stocks",
     match_mode: "exclusive",
     show_other: false,
     show_incomputable: false,
