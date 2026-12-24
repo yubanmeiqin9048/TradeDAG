@@ -33,6 +33,7 @@ from contracts.workflows import (
     SourceNode,
     TradeNode,
     TriggerNode,
+    UnitRiskNode,
     WatchlistEventSchedule,
     WatchlistNode,
 )
@@ -1378,7 +1379,9 @@ def collect_available_fields(
             memo[nid] = merged
         return merged
 
-    is_control = isinstance(target.config, (ComputeNode, RouteNode)) and target.config.flow_mode == "control"
+    is_control = (
+        isinstance(target.config, (ComputeNode, RouteNode)) and target.config.flow_mode == "control"
+    ) or isinstance(target.config, UnitRiskNode)
     caps = start_caps(node_id) if is_control else upstream_caps(node_id, only_port=port_id)
     if not is_control and port_id is None:
         sc = start_caps(node_id)

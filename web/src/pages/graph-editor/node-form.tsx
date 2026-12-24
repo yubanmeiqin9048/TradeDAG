@@ -78,6 +78,8 @@ import {
   fromUnitDisplayValue,
   ORDER_EVENT_KIND_LABEL,
   PRICING_MODE_LABEL,
+  RISK_VALIDITY_LABEL,
+  TRADING_MODE_LABEL,
   pricingOffsetLabel,
   TRADING_SESSIONS,
   sessionsText,
@@ -1103,7 +1105,118 @@ export function NodeForm({
         </>
       );
     }
+    case "unit_risk":
+      return (
+        <UnitRiskForm
+          c={c}
+          catalog={catalog}
+          editorContext={editorContext}
+          onChange={onChange}
+        />
+      );
   }
+}
+
+function UnitRiskForm({
+  c,
+  catalog,
+  editorContext,
+  onChange,
+}: {
+  c: Of<"unit_risk">;
+  catalog: Catalog;
+  editorContext?: EditorContext;
+  onChange: (next: Of<"unit_risk">) => void;
+}) {
+  const ids = c.unit_ids ?? [];
+  const units = catalog.units.filter((u) => !u.archived || ids.includes(u.unit_id));
+  const availableFields = useAvailableFields(editorContext);
+  const capEnabled = c.total_position_pct != null;
+
+  return (
+    <>
+      <Section title="目标交易单元" aside={units.length ? `已选 ${ids.length} / ${units.length}` : undefined}>
+        <UnitPickerList
+          ariaLabel="控仓目标交易单元"
+          units={units}
+          selectedIds={ids}
+          onChange={(unit_ids) => onChange({ ...c, unit_ids })}
+        />
+      </Section>
+
+      <Section title="控仓规则">
+        <Field label="目标交易模式" tip="同一入口单轮并行激活多路写同一单元时先取严合成再替换该入口此前约束；不同入口之间各自保留并取最严生效。">
+          <Segmented
+            label="目标交易模式"
+            value={c.trading_mode ?? "allow_all"}
+            options={[
+              ["allow_all", TRADING_MODE_LABEL.allow_all],
+              ["reduce_only", TRADING_MODE_LABEL.reduce_only],
+              ["paused", TRADING_MODE_LABEL.paused],
+            ]}
+            onChange={(trading_mode) => onChange({ ...c, trading_mode })}
+          />
+        </Field>
+
+        <Field
+          label="总仓位上限（可选）"
+          tip="留空或关闭表示本入口不额外收紧总仓位上限；开启后支持固定值、字段、表达式或公式输出，有效范围 (0%, 100%]。"
+          aside={
+            <Switch
+              aria-label="启用总仓位上限"
+              checked={capEnabled}
+              onCheckedChange={(checked) =>
+                onChange({
+                  ...c,
+                  total_position_pct: checked ? constantOperand(0.5, "percent") : null,
+                })
+              }
+            />
+          }
+        >
+          {capEnabled && c.total_position_pct ? (
+            <ValueSpecEditor
+              value={c.total_position_pct}
+              formulas={catalog.formulas}
+              fields={availableFields}
+              ariaPrefix="总仓位上限"
+              defaultUnit="percent"
+              lockUnit
+              allowSignal={false}
+              onChange={(total_position_pct) => onChange({ ...c, total_position_pct })}
+            />
+          ) : (
+            <p className="text-2xs text-faint">未额外限制总仓位上限（仍受单元永久硬顶与其他入口约束封顶）。</p>
+          )}
+        </Field>
+
+        <Field label="约束有效期" tip="「仅当日」在下一交易日自动清理并回落日初默认状态；「持续有效」跨日保留直到被替换或手动清除。">
+          <Segmented
+            label="约束有效期"
+            value={c.validity ?? "trading_day"}
+            options={[
+              ["trading_day", RISK_VALIDITY_LABEL.trading_day],
+              ["permanent", RISK_VALIDITY_LABEL.permanent],
+            ]}
+            onChange={(validity) => onChange({ ...c, validity })}
+          />
+        </Field>
+
+        <Field label="备注标签（选填）">
+          <Input
+            aria-label="控仓备注标签"
+            value={c.label ?? ""}
+            onChange={(e) => onChange({ ...c, label: e.target.value })}
+            placeholder="如 指数跌破均线防守"
+          />
+        </Field>
+
+        <p className="rounded-md border border-border-soft bg-inset/60 px-2.5 py-2 text-2xs text-muted-foreground">
+          遵循触发入口的实盘/模拟交易许可（未授权环境仅预览不落盘）；当日人工锁定生效时记录决策但不覆盖人工设定。
+        </p>
+      </Section>
+    </>
+  );
 }
 
 interface DetectedComputedField {

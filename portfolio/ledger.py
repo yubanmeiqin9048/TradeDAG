@@ -31,6 +31,8 @@ from contracts.ledger import (
     UnitBlocker,
     UnitConfig,
     UnitManualRiskOverride,
+    UnitRiskChange,
+    UnitRiskConstraint,
     compute_unit_risk_metrics,
     difference_blocker,
     submission_blockers,
@@ -85,6 +87,7 @@ class WorkbenchLedger(ExternalSettlement):
         unit_references: Callable[[ReadTx, str], tuple[str, ...]] | None = None,
         end_simulation_cycle: Callable[[WriteTx, str, str], None] | None = None,
         on_unit_risk_mode_changed: Callable[[WriteTx, str, TradingMode], None] | None = None,
+        on_unit_risk_changed: Callable[[WriteTx, UnitRiskChange], None] | None = None,
     ) -> None:
         self.uow = uow
         self.market = market
@@ -93,6 +96,14 @@ class WorkbenchLedger(ExternalSettlement):
         self.unit_references = unit_references
         self.end_simulation_cycle = end_simulation_cycle
         self.on_unit_risk_mode_changed = on_unit_risk_mode_changed
+        self.on_unit_risk_changed = on_unit_risk_changed
+        self._unit_risk_listeners: list[Callable[[WriteTx, UnitRiskChange], None]] = []
+
+    def add_unit_risk_listener(self, listener: Callable[[WriteTx, UnitRiskChange], None]) -> None:
+        """
+        注册事务内单元最终生效风控状态变更监听器。
+        """
+        self._unit_risk_listeners.append(listener)
 
     def units(
         self, tx: ReadTx, unit_ids: tuple[str, ...], *, environment: TradingEnvironment | None = None
@@ -344,6 +355,40 @@ class WorkbenchLedger(ExternalSettlement):
         if self.on_unit_risk_mode_changed is not None:
             self.on_unit_risk_mode_changed(tx, unit_id, updated_mode)
 
+    def _notify_risk_change(
+        self,
+        tx: WriteTx,
+        previous: Unit,
+        updated: Unit,
+        *,
+        workflow_id: str | None = None,
+        entry_id: str | None = None,
+        run_id: str | None = None,
+    ) -> None:
+        self._invalidate_for_mode_change(
+            tx, updated.unit_id, previous.effective_trading_mode, updated.effective_trading_mode
+        )
+        if (
+            updated.effective_trading_mode == previous.effective_trading_mode
+            and updated.effective_total_position_pct == previous.effective_total_position_pct
+        ):
+            return
+        change = UnitRiskChange(
+            unit_id=updated.unit_id,
+            previous_mode=previous.effective_trading_mode,
+            new_mode=updated.effective_trading_mode,
+            previous_cap=previous.effective_total_position_pct,
+            new_cap=updated.effective_total_position_pct,
+            active_constraints=updated.risk_constraints,
+            workflow_id=workflow_id,
+            entry_id=entry_id,
+            run_id=run_id,
+        )
+        if self.on_unit_risk_changed is not None:
+            self.on_unit_risk_changed(tx, change)
+        for listener in self._unit_risk_listeners:
+            listener(tx, change)
+
     def set_unit_risk_override(
         self,
         unit_id: str,
@@ -375,7 +420,7 @@ class WorkbenchLedger(ExternalSettlement):
                 UnitManualRiskOverride(trading_mode, total_position_pct, today, locked_today, at, note),
             )
             updated = self.get_unit(tx, unit_id)
-            self._invalidate_for_mode_change(tx, unit_id, unit.effective_trading_mode, updated.effective_trading_mode)
+            self._notify_risk_change(tx, unit, updated)
             return updated
 
     def clear_unit_risk_override(self, unit_id: str) -> Unit:
@@ -388,9 +433,7 @@ class WorkbenchLedger(ExternalSettlement):
             self.store.prune_expired_unit_risk_state(tx, today)
             self.store.delete_unit_risk_override(tx, unit_id)
             updated = self.get_unit(tx, unit_id)
-            self._invalidate_for_mode_change(
-                tx, unit_id, previous.effective_trading_mode, updated.effective_trading_mode
-            )
+            self._notify_risk_change(tx, previous, updated)
             return updated
 
     def clear_unit_risk_constraint(self, unit_id: str, workflow_id: str, entry_id: str) -> Unit:
@@ -403,10 +446,58 @@ class WorkbenchLedger(ExternalSettlement):
             self.store.prune_expired_unit_risk_state(tx, today)
             self.store.delete_unit_risk_constraint(tx, unit_id, workflow_id, entry_id)
             updated = self.get_unit(tx, unit_id)
-            self._invalidate_for_mode_change(
-                tx, unit_id, previous.effective_trading_mode, updated.effective_trading_mode
-            )
+            self._notify_risk_change(tx, previous, updated)
             return updated
+
+    def apply_entry_unit_risk_constraints_in_tx(
+        self,
+        tx: WriteTx,
+        *,
+        workflow_id: str,
+        entry_id: str,
+        run_id: str,
+        constraints: Mapping[str, UnitRiskConstraint],
+    ) -> dict[str, tuple[Unit, Unit]]:
+        """
+        在同一写事务内按触发入口原子替换目标交易单元的风控约束，并在生效状态变化时触发监听回调。
+        """
+        if not constraints:
+            return {}
+        today = self.clock.now().astimezone(BEIJING).date()
+        self.store.prune_expired_unit_risk_state(tx, today)
+        transitions: dict[str, tuple[Unit, Unit]] = {}
+        for uid, constraint in constraints.items():
+            previous = self.get_unit(tx, uid)
+            self.store.save_unit_risk_constraint(tx, constraint)
+            updated = self.get_unit(tx, uid)
+            self._notify_risk_change(tx, previous, updated, workflow_id=workflow_id, entry_id=entry_id, run_id=run_id)
+            transitions[uid] = (previous, updated)
+        return transitions
+
+    def reconcile_workflow_risk_constraints_in_tx(
+        self,
+        tx: WriteTx,
+        workflow_id: str,
+        keep_pairs: frozenset[tuple[str, str]],
+    ) -> int:
+        """
+        在同一写事务内清理工作流不再覆盖的 `(unit_id, entry_id)` 残留约束并重算受影响单元生效风控状态。
+        """
+        today = self.clock.now().astimezone(BEIJING).date()
+        self.store.prune_expired_unit_risk_state(tx, today)
+        existing = self.store.list_workflow_risk_constraints(tx, workflow_id)
+        orphans = [c for c in existing if (c.unit_id, c.entry_id) not in keep_pairs]
+        if not orphans:
+            return 0
+        affected_ids = tuple(dict.fromkeys(c.unit_id for c in orphans))
+        before = {u.unit_id: u for u in self.units(tx, affected_ids)}
+        for c in orphans:
+            self.store.delete_unit_risk_constraint(tx, c.unit_id, workflow_id, c.entry_id)
+        after = {u.unit_id: u for u in self.units(tx, affected_ids)}
+        for uid in affected_ids:
+            if uid in before and uid in after:
+                self._notify_risk_change(tx, before[uid], after[uid], workflow_id=workflow_id)
+        return len(orphans)
 
     def adjust_cash(self, unit_id: str, cycle_id: str, amount: Decimal) -> Unit:
         """
@@ -450,7 +541,7 @@ class WorkbenchLedger(ExternalSettlement):
                 raise Rejected(Problem("blocked", "单元已归档或名额小于已有占用"))
             self.store.update_unit_config(tx, unit_id, config)
             updated = self.get_unit(tx, unit_id)
-            self._invalidate_for_mode_change(tx, unit_id, unit.effective_trading_mode, updated.effective_trading_mode)
+            self._notify_risk_change(tx, unit, updated)
             return updated
 
     def archive_unit(self, unit_id: str) -> Unit:

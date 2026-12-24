@@ -53,6 +53,7 @@ from contracts.workflows import (
     SortNode,
     SourceNode,
     TriggerNode,
+    UnitRiskNode,
     WatchlistEventSchedule,
     WatchlistNode,
     WatchlistWriteNode,
@@ -156,7 +157,9 @@ class WorkflowCommands:
         has_control_formula = False
         for step in steps:
             n = step.node
-            is_ctrl_node = isinstance(n.config, (ComputeNode, RouteNode)) and n.config.flow_mode == "control"
+            is_ctrl_node = (
+                isinstance(n.config, (ComputeNode, RouteNode)) and n.config.flow_mode == "control"
+            ) or isinstance(n.config, UnitRiskNode)
             ids = unit_ids(n.config)
             if ids and {u.unit_id for u in self.ledger.units(tx, ids) if not u.archived} != set(ids):
                 raise Rejected(Problem("invalid", "交易单元不存在或已归档", wid, node_id=n.node_id, field="unit_ids"))
@@ -265,7 +268,9 @@ class WorkflowCommands:
             has_control_formula = False
             for step in steps:
                 n = step.node
-                is_ctrl_node = isinstance(n.config, (ComputeNode, RouteNode)) and n.config.flow_mode == "control"
+                is_ctrl_node = (
+                    isinstance(n.config, (ComputeNode, RouteNode)) and n.config.flow_mode == "control"
+                ) or isinstance(n.config, UnitRiskNode)
                 ids = tuple(u for u in unit_ids(n.config) if u.strip())
                 if ids and {u.unit_id for u in self.ledger.units(tx, ids) if not u.archived} != set(ids):
                     issues.append(
@@ -629,6 +634,28 @@ class WorkflowCommands:
             w = self._require_workflow(tx, wid)
             return self.store.discard_draft(tx, wid, w.revision_id, self.clock.now(), draft_version)
 
+    def _reconcile_unit_risk_constraints(
+        self,
+        tx: WriteTx,
+        wid: str,
+        graph: Graph | None,
+        steps: tuple[Step, ...],
+    ) -> None:
+        reconcile = getattr(self.ledger, "reconcile_workflow_risk_constraints_in_tx", None)
+        if not callable(reconcile):
+            return
+        if graph is None:
+            reconcile(tx, wid, frozenset())
+            return
+        keep_pairs = frozenset(
+            (uid, eid)
+            for eid, (_, scope) in entry_scopes(graph, steps).items()
+            for step in scope
+            if isinstance(step.node.config, UnitRiskNode)
+            for uid in step.node.config.unit_ids
+        )
+        reconcile(tx, wid, keep_pairs)
+
     def save(
         self,
         wid: str,
@@ -652,6 +679,7 @@ class WorkflowCommands:
             steps = self._validate(tx, wid, graph)
             impact = revision_impact(w, self._require_revision(tx, wid, expected_revision_id).graph, graph, steps)
             self._sync_entries(tx, wid, graph)
+            self._reconcile_unit_risk_constraints(tx, wid, graph, steps)
             r = Revision(wid, identity(), graph)
             self.store.insert_revision(tx, r)
             self.store.update_workflow(tx, replace(w, revision_id=r.revision_id))
@@ -741,6 +769,7 @@ class WorkflowCommands:
                     workflow_id=wid,
                 )
                 self.store.interrupt_condition_streaks(tx, workflow_id=wid)
+                self._reconcile_unit_risk_constraints(tx, wid, None, ())
                 self.store.update_workflow(tx, w)
             return self._require_workflow_summary(tx, wid)
 

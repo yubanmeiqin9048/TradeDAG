@@ -60,7 +60,7 @@ def test_field_catalog_exports_complete_language_and_rules() -> None:
     assert tuple(payload["change_topics"]) == CHANGE_TOPICS
     assert payload["security_rules"] == security_rules_catalog()
     assert payload["trade_rules"] == trade_rules_catalog()
-    assert len(payload["node_types"]) == 14
+    assert len(payload["node_types"]) == 15
     assert all("default_config" in item for item in payload["node_types"])
     assert "schedules" in payload["node_templates"]
     assert all(f.builtin for f in BUILTIN_FORMULAS)

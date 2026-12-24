@@ -17,11 +17,14 @@ import type {
   PricingSourceKind,
   ReferenceIndexItem,
   ResultStatus,
+  RiskConstraintValidity,
   RouteStopReason,
   Run,
   ServiceStatus,
   TradeAction,
   TradingEnvironment,
+  TradingMode,
+  UnitRiskOutcome,
   ValueUnit,
   WatchlistLifetime,
   WatchlistWriteOperation,
@@ -36,6 +39,27 @@ export const TRADE_ACTION_LABEL: Record<TradeAction, string> = {
   buy: "买入",
   sell: "卖出",
   rebalance: "调仓",
+};
+export const TRADING_MODE_LABEL: Record<TradingMode, string> = {
+  allow_all: "允许买卖",
+  reduce_only: "只减不增",
+  paused: "暂停委托",
+};
+export const TRADING_MODE_TONE: Record<TradingMode, Tone> = {
+  allow_all: "ok",
+  reduce_only: "warn",
+  paused: "fail",
+};
+export const RISK_VALIDITY_LABEL: Record<RiskConstraintValidity, string> = {
+  trading_day: "仅当日",
+  permanent: "持续有效",
+};
+export const UNIT_RISK_OUTCOME_LABEL: Record<UnitRiskOutcome, [string, Tone]> = {
+  applied: ["已生效", "ok"],
+  preview: ["仅预览", "mute"],
+  locked: ["人工锁定未覆盖", "live"],
+  skipped: ["已跳过", "mute"],
+  error: ["求值失败保留原约束", "fail"],
 };
 export const FLOW_MODE_LABEL: Record<"stocks" | "control", string> = {
   stocks: "股票集合",
@@ -261,6 +285,7 @@ const RESULT_NOUN: Record<NodeKind, string> = {
   watchlist_write: "写入股票池",
   trade: "交易意图",
   cancel: "撤单",
+  unit_risk: "控仓目标",
 };
 
 export const ORDER_SCOPE_LABEL: Record<OrderScope, string> = {
@@ -449,6 +474,7 @@ const PIPELINE_STEP_NOUN: Record<NodeKind, string> = {
   watchlist_write: "写入股票池",
   trade: "交易意图",
   cancel: "撤单",
+  unit_risk: "单元控仓",
 };
 
 /**

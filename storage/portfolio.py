@@ -1508,6 +1508,32 @@ class PortfolioStore:
             )
         return {uid: tuple(items) for uid, items in grouped.items()}
 
+    def list_workflow_risk_constraints(self, tx: ReadTx, workflow_id: str) -> tuple[UnitRiskConstraint, ...]:
+        """
+        按稳定顺序读取指定工作流在所有交易单元上已持久化的风控约束记录。
+        """
+        rows = _read_conn(tx).execute(
+            "SELECT unit_id, workflow_id, entry_id, trading_mode, total_position_pct, validity, trading_date, "
+            "run_id, updated_at, label FROM wb_unit_risk_constraint WHERE workflow_id=? "
+            "ORDER BY unit_id, entry_id",
+            (workflow_id,),
+        )
+        return tuple(
+            UnitRiskConstraint(
+                unit_id=str(uid),
+                workflow_id=str(wf_id),
+                entry_id=str(entry_id),
+                trading_mode=cast(TradingMode, mode),
+                total_position_pct=Decimal(str(cap)) if cap is not None else None,
+                validity=cast(RiskConstraintValidity, validity),
+                trading_date=date.fromisoformat(str(day)),
+                run_id=str(run_id) if run_id is not None else None,
+                updated_at=datetime.fromisoformat(str(updated)),
+                label=str(label),
+            )
+            for uid, wf_id, entry_id, mode, cap, validity, day, run_id, updated, label in rows
+        )
+
     def save_unit_risk_constraint(self, tx: WriteTx, constraint: UnitRiskConstraint) -> None:
         """
         写入或替换指定 `(unit_id, workflow_id, entry_id)` 的风控约束记录。

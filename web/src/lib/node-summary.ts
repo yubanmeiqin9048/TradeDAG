@@ -26,7 +26,9 @@ import {
   ENVIRONMENT_LABEL,
   ORDER_EVENT_KIND_SHORT,
   PRICING_MODE_LABEL,
+  RISK_VALIDITY_LABEL,
   TRADE_ACTION_LABEL,
+  TRADING_MODE_LABEL,
   WATCHLIST_OPERATION_LABEL,
   pricingOffsetLabel,
 } from "@/lib/labels";
@@ -383,6 +385,21 @@ export function nodeSummary(config: NodeConfig | GraphNode["config"], catalog: S
       const parts = [`撤单 · ${target}`];
       if (c.side) parts.push(c.side === "buy" ? "仅买单" : "仅卖单");
       if (c.scope === "unit_managed") parts.push("单元内受管委托");
+      return parts.join(" · ");
+    }
+    case "unit_risk": {
+      const ids = c.unit_ids ?? [];
+      const target = !ids.length
+        ? "未选单元"
+        : ids.length <= 2
+          ? ids.map((id) => unitLabel(id, catalog)).join("、")
+          : `${ids.length} 个单元`;
+      const parts = [target, TRADING_MODE_LABEL[c.trading_mode ?? "allow_all"]];
+      if (c.total_position_pct != null) {
+        parts.push(`上限 ${shortValueSpecLabel(c.total_position_pct, "percent")}`);
+      }
+      parts.push(RISK_VALIDITY_LABEL[c.validity ?? "trading_day"]);
+      if (c.label?.trim()) parts.push(c.label.trim());
       return parts.join(" · ");
     }
   }
