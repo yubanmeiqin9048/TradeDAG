@@ -29,11 +29,15 @@ from contracts.ledger import (
     FeeRule,
     Lot,
     Reservation,
+    RiskConstraintValidity,
     SimulationCycle,
     SimulationTrade,
     TradingEnvironment,
+    TradingMode,
     UnitBlocker,
     UnitConfig,
+    UnitManualRiskOverride,
+    UnitRiskConstraint,
     difference_blocker,
 )
 from contracts.runtime import ReadTx, WriteTx
@@ -110,7 +114,6 @@ class UnitRecord:
     environment: TradingEnvironment = "live"
     fee_rule: FeeRule | None = None
     cycle_id: str | None = None
-    submission_paused: bool = False
 
 
 @dataclass(frozen=True)
@@ -212,7 +215,7 @@ def install_portfolio_tables(conn: Connection) -> None:
             CHECK((environment='simulated') = (fee_rule IS NOT NULL)))""",
         """CREATE TABLE wb_cycle (
             id TEXT PRIMARY KEY, unit_id TEXT NOT NULL REFERENCES wb_unit(id), started TEXT NOT NULL,
-            initial_cash TEXT NOT NULL, paused INTEGER NOT NULL, ended TEXT, closing_cash TEXT)""",
+            initial_cash TEXT NOT NULL, ended TEXT, closing_cash TEXT)""",
         "CREATE UNIQUE INDEX wb_current_cycle ON wb_cycle(unit_id) WHERE ended IS NULL",
         """CREATE TABLE wb_adjustment (
             cycle_id TEXT NOT NULL REFERENCES wb_cycle(id), adjusted TEXT NOT NULL, amount TEXT NOT NULL,
@@ -248,6 +251,28 @@ def install_portfolio_tables(conn: Connection) -> None:
             shares INTEGER NOT NULL,
             PRIMARY KEY(unit_id, cycle_id, trading_date, market, code)
         )""",
+        """CREATE TABLE wb_unit_risk_override (
+            unit_id TEXT PRIMARY KEY REFERENCES wb_unit(id),
+            trading_mode TEXT CHECK(trading_mode IS NULL OR trading_mode IN ('allow_all','reduce_only','paused')),
+            total_position_pct TEXT,
+            trading_date TEXT NOT NULL,
+            locked_today INTEGER NOT NULL CHECK(locked_today IN (0,1)),
+            updated_at TEXT NOT NULL,
+            note TEXT NOT NULL DEFAULT ''
+        )""",
+        """CREATE TABLE wb_unit_risk_constraint (
+            unit_id TEXT NOT NULL REFERENCES wb_unit(id),
+            workflow_id TEXT NOT NULL,
+            entry_id TEXT NOT NULL,
+            trading_mode TEXT NOT NULL CHECK(trading_mode IN ('allow_all','reduce_only','paused')),
+            total_position_pct TEXT,
+            validity TEXT NOT NULL CHECK(validity IN ('trading_day','permanent')),
+            trading_date TEXT NOT NULL,
+            run_id TEXT,
+            updated_at TEXT NOT NULL,
+            label TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY(unit_id, workflow_id, entry_id)
+        )""",
     ):
         conn.execute(ddl)
 
@@ -270,6 +295,8 @@ PORTFOLIO_SCHEMA = SchemaComponent(
         "wb_external_order",
         "wb_cash_sync",
         "wb_day_start_position",
+        "wb_unit_risk_override",
+        "wb_unit_risk_constraint",
     ),
     indexes=("wb_current_cycle",),
     install=install_portfolio_tables,
@@ -279,7 +306,7 @@ PORTFOLIO_SCHEMA = SchemaComponent(
         ResourceTrigger("wb_allocation", "UPDATE", _RESOURCE_TRIGGER_ALLOCATION_STATUS),
     ),
     change_rules=(
-        ChangeRule("wb_cycle", ("unit_id", "started", "initial_cash", "paused", "ended", "closing_cash"), ("account",)),
+        ChangeRule("wb_cycle", ("unit_id", "started", "initial_cash", "ended", "closing_cash"), ("account",)),
         ChangeRule("wb_adjustment", ("cycle_id", "adjusted", "amount", "balance"), ("account",)),
         ChangeRule("wb_unit", ("config", "archived", "cash", "environment", "fee_rule"), ("account",)),
         ChangeRule(
@@ -315,6 +342,16 @@ PORTFOLIO_SCHEMA = SchemaComponent(
         ChangeRule("wb_cash_sync", ("body",), ("account",)),
         ChangeRule(
             "wb_day_start_position", ("unit_id", "cycle_id", "trading_date", "market", "code", "shares"), ("account",)
+        ),
+        ChangeRule(
+            "wb_unit_risk_override",
+            ("trading_mode", "total_position_pct", "trading_date", "locked_today", "updated_at", "note"),
+            ("account",),
+        ),
+        ChangeRule(
+            "wb_unit_risk_constraint",
+            ("trading_mode", "total_position_pct", "validity", "trading_date", "run_id", "updated_at", "label"),
+            ("account",),
         ),
     ),
 )
@@ -361,10 +398,9 @@ class PortfolioStore:
                 unit_env,
                 _FEE_RULE.validate_json(fee) if fee else None,
                 cycle_id,
-                bool(paused),
             )
-            for uid, config, archived, cash, unit_env, fee, cycle_id, paused in conn.execute(
-                "SELECT u.id,u.config,u.archived,u.cash,u.environment,u.fee_rule,c.id,c.paused FROM wb_unit u "
+            for uid, config, archived, cash, unit_env, fee, cycle_id in conn.execute(
+                "SELECT u.id,u.config,u.archived,u.cash,u.environment,u.fee_rule,c.id FROM wb_unit u "
                 "LEFT JOIN wb_cycle c ON c.unit_id=u.id AND c.ended IS NULL ORDER BY u.rowid"
             )
             if (not unit_ids or uid in unit_ids) and (environment is None or unit_env == environment)
@@ -432,16 +468,12 @@ class PortfolioStore:
             ),
         )
 
-    def start_cycle(
-        self, tx: WriteTx, unit_id: str, cycle_id: str, at: datetime, cash: Decimal, *, paused: bool = False
-    ) -> None:
+    def start_cycle(self, tx: WriteTx, unit_id: str, cycle_id: str, at: datetime, cash: Decimal) -> None:
         """
         记录模拟周期的初始资金与开始时点。
         """
         conn = _write_conn(tx)
-        conn.execute(
-            "INSERT INTO wb_cycle VALUES(?,?,?,?,?,NULL,NULL)", (cycle_id, unit_id, at.isoformat(), str(cash), paused)
-        )
+        conn.execute("INSERT INTO wb_cycle VALUES(?,?,?,?,NULL,NULL)", (cycle_id, unit_id, at.isoformat(), str(cash)))
         conn.execute("UPDATE wb_unit SET cash=? WHERE id=?", (str(cash), unit_id))
 
     def end_cycle(self, tx: WriteTx, cycle_id: str, at: datetime, cash: Decimal) -> None:
@@ -451,12 +483,6 @@ class PortfolioStore:
         _write_conn(tx).execute(
             "UPDATE wb_cycle SET ended=?,closing_cash=? WHERE id=?", (at.isoformat(), str(cash), cycle_id)
         )
-
-    def resume_cycle(self, tx: WriteTx, cycle_id: str) -> None:
-        """
-        恢复指定周期的提交许可。
-        """
-        _write_conn(tx).execute("UPDATE wb_cycle SET paused=0 WHERE id=?", (cycle_id,))
 
     def current_simulation_order(self, tx: ReadTx, order_id: str, plan: Plan) -> bool:
         """
@@ -1374,3 +1400,142 @@ class PortfolioStore:
                 continue
             result[PositionKey(uid, Security(market, code))] = int(shares)
         return result
+
+    def list_unit_risk_overrides(self, tx: ReadTx, unit_ids: tuple[str, ...] = ()) -> dict[str, UnitManualRiskOverride]:
+        """
+        读取指定单元（为空表示全部单元）已持久化的人工风控覆写记录。
+        """
+        conn = _read_conn(tx)
+        args: list[str] = []
+        where = ""
+        if unit_ids:
+            unique = tuple(dict.fromkeys(unit_ids))
+            placeholders = ",".join("?" for _ in unique)
+            where = f" WHERE unit_id IN ({placeholders})"
+            args.extend(unique)
+        rows = conn.execute(
+            "SELECT unit_id, trading_mode, total_position_pct, trading_date, locked_today, updated_at, note "
+            f"FROM wb_unit_risk_override{where}",
+            args,
+        )
+        return {
+            str(uid): UnitManualRiskOverride(
+                trading_mode=cast(TradingMode | None, mode),
+                total_position_pct=Decimal(str(cap)) if cap is not None else None,
+                trading_date=date.fromisoformat(str(day)),
+                locked_today=bool(locked),
+                updated_at=datetime.fromisoformat(str(updated)),
+                note=str(note),
+            )
+            for uid, mode, cap, day, locked, updated, note in rows
+        }
+
+    def save_unit_risk_override(self, tx: WriteTx, unit_id: str, override: UnitManualRiskOverride) -> None:
+        """
+        写入或替换指定交易单元的人工风控覆写记录。
+        """
+        _write_conn(tx).execute(
+            "INSERT INTO wb_unit_risk_override(unit_id, trading_mode, total_position_pct, trading_date, locked_today, updated_at, note) "
+            "VALUES(?,?,?,?,?,?,?) "
+            "ON CONFLICT(unit_id) DO UPDATE SET "
+            "trading_mode=excluded.trading_mode, total_position_pct=excluded.total_position_pct, "
+            "trading_date=excluded.trading_date, locked_today=excluded.locked_today, "
+            "updated_at=excluded.updated_at, note=excluded.note",
+            (
+                unit_id,
+                override.trading_mode,
+                str(override.total_position_pct) if override.total_position_pct is not None else None,
+                override.trading_date.isoformat(),
+                int(override.locked_today),
+                override.updated_at.isoformat(),
+                override.note,
+            ),
+        )
+
+    def delete_unit_risk_override(self, tx: WriteTx, unit_id: str) -> bool:
+        """
+        删除指定交易单元的人工风控覆写记录；返回是否实际删除了记录。
+        """
+        cursor = _write_conn(tx).execute("DELETE FROM wb_unit_risk_override WHERE unit_id=?", (unit_id,))
+        return cursor.rowcount > 0
+
+    def list_unit_risk_constraints(
+        self, tx: ReadTx, unit_ids: tuple[str, ...] = ()
+    ) -> dict[str, tuple[UnitRiskConstraint, ...]]:
+        """
+        按稳定顺序读取指定单元（为空表示全部单元）已持久化的工作流风控约束。
+        """
+        conn = _read_conn(tx)
+        args: list[str] = []
+        where = ""
+        if unit_ids:
+            unique = tuple(dict.fromkeys(unit_ids))
+            placeholders = ",".join("?" for _ in unique)
+            where = f" WHERE unit_id IN ({placeholders})"
+            args.extend(unique)
+        grouped: defaultdict[str, list[UnitRiskConstraint]] = defaultdict(list)
+        for uid, wf_id, entry_id, mode, cap, validity, day, run_id, updated, label in conn.execute(
+            "SELECT unit_id, workflow_id, entry_id, trading_mode, total_position_pct, validity, trading_date, "
+            f"run_id, updated_at, label FROM wb_unit_risk_constraint{where} ORDER BY unit_id, workflow_id, entry_id",
+            args,
+        ):
+            grouped[str(uid)].append(
+                UnitRiskConstraint(
+                    unit_id=str(uid),
+                    workflow_id=str(wf_id),
+                    entry_id=str(entry_id),
+                    trading_mode=cast(TradingMode, mode),
+                    total_position_pct=Decimal(str(cap)) if cap is not None else None,
+                    validity=cast(RiskConstraintValidity, validity),
+                    trading_date=date.fromisoformat(str(day)),
+                    run_id=str(run_id) if run_id is not None else None,
+                    updated_at=datetime.fromisoformat(str(updated)),
+                    label=str(label),
+                )
+            )
+        return {uid: tuple(items) for uid, items in grouped.items()}
+
+    def save_unit_risk_constraint(self, tx: WriteTx, constraint: UnitRiskConstraint) -> None:
+        """
+        写入或替换指定 `(unit_id, workflow_id, entry_id)` 的风控约束记录。
+        """
+        _write_conn(tx).execute(
+            "INSERT INTO wb_unit_risk_constraint("
+            "unit_id, workflow_id, entry_id, trading_mode, total_position_pct, validity, trading_date, run_id, updated_at, label"
+            ") VALUES(?,?,?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(unit_id, workflow_id, entry_id) DO UPDATE SET "
+            "trading_mode=excluded.trading_mode, total_position_pct=excluded.total_position_pct, "
+            "validity=excluded.validity, trading_date=excluded.trading_date, "
+            "run_id=excluded.run_id, updated_at=excluded.updated_at, label=excluded.label",
+            (
+                constraint.unit_id,
+                constraint.workflow_id,
+                constraint.entry_id,
+                constraint.trading_mode,
+                str(constraint.total_position_pct) if constraint.total_position_pct is not None else None,
+                constraint.validity,
+                constraint.trading_date.isoformat(),
+                constraint.run_id,
+                constraint.updated_at.isoformat(),
+                constraint.label,
+            ),
+        )
+
+    def delete_unit_risk_constraint(self, tx: WriteTx, unit_id: str, workflow_id: str, entry_id: str) -> bool:
+        """
+        删除指定 `(unit_id, workflow_id, entry_id)` 的风控约束记录；返回是否实际删除了记录。
+        """
+        cursor = _write_conn(tx).execute(
+            "DELETE FROM wb_unit_risk_constraint WHERE unit_id=? AND workflow_id=? AND entry_id=?",
+            (unit_id, workflow_id, entry_id),
+        )
+        return cursor.rowcount > 0
+
+    def prune_expired_unit_risk_state(self, tx: WriteTx, today: date) -> None:
+        """
+        清除非当前交易日的人工覆写与仅当日有效的过期风控约束，保留持续有效约束。
+        """
+        day = today.isoformat()
+        conn = _write_conn(tx)
+        conn.execute("DELETE FROM wb_unit_risk_override WHERE trading_date!=?", (day,))
+        conn.execute("DELETE FROM wb_unit_risk_constraint WHERE validity='trading_day' AND trading_date!=?", (day,))

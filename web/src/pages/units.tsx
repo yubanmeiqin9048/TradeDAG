@@ -29,7 +29,7 @@ import { cn } from "@/lib/utils";
 import { ExternalTrades, FeeCard, UnassignedDetail } from "./units/account-panels";
 import { AccountStrip } from "./units/account-strip";
 import { AllocationSheet } from "./units/allocation-sheet";
-import { NEW_LOT, type AllocationPreset } from "./units/shared";
+import { NEW_LOT, TRADING_MODE_META, type AllocationPreset } from "./units/shared";
 import { UnitConfigDialog, UnitDetail } from "./units/unit-detail";
 
 function isListOrPageShortcutTarget(target: Element | null, list: HTMLElement | null): boolean {
@@ -316,6 +316,12 @@ export function UnitsPage({
                           <div className="flex items-center gap-1.5">
                             <EnvironmentPill environment={u.environment} />
                             <span className="truncate text-xs font-semibold text-foreground">{u.config.name}</span>
+                            {u.effective_trading_mode !== "allow_all" && (
+                              <Badge tone={TRADING_MODE_META[u.effective_trading_mode].tone}>
+                                {TRADING_MODE_META[u.effective_trading_mode].label}
+                              </Badge>
+                            )}
+                            {u.manual_override?.locked_today && <Badge tone="live">锁定</Badge>}
                             {u.archived && <Badge>已归档</Badge>}
                             {!!u.blockers.length && (
                               <Tip content={u.blockers.map((b) => b.message).join("；")}>

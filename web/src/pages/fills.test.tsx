@@ -12,19 +12,19 @@ const NOW = "2026-11-20T02:05:00+00:00";
 
 const LIVE_UNIT: Unit = {
   unit_id: "u-live",
-  config: { name: "实盘主仓", max_holdings: 5, max_single_position_pct: null },
+  config: { name: "实盘主仓", max_holdings: 5, max_single_position_pct: null, max_total_position_pct: "1", default_trading_mode: "allow_all", default_total_position_pct: null },
   archived: false,
   cash: "50000.00",
   reserved_cash: "0.00",
   occupied_holding_quota: 1,
   blockers: [],
   environment: "live",
-  submission_paused: false,
+  effective_trading_mode: "allow_all", effective_total_position_pct: "1", risk_constraints: [],
 };
 
 const SIM_UNIT: Unit = {
   unit_id: "u-sim",
-  config: { name: "模拟策略A", max_holdings: 5, max_single_position_pct: null },
+  config: { name: "模拟策略A", max_holdings: 5, max_single_position_pct: null, max_total_position_pct: "1", default_trading_mode: "allow_all", default_total_position_pct: null },
   archived: false,
   cash: "100000.00",
   reserved_cash: "0.00",
@@ -32,7 +32,7 @@ const SIM_UNIT: Unit = {
   blockers: [],
   environment: "simulated",
   cycle_id: "cycle-old-01",
-  submission_paused: false,
+  effective_trading_mode: "allow_all", effective_total_position_pct: "1", risk_constraints: [],
 };
 
 const WF: Workflow = {

@@ -1531,6 +1531,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/units/{unit_id}/risk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Unit Risk Override */
+        put: operations["set_unit_risk_override"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/units/{unit_id}/risk/override": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Clear Unit Risk Override */
+        delete: operations["clear_unit_risk_override"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/units/{unit_id}/risk/constraints/{workflow_id}/{entry_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Clear Unit Risk Constraint */
+        delete: operations["clear_unit_risk_constraint"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/units/{unit_id}/reset": {
         parameters: {
             query?: never;
@@ -1542,23 +1593,6 @@ export interface paths {
         put?: never;
         /** Reset Simulation */
         post: operations["reset_simulation"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/workbench/units/{unit_id}/resume": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Resume Simulation */
-        post: operations["resume_simulation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3482,7 +3516,7 @@ export interface components {
         };
         /**
          * CreateUnit
-         * @description 新建单元时指定最大持股数与可选单股最大仓位上限。
+         * @description 新建单元时指定最大持股数、可选单股最大仓位上限以及整体风控默认值。
          */
         CreateUnit: {
             /**
@@ -3507,6 +3541,22 @@ export interface components {
              * @description 可选单股最大仓位比例（0 < pct <= 1，如 0.30 表示 30%）；为空表示不限
              */
             max_single_position_pct?: number | string | null;
+            /**
+             * Max Total Position Pct
+             * @description 永久总仓位硬顶（0 < pct <= 1，如 0.80 表示 80%）；默认 1.0 表示 100%
+             * @default 1
+             */
+            max_total_position_pct: number | string;
+            /**
+             * @description 跨日自动回落或无有效约束/覆写时的日初默认交易模式
+             * @default allow_all
+             */
+            default_trading_mode: components["schemas"]["TradingMode"];
+            /**
+             * Default Total Position Pct
+             * @description 日初默认总仓位上限（0 < pct <= 最大总仓位）；为空表示沿用最大总仓位
+             */
+            default_total_position_pct?: number | string | null;
         };
         /**
          * CreateWatchlistRequest
@@ -3520,17 +3570,6 @@ export interface components {
             name: string;
             /** @description 有效周期：permanent 长期有效，trading_day 当日有效 */
             lifetime: components["schemas"]["WatchlistLifetime"];
-        };
-        /**
-         * CurrentCycle
-         * @description 绑定用户正在操作的模拟周期，防止过期页面修改新周期。
-         */
-        CurrentCycle: {
-            /**
-             * Cycle Id
-             * @description 当前模拟周期身份
-             */
-            cycle_id: string;
         };
         /**
          * DailySchedule
@@ -9882,6 +9921,8 @@ export interface components {
             graph: components["schemas"]["Graph-Output"];
         };
         /** @enum {string} */
+        RiskConstraintValidity: "trading_day" | "permanent";
+        /** @enum {string} */
         RouteDiagnosticKind: "duplicate" | "contradiction" | "shadowed";
         /**
          * RouteNode
@@ -10595,6 +10636,31 @@ export interface components {
              * @enum {string}
              */
             kind: "set_stat";
+        };
+        /**
+         * SetUnitRiskOverride
+         * @description 盘中人工覆写交易单元风控状态的请求正文。
+         */
+        SetUnitRiskOverride: {
+            /** @description 人工设定的交易模式；为空表示沿用日初默认交易模式 */
+            trading_mode?: components["schemas"]["TradingMode"] | null;
+            /**
+             * Total Position Pct
+             * @description 人工设定的总仓位上限（0 < pct <= 1，合成时受最大总仓位封顶）；为空表示沿用日初默认上限
+             */
+            total_position_pct?: number | string | null;
+            /**
+             * Locked Today
+             * @description 是否锁定至当日收盘；锁定时屏蔽自动控仓写入，次交易日自动解除
+             * @default true
+             */
+            locked_today: boolean;
+            /**
+             * Note
+             * @description 可选的人工修改备注说明
+             * @default
+             */
+            note: string;
         };
         /** @enum {string} */
         ShortagePolicy: "best_effort" | "skip";
@@ -11640,6 +11706,8 @@ export interface components {
         TradeUnitScope: "inherit" | "fixed";
         /** @enum {string} */
         TradingEnvironment: "live" | "simulated";
+        /** @enum {string} */
+        TradingMode: "allow_all" | "reduce_only" | "paused";
         /**
          * Trigger
          * @description 手动运行明确显示的保存修订；修订已变更则拒绝。
@@ -11778,11 +11846,26 @@ export interface components {
              */
             cycle_id?: string | null;
             /**
-             * Submission Paused
-             * @description 重置后暂停本单元新委托，直至主动恢复
-             * @default false
+             * @description 合成后的当前生效交易模式
+             * @default allow_all
              */
-            submission_paused: boolean;
+            effective_trading_mode: components["schemas"]["TradingMode"];
+            /**
+             * Effective Total Position Pct
+             * @description 合成后的当前生效总仓位上限（0 < pct <= 1）
+             * @default 1
+             */
+            effective_total_position_pct: string;
+            /** @description 当日有效的人工风控覆写；跨交易日或未设置时为空 */
+            manual_override?: components["schemas"]["UnitManualRiskOverride"] | null;
+            /**
+             * Risk Constraints
+             * @description 当前生效的各触发入口风控约束列表
+             * @default []
+             */
+            risk_constraints: components["schemas"]["UnitRiskConstraint"][];
+            /** @description 基于尽力实时报价估算的仓位与可增持预算指标；未做估值计算时为空 */
+            risk_metrics?: components["schemas"]["UnitRiskMetrics"] | null;
         };
         /**
          * UnitBlocker
@@ -11801,7 +11884,8 @@ export interface components {
         };
         /**
          * UnitConfig
-         * @description 持股名额按不同证券计；可选单股最大仓位上限（0 到 1 之间比例，如 0.30 表示 30%）仅约束主动增持。
+         * @description 交易单元永久风控配置：持股名额按不同证券计；可选单股最大仓位上限仅约束主动增持；
+         *     最大总仓位为永久硬顶（默认 100%），日初默认状态用于跨交易日回落。
          */
         "UnitConfig-Input": {
             /** Name */
@@ -11813,10 +11897,27 @@ export interface components {
              * @description 可选单股最大仓位比例（0 < pct <= 1，例如 0.30 表示 30%）；为空表示不限
              */
             max_single_position_pct?: number | string | null;
+            /**
+             * Max Total Position Pct
+             * @description 永久总仓位硬顶（0 < pct <= 1，例如 0.80 表示 80%）；默认 1.0 表示 100%
+             * @default 1
+             */
+            max_total_position_pct: number | string;
+            /**
+             * @description 跨日自动回落或无有效约束/覆写时的日初默认交易模式
+             * @default allow_all
+             */
+            default_trading_mode: components["schemas"]["TradingMode"];
+            /**
+             * Default Total Position Pct
+             * @description 日初默认总仓位上限（0 < pct <= 最大总仓位）；为空表示沿用最大总仓位
+             */
+            default_total_position_pct?: number | string | null;
         };
         /**
          * UnitConfig
-         * @description 持股名额按不同证券计；可选单股最大仓位上限（0 到 1 之间比例，如 0.30 表示 30%）仅约束主动增持。
+         * @description 交易单元永久风控配置：持股名额按不同证券计；可选单股最大仓位上限仅约束主动增持；
+         *     最大总仓位为永久硬顶（默认 100%），日初默认状态用于跨交易日回落。
          */
         "UnitConfig-Output": {
             /** Name */
@@ -11828,6 +11929,153 @@ export interface components {
              * @description 可选单股最大仓位比例（0 < pct <= 1，例如 0.30 表示 30%）；为空表示不限
              */
             max_single_position_pct?: string | null;
+            /**
+             * Max Total Position Pct
+             * @description 永久总仓位硬顶（0 < pct <= 1，例如 0.80 表示 80%）；默认 1.0 表示 100%
+             * @default 1
+             */
+            max_total_position_pct: string;
+            /**
+             * @description 跨日自动回落或无有效约束/覆写时的日初默认交易模式
+             * @default allow_all
+             */
+            default_trading_mode: components["schemas"]["TradingMode"];
+            /**
+             * Default Total Position Pct
+             * @description 日初默认总仓位上限（0 < pct <= 最大总仓位）；为空表示沿用最大总仓位
+             */
+            default_total_position_pct?: string | null;
+        };
+        /**
+         * UnitManualRiskOverride
+         * @description 盘中人工风控覆写记录；仅在 trading_date 等于当前北京交易日时生效，locked_today 为真时屏蔽自动控仓覆盖。
+         */
+        UnitManualRiskOverride: {
+            /** @description 人工设定的交易模式；为空表示沿用日初默认交易模式 */
+            trading_mode: components["schemas"]["TradingMode"] | null;
+            /**
+             * Total Position Pct
+             * @description 人工设定的总仓位上限（0 < pct <= 1，合成时受最大总仓位封顶）；为空表示沿用日初默认上限
+             */
+            total_position_pct: string | null;
+            /**
+             * Trading Date
+             * Format: date
+             * @description 该人工覆写所属的北京时间交易日
+             */
+            trading_date: string;
+            /**
+             * Locked Today
+             * @description 是否锁定至当日收盘；锁定时屏蔽自动控仓写入
+             */
+            locked_today: boolean;
+            /**
+             * Updated At
+             * Format: date-time
+             * @description 最近一次人工修改时间
+             */
+            updated_at: string;
+            /**
+             * Note
+             * @description 人工修改备注说明
+             * @default
+             */
+            note: string;
+        };
+        /**
+         * UnitRiskConstraint
+         * @description 由某个工作流触发入口写入交易单元的风控约束；同一入口按轮次替换，不同入口取最严合成。
+         */
+        UnitRiskConstraint: {
+            /**
+             * Unit Id
+             * @description 受约束的交易单元身份
+             */
+            unit_id: string;
+            /**
+             * Workflow Id
+             * @description 来源工作流身份
+             */
+            workflow_id: string;
+            /**
+             * Entry Id
+             * @description 来源触发入口身份
+             */
+            entry_id: string;
+            /** @description 本入口要求的交易模式 */
+            trading_mode: components["schemas"]["TradingMode"];
+            /**
+             * Total Position Pct
+             * @description 本入口要求的总仓位上限（0 < pct <= 1）；为空表示不额外收紧仓位上限
+             */
+            total_position_pct: string | null;
+            /** @description 有效期：trading_day 仅当日有效，permanent 持续有效 */
+            validity: components["schemas"]["RiskConstraintValidity"];
+            /**
+             * Trading Date
+             * Format: date
+             * @description 写入时所属的北京时间交易日
+             */
+            trading_date: string;
+            /**
+             * Run Id
+             * @description 产生本次约束的工作流轮次身份
+             */
+            run_id: string | null;
+            /**
+             * Updated At
+             * Format: date-time
+             * @description 约束更新时间
+             */
+            updated_at: string;
+            /**
+             * Label
+             * @description 面向用户的来源说明或标签
+             * @default
+             */
+            label: string;
+        };
+        /**
+         * UnitRiskMetrics
+         * @description 交易单元实时估值与风控指标快照；金额单位为元，比例为 0..1 小数。
+         *     生效总仓位上限为 100% 时，可增持预算恒等于单元可用资金（cash - reserved_cash），不依赖持仓估值。
+         */
+        UnitRiskMetrics: {
+            /**
+             * Market Value
+             * @description 当前持仓市值（元）；任一持仓缺有效估值时为空
+             */
+            market_value: string | null;
+            /**
+             * Total Assets
+             * @description 单元总资产（现金 + 持仓市值，元）；缺有效估值时为空
+             */
+            total_assets: string | null;
+            /**
+             * Current Position Pct
+             * @description 当前总仓位（持仓市值 / 单元总资产）；缺有效估值或总资产为 0 时为空
+             */
+            current_position_pct: string | null;
+            /**
+             * Position With Open Orders Pct
+             * @description 含在途总仓位（(持仓市值 + 买入资金预占) / 单元总资产）；缺有效估值或总资产为 0 时为空
+             */
+            position_with_open_orders_pct: string | null;
+            /**
+             * Incrementable Budget
+             * @description 可增持预算（元）；上限为 100% 时恒等于可用资金，低于 100% 且缺估值时为空
+             */
+            incrementable_budget: string | null;
+            /**
+             * Overweight Pct
+             * @description 超仓比例（max(0, 当前总仓位 - 生效总仓位上限)）；当前总仓位不可计算时为空
+             */
+            overweight_pct: string | null;
+            /**
+             * Valuation Reason
+             * @description 持仓估值缺失原因；估值完整时为空
+             */
+            valuation_reason?: string | null;
         };
         /**
          * UnitTradeTrace
@@ -21037,7 +21285,7 @@ export interface operations {
             };
         };
     };
-    reset_simulation: {
+    set_unit_risk_override: {
         parameters: {
             query?: never;
             header?: never;
@@ -21048,7 +21296,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ResetSimulation"];
+                "application/json": components["schemas"]["SetUnitRiskOverride"];
             };
         };
         responses: {
@@ -21126,7 +21374,179 @@ export interface operations {
             };
         };
     };
-    resume_simulation: {
+    clear_unit_risk_override: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                unit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unit"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    clear_unit_risk_constraint: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                unit_id: string;
+                workflow_id: string;
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unit"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    reset_simulation: {
         parameters: {
             query?: never;
             header?: never;
@@ -21137,7 +21557,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CurrentCycle"];
+                "application/json": components["schemas"]["ResetSimulation"];
             };
         };
         responses: {

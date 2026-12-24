@@ -61,12 +61,12 @@ const CATALOG: NodeCatalog = {
   units: [
     {
       unit_id: "u1",
-      config: { name: "主板单元", max_holdings: 5, max_single_position_pct: null },
+      config: { name: "主板单元", max_holdings: 5, max_single_position_pct: null, max_total_position_pct: "1", default_trading_mode: "allow_all", default_total_position_pct: null },
       archived: false,
       cash: "100000",
       reserved_cash: "0",
       environment: "live",
-      submission_paused: false,
+      effective_trading_mode: "allow_all", effective_total_position_pct: "1", risk_constraints: [],
       occupied_holding_quota: 1,
       blockers: [],
     },
@@ -2945,23 +2945,23 @@ it("同轮实盘与模拟混合买入时在节点总览与抽屉明细分别显�
     units: [
       {
         unit_id: "u-live",
-        config: { name: "实盘主仓", max_holdings: 2, max_single_position_pct: null },
+        config: { name: "实盘主仓", max_holdings: 2, max_single_position_pct: null, max_total_position_pct: "1", default_trading_mode: "allow_all", default_total_position_pct: null },
         archived: false,
         cash: "10000",
         reserved_cash: "0",
         environment: "live",
-        submission_paused: false,
+        effective_trading_mode: "allow_all", effective_total_position_pct: "1", risk_constraints: [],
         occupied_holding_quota: 0,
         blockers: [],
       },
       {
         unit_id: "u-sim",
-        config: { name: "模拟对照", max_holdings: 2, max_single_position_pct: null },
+        config: { name: "模拟对照", max_holdings: 2, max_single_position_pct: null, max_total_position_pct: "1", default_trading_mode: "allow_all", default_total_position_pct: null },
         archived: false,
         cash: "20000",
         reserved_cash: "0",
         environment: "simulated",
-        submission_paused: false,
+        effective_trading_mode: "allow_all", effective_total_position_pct: "1", risk_constraints: [],
         occupied_holding_quota: 0,
         blockers: [],
       },
@@ -3251,12 +3251,12 @@ it("未选轮次时点击任意非入口节点打开只读节点检视栏，高�
   };
   const unit: NodeCatalog["units"][number] = {
     unit_id: "u-main",
-    config: { name: "实盘主仓", max_holdings: 4, max_single_position_pct: "0.3" },
+    config: { name: "实盘主仓", max_holdings: 4, max_single_position_pct: "0.3", max_total_position_pct: "1", default_trading_mode: "allow_all", default_total_position_pct: null },
     archived: false,
     cash: "100000.00",
     reserved_cash: "20000.00",
     environment: "live",
-    submission_paused: false,
+    effective_trading_mode: "allow_all", effective_total_position_pct: "1", risk_constraints: [],
     occupied_holding_quota: 2,
     blockers: [],
   };
