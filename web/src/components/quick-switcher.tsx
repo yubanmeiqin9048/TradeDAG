@@ -51,7 +51,13 @@ type PaletteItem =
   | { kind: "workflow"; workflow: Workflow }
   | { kind: "page"; page: PageTarget };
 
-export function QuickSwitcher({ compact = false }: { compact?: boolean }) {
+export function QuickSwitcher({
+  compact = false,
+  headless = false,
+}: {
+  compact?: boolean;
+  headless?: boolean;
+}) {
   const navigate = useNavigate();
   const workflowId = useMatch({ from: "/workflows/$workflowId", shouldThrow: false })?.params.workflowId;
   const [open, setOpen] = useState(false);
@@ -167,11 +173,11 @@ export function QuickSwitcher({ compact = false }: { compact?: boolean }) {
 
   return (
     <>
-      {compact ? (
+      {!headless && (compact ? (
         <Tip content="快速切换工作流与页面（Ctrl+K）">{trigger}</Tip>
       ) : (
         trigger
-      )}
+      ))}
 
       <Dialog
         open={open}

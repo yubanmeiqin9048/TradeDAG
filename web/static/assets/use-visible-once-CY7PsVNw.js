@@ -1,0 +1,1 @@
+import{r as n}from"./react-D0BCrXU_.js";function f(){const[e,i]=n.useState(()=>typeof IntersectionObserver>"u");return{ref:n.useCallback(r=>{if(!r||e)return;let s=!0;const t=new IntersectionObserver(o=>{s&&o.some(c=>c.isIntersecting)&&i(!0)});return t.observe(r),()=>{s=!1,t.disconnect()}},[e]),visible:e}}export{f as u};

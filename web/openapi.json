@@ -16620,6 +16620,24 @@
         "title": "AllocationView",
         "description": "预览身份只允许确认一次；确认须重验账户事实和预占。"
       },
+      "AnnotationColor": {
+        "type": "string",
+        "enum": [
+          "neutral",
+          "indigo",
+          "amber",
+          "red",
+          "sky",
+          "emerald"
+        ]
+      },
+      "AnnotationKind": {
+        "type": "string",
+        "enum": [
+          "group",
+          "note"
+        ]
+      },
       "AuctionResult": {
         "properties": {
           "security": {
@@ -17451,6 +17469,70 @@
           "inherit",
           "fixed"
         ]
+      },
+      "CanvasAnnotation": {
+        "properties": {
+          "annotation_id": {
+            "type": "string",
+            "title": "Annotation Id",
+            "description": "画布注释或分组框稳定标识"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/AnnotationKind",
+            "description": "注释类型：group 分组框、note 便签"
+          },
+          "x": {
+            "type": "number",
+            "title": "X",
+            "description": "画布世界坐标 X"
+          },
+          "y": {
+            "type": "number",
+            "title": "Y",
+            "description": "画布世界坐标 Y"
+          },
+          "width": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Width",
+            "description": "画布世界宽度"
+          },
+          "height": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Height",
+            "description": "画布世界高度"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "分组标题或便签抬头",
+            "default": ""
+          },
+          "body": {
+            "type": "string",
+            "title": "Body",
+            "description": "便签或分组补充说明",
+            "default": ""
+          },
+          "color": {
+            "$ref": "#/components/schemas/AnnotationColor",
+            "description": "轻语义色标",
+            "default": "neutral"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "annotation_id",
+          "kind",
+          "x",
+          "y",
+          "width",
+          "height"
+        ],
+        "title": "CanvasAnnotation",
+        "description": "画布分组框或便签注释；仅用于编排分组与说明，不参与工作流执行。"
       },
       "CapabilitySummaryView": {
         "properties": {
@@ -21297,6 +21379,15 @@
             },
             "type": "array",
             "title": "Edges"
+          },
+          "annotations": {
+            "items": {
+              "$ref": "#/components/schemas/CanvasAnnotation"
+            },
+            "type": "array",
+            "title": "Annotations",
+            "description": "画布分组框与便签注释；仅用于编排展示，不参与执行",
+            "default": []
           }
         },
         "additionalProperties": false,
@@ -21306,7 +21397,7 @@
           "edges"
         ],
         "title": "Graph",
-        "description": "整图保存的节点与连接。启动和数据连接有各自的目标约束。"
+        "description": "整图保存的节点、连接与可选画布注释。启动和数据连接有各自的目标约束，注释不参与执行。"
       },
       "Graph-Output": {
         "properties": {
@@ -21323,6 +21414,15 @@
             },
             "type": "array",
             "title": "Edges"
+          },
+          "annotations": {
+            "items": {
+              "$ref": "#/components/schemas/CanvasAnnotation"
+            },
+            "type": "array",
+            "title": "Annotations",
+            "description": "画布分组框与便签注释；仅用于编排展示，不参与执行",
+            "default": []
           }
         },
         "additionalProperties": false,
@@ -21332,7 +21432,7 @@
           "edges"
         ],
         "title": "Graph",
-        "description": "整图保存的节点与连接。启动和数据连接有各自的目标约束。"
+        "description": "整图保存的节点、连接与可选画布注释。启动和数据连接有各自的目标约束，注释不参与执行。"
       },
       "GraphInspection": {
         "properties": {

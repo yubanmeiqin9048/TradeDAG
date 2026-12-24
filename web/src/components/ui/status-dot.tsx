@@ -1,45 +1,29 @@
 /**
- * 状态指示原语：ok 态渲染 Linear 风格实心靛蓝圆白勾，其余语义（live/warn/fail/mute）渲染圆点。
+ * 状态指示原语（暗座舱注意力分层）：
+ * - live：实心靛蓝圆点（进行中 / 实时活跃）
+ * - warn：实心琥珀圆点（需关注 / 结果未知 / 受限）
+ * - fail：实心警戒红圆点（失败 / 阻断 / 拒单）
+ * - ok：静默中性石墨圆点（正常基线 / 可用 / 已通过 / 已完成，不抢交互主色）
+ * - mute：空心浅灰圆环（未启用 / 空闲 / 未核验 / 已归档）
  */
 import type { Tone } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
-const DOT_BG: Record<Exclude<Tone, "ok">, string> = {
+const DOT_TONE: Record<Tone, string> = {
   live: "bg-info",
   warn: "bg-warn",
   fail: "bg-destructive",
-  mute: "bg-faint",
+  ok: "bg-hint",
+  mute: "border-[1.5px] border-faint bg-transparent",
 };
 
 const DOT_RING: Record<Tone, string> = {
-  live: "ring-3 ring-border-soft",
-  ok: "ring-3 ring-ok/15",
-  warn: "ring-3 ring-border-soft",
+  live: "ring-3 ring-info/20",
+  warn: "ring-3 ring-warn/20",
   fail: "ring-3 ring-destructive/20",
+  ok: "",
   mute: "",
 };
-
-/** Linear 风格实心圆白勾，供 StatusDot 与 Badge 的 ok 完成/正常态共用。 */
-export function OkCheckMark({ className }: { className?: string }) {
-  return (
-    <svg
-      aria-hidden
-      data-status-indicator="ok-check"
-      viewBox="0 0 16 16"
-      fill="none"
-      className={cn("flex-none rounded-full text-ok", className)}
-    >
-      <circle cx="8" cy="8" r="8" fill="currentColor" />
-      <path
-        d="M4.8 8.3L7 10.5L11.4 5.9"
-        stroke="var(--primary-foreground)"
-        strokeWidth="1.9"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
 
 export function StatusDot({
   tone,
@@ -54,25 +38,14 @@ export function StatusDot({
   pulse?: boolean;
   className?: string;
 }) {
-  if (tone === "ok") {
-    return (
-      <OkCheckMark
-        className={cn(
-          size === "md" ? "size-3.5" : "size-3",
-          ring && DOT_RING.ok,
-          pulse && "animate-pulse",
-          className,
-        )}
-      />
-    );
-  }
   return (
     <i
       aria-hidden
+      data-status-tone={tone}
       className={cn(
         "flex-none rounded-full",
         size === "md" ? "size-2" : "size-1.5",
-        DOT_BG[tone],
+        DOT_TONE[tone],
         ring && DOT_RING[tone],
         pulse && "animate-pulse",
         className,

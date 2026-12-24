@@ -53,10 +53,30 @@ function blockingGuidanceFor(capability: CapabilitySummaryView): string | null {
 function CheckRow({ label, check }: { label: string; check: TerminalCheckView }) {
   const [stateLabel, tone] = CHECK_LABELS[check.state];
   return (
-    <div className="flex flex-col gap-0.5 rounded-md border border-border-soft/80 bg-card/60 px-2 py-1.5">
+    <div
+      className={cn(
+        "flex flex-col gap-0.5 rounded-md border px-2 py-1.5",
+        tone === "fail"
+          ? "border-fail-border bg-fail-surface/65"
+          : tone === "warn"
+            ? "border-warn-border bg-warn-surface/65"
+            : "border-border-soft/80 bg-card/60",
+      )}
+    >
       <div className="flex items-center justify-between gap-2 text-2xs">
         <span className="text-muted-foreground">{label}</span>
-        <span className={cn("inline-flex items-center gap-1 font-medium", tone === "fail" ? "text-fail-fg" : "text-foreground")}>
+        <span
+          className={cn(
+            "inline-flex items-center gap-1.5 font-medium",
+            tone === "fail"
+              ? "text-fail-fg"
+              : tone === "warn"
+                ? "text-warn-fg"
+                : tone === "mute"
+                  ? "text-muted-foreground"
+                  : "text-body",
+          )}
+        >
           <StatusDot tone={tone} />
           {stateLabel}
         </span>

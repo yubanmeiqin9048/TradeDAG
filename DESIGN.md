@@ -22,9 +22,13 @@ colors:
   ok-fg: "#4b56c0"
   warn: "#c86d0c"
   warn-fg: "#9a4d09"
+  warn-surface: "#fdf6ed"
+  warn-border: "#f2d9b8"
   destructive: "#d13438"
   destructive-foreground: "#ffffff"
   fail-fg: "#b02227"
+  fail-surface: "#fdf2f2"
+  fail-border: "#f4cfd1"
   background: "#f9f9fa"
   sidebar: "#efeff0"
   sidebar-inset: "#e1e1e2"
@@ -66,7 +70,11 @@ colors:
   dark-loss: "#30a46c"
   dark-ok: "#6e79e8"
   dark-warn: "#e59326"
+  dark-warn-surface: "#2a231b"
+  dark-warn-border: "#4a3822"
   dark-destructive: "#e5484d"
+  dark-fail-surface: "#2c1d22"
+  dark-fail-border: "#4f2a31"
 typography:
   headline:
     fontFamily: "Geist, PingFang SC, Microsoft YaHei UI, Noto Sans SC, system-ui, sans-serif"
@@ -196,9 +204,9 @@ TradeDAG 采用无色系骨架、微浮内嵌画布与单一克制交互强调�
 - **A 股盈亏涨跌色** (`--gain` / `--gain-fg` 红盈；`--loss` / `--loss-fg` 绿亏): 专用于总览绩效盈亏、收益曲线、回撤数值与胜率分布条，与买卖方向彻底解耦。
 
 ### Tertiary
-- **完成/正常靛蓝** (`--ok` / `--ok-fg`): 与主控同源的 Linear 靛蓝（浅 `#5e6ad2` / 深 `#6e79e8`），与 A 股亏损绿（`--loss`）彻底解耦，确保全站非亏损场景零绿色；`StatusDot` 与 `Badge` 在 `ok` 态渲染实心靛蓝圆白勾，与进行中圆点靠形状明确区分；刷新与复制成功等瞬时反馈复用浅靛蓝确认。
-- **警示琥珀** (`--warn` / `--warn-fg`): `commit_unknown` 结果未知、服务受限、待补证据、常规倒计时与「模拟」圆点。
-- **危险红** (`--destructive` / `--destructive-foreground` / `--fail-fg`): 撤单/取消/归档高危按钮、待确认红点计数与紧迫倒计时（≤15s）。
+- **正常静默基线** (`ok` / `mute` 中性灰阶，瞬时回执用 `--ok` / `--ok-fg`): 遵循暗座舱（Dark Cockpit）注意力分层原则，全站非亏损场景零绿色，且常规正常/可用/已通过/已完成态不点亮高饱和主色、不加小圆钩——`StatusDot` 在 `ok` 态使用安静的中性石墨圆点（`--hint`）、`mute` 态使用空心浅灰圆环（`--faint`），`Badge` 在 `ok` / `mute` 态呈无点无勾的中性胶囊，把靛蓝实心主控彻底还给交互控件与实时进行中状态；仅复制/刷新/保存等瞬时确认复用浅靛蓝反馈。
+- **警示琥珀** (`--warn` / `--warn-fg` / `--warn-surface` / `--warn-border`): `commit_unknown` 结果未知、服务受限、待补证据、常规倒计时与「模拟」圆点；`Badge` 使用极淡琥珀底色 + 细边 + 深琥珀字（无圆点），在静默基线上瞬间可扫读。
+- **危险红** (`--destructive` / `--destructive-foreground` / `--fail-fg` / `--fail-surface` / `--fail-border`): 撤单/取消/归档高危按钮、待确认红点计数、紧迫倒计时（≤15s）与失败/阻断/拒单态；`Badge` 使用极淡红底 + 细边 + 深红字（无圆点）。
 - **公式语法色** (`--syntax-*`): 仅用于公式编辑器词法高亮。
 
 ### Neutral
@@ -209,7 +217,7 @@ TradeDAG 采用无色系骨架、微浮内嵌画布与单一克制交互强调�
 - **发丝边框** (`--border` / `--border-soft` / `--input` / `--slot`): 细腻冷灰/靛灰线，层次清晰不喧宾夺主。
 
 ### Named Rules
-**The Achromatic Chrome Rule.** 导航、主按钮、分段切换与普通选中态一律使用中性黑白灰阶，交互激活态（开关、复选框、聚焦环）与健康/完成对勾采用单一克制靛蓝强调色；绿色严格专留给 A 股亏损（`--loss`），高饱和色彩留给买卖方向、盈亏与真正的警示/失败状态。
+**The Achromatic Chrome Rule.** 导航、分段切换、普通选中态与正常/完成基线（`ok`）一律遵循暗座舱无色系灰阶，不加亮色圆钩；单一克制靛蓝强调色专留给稀缺主按钮、激活态交互控件（开关、复选框、聚焦环）与实时进行中/实盘圆点；绿色严格专留给 A 股亏损（`--loss`），淡底语义胶囊留给真正的警示（`warn`）与失败（`fail`）状态。
 
 **The Semantic Token Only Rule.** 组件层只引用语义令牌，不得硬编码十六进制色值或 `white/`、`black/` 透明叠加。
 
@@ -250,7 +258,7 @@ TradeDAG 采用无色系骨架、微浮内嵌画布与单一克制交互强调�
 - **总览（默认首页 `#/`）**：单列纵向，`16px` 间距：筛选条（环境 + 时间范围 + 4 项脉搏 + 刷新）→ 5 项 KPI 卡（`2`/`3`/`5` 列发丝分隔）→ `xl:12` 栅格（左 `8` 列收益曲线/每日盈亏，右 `4` 列风险清单）→ 分段明细卡（历史买入 / 每笔平仓 / 单元与标的归因，柔和表头、数字右对齐）。
 - **盘中执行**：无外框套卡；左栏 `4` 格概览带（窄屏 `2×2`）+ 筛选条 + 高密度队列表（最小宽 `728px`）；右栏 `--inset` 井位上的 `424px` 票据详情卡（`≤1024px` 转 `min(420px, 92vw)` 抽屉）。
 - **委托与成交**：原单与核对为 `332px` 列表 + 详情双栏（`lg` 以下堆叠），详情底部 `xl` 两列展示成交与证据/模拟撮合；成交记录为整页表格卡（环境筛选、搜索、每页 `50` 条分页）。
-- **策略**：工作流运行态/编辑态共用 `48px` 工作室顶栏（左侧内嵌快切条与许可徽标）；运行态全出血画布 + `372px` 检视栏（`<1280px` 转 `min(380px, 92vw)` 抽屉）+ 上下文条/结果条；编辑态节点面板 | 画布 | `384px` 检查器三栏。公式库 `316px` 列表 + 编辑区双栏，宽屏底部试算与引用按 `1.35fr / 1fr` 并排。
+- **策略**：工作流采用「列表总览页（`#/workflows`）+ 沉浸式全屏工作室（`#/workflows/$workflowId`）」两层结构。进入工作室自动隐藏外层导航侧栏与全局顶栏，保留 `48px` 单层工作室顶栏（左侧「列表」返回与轻量工作流快切、居中 **`编排` | `运行记录`** 双切页、右侧触发入口抽屉与发布／试运行控制）；画布基于 React Flow，采用宽节点卡片（`240–300px`）、两行结构化摘要、克制语义图标底色、分组框／便签注释与连线中点漏斗计数，双击节点可展开「输入 | 配置 | 输出」三栏调试视窗；`运行记录` 采用左侧常驻 `276–296px` 轮次列表 + 右侧同构画布回放。公式库 `316px` 列表 + 编辑区双栏，宽屏底部试算与引用按 `1.35fr / 1fr` 并排。
 - **账户账本与设置**：账本顶部 `1.15fr / 1.35fr` 双口径概览条，下方切页为交易单元（`316px` 列表 + 详情）、未分配资产、交易费率；设置「插件管理」宽屏 `11fr / 13fr` 双栏（最大宽 `1520px`），窄屏单栏。
 - **全局浮层**：`Ctrl+K` 面板顶部偏移 `18%`、最大宽 `512px`；速览抽屉 `min(480px, 92vw)`；详情抽屉 `min(420–780px, 92vw)`。
 
@@ -292,8 +300,8 @@ TradeDAG 采用无色系骨架、微浮内嵌画布与单一克制交互强调�
 Base UI `Button` + `pending`（自动禁用、`aria-busy` 与旋转图标）与四档高度 `lg` 36 / `md` 32 / `sm` 28 / `icon` 28×28；按压 `active:translate-y-[0.5px] active:scale-[0.98]`。Primary：墨黑实底（深色柔白）+ 反色文字，悬停 `--primary-hover`、按下 `--primary-edge`；Secondary：卡面 + 发丝边框，悬停 `--accent`；Ghost：透明无边框，悬停 `--accent`；Danger：危险红实底 + 纯白文字，仅用于高危确认。
 
 ### Badges, Dots & Environment Pills
-- Badge（`h-5`、`8px` 圆角）：五类语义均中性底 + 正文色（`ok` 用 `--inset`，其余 `--muted`，`mute` 弱化文字），`live`/`warn`/`fail` 默认前置 `5px` 语义圆点，`ok` 开启 `dot` 时前置 `11px` Linear 实心靛蓝圆白勾。
-- StatusDot（`ok` 为 `12px`/`14px` 实心靛蓝圆白勾，其余为 `6px`/`8px` 全圆角圆点）：五类语义状态指示，支持 `ring` 与 `pulse`，通过「对勾 vs 圆点」区分完成/就绪态与进行中/警示/失败态。
+- Badge（`h-5`、`8px` 圆角）：正交三态视觉语法——`ok` / `mute` 为静默中性胶囊（`ok` 用 `--inset` + `--body`，`mute` 用 `--muted` + `--muted-foreground`，均无点无勾）；`live` 为中性胶囊前置 `5px` 靛蓝圆点（仅进行中/实时态使用圆点）；`warn` 与 `fail` 为极淡语义底色 + 细边 + 深语义文字（`--warn-surface`/`--warn-border`/`--warn-fg` 与 `--fail-surface`/`--fail-border`/`--fail-fg`，无圆点）。
+- StatusDot（统一 `6px`/`8px` 全圆角圆点，无对勾）：`live` 实心靛蓝、`warn` 实心琥珀、`fail` 实心红、`ok` 静默中性石墨实点（`--hint`）、`mute` 空心浅灰圆环（`--faint`）；顶栏 `SystemPulse` 在健康常态以低调单色 `Activity` 图标呈现，仅受限或异常时切换淡琥珀/淡红胶囊。
 - EnvironmentPill（`18px` 高、`4px` 圆角）：`--muted` 底 + 发丝边框，前置 `6px` 圆点（实盘 `--info`，模拟 `--warn`），`full` 显示「实盘交易/模拟交易」。
 - CountBadge：`18px` 等宽计数微丸（`--muted` 底）。
 
@@ -314,7 +322,7 @@ Switch（`28×16px`/`36×20px` 药丸）与 Checkbox（`16×16px`、`4px` 圆角
 - **Overview KPI & P&L Chart**：KPI 卡 5 列发丝分隔，小标题 → `20px` 等宽大数 → 淡色明细；胜率含红盈绿亏细进度条。图表为自绘 SVG（`680×224`），`--border-soft` 网格、`10px` 等宽刻度；累计模式 `2px` 语义色折线 + `16%→1%` 面积渐变，每日模式语义色圆角柱（`2px`，非激活 72%）；顶部 `--inset/45` 读数条随悬停/点选同步日期、当日盈亏、累计收益、回撤、笔数与费用。风险清单为 `dl` 发丝行，缺失浮盈显示 `warn` 徽标与原因；明细表格 `--inset/60` 表头 + 右对齐等宽数字。
 - **Quick Peek Drawer**：右侧 `min(480px, 92vw)` 抽屉，头部状态徽标、环境胶囊、可复制编号与「完整页面」；内容分委托参数、追溯链路、状态与进度、关联对象、资金与名额，置于 `--inset/50` 井位块或卡片；底部吸底主按钮；无 Provider 时降级为带来源参数的普通链接。
 - **Execution Ticket (`PlanDetail`)**：`--inset` 井位中的 `14px` 微浮票据卡；顶部状态、环境、编号、名称+等宽代码与倒计时；中部发丝三栏价/量/费井、规则、资源与身份链；底部吸底墨黑主确认按钮（文案写明环境与方向）。
-- **Docked Graph Studio**：`48px` 顶栏内嵌快切条；画布节点 `14px` 圆角浮卡 + `--node-shadow` + `KindIcon`，选中中性微环、校验错误柔和红环；右侧检视栏与底部结果条以发丝分隔。
+- **Immersive Workflow Studio (`React Flow`)**：自动隐藏外层导航壳的全屏工作室；单层 `48px` 顶栏内嵌「列表」返回、轻量工作流快切与 **`编排` | `运行记录`** 双切页；画布节点为 `240–300px` 宽圆角浮卡 + 两行结构化摘要 + `--node-shadow` + 轻语义 `KindIcon`（无单侧色条）；支持分组框／便签注释、数据连线中点漏斗计数胶囊、`/` 快捷搜索节点面板、顶栏紧凑试运行分体按钮，以及双击节点唤起的「输入 | 配置 | 输出」三栏调试视窗。
 - **Formula Editor**：透明 `textarea` 叠加着色层，共用字体/行高/内边距；`--syntax-*` 仅用于词法高亮，错误 `--destructive`、警告 `--warn`。
 
 ## Do's and Don'ts

@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { createRootRoute, createRoute, createRouter, Link, Outlet, useMatches, type RouterHistory } from "@tanstack/react-router";
+import { createRootRoute, createRoute, createRouter, Link, Outlet, useMatch, useMatches, type RouterHistory } from "@tanstack/react-router";
 import { lazy, Suspense } from "react";
 
 import { QuickPeekProvider } from "@/components/quick-peek";
@@ -62,6 +62,7 @@ const pendingRun = createRoute({ getParentRoute: () => pending, path: "runs/$run
 const order = createRoute({ getParentRoute: () => execution, path: "orders/$orderId" });
 const workflow = createRoute({ getParentRoute: () => workflows, path: "$workflowId" });
 const workflowEdit = createRoute({ getParentRoute: () => workflow, path: "edit" });
+const workflowRuns = createRoute({ getParentRoute: () => workflow, path: "runs" });
 const workflowRun = createRoute({ getParentRoute: () => workflow, path: "runs/$runId" });
 const formula = createRoute({ getParentRoute: () => formulas, path: "$formulaId" });
 const unit = createRoute({ getParentRoute: () => units, path: "$unitId" });
@@ -75,7 +76,7 @@ const routeTree = root.addChildren([
   pending.addChildren([pendingPlan, pendingOrder, pendingRun]),
   execution.addChildren([order]),
   fills,
-  workflows.addChildren([workflow.addChildren([workflowEdit, workflowRun])]),
+  workflows.addChildren([workflow.addChildren([workflowEdit, workflowRuns, workflowRun])]),
   watchlists,
   formulas.addChildren([formula]),
   units.addChildren([unit, unassigned, fees]),
@@ -96,6 +97,7 @@ function Workbench() {
   const page = useMatches({ select: matches => matches[1]?.staticData.page ?? "overview" });
   const active = useMatches({ select: matches => matches.at(-1)?.staticData.tab }) ?? page;
   const workspace = workspaces[page];
+  const isWorkflowStudio = Boolean(useMatch({ from: "/workflows/$workflowId", shouldThrow: false }));
   const { from } = root.useSearch();
   const workspaceTabs = workspace === "ledger" || workspace === "orders" || workspace === "settings"
     ? tabs[workspace].map(tab => ({ ...tab, active: tab.id === active })) : undefined;
@@ -105,7 +107,7 @@ function Workbench() {
       <LiveProvider>
         <UnsavedGuardProvider>
           <QuickPeekProvider>
-            <Shell route={page} tabs={workspaceTabs} from={from}>
+            <Shell route={page} tabs={workspaceTabs} from={from} immersive={isWorkflowStudio}>
               {catalogQuery.isPending ? (
                 <div role="status" className="p-6">正在加载工作台目录…</div>
               ) : (

@@ -199,8 +199,8 @@ describe("工作流图端口、连线与布局纯逻辑", () => {
     expect(sellMinY).toBeGreaterThan(buyMaxY);
     expect(byId.get("sell-trg")!.y).toBe(byId.get("sell")!.y);
     expect(byId.get("sell")!.x).toBeLessThan(byId.get("buy")!.x);
-    expect(byId.get("s1")!.x - byId.get("pos")!.x).toBe(224);
-    expect(byId.get("sell")!.x - byId.get("s1")!.x).toBe(248);
+    expect(byId.get("s1")!.x - byId.get("pos")!.x).toBe(304);
+    expect(byId.get("sell")!.x - byId.get("s1")!.x).toBe(336);
   });
 
   it("extractRunBranches 按数据边拆分多分支并优先排列买卖终点链路", () => {

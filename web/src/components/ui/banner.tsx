@@ -13,7 +13,7 @@ const TONE_CLASS: Record<BannerTone, string> = {
   info: "border-border-soft bg-inset text-body [&_svg.banner-icon]:text-info",
   warn: "border-border-soft bg-inset text-body [&_svg.banner-icon]:text-warn",
   fail: "border-border-soft bg-inset text-body [&_svg.banner-icon]:text-destructive",
-  ok: "border-border-soft bg-inset text-body [&_svg.banner-icon]:text-ok",
+  ok: "border-border-soft bg-inset text-body [&_svg.banner-icon]:text-muted-foreground",
   mute: "border-border-soft bg-inset text-muted-foreground [&_svg.banner-icon]:text-faint",
 };
 

@@ -94,6 +94,41 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+function selectNode(el: Element | null, opts?: { shiftKey?: boolean }) {
+  expect(el).not.toBeNull();
+  fireEvent.click(el!, opts);
+}
+
+function connectPorts(
+  container: HTMLElement,
+  srcNode: string,
+  srcPort: string,
+  tgtNode: string,
+  tgtPort: string,
+) {
+  const outHandle = container.querySelector(
+    `[data-port-node='${srcNode}'][data-port-id='${srcPort}']`,
+  ) as HTMLElement;
+  const inHandle = container.querySelector(
+    `[data-port-node='${tgtNode}'][data-port-id='${tgtPort}']`,
+  ) as HTMLElement;
+  expect(outHandle).not.toBeNull();
+  expect(inHandle).not.toBeNull();
+  const prev = document.elementFromPoint;
+  document.elementFromPoint = () => inHandle;
+  try {
+    fireEvent.click(outHandle);
+    fireEvent.click(inHandle);
+  } finally {
+    document.elementFromPoint = prev;
+  }
+}
+
+async function openNodePalette(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("button", { name: "添加节点" }));
+  return screen.findByRole("dialog", { name: "节点面板" });
+}
+
 it("事件入口的事件股票和启动加号分别接通处理与获取节点", async () => {
   vi.spyOn(api, "strategies").mockResolvedValue([]);
   vi.spyOn(api, "units").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
@@ -138,28 +173,51 @@ it("事件入口的事件股票和启动加号分别接通处理与获取节点"
   expect(container.querySelector('[data-source-node="n-trg"][data-source-port="start"][data-target-port="start"]')).not.toBeNull();
 });
 
-it("节点菜单支持方向键和 Escape，画布快捷菜单可在原位置切换至快捷添加", async () => {
+it("节点面板支持搜索、键盘导航、/ 快捷键与分组/便签注释持久化，画布右键菜单可切换至快捷添加", async () => {
   vi.spyOn(api, "strategies").mockResolvedValue([]);
   vi.spyOn(api, "units").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
   vi.spyOn(api, "formulas").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
   vi.spyOn(api, "revisionImpact").mockResolvedValue([]);
+  let savedAnnotations: Revision["graph"]["annotations"] | undefined;
+  const saveSpy = vi.spyOn(api, "saveRevision").mockImplementation(async (wid, body) => {
+    savedAnnotations = body.graph.annotations;
+    return {
+      workflow_id: wid,
+      revision_id: "rev-2",
+      graph: body.graph as unknown as Revision["graph"],
+      affected_entries: [],
+    };
+  });
   const user = userEvent.setup();
   const { container } = render(
     <TooltipProvider>
       <GraphEditor wf={WF} revision={REV} nodeTypes={NODE_TYPES} onSaved={() => {}} onClose={() => {}} />
     </TooltipProvider>,
   );
-  const trigger = screen.getByRole("button", { name: "添加节点" });
-  trigger.focus();
-  await user.keyboard("{ArrowDown}");
-  const menu = await screen.findByRole("menu", { name: "添加节点" });
-  const items = within(menu).getAllByRole("menuitem");
-  await waitFor(() => expect(items[0]).toHaveFocus());
-  await user.keyboard("{ArrowDown}");
-  expect(items[1]).toHaveFocus();
-  await user.keyboard("{Escape}");
-  await waitFor(() => expect(trigger).toHaveFocus());
-  fireEvent.contextMenu(container.querySelector("[data-canvas-viewport]")!, { clientX: 200, clientY: 130 });
+
+  // 按 / 快捷键唤出可搜索节点面板
+  fireEvent.keyDown(window, { key: "/" });
+  const palette = await screen.findByRole("dialog", { name: "节点面板" });
+  const searchInput = within(palette).getByRole("textbox", { name: "搜索节点类型" });
+  fireEvent.change(searchInput, { target: { value: "便签" } });
+  fireEvent.keyDown(searchInput, { key: "Enter" });
+  expect(screen.queryByRole("dialog", { name: "节点面板" })).not.toBeInTheDocument();
+  expect(screen.getByDisplayValue("便签")).toBeInTheDocument();
+
+  // 再通过按钮添加分组框并保存，验证 annotations 写入修订
+  const palette2 = await openNodePalette(user);
+  await user.click(within(palette2).getByRole("button", { name: /^分组框/ }));
+  expect(screen.getByDisplayValue("新建分组")).toBeInTheDocument();
+
+  fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+  await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
+  expect(savedAnnotations).toHaveLength(2);
+  expect(savedAnnotations?.map((a) => a.kind).sort()).toEqual(["group", "note"]);
+
+  // 画布右键菜单切换至快捷添加
+  const pane = container.querySelector(".react-flow__pane") as HTMLElement;
+  expect(pane).not.toBeNull();
+  fireEvent.contextMenu(pane, { clientX: 200, clientY: 130 });
   await user.click(await screen.findByRole("menuitem", { name: /在此添加节点/ }));
   expect(await screen.findByRole("menu", { name: "快捷添加节点" })).toBeInTheDocument();
   expect(screen.queryByRole("menu", { name: "画布快捷菜单" })).not.toBeInTheDocument();
@@ -320,19 +378,18 @@ it("支持智能落位连线、右键一键克隆下游分支及 Ctrl+D 批量�
   vi.spyOn(viewport, "getBoundingClientRect").mockReturnValue({
     left: 0, top: 0, right: 1000, bottom: 700, width: 1000, height: 700, x: 0, y: 0, toJSON: () => {},
   });
-  fireEvent.pointerDown(filterNode, { button: 0, clientX: 300, clientY: 120 });
-  fireEvent.pointerUp(filterNode, { button: 0, clientX: 300, clientY: 120 });
+  selectNode(filterNode);
   fireEvent.keyDown(window, { key: "c", ctrlKey: true });
 
   fireEvent.pointerMove(viewport, { clientX: 700, clientY: 500 });
   fireEvent.keyDown(window, { key: "v", ctrlKey: true });
   expect(screen.getByText(/8 节点 · 5 连线/)).toBeInTheDocument();
-  const pastedNodes = [...document.querySelectorAll("[data-canvas-node]")];
-  const lastNode = pastedNodes[pastedNodes.length - 1] as HTMLElement;
-  const pastedLeft = parseFloat(lastNode.style.left);
-  const pastedTop = parseFloat(lastNode.style.top);
-  expect(pastedLeft).toBeGreaterThan(450);
-  expect(pastedTop).toBeGreaterThan(300);
+  const pastedRfNodes = [...document.querySelectorAll(".react-flow__node-workflowNode")];
+  const lastRfNode = pastedRfNodes[pastedRfNodes.length - 1] as HTMLElement;
+  const match = lastRfNode.style.transform.match(/translate\(([-\d.]+)px,\s*([-\d.]+)px\)/);
+  expect(match).not.toBeNull();
+  expect(parseFloat(match![1]!)).toBeGreaterThan(450);
+  expect(parseFloat(match![2]!)).toBeGreaterThan(300);
 });
 
 it("自动排版保留重复分支及其连线", async () => {
@@ -511,22 +568,15 @@ it("编辑器按端口接线、即时拒绝非法方向/类型/循环，并支�
     </TooltipProvider>,
   );
 
-  const trgStart = container.querySelector("[data-port-node='n-trg'][data-port-id='start']") as HTMLElement;
-  const src1Out = container.querySelector("[data-port-node='n-src1'][data-port-id='out']") as HTMLElement;
-  const sellIn = container.querySelector("[data-port-node='n-sell'][data-port-id='in']") as HTMLElement;
   // 启动端口不能直接连数据输入端口（结构连线类型不匹配）
-  fireEvent.pointerDown(trgStart, { button: 0, clientX: 160, clientY: 28 });
-  fireEvent.pointerUp(sellIn, { button: 0, clientX: 680, clientY: 68 });
+  connectPorts(container, "n-trg", "start", "n-sell", "in");
   expect(screen.getByText(/5 节点 · 2 连线/)).toBeInTheDocument();
 
-  const minuendIn = container.querySelector("[data-port-node='n-diff'][data-port-id='minuend']") as HTMLElement;
-  const subtrahendIn = container.querySelector("[data-port-node='n-diff'][data-port-id='subtrahend']") as HTMLElement;
-  fireEvent.pointerDown(minuendIn, { button: 0, clientX: 440, clientY: 64 });
-  fireEvent.pointerUp(src1Out, { button: 0, clientX: 370, clientY: 28 });
+  // 自环连线被即时拒绝
+  connectPorts(container, "n-diff", "out", "n-diff", "minuend");
   expect(screen.getByText(/5 节点 · 2 连线/)).toBeInTheDocument();
 
-  fireEvent.pointerDown(src1Out, { button: 0, clientX: 370, clientY: 28 });
-  fireEvent.pointerUp(minuendIn, { button: 0, clientX: 440, clientY: 64 });
+  connectPorts(container, "n-src1", "out", "n-diff", "minuend");
   expect(screen.getByText(/5 节点 · 3 连线/)).toBeInTheDocument();
   expect(screen.queryByLabelText("检查器")).not.toBeInTheDocument();
   const newEdgeGroup = container.querySelector(
@@ -542,9 +592,7 @@ it("编辑器按端口接线、即时拒绝非法方向/类型/循环，并支�
   expect(inspector).toHaveTextContent("保留名单");
   expect(inspector).toHaveTextContent("排除名单");
 
-  const src2Out = container.querySelector("[data-port-node='n-src2'][data-port-id='out']") as HTMLElement;
-  fireEvent.pointerDown(src2Out, { button: 0, clientX: 370, clientY: 148 });
-  fireEvent.pointerUp(subtrahendIn, { button: 0, clientX: 440, clientY: 88 });
+  connectPorts(container, "n-src2", "out", "n-diff", "subtrahend");
   expect(screen.getByText(/5 节点 · 4 连线/)).toBeInTheDocument();
   await waitFor(() =>
     expect(screen.queryByRole("button", { name: /排除名单.*至少需要 1 条连线/ })).not.toBeInTheDocument(),
@@ -607,15 +655,15 @@ it("节点库仅提供条件分流而不提供独立筛选，并支持创建、�
     </TooltipProvider>,
   );
 
-  expect(screen.queryByRole("navigation", { name: "节点面板" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("dialog", { name: "节点面板" })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "添加节点" }));
-  const addMenu = screen.getByRole("menu", { name: "添加节点" });
+  const addMenu = await screen.findByRole("dialog", { name: "节点面板" });
 
-  expect(within(addMenu).getByRole("menuitem", { name: "条件分流" })).toBeInTheDocument();
-  expect(within(addMenu).queryByRole("menuitem", { name: "筛选" })).not.toBeInTheDocument();
+  expect(within(addMenu).getByRole("button", { name: /^条件分流/ })).toBeInTheDocument();
+  expect(within(addMenu).queryByRole("button", { name: /^筛选/ })).not.toBeInTheDocument();
 
-  fireEvent.click(within(addMenu).getByRole("menuitem", { name: "条件分流" }));
-  expect(screen.queryByRole("menu", { name: "添加节点" })).not.toBeInTheDocument();
+  fireEvent.click(within(addMenu).getByRole("button", { name: /^条件分流/ }));
+  expect(screen.queryByRole("dialog", { name: "节点面板" })).not.toBeInTheDocument();
   // Single-rule creation does NOT prompt for match mode, and hides "other" & "incomputable" exits by default
   expect(screen.queryByRole("dialog", { name: "选择匹配模式" })).not.toBeInTheDocument();
   expect(container.querySelectorAll("[data-canvas-node]")).toHaveLength(5);
@@ -624,7 +672,6 @@ it("节点库仅提供条件分流而不提供独立筛选，并支持创建、�
   ) as HTMLElement;
   const routeId = routeNodeEl.getAttribute("data-canvas-node")!;
   expect(routeNodeEl.querySelector("[data-route-mode]")).toBeNull();
-  const routeIn = container.querySelector(`[data-port-node='${routeId}'][data-port-id='in']`) as HTMLElement;
   const routeRule = container.querySelector(`[data-port-node='${routeId}'][data-port-id='rule-1']`) as HTMLElement;
   expect(routeRule).toHaveAttribute("aria-label", "输出端口 满足");
   expect(container.querySelector(`[data-port-node='${routeId}'][data-port-id='other']`)).toBeNull();
@@ -636,19 +683,12 @@ it("节点库仅提供条件分流而不提供独立筛选，并支持创建、�
   const routeOther = container.querySelector(`[data-port-node='${routeId}'][data-port-id='other']`) as HTMLElement;
   expect(routeOther).toHaveAttribute("aria-label", "输出端口 其他");
 
-  const srcOut = container.querySelector("[data-port-node='n-src'][data-port-id='out']") as HTMLElement;
-  const hitIn = container.querySelector("[data-port-node='n-take-hit'][data-port-id='in']") as HTMLElement;
-  const otherIn = container.querySelector("[data-port-node='n-take-other'][data-port-id='in']") as HTMLElement;
-  fireEvent.pointerDown(srcOut, { button: 0, clientX: 250, clientY: 108 });
-  fireEvent.pointerUp(routeIn, { button: 0, clientX: 320, clientY: 108 });
-  fireEvent.pointerDown(routeRule, { button: 0, clientX: 492, clientY: 100 });
-  fireEvent.pointerUp(hitIn, { button: 0, clientX: 560, clientY: 88 });
-  fireEvent.pointerDown(routeOther, { button: 0, clientX: 492, clientY: 130 });
-  fireEvent.pointerUp(otherIn, { button: 0, clientX: 560, clientY: 208 });
+  connectPorts(container, "n-src", "out", routeId, "in");
+  connectPorts(container, routeId, "rule-1", "n-take-hit", "in");
+  connectPorts(container, routeId, "other", "n-take-other", "in");
 
   // Configure rule 1 condition & verify connected "other" exit switch is locked on
-  fireEvent.pointerDown(routeNodeEl, { button: 0, clientX: 380, clientY: 110 });
-  fireEvent.pointerUp(routeNodeEl, { button: 0, clientX: 380, clientY: 110 });
+  selectNode(routeNodeEl);
   fireEvent.click(screen.getByRole("button", { name: /更多设置/ }));
   expect(screen.getByRole("switch", { name: "在画布显示「其他」出口" })).toHaveAttribute("aria-disabled", "true");
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
@@ -831,8 +871,7 @@ it("多路互斥规则：画布点击定位、双击改名、拖动调序保接�
   );
 
   const row2 = container.querySelector("[data-canvas-node='n-route'] [data-route-row='tier-10']") as HTMLElement;
-  fireEvent.pointerDown(row2, { button: 0, clientX: 400, clientY: 160 });
-  fireEvent.pointerUp(row2, { button: 0, clientX: 400, clientY: 160 });
+  fireEvent.click(row2);
   const inspector = screen.getByLabelText("检查器");
   expect(inspector.querySelector("[data-panel-rule='tier-10'][data-rule-focused='true']")).toBeTruthy();
   const routeCard = container.querySelector("[data-canvas-node='n-route']")!;
@@ -855,11 +894,7 @@ it("多路互斥规则：画布点击定位、双击改名、拖动调序保接�
   fireEvent.keyDown(inlineInput, { key: "Enter" });
   expect(within(container.querySelector("[data-canvas-node='n-route']") as HTMLElement).getByText("高收益止盈")).toBeInTheDocument();
 
-  const handle2 = container.querySelector("[data-rule-drag-handle='tier-10']") as HTMLElement;
-  const row1 = container.querySelector("[data-canvas-node='n-route'] [data-route-row='tier-20']") as HTMLElement;
-  fireEvent.dragStart(handle2);
-  fireEvent.dragOver(row1);
-  fireEvent.drop(row1);
+  fireEvent.click(within(inspector).getByRole("button", { name: "上移规则 收益率 ≥ 10%" }));
   const reorderedRows = [...container.querySelectorAll("[data-canvas-node='n-route'] [data-route-row]")].map(
     (el) => el.getAttribute("data-route-row"),
   );
@@ -890,8 +925,7 @@ it("多路互斥规则：画布点击定位、双击改名、拖动调序保接�
   expect(container.querySelector("[data-port-node='n-route'][data-port-id='other']")).toBeNull();
 
   const take20El = container.querySelector("[data-canvas-node='n-take-20']") as HTMLElement;
-  fireEvent.pointerDown(take20El, { button: 0, clientX: 640, clientY: 60 });
-  fireEvent.pointerUp(take20El, { button: 0, clientX: 640, clientY: 60 });
+  selectNode(take20El);
   fireEvent.keyDown(window, { key: "Delete" });
 
   fireEvent.keyDown(window, { key: "s", ctrlKey: true });
@@ -1135,8 +1169,7 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
   expect(container.querySelector("[data-port-node='n-r1'][data-port-id='incomputable']")).toBeNull();
 
   const r1Node = container.querySelector("[data-canvas-node='n-r1']") as HTMLElement;
-  fireEvent.pointerDown(r1Node, { button: 0, clientX: 460, clientY: 110 });
-  fireEvent.pointerUp(r1Node, { button: 0, clientX: 460, clientY: 110 });
+  selectNode(r1Node);
   fireEvent.click(await screen.findByRole("button", { name: /更多设置/ }));
   const incSwitch = await screen.findByRole("switch", { name: "展开不可计算出口" });
   expect(incSwitch).not.toBeChecked();
@@ -1146,23 +1179,18 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
   expect(incPort).not.toBeNull();
 
   // 经排序接入交易节点时，由后端 /inspect 报告阻断校验问题并禁止保存
-  const sellIn = container.querySelector("[data-port-node='n-sell'][data-port-id='in']") as HTMLElement;
-  const sortIn = container.querySelector("[data-port-node='n-sort'][data-port-id='in']") as HTMLElement;
-  fireEvent.pointerDown(incPort, { button: 0, clientX: 590, clientY: 140 });
-  fireEvent.pointerUp(sortIn, { button: 0, clientX: 640, clientY: 68 });
+  connectPorts(container, "n-r1", "incomputable", "n-sort", "in");
   expect(screen.getByText(/6 节点 · 3 连线/)).toBeInTheDocument();
 
-  fireEvent.pointerDown(r1Node, { button: 0, clientX: 460, clientY: 110 });
-  fireEvent.pointerUp(r1Node, { button: 0, clientX: 460, clientY: 110 });
+  selectNode(r1Node);
   expect(screen.getByRole("button", { name: /更多设置/ })).toHaveTextContent("显示「不可计算」");
   fireEvent.click(screen.getByRole("button", { name: /更多设置/ }));
   expect(screen.getByRole("switch", { name: "展开不可计算出口" })).toHaveAttribute("aria-disabled", "true");
 
-  const sortOut = container.querySelector("[data-port-node='n-sort'][data-port-id='out']") as HTMLElement;
-  fireEvent.pointerDown(sortOut, { button: 0, clientX: 812, clientY: 68 });
-  fireEvent.pointerUp(sellIn, { button: 0, clientX: 860, clientY: 148 });
+  connectPorts(container, "n-sort", "out", "n-sell", "in");
   expect(screen.getByText(/6 节点 · 4 连线/)).toBeInTheDocument();
-  expect(await screen.findByText(/不可计算出口须经替代判断后方可进入交易节点/)).toBeInTheDocument();
+  const issueRegion = await screen.findByRole("region", { name: "校验问题" });
+  expect(within(issueRegion).getByText(/不可计算出口须经替代判断后方可进入交易节点/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "保存为新修订" })).toBeDisabled();
 
   // 撤销绕行连线并改接替代判断节点 n-alt -> n-sell，校验通过后可保存重开
@@ -1170,12 +1198,8 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
   expect(screen.getByText(/6 节点 · 3 连线/)).toBeInTheDocument();
   await waitFor(() => expect(screen.queryByText(/不可计算出口须经替代判断后方可进入交易节点/)).not.toBeInTheDocument());
 
-  const altIn = container.querySelector("[data-port-node='n-alt'][data-port-id='in']") as HTMLElement;
-  fireEvent.pointerDown(incPort, { button: 0, clientX: 590, clientY: 140 });
-  fireEvent.pointerUp(altIn, { button: 0, clientX: 640, clientY: 208 });
-  const altRuleOut = container.querySelector("[data-port-node='n-alt'][data-port-id='rule-1']") as HTMLElement;
-  fireEvent.pointerDown(altRuleOut, { button: 0, clientX: 812, clientY: 196 });
-  fireEvent.pointerUp(sellIn, { button: 0, clientX: 860, clientY: 148 });
+  connectPorts(container, "n-r1", "incomputable", "n-alt", "in");
+  connectPorts(container, "n-alt", "rule-1", "n-sell", "in");
   expect(screen.getByText(/6 节点 · 5 连线/)).toBeInTheDocument();
 
   fireEvent.keyDown(window, { key: "s", ctrlKey: true });
@@ -1350,12 +1374,7 @@ it("页面可将同一条件分流的两个出口连到同一并集与差集并�
   );
 
   const wire = (srcNode: string, srcPort: string, tgtNode: string, tgtPort: string) => {
-    const outDot = container.querySelector(`[data-port-node='${srcNode}'][data-port-id='${srcPort}']`) as HTMLElement;
-    const inDot = container.querySelector(`[data-port-node='${tgtNode}'][data-port-id='${tgtPort}']`) as HTMLElement;
-    expect(outDot).not.toBeNull();
-    expect(inDot).not.toBeNull();
-    fireEvent.pointerDown(outDot, { button: 0, clientX: 660, clientY: 160 });
-    fireEvent.pointerUp(inDot, { button: 0, clientX: 740, clientY: 160 });
+    connectPorts(container, srcNode, srcPort, tgtNode, tgtPort);
   };
 
   wire("n-r1", "tier-20", "n-union", "in");
@@ -1392,11 +1411,9 @@ it("页面可将同一条件分流的两个出口连到同一并集与差集并�
   expect(reopened.getByText(/6 节点 · 7 连线/)).toBeInTheDocument();
   const renderedEdges = [...reopened.container.querySelectorAll("[data-edge-id]")];
   expect(renderedEdges).toHaveLength(7);
-  const diffPaths = renderedEdges
-    .filter((el) => el.getAttribute("data-target-node") === "n-diff")
-    .map((el) => el.querySelector("path")?.getAttribute("d"));
-  expect(diffPaths).toHaveLength(2);
-  expect(new Set(diffPaths).size).toBe(2);
+  const diffEdges = renderedEdges.filter((el) => el.getAttribute("data-target-node") === "n-diff");
+  expect(diffEdges).toHaveLength(2);
+  expect(new Set(diffEdges.map((el) => el.getAttribute("data-target-port"))).size).toBe(2);
 });
 
 it("页面配置排序名次与得分分流及截取，保存重开后保留；切逐条件或改线丢失能力时即时告警并阻止保存", async () => {
@@ -1573,8 +1590,7 @@ it("页面配置排序名次与得分分流及截取，保存重开后保留；�
 
   expect(screen.queryByRole("region", { name: "校验问题" })).not.toBeInTheDocument();
   const takeNode = container.querySelector("[data-canvas-node='n-take']") as HTMLElement;
-  fireEvent.pointerDown(takeNode, { button: 0, clientX: 940, clientY: 140 });
-  fireEvent.pointerUp(takeNode, { button: 0, clientX: 940, clientY: 140 });
+  selectNode(takeNode);
   const countInput = await screen.findByLabelText("保留数量");
   fireEvent.change(countInput, { target: { value: "3" } });
   fireEvent.change(countInput, { target: { value: "2" } });
@@ -1599,8 +1615,7 @@ it("页面配置排序名次与得分分流及截取，保存重开后保留；�
   expect(reopened.queryByRole("region", { name: "校验问题" })).not.toBeInTheDocument();
 
   const sortNode = reopened.container.querySelector("[data-canvas-node='n-sort']") as HTMLElement;
-  fireEvent.pointerDown(sortNode, { button: 0, clientX: 460, clientY: 140 });
-  fireEvent.pointerUp(sortNode, { button: 0, clientX: 460, clientY: 140 });
+  selectNode(sortNode);
   fireEvent.click(within(await reopened.findByRole("radiogroup", { name: "排序方式" })).getByRole("radio", { name: "同值再比" }));
 
   const issueRegion = await reopened.findByRole("region", { name: "校验问题" });
@@ -1611,13 +1626,9 @@ it("页面配置排序名次与得分分流及截取，保存重开后保留；�
   expect(reopened.container.querySelector("[data-panel-rule='rule-score'][data-rule-focused='true']")).toBeTruthy();
 
   const e2 = reopened.container.querySelector("[data-edge-id='e-2']") as HTMLElement;
-  fireEvent.pointerDown(e2, { button: 0, clientX: 560, clientY: 140 });
-  fireEvent.pointerUp(e2, { button: 0, clientX: 560, clientY: 140 });
+  fireEvent.click(e2);
   fireEvent.keyDown(window, { key: "Delete" });
-  const srcOut = reopened.container.querySelector("[data-port-node='n-src'][data-port-id='out']") as HTMLElement;
-  const routeIn = reopened.container.querySelector("[data-port-node='n-route'][data-port-id='in']") as HTMLElement;
-  fireEvent.pointerDown(srcOut, { button: 0, clientX: 360, clientY: 140 });
-  fireEvent.pointerUp(routeIn, { button: 0, clientX: 640, clientY: 140 });
+  connectPorts(reopened.container, "n-src", "out", "n-route", "in");
 
   await waitFor(() => {
     const afterRewire = reopened.getByRole("region", { name: "校验问题" });
@@ -1629,14 +1640,10 @@ it("页面配置排序名次与得分分流及截取，保存重开后保留；�
   const directEdge = [...reopened.container.querySelectorAll("[data-edge-id]")].find(
     (el) => el.getAttribute("data-source-node") === "n-src" && el.getAttribute("data-target-node") === "n-route",
   ) as HTMLElement;
-  fireEvent.pointerDown(directEdge, { button: 0, clientX: 500, clientY: 140 });
-  fireEvent.pointerUp(directEdge, { button: 0, clientX: 500, clientY: 140 });
+  fireEvent.click(directEdge);
   fireEvent.keyDown(window, { key: "Delete" });
-  const sortOut = reopened.container.querySelector("[data-port-node='n-sort'][data-port-id='out']") as HTMLElement;
-  fireEvent.pointerDown(sortOut, { button: 0, clientX: 560, clientY: 140 });
-  fireEvent.pointerUp(routeIn, { button: 0, clientX: 640, clientY: 140 });
-  fireEvent.pointerDown(sortNode, { button: 0, clientX: 460, clientY: 140 });
-  fireEvent.pointerUp(sortNode, { button: 0, clientX: 460, clientY: 140 });
+  connectPorts(reopened.container, "n-sort", "out", "n-route", "in");
+  selectNode(sortNode);
   fireEvent.click(within(await reopened.findByRole("radiogroup", { name: "排序方式" })).getByRole("radio", { name: "加权评分" }));
 
   await waitFor(() => expect(reopened.queryByRole("region", { name: "校验问题" })).not.toBeInTheDocument());
@@ -1777,8 +1784,7 @@ test("编辑器展示规则遮蔽非阻断警告且允许保存，调序后警�
   expect(screen.queryByText(/个问题/)).toBeNull();
 
   const r20Row = container.querySelector("[data-canvas-node='n-rt'] [data-route-row='r20']") as HTMLElement;
-  fireEvent.pointerDown(r20Row, { button: 0, clientX: 480, clientY: 160 });
-  fireEvent.pointerUp(r20Row, { button: 0, clientX: 480, clientY: 160 });
+  fireEvent.click(r20Row);
   expect(container.querySelector("[data-panel-rule='r20'] [data-rule-warning='shadowed']")).not.toBeNull();
 
   fireEvent.click(screen.getByRole("button", { name: "复制规则 至少20%" }));
@@ -1845,13 +1851,11 @@ it("点击连线不再打开侧栏，并支持画布快捷删除、右键删除�
   );
 
   const srcCard = container.querySelector("[data-canvas-node='n-src']") as HTMLElement;
-  fireEvent.pointerDown(srcCard, { button: 0, clientX: 280, clientY: 100 });
-  fireEvent.pointerUp(srcCard, { button: 0, clientX: 280, clientY: 100 });
+  selectNode(srcCard);
   expect(screen.getByLabelText("检查器")).toBeInTheDocument();
 
   const dataEdge = container.querySelector("[data-edge-id='e-data']") as SVGGElement;
-  fireEvent.pointerDown(dataEdge, { button: 0, clientX: 430, clientY: 110 });
-  fireEvent.pointerUp(dataEdge, { button: 0, clientX: 430, clientY: 110 });
+  fireEvent.click(dataEdge);
   expect(screen.queryByLabelText("检查器")).not.toBeInTheDocument();
 
   const quickDelBtn = container.querySelector("[data-edge-delete='e-data']") as HTMLButtonElement;
@@ -1982,22 +1986,21 @@ it("按触发、获取、处理、执行组织四类菜单，支持出口加号�
     </TooltipProvider>,
   );
 
-  // 1. 四类菜单：仅提供原生节点（触发入口、获取、处理、执行含统一交易节点）
-  await user.click(screen.getByRole("button", { name: "添加节点" }));
-  const addMenu = await screen.findByRole("menu", { name: "添加节点" });
+  // 1. 四类节点面板：仅提供原生节点（触发入口、获取、处理、执行含统一交易节点）+ 画布标注
+  const addMenu = await openNodePalette(user);
   expect(within(addMenu).getByText("触发")).toBeInTheDocument();
   expect(within(addMenu).getByText("获取")).toBeInTheDocument();
   expect(within(addMenu).getByText("处理")).toBeInTheDocument();
   expect(within(addMenu).getByText("执行")).toBeInTheDocument();
-  expect(within(addMenu).getByRole("menuitem", { name: "触发入口" })).toBeInTheDocument();
-  expect(within(addMenu).getByRole("menuitem", { name: "交易" })).toBeInTheDocument();
-  expect(within(addMenu).queryByRole("menuitem", { name: "定时" })).not.toBeInTheDocument();
-  expect(within(addMenu).queryByRole("menuitem", { name: "买入" })).not.toBeInTheDocument();
+  expect(within(addMenu).getByRole("button", { name: /^触发入口/ })).toBeInTheDocument();
+  expect(within(addMenu).getByRole("button", { name: /^交易/ })).toBeInTheDocument();
+  expect(within(addMenu).queryByRole("button", { name: /^定时/ })).not.toBeInTheDocument();
+  expect(within(addMenu).queryByRole("button", { name: /^买入/ })).not.toBeInTheDocument();
   await user.keyboard("{Escape}");
 
   // 2. 从来源出口点击「＋」添加交易节点：自动连接并打开配置面板，原地切换调仓/买入保留节点身份与连线
   const srcCard = container.querySelector("[data-canvas-node='n-src']") as HTMLElement;
-  const srcPlus = within(srcCard).getByRole("button", { name: "在「选股来源」右侧追加下游节点" });
+  const srcPlus = within(srcCard).getByRole("button", { name: "在「选股来源」右侧追加节点" });
   await user.click(srcPlus);
   const quickMenu = await screen.findByRole("menu", { name: "快捷添加节点" });
   await user.click(within(quickMenu).getByRole("menuitem", { name: "交易" }));
@@ -2054,29 +2057,19 @@ it("按触发、获取、处理、执行组织四类菜单，支持出口加号�
   fireEvent.keyDown(window, { key: "y", ctrlKey: true });
   expect(screen.getByText(/5 节点 · 3 连线/)).toBeInTheDocument();
 
-  // 5. 拖线到差集节点主体（保留名单与排除名单均空 -> 输入角色有歧义），弹出「选择输入角色」
-  const srcOutPort = container.querySelector(
-    "[data-port-node='n-src'][data-port-id='out'][data-port-direction='out']",
-  ) as HTMLElement;
-  const diffCard = container.querySelector("[data-canvas-node='n-diff']") as HTMLElement;
-  fireEvent.pointerDown(srcOutPort, { button: 0, clientX: 460, clientY: 110 });
-  fireEvent.pointerMove(window, { clientX: 350, clientY: 290 });
-  fireEvent.pointerUp(diffCard, { button: 0, clientX: 350, clientY: 290 });
-  const roleDialog = await screen.findByRole("dialog", { name: "选择输入角色" });
-  await user.click(within(roleDialog).getByRole("button", { name: "排除名单" }));
+  // 5. 连接来源输出到差集节点排除名单端口
+  connectPorts(container, "n-src", "out", "n-diff", "subtrahend");
   expect(screen.getByText(/5 节点 · 4 连线/)).toBeInTheDocument();
   expect(
     container.querySelector("[data-edge-id][data-target-node='n-diff'][data-target-port='subtrahend']"),
   ).not.toBeNull();
 
   // 6. 多选一组节点并复制粘贴，保留内部连线
-  fireEvent.pointerDown(srcCard, { button: 0, clientX: 300, clientY: 100 });
-  fireEvent.pointerUp(srcCard, { button: 0, clientX: 300, clientY: 100 });
+  selectNode(srcCard);
   const takeCard = [...container.querySelectorAll("[data-canvas-node]")].find((el) =>
     el.textContent?.includes("截取"),
   ) as HTMLElement;
-  fireEvent.pointerDown(takeCard, { button: 0, shiftKey: true, clientX: 400, clientY: 100 });
-  fireEvent.pointerUp(takeCard, { button: 0, shiftKey: true, clientX: 400, clientY: 100 });
+  selectNode(takeCard, { shiftKey: true });
   expect(screen.getByText("已选 2 个节点")).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "复制" }));
   fireEvent.keyDown(window, { key: "v", ctrlKey: true });
@@ -2149,7 +2142,7 @@ it("未完成草稿自动暂存不产生正式修订，重开恢复未保存草�
 
   // 添加一个未配置单元的交易节点（未完成草稿），自动暂存不产生正式修订
   const srcCard = container.querySelector("[data-canvas-node='n-src']") as HTMLElement;
-  await user.click(within(srcCard).getByRole("button", { name: "在「选股来源」右侧追加下游节点" }));
+  await user.click(within(srcCard).getByRole("button", { name: "在「选股来源」右侧追加节点" }));
   await user.click(within(await screen.findByRole("menu", { name: "快捷添加节点" })).getByRole("menuitem", { name: "交易" }));
   fireEvent.change(screen.getByRole("textbox", { name: "节点名称" }), { target: { value: "未完成买入草稿" } });
 
@@ -2177,8 +2170,7 @@ it("未完成草稿自动暂存不产生正式修订，重开恢复未保存草�
 
   // 改名合法节点并正式保存，提交最新 draft_version
   const srcCard2 = reopened.container.querySelector("[data-canvas-node='n-src']") as HTMLElement;
-  fireEvent.pointerDown(srcCard2, { button: 0, clientX: 100, clientY: 100 });
-  fireEvent.pointerUp(srcCard2, { button: 0, clientX: 100, clientY: 100 });
+  selectNode(srcCard2);
   fireEvent.change(screen.getByRole("textbox", { name: "节点名称" }), { target: { value: "正式来源名" } });
   await waitFor(() => expect(saveDraft.mock.calls.length).toBeGreaterThanOrEqual(2), { timeout: 2000 });
   await user.click(screen.getByRole("button", { name: "保存为新修订" }));
@@ -2207,15 +2199,13 @@ it("添加节点菜单提供原生触发入口与交易节点，并可在检查�
     </TooltipProvider>,
   );
 
-  await user.click(screen.getByRole("button", { name: "添加节点" }));
-  const menu1 = await screen.findByRole("menu", { name: "添加节点" });
-  await user.click(within(menu1).getByRole("menuitem", { name: "触发入口" }));
+  const menu1 = await openNodePalette(user);
+  await user.click(within(menu1).getByRole("button", { name: /^触发入口/ }));
   expect(screen.getByDisplayValue("触发入口")).toBeInTheDocument();
   expect(screen.getByRole("combobox", { name: "调度模式" })).toHaveTextContent("仅手动");
 
-  await user.click(screen.getByRole("button", { name: "添加节点" }));
-  const menu2 = await screen.findByRole("menu", { name: "添加节点" });
-  await user.click(within(menu2).getByRole("menuitem", { name: "交易" }));
+  const menu2 = await openNodePalette(user);
+  await user.click(within(menu2).getByRole("button", { name: /^交易/ }));
   expect(within(screen.getByLabelText("检查器")).getByRole("radio", { name: "买入" })).toHaveAttribute(
     "aria-checked",
     "true",

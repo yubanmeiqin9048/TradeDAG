@@ -623,7 +623,7 @@ function CapabilitySelectionRow({
                 : "外部可达状态 · 尚未产生外部读取"
             }
           >
-            <Badge tone={serviceTone} dot>
+            <Badge tone={serviceTone}>
               外部：{serviceLabel}
             </Badge>
           </Tip>
@@ -1639,7 +1639,7 @@ function PluginConfigForm({
                         </Toggle>
                       </div>
                       <div className="flex flex-none items-center justify-between gap-1.5 @[580px]:justify-start">
-                        <Badge tone={configured ? "ok" : field.required ? "warn" : "mute"} dot={configured} className="flex-none">
+                        <Badge tone={configured ? "ok" : field.required ? "warn" : "mute"} className="flex-none">
                           {configured ? "已设置" : "未设置"}
                         </Badge>
                         <Button

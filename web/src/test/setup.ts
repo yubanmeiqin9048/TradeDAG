@@ -52,13 +52,96 @@ for (const name of ["localStorage", "sessionStorage"] as const) {
   }
 }
 
-/** jsdom 缺少 Base UI 浮层与控件依赖的几何与指针捕获接口，测试环境补齐空实现。 */
+/** jsdom 缺少 Base UI 与 React Flow 依赖的几何、矩阵与指针捕获接口，测试环境补齐。 */
+function mockReactFlowMeasure(el: HTMLElement, axis: "width" | "height"): number {
+  const inline = Number.parseFloat(axis === "width" ? el.style.width : el.style.height);
+  if (Number.isFinite(inline) && inline > 0) return inline;
+  if (el.classList.contains("react-flow__handle")) return 10;
+  if (el.classList.contains("react-flow__node")) return axis === "width" ? 240 : 80;
+  if (el.classList.contains("react-flow") || el.hasAttribute("data-canvas-viewport")) {
+    return axis === "width" ? 1200 : 800;
+  }
+  return 0;
+}
+
+if (typeof HTMLElement !== "undefined") {
+  Object.defineProperties(HTMLElement.prototype, {
+    offsetWidth: {
+      configurable: true,
+      get(this: HTMLElement) {
+        return mockReactFlowMeasure(this, "width");
+      },
+    },
+    offsetHeight: {
+      configurable: true,
+      get(this: HTMLElement) {
+        return mockReactFlowMeasure(this, "height");
+      },
+    },
+  });
+}
+
 if (typeof globalThis.ResizeObserver === "undefined") {
   globalThis.ResizeObserver = class ResizeObserver {
-    observe() {}
+    #callback: ResizeObserverCallback;
+    constructor(callback: ResizeObserverCallback) {
+      this.#callback = callback;
+    }
+    observe(target: Element) {
+      const el = target as HTMLElement;
+      const width = el.offsetWidth || 0;
+      const height = el.offsetHeight || 0;
+      if (width > 0 || height > 0) {
+        this.#callback(
+          [
+            {
+              target,
+              contentRect: {
+                width,
+                height,
+                x: 0,
+                y: 0,
+                top: 0,
+                left: 0,
+                right: width,
+                bottom: height,
+                toJSON: () => ({}),
+              },
+            } as ResizeObserverEntry,
+          ],
+          this,
+        );
+      }
+    }
     unobserve() {}
     disconnect() {}
   };
+}
+if (typeof document !== "undefined" && !document.elementFromPoint) {
+  document.elementFromPoint = () => null;
+}
+if (typeof globalThis.DOMMatrixReadOnly === "undefined") {
+  globalThis.DOMMatrixReadOnly = class DOMMatrixReadOnly {
+    m22 = 1;
+    constructor(transform?: string | number[]) {
+      if (typeof transform === "string") {
+        const match = transform.match(/scale\(([^)]+)\)/);
+        if (match?.[1]) {
+          const parsed = Number.parseFloat(match[1]);
+          if (Number.isFinite(parsed)) this.m22 = parsed;
+        }
+      }
+    }
+  } as unknown as typeof DOMMatrixReadOnly;
+}
+if (typeof globalThis.DOMMatrix === "undefined") {
+  globalThis.DOMMatrix = globalThis.DOMMatrixReadOnly as unknown as typeof DOMMatrix;
+}
+if (typeof SVGElement !== "undefined") {
+  const proto = SVGElement.prototype as unknown as { getBBox?: () => DOMRect };
+  if (!proto.getBBox) {
+    proto.getBBox = () => ({ x: 0, y: 0, width: 100, height: 100 }) as DOMRect;
+  }
 }
 if (typeof window !== "undefined" && typeof window.PointerEvent === "undefined") {
   window.PointerEvent = MouseEvent as unknown as typeof PointerEvent;

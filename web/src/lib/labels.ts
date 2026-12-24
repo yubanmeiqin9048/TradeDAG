@@ -1,5 +1,5 @@
 /**
- * 枚举到界面文案与状态色的映射。状态色：live 进行中、warn 需关注、fail 失败、ok 完成、mute 中性。
+ * 枚举到界面文案与状态色的映射。状态语义：live 进行中、warn 需关注、fail 失败、ok 正常/完成（静默中性）、mute 未启用/中性。
  */
 import type { Problem } from "@/api/client";
 import type {
@@ -481,7 +481,7 @@ export function session(seconds: number, tradeDay: boolean | undefined): [string
   if (seconds >= t(9, 15) && seconds < t(9, 25)) return ["开盘集合竞价", "live"];
   if (seconds >= t(9, 25) && seconds < t(9, 30)) return ["开盘前申报", "live"];
   if ((seconds >= t(9, 30) && seconds < t(11, 30)) || (seconds >= t(13, 0) && seconds < t(14, 57)))
-    return ["连续竞价", "ok"];
+    return ["连续竞价", "live"];
   if (seconds >= t(11, 30) && seconds < t(13, 0)) return ["午间休市", "mute"];
   if (seconds >= t(14, 57) && seconds < t(15, 0)) return ["收盘集合竞价", "live"];
   if (seconds >= t(15, 0)) return ["已收盘", "mute"];

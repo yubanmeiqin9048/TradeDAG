@@ -2545,6 +2545,10 @@ export interface components {
              */
             status: "preview" | "confirmed";
         };
+        /** @enum {string} */
+        AnnotationColor: "neutral" | "indigo" | "amber" | "red" | "sky" | "emerald";
+        /** @enum {string} */
+        AnnotationKind: "group" | "note";
         /**
          * AuctionResult
          * @description 指定证券、交易日和场次的最终竞价结果。价格为元，成交量为整股，零股和未知分别表达。
@@ -2952,6 +2956,56 @@ export interface components {
         };
         /** @enum {string} */
         CancelUnitScope: "inherit" | "fixed";
+        /**
+         * CanvasAnnotation
+         * @description 画布分组框或便签注释；仅用于编排分组与说明，不参与工作流执行。
+         */
+        CanvasAnnotation: {
+            /**
+             * Annotation Id
+             * @description 画布注释或分组框稳定标识
+             */
+            annotation_id: string;
+            /** @description 注释类型：group 分组框、note 便签 */
+            kind: components["schemas"]["AnnotationKind"];
+            /**
+             * X
+             * @description 画布世界坐标 X
+             */
+            x: number;
+            /**
+             * Y
+             * @description 画布世界坐标 Y
+             */
+            y: number;
+            /**
+             * Width
+             * @description 画布世界宽度
+             */
+            width: number;
+            /**
+             * Height
+             * @description 画布世界高度
+             */
+            height: number;
+            /**
+             * Title
+             * @description 分组标题或便签抬头
+             * @default
+             */
+            title: string;
+            /**
+             * Body
+             * @description 便签或分组补充说明
+             * @default
+             */
+            body: string;
+            /**
+             * @description 轻语义色标
+             * @default neutral
+             */
+            color: components["schemas"]["AnnotationColor"];
+        };
         /**
          * CapabilitySummaryView
          * @description 宿主已注册能力的汇总状态与选择；区分插件自身启动状态与外部读取观测状态。
@@ -5055,23 +5109,35 @@ export interface components {
         };
         /**
          * Graph
-         * @description 整图保存的节点与连接。启动和数据连接有各自的目标约束。
+         * @description 整图保存的节点、连接与可选画布注释。启动和数据连接有各自的目标约束，注释不参与执行。
          */
         "Graph-Input": {
             /** Nodes */
             nodes: components["schemas"]["Node-Input"][];
             /** Edges */
             edges: components["schemas"]["Edge"][];
+            /**
+             * Annotations
+             * @description 画布分组框与便签注释；仅用于编排展示，不参与执行
+             * @default []
+             */
+            annotations: components["schemas"]["CanvasAnnotation"][];
         };
         /**
          * Graph
-         * @description 整图保存的节点与连接。启动和数据连接有各自的目标约束。
+         * @description 整图保存的节点、连接与可选画布注释。启动和数据连接有各自的目标约束，注释不参与执行。
          */
         "Graph-Output": {
             /** Nodes */
             nodes: components["schemas"]["Node-Output"][];
             /** Edges */
             edges: components["schemas"]["Edge"][];
+            /**
+             * Annotations
+             * @description 画布分组框与便签注释；仅用于编排展示，不参与执行
+             * @default []
+             */
+            annotations: components["schemas"]["CanvasAnnotation"][];
         };
         /**
          * GraphInspection

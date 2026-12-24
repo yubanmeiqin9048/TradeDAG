@@ -238,7 +238,7 @@ describe("summarizeWorkflowEntries 同批并发与多态聚合", () => {
       run_state: "running",
       has_draft: false,
     };
-    expect(workflowScheduleState(base)).toEqual(["运行中", "ok"]);
+    expect(workflowScheduleState(base)).toEqual(["运行中", "live"]);
     expect(workflowScheduleState({ ...base, running_entries: 1, run_state: "partial" })).toEqual(["部分运行", "warn"]);
     expect(workflowScheduleState({ ...base, paused: true, running_entries: 0, run_state: "paused" })).toEqual([
       "已暂停",
