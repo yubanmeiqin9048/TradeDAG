@@ -1,6 +1,6 @@
 import type { EnvironmentFilter } from "@/hooks/use-environment-filter";
 import type { FilterKey } from "@/pages/execution/helpers";
-import type { QueueFilter } from "@/pages/pending/helpers";
+import type { PlanFilter } from "@/pages/plans/helpers";
 
 type Query = Record<string, unknown>;
 
@@ -16,8 +16,8 @@ export function commonSearch(query: Query): { env?: EnvironmentFilter; from?: st
   return { env: choice(query.env, ["all", "live", "simulated"]), from: text(query.from) };
 }
 
-export function pendingSearch(query: Query): { filter?: QueueFilter } {
-  return { filter: choice(query.filter, ["pending", "authorized", "attention", "unknown", "evidence", "run", "invalid"]) };
+export function plansSearch(query: Query): { filter?: Exclude<PlanFilter, "active"> } {
+  return { filter: choice(query.filter, ["pending", "authorized", "invalid"]) };
 }
 
 type Scope = { unit_id?: string; cycle_id?: string };

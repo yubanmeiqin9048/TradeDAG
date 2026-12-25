@@ -23,8 +23,8 @@ it.each([
   ["/plugins/backups", "/plugins/backups"],
   ["/units/fee-rule", "/units/fee-rule"],
   ["/units/unassigned", "/units/unassigned"],
-  ["/pending/orders/old", "/pending/orders/$orderId"],
-  ["/pending/runs/run", "/pending/runs/$runId"],
+  ["/plans", "/plans"],
+  ["/plans/plan-1", "/plans/$planId"],
   ["/workflows/w/edit", "/workflows/$workflowId/edit"],
   ["/workflows/w/runs/r", "/workflows/$workflowId/runs/$runId"],
 ])("深链 %s 由路由树直接匹配", async (path, id) => {
@@ -44,7 +44,7 @@ it("只解析当前页面的有效参数，数字和布尔形式的 ID 保持字
   expect(router.state.location.href).toBe("/execution?unit_id=123&cycle_id=true");
 });
 
-it.each(["/overview", "/system", "/settings", "/plugins/fee-rule", "/units/abc/extra", "//outside", "https://outside", "/execution?from=%2Funits"])(
+it.each(["/overview", "/pending", "/system", "/settings", "/plugins/fee-rule", "/units/abc/extra", "//outside", "https://outside", "/execution?from=%2Funits"])(
   "返回条拒绝旧别名、未知、外部或嵌套地址 %s", from => {
     const router = createWorkbenchRouter(createMemoryHistory());
     expect(returnTarget(router, from)).toBeUndefined();
@@ -62,12 +62,12 @@ function Drilldown() {
 }
 
 it("跨页往返恢复选中项和筛选，保留编码 ID 且不嵌套来源", async () => {
-  window.history.replaceState(null, "", "#/pending/plans/a%2Fb?filter=attention&from=%2Ffills");
+  window.history.replaceState(null, "", "#/plans/a%2Fb?filter=pending&from=%2Ffills");
   const { router } = renderWithRouter(<Drilldown />);
   fireEvent.click(screen.getByText("原单"));
-  await waitFor(() => expect(router.state.location.search.from).toBe("/pending/plans/a%2Fb?filter=attention"));
+  await waitFor(() => expect(router.state.location.search.from).toBe("/plans/a%2Fb?filter=pending"));
   expect(router.state.matches.at(-1)?.params).toMatchObject({ orderId: "原单/1" });
-  fireEvent.click(await screen.findByRole("link", { name: /返回 盘中执行/ }));
+  fireEvent.click(await screen.findByRole("link", { name: /返回 委托与成交/ }));
   await waitFor(() => expect(router.state.matches.at(-1)?.params).toMatchObject({ planId: "a/b" }));
-  expect(router.state.location.search).toEqual({ filter: "attention" });
+  expect(router.state.location.search).toEqual({ filter: "pending" });
 });

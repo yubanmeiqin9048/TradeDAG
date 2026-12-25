@@ -444,7 +444,7 @@ export function ExecutionPage() {
                   filter === "needs_evidence"
                     ? "当前没有需要人工补录券商证据的原单"
                     : filter === "all"
-                      ? "在待处理页面确认交易计划生成原单后，将在此持续跟踪与核对"
+                      ? "交易计划自动提交或人工确认生成原单后，将在此持续跟踪与核对"
                       : "可切换至「全部」浏览历史与在途原单"
                 }
                 action={
@@ -453,8 +453,8 @@ export function ExecutionPage() {
                       查看全部原单
                     </Button>
                   ) : (
-                    <ButtonLink to="/pending" size="sm" variant="secondary" className="gap-1">
-                      前往待处理
+                    <ButtonLink to="/plans" size="sm" variant="secondary" className="gap-1">
+                      查看交易计划
                       <ArrowUpRight className="size-3" />
                     </ButtonLink>
                   )
@@ -504,8 +504,8 @@ export function ExecutionPage() {
                 title="选择一个原单查看执行与核对明细"
                 description="确认交易计划生成原单后，实盘可在此跟踪终端回报、按原身份查询或补录证据；模拟可查看实时撮合依据与余量状态"
                 action={
-                  <ButtonLink to="/pending" variant="secondary">
-                    前往待处理队列
+                  <ButtonLink to="/plans" variant="secondary">
+                    查看交易计划
                     <ArrowUpRight className="size-3.5" />
                   </ButtonLink>
                 }

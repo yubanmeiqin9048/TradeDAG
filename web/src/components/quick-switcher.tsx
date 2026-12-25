@@ -1,5 +1,6 @@
 import {
   ArrowRight,
+  Bookmark,
   CornerDownLeft,
   FileCode2,
   Inbox,
@@ -39,10 +40,11 @@ interface PageTarget {
 
 const PAGE_TARGETS: PageTarget[] = [
   { id: "overview", label: "总览", hint: "执行 · 交易数据分析看板", to: "/", keywords: "overview zonglan 首页 收益 分析 看板", icon: LayoutDashboard },
-  { id: "pending", label: "盘中执行", hint: "执行 · 待确认计划与异常", to: "/pending", keywords: "pending desk panzhong 计划", icon: Inbox },
   { id: "execution", label: "原单与核对", hint: "委托与成交 · 委托跟踪与补证", to: "/execution", keywords: "execution orders 委托 原单", icon: Receipt },
   { id: "fills", label: "成交记录", hint: "委托与成交 · 成交明细", to: "/fills", keywords: "fills chengjiao 成交", icon: Receipt },
+  { id: "plans", label: "交易计划", hint: "委托与成交 · 待确认与失效计划", to: "/plans", keywords: "plans pending jihua 计划 待确认", icon: Inbox },
   { id: "workflows", label: "工作流", hint: "策略 · 节点图与运行记录", to: "/workflows", keywords: "workflows gongzuoliu 策略", icon: WorkflowIcon },
+  { id: "watchlists", label: "股票池", hint: "策略 · 具名证券名单", to: "/watchlists", keywords: "watchlists gupiaochi 股票池 名单", icon: Bookmark },
   { id: "formulas", label: "公式库", hint: "策略 · 通达信公式因子", to: "/formulas", keywords: "formulas gongshi 因子", icon: FileCode2 },
   { id: "units", label: "交易单元", hint: "账户账本 · 资金与持仓", to: "/units", keywords: "units ledger 账户 单元", icon: Wallet },
   { id: "plugins", label: "插件管理", hint: "设置 · 外部接入与备份", to: "/plugins", keywords: "plugins settings 设置 终端", icon: Settings2 },

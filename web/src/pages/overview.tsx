@@ -31,6 +31,7 @@ import {
   type OverviewAttributionRow,
   type OverviewBuyPerformance,
   type OverviewClosedTrade,
+  type OverviewCounts,
   type OverviewOpenPosition,
   type OverviewRange,
   type Page,
@@ -94,13 +95,21 @@ const ATTRIBUTION_DIMENSIONS: { value: OverviewAttributionDimension; label: stri
   { value: "board", label: "市场板块" },
 ];
 
-function pulseLinks(from: string) {
-  return linkOptions([
-    { to: "/workflows", search: { status: "running", from } },
-    { to: "/pending", search: { filter: "pending", from } },
-    { to: "/execution", search: { filter: "open", from } },
-    { to: "/pending", search: { filter: "attention", from } },
-  ]);
+function pulseLinks(from: string, counts?: OverviewCounts) {
+  const orderAnomalies = (counts?.unknown_orders ?? 0) + (counts?.evidence_orders ?? 0);
+  const runAnomalies = (counts?.failed_runs ?? 0) + (counts?.timed_out_runs ?? 0);
+  const anomalyLink =
+    orderAnomalies === 0 && runAnomalies > 0
+      ? linkOptions({ to: "/workflows", search: { from } })
+      : (counts?.unknown_orders ?? 0) === 0 && (counts?.evidence_orders ?? 0) > 0
+        ? linkOptions({ to: "/execution", search: { filter: "needs_evidence", from } })
+        : linkOptions({ to: "/execution", search: { filter: "open", from } });
+  return [
+    linkOptions({ to: "/workflows", search: { status: "running", from } }),
+    linkOptions({ to: "/plans", search: { filter: "pending", from } }),
+    linkOptions({ to: "/execution", search: { filter: "open", from } }),
+    anomalyLink,
+  ] as const;
 }
 
 function pnlToneClass(value: string | null | undefined): string {
@@ -153,7 +162,6 @@ export function OverviewPage() {
   const query = useSearch({ from: "/" });
   const { filter, environment, setFilter } = useEnvironmentFilter(query.env);
   const from = useOrigin();
-  const [running, pending, openOrders, attention] = pulseLinks(from);
 
   const [range, setRange] = useState<OverviewRange>("all");
   const [unitId, setUnitId] = useState<string | null>(null);
@@ -302,6 +310,7 @@ export function OverviewPage() {
 
   const data = overview.data;
   const counts = data?.counts;
+  const [running, pending, openOrders, attention] = pulseLinks(from, counts);
   const summary = data?.summary;
   const curve = data?.equity_curve ?? [];
   const distributions = data?.distributions;

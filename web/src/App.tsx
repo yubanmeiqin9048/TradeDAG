@@ -10,7 +10,7 @@ import { LiveProvider } from "@/hooks/use-live";
 import { UnsavedGuardProvider } from "@/hooks/use-unsaved-guard";
 import { fieldCatalogQueryOptions } from "@/lib/field-catalog";
 import { createWorkbenchHistory } from "@/lib/hash-history";
-import { commonSearch, executionSearch, fillsSearch, parseSearch, pendingSearch, stringifySearch, workflowSearch } from "@/lib/search";
+import { commonSearch, executionSearch, fillsSearch, parseSearch, plansSearch, stringifySearch, workflowSearch } from "@/lib/search";
 import { tabs, workspaces, type Route, type PluginsTab, type UnitsTab } from "@/lib/workspaces";
 
 const root = createRootRoute({
@@ -23,10 +23,6 @@ const overview = createRoute({
   getParentRoute: () => root, path: "/", staticData: { page: "overview" },
   component: lazy(() => import("@/pages/overview").then(module => ({ default: module.OverviewPage }))),
 });
-const pending = createRoute({
-  getParentRoute: () => root, path: "pending", staticData: { page: "pending" }, validateSearch: pendingSearch,
-  component: lazy(() => import("@/pages/pending").then(module => ({ default: module.PendingPage }))),
-});
 const execution = createRoute({
   getParentRoute: () => root, path: "execution", staticData: { page: "execution" }, validateSearch: executionSearch,
   component: lazy(() => import("@/pages/execution").then(module => ({ default: module.ExecutionPage }))),
@@ -34,6 +30,10 @@ const execution = createRoute({
 const fills = createRoute({
   getParentRoute: () => root, path: "fills", staticData: { page: "fills" }, validateSearch: fillsSearch,
   component: lazy(() => import("@/pages/fills").then(module => ({ default: module.FillsPage }))),
+});
+const plans = createRoute({
+  getParentRoute: () => root, path: "plans", staticData: { page: "plans" }, validateSearch: plansSearch,
+  component: lazy(() => import("@/pages/plans").then(module => ({ default: module.PlansPage }))),
 });
 const workflows = createRoute({
   getParentRoute: () => root, path: "workflows", staticData: { page: "workflows" }, validateSearch: workflowSearch,
@@ -56,10 +56,8 @@ const plugins = createRoute({
   component: lazy(() => import("@/pages/plugins").then(module => ({ default: () => <module.PluginsPage embedded /> }))),
 });
 
-const pendingPlan = createRoute({ getParentRoute: () => pending, path: "plans/$planId" });
-const pendingOrder = createRoute({ getParentRoute: () => pending, path: "orders/$orderId" });
-const pendingRun = createRoute({ getParentRoute: () => pending, path: "runs/$runId" });
 const order = createRoute({ getParentRoute: () => execution, path: "orders/$orderId" });
+const plan = createRoute({ getParentRoute: () => plans, path: "$planId" });
 const workflow = createRoute({ getParentRoute: () => workflows, path: "$workflowId" });
 const workflowEdit = createRoute({ getParentRoute: () => workflow, path: "edit" });
 const workflowRuns = createRoute({ getParentRoute: () => workflow, path: "runs" });
@@ -73,9 +71,9 @@ const backups = createRoute({ getParentRoute: () => plugins, path: "backups", st
 
 const routeTree = root.addChildren([
   overview,
-  pending.addChildren([pendingPlan, pendingOrder, pendingRun]),
   execution.addChildren([order]),
   fills,
+  plans.addChildren([plan]),
   workflows.addChildren([workflow.addChildren([workflowEdit, workflowRuns, workflowRun])]),
   watchlists,
   formulas.addChildren([formula]),

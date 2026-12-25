@@ -260,7 +260,7 @@ describe("WatchlistsPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "节点总览" }));
     expect(await screen.findByText("存在 1 只归属未知股票，本次覆盖失败并保留原股票池")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /写入股票池/ }));
+    fireEvent.click(screen.getByRole("button", { name: "查看写入股票池成员" }));
     const failureBox = await screen.findByTestId("watchlist-write-failure");
     expect(failureBox).toHaveTextContent("存在 1 只归属未知股票，本次覆盖失败并保留原股票池");
   });

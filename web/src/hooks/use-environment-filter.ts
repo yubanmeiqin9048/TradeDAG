@@ -78,7 +78,7 @@ function subscribe(listener: () => void): () => void {
 /**
  * 读取并修改全站共享的交易环境筛选；当传入路由 query 覆写值（如 `?env=simulated`）时自动同步。
  */
-export function useEnvironmentFilter(routeOverride?: EnvironmentFilter, resetTo?: "/execution" | "/pending" | "/units"): {
+export function useEnvironmentFilter(routeOverride?: EnvironmentFilter, resetTo?: "/execution" | "/plans" | "/units"): {
   filter: EnvironmentFilter;
   environment: TradingEnvironment | undefined;
   setFilter: (next: EnvironmentFilter) => void;

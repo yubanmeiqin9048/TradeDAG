@@ -42,7 +42,7 @@ async function cancel() {
   expect(screen.getByLabelText("草稿")).toHaveValue("保留我的修改");
 }
 
-startAt("/pending");
+startAt("/plans");
 afterEach(cleanup);
 
 it("保护链接、编程导航与关闭窗口，保存后解除保护", async () => {
@@ -72,7 +72,7 @@ it.each([false, true])("后退取消保留原位置，确认后可前进（重�
   await cancel();
   act(() => window.history.back());
   fireEvent.click(await screen.findByText("放弃并离开"));
-  await screen.findByText("/pending");
+  await screen.findByText("/plans");
   act(() => window.history.forward());
   expect(await screen.findByLabelText("草稿")).toHaveValue("");
 });

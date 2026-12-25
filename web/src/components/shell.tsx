@@ -3,8 +3,8 @@ import {
   AlertTriangle,
   ArrowUpRight,
   Bookmark,
+  Clock,
   FileCode2,
-  Inbox,
   LayoutDashboard,
   Menu,
   Monitor,
@@ -19,17 +19,21 @@ import {
   Wallet,
   WifiOff,
   Workflow,
+  XCircle,
   type LucideIcon,
 } from "lucide-react";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 
 import type { ApiError } from "@/api/client";
-import { queryKeys, statusQueryOptions } from "@/api/queries";
-import { api, type ServiceStatus } from "@/api/resources";
+import { PENDING_TOPICS, queryKeys, statusQueryOptions } from "@/api/queries";
+import { api, type PendingOverview, type ServiceStatus, type Unit, type Workflow as WorkflowModel } from "@/api/resources";
+import { EnvironmentPill } from "@/components/environment-pill";
+import { useQuickPeek } from "@/components/quick-peek";
 import { QuickSwitcher } from "@/components/quick-switcher";
 import { ReturnBar } from "@/components/return-bar";
+import { SecurityLabel } from "@/components/security-label";
 import { ThemeSwitch } from "@/components/theme-switch";
 import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
@@ -43,14 +47,15 @@ import { Tip } from "@/components/ui/tooltip";
 import { useLive } from "@/hooks/use-live";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useNow } from "@/hooks/use-now";
-import { workspaces, type PagePath, type Route, type WorkspaceId } from "@/lib/workspaces";
 import { useTheme } from "@/hooks/use-theme";
-import { beijingDateTime, beijingSeconds, beijingTime } from "@/lib/format";
-import { SERVICE, session, type Tone } from "@/lib/labels";
+import { beijingDateTime, beijingSeconds, beijingTime, decimal, secondsLeft, shares, shortId } from "@/lib/format";
+import { RUN_STATUS, SERVICE, session, type Tone } from "@/lib/labels";
 import { describeCapabilityService } from "@/lib/plugins";
 import { refetchAll, workbenchQueryOptions } from "@/lib/query";
 import type { ThemePreference } from "@/lib/theme";
 import { cn } from "@/lib/utils";
+import { workspaces, type PagePath, type Route, type WorkspaceId } from "@/lib/workspaces";
+import { countdown, SidePill, URGENT_SECONDS } from "@/pages/plans/helpers";
 
 export interface NavItem {
   id: WorkspaceId;
@@ -75,7 +80,6 @@ export const NAV_GROUPS: NavGroup[] = [
     id: "execution",
     label: "执行",
     items: [
-      { id: "desk", route: "pending", to: "/pending", label: "盘中执行", icon: Inbox },
       { id: "orders", route: "execution", to: "/execution", label: "委托与成交", icon: Receipt },
     ],
   },
@@ -107,7 +111,6 @@ export const SETTINGS_NAV: NavItem = {
 
 const WORKSPACE_TITLE: Record<WorkspaceId, string> = {
   overview: "总览",
-  desk: "盘中执行",
   orders: "委托与成交",
   workflows: "工作流",
   watchlists: "股票池",
@@ -212,11 +215,20 @@ export function Shell({
 
   const pending = useQuery(
     workbenchQueryOptions({
-      queryKey: queryKeys.plans.list({ status: "pending", limit: 1 }),
-      queryFn: (signal) => api.plans({ status: "pending", limit: 1 }, signal),
-      topics: ["plans"],
+      queryKey: queryKeys.pending.overview(undefined),
+      queryFn: (signal) => api.pending(undefined, signal),
+      topics: PENDING_TOPICS,
+      enabled: !immersive,
     }),
   );
+
+  const rawPendingPlans = Array.isArray(pending.data?.pending_plans) ? pending.data.pending_plans : [];
+  const activePendingPlans = useMemo(
+    () => rawPendingPlans.filter((p) => secondsLeft(p.deadline, now) > 0),
+    [rawPendingPlans, now],
+  );
+  const expiredInSlice = rawPendingPlans.length - activePendingPlans.length;
+  const pendingPlansCount = Math.max(0, (pending.data?.counts?.pending_plans ?? 0) - expiredInSlice);
 
   const workspace = workspaces[route];
   const calendar = status.data?.find((s) => s.service === "calendar");
@@ -356,7 +368,7 @@ export function Shell({
                   )
                 )}
                 {group.items.map((item) =>
-                  renderNavItem(item, item.id === "desk" ? pending.data?.total : undefined),
+                  renderNavItem(item, item.id === "orders" ? pendingPlansCount : undefined),
                 )}
               </div>
             ))}
@@ -415,7 +427,7 @@ export function Shell({
                       </span>
                     )}
                     {group.items.map((item) =>
-                      renderNavItem(item, item.id === "desk" ? pending.data?.total : undefined, true),
+                      renderNavItem(item, item.id === "orders" ? pendingPlansCount : undefined, true),
                     )}
                   </div>
                 ))}
@@ -464,25 +476,33 @@ export function Shell({
                   aria-label={`${title}子视图`}
                   className="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-lg border border-border-soft/75 bg-inset p-0.5"
                 >
-                  {tabs.flatMap((tab, i) => [
-                    ...(i > 0 && tab.group !== tabs[i - 1]?.group
-                      ? [<span key={`${tab.id}-sep`} aria-hidden className="mx-1 h-3.5 w-px flex-none bg-border" />]
-                      : []),
-                    <Link
-                      key={tab.id}
-                      to={tab.to}
-                      activeOptions={{ exact: true }}
-                      aria-current={tab.active ? "page" : undefined}
-                      className={cn(
-                        "inline-flex h-6 items-center rounded-md px-2.5 text-xs whitespace-nowrap transition-[color,background-color,box-shadow] duration-150",
-                        tab.active
-                          ? "bg-card font-medium text-foreground shadow-control ring-1 ring-border-soft dark:bg-accent dark:ring-border"
-                          : "text-muted-foreground hover:text-foreground",
-                      )}
-                    >
-                      {tab.label}
-                    </Link>,
-                  ])}
+                  {tabs.flatMap((tab, i) => {
+                    const tabBadge = tab.id === "plans" && pendingPlansCount > 0 ? pendingPlansCount : undefined;
+                    return [
+                      ...(i > 0 && tab.group !== tabs[i - 1]?.group
+                        ? [<span key={`${tab.id}-sep`} aria-hidden className="mx-1 h-3.5 w-px flex-none bg-border" />]
+                        : []),
+                      <Link
+                        key={tab.id}
+                        to={tab.to}
+                        activeOptions={{ exact: true }}
+                        aria-current={tab.active ? "page" : undefined}
+                        className={cn(
+                          "inline-flex h-6 items-center gap-1.5 rounded-md px-2.5 text-xs whitespace-nowrap transition-[color,background-color,box-shadow] duration-150",
+                          tab.active
+                            ? "bg-card font-medium text-foreground shadow-control ring-1 ring-border-soft dark:bg-accent dark:ring-border"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        <span>{tab.label}</span>
+                        {tabBadge !== undefined && (
+                          <span className="inline-grid h-4 min-w-4 place-items-center rounded-full border border-warn-border bg-warn-surface px-1 font-mono text-[10px] leading-none font-semibold text-warn-fg">
+                            {tabBadge}
+                          </span>
+                        )}
+                      </Link>,
+                    ];
+                  })}
                 </nav>
               </div>
             )}
@@ -493,6 +513,7 @@ export function Shell({
                 {sessionLabel}
               </span>
               <QuickSwitcher compact={narrow} />
+              <ActionPulse pending={pending} pendingPlansCount={pendingPlansCount} now={now} compact={narrow} />
               <SystemPulse status={status} route={route} compact={narrow} />
               <Separator orientation="vertical" className="hidden h-3.5 @[740px]:block" />
               <span className="hidden text-2xs text-faint @[940px]:inline">{DATE.format(now)}</span>
@@ -508,6 +529,353 @@ export function Shell({
         </div>
       </div>
     </div>
+  );
+}
+
+function ActionPulse({
+  pending,
+  pendingPlansCount,
+  now,
+  compact = false,
+}: {
+  pending: UseQueryResult<PendingOverview, ApiError>;
+  pendingPlansCount: number;
+  now: number;
+  compact?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const peek = useQuickPeek();
+  const data = pending.data;
+
+  const activePlans = useMemo(
+    () => (Array.isArray(data?.pending_plans) ? data.pending_plans : []).filter((p) => secondsLeft(p.deadline, now) > 0),
+    [data?.pending_plans, now],
+  );
+  const unknownOrders = Array.isArray(data?.unknown_orders) ? data.unknown_orders : [];
+  const evidenceOrders = Array.isArray(data?.evidence_orders) ? data.evidence_orders : [];
+  const failedRuns = useMemo(
+    () => [
+      ...(Array.isArray(data?.failed_runs) ? data.failed_runs : []),
+      ...(Array.isArray(data?.timed_out_runs) ? data.timed_out_runs : []),
+    ],
+    [data?.failed_runs, data?.timed_out_runs],
+  );
+
+  const unitMap = useMemo(
+    () => new Map<string, Unit>((Array.isArray(data?.units) ? data.units : []).map((u) => [u.unit_id, u])),
+    [data?.units],
+  );
+  const wfMap = useMemo(
+    () => new Map<string, WorkflowModel>((Array.isArray(data?.workflows) ? data.workflows : []).map((w) => [w.workflow_id, w])),
+    [data?.workflows],
+  );
+
+  const counts = data?.counts;
+  const unknownCount = counts?.unknown_orders ?? 0;
+  const evidenceCount = counts?.evidence_orders ?? 0;
+  const failedRunCount = (counts?.failed_runs ?? 0) + (counts?.timed_out_runs ?? 0);
+  const anomalyCount = unknownCount + evidenceCount + failedRunCount;
+  const total = pendingPlansCount + anomalyCount;
+
+  if (!data || !counts || total === 0) return null;
+
+  const nearestSeconds = activePlans[0] ? secondsLeft(activePlans[0].deadline, now) : undefined;
+  const urgent = nearestSeconds !== undefined && nearestSeconds > 0 && nearestSeconds <= URGENT_SECONDS;
+  const onlyRunFailures = pendingPlansCount === 0 && unknownCount === 0 && evidenceCount === 0 && failedRunCount > 0;
+  const tone: "fail" | "warn" = urgent || onlyRunFailures ? "fail" : "warn";
+
+  const fullLabel =
+    pendingPlansCount > 0 && anomalyCount > 0
+      ? `${pendingPlansCount} 待确认${nearestSeconds ? ` · ${countdown(nearestSeconds)}` : ""} · ${anomalyCount} 异常`
+      : pendingPlansCount > 0
+        ? `${pendingPlansCount} 项待确认${nearestSeconds ? ` · ${countdown(nearestSeconds)}` : ""}`
+        : `${anomalyCount} 项异常待核`;
+
+  const shortLabel = pendingPlansCount > 0 ? `待确认 ${pendingPlansCount}` : `异常 ${anomalyCount}`;
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        aria-label={`顶栏待处理提醒：${total} 项需关注`}
+        className={cn(
+          "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-2xs font-medium transition-[color,background-color,border-color,transform] duration-150 active:scale-[0.98]",
+          tone === "fail"
+            ? "border-fail-border bg-fail-surface text-fail-fg hover:bg-fail-surface/80"
+            : "border-warn-border bg-warn-surface text-warn-fg hover:bg-warn-surface/80",
+        )}
+      >
+        {pendingPlansCount > 0 ? (
+          <Clock aria-hidden className="size-3.5 flex-none" />
+        ) : onlyRunFailures ? (
+          <XCircle aria-hidden className="size-3.5 flex-none" />
+        ) : (
+          <AlertTriangle aria-hidden className="size-3.5 flex-none" />
+        )}
+        <span className="font-mono tabular-nums">{compact ? shortLabel : fullLabel}</span>
+      </PopoverTrigger>
+
+      <PopoverContent
+        align="end"
+        className="flex max-h-[min(520px,var(--available-height))] w-[min(392px,calc(100vw-1rem))] flex-col p-0"
+      >
+        <section aria-label="待处理与异常速查" className="flex min-h-0 flex-1 flex-col">
+          <header className="flex flex-none items-center justify-between gap-2 border-b border-border-soft bg-inset px-3.5 py-2.5">
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs font-semibold text-foreground">待处理与异常</span>
+              <Badge tone={tone}>{total} 项需关注</Badge>
+            </div>
+            <RefreshButton
+              label="重读"
+              tip="刷新待确认计划与异常快照"
+              refreshing={pending.isRefetching}
+              onRefresh={() => refetchAll(pending)}
+            />
+          </header>
+
+          <div className="min-h-0 flex-1 divide-y divide-border-soft overflow-y-auto">
+            {pendingPlansCount > 0 && (
+              <div className="px-3.5 py-2.5">
+                <div className="mb-1.5 flex items-center justify-between text-2xs text-faint">
+                  <span>待确认计划（{pendingPlansCount}）</span>
+                  <Link
+                    to="/plans"
+                    search={{ filter: "pending" }}
+                    onClick={() => setOpen(false)}
+                    className="font-medium text-foreground hover:underline"
+                  >
+                    全部计划
+                  </Link>
+                </div>
+                {activePlans.length > 0 ? (
+                  <ul className="space-y-1.5">
+                    {activePlans.slice(0, 6).map((plan) => {
+                      const left = secondsLeft(plan.deadline, now);
+                      const planUrgent = left > 0 && left <= URGENT_SECONDS;
+                      const unitLabel = unitMap.get(plan.position.unit_id)?.config.name ?? shortId(plan.position.unit_id, "U-");
+                      if (peek.available) {
+                        return (
+                          <li key={plan.plan_id}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpen(false);
+                                peek.openPeek({ kind: "plan", id: plan.plan_id });
+                              }}
+                              className="flex w-full cursor-pointer flex-col gap-1 rounded-lg border border-border-soft bg-card px-2.5 py-2 text-left transition-colors hover:bg-accent/55"
+                            >
+                              <div className="flex items-center gap-1.5 text-xs">
+                                <SidePill side={plan.side} />
+                                <span className="font-medium text-foreground">
+                                  <SecurityLabel security={plan.position.security} />
+                                </span>
+                                <span
+                                  className={cn(
+                                    "ml-auto font-mono text-2xs font-semibold tabular-nums",
+                                    planUrgent ? "text-fail-fg" : "text-warn-fg",
+                                  )}
+                                >
+                                  剩余 {countdown(left)}
+                                </span>
+                              </div>
+                              <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
+                                <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
+                                  <EnvironmentPill environment={plan.environment} />
+                                  <span className="truncate">{unitLabel}</span>
+                                </span>
+                                <span className="flex-none font-mono tabular-nums">
+                                  {decimal(plan.limit_price)} × {shares(plan.shares)} 股
+                                </span>
+                              </div>
+                            </button>
+                          </li>
+                        );
+                      }
+                      return (
+                        <li key={plan.plan_id}>
+                          <Link
+                            to="/plans/$planId"
+                            params={{ planId: plan.plan_id }}
+                            onClick={() => setOpen(false)}
+                            className="flex flex-col gap-1 rounded-lg border border-border-soft bg-card px-2.5 py-2 transition-colors hover:bg-accent/55"
+                          >
+                            <div className="flex items-center gap-1.5 text-xs">
+                              <SidePill side={plan.side} />
+                              <span className="font-medium text-foreground">
+                                <SecurityLabel security={plan.position.security} />
+                              </span>
+                              <span
+                                className={cn(
+                                  "ml-auto font-mono text-2xs font-semibold tabular-nums",
+                                  planUrgent ? "text-fail-fg" : "text-warn-fg",
+                                )}
+                              >
+                                剩余 {countdown(left)}
+                              </span>
+                            </div>
+                          </Link>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <Link
+                    to="/plans"
+                    search={{ filter: "pending" }}
+                    onClick={() => setOpen(false)}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-foreground hover:underline"
+                  >
+                    前往核对 {pendingPlansCount} 项待确认计划
+                    <ArrowUpRight className="size-3" />
+                  </Link>
+                )}
+              </div>
+            )}
+
+            {unknownCount + evidenceCount > 0 && (
+              <div className="px-3.5 py-2.5">
+                <div className="mb-1.5 flex items-center justify-between text-2xs text-faint">
+                  <span>待核对原单（{unknownCount + evidenceCount}）</span>
+                  <Link
+                    to="/execution"
+                    search={{ filter: unknownCount > 0 ? "open" : "needs_evidence" }}
+                    onClick={() => setOpen(false)}
+                    className="font-medium text-foreground hover:underline"
+                  >
+                    原单与核对
+                  </Link>
+                </div>
+                {unknownOrders.length + evidenceOrders.length > 0 ? (
+                  <ul className="space-y-1.5">
+                    {[...unknownOrders, ...evidenceOrders].slice(0, 6).map((order) => {
+                      const isUnknown = Boolean(order.actions?.is_unknown ?? order.send_state === "possibly_sent");
+                      if (peek.available) {
+                        return (
+                          <li key={order.order_id}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpen(false);
+                                peek.openPeek({ kind: "order", id: order.order_id });
+                              }}
+                              className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-border-soft bg-card px-2.5 py-2 text-left text-xs transition-colors hover:bg-accent/55"
+                            >
+                              <span className="inline-flex min-w-0 items-center gap-1.5">
+                                <EnvironmentPill environment={order.environment} />
+                                <span className="font-mono font-semibold text-foreground">
+                                  {shortId(order.order_id, "O-")}
+                                </span>
+                              </span>
+                              <Badge tone="warn">{isUnknown ? "结果未知" : "需补证据"}</Badge>
+                            </button>
+                          </li>
+                        );
+                      }
+                      return (
+                        <li key={order.order_id}>
+                          <Link
+                            to="/execution/orders/$orderId"
+                            params={{ orderId: order.order_id }}
+                            onClick={() => setOpen(false)}
+                            className="flex items-center justify-between gap-2 rounded-lg border border-border-soft bg-card px-2.5 py-2 text-xs transition-colors hover:bg-accent/55"
+                          >
+                            <span className="font-mono font-semibold text-foreground">
+                              {shortId(order.order_id, "O-")}
+                            </span>
+                            <Badge tone="warn">{isUnknown ? "结果未知" : "需补证据"}</Badge>
+                          </Link>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <Link
+                    to="/execution"
+                    search={{ filter: unknownCount > 0 ? "open" : "needs_evidence" }}
+                    onClick={() => setOpen(false)}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-foreground hover:underline"
+                  >
+                    前往核对 {unknownCount + evidenceCount} 笔异常原单
+                    <ArrowUpRight className="size-3" />
+                  </Link>
+                )}
+              </div>
+            )}
+
+            {failedRunCount > 0 && (
+              <div className="px-3.5 py-2.5">
+                <div className="mb-1.5 flex items-center justify-between text-2xs text-faint">
+                  <span>今日异常轮次（{failedRunCount}）</span>
+                  <Link
+                    to="/workflows"
+                    onClick={() => setOpen(false)}
+                    className="font-medium text-foreground hover:underline"
+                  >
+                    工作流列表
+                  </Link>
+                </div>
+                {failedRuns.length > 0 ? (
+                  <ul className="space-y-1.5">
+                    {failedRuns.slice(0, 6).map((run) => {
+                      const wfLabel = wfMap.get(run.workflow_id)?.name ?? shortId(run.workflow_id, "W-");
+                      return (
+                        <li key={run.run_id}>
+                          <Link
+                            to="/workflows/$workflowId/runs/$runId"
+                            params={{ workflowId: run.workflow_id, runId: run.run_id }}
+                            onClick={() => setOpen(false)}
+                            className="flex items-center justify-between gap-2 rounded-lg border border-border-soft bg-card px-2.5 py-2 text-xs transition-colors hover:bg-accent/55"
+                          >
+                            <span className="min-w-0 truncate">
+                              <span className="font-medium text-foreground">{wfLabel}</span>
+                              <span className="ml-1.5 font-mono text-2xs text-faint">
+                                {shortId(run.run_id, "#")} · {beijingTime(run.started_at)}
+                              </span>
+                            </span>
+                            <Badge tone="fail">轮次{RUN_STATUS[run.status][0]}</Badge>
+                          </Link>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <Link
+                    to="/workflows"
+                    onClick={() => setOpen(false)}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-foreground hover:underline"
+                  >
+                    前往工作流查看 {failedRunCount} 次异常轮次
+                    <ArrowUpRight className="size-3" />
+                  </Link>
+                )}
+              </div>
+            )}
+          </div>
+
+          <footer className="flex flex-none flex-wrap items-center justify-between gap-2 border-t border-border-soft bg-inset px-3.5 py-2 text-2xs text-faint">
+            <span>点击计划或原单可在速览抽屉原位处理</span>
+            <div className="flex items-center gap-2.5">
+              <Link
+                to="/plans"
+                onClick={() => setOpen(false)}
+                className="inline-flex items-center gap-0.5 font-medium text-foreground hover:underline"
+              >
+                交易计划
+                <ArrowUpRight className="size-3" />
+              </Link>
+              <Link
+                to="/execution"
+                search={{ filter: "open" }}
+                onClick={() => setOpen(false)}
+                className="inline-flex items-center gap-0.5 font-medium text-foreground hover:underline"
+              >
+                在途原单
+                <ArrowUpRight className="size-3" />
+              </Link>
+            </div>
+          </footer>
+        </section>
+      </PopoverContent>
+    </Popover>
   );
 }
 

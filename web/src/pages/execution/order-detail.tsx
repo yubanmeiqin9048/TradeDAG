@@ -469,12 +469,12 @@ export function OrderDetail({
             </span>
             <span className="text-faint">
               计划{" "}
-              <Link
-                to="/pending/plans/$planId" params={{ planId: p.plan_id }} search={{ from }}
+              <PeekLink
+                target={{ kind: "plan", id: p.plan_id }}
                 className="font-mono font-medium text-foreground hover:underline"
               >
                 {shortId(p.plan_id, "P-")}
-              </Link>
+              </PeekLink>
             </span>
             {p.cycle_id && (
               <span className="text-faint">

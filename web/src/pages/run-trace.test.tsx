@@ -400,7 +400,7 @@ it("按代码或简称追踪股票高亮全部多分支路径，并清晰区分�
   expect(within(panel).getByText(/100 → 200/)).toBeInTheDocument();
   expect(within(panel).getByRole("link", { name: /P-PLAN/i })).toHaveAttribute(
     "href",
-    expect.stringContaining("/pending/plans/plan-1"),
+    expect.stringContaining("/plans/plan-1"),
   );
   expect(within(panel).getByRole("link", { name: /原单 O-ORD-/i })).toHaveAttribute(
     "href",

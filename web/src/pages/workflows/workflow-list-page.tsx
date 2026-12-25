@@ -1,5 +1,5 @@
-import { useQueries, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
 import {
   Archive,
   ChevronDown,
@@ -23,12 +23,12 @@ import {
 import { Fragment, useMemo, useState } from "react";
 
 import type { ApiError } from "@/api/client";
-import { queryKeys, workflowEntriesQueryOptions } from "@/api/queries";
+import { PENDING_TOPICS, queryKeys, workflowEntriesQueryOptions } from "@/api/queries";
 import { api, type EntryOverview, type TradingEnvironment, type Workflow } from "@/api/resources";
 import { EnvironmentDot } from "@/components/environment-pill";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
-import { ErrorBanner } from "@/components/ui/banner";
+import { Banner, ErrorBanner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -60,8 +60,9 @@ import {
   summarizeWorkflowEntries,
   type WorkflowTriggerSummary,
 } from "@/lib/entry-summary";
-import { shortId } from "@/lib/format";
-import { ENVIRONMENT_LABEL, type Tone } from "@/lib/labels";
+import { beijingTime, shortId } from "@/lib/format";
+import { ENVIRONMENT_LABEL, RUN_STATUS, type Tone } from "@/lib/labels";
+import { workbenchQueryOptions } from "@/lib/query";
 import { cn } from "@/lib/utils";
 import { rankWorkflows, useWorkflowPrefs } from "@/lib/workflow-prefs";
 import { workflowScheduleState, workflowSubmissionSummary } from "@/lib/workflow-summary";
@@ -137,6 +138,25 @@ export function WorkflowListPage({
 
   const quick = useWorkflowQuickControl(handleWorkflowMutated);
   const wfAction = useAction(api.workflowAction);
+  const pendingOverview = useQuery(
+    workbenchQueryOptions({
+      queryKey: queryKeys.pending.overview(undefined),
+      queryFn: (signal) => api.pending(undefined, signal),
+      topics: PENDING_TOPICS,
+      enabled: workflows.length > 0,
+    }),
+  );
+  const todayFailedRuns = useMemo(
+    () => [
+      ...(Array.isArray(pendingOverview.data?.failed_runs) ? pendingOverview.data.failed_runs : []),
+      ...(Array.isArray(pendingOverview.data?.timed_out_runs) ? pendingOverview.data.timed_out_runs : []),
+    ],
+    [pendingOverview.data?.failed_runs, pendingOverview.data?.timed_out_runs],
+  );
+  const wfNameById = useMemo(
+    () => new Map(workflows.map((w) => [w.workflow_id, w.name])),
+    [workflows],
+  );
 
   const activeWorkflows = useMemo(() => workflows.filter((w) => !w.archived), [workflows]);
   const runningCount = useMemo(
@@ -384,6 +404,30 @@ export function WorkflowListPage({
             </div>
           </div>
         </section>
+
+        {todayFailedRuns.length > 0 && (
+          <Banner tone="fail" variant="inline">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs">
+              <span className="font-medium text-foreground">
+                今日有 {todayFailedRuns.length} 次异常轮次：
+              </span>
+              {todayFailedRuns.slice(0, 6).map((run) => (
+                <Link
+                  key={run.run_id}
+                  to="/workflows/$workflowId/runs/$runId"
+                  params={{ workflowId: run.workflow_id, runId: run.run_id }}
+                  className="inline-flex items-center gap-1 rounded-md border border-fail-border bg-card px-2 py-0.5 text-2xs font-medium text-foreground transition-colors hover:bg-accent"
+                >
+                  <span>{wfNameById.get(run.workflow_id) ?? shortId(run.workflow_id, "W-")}</span>
+                  <span className="font-mono text-faint">
+                    {shortId(run.run_id, "#")} · {beijingTime(run.started_at)}
+                  </span>
+                  <span className="text-fail-fg">{RUN_STATUS[run.status][0]}</span>
+                </Link>
+              ))}
+            </div>
+          </Banner>
+        )}
 
         {/* 工具筛选条 */}
         <div className="flex flex-wrap items-center gap-2">

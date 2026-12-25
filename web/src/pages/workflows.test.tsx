@@ -841,7 +841,7 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
   const overview = within(drawer.getByRole("list", { name: "本轮节点总览" }));
   expect(overview.getAllByText("意图已计算")).toHaveLength(3);
   expect(overview.getByText("卖出意图 2")).toBeInTheDocument();
-  expect(overview.getByRole("link", { name: /已有同向计划/ })).toHaveAttribute("href", "/#/pending/plans/previous-plan");
+  expect(overview.getByRole("link", { name: /已有同向计划/ })).toHaveAttribute("href", "/#/plans/previous-plan");
   expect(overview.getByRole("link", { name: /已有反向未决原单/ })).toHaveAttribute("href", "/#/execution/orders/original-order");
 
   fireEvent.click(drawer.getByRole("tab", { name: /需关注/ }));

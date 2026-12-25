@@ -1,8 +1,8 @@
 export const workspaces = {
   overview: "overview",
-  pending: "desk",
   execution: "orders",
   fills: "orders",
+  plans: "orders",
   workflows: "workflows",
   watchlists: "watchlists",
   formulas: "formulas",
@@ -19,6 +19,7 @@ export const tabs = {
   orders: [
     { id: "execution", label: "原单与核对", to: "/execution" },
     { id: "fills", label: "成交记录", to: "/fills" },
+    { id: "plans", label: "交易计划", to: "/plans" },
   ],
   ledger: [
     { id: "units", label: "交易单元", to: "/units" },

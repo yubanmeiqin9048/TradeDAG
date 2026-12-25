@@ -323,7 +323,7 @@ function useWorkflowNavigation() {
 }
 
 function blockingTarget(id: string, plan: boolean) {
-  return plan ? linkOptions({ to: "/pending/plans/$planId", params: { planId: id } })
+  return plan ? linkOptions({ to: "/plans/$planId", params: { planId: id } })
     : linkOptions({ to: "/execution/orders/$orderId", params: { orderId: id } });
 }
 

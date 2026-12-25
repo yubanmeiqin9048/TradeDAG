@@ -3,7 +3,7 @@ import { renderWithRouter as render } from "@/test/router";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/api/client";
-import { api, type ServiceStatus } from "@/api/resources";
+import { api, type PendingOverview, type ServiceStatus } from "@/api/resources";
 import { NAV, NAV_GROUPS, Shell } from "@/components/shell";
 import { toast } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -47,11 +47,49 @@ const DEGRADED_STATUS: ServiceStatus[] = [
   },
 ];
 
-const emptyPage = (total = 0) => ({ items: [], total, refreshed_at: CHECKED_AT });
+function makePendingOverview(options?: {
+  pendingTotal?: number;
+  unknownTotal?: number;
+  failedRunsTotal?: number;
+}): PendingOverview {
+  return {
+    pending_plans: [],
+    authorized_plans: [],
+    invalid_plans: [],
+    unknown_orders: [],
+    evidence_orders: [],
+    failed_runs: [],
+    timed_out_runs: [],
+    units: [],
+    workflows: [],
+    environment: null,
+    counts: {
+      pending_plans: options?.pendingTotal ?? 0,
+      authorized_plans: 0,
+      invalid_plans: 0,
+      unknown_orders: options?.unknownTotal ?? 0,
+      evidence_orders: 0,
+      failed_runs: options?.failedRunsTotal ?? 0,
+      timed_out_runs: 0,
+      units: 0,
+      active_units: 0,
+      active_unit_cash: "0.00",
+      active_cash_units: 0,
+      active_workflows: 0,
+      running_workflows: 0,
+    },
+    refreshed_at: CHECKED_AT,
+  };
+}
 
-function mockShellApis(options?: { status?: ServiceStatus[]; pendingTotal?: number }) {
+function mockShellApis(options?: {
+  status?: ServiceStatus[];
+  pendingTotal?: number;
+  unknownTotal?: number;
+  failedRunsTotal?: number;
+}) {
   vi.spyOn(api, "status").mockResolvedValue(options?.status ?? HEALTHY_STATUS);
-  vi.spyOn(api, "plans").mockResolvedValue(emptyPage(options?.pendingTotal ?? 0));
+  vi.spyOn(api, "pending").mockResolvedValue(makePendingOverview(options));
 }
 
 afterEach(() => {
@@ -64,8 +102,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("导航包含分组扁平 6 个一级入口及底部设置，顶栏以单一聚合胶囊呈现 SSE 实时连接态与受限服务诊断", async () => {
-  mockShellApis({ status: DEGRADED_STATUS, pendingTotal: 3 });
+it("导航收敛为 6+1 一级入口，顶栏在有待处理事项时按需浮现待办胶囊并与运行诊断并列", async () => {
+  mockShellApis({ status: DEGRADED_STATUS, pendingTotal: 3, unknownTotal: 1 });
 
   render(
     <TooltipProvider>
@@ -77,22 +115,35 @@ it("导航包含分组扁平 6 个一级入口及底部设置，顶栏以单一�
     </TooltipProvider>,
   );
 
-  expect(NAV).toHaveLength(7);
+  expect(NAV).toHaveLength(6);
   expect(NAV[0]).toMatchObject({ id: "overview", route: "overview", to: "/", label: "总览" });
   expect(NAV_GROUPS[0]?.id).toBe("home");
   expect(NAV_GROUPS[0]?.label).toBeUndefined();
   expect(NAV_GROUPS[0]?.items.map((i) => i.id)).toEqual(["overview"]);
   expect(NAV_GROUPS[1]).toMatchObject({ id: "execution", label: "执行" });
-  expect(NAV_GROUPS[1]?.items.map((i) => i.id)).toEqual(["desk", "orders"]);
+  expect(NAV_GROUPS[1]?.items.map((i) => i.id)).toEqual(["orders"]);
+  expect(screen.queryByRole("link", { name: /盘中执行/ })).not.toBeInTheDocument();
+
   const overviewLink = screen.getByRole("link", { name: "总览" });
   expect(overviewLink).toHaveAttribute("href", "/#/");
   expect(within(overviewLink.parentElement!).queryByText("执行")).not.toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "委托与成交" })).toHaveAttribute("href", "/#/execution");
+  expect(screen.getByRole("link", { name: /委托与成交/ })).toHaveAttribute("href", "/#/execution");
   expect(screen.getByRole("link", { name: "工作流" })).toHaveAttribute("href", "/#/workflows");
   expect(screen.getByRole("link", { name: "股票池" })).toHaveAttribute("href", "/#/watchlists");
   expect(screen.getByRole("link", { name: "公式库" })).toHaveAttribute("href", "/#/formulas");
   expect(screen.getByRole("link", { name: "账户账本" })).toHaveAttribute("href", "/#/units");
   expect(screen.getByRole("link", { name: "设置" })).toHaveAttribute("href", "/#/plugins");
+
+  const actionBtn = await screen.findByRole("button", { name: "顶栏待处理提醒：4 项需关注" });
+  expect(actionBtn).toHaveTextContent("3 待确认 · 1 异常");
+  fireEvent.click(actionBtn);
+  const actionRegion = within(await screen.findByRole("region", { name: "待处理与异常速查" }));
+  expect(actionRegion.getByText("4 项需关注")).toBeInTheDocument();
+  expect(actionRegion.getByRole("link", { name: /前往核对 3 项待确认计划/ })).toHaveAttribute(
+    "href",
+    "/#/plans?filter=pending",
+  );
+
   const pulseBtn = await screen.findByRole("button", { name: "系统运行状态：3 项运行异常" });
   fireEvent.click(pulseBtn);
 
@@ -107,6 +158,7 @@ it("导航包含分组扁平 6 个一级入口及底部设置，顶栏以单一�
   expect(diag.queryByRole("link", { name: /前往账户核对/ })).not.toBeInTheDocument();
 
   vi.mocked(api.status).mockResolvedValue(HEALTHY_STATUS);
+  vi.mocked(api.pending).mockResolvedValue(makePendingOverview());
   FakeEventSource.instances[0]?.emit("open");
   fireEvent.click(diag.getByRole("button", { name: "重读" }));
   await waitFor(() =>
@@ -114,13 +166,30 @@ it("导航包含分组扁平 6 个一级入口及底部设置，顶栏以单一�
   );
 });
 
-it("侧栏支持手动折叠为纯图标轨并持久化到 localStorage，适配半屏盯盘", async () => {
+it("零待处理且零异常时顶栏自动隐藏待办胶囊，保持暗座舱静默基线", async () => {
+  mockShellApis({ pendingTotal: 0, unknownTotal: 0, failedRunsTotal: 0 });
+
+  render(
+    <TooltipProvider>
+      <LiveProvider source={fakeEventSource}>
+        <Shell route="overview">
+          <div>总览正文</div>
+        </Shell>
+      </LiveProvider>
+    </TooltipProvider>,
+  );
+
+  await screen.findByRole("button", { name: /系统运行状态/ });
+  expect(screen.queryByRole("button", { name: /顶栏待处理提醒/ })).not.toBeInTheDocument();
+});
+
+it("侧栏支持手动折叠为纯图标轨并持久化到 localStorage，委托与成交承接软琥珀待确认角标", async () => {
   mockShellApis({ pendingTotal: 2 });
 
   const { unmount } = render(
     <TooltipProvider>
-      <Shell route="pending">
-        <div>待处理正文</div>
+      <Shell route="plans">
+        <div>交易计划正文</div>
       </Shell>
     </TooltipProvider>,
   );
@@ -135,8 +204,8 @@ it("侧栏支持手动折叠为纯图标轨并持久化到 localStorage，适配
 
   fireEvent.click(screen.getByRole("button", { name: "收起导航侧栏" }));
   expect(sidebar).toHaveAttribute("data-collapsed", "true");
-  const collapsedDeskLink = within(sidebar).getByRole("link", { name: "盘中执行（2）" });
-  const collapsedBadge = within(collapsedDeskLink).getByText("2");
+  const collapsedOrdersLink = within(sidebar).getByRole("link", { name: "委托与成交（2）" });
+  const collapsedBadge = within(collapsedOrdersLink).getByText("2");
   expect(collapsedBadge.className).toContain("bg-warn");
   expect(collapsedBadge.className).toContain("text-primary-foreground");
   expect(collapsedBadge.className).not.toContain("bg-destructive");
@@ -145,7 +214,7 @@ it("侧栏支持手动折叠为纯图标轨并持久化到 localStorage，适配
 
   render(
     <TooltipProvider>
-      <Shell route="pending">
+      <Shell route="plans">
         <div>重新挂载</div>
       </Shell>
     </TooltipProvider>,
@@ -160,7 +229,7 @@ it("服务状态初次读取失败时在统一诊断浮层内展示错误并支�
     .spyOn(api, "status")
     .mockRejectedValueOnce(new ApiError(503, { code: "read_failed", message: "后端状态接口暂不可用" }))
     .mockResolvedValueOnce(HEALTHY_STATUS);
-  vi.spyOn(api, "plans").mockResolvedValue(emptyPage());
+  vi.spyOn(api, "pending").mockResolvedValue(makePendingOverview());
 
   render(
     <TooltipProvider>
@@ -183,13 +252,13 @@ it("带来源参数时显示返回条，链接指向来源页并带出来源条�
   mockShellApis();
   render(
     <TooltipProvider>
-      <Shell route="execution" from="/pending/plans/plan-abcdef123456">
+      <Shell route="execution" from="/plans/plan-abcdef123456">
         <div>原单正文</div>
       </Shell>
     </TooltipProvider>,
   );
-  const back = await screen.findByRole("link", { name: /返回 盘中执行 · P-/ });
-  expect(back).toHaveAttribute("href", "/#/pending/plans/plan-abcdef123456");
+  const back = await screen.findByRole("link", { name: /返回 委托与成交 · P-/ });
+  expect(back).toHaveAttribute("href", "/#/plans/plan-abcdef123456");
 });
 
 it("没有来源参数时不显示返回条", async () => {
