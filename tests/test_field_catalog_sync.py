@@ -10,7 +10,7 @@ from api.workflows import field_catalog
 from contracts.common import CHANGE_TOPICS, security_rules_catalog
 from contracts.workflows import trade_rules_catalog
 from factors.builtin_formulas import BUILTIN_FORMULAS
-from factors.language import ARITY, CURRENT, FACTS, HISTORY, POSITION, SERIES_FUNCTIONS
+from factors.language import ARITY, CURRENT, FACTS, HISTORY, POSITION, SERIES_FUNCTIONS, STATIC_FIELDS
 from scheduler.fields import (
     BUILTIN_EXPRESSION_FIELD_MAP,
     EVENT_FIELD_SPECS,
@@ -66,7 +66,7 @@ def test_field_catalog_exports_complete_language_and_rules() -> None:
 
 
 def test_market_field_tokens_exist_in_formula_language() -> None:
-    supported_tokens = set(HISTORY) | set(CURRENT) | set(FACTS)
+    supported_tokens = set(HISTORY) | set(CURRENT) | set(FACTS) | set(STATIC_FIELDS)
     missing = [spec.expression_token for spec in MARKET_FIELD_SPECS if spec.expression_token not in supported_tokens]
     assert not missing, f"行情静态字段表达式标识符未在 factors/language.py 中注册: {missing}"
 

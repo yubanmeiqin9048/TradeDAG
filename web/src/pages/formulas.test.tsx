@@ -844,3 +844,42 @@ it("试算面板支持场内 ETF 单股与股基混排集合输入并拦截范�
     ),
   );
 });
+
+it("语法速查支持浏览、按关键词检索并插入 IOPV、折溢价率与是否场内ETF", async () => {
+  const etfDef = makeDef({
+    formula_id: "f-etf-edit",
+    name: "ETF筛选",
+    text: "结果:",
+    parameters: [],
+    outputs: [{ name: "结果", kind: "signal" }],
+    archived: false,
+  });
+  vi.spyOn(api, "formulas").mockResolvedValue(page([etfDef]));
+  vi.spyOn(api, "presets").mockResolvedValue(page([]));
+  vi.spyOn(api, "references").mockResolvedValue(page([]));
+  vi.spyOn(api, "workflows").mockResolvedValue(page([]));
+  vi.spyOn(api, "validateFormula").mockResolvedValue({ valid: true, input_requirement: KLINE_REQ });
+
+  render(<FormulasPage />);
+  expect(await screen.findByDisplayValue("ETF筛选")).toBeInTheDocument();
+
+  const editor = (await screen.findByRole("textbox", { name: "公式文本" })) as HTMLTextAreaElement;
+  editor.setSelectionRange(editor.value.length, editor.value.length);
+
+  fireEvent.click(screen.getByRole("button", { name: "语法速查" }));
+  fireEvent.click(await screen.findByRole("tab", { name: /字段/ }));
+
+  const search = screen.getByLabelText("搜索语法速查");
+  fireEvent.change(search, { target: { value: "折价率" } });
+  const premBtn = await screen.findByRole("button", { name: "插入 折溢价率" });
+  expect(premBtn).toBeInTheDocument();
+
+  fireEvent.change(search, { target: { value: "参考净值" } });
+  expect(await screen.findByRole("button", { name: "插入 IOPV" })).toBeInTheDocument();
+
+  fireEvent.change(search, { target: { value: "场内ETF" } });
+  const isEtfBtn = await screen.findByRole("button", { name: "插入 是否场内ETF" });
+  fireEvent.click(isEtfBtn);
+
+  expect(editor.value).toContain("是否场内ETF");
+});

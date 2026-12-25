@@ -6,7 +6,17 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Literal, cast
 
-from contracts.common import BEIJING, Clock, PositionKey, Problem, Rejected, Security, Subject, is_market_reference
+from contracts.common import (
+    BEIJING,
+    Clock,
+    PositionKey,
+    Problem,
+    Rejected,
+    Security,
+    Subject,
+    is_etf_security,
+    is_market_reference,
+)
 from contracts.data import MarketData, Stamp
 from contracts.formulas import (
     Definition,
@@ -359,6 +369,16 @@ def _collect_item_inputs(
         for raw_q in evaluator.round_cache.cached_quotes(sec):
             for spec in MARKET_FIELDS_BY_NAME.values():
                 if spec.quote_field is None:
+                    continue
+                if spec.quote_field == "premium_rate":
+                    if (
+                        is_etf_security(sec)
+                        and raw_q.last is not None
+                        and raw_q.iopv is not None
+                        and raw_q.last > 0
+                        and raw_q.iopv > 0
+                    ):
+                        snapshot[f"{prefix}{spec.label}"] = float(raw_q.last / raw_q.iopv - 1)
                     continue
                 v = getattr(raw_q, spec.quote_field, None)
                 if v is not None:

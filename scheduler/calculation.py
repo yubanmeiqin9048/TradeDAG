@@ -9,7 +9,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import cast
 
-from contracts.common import BEIJING, PositionKey, Problem, Rejected, Security, Subject, deadline_after
+from contracts.common import BEIJING, PositionKey, Problem, Rejected, Security, Subject, deadline_after, is_etf_security
 from contracts.data import DragonBoard, History, InputSpec, LimitEvents, Quote, SecurityFacts, Stamp
 from contracts.execution import FillRecord, OpenOrderSnapshot
 from contracts.formulas import (
@@ -68,7 +68,7 @@ from scheduler.fields import (
 from scheduler.graph import DEFAULT_EXPRESSION_INPUT_SPEC, uses
 from scheduler.store import dump, identity
 
-_LIVE_QUOTE_FIELDS = frozenset({"last", "change_pct", "high", "low", "volume_shares", "amount"})
+_LIVE_QUOTE_FIELDS = frozenset({"last", "change_pct", "high", "low", "volume_shares", "amount", "iopv", "premium_rate"})
 _MEMBER_EVAL_ERROR_CODES = frozenset({"missing_input", "history_short", "warmup_short", "division_by_zero", "overflow"})
 
 
@@ -1811,6 +1811,131 @@ def _evaluate_field_ref(
             raise Rejected(
                 Problem("invalid", f"不支持的行情字段 {op.field}", node_id=evaluator.node_id, field=op.field)
             )
+        if op.field == "is_etf":
+            for m in members:
+                updated = evaluator.resolved_member(m)
+                sec = op.security or m.security
+                out[m.subject] = _OperandResult(updated, value=1.0 if is_etf_security(sec) else 0.0, data_backed=True)
+            return out
+        if op.field in ("iopv", "premium_rate"):
+            etf_members: list[Member] = []
+            for m in members:
+                sec = op.security or m.security
+                if is_etf_security(sec):
+                    etf_members.append(m)
+                else:
+                    updated = evaluator.resolved_member(m)
+                    msg = "非场内 ETF 不支持 IOPV" if op.field == "iopv" else "非场内 ETF 不支持折溢价率"
+                    out[m.subject] = _OperandResult(
+                        updated,
+                        problem=Problem(
+                            "missing_input", msg, node_id=evaluator.node_id, subject=m.subject, field=op.field
+                        ),
+                    )
+            req_fields = ("iopv",) if op.field == "iopv" else ("last", "iopv")
+            need_set = frozenset(req_fields)
+            if etf_members:
+                evaluator._fetch_quotes_batch(etf_members, req_fields, security_override=op.security)
+            for m in etf_members:
+                updated = evaluator.resolved_member(m)
+                sec = op.security or m.security
+                raw = evaluator._lookup_quote(sec, need_set)
+                if raw is None:
+                    out[m.subject] = _OperandResult(
+                        updated,
+                        problem=Problem(
+                            "missing_input",
+                            "行情字段缺失",
+                            node_id=evaluator.node_id,
+                            subject=m.subject,
+                            field=op.field,
+                        ),
+                    )
+                    continue
+                if isinstance(raw, Problem):
+                    if raw.code not in _MEMBER_EVAL_ERROR_CODES:
+                        raise Rejected(replace(raw, node_id=evaluator.node_id, subject=m.subject, field=op.field))
+                    out[m.subject] = _OperandResult(
+                        updated, problem=replace(raw, node_id=evaluator.node_id, subject=m.subject, field=op.field)
+                    )
+                    continue
+                field_problem = next((p for p in raw.problems if p.field in need_set), None)
+                if field_problem is not None:
+                    if field_problem.code not in _MEMBER_EVAL_ERROR_CODES:
+                        raise Rejected(
+                            replace(
+                                field_problem,
+                                node_id=evaluator.node_id,
+                                subject=m.subject,
+                                field=field_problem.field or op.field,
+                            )
+                        )
+                    out[m.subject] = _OperandResult(
+                        updated,
+                        problem=replace(
+                            field_problem,
+                            node_id=evaluator.node_id,
+                            subject=m.subject,
+                            field=field_problem.field or op.field,
+                        ),
+                    )
+                    continue
+                proof = evaluator.member_evidence[m.subject]
+                proof.add(raw.stamp, evaluator.ttl)
+                if op.field == "iopv":
+                    if raw.iopv is None or not math.isfinite(raw.iopv) or raw.iopv <= 0:
+                        out[m.subject] = _OperandResult(
+                            updated,
+                            problem=Problem(
+                                "missing_input",
+                                "缺少有效的正值实时 IOPV",
+                                node_id=evaluator.node_id,
+                                subject=m.subject,
+                                field="iopv",
+                            ),
+                        )
+                        continue
+                    out[m.subject] = _OperandResult(updated, value=float(raw.iopv), data_backed=True)
+                    continue
+                if raw.last is None or not math.isfinite(raw.last) or raw.last <= 0:
+                    out[m.subject] = _OperandResult(
+                        updated,
+                        problem=Problem(
+                            "missing_input",
+                            "缺少当日有效最新价，无法计算折溢价率",
+                            node_id=evaluator.node_id,
+                            subject=m.subject,
+                            field="last",
+                        ),
+                    )
+                    continue
+                if raw.iopv is None or not math.isfinite(raw.iopv) or raw.iopv <= 0:
+                    out[m.subject] = _OperandResult(
+                        updated,
+                        problem=Problem(
+                            "missing_input",
+                            "缺少有效的正值实时 IOPV，无法计算折溢价率",
+                            node_id=evaluator.node_id,
+                            subject=m.subject,
+                            field="iopv",
+                        ),
+                    )
+                    continue
+                rate = float(raw.last / raw.iopv - 1)
+                if not math.isfinite(rate):
+                    out[m.subject] = _OperandResult(
+                        updated,
+                        problem=Problem(
+                            "overflow",
+                            "折溢价率结果不是有限值",
+                            node_id=evaluator.node_id,
+                            subject=m.subject,
+                            field="premium_rate",
+                        ),
+                    )
+                    continue
+                out[m.subject] = _OperandResult(updated, value=rate, data_backed=True)
+            return out
         if spec.history_field is not None:
             hf = spec.history_field
             input_spec = op.input_spec or DEFAULT_EXPRESSION_INPUT_SPEC
@@ -2444,7 +2569,7 @@ def _evaluate_expression_value(
         proof = evaluator.member_evidence[sub]
         evaluator._check_deadline(min(evaluator.evidence.deadline, proof.deadline))
         try:
-            val = evaluate_expression(selection, input_spec, fixed[sub])
+            val = evaluate_expression(selection, input_spec, fixed[sub], security=op.security)
         except Rejected as exc:
             if exc.problem.code not in _MEMBER_EVAL_ERROR_CODES:
                 raise Rejected(replace(exc.problem, node_id=evaluator.node_id, subject=sub)) from exc

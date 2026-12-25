@@ -68,7 +68,7 @@ from contracts.workflows import (
     iter_conditions,
     node_ports,
 )
-from factors.language import IDENT, RESERVED
+from factors.language import IDENT, RESERVED, STATIC_FIELDS
 from factors.validation import Selection, compile_expression
 from scheduler.diagnostics import diagnose_graph, diagnose_route_rules
 from scheduler.fields import (
@@ -159,7 +159,7 @@ def _expression_has_non_variable_data(sel: Selection) -> bool:
         if id(node) in seen:
             continue
         seen.add(id(node))
-        if node.op in ("BARSCOUNT", "BARSLASTCOUNT") or node.op.startswith("CODELIKE:"):
+        if node.op in ("BARSCOUNT", "BARSLASTCOUNT") or node.op in STATIC_FIELDS or node.op.startswith("CODELIKE:"):
             return True
         todo.extend(node.args)
     return False

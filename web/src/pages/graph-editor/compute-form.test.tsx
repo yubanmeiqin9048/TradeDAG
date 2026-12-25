@@ -319,3 +319,63 @@ describe("Ticket #270 ComputeNode 与批量试算 UI", () => {
     expect(screen.getByText(/缺少最新价（字段 最新价）/)).toBeInTheDocument();
   });
 });
+
+describe("Ticket #297 ETF 字段浏览器与表达式自动补全", () => {
+  it("节点字段浏览器支持浏览、检索并选择 IOPV、折溢价率与是否场内 ETF，且内联表达式支持自动补全", async () => {
+    let latest: ComputeNode = {
+      kind: "compute",
+      fields: [
+        {
+          kind: "field",
+          name: "溢价筛选",
+          unit: "percent",
+          value: { kind: "field", namespace: "market", field: "last", unit_scope: "current" },
+        },
+        {
+          kind: "field",
+          name: "实时规则",
+          unit: "number",
+          value: expressionOperand(""),
+        },
+      ],
+    };
+
+    function Harness() {
+      const [cfg, setCfg] = useState<NodeConfig>(latest);
+      latest = cfg as ComputeNode;
+      return <NodeForm config={cfg} catalog={CATALOG} inputs={[]} onChange={setCfg} />;
+    }
+
+    render(<Harness />);
+
+    const fieldTrigger = screen.getByRole("button", { name: "溢价筛选 选择字段" });
+    fireEvent.click(fieldTrigger);
+    const search = await screen.findByLabelText("溢价筛选 搜索可用字段");
+
+    fireEvent.change(search, { target: { value: "折价率" } });
+    const premBtn = await screen.findByRole("button", { name: /折溢价率.*%/ });
+    expect(premBtn).toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: "参考净值" } });
+    expect(await screen.findByRole("button", { name: /IOPV.*元/ })).toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: "是否场内" } });
+    expect(await screen.findByRole("button", { name: /是否场内 ETF/ })).toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: "折溢价率" } });
+    fireEvent.click(await screen.findByRole("button", { name: /折溢价率.*%/ }));
+    expect(latest.fields[0]?.kind === "field" && latest.fields[0].value).toMatchObject({
+      kind: "field",
+      namespace: "market",
+      field: "premium_rate",
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /实时规则/ }));
+    const exprArea = screen.getByRole("textbox", { name: "实时规则 表达式" }) as HTMLTextAreaElement;
+    fireEvent.focus(exprArea);
+    fireEvent.change(exprArea, { target: { value: "折溢", selectionStart: 2, selectionEnd: 2 } });
+    exprArea.setSelectionRange(2, 2);
+    fireEvent.keyDown(exprArea, { key: " ", ctrlKey: true });
+    expect(await screen.findByRole("option", { name: /折溢价率/ })).toBeInTheDocument();
+  });
+});
