@@ -356,7 +356,7 @@ export function OverviewPage() {
       const list = matchedDetail.page.items;
       downloadCsv(
         "tradedag-positions.csv",
-        ["证券代码", "证券名称", "板块", "交易单元", "环境", "持仓股数", "可卖股数", "含费成本价", "现价", "市值", "占比%", "今日盈亏", "浮盈亏", "浮盈%", "持有交易日"],
+        ["证券代码", "证券名称", "板块", "交易单元", "环境", "持仓股数", "可卖股数", "含费成本价", "现价", "今日涨跌%", "市值", "占比%", "今日盈亏", "浮盈亏", "浮盈%", "持有交易日"],
         list.map((p) => [
           `${p.security.market}${p.security.code}`,
           p.security.name ?? "",
@@ -367,6 +367,7 @@ export function OverviewPage() {
           p.sellable_shares,
           p.cost_price,
           p.last_price,
+          p.change_pct,
           p.market_value,
           p.position_weight_pct,
           p.today_pnl,
@@ -1358,7 +1359,8 @@ function OpenPositionsTable({ items }: { items: readonly OverviewOpenPosition[] 
             <DataTableHead>交易单元</DataTableHead>
             <DataTableHead>来源工作流</DataTableHead>
             <DataTableHead numeric>持仓 / 可卖</DataTableHead>
-            <DataTableHead numeric>成本价 → 现价</DataTableHead>
+            <DataTableHead numeric>成本价</DataTableHead>
+            <DataTableHead numeric>现价 / 今日涨跌</DataTableHead>
             <DataTableHead numeric>市值 / 占比</DataTableHead>
             <DataTableHead numeric>今日盈亏</DataTableHead>
             <DataTableHead numeric>累计浮盈亏</DataTableHead>
@@ -1366,98 +1368,114 @@ function OpenPositionsTable({ items }: { items: readonly OverviewOpenPosition[] 
           </tr>
         </DataTableHeader>
         <DataTableBody>
-          {items.map((pos) => (
-            <tr
-              key={`${pos.unit_id}:${pos.security.market}:${pos.security.code}`}
-              className="transition-colors hover:bg-overlay/[.02] [&>td]:h-9 [&>td]:px-3.5 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5"
-            >
-              <td className="whitespace-nowrap">
-                <div className="inline-flex items-center gap-1.5">
-                  <SecurityLabel security={pos.security} />
-                  <span className="text-2xs text-faint">{pos.board}</span>
-                </div>
-              </td>
-              <td className="whitespace-nowrap">
-                <div className="inline-flex items-center gap-1.5">
-                  <PeekLink
-                    target={{ kind: "unit", id: pos.unit_id }}
-                    className="font-medium text-foreground hover:underline"
-                  >
-                    {pos.unit_name}
-                  </PeekLink>
-                  <EnvironmentPill environment={pos.environment} />
-                </div>
-              </td>
-              <td className="max-w-[140px] truncate text-2xs text-muted-foreground">
-                {pos.workflow_name ?? "外部归属"}
-              </td>
-              <td className="text-right font-mono whitespace-nowrap tabular-nums">
-                <span className="text-foreground">{shares(pos.shares)}</span>
-                <span className="mx-1 text-faint">/</span>
-                <span className="text-muted-foreground">{shares(pos.sellable_shares)}</span>
-              </td>
-              <td className="text-right font-mono whitespace-nowrap tabular-nums">
-                <span className="text-muted-foreground">{decimal(pos.cost_price, 3)}</span>
-                <span className="mx-1 text-faint">→</span>
-                {pos.last_price != null ? (
-                  <>
-                    <span className="text-foreground">{decimal(pos.last_price, 2)}</span>
-                    {pos.change_pct != null && (
-                      <span className={cn("ml-1 text-2xs", pctToneClass(pos.change_pct))}>
-                        {signedPct(pos.change_pct)}
-                      </span>
-                    )}
-                  </>
-                ) : (
-                  <Tip content={pos.valuation_reason ?? "缺少有效现价"}>
-                    <span className="text-warn-fg">未知</span>
-                  </Tip>
-                )}
-              </td>
-              <td className="text-right font-mono whitespace-nowrap tabular-nums">
-                {pos.market_value != null ? (
-                  <>
-                    <span className="text-foreground">{yuan(pos.market_value)}</span>
-                    {pos.position_weight_pct != null && (
-                      <span className="ml-1 text-2xs text-faint">{decimal(pos.position_weight_pct, 1)}%</span>
-                    )}
-                  </>
-                ) : (
-                  <span className="text-warn-fg">未知</span>
-                )}
-              </td>
-              <td className="text-right font-mono whitespace-nowrap tabular-nums">
-                {pos.today_pnl != null ? (
-                  <span className={cn("font-medium", pnlToneClass(pos.today_pnl))}>
-                    {signedYuan(pos.today_pnl)}
-                  </span>
-                ) : (
-                  <span className="text-warn-fg">未知</span>
-                )}
-              </td>
-              <td className="text-right font-mono whitespace-nowrap tabular-nums">
-                {pos.unrealized_pnl != null ? (
-                  <span className="inline-flex items-baseline gap-1.5">
-                    <span className={cn("font-semibold", pnlToneClass(pos.unrealized_pnl))}>
-                      {signedYuan(pos.unrealized_pnl)}
+          {items.map((pos) => {
+            const priceCell =
+              pos.last_price != null ? (
+                <span className="inline-flex items-baseline gap-1.5">
+                  <span className="text-foreground">{decimal(pos.last_price, 2)}</span>
+                  {pos.change_pct != null ? (
+                    <span className={cn("text-2xs", pctToneClass(pos.change_pct))}>
+                      {signedPct(pos.change_pct)}
                     </span>
-                    {pos.unrealized_pnl_pct && (
-                      <span className={cn("text-2xs", pnlToneClass(pos.unrealized_pnl_pct))}>
-                        {signedPct(pos.unrealized_pnl_pct)}
-                      </span>
-                    )}
-                  </span>
-                ) : (
-                  <Tip content={pos.valuation_reason ?? "缺少有效现价"}>
-                    <Badge tone="warn">未知</Badge>
+                  ) : (
+                    <span className="text-2xs text-faint">—</span>
+                  )}
+                </span>
+              ) : null;
+
+            return (
+              <tr
+                key={`${pos.unit_id}:${pos.security.market}:${pos.security.code}`}
+                className="transition-colors hover:bg-overlay/[.02] [&>td]:h-9 [&>td]:px-3.5 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5"
+              >
+                <td className="whitespace-nowrap">
+                  <div className="inline-flex items-center gap-1.5">
+                    <SecurityLabel security={pos.security} />
+                    <span className="text-2xs text-faint">{pos.board}</span>
+                  </div>
+                </td>
+                <td className="whitespace-nowrap">
+                  <div className="inline-flex items-center gap-1.5">
+                    <PeekLink
+                      target={{ kind: "unit", id: pos.unit_id }}
+                      className="font-medium text-foreground hover:underline"
+                    >
+                      {pos.unit_name}
+                    </PeekLink>
+                    <EnvironmentPill environment={pos.environment} />
+                  </div>
+                </td>
+                <td className="max-w-[140px] truncate text-2xs text-muted-foreground">
+                  {pos.workflow_name ?? "外部归属"}
+                </td>
+                <td className="text-right font-mono whitespace-nowrap tabular-nums">
+                  <span className="text-foreground">{shares(pos.shares)}</span>
+                  <span className="mx-1 text-faint">/</span>
+                  <span className="text-muted-foreground">{shares(pos.sellable_shares)}</span>
+                </td>
+                <td className="text-right font-mono whitespace-nowrap text-muted-foreground tabular-nums">
+                  <Tip content={`含费总成本 ${yuan(pos.cost)} 元`}>
+                    <span>{decimal(pos.cost_price, 3)}</span>
                   </Tip>
-                )}
-              </td>
-              <td className="text-right font-mono whitespace-nowrap text-muted-foreground tabular-nums">
-                {formatHoldingLabel(pos.holding_trading_days, pos.holding_days)}
-              </td>
-            </tr>
-          ))}
+                </td>
+                <td className="text-right font-mono whitespace-nowrap tabular-nums">
+                  {priceCell != null ? (
+                    pos.previous_close != null ? (
+                      <Tip content={`昨收 ${decimal(pos.previous_close, 2)} 元`}>{priceCell}</Tip>
+                    ) : (
+                      priceCell
+                    )
+                  ) : (
+                    <Tip content={pos.valuation_reason ?? "缺少有效现价"}>
+                      <span className="text-warn-fg">未知</span>
+                    </Tip>
+                  )}
+                </td>
+                <td className="text-right font-mono whitespace-nowrap tabular-nums">
+                  {pos.market_value != null ? (
+                    <>
+                      <span className="text-foreground">{yuan(pos.market_value)}</span>
+                      {pos.position_weight_pct != null && (
+                        <span className="ml-1 text-2xs text-faint">{decimal(pos.position_weight_pct, 1)}%</span>
+                      )}
+                    </>
+                  ) : (
+                    <span className="text-warn-fg">未知</span>
+                  )}
+                </td>
+                <td className="text-right font-mono whitespace-nowrap tabular-nums">
+                  {pos.today_pnl != null ? (
+                    <span className={cn("font-medium", pnlToneClass(pos.today_pnl))}>
+                      {signedYuan(pos.today_pnl)}
+                    </span>
+                  ) : (
+                    <span className="text-warn-fg">未知</span>
+                  )}
+                </td>
+                <td className="text-right font-mono whitespace-nowrap tabular-nums">
+                  {pos.unrealized_pnl != null ? (
+                    <span className="inline-flex items-baseline gap-1.5">
+                      <span className={cn("font-semibold", pnlToneClass(pos.unrealized_pnl))}>
+                        {signedYuan(pos.unrealized_pnl)}
+                      </span>
+                      {pos.unrealized_pnl_pct && (
+                        <span className={cn("text-2xs", pnlToneClass(pos.unrealized_pnl_pct))}>
+                          {signedPct(pos.unrealized_pnl_pct)}
+                        </span>
+                      )}
+                    </span>
+                  ) : (
+                    <Tip content={pos.valuation_reason ?? "缺少有效现价"}>
+                      <Badge tone="warn">未知</Badge>
+                    </Tip>
+                  )}
+                </td>
+                <td className="text-right font-mono whitespace-nowrap text-muted-foreground tabular-nums">
+                  {formatHoldingLabel(pos.holding_trading_days, pos.holding_days)}
+                </td>
+              </tr>
+            );
+          })}
         </DataTableBody>
       </DataTable>
     </div>

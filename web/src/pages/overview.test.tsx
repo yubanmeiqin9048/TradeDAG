@@ -919,6 +919,15 @@ it("当前持仓表格按券商习惯将高精度涨跌幅四舍五入保留两�
   fireEvent.click(within(detailSection).getByRole("tab", { name: /当前持仓/ }));
 
   expect(await within(detailSection).findByText("+2.27%")).toBeInTheDocument();
+  expect(within(detailSection).getByRole("columnheader", { name: "成本价" })).toBeInTheDocument();
+  expect(within(detailSection).getByRole("columnheader", { name: "现价 / 今日涨跌" })).toBeInTheDocument();
+  expect(within(detailSection).queryByRole("columnheader", { name: /成本价 → 现价/ })).not.toBeInTheDocument();
+  const rows = within(detailSection).getAllByRole("row");
+  const firstDataCells = within(rows[1]).getAllByRole("cell");
+  expect(firstDataCells[4]).toHaveTextContent("10.010");
+  expect(firstDataCells[4]).not.toHaveTextContent("→");
+  expect(firstDataCells[5]).toHaveTextContent("10.50");
+  expect(firstDataCells[5]).toHaveTextContent("+2.27%");
   expect(within(detailSection).getByText("+18.30%")).toBeInTheDocument();
   expect(within(detailSection).getByText("+0.76%")).toBeInTheDocument();
   expect(within(detailSection).getByText("0.00%")).toBeInTheDocument();
