@@ -1986,7 +1986,7 @@ function TradeForm({
 
         <Field
           label="价格偏移"
-          tip="偏移后按 0.01 元四舍五入并复核涨跌停。比例输入百分数，例如 2 表示 +2%。"
+          tip="偏移后按品种最小报价单位（普通股 0.01 元、场内 ETF 0.001 元）四舍五入并复核涨跌停。比例输入百分数，例如 2 表示 +2%。"
         >
           <div className="flex flex-col gap-2">
             <Segmented

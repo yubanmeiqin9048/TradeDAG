@@ -6,7 +6,7 @@ import json
 from collections import Counter
 from dataclasses import replace
 from datetime import datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from uuid import NAMESPACE_URL, uuid5
 
 from contracts.common import BEIJING, Problem, Rejected
@@ -24,6 +24,8 @@ from contracts.ledger import Ledger
 from contracts.runtime import WriteTx
 from storage.execution import ExecutionStore
 
+from .rules import CENT
+
 
 def _check(condition: bool, message: str) -> None:
     if not condition:
@@ -35,7 +37,7 @@ def _amount_matches(plan: Plan, shares: int, amount: Decimal) -> bool:
         return False
     if shares == 0:
         return amount == 0
-    limit = shares * plan.limit_price
+    limit = (shares * plan.limit_price).quantize(CENT, ROUND_HALF_UP)
     return amount > 0 and (amount <= limit if plan.side == "buy" else amount >= limit)
 
 

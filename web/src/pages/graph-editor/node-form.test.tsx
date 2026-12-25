@@ -1588,6 +1588,48 @@ it("定价规则支持对手/同侧/最新/字段/公式与金额比例偏移，
   expect(screen.getByText("偏移 +0.05 元")).toBeInTheDocument();
 });
 
+it("交易节点价格偏移说明体现按品种最小报价单位四舍五入，并支持三位小数场内 ETF 定价与偏移输入", async () => {
+  const user = userEvent.setup();
+  let latest: NodeConfig = {
+    kind: "trade",
+    action: "buy",
+    unit_scope: "fixed",
+    unit_ids: ["u1"],
+    sizing: { mode: "fixed_shares", value: constantOperand(100, "shares"), direction: "both", min_delta_unit: "amount" },
+    rule: {
+      priority: 0,
+      pricing: { mode: "fixed", rank: null, price: "1.235", value: null, offset_mode: "none", offset_value: "0" },
+      confirmation: "manual",
+      shortage_policy: "best_effort",
+      opening_auction: false,
+      closing_auction: false,
+      pre_submit: false,
+    },
+  };
+  function Harness() {
+    const [config, setConfig] = useState<NodeConfig>(latest);
+    latest = config;
+    return <NodeForm config={config} catalog={catalog} inputs={[]} onChange={setConfig} />;
+  }
+  render(<Harness />);
+
+  const fixedPriceInput = screen.getByLabelText("委托价格（元）");
+  fireEvent.change(fixedPriceInput, { target: { value: "1.238" } });
+  expect(latest.kind === "trade" && latest.rule.pricing.price).toBe("1.238");
+
+  fireEvent.click(screen.getByRole("button", { name: /更多设置/ }));
+  const tipBtn = screen.getByRole("button", { name: "价格偏移说明" });
+  await user.hover(tipBtn);
+  const tooltip = await screen.findByRole("tooltip");
+  expect(tooltip).toHaveTextContent(/普通股 0\.01 元/);
+  expect(tooltip).toHaveTextContent(/场内 ETF 0\.001 元/);
+
+  fireEvent.click(screen.getByRole("radio", { name: "按金额（元）" }));
+  fireEvent.change(screen.getByLabelText("金额偏移（元）"), { target: { value: "0.005" } });
+  expect(latest.kind === "trade" && latest.rule.pricing.offset_value).toBe("0.005");
+  expect(screen.getByText("偏移 +0.005 元")).toBeInTheDocument();
+});
+
 it("交易节点将优先级收折入独立高级设置，并根据工作流启用交易节点数给出情境提示", () => {
   const baseTrade: Extract<NodeConfig, { kind: "trade" }> = {
     kind: "trade",
