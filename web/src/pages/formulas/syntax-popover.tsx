@@ -41,7 +41,11 @@ export function SyntaxReferencePopover({
   const filteredFields = useMemo(
     () =>
       fields.filter(
-        (f) => !kw || f.name.toLowerCase().includes(kw) || f.summary.toLowerCase().includes(kw),
+        (f) =>
+          !kw ||
+          f.name.toLowerCase().includes(kw) ||
+          f.summary.toLowerCase().includes(kw) ||
+          Boolean(f.keywords?.some((item) => item.toLowerCase().includes(kw))),
       ),
     [catalog, fields, kw],
   );

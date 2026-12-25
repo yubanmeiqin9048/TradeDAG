@@ -312,6 +312,41 @@ MARKET_FIELD_SPECS: tuple[StaticFieldSpec, ...] = (
     ),
     StaticFieldSpec(
         "market",
+        "iopv",
+        "IOPV",
+        "market",
+        "yuan",
+        "IOPV",
+        True,
+        "场内 ETF 盘中实时参考净值（元/份），非 ETF 或缺少有效正值时不可计算",
+        quote_field="iopv",
+        keywords=("参考净值", "基金净值", "净值"),
+    ),
+    StaticFieldSpec(
+        "market",
+        "premium_rate",
+        "折溢价率",
+        "market",
+        "percent",
+        "折溢价率",
+        True,
+        "场内 ETF 最新价相对实时 IOPV 的折价或溢价比例（最新价 / IOPV - 1，0.015 表示 1.5%），非 ETF 或缺值时不可计算",
+        quote_field="premium_rate",
+        keywords=("溢价率", "折价率", "折溢价", "IOPV"),
+    ),
+    StaticFieldSpec(
+        "market",
+        "is_etf",
+        "是否场内 ETF",
+        "market",
+        "number",
+        "是否场内ETF",
+        True,
+        "品种标识：场内 ETF 取 1，普通股票与参考指数取 0（静态求值，不触发网络请求）",
+        keywords=("ETF", "场内ETF", "基金", "品种"),
+    ),
+    StaticFieldSpec(
+        "market",
         "circulating_shares",
         "流通股本",
         "market",
@@ -1178,6 +1213,21 @@ def collect_available_fields(
 
     needle = query.strip().lower()
     if needle:
+        static_keywords = {
+            (spec.namespace, spec.field): spec.keywords
+            for spec in (
+                *MARKET_FIELD_SPECS,
+                *SOURCE_FIELD_SPECS,
+                *WATCHLIST_FIELD_SPECS,
+                *UNIT_FIELD_SPECS,
+                *POSITION_FIELD_SPECS,
+                *TRADE_FIELD_SPECS,
+                *OPEN_ORDER_FIELD_SPECS,
+                *SORT_FIELD_SPECS,
+                *EVENT_FIELD_SPECS,
+            )
+            if spec.keywords
+        }
         fields = [
             f
             for f in fields
@@ -1187,5 +1237,6 @@ def collect_available_fields(
             or needle in f.expression_token.lower()
             or (f.source_label is not None and needle in f.source_label.lower())
             or needle in f.description.lower()
+            or any(needle in kw.lower() for kw in static_keywords.get((f.namespace, f.field), ()))
         ]
     return tuple(fields)

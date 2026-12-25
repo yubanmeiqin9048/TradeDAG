@@ -273,16 +273,37 @@ export function SearchableFieldPicker({
   onPick: (field: AvailableField) => void;
 }) {
   const [query, setQuery] = useState("");
+  const catalog = useFieldCatalog();
+  const keywordMap = useMemo(() => {
+    const map = new Map<string, readonly string[]>();
+    for (const group of Object.values(catalog.fields)) {
+      for (const spec of group) {
+        if (spec.keywords.length > 0) {
+          map.set(`${spec.namespace}:${spec.field}`, spec.keywords);
+        }
+      }
+    }
+    return map;
+  }, [catalog]);
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return fields;
-    return fields.filter((f) =>
-      [f.label, f.display_label, f.field, f.expression_token, f.source_label ?? "", f.description]
+    return fields.filter((f) => {
+      const keywords = keywordMap.get(`${f.namespace}:${f.field}`) ?? [];
+      return [
+        f.label,
+        f.display_label,
+        f.field,
+        f.expression_token,
+        f.source_label ?? "",
+        f.description,
+        ...keywords,
+      ]
         .join(" ")
         .toLowerCase()
-        .includes(q),
-    );
-  }, [fields, query]);
+        .includes(q);
+    });
+  }, [fields, keywordMap, query]);
 
   return (
     <div className="flex flex-col gap-1.5 rounded-lg bg-inset/65 p-2">

@@ -76,7 +76,7 @@ BUILTIN_FORMULAS = (
     _formula(
         "builtin-exclude-board",
         "基础筛选 · 板块排除",
-        "{仅用于项目标的范围内的沪深 A 股；参数 1 排除、0 保留，末尾条件为真时保留。}\n"
+        "{仅按参数过滤普通股票的沪深主板（60/00）、创业板（30）与科创板（688），不会排除 588/589 科创板 ETF 及其他场内 ETF；参数 1 排除、0 保留，末尾条件为真时保留。}\n"
         "主板:=CODELIKE('60') OR CODELIKE('00');\n创业板:=CODELIKE('30');\n科创板:=CODELIKE('688');\n"
         "NOT((主板 AND MAIN=1) OR (创业板 AND GEM=1) OR (科创板 AND STAR=1));",
         parameters=tuple(Parameter(n, "integer", d, 0, 1) for n, d in (("MAIN", 0), ("GEM", 0), ("STAR", 1))),
