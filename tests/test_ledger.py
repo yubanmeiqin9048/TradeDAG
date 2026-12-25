@@ -244,7 +244,7 @@ def test_ownership_confirmation_rechecks_and_cannot_distribute_twice(desk):
         ledger.archive_unit(first)
 
 
-RULE = FeeRule(D("0.002"), D(5), D(0), D("0.001"))
+RULE = FeeRule(D("0.002"), D(5), D(0), D("0.001"), D("0.00025"), D(5))
 
 
 def plan(uid: str, side: Side = "buy", *, shares: int = 300, fee: str = "6", stock: Security = STOCK) -> Plan:
@@ -322,7 +322,7 @@ def test_fixed_buy_fees_and_partial_fills(desk):
 
 def test_a_share_fees_round_each_component_before_adding(desk):
     ledger, _, _, _ = desk
-    rule = FeeRule(D("0.0000741"), D(5), D("0.00001"), D("0.0005"))
+    rule = FeeRule(D("0.0000741"), D(5), D("0.00001"), D("0.0005"), D("0.00025"), D(5))
     assert ledger.cumulative_fee(rule, "sell", D(0)) == 0
     assert ledger.cumulative_fee(rule, "buy", D(499)) == D("5.00")
     assert ledger.cumulative_fee(rule, "sell", D(499)) == D("5.25")

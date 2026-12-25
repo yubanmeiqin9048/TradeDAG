@@ -129,6 +129,8 @@ const FEE_RULE = {
   minimum_commission: "5",
   stamp_tax_rate: "0.0005",
   transfer_fee_rate: "0.00001",
+  etf_commission_rate: "0.00025",
+  etf_minimum_commission: "5",
 };
 
 const CATALOG = {

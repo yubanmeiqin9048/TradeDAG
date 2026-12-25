@@ -126,6 +126,15 @@ export function formatRateHint(raw: string): string | null {
   return `约 ${pct}%`;
 }
 
+export const DEFAULT_SIMULATION_FEE: FeeRule = {
+  commission_rate: "0.00025",
+  minimum_commission: "5",
+  transfer_fee_rate: "0.00001",
+  stamp_tax_rate: "0.0005",
+  etf_commission_rate: "0.00025",
+  etf_minimum_commission: "5",
+};
+
 export interface FeeEstimate {
   buyCommission: string;
   buyMinApplied: boolean;
@@ -135,35 +144,44 @@ export interface FeeEstimate {
   sellTotal: string;
 }
 
-/** 按 A 股口径（各项分别四舍五入到分，佣金保底）以精确 BigInt 试算参考费用。 */
+export interface EtfFeeEstimate {
+  commission: string;
+  minApplied: boolean;
+  transferFee: string;
+  stampTax: string;
+  buyTotal: string;
+  sellTotal: string;
+}
+
+function toScaled(raw: string): { num: bigint; scale: number } {
+  const [i, f = ""] = raw.trim().split(".");
+  return { num: BigInt(i + f), scale: f.length };
+}
+
+function mulToCents(yuanVal: number, rateRaw: string): bigint {
+  const { num, scale } = toScaled(rateRaw);
+  const amountCents = BigInt(yuanVal) * 100n;
+  const denom = 10n ** BigInt(scale);
+  const prod = amountCents * num;
+  return (prod + denom / 2n) / denom;
+}
+
+function minToCents(minRaw: string): bigint {
+  const { num, scale } = toScaled(minRaw);
+  if (scale <= 2) return num * 10n ** BigInt(2 - scale);
+  const denom = 10n ** BigInt(scale - 2);
+  return (num + denom / 2n) / denom;
+}
+
+function centsToStr(c: bigint): string {
+  const s = c.toString().padStart(3, "0");
+  return `${s.slice(0, -2)}.${s.slice(-2)}`;
+}
+
+/** 按 A 股普通股票口径（各项分别四舍五入到分，佣金保底）以精确 BigInt 试算参考费用。 */
 export function estimateFee(amountYuan: number, rule: FeeRule): FeeEstimate | null {
   const keys: (keyof FeeRule)[] = ["commission_rate", "minimum_commission", "transfer_fee_rate", "stamp_tax_rate"];
   if (!keys.every((k) => DEC.test(rule[k].trim()))) return null;
-
-  const toScaled = (raw: string): { num: bigint; scale: number } => {
-    const [i, f = ""] = raw.trim().split(".");
-    return { num: BigInt(i + f), scale: f.length };
-  };
-
-  const mulToCents = (yuanVal: number, rateRaw: string): bigint => {
-    const { num, scale } = toScaled(rateRaw);
-    const amountCents = BigInt(yuanVal) * 100n;
-    const denom = 10n ** BigInt(scale);
-    const prod = amountCents * num;
-    return (prod + denom / 2n) / denom;
-  };
-
-  const minToCents = (minRaw: string): bigint => {
-    const { num, scale } = toScaled(minRaw);
-    if (scale <= 2) return num * 10n ** BigInt(2 - scale);
-    const denom = 10n ** BigInt(scale - 2);
-    return (num + denom / 2n) / denom;
-  };
-
-  const centsToStr = (c: bigint): string => {
-    const s = c.toString().padStart(3, "0");
-    return `${s.slice(0, -2)}.${s.slice(-2)}`;
-  };
 
   const rawComm = mulToCents(amountYuan, rule.commission_rate);
   const minComm = minToCents(rule.minimum_commission);
@@ -179,5 +197,26 @@ export function estimateFee(amountYuan: number, rule: FeeRule): FeeEstimate | nu
     stampTax: centsToStr(stamp),
     buyTotal: centsToStr(comm + transfer),
     sellTotal: centsToStr(comm + transfer + stamp),
+  };
+}
+
+/** 按沪深场内 ETF 口径（免印花税与过户费，按 ETF 佣金费率与最低佣金到分四舍五入）试算参考费用。 */
+export function estimateEtfFee(amountYuan: number, rule: FeeRule): EtfFeeEstimate | null {
+  const keys: (keyof FeeRule)[] = ["etf_commission_rate", "etf_minimum_commission"];
+  if (!keys.every((k) => DEC.test(rule[k].trim()))) return null;
+
+  const rawComm = mulToCents(amountYuan, rule.etf_commission_rate);
+  const minComm = minToCents(rule.etf_minimum_commission);
+  const minApplied = minComm > rawComm;
+  const comm = minApplied ? minComm : rawComm;
+  const formatted = centsToStr(comm);
+
+  return {
+    commission: formatted,
+    minApplied,
+    transferFee: "0.00",
+    stampTax: "0.00",
+    buyTotal: formatted,
+    sellTotal: formatted,
   };
 }

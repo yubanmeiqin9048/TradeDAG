@@ -347,7 +347,7 @@ def _sec_dict(sec: Security) -> dict[str, Any]:
 
 
 def test_event_schema_dual_ports_and_event_fields_catalog(tmp_path) -> None:
-    assert SCHEMA_VERSION == 21
+    assert SCHEMA_VERSION == 22
     assert "wf_event_queue" in WORKFLOWS_SCHEMA.tables
     assert "wf_event_queue_status" in WORKFLOWS_SCHEMA.indexes
 
@@ -1276,6 +1276,8 @@ def test_live_order_events_all_kinds_dedup_unknown_and_zero_fill_avg_price(tmp_p
                     "minimum_commission": "5.00",
                     "transfer_fee_rate": "0.00001",
                     "stamp_tax_rate": "0.0005",
+                    "etf_commission_rate": "0.00025",
+                    "etf_minimum_commission": "5.00",
                 },
             ).status_code
             == 200

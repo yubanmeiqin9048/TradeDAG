@@ -680,7 +680,7 @@ class Planner:
             )
 
         val_price = _valuation_price(data[0])
-        fee_fn = lambda amt, rule=baseline.fee_rule: self.ledger.cumulative_fee(rule, "buy", amt)
+        fee_fn = lambda amt, rule=baseline.fee_rule, target=sec: self.ledger.cumulative_fee(rule, "buy", amt, target)
 
         if intent.action == "buy":
             try:
@@ -1149,7 +1149,7 @@ class Planner:
                     baseline.available_cash,
                     lead.price,
                     sec,
-                    lambda amt, rule=fee: self.ledger.cumulative_fee(rule, "buy", amt),
+                    lambda amt, rule=fee, target=sec: self.ledger.cumulative_fee(rule, "buy", amt, target),
                 )
                 max_add = self._single_position_max_additional(
                     baseline, lead.current_shares, lead.price, lead.val_price
@@ -1287,7 +1287,7 @@ class Planner:
             if wanted <= 0:
                 continue
             raw_amt = cand.price * wanted
-            total_needed = raw_amt + self.ledger.cumulative_fee(cand.fee_rule, "buy", raw_amt)
+            total_needed = raw_amt + self.ledger.cumulative_fee(cand.fee_rule, "buy", raw_amt, sec)
             demands.append((cand.position, raw_amt, total_needed))
         total_cash_needed = sum((item[2] for item in demands), Decimal(0))
         sum_raw = sum((item[1] for item in demands), Decimal(0))
@@ -1382,7 +1382,7 @@ class Planner:
                     cash_cap,
                     cand.price,
                     sec,
-                    lambda amt, rule=fee: self.ledger.cumulative_fee(rule, "buy", amt),
+                    lambda amt, rule=fee, target=sec: self.ledger.cumulative_fee(rule, "buy", amt, target),
                 )
                 max_add = self._single_position_max_additional(
                     cand.baseline, cand.current_shares, cand.price, cand.val_price
@@ -1403,7 +1403,7 @@ class Planner:
                 else:
                     shortage_note = build_note
                 amount = cand.price * shares
-                cost = self.ledger.cumulative_fee(fee, "buy", amount)
+                cost = self.ledger.cumulative_fee(fee, "buy", amount, sec)
                 remaining_cash[unit.unit_id] -= amount + cost
                 if cand.current_shares == 0:
                     selected_new_slots[unit.unit_id] += 1
@@ -1415,7 +1415,7 @@ class Planner:
             else:
                 shares = cand.order_shares
                 amount = cand.price * shares
-                cost = self.ledger.cumulative_fee(fee, "sell", amount)
+                cost = self.ledger.cumulative_fee(fee, "sell", amount, sec)
 
             if sink.write_tx is None:
                 plan_status: Literal["preview", "pending", "authorized"] = "preview"

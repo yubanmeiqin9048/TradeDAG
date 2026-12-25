@@ -2,8 +2,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  DEFAULT_SIMULATION_FEE,
   avgFillPrice,
   compareDecimal,
+  estimateEtfFee,
   estimateFee,
   formatRateHint,
   isLargeCashSyncDelta,
@@ -39,12 +41,15 @@ describe("decimal exact math", () => {
     expect(formatRateHint("0.0005")).toBe("约 万分之 5（0.05%）");
     expect(formatRateHint("0")).toBe("免收（0%）");
 
-    const est = estimateFee(10_000, {
+    const rule = {
       commission_rate: "0.00025",
       minimum_commission: "5.00",
       transfer_fee_rate: "0.00001",
       stamp_tax_rate: "0.0005",
-    });
+      etf_commission_rate: "0.0001",
+      etf_minimum_commission: "0.50",
+    };
+    const est = estimateFee(10_000, rule);
     expect(est).toEqual({
       buyCommission: "5.00",
       buyMinApplied: true,
@@ -53,5 +58,24 @@ describe("decimal exact math", () => {
       buyTotal: "5.10",
       sellTotal: "10.10",
     });
+
+    expect(estimateEtfFee(10_000, rule)).toEqual({
+      commission: "1.00",
+      minApplied: false,
+      transferFee: "0.00",
+      stampTax: "0.00",
+      buyTotal: "1.00",
+      sellTotal: "1.00",
+    });
+    expect(estimateEtfFee(2_000, rule)).toEqual({
+      commission: "0.50",
+      minApplied: true,
+      transferFee: "0.00",
+      stampTax: "0.00",
+      buyTotal: "0.50",
+      sellTotal: "0.50",
+    });
+    expect(DEFAULT_SIMULATION_FEE.etf_commission_rate).toBe("0.00025");
+    expect(DEFAULT_SIMULATION_FEE.etf_minimum_commission).toBe("5");
   });
 });

@@ -138,7 +138,9 @@ class ExternalSettlement(Settlement):
                     state = ZERO, default_rule
             amount, rule = state
             side = fill.side
-            fee = self.cumulative_fee(rule, side, amount + fill.amount) - self.cumulative_fee(rule, side, amount)
+            fee = self.cumulative_fee(rule, side, amount + fill.amount, fill.security) - self.cumulative_fee(
+                rule, side, amount, fill.security
+            )
             orders[fill.reference] = (amount + fill.amount, rule)
             delta += fill.amount - fee if side == "sell" else -(fill.amount + fee)
         return delta
@@ -185,7 +187,9 @@ class ExternalSettlement(Settlement):
                 raise Rejected(Problem("missing_input", "人工成交归属需要账户费用规则"))
             amount, rule = ZERO, stored
         side = fill.side
-        fee = self.cumulative_fee(rule, side, amount + fill.amount) - self.cumulative_fee(rule, side, amount)
+        fee = self.cumulative_fee(rule, side, amount + fill.amount, fill.security) - self.cumulative_fee(
+            rule, side, amount, fill.security
+        )
         security = fill.security
         units = self.store.list_unit_cashes(tx)
         reservations = self.active_reservations(tx)

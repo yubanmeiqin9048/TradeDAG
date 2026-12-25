@@ -39,7 +39,14 @@ from .book import ZERO
 from .external import ExternalSettlement
 from .settlement import CENT
 
-DEFAULT_SIMULATION_FEE = FeeRule(Decimal("0.00025"), Decimal(5), Decimal("0.00001"), Decimal("0.0005"))
+DEFAULT_SIMULATION_FEE = FeeRule(
+    Decimal("0.00025"),
+    Decimal(5),
+    Decimal("0.00001"),
+    Decimal("0.0005"),
+    Decimal("0.00025"),
+    Decimal(5),
+)
 
 
 def _check_config(config: UnitConfig) -> None:
@@ -165,13 +172,18 @@ class WorkbenchLedger(ExternalSettlement):
         return units[0]
 
     def create_unit(
-        self, config: UnitConfig, *, environment: TradingEnvironment = "live", initial_cash: Decimal | None = None
+        self,
+        config: UnitConfig,
+        *,
+        environment: TradingEnvironment = "live",
+        initial_cash: Decimal | None = None,
+        fee_rule: FeeRule | None = None,
     ) -> Unit:
         """
-        实盘从零资产开始，虚拟单元从指定资金和空仓开始。
+        实盘从零资产开始，虚拟单元从指定资金和空仓开始；仅虚拟单元可指定初始独立费用规则。
         """
         with self.uow.write() as tx:
-            return self._create_unit(tx, config, environment, initial_cash)
+            return self._create_unit(tx, config, environment, initial_cash, fee_rule)
 
     def copy_unit(self, unit_id: str, name: str, environment: TradingEnvironment, initial_cash: Decimal | None) -> Unit:
         """
@@ -179,7 +191,13 @@ class WorkbenchLedger(ExternalSettlement):
         """
         with self.uow.write() as tx:
             source = self.get_unit(tx, unit_id)
-            return self._create_unit(tx, replace(source.config, name=name), environment, initial_cash, source.fee_rule)
+            return self._create_unit(
+                tx,
+                replace(source.config, name=name),
+                environment,
+                initial_cash,
+                source.fee_rule if environment == "simulated" else None,
+            )
 
     def _create_unit(
         self,
@@ -187,16 +205,19 @@ class WorkbenchLedger(ExternalSettlement):
         config: UnitConfig,
         environment: TradingEnvironment,
         initial_cash: Decimal | None,
-        copied_fee: FeeRule | None = None,
+        fee_rule: FeeRule | None = None,
     ) -> Unit:
         _check_config(config)
         cash = ZERO
         rule = None
         if environment == "simulated":
-            rule = copied_fee or self.store.get_fee_rule(tx) or DEFAULT_SIMULATION_FEE
+            rule = fee_rule or self.store.get_fee_rule(tx) or DEFAULT_SIMULATION_FEE
             cash = initial_cash if initial_cash is not None else Decimal(1_000_000)
-        elif initial_cash is not None:
-            raise Rejected(Problem("invalid", "实盘资金须从已核对的未分配现金归属"))
+        else:
+            if initial_cash is not None:
+                raise Rejected(Problem("invalid", "实盘资金须从已核对的未分配现金归属"))
+            if fee_rule is not None:
+                raise Rejected(Problem("invalid", "实盘单元统一使用账户费用规则，不可指定独立费用规则"))
         uid = uuid4().hex
         self.store.create_unit(tx, uid, config, environment=environment, cash=cash, fee_rule=rule)
         if environment == "simulated":

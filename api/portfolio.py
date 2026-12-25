@@ -65,7 +65,9 @@ def list_units(
 @router.post("/units", operation_id="create_unit")
 def create_unit(ledger: LedgerDep, body: CreateUnit) -> Unit:
     config = UnitConfig(body.name, body.max_holdings, body.max_single_position_pct)
-    return ledger.create_unit(config, environment=body.environment, initial_cash=body.initial_cash)
+    return ledger.create_unit(
+        config, environment=body.environment, initial_cash=body.initial_cash, fee_rule=body.fee_rule
+    )
 
 
 @router.post("/units/{unit_id}/copy", operation_id="copy_unit")

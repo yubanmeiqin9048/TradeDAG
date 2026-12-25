@@ -252,7 +252,7 @@ def test_account_service_saved_only_reads_projection_blockers_and_own_reservatio
     from portfolio import WorkbenchLedger
 
     stock_b = Security("SZ", "000001")
-    rule = FeeRule(D("0.002"), D(5), D(0), D("0.001"))
+    rule = FeeRule(D("0.002"), D(5), D(0), D("0.001"), D("0.00025"), D(5))
 
     class MutableClock:
         def __init__(self, at: datetime) -> None:
@@ -525,7 +525,7 @@ def test_permit_send_excludes_own_reservation_through_account_service_and_reject
     terminal.on_dispatch = execution.mark_dispatched
 
     unit = ledger.create_unit(UnitConfig("满仓边界", 2))
-    ledger.set_fee_rule(FeeRule(D("0.001"), D(5), D(0), D("0.001")))
+    ledger.set_fee_rule(FeeRule(D("0.001"), D(5), D(0), D("0.001"), D("0.00025"), D(5)))
     snap = collection.reconcile().snapshot
     assert snap is not None
     preview = account.preview_allocation(

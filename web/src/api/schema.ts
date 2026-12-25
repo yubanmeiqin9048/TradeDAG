@@ -3561,6 +3561,8 @@ export interface components {
              * @description 可选单股最大仓位比例（0 < pct <= 1，如 0.30 表示 30%）；为空表示不限
              */
             max_single_position_pct?: number | string | null;
+            /** @description 可选虚拟单元初始费用规则；为空时采用默认模拟费用规则，实盘单元不可指定 */
+            fee_rule?: components["schemas"]["FeeRule-Input"] | null;
         };
         /**
          * CreateWatchlistRequest
@@ -4430,57 +4432,79 @@ export interface components {
         };
         /**
          * FeeRule
-         * @description A 股交易费用按同一原单的累计成交金额计算，各项分别四舍五入到分。
+         * @description A 股普通股票与场内 ETF 的交易费用按同一原单的累计成交金额计算，各项分别四舍五入到分；
+         *     场内 ETF 固定免征印花税与过户费，按独立的 ETF 佣金费率与 ETF 最低佣金计收。
          *     写入时由字段约束拒绝负数和非有限值，计算时不再重验。
          */
         "FeeRule-Input": {
             /**
              * Commission Rate
-             * @description 买卖双向的佣金费率，按成交金额的比例填写，非负
+             * @description 普通股票买卖双向的佣金费率，按成交金额的比例填写，非负
              */
             commission_rate: number | string;
             /**
              * Minimum Commission
-             * @description 每笔委托的最低佣金，单位元，非负
+             * @description 普通股票每笔委托的最低佣金，单位元，非负
              */
             minimum_commission: number | string;
             /**
              * Transfer Fee Rate
-             * @description 买卖双向的过户费率，按成交金额的比例填写，非负
+             * @description 普通股票买卖双向的过户费率，按成交金额的比例填写，非负
              */
             transfer_fee_rate: number | string;
             /**
              * Stamp Tax Rate
-             * @description 仅卖出收取的证券交易印花税率，按成交金额的比例填写，非负
+             * @description 普通股票仅卖出收取的证券交易印花税率，按成交金额的比例填写，非负
              */
             stamp_tax_rate: number | string;
+            /**
+             * Etf Commission Rate
+             * @description 场内 ETF 买卖双向的佣金费率，按成交金额的比例填写，非负
+             */
+            etf_commission_rate: number | string;
+            /**
+             * Etf Minimum Commission
+             * @description 场内 ETF 每笔委托的最低佣金，单位元，非负
+             */
+            etf_minimum_commission: number | string;
         };
         /**
          * FeeRule
-         * @description A 股交易费用按同一原单的累计成交金额计算，各项分别四舍五入到分。
+         * @description A 股普通股票与场内 ETF 的交易费用按同一原单的累计成交金额计算，各项分别四舍五入到分；
+         *     场内 ETF 固定免征印花税与过户费，按独立的 ETF 佣金费率与 ETF 最低佣金计收。
          *     写入时由字段约束拒绝负数和非有限值，计算时不再重验。
          */
         "FeeRule-Output": {
             /**
              * Commission Rate
-             * @description 买卖双向的佣金费率，按成交金额的比例填写，非负
+             * @description 普通股票买卖双向的佣金费率，按成交金额的比例填写，非负
              */
             commission_rate: string;
             /**
              * Minimum Commission
-             * @description 每笔委托的最低佣金，单位元，非负
+             * @description 普通股票每笔委托的最低佣金，单位元，非负
              */
             minimum_commission: string;
             /**
              * Transfer Fee Rate
-             * @description 买卖双向的过户费率，按成交金额的比例填写，非负
+             * @description 普通股票买卖双向的过户费率，按成交金额的比例填写，非负
              */
             transfer_fee_rate: string;
             /**
              * Stamp Tax Rate
-             * @description 仅卖出收取的证券交易印花税率，按成交金额的比例填写，非负
+             * @description 普通股票仅卖出收取的证券交易印花税率，按成交金额的比例填写，非负
              */
             stamp_tax_rate: string;
+            /**
+             * Etf Commission Rate
+             * @description 场内 ETF 买卖双向的佣金费率，按成交金额的比例填写，非负
+             */
+            etf_commission_rate: string;
+            /**
+             * Etf Minimum Commission
+             * @description 场内 ETF 每笔委托的最低佣金，单位元，非负
+             */
+            etf_minimum_commission: string;
         };
         /**
          * FieldCatalogGroups

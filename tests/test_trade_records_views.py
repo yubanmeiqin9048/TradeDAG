@@ -30,6 +30,8 @@ def _live_and_sim_mixed_setup(s: MatchingScene) -> dict[str, Any]:
         "minimum_commission": "5",
         "transfer_fee_rate": "0.00001",
         "stamp_tax_rate": "0.0005",
+        "etf_commission_rate": "0.00025",
+        "etf_minimum_commission": "5",
     }
     sim_a = _create_sim_unit(s, "模拟策略A", initial_cash="60000", max_holdings=2, fee_rule=sim_fee)
     sim_b = _create_sim_unit(s, "模拟策略B", initial_cash="60000", max_holdings=2, fee_rule=sim_fee)

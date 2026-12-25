@@ -15,7 +15,7 @@ from typing import Literal, cast
 
 from pydantic import TypeAdapter
 
-from contracts.common import ChangeTopic, PositionKey, Security, Side
+from contracts.common import ChangeTopic, PositionKey, Security, Side, is_etf_security
 from contracts.execution import Fill, Plan
 from contracts.ledger import (
     AccountHolding,
@@ -637,6 +637,14 @@ class PortfolioStore:
             occurred_raw = fill_data.get("occurred_at")
             confirmation_raw = rule_data.get("confirmation", "manual")
             confirmation: Literal["manual", "auto"] = "auto" if confirmation_raw == "auto" else "manual"
+            security = Security(
+                cast(Literal["SH", "SZ"], sec_data["market"]),
+                str(sec_data["code"]),
+                sec_data.get("name"),
+            )
+            etf = is_etf_security(security)
+            rate_key = "etf_commission_rate" if etf else "commission_rate"
+            min_key = "etf_minimum_commission" if etf else "minimum_commission"
             postings.append(
                 LedgerPosting(
                     fill_id=str(fill_id),
@@ -645,11 +653,7 @@ class PortfolioStore:
                     unit_id=str(uid),
                     cycle_id=str(cycle_id) if cycle_id is not None else None,
                     environment=cast(TradingEnvironment, plan_data.get("environment", "live")),
-                    security=Security(
-                        cast(Literal["SH", "SZ"], sec_data["market"]),
-                        str(sec_data["code"]),
-                        sec_data.get("name"),
-                    ),
+                    security=security,
                     side=cast(Side, plan_data["side"]),
                     trading_date=date.fromisoformat(str(fill_data["trading_date"])),
                     shares=int(fill_data["shares"]),
@@ -660,8 +664,8 @@ class PortfolioStore:
                     main_node_id=str(plan_data.get("main_node_id", "")),
                     limit_price=Decimal(str(plan_data.get("limit_price", "0"))),
                     confirmation=confirmation,
-                    commission_rate=Decimal(str(fee_rule_data.get("commission_rate", "0"))),
-                    minimum_commission=Decimal(str(fee_rule_data.get("minimum_commission", "0"))),
+                    commission_rate=Decimal(str(fee_rule_data.get(rate_key, "0"))),
+                    minimum_commission=Decimal(str(fee_rule_data.get(min_key, "0"))),
                     occurred_at=datetime.fromisoformat(str(occurred_raw)) if occurred_raw else None,
                     broker_fill_id=str(fill_data.get("broker_fill_id") or fill_data.get("fill_id") or ""),
                 )

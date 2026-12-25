@@ -422,6 +422,8 @@ def test_simulated_continuous_matching_quantizes_odd_lot_etf_fill_amount_to_cent
         "minimum_commission": "0",
         "transfer_fee_rate": "0",
         "stamp_tax_rate": "0",
+        "etf_commission_rate": "0",
+        "etf_minimum_commission": "0",
     }
     scene = MatchingScene(tmp_path / "sim_cont_etf_cent")
     _configure_etf_quote(scene, SZ_ETF, last="1.235", lower="1.111", upper="1.359", ask=("1.236", 1000))
@@ -509,6 +511,8 @@ def test_simulated_open_and_close_auction_quantize_odd_lot_etf_fill_amount_to_ce
         "minimum_commission": "0",
         "transfer_fee_rate": "0",
         "stamp_tax_rate": "0",
+        "etf_commission_rate": "0",
+        "etf_minimum_commission": "0",
     }
     scene = AuctionScene(tmp_path / "sim_auction_etf_cent", start=datetime(2026, 11, 20, 10, 0, tzinfo=BEIJING))
     _configure_etf_quote(scene, SZ_ETF, last="1.235", lower="1.111", upper="1.359", ask=("1.236", 1000))
