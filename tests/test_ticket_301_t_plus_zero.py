@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -12,6 +12,7 @@ from contracts.data import BookLevel
 from contracts.execution import Fill, Plan
 from contracts.ledger import AccountHolding, AccountSnapshot, FeeRule, Lot, Reservation
 from contracts.workflows import Pricing, TradeRule
+from portfolio.ledger import WorkbenchLedger
 from tests.terminal_fake import fill_fact, order_fact
 from tests.test_mixed_workflows import _save_graph, buy_node, sell_node
 from tests.test_simulated_matching import MatchingScene, _create_sim_unit
@@ -318,7 +319,7 @@ def test_simulated_forbids_selling_same_day_lots_without_same_day_sellable(tmp_p
             (batch,) = s.call("GET", f"batches?run_id={rid}")["items"]
             assert s.call("GET", f"plans?batch_id={batch['batch_id']}")["items"] == []
 
-        ledger = s.http.app.state.ledger  # type: ignore[union-attr]
+        ledger = cast(WorkbenchLedger, s.http.app.state.ledger)
         sell_plan = Plan(
             plan_id="forced-sell-plan",
             batch_id="forced-batch",
@@ -570,7 +571,7 @@ def test_establish_external_baseline_counts_same_day_sellable_unit_etf_lots(tmp_
     with scene.open(plugin_available=True) as s:
         unit = s.call("POST", "units", {"environment": "live", "name": "基准测试单元", "max_holdings": 2})
         uid = unit["unit_id"]
-        ledger = s.http.app.state.ledger  # type: ignore[union-attr]
+        ledger = cast(WorkbenchLedger, s.http.app.state.ledger)
         plan = Plan(
             plan_id="baseline-buy-plan",
             batch_id="baseline-batch",

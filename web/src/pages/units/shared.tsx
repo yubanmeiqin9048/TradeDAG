@@ -5,7 +5,7 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
 import type { ApiError } from "@/api/client";
-import { api } from "@/api/resources";
+import { api, type FeeRule } from "@/api/resources";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DataTable, DataTableBody, DataTableHead, DataTableHeader, DataTableRow } from "@/components/ui/table";
 import { Label } from "@/components/ui/label";
@@ -37,6 +37,66 @@ export type AllocationPreset = {
   unitId?: string;
   initialLots?: LotDraft[];
 };
+
+export interface FeeFieldMeta {
+  key: keyof FeeRule;
+  label: string;
+  compactLabel: string;
+  hint: string;
+  example: string;
+  isRate: boolean;
+}
+
+export const FEE_FIELDS: readonly FeeFieldMeta[] = [
+  {
+    key: "commission_rate",
+    label: "佣金费率",
+    compactLabel: "普通股佣金费率",
+    hint: "普通股 · 买卖双向 · 小数",
+    example: "如 0.00025",
+    isRate: true,
+  },
+  {
+    key: "minimum_commission",
+    label: "最低佣金（元）",
+    compactLabel: "普通股最低佣金（元）",
+    hint: "普通股 · 每笔委托",
+    example: "如 5",
+    isRate: false,
+  },
+  {
+    key: "transfer_fee_rate",
+    label: "过户费率",
+    compactLabel: "普通股过户费率",
+    hint: "普通股 · 买卖双向 · 小数",
+    example: "如 0.00001",
+    isRate: true,
+  },
+  {
+    key: "stamp_tax_rate",
+    label: "印花税率",
+    compactLabel: "普通股印花税率（仅卖出）",
+    hint: "普通股 · 仅卖出 · 小数",
+    example: "如 0.0005",
+    isRate: true,
+  },
+  {
+    key: "etf_commission_rate",
+    label: "ETF 佣金费率",
+    compactLabel: "ETF 佣金费率",
+    hint: "场内 ETF · 买卖双向 · 小数",
+    example: "如 0.00025",
+    isRate: true,
+  },
+  {
+    key: "etf_minimum_commission",
+    label: "ETF 最低佣金（元）",
+    compactLabel: "ETF 最低佣金（元）",
+    hint: "场内 ETF · 每笔委托",
+    example: "如 5",
+    isRate: false,
+  },
+];
 
 export function formatSinglePositionPct(ratio: string | number | null | undefined): string {
   if (ratio == null || ratio === "") return "单股仓位不限";

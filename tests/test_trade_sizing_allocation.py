@@ -53,7 +53,7 @@ class _ZeroFeeBooks(Books):
     def fee_rule(self, tx: ReadTx) -> FeeRule:
         return FeeRule(D(0), D(0), D(0), D(0), D(0), D(0))
 
-    def cumulative_fee(self, rule: FeeRule, side: Side, amount: D, security: Security | None = None) -> D:
+    def cumulative_fee(self, rule: FeeRule, side: Side, amount: D, security: Security) -> D:
         return D(0)
 
 

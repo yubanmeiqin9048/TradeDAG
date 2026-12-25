@@ -6,6 +6,7 @@ import math
 import operator
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import replace
+from decimal import Decimal
 from itertools import repeat
 from typing import overload
 from zoneinfo import ZoneInfo
@@ -57,6 +58,54 @@ def _first_invalid_preferring_missing(cells: Sequence[Cell]) -> Problem | None:
     if not problems:
         return None
     return next((problem for problem in problems if problem.code == "missing_input"), problems[0])
+
+
+def resolve_etf_iopv(
+    security: Security,
+    iopv: Decimal | None,
+    *,
+    where: Problem | None = None,
+) -> float | Problem:
+    """
+    校验场内 ETF 实时 IOPV 为有限正数并返回双精度数值；不满足时返回带字段定位的不可计算原因。
+    """
+    base = where or Problem("missing_input", "")
+    if not is_etf_security(security):
+        return replace(base, code="missing_input", field="iopv", message="非场内 ETF 不支持 IOPV")
+    if iopv is None or not math.isfinite(iopv) or iopv <= 0:
+        return replace(base, code="missing_input", field="iopv", message="缺少有效的正值实时 IOPV")
+    value = float(iopv)
+    if not math.isfinite(value) or value <= 0:
+        return replace(base, code="missing_input", field="iopv", message="缺少有效的正值实时 IOPV")
+    return value
+
+
+def resolve_etf_premium_rate(
+    security: Security,
+    last: Decimal | None,
+    iopv: Decimal | None,
+    *,
+    has_quote: bool = True,
+    where: Problem | None = None,
+    overflow_field: str | None = "premium_rate",
+    overflow_message: str = "折溢价率结果不是有限值",
+) -> float | Problem:
+    """
+    校验场内 ETF 最新价与实时 IOPV 均为有限正数并按 `最新价 / IOPV - 1` 计算折溢价率；不满足时返回不可计算原因。
+    """
+    base = where or Problem("missing_input", "")
+    if not is_etf_security(security):
+        return replace(base, code="missing_input", field="premium_rate", message="非场内 ETF 不支持折溢价率")
+    if not has_quote:
+        return replace(base, code="missing_input", field="premium_rate", message="缺少实时报价，无法计算折溢价率")
+    if last is None or not math.isfinite(last) or last <= 0:
+        return replace(base, code="missing_input", field="last", message="缺少当日有效最新价，无法计算折溢价率")
+    if iopv is None or not math.isfinite(iopv) or iopv <= 0:
+        return replace(base, code="missing_input", field="iopv", message="缺少有效的正值实时 IOPV，无法计算折溢价率")
+    rate = float(last / iopv - 1)
+    if not math.isfinite(rate):
+        return replace(base, code="overflow", field=overflow_field, message=overflow_message)
+    return rate
 
 
 def _calculation_bars(bars: tuple[Bar, ...], plans: Mapping[str | None, Selection]) -> tuple[Bar, ...]:
@@ -571,36 +620,27 @@ def _run_plans(
         elif node.op in STATIC_FIELDS:
             values = _Constant(1.0 if is_etf_security(security) else 0.0, width)
         elif node.op == "IOPV":
-            if not is_etf_security(security):
-                values = _Constant(replace(where, field="iopv", message="非场内 ETF 不支持 IOPV"), width)
-            elif (
-                inputs.current is None
-                or inputs.current.iopv is None
-                or not math.isfinite(inputs.current.iopv)
-                or inputs.current.iopv <= 0
-            ):
-                values = _Constant(replace(where, field="iopv", message="缺少有效的正值实时 IOPV"), width)
-            else:
-                values = _Constant(float(inputs.current.iopv), width)
+            values = _Constant(
+                resolve_etf_iopv(
+                    security,
+                    inputs.current.iopv if inputs.current is not None else None,
+                    where=where,
+                ),
+                width,
+            )
         elif node.op == "折溢价率":
-            if not is_etf_security(security):
-                values = _Constant(replace(where, field="premium_rate", message="非场内 ETF 不支持折溢价率"), width)
-            elif inputs.current is None:
-                values = _Constant(
-                    replace(where, field="premium_rate", message="缺少实时报价，无法计算折溢价率"), width
-                )
-            elif inputs.current.last is None or not math.isfinite(inputs.current.last) or inputs.current.last <= 0:
-                values = _Constant(replace(where, field="last", message="缺少当日有效最新价，无法计算折溢价率"), width)
-            elif inputs.current.iopv is None or not math.isfinite(inputs.current.iopv) or inputs.current.iopv <= 0:
-                values = _Constant(
-                    replace(where, field="iopv", message="缺少有效的正值实时 IOPV，无法计算折溢价率"), width
-                )
-            else:
-                rate = float(inputs.current.last / inputs.current.iopv - 1)
-                values = _Constant(
-                    rate if math.isfinite(rate) else replace(where, code="overflow", message="双精度结果不是有限值"),
-                    width,
-                )
+            values = _Constant(
+                resolve_etf_premium_rate(
+                    security,
+                    inputs.current.last if inputs.current is not None else None,
+                    inputs.current.iopv if inputs.current is not None else None,
+                    has_quote=inputs.current is not None,
+                    where=where,
+                    overflow_field=where.field,
+                    overflow_message="双精度结果不是有限值",
+                ),
+                width,
+            )
         elif node.op in CURRENT or node.op in POSITION:
             field = (CURRENT | POSITION)[node.op]
             owner = inputs.current if node.op in CURRENT else inputs.position

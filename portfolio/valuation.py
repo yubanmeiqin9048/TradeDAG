@@ -153,6 +153,13 @@ class _BuyLotReplay:
     sold_realized_pnl: Decimal = _ZERO
     last_sold_date: date | None = None
 
+    def is_sellable_on(self, as_of: date, *, allow_same_day_etf: bool = False) -> bool:
+        return self.bought_date < as_of or (
+            is_etf_security(self.security)
+            and self.bought_date == as_of
+            and (self.same_day_sellable or allow_same_day_etf)
+        )
+
 
 @dataclass(frozen=True)
 class _ClosedTradeRecord:
@@ -500,13 +507,7 @@ def _replay_fifo(
             b
             for b in open_buys_by_key[key]
             if b.remaining_shares > 0
-            and (
-                b.bought_date < posting.trading_date
-                or (
-                    b.bought_date == posting.trading_date
-                    and (b.same_day_sellable or (posting.environment == "live" and is_etf_security(posting.security)))
-                )
-            )
+            and b.is_sellable_on(posting.trading_date, allow_same_day_etf=posting.environment == "live")
         ]
         eligible.sort(key=lambda b: b.bought_date)
         earliest_buy: date | None = None
@@ -1160,11 +1161,7 @@ def _value_open_positions(
         board_open_positions[board_key] += 1
 
         total_shares = sum(item.remaining_shares for item in sec_lots)
-        mature_shares = sum(
-            item.remaining_shares
-            for item in sec_lots
-            if item.trading_date < snapshot.today or (item.trading_date == snapshot.today and item.same_day_sellable)
-        )
+        mature_shares = sum(item.remaining_shares for item in sec_lots if item.is_sellable_on(snapshot.today))
         reserved_sell = snapshot.sell_reserved_by_pos.get(PositionKey(uid, sec), 0)
         sellable_shares = max(0, mature_shares - reserved_sell)
         cost_qty = sum((item.remaining_amount + item.remaining_fee for item in sec_lots), _ZERO)

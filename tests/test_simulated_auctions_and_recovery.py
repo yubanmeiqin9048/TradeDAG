@@ -400,7 +400,7 @@ def test_auction_unit_volume_sharing_cross_unit_isolation_and_duplicate_suppress
                 side="buy",
                 limit_price=Decimal("10.20"),
                 shares=shares,
-                estimated_fee=ledger.cumulative_fee(fee_rule, "buy", Decimal("10.20") * shares),
+                estimated_fee=ledger.cumulative_fee(fee_rule, "buy", Decimal("10.20") * shares, MORNING_STOCK),
                 fee_rule=fee_rule,
                 rule=TradeRule(1, Pricing("fixed", price=Decimal("10.20")), opening_auction=True),
                 input_ids=(),

@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Annotated, Literal, Protocol
 
 from pydantic import ConfigDict, Field, with_config
 
-from .common import PositionKey, Problem, Rejected, Security, Side
+from .common import PositionKey, Problem, Rejected, Security, Side, is_etf_security
 from .formulas import PositionContext
 from .runtime import ReadTx, WriteTx
 
@@ -176,6 +176,16 @@ class Lot:
     same_day_sellable: Annotated[
         bool, Field(description="该批次是否允许在买入当日卖出（仅确认支持 T+0 的场内 ETF 为真）")
     ] = False
+
+    def is_sellable_on(self, as_of: date, *, allow_same_day_etf: bool = False) -> bool:
+        """
+        判断该批次在目标判定日是否可卖：早于判定日的历史批次可卖；买入当日仅确认支持当日回转或允许场内 ETF 当日核对时可卖。
+        """
+        return self.trading_date < as_of or (
+            is_etf_security(self.position.security)
+            and self.trading_date == as_of
+            and (self.same_day_sellable or allow_same_day_etf)
+        )
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -437,7 +447,7 @@ class Ledger(Protocol):
     ) -> PositionContext: ...
     def fee_rule(self, tx: ReadTx) -> FeeRule: ...
     def cumulative_fee(
-        self, rule: FeeRule, side: Literal["buy", "sell"], amount: Decimal, security: Security | None = None
+        self, rule: FeeRule, side: Literal["buy", "sell"], amount: Decimal, security: Security
     ) -> Decimal: ...
     def reserve(self, tx: WriteTx, order_id: str, plan: Plan, account: AccountResources | None) -> Reservation: ...
     def check_reserved_submission(

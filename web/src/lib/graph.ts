@@ -565,6 +565,18 @@ export function isMarketReferenceCode(market: "SH" | "SZ", code: string): boolea
   return false;
 }
 
+/** 按可交易证券前缀优先、参考指数次之推断 6 位参考证券代码对应的交易所；均不匹配时返回 undefined。 */
+export function inferReferenceMarket(code: string): "SH" | "SZ" | undefined {
+  return (
+    marketForCode(code) ??
+    (isMarketReferenceCode("SZ", code)
+      ? "SZ"
+      : isMarketReferenceCode("SH", code)
+        ? "SH"
+        : undefined)
+  );
+}
+
 export function isEventSchedule(
   schedule: Extract<NodeConfig, { kind: "trigger" }>["schedule"],
 ): boolean {

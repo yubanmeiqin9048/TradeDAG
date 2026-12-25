@@ -21,7 +21,13 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { useAction } from "@/hooks/use-command";
 import { useFieldCatalog } from "@/lib/field-catalog";
-import { constantOperand, defaultInputs, isMarketReferenceCode, marketForCode } from "@/lib/graph";
+import {
+  constantOperand,
+  defaultInputs,
+  inferReferenceMarket,
+  isMarketReferenceCode,
+  marketForCode,
+} from "@/lib/graph";
 import {
   getReferenceIndices,
   INPUT_ADJUSTMENT_LABEL,
@@ -57,7 +63,7 @@ function parseSecurityList(raw: string): Array<{ market: "SH" | "SZ"; code: stri
       continue;
     }
     if (/^\d{6}$/.test(clean)) {
-      const m = marketForCode(clean) ?? (isMarketReferenceCode("SZ", clean) ? "SZ" : "SH");
+      const m = inferReferenceMarket(clean) ?? "SH";
       const k = `${m}.${clean}`;
       if (!seen.has(k)) {
         seen.add(k);
@@ -293,14 +299,7 @@ export function TrialCard({
                               : isMarketReferenceCode(market, next);
                           if (!currentValid) {
                             const inferred =
-                              marketForCode(next) ??
-                              (trialMode !== "holding"
-                                ? isMarketReferenceCode("SZ", next)
-                                  ? "SZ"
-                                  : isMarketReferenceCode("SH", next)
-                                    ? "SH"
-                                    : undefined
-                                : undefined);
+                              trialMode === "holding" ? marketForCode(next) : inferReferenceMarket(next);
                             if (inferred) setMarket(inferred);
                           }
                         }
