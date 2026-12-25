@@ -794,6 +794,7 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
       source_node_ids: ["buy", "buy-merged"],
       source_actions: ["buy", "buy"],
       pricing_source_kind: "frozen",
+      same_day_sellable: false,
     },
   ];
   plans.push(
@@ -3022,6 +3023,7 @@ it("同轮实盘与模拟混合买入时在节点总览与抽屉明细分别显�
     source_node_ids: [buyNode.node_id],
     source_actions: ["buy"],
     pricing_source_kind: "frozen",
+    same_day_sellable: false,
   };
   const simPlan: Plan = {
     ...livePlan,

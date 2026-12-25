@@ -5400,6 +5400,12 @@ export interface components {
             remaining_fee: string;
             /** Fill Id */
             fill_id: string | null;
+            /**
+             * Same Day Sellable
+             * @description 该批次是否允许在买入当日卖出（仅确认支持 T+0 的场内 ETF 为真）
+             * @default false
+             */
+            same_day_sellable: boolean;
         };
         /**
          * ManualSchedule
@@ -8643,6 +8649,12 @@ export interface components {
              * @description 尽量执行时因资金、单股上限、可卖量或等权同比例缩减而调减股数的说明
              */
             shortage_note?: string | null;
+            /**
+             * Same Day Sellable
+             * @description 买单成交形成的持仓批次是否支持当日卖出（仅确认支持 T+0 的场内 ETF 为真）
+             * @default false
+             */
+            same_day_sellable: boolean;
         };
         /**
          * PlanCancellationConflict

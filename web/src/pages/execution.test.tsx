@@ -61,6 +61,7 @@ const SAMPLE_PLAN: Plan = {
   delta_shares: 300,
   source_node_ids: ["node-buy"],
   source_actions: ["buy"],
+  same_day_sellable: false,
 };
 
 const SAMPLE_UNIT: Unit = {

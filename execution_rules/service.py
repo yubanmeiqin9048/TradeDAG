@@ -12,7 +12,7 @@ from typing import Literal, Protocol
 from uuid import uuid4
 
 from contracts.boundaries import capture_untrusted
-from contracts.common import BEIJING, Clock, Problem, Rejected, Side
+from contracts.common import BEIJING, Clock, Problem, Rejected, Side, is_etf_security
 from contracts.data import MarketData, MarketDemand, MarketUpdate, Quote, SecurityFacts
 from contracts.dry_run import DryRunPreviewSkip
 from contracts.execution import (
@@ -1341,7 +1341,9 @@ class WorkbenchExecution(Planner):
                     remaining_shares=p.shares,
                     waiting_reason=initial_waiting_reason(now),
                 )
-                self.ledger.reserve(tx, order.order_id, p, None)
+                same_day_sellable = p.side == "buy" and is_etf_security(sec) and data[1].t_plus_zero is True
+                saved_plan = replace(p, status="submitted", reason=None, same_day_sellable=same_day_sellable)
+                self.ledger.reserve(tx, order.order_id, saved_plan, None)
                 self.store.save_order(tx, order)
                 self.store.insert_origin(tx, order.order_id, now.astimezone(BEIJING).date())
                 quote = data[0]
@@ -1356,7 +1358,6 @@ class WorkbenchExecution(Planner):
                             quote.book_stamp.source_time,
                         ),
                     )
-                saved_plan = replace(p, status="submitted", reason=None)
                 self.store.save_plan(tx, saved_plan)
             return order, saved_plan
         except DatabaseError as exc:
@@ -1463,13 +1464,17 @@ class WorkbenchExecution(Planner):
                     "needs_evidence",
                     environment="live",
                 )
-                self._reserve_live_submission(tx, order.order_id, p, account)
+                same_day_sellable = (
+                    p.side == "buy" and is_etf_security(p.position.security) and data[1].t_plus_zero is True
+                )
+                submitted_plan = replace(p, status="submitted", reason=None, same_day_sellable=same_day_sellable)
+                self._reserve_live_submission(tx, order.order_id, submitted_plan, account)
                 self.store.save_order(tx, order)
                 self.store.insert_origin(tx, order.order_id, now.astimezone(BEIJING).date())
-                self.store.save_plan(tx, replace(p, status="submitted", reason=None))
+                self.store.save_plan(tx, submitted_plan)
                 self._start_order_action(order.order_id)
                 staged = True
-            return order, p, True
+            return order, submitted_plan, True
         except Exception as exc:
             if staged:
                 self._finish_order_action(order.order_id)

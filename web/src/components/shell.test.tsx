@@ -402,6 +402,7 @@ it("顶栏待处理浮层中场内 ETF 计划限价展示三位小数，普通�
     cycle_id: null,
     pricing_source_kind: "realtime" as const,
     replaced_by_plan_id: null,
+    same_day_sellable: false,
   };
   const stockPlan = {
     ...etfPlan,

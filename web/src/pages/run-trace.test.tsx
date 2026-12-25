@@ -311,6 +311,7 @@ it("按代码或简称追踪股票高亮全部多分支路径，并清晰区分�
                 source_node_ids: ["buy"],
                 source_actions: ["rebalance"],
                 pricing_source_kind: "frozen",
+                same_day_sellable: false,
               },
             ],
             skips: [],
@@ -491,6 +492,7 @@ it("工作流运行追溯对场内 ETF 入池价、计划限价与在途委托�
     cycle_id: null,
     pricing_source_kind: "realtime",
     replaced_by_plan_id: null,
+    same_day_sellable: false,
   };
   const stockPlan: Plan = {
     ...etfPlan,

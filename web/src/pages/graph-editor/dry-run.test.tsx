@@ -669,6 +669,7 @@ describe("GraphEditor 试运行交互", () => {
       cycle_id: null,
       pricing_source_kind: "realtime" as const,
       replaced_by_plan_id: null,
+      same_day_sellable: false,
     };
     const stockPreviewPlan = {
       ...etfPreviewPlan,
