@@ -17,7 +17,7 @@ import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTit
 import { toast } from "@/components/ui/toast";
 import { useCommand } from "@/hooks/use-command";
 import { DEC, INT, sumDecimal } from "@/lib/decimal";
-import { UNKNOWN, decimal, shares, shortId, yuan } from "@/lib/format";
+import { UNKNOWN, formatPrice, shares, shortId, yuan } from "@/lib/format";
 import { SIDE } from "@/lib/labels";
 
 import { FACT_META, FACT_ORDER, Field, RECON, SOURCE_PRESETS } from "./helpers";
@@ -144,7 +144,7 @@ export function EvidenceSheet({
                     </span>
                     <SecurityLabel security={plan.position.security} />
                     <span className="text-2xs text-muted-foreground">
-                      计划 {shares(plan.shares)} 股 · 限价 {decimal(plan.limit_price)}
+                      计划 {shares(plan.shares)} 股 · 限价 {formatPrice(plan.limit_price, plan.position.security)}
                     </span>
                   </>
                 )}

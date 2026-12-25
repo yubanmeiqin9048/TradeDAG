@@ -24,7 +24,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { SecurityLabel } from "@/components/security-label";
 import { useAction } from "@/hooks/use-command";
-import { beijingDateTime, yuan } from "@/lib/format";
+import { beijingDateTime, formatPrice } from "@/lib/format";
 import { marketForCode } from "@/lib/graph";
 import { WATCHLIST_LIFETIME_LABEL } from "@/lib/labels";
 import { refetchAll, workbenchQueryOptions } from "@/lib/query";
@@ -358,7 +358,7 @@ export function WatchlistsPage() {
                               {m.entry_price != null ? (
                                 <div className="flex flex-col">
                                   <span className="font-mono font-medium text-foreground">
-                                    {yuan(m.entry_price)}
+                                    {formatPrice(m.entry_price, m.security)}
                                   </span>
                                   {m.entry_quote_at && (
                                     <span className="font-mono text-2xs text-muted-foreground">

@@ -24,7 +24,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { shortId } from "@/lib/format";
+import { formatPrice, shortId, yuan } from "@/lib/format";
 import {
   ROUTE_INCOMPUTABLE_PORT_ID,
   findPort,
@@ -1054,10 +1054,10 @@ export function NodeDebugModal({
                                         p.side === "buy" ? "text-buy-fg" : "text-sell-fg",
                                       )}
                                     >
-                                      {p.side === "buy" ? "买入" : "卖出"} {p.shares} 股 @ {p.limit_price}
+                                      {p.side === "buy" ? "买入" : "卖出"} {p.shares} 股 @ {formatPrice(p.limit_price, p.position.security)}
                                     </span>
                                     <span className="text-[10.5px] text-faint">
-                                      费用 {p.estimated_fee} 元
+                                      费用 {yuan(p.estimated_fee)} 元
                                     </span>
                                   </div>
                                   {p.action === "rebalance" && (

@@ -14,7 +14,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Literal
 
 from contracts.cache import LruCache, SingleFlight
-from contracts.common import BEIJING, PositionKey, Rejected, Security
+from contracts.common import BEIJING, PositionKey, Rejected, Security, is_etf_security
 from contracts.data import Quote
 from contracts.execution import ExecutionFunnelRaw
 from contracts.ledger import Lot, TradingEnvironment, Unit
@@ -98,8 +98,14 @@ type AttributionSortKey = Literal["total_pnl", "realized_pnl", "win_rate", "trad
 
 def classify_board(security: Security) -> tuple[str, str, str]:
     """
-    依据沪深普通 A 股代码规则返回 `(板块键, 板块中文名, 涨跌幅说明)`。
+    依据沪深普通 A 股与场内 ETF 代码规则返回 `(板块键, 板块中文名, 涨跌幅说明)`。
     """
+    if is_etf_security(security):
+        if security.market == "SH" and security.code.startswith(("588", "589")):
+            return "star_etf", "科创 ETF", "±20% 涨跌幅"
+        if security.market == "SH":
+            return "sh_etf", "沪市 ETF", "±10% 涨跌幅"
+        return "sz_etf", "深市 ETF", "±10%/±20% 涨跌幅"
     if security.market == "SH" and security.code.startswith("688"):
         return "star", "科创板", "±20% 涨跌幅"
     if security.market == "SZ" and security.code.startswith("30"):

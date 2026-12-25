@@ -876,3 +876,165 @@ it("按交易单元或模拟周期范围筛选时顶部范围胶囊使用静默�
   expect(cycleScopeBadge.className).toContain("bg-inset");
   expect(cycleScopeBadge.className).not.toContain("bg-warn-surface");
 });
+
+it("原单详情、撮合依据与补证抽屉对场内 ETF 限价、成交均价与档位价固定展示三位小数，金额与费用保持两位", async () => {
+  const reveal = mockIntersectionObserver();
+  const etfSimPlan: Plan = {
+    ...SAMPLE_PLAN,
+    plan_id: "plan-etf-sim",
+    position: { unit_id: SAMPLE_UNIT.unit_id, security: { market: "SH", code: "510300", name: "沪深300ETF" } },
+    limit_price: "1.23",
+    shares: 1000,
+    estimated_fee: "5",
+    cycle_id: "cycle-sim-etf",
+    environment: "simulated",
+  };
+  const etfSimOrder: Order = {
+    order_id: "ord-etf-sim",
+    plan_id: etfSimPlan.plan_id,
+    external_order_id: null,
+    send_state: "not_sent",
+    acceptance: "accepted",
+    termination: "filled",
+    cancel_state: "none",
+    filled_shares: 1000,
+    filled_amount: "1230.00",
+    calculated_fee: "5.00",
+    reconciliation: "reconciled",
+    environment: "simulated",
+    effective_at: "2026-11-20T01:18:00+00:00",
+    remaining_shares: 0,
+    waiting_reason: null,
+    actions: {
+      can_cancel: false,
+      cancel_blocked_reason: null,
+      can_query: false,
+      can_add_evidence: false,
+      is_unknown: false,
+    },
+  };
+  const etfLivePlan: Plan = {
+    ...SAMPLE_PLAN,
+    plan_id: "plan-etf-live",
+    position: { unit_id: SAMPLE_UNIT.unit_id, security: { market: "SZ", code: "159915", name: "创业板ETF" } },
+    limit_price: "2.34",
+    shares: 500,
+    estimated_fee: "5.00",
+    environment: "live",
+  };
+  const etfLiveOrder: Order = {
+    order_id: "ord-etf-live",
+    plan_id: etfLivePlan.plan_id,
+    external_order_id: "8899",
+    send_state: "terminal_received",
+    acceptance: "accepted",
+    termination: "open",
+    cancel_state: "none",
+    filled_shares: 0,
+    filled_amount: "0.00",
+    calculated_fee: "0.00",
+    reconciliation: "needs_evidence",
+    environment: "live",
+    effective_at: null,
+    remaining_shares: 500,
+    waiting_reason: null,
+    actions: {
+      can_cancel: false,
+      cancel_blocked_reason: null,
+      can_query: false,
+      can_add_evidence: true,
+      is_unknown: false,
+    },
+  };
+  const etfMatches: SimulatedMatch[] = [
+    {
+      match_id: "m-etf-auc",
+      order_id: etfSimOrder.order_id,
+      mode: "open_auction",
+      outcome: "waiting",
+      update_id: "upd-auc",
+      effective_at: "2026-11-20T01:18:00+00:00",
+      observed_at: "2026-11-20T01:25:05+00:00",
+      quote_received_at: "2026-11-20T01:25:05+00:00",
+      quote_source_time: "2026-11-20T01:25:05+00:00",
+      quote_sequence: 1,
+      levels: [],
+      auction_price: "1.22",
+      auction_shares: 50000,
+      filled_shares: 0,
+      filled_amount: "0",
+      fee_delta: "0",
+      cumulative_filled_shares: 0,
+      remaining_shares: 1000,
+      waiting_reason: null,
+    },
+    {
+      match_id: "m-etf-cont",
+      order_id: etfSimOrder.order_id,
+      mode: "continuous",
+      outcome: "filled",
+      update_id: "upd-cont",
+      effective_at: "2026-11-20T01:18:00+00:00",
+      observed_at: "2026-11-20T01:31:01+00:00",
+      quote_received_at: "2026-11-20T01:31:01+00:00",
+      quote_source_time: "2026-11-20T01:31:01+00:00",
+      quote_sequence: 2,
+      levels: [
+        {
+          rank: 1,
+          price: "1.23",
+          visible_shares: 2000,
+          available_shares: 2000,
+          filled_shares: 1000,
+          amount: "1230.00",
+          fill_id: "sim-fill-etf-1",
+        },
+      ],
+      auction_price: null,
+      auction_shares: null,
+      filled_shares: 1000,
+      filled_amount: "1230.00",
+      fee_delta: "5.00",
+      cumulative_filled_shares: 1000,
+      remaining_shares: 0,
+      waiting_reason: null,
+    },
+  ];
+
+  vi.spyOn(api, "orders").mockResolvedValue({ items: [etfSimOrder, etfLiveOrder], total: 2, refreshed_at: NOW });
+  vi.spyOn(api, "order").mockImplementation(async (id) => (id === etfLiveOrder.order_id ? etfLiveOrder : etfSimOrder));
+  vi.spyOn(api, "orderSummary").mockResolvedValue({
+    total: 2,
+    tracking: 0,
+    needs_evidence: 1,
+    reconciled: 1,
+    possibly_sent: 0,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "plan").mockImplementation(async (id) => (id === etfLivePlan.plan_id ? etfLivePlan : etfSimPlan));
+  vi.spyOn(api, "units").mockResolvedValue({ items: [SAMPLE_UNIT], total: 1, refreshed_at: NOW });
+  vi.spyOn(api, "fills").mockResolvedValue(EMPTY_PAGE);
+  vi.spyOn(api, "evidence").mockResolvedValue(EMPTY_PAGE);
+  vi.spyOn(api, "orderMatches").mockResolvedValue({ items: etfMatches, total: 2, refreshed_at: NOW });
+  vi.spyOn(api, "batch").mockResolvedValue({ batch_id: "b1", workflow_id: "wf-1", run_id: "r1", intents: [], plan_seconds: 60 });
+  vi.spyOn(api, "workflows").mockResolvedValue(EMPTY_PAGE);
+
+  render(<ExecutionPage />);
+
+  expect(await screen.findByText("成交均价 1.230 元")).toBeInTheDocument();
+  expect(screen.getByText(/计划 1,000 股 · 限价/)).toHaveTextContent("1.230 元");
+  expect(screen.getByText("1,230.00")).toBeInTheDocument();
+  expect(screen.getByText("计划预估 5.00 元")).toBeInTheDocument();
+
+  reveal(screen.getByRole("heading", { name: "模拟撮合依据" }));
+  expect(await screen.findByText("1.220 元")).toBeInTheDocument();
+  const matchRow = await screen.findByRole("row", { name: /卖1/ });
+  expect(matchRow).toHaveTextContent("1.230");
+  expect(matchRow).toHaveTextContent("1,230.00");
+
+  fireEvent.click(screen.getByRole("button", { name: /8899/ }));
+  expect(await screen.findByText("委托限价 2.340 元")).toBeInTheDocument();
+  fireEvent.click(screen.getAllByRole("button", { name: /补录证据/ })[0]);
+  const sheet = within(await screen.findByRole("dialog"));
+  expect(await sheet.findByText(/计划 500 股 · 限价 2\.340/)).toBeInTheDocument();
+});

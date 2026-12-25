@@ -309,4 +309,35 @@ describe("WatchlistsPage", () => {
       }),
     );
   });
+
+  it("formats ETF watchlist entry_price with fixed 3 decimals and ordinary stocks with 2 decimals", async () => {
+    vi.spyOn(api, "watchlists").mockResolvedValue([WL_DAILY]);
+    vi.spyOn(api, "watchlist").mockResolvedValue({
+      ...DAILY_DETAIL,
+      members: [
+        {
+          ...DAILY_DETAIL.members[0],
+          security: { market: "SH", code: "510300", name: "沪深300ETF" },
+          entry_price: "1.23",
+        },
+        {
+          ...DAILY_DETAIL.members[0],
+          security: { market: "SZ", code: "159915", name: "创业板ETF" },
+          entry_price: "2.3450",
+        },
+        {
+          ...DAILY_DETAIL.members[0],
+          security: { market: "SZ", code: "000001", name: "平安银行" },
+          entry_price: "12.300",
+        },
+      ],
+    });
+
+    renderPage();
+
+    expect(await screen.findByText("1.230")).toBeInTheDocument();
+    expect(screen.getByText("2.345")).toBeInTheDocument();
+    expect(screen.getByText("12.30")).toBeInTheDocument();
+    expect(screen.queryByText("12.300")).not.toBeInTheDocument();
+  });
 });

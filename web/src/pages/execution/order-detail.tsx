@@ -46,7 +46,7 @@ import { Tip } from "@/components/ui/tooltip";
 import { useCommand } from "@/hooks/use-command";
 import { useVisibleOnce } from "@/hooks/use-visible-once";
 import { avgFillPrice, sumDecimal } from "@/lib/decimal";
-import { UNKNOWN, beijingDateTime, beijingTime, decimal, shares, shortId, yuan } from "@/lib/format";
+import { UNKNOWN, beijingDateTime, beijingTime, formatPrice, shares, shortId, yuan, type PriceSecurity } from "@/lib/format";
 import { ACCEPTANCE, ENVIRONMENT_TRADE_LABEL, SEND_STATE, SIDE, type Tone } from "@/lib/labels";
 import { workbenchQueryOptions } from "@/lib/query";
 import { useOrigin } from "@/lib/return-link";
@@ -178,7 +178,7 @@ export function OrderDetail({
   const fillRatio =
     plannedShares > 0 ? Math.min(100, Math.round((order.filled_shares / plannedShares) * 100)) : null;
   const remainingShares = order.remaining_shares ?? null;
-  const avgPrice = avgFillPrice(order.filled_amount, order.filled_shares);
+  const avgPrice = avgFillPrice(order.filled_amount, order.filled_shares, p?.position.security);
 
   const needsActionPrimary = canAddEvidence && (order.reconciliation === "needs_evidence" || isUnknown);
   const terminationText = orderTerminationLabel(order);
@@ -227,7 +227,7 @@ export function OrderDetail({
                     <SecurityLabel security={p.position.security} />
                   </span>
                   <span className="text-xs font-normal text-muted-foreground">
-                    计划 {shares(p.shares)} 股 · 限价 <span className="font-mono text-body">{decimal(p.limit_price)}</span> 元
+                    计划 {shares(p.shares)} 股 · 限价 <span className="font-mono text-body">{formatPrice(p.limit_price, p.position.security)}</span> 元
                   </span>
                 </>
               ) : (
@@ -420,7 +420,7 @@ export function OrderDetail({
               <em className="ml-1 font-sans text-2xs font-normal text-faint not-italic">元</em>
             </b>
             <p className="mt-1.5 font-mono text-[11px] text-faint">
-              {avgPrice ? `成交均价 ${avgPrice} 元` : p ? `委托限价 ${decimal(p.limit_price)} 元` : "暂无成交均价"}
+              {avgPrice ? `成交均价 ${avgPrice} 元` : p ? `委托限价 ${formatPrice(p.limit_price, p.position.security)} 元` : "暂无成交均价"}
             </p>
           </div>
 
@@ -507,7 +507,13 @@ export function OrderDetail({
       <div className="grid min-h-[300px] flex-1 grid-cols-1 gap-4 xl:grid-cols-2">
         <BookedFillsCard ref={fillsView.ref} fills={fills} items={fillItems} isSimulated={isSimulated} />
         {isSimulated ? (
-          <SimulatedMatchesCard ref={rightView.ref} matches={matches} items={matchItems} side={p?.side} />
+          <SimulatedMatchesCard
+            ref={rightView.ref}
+            matches={matches}
+            items={matchItems}
+            side={p?.side}
+            security={p?.position.security}
+          />
         ) : (
           <EvidenceCard
             ref={rightView.ref}
@@ -555,7 +561,7 @@ export function OrderDetail({
                   >
                     {SIDE[p.side]}
                   </span>
-                  <SecurityLabel security={p.position.security} /> · 限价 {decimal(p.limit_price)} 元
+                  <SecurityLabel security={p.position.security} /> · 限价 {formatPrice(p.limit_price, p.position.security)} 元
                 </dd>
               </>
             )}
@@ -751,11 +757,13 @@ function SimulatedMatchesCard({
   matches,
   items,
   side,
+  security,
 }: {
   ref: Ref<HTMLElement>;
   matches: UseQueryResult<{ items: SimulatedMatch[]; total: number; refreshed_at: string }, ApiError>;
   items: SimulatedMatch[];
   side: Plan["side"] | undefined;
+  security?: PriceSecurity;
 }) {
   return (
     <Card ref={ref} className="flex min-h-0 flex-col overflow-hidden">
@@ -797,7 +805,7 @@ function SimulatedMatchesCard({
       ) : items.length > 0 ? (
         <ul className="min-h-0 flex-1 divide-y divide-border-soft overflow-y-auto">
           {items.map((m) => (
-            <SimulatedMatchLine key={m.match_id} match={m} side={side} />
+            <SimulatedMatchLine key={m.match_id} match={m} side={side} security={security} />
           ))}
         </ul>
       ) : (
@@ -813,7 +821,15 @@ function SimulatedMatchesCard({
   );
 }
 
-function SimulatedMatchLine({ match: m, side }: { match: SimulatedMatch; side: Plan["side"] | undefined }) {
+function SimulatedMatchLine({
+  match: m,
+  side,
+  security,
+}: {
+  match: SimulatedMatch;
+  side: Plan["side"] | undefined;
+  security?: PriceSecurity;
+}) {
   const [outcomeLabel, outcomeTone] = SIM_MATCH_OUTCOME[m.outcome];
   const isAuction = m.mode === "open_auction" || m.mode === "close_auction";
   const levelPrefix = side === "buy" ? "卖" : side === "sell" ? "买" : "档";
@@ -872,7 +888,7 @@ function SimulatedMatchLine({ match: m, side }: { match: SimulatedMatch; side: P
           <span>
             竞价最终价：
             <b className="font-mono font-semibold text-foreground">
-              {m.auction_price != null ? `${decimal(m.auction_price)} 元` : "数据缺失"}
+              {m.auction_price != null ? `${formatPrice(m.auction_price, security)} 元` : "数据缺失"}
             </b>
           </span>
           <span>
@@ -904,7 +920,7 @@ function SimulatedMatchLine({ match: m, side }: { match: SimulatedMatch; side: P
                     {levelPrefix}
                     {lv.rank}
                   </td>
-                  <td className="font-medium text-foreground">{decimal(lv.price)}</td>
+                  <td className="font-medium text-foreground">{formatPrice(lv.price, security)}</td>
                   <td className="text-muted-foreground">{shares(lv.visible_shares)}</td>
                   <td className="text-muted-foreground">{shares(lv.available_shares)}</td>
                   <td className="font-semibold text-foreground">{shares(lv.filled_shares)}</td>
