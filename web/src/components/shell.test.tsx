@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/api/client";
 import { api, type PendingOverview, type ServiceStatus } from "@/api/resources";
+import { QuickPeekProvider } from "@/components/quick-peek";
 import { NAV, NAV_GROUPS, Shell } from "@/components/shell";
 import { toast } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -355,4 +356,76 @@ it("桌面与移动端侧栏主导航均可独立纵向滚动，矮窗口下底�
   } finally {
     window.matchMedia = originalMatchMedia;
   }
+});
+
+it("顶栏待处理浮层中场内 ETF 计划限价展示三位小数，普通股保持两位小数", async () => {
+  const etfPlan = {
+    plan_id: "plan-etf-top",
+    batch_id: "batch-1",
+    position: { unit_id: "u1", security: { market: "SH" as const, code: "510300", name: "沪深300ETF" } },
+    side: "buy" as const,
+    limit_price: "1.23",
+    shares: 1000,
+    estimated_fee: "5.00",
+    deadline: "2099-01-01T00:00:00+00:00",
+    deadline_reason: null,
+    status: "pending" as const,
+    reason: null,
+    environment: "live" as const,
+    rule: {
+      priority: 1,
+      pricing: { mode: "fixed" as const, price: "1.23", offset_mode: "none" as const, offset_value: "0" },
+      confirmation: "manual" as const,
+      shortage_policy: "best_effort" as const,
+      opening_auction: false,
+      closing_auction: false,
+      pre_submit: false,
+    },
+    fee_rule: {
+      commission_rate: "0.00025",
+      minimum_commission: "5",
+      transfer_fee_rate: "0.00001",
+      stamp_tax_rate: "0.0005",
+    },
+    generated_at: "2026-11-24T01:30:00+00:00",
+    main_node_id: "n1",
+    intent_ids: ["i1"],
+    input_ids: ["in1"],
+    source_node_ids: ["n1"],
+    source_actions: ["buy" as const],
+    action: "buy" as const,
+    current_shares: 0,
+    target_shares: 1000,
+    delta_shares: 1000,
+    cycle_id: null,
+    pricing_source_kind: "realtime" as const,
+    replaced_by_plan_id: null,
+  };
+  const stockPlan = {
+    ...etfPlan,
+    plan_id: "plan-stock-top",
+    position: { unit_id: "u1", security: { market: "SZ" as const, code: "000001", name: "平安银行" } },
+    limit_price: "12.300",
+    shares: 100,
+  };
+  mockShellApis({ pendingTotal: 2 });
+  vi.spyOn(api, "pending").mockResolvedValue({
+    ...makePendingOverview({ pendingTotal: 2 }),
+    pending_plans: [etfPlan, stockPlan],
+  });
+
+  render(
+    <TooltipProvider>
+      <QuickPeekProvider>
+        <Shell route="overview">
+          <div>正文</div>
+        </Shell>
+      </QuickPeekProvider>
+    </TooltipProvider>,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: /顶栏待处理提醒/ }));
+  const region = within(await screen.findByRole("region", { name: "待处理与异常速查" }));
+  expect(await region.findByText(/1\.230 × 1,000 股/)).toBeInTheDocument();
+  expect(region.getByText(/12\.30 × 100 股/)).toBeInTheDocument();
 });

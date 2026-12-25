@@ -64,7 +64,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { useEnvironmentFilter } from "@/hooks/use-environment-filter";
 import { isNonZeroDecimal, isPositiveDecimal, signedYuan } from "@/lib/decimal";
-import { decimal, roundDecimal, shares, shortId, signedPercent, yuan } from "@/lib/format";
+import { decimal, formatPrice, roundDecimal, shares, shortId, signedPercent, yuan } from "@/lib/format";
 import { refetchAll, workbenchQueryOptions } from "@/lib/query";
 import { useOrigin } from "@/lib/return-link";
 import { cn } from "@/lib/utils";
@@ -1372,7 +1372,7 @@ function OpenPositionsTable({ items }: { items: readonly OverviewOpenPosition[] 
             const priceCell =
               pos.last_price != null ? (
                 <span className="inline-flex items-baseline gap-1.5">
-                  <span className="text-foreground">{decimal(pos.last_price, 2)}</span>
+                  <span className="text-foreground">{formatPrice(pos.last_price, pos.security)}</span>
                   {pos.change_pct != null ? (
                     <span className={cn("text-2xs", pctToneClass(pos.change_pct))}>
                       {signedPct(pos.change_pct)}
@@ -1421,7 +1421,7 @@ function OpenPositionsTable({ items }: { items: readonly OverviewOpenPosition[] 
                 <td className="text-right font-mono whitespace-nowrap tabular-nums">
                   {priceCell != null ? (
                     pos.previous_close != null ? (
-                      <Tip content={`昨收 ${decimal(pos.previous_close, 2)} 元`}>{priceCell}</Tip>
+                      <Tip content={`昨收 ${formatPrice(pos.previous_close, pos.security)} 元`}>{priceCell}</Tip>
                     ) : (
                       priceCell
                     )
@@ -1557,7 +1557,7 @@ function BuyPerformanceTable({ items }: { items: readonly OverviewBuyPerformance
                         {item.sold_shares > 0 ? `已卖 ${shares(item.sold_shares)} · ` : ""}
                       </span>
                       {item.last_price != null ? (
-                        <span className="text-foreground">{decimal(item.last_price, 2)}</span>
+                        <span className="text-foreground">{formatPrice(item.last_price, item.security)}</span>
                       ) : (
                         <Tip content={item.valuation_reason ?? "缺少有效现价"}>
                           <span className="text-warn-fg">未知</span>

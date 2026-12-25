@@ -559,3 +559,68 @@ it("计划详情展示非默认优先级、原意图、目标与差额及多来�
     expect.stringContaining("#/plans/new-plan-2"),
   );
 });
+
+it("待确认交易计划与快速预览按品种将场内 ETF 限价固定展示为三位小数，普通股与费用保持两位小数", async () => {
+  const ETF_PLAN: Plan = {
+    ...WAITING,
+    plan_id: "etf-plan-1",
+    status: "pending",
+    reason: null,
+    position: { unit_id: "u1", security: { market: "SH", code: "510300", name: "沪深300ETF" } },
+    limit_price: "1.23",
+    shares: 1000,
+    estimated_fee: "5",
+    deadline: "2098-01-01T00:00:00+00:00",
+  };
+  const STOCK_PLAN: Plan = {
+    ...WAITING,
+    plan_id: "stock-plan-1",
+    status: "pending",
+    reason: null,
+    position: { unit_id: "u1", security: { market: "SZ", code: "000001", name: "平安银行" } },
+    limit_price: "12.300",
+    shares: 100,
+    estimated_fee: "5.00",
+    deadline: "2099-01-01T00:00:00+00:00",
+  };
+  mockPlansQueue([ETF_PLAN, STOCK_PLAN]);
+  vi.spyOn(api, "plan").mockResolvedValue(ETF_PLAN);
+  vi.spyOn(api, "planResources").mockResolvedValue({
+    environment: "live",
+    plan_amount: "1230.00",
+    unit_available_cash: "50000.00",
+    unit_sellable_shares: 0,
+    remaining_holding_quota: 2,
+    account_available_cash: "80000.00",
+    account_sellable_shares: 0,
+    account_baseline: BASIS,
+    account_resource_issues: [],
+  });
+
+  const view = renderPlans();
+  const etfRow = await screen.findByRole("row", { name: /沪深300ETF/ });
+  expect(etfRow).toHaveTextContent("限价 1.230");
+  expect(etfRow).toHaveTextContent("5.00 元");
+  const stockRow = screen.getByRole("row", { name: /平安银行/ });
+  expect(stockRow).toHaveTextContent("限价 12.30");
+  expect(stockRow).not.toHaveTextContent("12.300");
+
+  const detail = within(await screen.findByRole("complementary"));
+  expect(await detail.findByText("1.230")).toBeInTheDocument();
+  expect(detail.getByTestId("confirm-summary")).toHaveTextContent("限价 1.230 元");
+  expect(detail.getByTestId("confirm-summary")).toHaveTextContent("预估费用 5.00 元");
+  view.unmount();
+
+  render(
+    <TooltipProvider>
+      <QuickPeekProvider>
+        <PeekLink target={{ kind: "plan", id: ETF_PLAN.plan_id }}>速览 ETF 计划</PeekLink>
+      </QuickPeekProvider>
+    </TooltipProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "速览 ETF 计划" }));
+  const drawer = within(await screen.findByRole("dialog"));
+  expect(await drawer.findByText("1.230 元/股")).toBeInTheDocument();
+  expect(drawer.getByText(/限价 1\.230 元/)).toBeInTheDocument();
+  expect(drawer.getByText("5.00 元")).toBeInTheDocument();
+});

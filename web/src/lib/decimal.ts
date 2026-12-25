@@ -2,7 +2,7 @@
  * 十进制金额、股数均价与 A 股费用精确运算（基于 BigInt，杜绝 IEEE-754 浮点舍入误差）。
  */
 import type { FeeRule } from "@/api/resources";
-import { yuan } from "@/lib/format";
+import { pricePlaces, yuan, type PriceSecurity } from "@/lib/format";
 
 export const DEC = /^\d+(\.\d+)?$/;
 export const CENT_DEC = /^\d+(?:\.\d{1,2})?$/;
@@ -86,21 +86,26 @@ export function signedYuan(value: string): string {
   return isPositiveDecimal(value) ? `+${formatted}` : formatted;
 }
 
-/** 用 BigInt 精确计算成交均价（保留 2~3 位小数，不经过浮点转换）。 */
-export function avgFillPrice(amount: string | null | undefined, filledShares: number): string | null {
+/** 用 BigInt 精确计算成交均价；指定证券时按品种固定小数位（场内 ETF 3 位、普通股 2 位），未指定时保留 2~3 位。 */
+export function avgFillPrice(
+  amount: string | null | undefined,
+  filledShares: number,
+  security?: PriceSecurity,
+): string | null {
   if (!amount || filledShares <= 0) return null;
   const m = /^(\d+)(?:\.(\d+))?$/.exec(amount.trim());
   if (!m) return null;
   const scale = (m[2] ?? "").length;
   const scaled = BigInt(m[1] + (m[2] ?? ""));
-  const targetScale = 3;
+  const hasSecurity = security !== undefined && security !== null;
+  const targetScale = hasSecurity ? pricePlaces(security) : 3;
   const numerator = scaled * 10n ** BigInt(targetScale);
   const denom = BigInt(filledShares) * 10n ** BigInt(scale);
   const rounded = (numerator + denom / 2n) / denom;
   const s = rounded.toString().padStart(targetScale + 1, "0");
   const intPart = s.slice(0, -targetScale);
   let fracPart = s.slice(-targetScale);
-  if (fracPart.endsWith("0")) fracPart = fracPart.slice(0, 2);
+  if (!hasSecurity && fracPart.endsWith("0")) fracPart = fracPart.slice(0, 2);
   return `${intPart}.${fracPart}`;
 }
 
