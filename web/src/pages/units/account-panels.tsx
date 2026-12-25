@@ -34,6 +34,7 @@ import { cn } from "@/lib/utils";
 
 import {
   FEE_FIELDS,
+  parseFeeRule,
   Table,
   TableSkeleton,
   type Account,
@@ -378,7 +379,8 @@ export function FeeCard({ rule, onSaved, unitId }: { rule: FeeRule | undefined; 
 
   const dirty = FEE_FIELDS.some(({ key }) => draft[key].trim() !== base[key]);
   useUnsavedGuard(dirty, "A 股交易费用", () => setDraft(base));
-  const valid = FEE_FIELDS.every(({ key }) => DEC.test(draft[key].trim()));
+  const body = parseFeeRule(draft);
+  const valid = !!body;
   const estimate = useMemo(() => estimateFee(sampleYuan, draft), [sampleYuan, draft]);
   const etfEstimate = useMemo(() => estimateEtfFee(sampleYuan, draft), [sampleYuan, draft]);
 
@@ -399,8 +401,7 @@ export function FeeCard({ rule, onSaved, unitId }: { rule: FeeRule | undefined; 
           className="flex flex-col gap-4 p-4"
           onSubmit={async (e) => {
             e.preventDefault();
-            const body = Object.fromEntries(FEE_FIELDS.map(({ key }) => [key, draft[key].trim()])) as FeeRule;
-            if (await save.run(body)) {
+            if (body && await save.run(body)) {
               onSaved();
               toast.success("A 股交易费用已保存", "新口径将用于后续计划预估与成交入账");
             }
@@ -536,32 +537,22 @@ export function FeeCard({ rule, onSaved, unitId }: { rule: FeeRule | undefined; 
               />
             </div>
             <div className="grid grid-cols-1 divide-y divide-border-soft bg-inset/25 sm:grid-cols-2 sm:divide-x sm:divide-y-0">
-              <FeeEstimateSample
-                side="buy"
-                title={`场内 ETF 买入 ${sampleYuan.toLocaleString("zh-CN")} 元`}
-                total={etfEstimate.buyTotal}
-                items={[
-                  {
-                    label: `ETF 佣金${etfEstimate.minApplied ? "（触发最低佣金）" : ""}`,
-                    amount: etfEstimate.commission,
-                  },
-                  { label: "过户费（免收）", amount: "0.00", muted: true },
-                  { label: "印花税（免收）", amount: "0.00", muted: true },
-                ]}
-              />
-              <FeeEstimateSample
-                side="sell"
-                title={`场内 ETF 卖出 ${sampleYuan.toLocaleString("zh-CN")} 元`}
-                total={etfEstimate.sellTotal}
-                items={[
-                  {
-                    label: `ETF 佣金${etfEstimate.minApplied ? "（触发最低佣金）" : ""}`,
-                    amount: etfEstimate.commission,
-                  },
-                  { label: "过户费（免收）", amount: "0.00", muted: true },
-                  { label: "印花税（免收）", amount: "0.00", muted: true },
-                ]}
-              />
+              {(["buy", "sell"] as const).map((side) => (
+                <FeeEstimateSample
+                  key={side}
+                  side={side}
+                  title={`场内 ETF ${side === "buy" ? "买入" : "卖出"} ${sampleYuan.toLocaleString("zh-CN")} 元`}
+                  total={side === "buy" ? etfEstimate.buyTotal : etfEstimate.sellTotal}
+                  items={[
+                    {
+                      label: `ETF 佣金${etfEstimate.minApplied ? "（触发最低佣金）" : ""}`,
+                      amount: etfEstimate.commission,
+                    },
+                    { label: "过户费（免收）", amount: "0.00", muted: true },
+                    { label: "印花税（免收）", amount: "0.00", muted: true },
+                  ]}
+                />
+              ))}
             </div>
           </div>
         ) : (

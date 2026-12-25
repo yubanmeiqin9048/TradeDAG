@@ -160,6 +160,13 @@ class Position:
     cost_price: Decimal
 
 
+def lot_is_sellable(security: Security, bought: date, as_of: date, same_day_sellable: bool) -> bool:
+    """
+    老仓可卖，当日批次仅限获准回转的场内 ETF。
+    """
+    return bought < as_of or (bought == as_of and same_day_sellable and is_etf_security(security))
+
+
 @dataclass(frozen=True)
 class Lot:
     """
@@ -181,10 +188,8 @@ class Lot:
         """
         判断该批次在目标判定日是否可卖：早于判定日的历史批次可卖；买入当日仅确认支持当日回转或允许场内 ETF 当日核对时可卖。
         """
-        return self.trading_date < as_of or (
-            is_etf_security(self.position.security)
-            and self.trading_date == as_of
-            and (self.same_day_sellable or allow_same_day_etf)
+        return lot_is_sellable(
+            self.position.security, self.trading_date, as_of, self.same_day_sellable or allow_same_day_etf
         )
 
 

@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 
 import { renderApp } from "@/test/router";
 import {
@@ -519,6 +519,10 @@ const EMPTY_OVERVIEW: WorkbenchOverview = {
   },
 };
 
+beforeAll(async () => {
+  await Promise.all([import("@/pages/overview"), import("@/pages/plans")]);
+});
+
 afterEach(() => {
   cleanup();
   toast.clear();
@@ -888,7 +892,7 @@ it("点击顶部脉搏胶囊可直达对应业务页并显示返回总览条，�
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
   fireEvent.click(screen.getByRole("link", { name: /待确认/ }));
-  expect(await screen.findByRole("button", { name: /待确认.*1/ })).toHaveAttribute("aria-pressed", "true");
+  expect(await screen.findByRole("button", { name: /待确认.*1/, pressed: true })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: /返回 总览/ })).toBeInTheDocument();
 });
 

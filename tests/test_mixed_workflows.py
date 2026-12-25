@@ -13,6 +13,13 @@ from tests.test_trading_journeys import Scene, source
 BEIJING = timezone(timedelta(hours=8))
 
 
+def securities_node(*securities: Security) -> dict[str, object]:
+    return {
+        "kind": "securities",
+        "securities": [{"market": sec.market, "code": sec.code} for sec in securities],
+    }
+
+
 def buy_node(
     unit_ids: list[str], *, confirmation: str = "manual", priority: int = 1, price: str = "10", shares: int = 10000
 ) -> dict:

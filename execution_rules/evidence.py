@@ -6,13 +6,12 @@ import json
 from collections import Counter
 from dataclasses import replace
 from datetime import datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 from uuid import NAMESPACE_URL, uuid5
 
 from contracts.common import BEIJING, Problem, Rejected
 from contracts.execution import (
     BookedFill,
-    Fill,
     Order,
     OrderEvidence,
     OrderFillNotification,
@@ -24,7 +23,7 @@ from contracts.ledger import Ledger
 from contracts.runtime import WriteTx
 from storage.execution import ExecutionStore
 
-from .rules import CENT
+from .rules import fill_amount_in_yuan
 
 
 def _check(condition: bool, message: str) -> None:
@@ -37,15 +36,23 @@ def _amount_matches(plan: Plan, shares: int, amount: Decimal) -> bool:
         return False
     if shares == 0:
         return amount == 0
-    limit = (shares * plan.limit_price).quantize(CENT, ROUND_HALF_UP)
+    limit = fill_amount_in_yuan(plan.limit_price, shares)
     return amount > 0 and (amount <= limit if plan.side == "buy" else amount >= limit)
 
 
-def _validate_cumulative_amount_in_yuan(plan: Plan, unique: dict[str, Fill], cumulative: int, amount: Decimal) -> None:
-    quantity = sum(f.shares for f in unique.values())
-    remaining = cumulative - quantity
-    balance = amount - sum((f.amount for f in unique.values()), Decimal(0))
-    _check(_amount_matches(plan, remaining, balance), "逐笔成交与原单累计金额或限价不符")
+def _booked_points(reports: tuple[OrderEvidence, ...]) -> set[tuple[int, Decimal]]:
+    quantity, amount = 0, Decimal(0)
+    points = {(quantity, amount)}
+    seen: set[str] = set()
+    for report in reports:
+        for fill in report.fills:
+            if fill.fill_id in seen:
+                continue
+            seen.add(fill.fill_id)
+            quantity += fill.shares
+            amount += fill.amount
+        points.add((quantity, amount))
+    return points
 
 
 def _validate_reported_amount_progression(
@@ -55,13 +62,10 @@ def _validate_reported_amount_progression(
     total_amount: Decimal,
     final_shares: int,
 ) -> None:
-    points = [
-        (r.cumulative_shares, r.cumulative_amount)
-        for r in reports
-        if r.cumulative_shares is not None and r.cumulative_amount is not None
-    ]
+    points = [point for report in reports if (point := report.reported_cumulative_point()) is not None]
     if total_shares == final_shares:
         points.append((total_shares, total_amount))
+    verified = _booked_points(reports)
     previous_qty, previous_amount = 0, Decimal(0)
     for qty, gross in sorted(points):
         if qty == final_shares:
@@ -70,13 +74,14 @@ def _validate_reported_amount_progression(
                 "去重逐笔与最终累计金额或限价不符",
             )
         _check(
-            _amount_matches(plan, qty - previous_qty, gross - previous_amount),
+            _amount_matches(plan, qty - previous_qty, gross - previous_amount)
+            or (qty > previous_qty and (previous_qty, previous_amount) in verified and (qty, gross) in verified),
             "累计成交金额与其他凭证或完整明细不一致",
         )
         previous_qty, previous_amount = qty, gross
 
 
-def validate_amounts(plan: Plan, evidence: OrderEvidence) -> None:
+def validate_amounts(plan: Plan, evidence: OrderEvidence, history: tuple[OrderEvidence, ...] = ()) -> None:
     """
     校验同一份凭证的累计及明细。部分明细之外的差额也须能按本单限价成交。
     """
@@ -99,9 +104,11 @@ def validate_amounts(plan: Plan, evidence: OrderEvidence) -> None:
     if amount is None:
         return
     _check(cumulative is not None and amount.is_finite(), "累计金额缺少有效累计股数或不是有限值")
-    point = evidence.reported_cumulative_point()
-    assert point is not None
-    _validate_cumulative_amount_in_yuan(plan, unique, *point)
+    assert cumulative is not None
+    balance = amount - sum((f.amount for f in unique.values()), Decimal(0))
+    if _amount_matches(plan, cumulative - quantity, balance):
+        return
+    _check((cumulative, amount) in _booked_points((evidence, *history)), "逐笔成交与原单累计金额或限价不符")
 
 
 def same_observation(previous: OrderEvidence, current: OrderEvidence) -> bool:
@@ -264,7 +271,7 @@ def apply_evidence(
             terminal[0] != "not_sent" or not any(r.fact == "terminal_received" or r.external_order_id for r in reports),
             "已接收的原单不能认定未发送",
         )
-    validate_amounts(plan, e)
+    validate_amounts(plan, e, history)
     total, amount = order.filled_shares, order.filled_amount
     prior_filled_shares = order.filled_shares
     prior_reconciled = order.reconciliation == "reconciled"

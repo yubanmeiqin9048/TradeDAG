@@ -542,11 +542,6 @@ export function marketForCode(code: string): "SH" | "SZ" | undefined {
   return stockMarketForCode(code) ?? etfMarketForCode(code);
 }
 
-/** 判断 6 位代码是否属于标的范围内的沪深场内 ETF。 */
-export function isEtfCode(code: string): boolean {
-  return etfMarketForCode(code) !== undefined;
-}
-
 /** 判断证券（市场 + 6 位代码）是否属于标的范围内的沪深场内 ETF。 */
 export function isEtfSecurity(
   security: { market: string; code: string } | null | undefined,

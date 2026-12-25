@@ -113,7 +113,6 @@ def _compile(
         elif node.op == "FINANCE(42)":
             shape = "snapshot"
         elif node.op in FACTS or node.op in STATIC_FIELDS or node.op.partition(":")[0] in TEXT_FUNCTIONS:
-            # 通达信当前股本、品种标识及名称/代码匹配在本次输入窗口中为常量，不代表逐日历史资料。
             shape = "constant"
         elif node.op in CURRENT or node.op in POSITION or node.op.startswith(("PARAM:", "VAR:")):
             shape = "snapshot"

@@ -122,6 +122,11 @@ class ExternalSettlement(Settlement):
                     seeds.append(ExternalLotRecord(uuid4().hex, holding.security, bought, shares))
         self.store.save_external_baseline(tx, cash, tuple(seeds))
 
+    def _incremental_fee(self, rule: FeeRule, amount: Decimal, fill: ExternalFill) -> Decimal:
+        return self.cumulative_fee(rule, fill.side, amount + fill.amount, fill.security) - self.cumulative_fee(
+            rule, fill.side, amount, fill.security
+        )
+
     def manual_fills_cash_delta(self, tx: ReadTx, fills: tuple[ExternalFill, ...]) -> Decimal:
         """
         按现有原单累计与账户费用规则计算一批新人工成交的规则现金净变动，不写入数据库。
@@ -151,9 +156,7 @@ class ExternalSettlement(Settlement):
                     state = ZERO, default_rule
             amount, rule = state
             side = fill.side
-            fee = self.cumulative_fee(rule, side, amount + fill.amount, fill.security) - self.cumulative_fee(
-                rule, side, amount, fill.security
-            )
+            fee = self._incremental_fee(rule, amount, fill)
             orders[fill.reference] = (amount + fill.amount, rule)
             delta += fill.amount - fee if side == "sell" else -(fill.amount + fee)
         return delta
@@ -200,9 +203,7 @@ class ExternalSettlement(Settlement):
                 raise Rejected(Problem("missing_input", "人工成交归属需要账户费用规则"))
             amount, rule = ZERO, stored
         side = fill.side
-        fee = self.cumulative_fee(rule, side, amount + fill.amount, fill.security) - self.cumulative_fee(
-            rule, side, amount, fill.security
-        )
+        fee = self._incremental_fee(rule, amount, fill)
         security = fill.security
         units = self.store.list_unit_cashes(tx)
         reservations = self.active_reservations(tx)

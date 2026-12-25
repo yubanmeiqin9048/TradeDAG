@@ -12,7 +12,7 @@ from typing import Literal, Protocol
 from uuid import uuid4
 
 from contracts.boundaries import capture_untrusted
-from contracts.common import BEIJING, Clock, Problem, Rejected, Side, is_etf_security
+from contracts.common import BEIJING, Clock, Problem, Rejected, Side
 from contracts.data import MarketData, MarketDemand, MarketUpdate, Quote, SecurityFacts
 from contracts.dry_run import DryRunPreviewSkip
 from contracts.execution import (
@@ -58,6 +58,7 @@ from .matching import (
 )
 from .planning import EXPIRED_REASON, PLANNED_REASON, Planner
 from .rules import (
+    allows_same_day_sale,
     cancel_rejection_reason,
     cancellable,
     initial_waiting_reason,
@@ -70,6 +71,11 @@ from .rules import (
 
 CANCELLED_REASON = "用户已取消计划"
 _RETRY_DELAY = timedelta(seconds=2)
+
+
+def _submitted_plan(plan: Plan, facts: SecurityFacts) -> Plan:
+    same_day_sellable = plan.side == "buy" and allows_same_day_sale(plan.position.security, facts)
+    return replace(plan, status="submitted", reason=None, same_day_sellable=same_day_sellable)
 
 
 class SubmissionResources(Protocol):
@@ -1341,8 +1347,7 @@ class WorkbenchExecution(Planner):
                     remaining_shares=p.shares,
                     waiting_reason=initial_waiting_reason(now),
                 )
-                same_day_sellable = p.side == "buy" and is_etf_security(sec) and data[1].t_plus_zero is True
-                saved_plan = replace(p, status="submitted", reason=None, same_day_sellable=same_day_sellable)
+                saved_plan = _submitted_plan(p, data[1])
                 self.ledger.reserve(tx, order.order_id, saved_plan, None)
                 self.store.save_order(tx, order)
                 self.store.insert_origin(tx, order.order_id, now.astimezone(BEIJING).date())
@@ -1464,10 +1469,7 @@ class WorkbenchExecution(Planner):
                     "needs_evidence",
                     environment="live",
                 )
-                same_day_sellable = (
-                    p.side == "buy" and is_etf_security(p.position.security) and data[1].t_plus_zero is True
-                )
-                submitted_plan = replace(p, status="submitted", reason=None, same_day_sellable=same_day_sellable)
+                submitted_plan = _submitted_plan(p, data[1])
                 self._reserve_live_submission(tx, order.order_id, submitted_plan, account)
                 self.store.save_order(tx, order)
                 self.store.insert_origin(tx, order.order_id, now.astimezone(BEIJING).date())

@@ -43,7 +43,7 @@ from contracts.workflows import (
     TakeNode,
     WatchlistNode,
 )
-from factors.engine import resolve_etf_iopv, resolve_etf_premium_rate
+from factors.engine import resolve_etf_quote
 from factors.service import FormulaService
 from factors.validation import compile_expression, select, validate_definition
 from scheduler.calculation import (
@@ -370,15 +370,10 @@ def _collect_item_inputs(
             for spec in MARKET_FIELDS_BY_NAME.values():
                 if spec.quote_field is None:
                     continue
-                if spec.quote_field == "iopv":
-                    iopv_val = resolve_etf_iopv(sec, raw_q.iopv)
-                    if not isinstance(iopv_val, Problem):
-                        snapshot[f"{prefix}{spec.label}"] = iopv_val
-                    continue
-                if spec.quote_field == "premium_rate":
-                    rate_val = resolve_etf_premium_rate(sec, raw_q.last, raw_q.iopv)
-                    if not isinstance(rate_val, Problem):
-                        snapshot[f"{prefix}{spec.label}"] = rate_val
+                if spec.quote_field in ("iopv", "premium_rate"):
+                    value = resolve_etf_quote(sec, spec.quote_field, raw_q)
+                    if not isinstance(value, Problem):
+                        snapshot[f"{prefix}{spec.label}"] = value
                     continue
                 v = getattr(raw_q, spec.quote_field, None)
                 if v is not None:

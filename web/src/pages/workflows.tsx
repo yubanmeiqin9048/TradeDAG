@@ -4195,7 +4195,7 @@ export function RunDetail({
                               ))}
                               {unit.fills.map((fill) => (
                                 <p key={fill.fill_id} className="font-mono text-muted-foreground tabular-nums">
-                                  成交 {fill.shares} 股 · 金额 {fill.amount}
+                                  成交 {fill.shares} 股 · 金额 {yuan(fill.amount)}
                                 </p>
                               ))}
                             </div>

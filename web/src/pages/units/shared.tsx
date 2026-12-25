@@ -10,7 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { DataTable, DataTableBody, DataTableHead, DataTableHeader, DataTableRow } from "@/components/ui/table";
 import { Label } from "@/components/ui/label";
 import { toast } from "@/components/ui/toast";
-import { isNonZeroDecimal, signedYuan } from "@/lib/decimal";
+import { DEC, isNonZeroDecimal, signedYuan } from "@/lib/decimal";
 import { UNKNOWN, beijingTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -45,6 +45,15 @@ export interface FeeFieldMeta {
   hint: string;
   example: string;
   isRate: boolean;
+}
+
+export function parseFeeRule(draft: FeeRule): FeeRule | undefined {
+  const rule = { ...draft };
+  for (const { key } of FEE_FIELDS) {
+    rule[key] = draft[key].trim();
+    if (!DEC.test(rule[key])) return undefined;
+  }
+  return rule;
 }
 
 export const FEE_FIELDS: readonly FeeFieldMeta[] = [

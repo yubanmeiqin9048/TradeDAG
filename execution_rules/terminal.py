@@ -511,6 +511,13 @@ class WorkbenchTerminal:
             record = self.store.get_order_origin(tx, order.order_id)
             return record.plan, record.trading_date
 
+    def _validate_amounts(self, plan: Plan, proof: OrderEvidence, order: Order) -> None:
+        history = ()
+        if order.filled_shares and proof.cumulative_amount is not None:
+            with self.uow.read() as tx:
+                history = self.store.list_evidence(tx, order_id=order.order_id)
+        validate_amounts(plan, proof, history)
+
     def _request(self, plan: Plan, day: date) -> OrderRequest:
         security = plan.position.security
         return OrderRequest(
@@ -715,7 +722,7 @@ class WorkbenchTerminal:
                 original.filled_amount,
                 original.fact == "rejected" and original.resource_rejected,
             )
-            validate_amounts(plan, proof)
+            self._validate_amounts(plan, proof, order)
             return proof
         except Rejected, ValueError:
             return self._e(order.order_id, day, ext, "unknown", "原单或成交未取得一致证据")
@@ -834,7 +841,7 @@ class WorkbenchTerminal:
                 original.filled_amount,
                 fact == "rejected" and original.resource_rejected,
             )
-            validate_amounts(plan, proof)
+            self._validate_amounts(plan, proof, order)
             return proof
         except Rejected:
             if require_match:

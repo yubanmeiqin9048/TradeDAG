@@ -15,7 +15,7 @@ from contracts.common import BEIJING, Security
 from contracts.data import BookLevel
 from storage.database import DATABASE_NAME, SCHEMA_VERSION, FormatError, WorkbenchDatabase
 from tests.terminal_fake import fill_fact, order_fact, position_fact
-from tests.test_mixed_workflows import _save_graph
+from tests.test_mixed_workflows import _save_graph, securities_node
 from tests.test_simulated_matching import MatchingScene, _create_sim_unit
 
 SH_ETF = Security("SH", "510300")
@@ -117,13 +117,6 @@ def test_fee_rule_validation_defaults_and_persistence_across_reopen(tmp_path: Pa
         assert Decimal(reopened_custom["fee_rule"]["etf_minimum_commission"]) == Decimal("0.5")
 
 
-def _securities_node(*securities: Security) -> dict[str, object]:
-    return {
-        "kind": "securities",
-        "securities": [{"market": s.market, "code": s.code} for s in securities],
-    }
-
-
 def _buy_node(
     unit_ids: list[str],
     *,
@@ -212,8 +205,8 @@ def test_mixed_stock_and_etf_budget_planning_partial_fills_and_overview_fee_rati
             s,
             "预算换算对比",
             {
-                "etf_src": _securities_node(SH_ETF),
-                "stk_src": _securities_node(SH_STOCK),
+                "etf_src": securities_node(SH_ETF),
+                "stk_src": securities_node(SH_STOCK),
                 "buy_etf": _buy_node([b_uid], mode="fixed_amount", value=2000.5, unit="yuan", confirmation="manual"),
                 "buy_stk": _buy_node([b_uid], mode="fixed_amount", value=2012, unit="yuan", confirmation="manual"),
             },
@@ -257,8 +250,8 @@ def test_mixed_stock_and_etf_budget_planning_partial_fills_and_overview_fee_rati
             s,
             "混排买入分笔",
             {
-                "etf_src": _securities_node(SH_ETF),
-                "stk_src": _securities_node(SH_STOCK),
+                "etf_src": securities_node(SH_ETF),
+                "stk_src": securities_node(SH_STOCK),
                 "buy_etf": _buy_node([t_uid], mode="fixed_shares", value=6000, unit="shares", confirmation="manual"),
                 "buy_stk": _buy_node([t_uid], mode="fixed_shares", value=1000, unit="shares", confirmation="manual"),
             },
@@ -298,12 +291,12 @@ def test_mixed_stock_and_etf_budget_planning_partial_fills_and_overview_fee_rati
         unit_after_buy = s.call("GET", f"units/{t_uid}")
         assert Decimal(unit_after_buy["cash"]) == Decimal("100000.00") - Decimal("12001.20") - Decimal("10020.00")
 
-        s.clock.at = datetime(2026, 11, 23, 10, 0, tzinfo=BEIJING)
         s.bids[SH_ETF] = (BookLevel(1, Decimal("2.000"), Decimal(2000)),)
         s.asks[SH_ETF] = (BookLevel(1, Decimal("2.001"), Decimal(2000)),)
         s.bids[SH_STOCK] = (BookLevel(1, Decimal("10.00"), Decimal(1000)),)
         s.asks[SH_STOCK] = (BookLevel(1, Decimal("10.01"), Decimal(1000)),)
 
+        s.advance(datetime(2026, 11, 23, 10, 0, tzinfo=BEIJING))
         wid_sell, rev_sell = _setup_sim_workflow(
             s,
             "混排卖出分笔",
@@ -380,7 +373,7 @@ def test_mixed_stock_and_etf_budget_planning_partial_fills_and_overview_fee_rati
             s,
             "ETF最低佣金验证",
             {
-                "src": _securities_node(SH_ETF),
+                "src": securities_node(SH_ETF),
                 "buy": _buy_node([r_uid], mode="fixed_shares", value=1000, unit="shares", confirmation="manual"),
             },
             [("src", "buy")],

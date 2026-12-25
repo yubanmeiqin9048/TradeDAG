@@ -35,6 +35,7 @@ from contracts.ledger import (
     UnitBlocker,
     UnitConfig,
     difference_blocker,
+    lot_is_sellable,
 )
 from contracts.runtime import ReadTx, WriteTx
 from contracts.workbench import Allocation, AllocationView
@@ -1315,7 +1316,7 @@ class PortfolioStore:
             security = Security(market, code, name)
             shares[security] += quantity
             bought_day = date.fromisoformat(bought)
-            if bought_day < as_of or (bought_day == as_of and bool(same_day_sellable)):
+            if lot_is_sellable(security, bought_day, as_of, bool(same_day_sellable)):
                 sellable[security] += quantity
         return cash, {
             security: AccountHolding(security, total, sellable[security]) for security, total in shares.items()

@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from datetime import date, datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 from typing import Literal
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
@@ -36,7 +36,7 @@ from contracts.ledger import Ledger
 from contracts.runtime import ReadTx, WriteTx
 from storage.execution import ExecutionStore, OrderOrigin, SimBookSide, SimulatedBaseline
 
-from .rules import CENT, is_continuous_trading
+from .rules import fill_amount_in_yuan, is_continuous_trading
 
 INITIAL_WAITING_REASON = "等待生效后的新有效行情"
 _ZERO = Decimal(0)
@@ -337,7 +337,7 @@ def _match_order(
         fill_shares = min(remaining, available)
         if fill_shares <= 0:
             break
-        fill_amount = (level.price * fill_shares).quantize(CENT, ROUND_HALF_UP)
+        fill_amount = fill_amount_in_yuan(level.price, fill_shares)
         fill_id = uuid5(NAMESPACE_URL, json.dumps(["sim_fill", order.order_id, update.update_id, level.rank])).hex
         if store.find_fill(tx, fill_id) is not None:
             continue
@@ -729,7 +729,7 @@ def _match_auction_order(
     previous_shares = order.filled_shares
     previous_amount = order.filled_amount
     previous_fee = order.calculated_fee
-    fill_amount = (auction_price * fill_shares).quantize(CENT, ROUND_HALF_UP)
+    fill_amount = fill_amount_in_yuan(auction_price, fill_shares)
     fill_id = uuid5(NAMESPACE_URL, json.dumps(["sim_fill", order.order_id, update.update_id, "auction"])).hex
     booked: BookedFill | None = None
     if store.find_fill(tx, fill_id) is None:

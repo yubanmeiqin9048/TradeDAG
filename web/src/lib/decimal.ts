@@ -183,15 +183,18 @@ function centsToStr(c: bigint): string {
   return `${s.slice(0, -2)}.${s.slice(-2)}`;
 }
 
+function commissionCents(amountYuan: number, rate: string, minimum: string) {
+  const raw = mulToCents(amountYuan, rate);
+  const min = minToCents(minimum);
+  return { comm: min > raw ? min : raw, minApplied: min > raw };
+}
+
 /** 按 A 股普通股票口径（各项分别四舍五入到分，佣金保底）以精确 BigInt 试算参考费用。 */
 export function estimateFee(amountYuan: number, rule: FeeRule): FeeEstimate | null {
   const keys: (keyof FeeRule)[] = ["commission_rate", "minimum_commission", "transfer_fee_rate", "stamp_tax_rate"];
   if (!keys.every((k) => DEC.test(rule[k].trim()))) return null;
 
-  const rawComm = mulToCents(amountYuan, rule.commission_rate);
-  const minComm = minToCents(rule.minimum_commission);
-  const buyMinApplied = minComm > rawComm;
-  const comm = buyMinApplied ? minComm : rawComm;
+  const { comm, minApplied: buyMinApplied } = commissionCents(amountYuan, rule.commission_rate, rule.minimum_commission);
   const transfer = mulToCents(amountYuan, rule.transfer_fee_rate);
   const stamp = mulToCents(amountYuan, rule.stamp_tax_rate);
 
@@ -210,10 +213,7 @@ export function estimateEtfFee(amountYuan: number, rule: FeeRule): EtfFeeEstimat
   const keys: (keyof FeeRule)[] = ["etf_commission_rate", "etf_minimum_commission"];
   if (!keys.every((k) => DEC.test(rule[k].trim()))) return null;
 
-  const rawComm = mulToCents(amountYuan, rule.etf_commission_rate);
-  const minComm = minToCents(rule.etf_minimum_commission);
-  const minApplied = minComm > rawComm;
-  const comm = minApplied ? minComm : rawComm;
+  const { comm, minApplied } = commissionCents(amountYuan, rule.etf_commission_rate, rule.etf_minimum_commission);
   const formatted = centsToStr(comm);
 
   return {

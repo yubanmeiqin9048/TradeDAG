@@ -14,7 +14,7 @@ from contracts.ledger import AccountHolding, AccountSnapshot, FeeRule, Lot, Rese
 from contracts.workflows import Pricing, TradeRule
 from portfolio.ledger import WorkbenchLedger
 from tests.terminal_fake import fill_fact, order_fact
-from tests.test_mixed_workflows import _save_graph, buy_node, sell_node
+from tests.test_mixed_workflows import _save_graph, buy_node, securities_node, sell_node
 from tests.test_simulated_matching import MatchingScene, _create_sim_unit
 
 T0_ETF = Security("SH", "518880")
@@ -32,19 +32,13 @@ ETF_FEE_RULE = {
 }
 
 
-def _securities_node(*securities: Security) -> dict[str, Any]:
-    return {
-        "kind": "securities",
-        "securities": [{"market": sec.market, "code": sec.code} for sec in securities],
-    }
-
-
 def _configure_etf_book(
     scene: MatchingScene,
     security: Security,
     price: str,
     *,
     shares: int = 5000,
+    source_time: datetime | None = None,
     lower: str = "1.000",
     upper: str = "20.000",
 ) -> None:
@@ -55,7 +49,7 @@ def _configure_etf_book(
     scene.bids[security] = (BookLevel(1, p, Decimal(shares)),)
     scene.asks[security] = (BookLevel(1, p, Decimal(shares)),)
     scene.sequence[security] = (scene.sequence.get(security) or 0) + 1
-    scene.source_time[security] = scene.clock.now()
+    scene.source_time[security] = source_time or scene.clock.now()
 
 
 def test_same_day_sellable_persisted_on_plan_and_lot_and_survives_reopen(tmp_path: Path) -> None:
@@ -89,7 +83,7 @@ def test_same_day_sellable_persisted_on_plan_and_lot_and_survives_reopen(tmp_pat
                 wid,
                 rev,
                 {
-                    "secs": _securities_node(sec),
+                    "secs": securities_node(sec),
                     "buy": buy_node([uid], confirmation="manual", price=price, shares=1000),
                 },
                 [("secs", "buy")],
@@ -190,7 +184,7 @@ def _run_and_fill_sim_order(
         scene,
         wid,
         rev,
-        {"secs": _securities_node(security), "trade": trade},
+        {"secs": securities_node(security), "trade": trade},
         [("secs", "trade")],
         {"entry": ["secs"]},
     )
@@ -222,8 +216,9 @@ def test_simulated_t0_fifo_sell_consumes_historical_before_same_day_and_replays_
 
         _run_and_fill_sim_order(s, uid, T0_ETF, action="buy", price="4.000", shares=300, name="D1买300")
 
-        s.clock.at = datetime(2026, 11, 24, 10, 0, tzinfo=BEIJING)
-        _configure_etf_book(s, T0_ETF, "5.000")
+        next_day = datetime(2026, 11, 24, 10, 0, tzinfo=BEIJING)
+        _configure_etf_book(s, T0_ETF, "5.000", source_time=next_day)
+        s.advance(next_day)
         _run_and_fill_sim_order(s, uid, T0_ETF, action="buy", price="5.000", shares=500, name="D2买500")
 
         _configure_etf_book(s, T0_ETF, "5.200")
@@ -307,7 +302,7 @@ def test_simulated_forbids_selling_same_day_lots_without_same_day_sellable(tmp_p
                 s,
                 wid,
                 rev,
-                {"secs": _securities_node(sec), "sell": trade},
+                {"secs": securities_node(sec), "sell": trade},
                 [("secs", "sell")],
                 {"entry": ["secs"]},
             )
@@ -386,7 +381,7 @@ def _create_live_plan(
         scene,
         wid,
         rev,
-        {"secs": _securities_node(security), "trade": trade},
+        {"secs": securities_node(security), "trade": trade},
         [("secs", "trade")],
         {"entry": ["secs"]},
     )
@@ -707,8 +702,9 @@ def test_t0_intraday_buy_sell_counts_partial_fills_held_days_zero_and_rebalance_
 
         _run_and_fill_sim_order(s, uid, T0_ETF, action="buy", price="4.000", shares=300, name="D1建仓300")
 
-        s.clock.at = datetime(2026, 11, 24, 10, 0, tzinfo=BEIJING)
-        _configure_etf_book(s, T0_ETF, "5.000", shares=200)
+        next_day = datetime(2026, 11, 24, 10, 0, tzinfo=BEIJING)
+        _configure_etf_book(s, T0_ETF, "5.000", shares=200, source_time=next_day)
+        s.advance(next_day)
         assert _read_t0_position_metrics(s, uid) == {
             "今日买次数": 0.0,
             "今日卖次数": 0.0,
@@ -722,7 +718,7 @@ def test_t0_intraday_buy_sell_counts_partial_fills_held_days_zero_and_rebalance_
             wf_b1["workflow_id"],
             wf_b1["revision_id"],
             {
-                "secs": _securities_node(T0_ETF),
+                "secs": securities_node(T0_ETF),
                 "buy": buy_node([uid], confirmation="manual", price="5.000", shares=400),
             },
             [("secs", "buy")],
@@ -761,7 +757,7 @@ def test_t0_intraday_buy_sell_counts_partial_fills_held_days_zero_and_rebalance_
             s,
             wf_s1["workflow_id"],
             wf_s1["revision_id"],
-            {"secs": _securities_node(T0_ETF), "sell": sell_cfg},
+            {"secs": securities_node(T0_ETF), "sell": sell_cfg},
             [("secs", "sell")],
             {"entry": ["secs"]},
         )
@@ -814,7 +810,7 @@ def test_t0_intraday_buy_sell_counts_partial_fills_held_days_zero_and_rebalance_
             s,
             wf_reb["workflow_id"],
             wf_reb["revision_id"],
-            {"secs": _securities_node(T0_ETF), "reb": reb_cfg},
+            {"secs": securities_node(T0_ETF), "reb": reb_cfg},
             [("secs", "reb")],
             {"entry": ["secs"]},
         )
@@ -867,7 +863,7 @@ def test_submission_refreshes_same_day_sellable_conservatively_when_facts_change
             wf["workflow_id"],
             wf["revision_id"],
             {
-                "secs": _securities_node(T0_ETF),
+                "secs": securities_node(T0_ETF),
                 "buy": buy_node([uid], confirmation="manual", price="5.000", shares=500),
             },
             [("secs", "buy")],
@@ -883,7 +879,7 @@ def test_submission_refreshes_same_day_sellable_conservatively_when_facts_change
         assert plan["same_day_sellable"] is True
 
         s.market_capability.t_plus_zero[T0_ETF] = None
-        s.clock.at += timedelta(seconds=10)
+        s.advance(s.clock.now() + timedelta(seconds=10))
         order = s.call("POST", f"plans/{plan['plan_id']}/confirm")
         submitted_plan = s.call("GET", f"plans/{plan['plan_id']}")
         assert submitted_plan["same_day_sellable"] is False

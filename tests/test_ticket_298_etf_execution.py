@@ -13,7 +13,7 @@ from contracts.data import BookLevel, Quote, SecurityFacts, Stamp
 from contracts.workflows import Pricing, TradeRule
 from execution_rules.rules import price_at, quantity_rule
 from tests.terminal_fake import fill_fact, order_fact, position_fact
-from tests.test_mixed_workflows import _save_graph, sell_node
+from tests.test_mixed_workflows import _save_graph, securities_node, sell_node
 from tests.test_simulated_auctions_and_recovery import AuctionScene
 from tests.test_simulated_matching import MatchingScene, _create_sim_unit
 
@@ -23,13 +23,6 @@ STAR_ETF_589 = Security("SH", "589000")
 SZ_ETF = Security("SZ", "159915")
 STAR_STOCK = Security("SH", "688001")
 MAIN_STOCK = Security("SZ", "000001")
-
-
-def _securities_node(*securities: Security) -> dict[str, object]:
-    return {
-        "kind": "securities",
-        "securities": [{"market": s.market, "code": s.code} for s in securities],
-    }
 
 
 def _buy_trade_node(
@@ -119,11 +112,11 @@ def test_etf_quantity_rules_including_star_etf_and_odd_lot_sell_via_http(tmp_pat
             wid,
             rev,
             {
-                "s588": _securities_node(STAR_ETF_588),
+                "s588": securities_node(STAR_ETF_588),
                 "b588": _buy_trade_node([uid], shares=150, pricing={"mode": "fixed", "price": "1.000"}),
-                "s589": _securities_node(STAR_ETF_589),
+                "s589": securities_node(STAR_ETF_589),
                 "b589": _buy_trade_node([uid], shares=1_000_000, pricing={"mode": "fixed", "price": "1.000"}),
-                "s688": _securities_node(STAR_STOCK),
+                "s688": securities_node(STAR_STOCK),
                 "b688": _buy_trade_node([uid], shares=201, pricing={"mode": "fixed", "price": "10.00"}),
             },
             [("s588", "b588"), ("s589", "b589"), ("s688", "b688")],
@@ -147,9 +140,9 @@ def test_etf_quantity_rules_including_star_etf_and_odd_lot_sell_via_http(tmp_pat
             owid,
             orev,
             {
-                "s589": _securities_node(STAR_ETF_589),
+                "s589": securities_node(STAR_ETF_589),
                 "b589_over": _buy_trade_node([uid], shares=1_000_100, pricing={"mode": "fixed", "price": "1.000"}),
-                "s688": _securities_node(STAR_STOCK),
+                "s688": securities_node(STAR_STOCK),
                 "b688_under": _buy_trade_node([uid], shares=150, pricing={"mode": "fixed", "price": "10.00"}),
             },
             [("s589", "b589_over"), ("s688", "b688_under")],
@@ -349,7 +342,7 @@ def test_etf_and_stock_per_tick_pricing_offsets_and_bounds_via_http(tmp_path: Pa
             wid,
             rev,
             {
-                "etf1": _securities_node(SZ_ETF),
+                "etf1": securities_node(SZ_ETF),
                 "buy_amt": _buy_trade_node(
                     [u_amt["unit_id"]],
                     shares=100,
@@ -365,7 +358,7 @@ def test_etf_and_stock_per_tick_pricing_offsets_and_bounds_via_http(tmp_path: Pa
                     shares=100,
                     pricing={"mode": "fixed", "price": "1.2355"},
                 ),
-                "stk": _securities_node(MAIN_STOCK),
+                "stk": securities_node(MAIN_STOCK),
                 "buy_stk_pct": _buy_trade_node(
                     [u_pct["unit_id"]],
                     shares=100,
@@ -402,7 +395,7 @@ def test_etf_and_stock_per_tick_pricing_offsets_and_bounds_via_http(tmp_path: Pa
         assert confirm_ok["acceptance"] == "accepted"
 
         s.upper_limit[SZ_ETF] = Decimal("1.250")
-        s.clock.at += timedelta(seconds=6)
+        s.advance(s.clock.now() + timedelta(seconds=6))
         resp = s.http.post(
             f"plans/{by_key[(u_pct['unit_id'], '159915')]['plan_id']}/confirm",
             headers={"Idempotency-Key": uuid4().hex},
@@ -411,7 +404,7 @@ def test_etf_and_stock_per_tick_pricing_offsets_and_bounds_via_http(tmp_path: Pa
         assert resp.json()["code"] == "invalid"
 
         s.upper_limit[SZ_ETF] = Decimal("1.3595")
-        s.clock.at += timedelta(seconds=6)
+        s.advance(s.clock.now() + timedelta(seconds=6))
         _, bad_limit_plans = _run_and_get_plans(s, wid, rev)
         assert all(p["position"]["security"]["code"] != "159915" for p in bad_limit_plans)
 
@@ -439,7 +432,7 @@ def test_simulated_continuous_matching_quantizes_odd_lot_etf_fill_amount_to_cent
             bwid,
             brev,
             {
-                "etf": _securities_node(SZ_ETF),
+                "etf": securities_node(SZ_ETF),
                 "buy": _buy_trade_node([uid], shares=100, pricing={"mode": "fixed", "price": "1.235"}),
             },
             [("etf", "buy")],
@@ -530,9 +523,9 @@ def test_simulated_open_and_close_auction_quantize_odd_lot_etf_fill_amount_to_ce
             bwid,
             brev,
             {
-                "sz": _securities_node(SZ_ETF),
+                "sz": securities_node(SZ_ETF),
                 "b_open": _buy_trade_node([uid_open], shares=100, pricing={"mode": "fixed", "price": "1.235"}),
-                "sh": _securities_node(SH_ETF),
+                "sh": securities_node(SH_ETF),
                 "b_close": _buy_trade_node([uid_close], shares=100, pricing={"mode": "fixed", "price": "1.235"}),
             },
             [("sz", "b_open"), ("sh", "b_close")],
@@ -607,7 +600,7 @@ def test_simulated_open_and_close_auction_quantize_odd_lot_etf_fill_amount_to_ce
         assert Decimal(open_matches[-1]["filled_amount"]) == Decimal("43.23")
         assert Decimal(s.call("GET", f"units/{uid_open}")["cash"]) == Decimal("1000.00")
 
-        s.clock.at = datetime(2026, 11, 23, 14, 58, tzinfo=BEIJING)
+        s.advance(datetime(2026, 11, 23, 14, 58, tzinfo=BEIJING))
         wf_close = s.call("POST", "workflows", {"name": "收盘集合竞价卖零股"})
         cwid, crev = wf_close["workflow_id"], wf_close["revision_id"]
         saved_close = _save_graph(
@@ -656,10 +649,11 @@ def test_simulated_open_and_close_auction_quantize_odd_lot_etf_fill_amount_to_ce
         assert Decimal(s.call("GET", f"units/{uid_close}")["cash"]) == Decimal("999.86")
 
 
-def test_live_etf_odd_lot_fill_evidence_rounds_limit_amount_to_cent(tmp_path: Path) -> None:
+@pytest.mark.parametrize("reported", [Decimal("9.84"), None])
+def test_live_etf_odd_lot_fill_evidence_rounds_limit_amount_to_cent(tmp_path: Path, reported: Decimal | None) -> None:
     scene = MatchingScene(tmp_path / "live_etf_evidence_cent")
     _configure_etf_quote(scene, SH_ETF, last="1.231", lower="1.100", upper="1.360")
-    scene.window.holdings = (position_fact("510300", "SH", quantity="33", sellable="33"),)
+    scene.window.holdings = (position_fact("510300", "SH", quantity="8", sellable="8"),)
 
     with scene.open(plugin_available=True) as s:
         uid = s.setup_unit(
@@ -669,8 +663,8 @@ def test_live_etf_odd_lot_fill_evidence_rounds_limit_amount_to_cent(tmp_path: Pa
                 {
                     "security": {"market": "SH", "code": "510300"},
                     "bought": "2026-11-19",
-                    "shares": 33,
-                    "amount": "39.60",
+                    "shares": 8,
+                    "amount": "9.60",
                     "fee": "0",
                 }
             ],
@@ -695,7 +689,7 @@ def test_live_etf_odd_lot_fill_evidence_rounds_limit_amount_to_cent(tmp_path: Pa
         s.call("PUT", f"workflows/{swid}/authorization", {"environment": "live", "authorized": True})
 
         _, sell_plans = _run_and_get_plans(s, swid, srev)
-        assert len(sell_plans) == 1 and sell_plans[0]["shares"] == 33
+        assert len(sell_plans) == 1 and sell_plans[0]["shares"] == 8
         sell_oid = s.call("POST", f"plans/{sell_plans[0]['plan_id']}/confirm")["order_id"]
 
         s.window.orders = (
@@ -705,12 +699,12 @@ def test_live_etf_odd_lot_fill_evidence_rounds_limit_amount_to_cent(tmp_path: Pa
                 "卖出",
                 "0001",
                 "20261120",
-                quantity="33",
-                filled="33",
+                quantity="8",
+                filled="8",
                 price="1.231",
                 status="已成",
                 cancelled="0",
-                amount="40.61",
+                amount="9.83",
             ),
         )
         s.window.fills = (
@@ -722,30 +716,15 @@ def test_live_etf_odd_lot_fill_evidence_rounds_limit_amount_to_cent(tmp_path: Pa
                 "20261120",
                 filled_day="20261120",
                 identity="sell_bad",
-                quantity="33",
-                amount="40.61",
+                quantity="8",
+                amount="9.83",
             ),
         )
         bad_sell_resp = s.http.post(f"orders/{sell_oid}/query", headers={"Idempotency-Key": uuid4().hex})
         assert bad_sell_resp.status_code == 422
         assert bad_sell_resp.json()["code"] == "invalid"
 
-        s.window.orders = (
-            order_fact(
-                "510300",
-                "SH",
-                "卖出",
-                "0001",
-                "20261120",
-                quantity="33",
-                filled="33",
-                price="1.231",
-                status="已成",
-                cancelled="0",
-                amount="40.62",
-            ),
-        )
-        s.window.fills = (
+        s.window.fills = tuple(
             fill_fact(
                 "510300",
                 "SH",
@@ -753,15 +732,33 @@ def test_live_etf_odd_lot_fill_evidence_rounds_limit_amount_to_cent(tmp_path: Pa
                 "0001",
                 "20261120",
                 filled_day="20261120",
-                identity="sell_ok",
-                quantity="33",
-                amount="40.62",
-            ),
+                identity=identity,
+                quantity="4",
+                amount="4.92",
+            )
+            for identity in ("sell_1", "sell_2")
         )
+        s.window.orders = (replace(s.window.orders[0], filled_amount=Decimal("9.85")),)
+        mismatch = s.http.post(f"orders/{sell_oid}/query", headers={"Idempotency-Key": uuid4().hex})
+        assert mismatch.status_code == 422
+        s.window.orders = (replace(s.window.orders[0], filled_amount=reported),)
+        if reported is None:
+            first, second = s.window.fills
+            (original,) = s.window.orders
+            s.window.orders = (replace(original, filled_quantity=4, status="accepted"),)
+            s.window.fills = (first,)
+            assert s.call("POST", f"orders/{sell_oid}/query")["filled_shares"] == 4
+            s.window.orders = (original,)
+            s.window.fills = (second,)
         sell_done = s.call("POST", f"orders/{sell_oid}/query")
         assert sell_done["reconciliation"] == "reconciled"
         assert sell_done["termination"] == "filled"
-        assert Decimal(sell_done["filled_amount"]) == Decimal("40.62")
+        assert Decimal(sell_done["filled_amount"]) == Decimal("9.84")
+
+        s.window.orders = (replace(s.window.orders[0], filled_amount=Decimal("9.84")),)
+        s.window.fills = ()
+        repeated = s.call("POST", f"orders/{sell_oid}/query")
+        assert repeated["filled_shares"] == 8
 
         wf_buy = s.call("POST", "workflows", {"name": "实盘买入ETF零股部分成交"})
         bwid, brev = wf_buy["workflow_id"], wf_buy["revision_id"]
@@ -770,7 +767,7 @@ def test_live_etf_odd_lot_fill_evidence_rounds_limit_amount_to_cent(tmp_path: Pa
             bwid,
             brev,
             {
-                "etf": _securities_node(SH_ETF),
+                "etf": securities_node(SH_ETF),
                 "buy": _buy_trade_node([uid], shares=100, pricing={"mode": "fixed", "price": "1.235"}),
             },
             [("etf", "buy")],
@@ -847,3 +844,12 @@ def test_live_etf_odd_lot_fill_evidence_rounds_limit_amount_to_cent(tmp_path: Pa
         buy_part = s.call("POST", f"orders/{buy_oid}/query")
         assert buy_part["filled_shares"] == 35
         assert Decimal(buy_part["filled_amount"]) == Decimal("43.23")
+
+        (buy_order,) = s.window.orders
+        (buy_fill,) = s.window.fills
+        for shares, gross in ((36, "44.47"), (37, "45.71")):
+            s.window.orders = (replace(buy_order, filled_quantity=shares, filled_amount=Decimal(gross)),)
+            s.window.fills = (replace(buy_fill, fill_id=f"buy_{shares}", quantity=1, amount=Decimal("1.24")),)
+            updated = s.call("POST", f"orders/{buy_oid}/query")
+            assert updated["filled_shares"] == shares
+            assert Decimal(updated["filled_amount"]) == Decimal(gross)

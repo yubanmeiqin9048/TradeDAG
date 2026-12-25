@@ -49,8 +49,9 @@ from contracts.workflows import (
     TradeNode,
     iter_conditions,
 )
-from factors.engine import evaluate_expression, resolve_etf_iopv, resolve_etf_premium_rate
+from factors.engine import evaluate_expression, resolve_etf_quote
 from factors.holding import holding_peak
+from factors.language import ETF_QUOTE_FIELDS
 from factors.validation import compile_expression
 from market.calendar import closed_session_cutoff
 from scheduler.collections import compare_value, not_evaluated_tree, rank
@@ -1817,83 +1818,6 @@ def _evaluate_field_ref(
                 sec = op.security or m.security
                 out[m.subject] = _OperandResult(updated, value=1.0 if is_etf_security(sec) else 0.0, data_backed=True)
             return out
-        if op.field in ("iopv", "premium_rate"):
-            etf_members: list[Member] = []
-            for m in members:
-                sec = op.security or m.security
-                if is_etf_security(sec):
-                    etf_members.append(m)
-                else:
-                    updated = evaluator.resolved_member(m)
-                    base_where = Problem("missing_input", "", node_id=evaluator.node_id, subject=m.subject)
-                    non_etf = (
-                        resolve_etf_iopv(sec, None, where=base_where)
-                        if op.field == "iopv"
-                        else resolve_etf_premium_rate(sec, None, None, where=base_where)
-                    )
-                    assert isinstance(non_etf, Problem)
-                    out[m.subject] = _OperandResult(updated, problem=non_etf)
-            req_fields = ("iopv",) if op.field == "iopv" else ("last", "iopv")
-            need_set = frozenset(req_fields)
-            if etf_members:
-                evaluator._fetch_quotes_batch(etf_members, req_fields, security_override=op.security)
-            for m in etf_members:
-                updated = evaluator.resolved_member(m)
-                sec = op.security or m.security
-                raw = evaluator._lookup_quote(sec, need_set)
-                if raw is None:
-                    out[m.subject] = _OperandResult(
-                        updated,
-                        problem=Problem(
-                            "missing_input",
-                            "行情字段缺失",
-                            node_id=evaluator.node_id,
-                            subject=m.subject,
-                            field=op.field,
-                        ),
-                    )
-                    continue
-                if isinstance(raw, Problem):
-                    if raw.code not in _MEMBER_EVAL_ERROR_CODES:
-                        raise Rejected(replace(raw, node_id=evaluator.node_id, subject=m.subject, field=op.field))
-                    out[m.subject] = _OperandResult(
-                        updated, problem=replace(raw, node_id=evaluator.node_id, subject=m.subject, field=op.field)
-                    )
-                    continue
-                field_problem = next((p for p in raw.problems if p.field in need_set), None)
-                if field_problem is not None:
-                    if field_problem.code not in _MEMBER_EVAL_ERROR_CODES:
-                        raise Rejected(
-                            replace(
-                                field_problem,
-                                node_id=evaluator.node_id,
-                                subject=m.subject,
-                                field=field_problem.field or op.field,
-                            )
-                        )
-                    out[m.subject] = _OperandResult(
-                        updated,
-                        problem=replace(
-                            field_problem,
-                            node_id=evaluator.node_id,
-                            subject=m.subject,
-                            field=field_problem.field or op.field,
-                        ),
-                    )
-                    continue
-                proof = evaluator.member_evidence[m.subject]
-                proof.add(raw.stamp, evaluator.ttl)
-                base_where = Problem("missing_input", "", node_id=evaluator.node_id, subject=m.subject)
-                evaluated = (
-                    resolve_etf_iopv(sec, raw.iopv, where=base_where)
-                    if op.field == "iopv"
-                    else resolve_etf_premium_rate(sec, raw.last, raw.iopv, where=base_where)
-                )
-                if isinstance(evaluated, Problem):
-                    out[m.subject] = _OperandResult(updated, problem=evaluated)
-                else:
-                    out[m.subject] = _OperandResult(updated, value=evaluated, data_backed=True)
-            return out
         if spec.history_field is not None:
             hf = spec.history_field
             input_spec = op.input_spec or DEFAULT_EXPRESSION_INPUT_SPEC
@@ -1957,11 +1881,21 @@ def _evaluate_field_ref(
             return out
         if spec.quote_field is not None:
             qf = spec.quote_field
-            evaluator._fetch_quotes_batch(members, (qf,), security_override=op.security)
-            need_set = frozenset((qf,))
+            etf_field = qf in ("iopv", "premium_rate")
+            fields = ETF_QUOTE_FIELDS if etf_field else (qf,)
+            rows = [m for m in members if not etf_field or is_etf_security(op.security or m.security)]
+            evaluator._fetch_quotes_batch(rows, fields, security_override=op.security)
+            need_set = frozenset(fields)
             for m in members:
                 updated = evaluator.resolved_member(m)
                 sec = op.security or m.security
+                if etf_field and not is_etf_security(sec):
+                    problem = resolve_etf_quote(sec, qf, None)
+                    assert isinstance(problem, Problem)
+                    out[m.subject] = _OperandResult(
+                        updated, problem=replace(problem, node_id=evaluator.node_id, subject=m.subject)
+                    )
+                    continue
                 raw = evaluator._lookup_quote(sec, need_set)
                 if raw is None:
                     out[m.subject] = _OperandResult(
@@ -1978,12 +1912,12 @@ def _evaluate_field_ref(
                         updated, problem=replace(raw, node_id=evaluator.node_id, subject=m.subject, field=qf)
                     )
                     continue
-                field_problem = next((p for p in raw.problems if p.field == qf), None)
+                field_problem = next((p for p in raw.problems if p.field in need_set), None)
                 if field_problem is not None:
                     if field_problem.code not in _MEMBER_EVAL_ERROR_CODES:
-                        raise Rejected(replace(field_problem, node_id=evaluator.node_id, subject=m.subject, field=qf))
+                        raise Rejected(replace(field_problem, node_id=evaluator.node_id, subject=m.subject))
                     out[m.subject] = _OperandResult(
-                        updated, problem=replace(field_problem, node_id=evaluator.node_id, subject=m.subject, field=qf)
+                        updated, problem=replace(field_problem, node_id=evaluator.node_id, subject=m.subject)
                     )
                     continue
                 proof = evaluator.member_evidence[m.subject]
@@ -2002,6 +1936,15 @@ def _evaluate_field_ref(
                         )
                         continue
                     proof.add(raw.flow_stamp, evaluator.ttl)
+                if etf_field:
+                    evaluated = resolve_etf_quote(sec, qf, raw)
+                    if isinstance(evaluated, Problem):
+                        out[m.subject] = _OperandResult(
+                            updated, problem=replace(evaluated, node_id=evaluator.node_id, subject=m.subject)
+                        )
+                    else:
+                        out[m.subject] = _OperandResult(updated, value=evaluated, data_backed=True)
+                    continue
                 v = getattr(raw, qf)
                 if v is None or not math.isfinite(v):
                     out[m.subject] = _OperandResult(

@@ -17,7 +17,7 @@ from contracts.cache import LruCache, SingleFlight
 from contracts.common import BEIJING, PositionKey, Rejected, Security, is_etf_security
 from contracts.data import Quote
 from contracts.execution import ExecutionFunnelRaw
-from contracts.ledger import Lot, TradingEnvironment, Unit
+from contracts.ledger import Lot, TradingEnvironment, Unit, lot_is_sellable
 from contracts.workbench import (
     OverviewAttributionDimension,
     OverviewAttributionRow,
@@ -154,11 +154,7 @@ class _BuyLotReplay:
     last_sold_date: date | None = None
 
     def is_sellable_on(self, as_of: date, *, allow_same_day_etf: bool = False) -> bool:
-        return self.bought_date < as_of or (
-            is_etf_security(self.security)
-            and self.bought_date == as_of
-            and (self.same_day_sellable or allow_same_day_etf)
-        )
+        return lot_is_sellable(self.security, self.bought_date, as_of, self.same_day_sellable or allow_same_day_etf)
 
 
 @dataclass(frozen=True)

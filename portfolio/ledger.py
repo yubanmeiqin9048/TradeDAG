@@ -604,21 +604,13 @@ class WorkbenchLedger(ExternalSettlement):
             raise Rejected(Problem("blocked", "归属与原单占用或持股名额冲突"))
         for security, q in shares.items():
             h = holdings.get(security)
-            if is_etf_security(security):
-                mismatch = (
-                    h is None
-                    or q > h.shares
-                    or mature[security] > h.sellable_shares
-                    or after_basis[security] > h.shares - h.sellable_shares
-                )
-            else:
-                mismatch = (
-                    h is None
-                    or q > h.shares
-                    or mature[security] > h.sellable_shares
-                    or q - mature[security] > h.shares - h.sellable_shares
-                )
-            if mismatch:
+            unsellable = after_basis[security] if is_etf_security(security) else q - mature[security]
+            if (
+                h is None
+                or q > h.shares
+                or mature[security] > h.sellable_shares
+                or unsellable > h.shares - h.sellable_shares
+            ):
                 raise Rejected(Problem("insufficient_assets", "拟归属批次与未分配持仓或可卖量不符"))
 
     def get_allocation(self, tx: ReadTx, allocation_id: str) -> AllocationView:

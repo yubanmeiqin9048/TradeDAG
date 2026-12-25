@@ -56,17 +56,15 @@ FACTS = {
 STATIC_FIELDS = {
     "是否场内ETF": "is_etf",
 }
-_DERIVED_CURRENT_QUOTE_FIELDS: dict[str, tuple[str, ...]] = {
-    "折溢价率": ("last", "iopv"),
-}
+ETF_QUOTE_FIELDS = ("last", "iopv")
 
 
 def current_quote_fields(symbol: str) -> tuple[str, ...]:
     """
     返回即时行情公式标识符依赖的实时报价字段名集合。
     """
-    if symbol in _DERIVED_CURRENT_QUOTE_FIELDS:
-        return _DERIVED_CURRENT_QUOTE_FIELDS[symbol]
+    if symbol in ("IOPV", "折溢价率"):
+        return ETF_QUOTE_FIELDS
     if symbol in CURRENT:
         return (CURRENT[symbol],)
     return ()

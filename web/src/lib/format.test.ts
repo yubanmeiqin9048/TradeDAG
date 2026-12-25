@@ -2,7 +2,9 @@
 import { UNKNOWN, beijingTime, decimal, formatPrice, pricePlaces, roundDecimal, secondsLeft, signedPercent, yuan } from "./format";
 
 describe("展示格式", () => {
-  it("十进制字符串分组且只补零不取整", () => {
+  it("金额固定到分，通用十进制分组保留精度", () => {
+    expect(yuan("123.100")).toBe("123.10");
+    expect(yuan("123.105")).toBe("123.11");
     expect(yuan("52310")).toBe("52,310.00");
     expect(yuan("1688.5")).toBe("1,688.50");
     expect(decimal("0.00125", 2)).toBe("0.00125");

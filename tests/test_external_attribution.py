@@ -14,6 +14,7 @@ from tests.test_ledger import (
     NOW,
     RULE,
     STOCK,
+    LedgerDesk,
     allocate,
     lot,
     plan,
@@ -181,7 +182,7 @@ def test_manual_fills_cash_delta_computes_cumulative_rule_fees_without_mutating_
         assert portfolio_store.get_external_order_fee_state(tx, sell.reference) is None
 
 
-def test_manual_etf_sell_consumes_unassigned_mature_then_same_day_fifo_offline(desk) -> None:
+def test_manual_etf_sell_consumes_unassigned_mature_then_same_day_fifo_offline(desk: LedgerDesk) -> None:
     ledger, _account, db, _facts = desk
     etf = Security("SH", "513050")
     ledger.set_fee_rule(RULE)
@@ -222,7 +223,7 @@ def test_manual_etf_sell_consumes_unassigned_mature_then_same_day_fifo_offline(d
         assert remaining[0].shares == 50
 
 
-def test_manual_etf_sell_prioritizes_mature_lots_then_same_day_respecting_reservations(desk) -> None:
+def test_manual_etf_sell_prioritizes_mature_lots_then_same_day_respecting_reservations(desk: LedgerDesk) -> None:
     ledger, account, db, facts = desk
     etf = Security("SH", "513050")
     ledger.set_fee_rule(RULE)
@@ -285,7 +286,7 @@ def test_manual_etf_sell_prioritizes_mature_lots_then_same_day_respecting_reserv
         assert b_lots[0].remaining_shares == 150
 
 
-def test_manual_ordinary_stock_same_day_sell_stays_rejected(desk) -> None:
+def test_manual_ordinary_stock_same_day_sell_stays_rejected(desk: LedgerDesk) -> None:
     ledger, _account, db, _facts = desk
     ledger.set_fee_rule(RULE)
     snapshot = AccountSnapshot("s-stk", NOW, D(10000), (), D(0), 0)

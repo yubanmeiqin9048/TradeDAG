@@ -254,7 +254,21 @@ def resolve_sell_shares(
     return 0, "无合法可申报数量", None
 
 
-def _valid(value: Decimal | None, tick: Decimal = CENT) -> bool:
+def allows_same_day_sale(security: Security, facts: SecurityFacts) -> bool:
+    """
+    场内 ETF 仅在行情明确确认支持当日回转时允许当日卖出。
+    """
+    return is_etf_security(security) and facts.t_plus_zero is True
+
+
+def fill_amount_in_yuan(price: Decimal, shares: int) -> Decimal:
+    """
+    单笔成交按价格乘以成交数量后四舍五入至分。
+    """
+    return (price * shares).quantize(CENT, ROUND_HALF_UP)
+
+
+def _valid(value: Decimal | None, tick: Decimal) -> bool:
     return value is not None and value.is_finite() and value > 0 and value % tick == 0
 
 

@@ -67,6 +67,7 @@ import { cn } from "@/lib/utils";
 import { SimulationPanel } from "./simulation-panel";
 import {
   FEE_FIELDS,
+  parseFeeRule,
   Field,
   Figure,
   Table,
@@ -155,15 +156,13 @@ function ConfigForm({
   const [cash, setCash] = useState("1000000");
   const [feeDraft, setFeeDraft] = useState<FeeRule>(DEFAULT_SIMULATION_FEE);
   const showCreateSimFee = !initial && !copyFrom && environment === "simulated";
-  const feeValid = !showCreateSimFee || FEE_FIELDS.every(({ key }) => DEC.test(feeDraft[key].trim()));
+  const feeRule = showCreateSimFee ? parseFeeRule(feeDraft) : undefined;
+  const feeValid = !showCreateSimFee || !!feeRule;
   const save = useAction(async (config: UnitConfigInput) => {
     if (action) return action(config);
     if (!environment) return;
     const target = { name: config.name, environment, ...(environment === "simulated" && { initial_cash: cash }) };
     if (copyFrom) return api.copyUnit(copyFrom.unit_id, target);
-    const feeRule = showCreateSimFee
-      ? (Object.fromEntries(FEE_FIELDS.map(({ key }) => [key, feeDraft[key].trim()])) as FeeRule)
-      : undefined;
     return api.createUnit({ ...config, ...target, ...(feeRule ? { fee_rule: feeRule } : {}) });
   });
   const ready =

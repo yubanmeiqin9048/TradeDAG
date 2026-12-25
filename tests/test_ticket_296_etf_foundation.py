@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from app.plugin_api.terminal import TerminalSecurity
+from tests.test_ticket_278_acceptance import _edge, _manual_trigger
 from tests.test_trading_journeys import Scene
 
 EXPECTED_SH_ETF_PREFIXES = (
@@ -440,7 +441,7 @@ def test_market_service_accepts_etfs_and_merges_iopv_and_etf_facts() -> None:
                 out[sec] = SecurityFacts(
                     security=replace(sec, name="沪深300ETF" if "name" in wanted else None),
                     stamp=st,
-                    ordinary_a_share=False if wanted & {"name", "exchange_traded_etf"} else None,
+                    ordinary_a_share=False if wanted & {"name", "exchange_traded_etf", "ordinary_a_share"} else None,
                     st=None,
                     suspended=None,
                     exchange_traded_etf=True if wanted & {"name", "exchange_traded_etf"} else None,
@@ -501,15 +502,18 @@ def test_market_service_accepts_etfs_and_merges_iopv_and_etf_facts() -> None:
     assert isinstance(q_both, Quote)
     assert q_both.last == Decimal("3.815")
     assert q_both.iopv == Decimal("3.8125")
-    assert len(reader.calls) == 2
+    assert len(reader.calls) == 3
 
+    clock.advance(4)
+    reader.iopv_value = Decimal("3.8140")
     service.quote(sh_etf, end)
     reader.calls.clear()
     q_after_book = service.quote_many((sh_etf,), end, fields=("last", "iopv"))[sh_etf]
     assert isinstance(q_after_book, Quote)
-    assert q_after_book.last == Decimal("3.816")
-    assert q_after_book.iopv == Decimal("3.8125")
-    assert reader.calls == []
+    assert q_after_book.last == Decimal("3.815")
+    assert q_after_book.iopv == Decimal("3.8140")
+    assert q_after_book.stamp.received_at == clock.now()
+    assert len(reader.calls) == 1
 
     clock.advance(6)
     end2 = clock.now() + timedelta(minutes=5)
@@ -523,7 +527,7 @@ def test_market_service_accepts_etfs_and_merges_iopv_and_etf_facts() -> None:
     assert isinstance(q_merged_prob, Quote)
     assert q_merged_prob.last == Decimal("3.815")
     assert any(p.field == "iopv" for p in q_merged_prob.problems)
-    assert reader.calls == []
+    assert len(reader.calls) == 1
 
     reader.calls.clear()
     live_f = service.facts(sh_etf, end2)
@@ -535,6 +539,9 @@ def test_market_service_accepts_etfs_and_merges_iopv_and_etf_facts() -> None:
     assert cached_etf_f.t_plus_zero is True
     assert len(reader.calls) == 1
 
+    identity = service.facts_many((sz_etf,), end2, fields=("ordinary_a_share",))[sz_etf]
+    assert isinstance(identity, SecurityFacts) and identity.ordinary_a_share is False
+    assert service.facts_many((sz_etf,), end2, fields=("ordinary_a_share",))[sz_etf] is identity
     named_f = service.facts_many((sz_etf,), end2, fields=("name",))[sz_etf]
     assert isinstance(named_f, SecurityFacts) and named_f.security.name == "沪深300ETF"
     merged_f = service.facts_many((sz_etf,), end2, fields=("name", "exchange_traded_etf", "t_plus_zero"))[sz_etf]
@@ -670,14 +677,7 @@ def test_http_watchlists_securities_node_reference_security_and_formula_trial_fo
 
         bad_graph = {
             "nodes": [
-                {
-                    "node_id": "trg",
-                    "name": "",
-                    "x": 0,
-                    "y": 0,
-                    "enabled": True,
-                    "config": {"kind": "trigger", "name": "手动", "schedule": {"mode": "manual"}},
-                },
+                _manual_trigger("trg", "手动"),
                 {
                     "node_id": "secs",
                     "name": "",
@@ -690,16 +690,7 @@ def test_http_watchlists_securities_node_reference_security_and_formula_trial_fo
                     },
                 },
             ],
-            "edges": [
-                {
-                    "edge_id": "e1",
-                    "kind": "start",
-                    "source_node_id": "trg",
-                    "source_port_id": "start",
-                    "target_node_id": "secs",
-                    "target_port_id": "start",
-                }
-            ],
+            "edges": [_edge("e1", "trg", "start", "secs", "start", "start")],
         }
         inspected_bad = s.call("POST", f"workflows/{wf_id}/inspect", bad_graph)
         assert inspected_bad["valid"] is False
@@ -708,14 +699,7 @@ def test_http_watchlists_securities_node_reference_security_and_formula_trial_fo
         wl_wf = s.call("POST", "watchlists", {"name": "工作流写入混排池", "lifetime": "permanent"})
         good_graph = {
             "nodes": [
-                {
-                    "node_id": "trg",
-                    "name": "",
-                    "x": 0,
-                    "y": 0,
-                    "enabled": True,
-                    "config": {"kind": "trigger", "name": "手动", "schedule": {"mode": "manual"}},
-                },
+                _manual_trigger("trg", "手动"),
                 {
                     "node_id": "secs",
                     "name": "",
@@ -789,30 +773,9 @@ def test_http_watchlists_securities_node_reference_security_and_formula_trial_fo
                 },
             ],
             "edges": [
-                {
-                    "edge_id": "e1",
-                    "kind": "start",
-                    "source_node_id": "trg",
-                    "source_port_id": "start",
-                    "target_node_id": "secs",
-                    "target_port_id": "start",
-                },
-                {
-                    "edge_id": "e2",
-                    "kind": "data",
-                    "source_node_id": "secs",
-                    "source_port_id": "out",
-                    "target_node_id": "rt",
-                    "target_port_id": "in",
-                },
-                {
-                    "edge_id": "e3",
-                    "kind": "data",
-                    "source_node_id": "rt",
-                    "source_port_id": "r1",
-                    "target_node_id": "wr",
-                    "target_port_id": "in",
-                },
+                _edge("e1", "trg", "start", "secs", "start", "start"),
+                _edge("e2", "secs", "out", "rt", "in", "data"),
+                _edge("e3", "rt", "r1", "wr", "in", "data"),
             ],
         }
         inspected_good = s.call("POST", f"workflows/{wf_id}/inspect", good_graph)

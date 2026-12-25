@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, cast
@@ -10,9 +10,10 @@ import pytest
 
 from app.plugin_api import StopSignal
 from contracts.common import Problem, Security
-from contracts.data import Quote
+from contracts.data import Quote, SecurityFacts
 from contracts.formulas import ExpressionValue, FieldRefValue
 from scheduler.calculation import _value_spec_is_realtime
+from tests.test_ticket_278_acceptance import _edge, _manual_trigger
 from tests.test_trading_journeys import OfflineMarketCapability, Scene
 
 
@@ -49,7 +50,7 @@ class _EtfFieldMarketCapability(OfflineMarketCapability):
         *,
         financial: bool = False,
         stop: StopSignal | None = None,
-    ):
+    ) -> SecurityFacts:
         base = super().facts(security, deadline, financial=financial, stop=stop)
         if security in self.industries:
             base = replace(base, industry=self.industries[security])
@@ -68,7 +69,7 @@ class _EtfFieldMarketCapability(OfflineMarketCapability):
         *,
         fields: tuple[str, ...],
         stop: StopSignal | None = None,
-    ):
+    ) -> dict[Security, SecurityFacts | Problem]:
         financial = bool(set(fields) & {"circulating_shares", "total_shares", "listing_date"})
         return {sec: self.facts(sec, deadline, financial=financial, stop=stop) for sec in securities}
 
@@ -236,12 +237,14 @@ def test_formula_validation_and_trial_for_iopv_premium_rate_and_is_etf(tmp_path:
 
         assert any(set(fields) >= {"iopv", "last"} for _, fields in market.quote_many_requests)
 
-        stock_only_iopv = s.call(
+        market.quote_many_requests.clear()
+        s.advance(s.clock.now() + timedelta(seconds=6))
+        only_iopv = s.call(
             "POST",
             "formulas/trial-batch",
             {
-                "mode": "security",
-                "security": {"market": "SH", "code": "600519"},
+                "mode": "collection",
+                "securities": [{"market": "SH", "code": "600519"}, {"market": "SH", "code": "513100"}],
                 "definition": {
                     "formula_id": "f-only-iopv",
                     "name": "仅净值",
@@ -257,8 +260,10 @@ def test_formula_validation_and_trial_for_iopv_premium_rate_and_is_etf(tmp_path:
                 },
             },
         )
-        assert stock_only_iopv["items"][0]["status"] == "not_computable"
-        assert stock_only_iopv["items"][0]["problem"]["code"] == "missing_input"
+        for item in only_iopv["items"]:
+            assert item["status"] == "not_computable"
+            assert item["problem"]["code"] == "missing_input"
+        assert any(set(fields) == {"last", "iopv"} for _, fields in market.quote_many_requests)
 
 
 def test_builtin_exclude_board_keeps_star_etfs_and_documents_ordinary_stock_scope(tmp_path: Path) -> None:
@@ -345,14 +350,7 @@ def test_workflow_route_compute_sort_and_substitute_decision_with_etf_fields(tmp
 
         static_split_graph = {
             "nodes": [
-                {
-                    "node_id": "trg",
-                    "name": "",
-                    "x": 0,
-                    "y": 0,
-                    "enabled": True,
-                    "config": {"kind": "trigger", "name": "手动", "schedule": {"mode": "manual"}},
-                },
+                _manual_trigger("trg", "手动"),
                 {
                     "node_id": "secs",
                     "name": "",
@@ -411,22 +409,8 @@ def test_workflow_route_compute_sort_and_substitute_decision_with_etf_fields(tmp
                 },
             ],
             "edges": [
-                {
-                    "edge_id": "e1",
-                    "kind": "start",
-                    "source_node_id": "trg",
-                    "source_port_id": "start",
-                    "target_node_id": "secs",
-                    "target_port_id": "start",
-                },
-                {
-                    "edge_id": "e2",
-                    "kind": "data",
-                    "source_node_id": "secs",
-                    "source_port_id": "out",
-                    "target_node_id": "split",
-                    "target_port_id": "in",
-                },
+                _edge("e1", "trg", "start", "secs", "start", "start"),
+                _edge("e2", "secs", "out", "split", "in", "data"),
             ],
         }
         market.calls.clear()
@@ -441,14 +425,7 @@ def test_workflow_route_compute_sort_and_substitute_decision_with_etf_fields(tmp
 
         full_graph = {
             "nodes": [
-                {
-                    "node_id": "trg",
-                    "name": "",
-                    "x": 0,
-                    "y": 0,
-                    "enabled": True,
-                    "config": {"kind": "trigger", "name": "手动", "schedule": {"mode": "manual"}},
-                },
+                _manual_trigger("trg", "手动"),
                 {
                     "node_id": "secs",
                     "name": "",
@@ -665,62 +642,13 @@ def test_workflow_route_compute_sort_and_substitute_decision_with_etf_fields(tmp
                 },
             ],
             "edges": [
-                {
-                    "edge_id": "e1",
-                    "kind": "start",
-                    "source_node_id": "trg",
-                    "source_port_id": "start",
-                    "target_node_id": "secs",
-                    "target_port_id": "start",
-                },
-                {
-                    "edge_id": "e2",
-                    "kind": "data",
-                    "source_node_id": "secs",
-                    "source_port_id": "out",
-                    "target_node_id": "rt_prem",
-                    "target_port_id": "in",
-                },
-                {
-                    "edge_id": "e3",
-                    "kind": "data",
-                    "source_node_id": "rt_prem",
-                    "source_port_id": "low_prem",
-                    "target_node_id": "comp",
-                    "target_port_id": "in",
-                },
-                {
-                    "edge_id": "e4",
-                    "kind": "data",
-                    "source_node_id": "comp",
-                    "source_port_id": "out",
-                    "target_node_id": "sort_prem",
-                    "target_port_id": "in",
-                },
-                {
-                    "edge_id": "e5",
-                    "kind": "data",
-                    "source_node_id": "rt_prem",
-                    "source_port_id": "incomputable",
-                    "target_node_id": "rt_sub_expr",
-                    "target_port_id": "in",
-                },
-                {
-                    "edge_id": "e6",
-                    "kind": "data",
-                    "source_node_id": "rt_sub_expr",
-                    "source_port_id": "etf_sub",
-                    "target_node_id": "cnl_sub",
-                    "target_port_id": "in",
-                },
-                {
-                    "edge_id": "e7",
-                    "kind": "data",
-                    "source_node_id": "rt_sub_expr",
-                    "source_port_id": "other",
-                    "target_node_id": "comp_ref_on_stock",
-                    "target_port_id": "in",
-                },
+                _edge("e1", "trg", "start", "secs", "start", "start"),
+                _edge("e2", "secs", "out", "rt_prem", "in", "data"),
+                _edge("e3", "rt_prem", "low_prem", "comp", "in", "data"),
+                _edge("e4", "comp", "out", "sort_prem", "in", "data"),
+                _edge("e5", "rt_prem", "incomputable", "rt_sub_expr", "in", "data"),
+                _edge("e6", "rt_sub_expr", "etf_sub", "cnl_sub", "in", "data"),
+                _edge("e7", "rt_sub_expr", "other", "comp_ref_on_stock", "in", "data"),
             ],
         }
         _, run_id = _save_and_run_workflow(s, "ETF 折溢价分流计算排序与替代判断", full_graph, expected_status="partial")
@@ -767,14 +695,7 @@ def test_etf_missing_corporate_finance_and_industry_route_to_incomputable(tmp_pa
 
         graph = {
             "nodes": [
-                {
-                    "node_id": "trg",
-                    "name": "",
-                    "x": 0,
-                    "y": 0,
-                    "enabled": True,
-                    "config": {"kind": "trigger", "name": "手动", "schedule": {"mode": "manual"}},
-                },
+                _manual_trigger("trg", "手动"),
                 {
                     "node_id": "secs",
                     "name": "",
@@ -866,30 +787,9 @@ def test_etf_missing_corporate_finance_and_industry_route_to_incomputable(tmp_pa
                 },
             ],
             "edges": [
-                {
-                    "edge_id": "e1",
-                    "kind": "start",
-                    "source_node_id": "trg",
-                    "source_port_id": "start",
-                    "target_node_id": "secs",
-                    "target_port_id": "start",
-                },
-                {
-                    "edge_id": "e2",
-                    "kind": "data",
-                    "source_node_id": "secs",
-                    "source_port_id": "out",
-                    "target_node_id": "rt_fin",
-                    "target_port_id": "in",
-                },
-                {
-                    "edge_id": "e3",
-                    "kind": "data",
-                    "source_node_id": "secs",
-                    "source_port_id": "out",
-                    "target_node_id": "rt_ind",
-                    "target_port_id": "in",
-                },
+                _edge("e1", "trg", "start", "secs", "start", "start"),
+                _edge("e2", "secs", "out", "rt_fin", "in", "data"),
+                _edge("e3", "secs", "out", "rt_ind", "in", "data"),
             ],
         }
         _, run_id = _save_and_run_workflow(s, "ETF缺失财报与行业路由不可计算", graph, expected_status="partial")
@@ -907,7 +807,8 @@ def test_etf_missing_corporate_finance_and_industry_route_to_incomputable(tmp_pa
         assert ind_inc[0]["problem"]["code"] == "missing_input"
 
 
-def test_iopv_and_premium_rate_realtime_classification_and_read_failed_honesty(tmp_path: Path) -> None:
+@pytest.mark.parametrize("field", ["iopv", "premium_rate"])
+def test_iopv_and_premium_rate_realtime_classification_and_read_failed_honesty(tmp_path: Path, field: str) -> None:
     svc = cast(Any, None)
     assert _value_spec_is_realtime(FieldRefValue("market", "iopv"), {}, svc, frozenset()) is True
     assert _value_spec_is_realtime(FieldRefValue("market", "premium_rate"), {}, svc, frozenset()) is True
@@ -926,14 +827,7 @@ def test_iopv_and_premium_rate_realtime_classification_and_read_failed_honesty(t
 
         fault_graph = {
             "nodes": [
-                {
-                    "node_id": "trg",
-                    "name": "",
-                    "x": 0,
-                    "y": 0,
-                    "enabled": True,
-                    "config": {"kind": "trigger", "name": "手动", "schedule": {"mode": "manual"}},
-                },
+                _manual_trigger("trg", "手动"),
                 {
                     "node_id": "secs",
                     "name": "",
@@ -969,12 +863,16 @@ def test_iopv_and_premium_rate_realtime_classification_and_read_failed_honesty(t
                                             "left": {
                                                 "kind": "field",
                                                 "namespace": "market",
-                                                "field": "premium_rate",
+                                                "field": field,
                                                 "unit_scope": "current",
                                             },
                                             "comparison": {
                                                 "operator": "lt",
-                                                "threshold": {"kind": "constant", "value": 0.015, "unit": "percent"},
+                                                "threshold": {
+                                                    "kind": "constant",
+                                                    "value": 0.015,
+                                                    "unit": "percent" if field == "premium_rate" else "yuan",
+                                                },
                                             },
                                         }
                                     ],
@@ -985,24 +883,18 @@ def test_iopv_and_premium_rate_realtime_classification_and_read_failed_honesty(t
                 },
             ],
             "edges": [
-                {
-                    "edge_id": "e1",
-                    "kind": "start",
-                    "source_node_id": "trg",
-                    "source_port_id": "start",
-                    "target_node_id": "secs",
-                    "target_port_id": "start",
-                },
-                {
-                    "edge_id": "e2",
-                    "kind": "data",
-                    "source_node_id": "secs",
-                    "source_port_id": "out",
-                    "target_node_id": "rt_fault",
-                    "target_port_id": "in",
-                },
+                _edge("e1", "trg", "start", "secs", "start", "start"),
+                _edge("e2", "secs", "out", "rt_fault", "in", "data"),
             ],
         }
         _, run_id = _save_and_run_workflow(s, "IOPV读取故障诚实失败", fault_graph, expected_status="partial")
         results = {r["node_id"]: r for r in s.call("GET", f"runs/{run_id}/results")["items"]}
         assert results["rt_fault"]["status"] == "read_failed"
+
+        market.quote_problems.clear()
+        market.iopv[sh_etf] = Decimal("4.1000")
+        market.last_prices[sh_etf] = Decimal(0)
+        s.advance(s.clock.now() + timedelta(seconds=6))
+        _, run_id = _save_and_run_workflow(s, "无有效最新价", fault_graph, expected_status="partial")
+        missing = s.call("GET", f"runs/{run_id}/nodes/rt_fault/ports/incomputable/members")["items"]
+        assert missing[0]["problem"]["field"] == "last"

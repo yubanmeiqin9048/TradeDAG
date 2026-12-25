@@ -277,6 +277,14 @@ def test_fixed_plan_keeps_original_quantity_and_price_after_external_fill(tmp_pa
         assert scene.window.commands == ["buy 000002 10.00 2900 -notip"]
 
 
+def _disable_market(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    def offline_market(*_args: object, **_kwargs: object) -> None:
+        raise Rejected(Problem("read_failed", "行情插件离线"))
+
+    monkeypatch.setattr(scene.market_capability, "facts", offline_market)
+    monkeypatch.setattr(scene.market_capability, "quote", offline_market)
+
+
 def test_live_etf_external_t0_roundtrip_reconciles_offline_while_stock_blocks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -284,17 +292,12 @@ def test_live_etf_external_t0_roundtrip_reconciles_offline_while_stock_blocks(
     with scene.open():
         unit = scene.setup_unit("甲", 10000)
 
-        def offline_market(*_args, **_kwargs):
-            raise Rejected(Problem("read_failed", "行情插件离线"))
-
-        monkeypatch.setattr(scene.market_capability, "facts", offline_market)
-        monkeypatch.setattr(scene.market_capability, "quote", offline_market)
+        _disable_market(scene, monkeypatch)
         calls_before = len(scene.market_capability.calls)
 
         day = scene.clock.now().strftime("%Y%m%d")
         t1 = scene.clock.now() + timedelta(seconds=1)
         t2 = scene.clock.now() + timedelta(seconds=2)
-        scene.clock.at = t2
         scene.window.fills = (
             replace(
                 fill_fact(
@@ -311,6 +314,7 @@ def test_live_etf_external_t0_roundtrip_reconciles_offline_while_stock_blocks(
         )
         scene.window.holdings = ()
         scene.window.available_cash = Decimal(60000)
+        scene.advance(t2)
 
         refreshed = scene.call("POST", "account/refresh")
         assert refreshed["complete"] is True
@@ -322,7 +326,6 @@ def test_live_etf_external_t0_roundtrip_reconciles_offline_while_stock_blocks(
 
         t3 = t2 + timedelta(seconds=1)
         t4 = t2 + timedelta(seconds=2)
-        scene.clock.at = t4
         scene.window.fills += (
             replace(
                 fill_fact(
@@ -338,6 +341,7 @@ def test_live_etf_external_t0_roundtrip_reconciles_offline_while_stock_blocks(
             ),
         )
         scene.window.available_cash = Decimal(59989)
+        scene.advance(t4)
 
         blocked = scene.call("POST", "account/refresh")
         assert blocked["complete"] is False
@@ -389,7 +393,6 @@ def test_live_workbench_etf_sell_and_unit_external_sell_reconcile_same_day_lots_
 
         day = scene.clock.now().strftime("%Y%m%d")
         t1 = scene.clock.now() + timedelta(seconds=1)
-        scene.clock.at = t1
         scene.window.orders = (
             order_fact(
                 "513050",
@@ -453,6 +456,7 @@ def test_live_workbench_etf_sell_and_unit_external_sell_reconcile_same_day_lots_
             position_fact("159941", "SZ", 200, 200),
         )
         scene.window.available_cash = Decimal(57990)
+        scene.advance(t1)
         assert scene.call("POST", "account/refresh")["complete"] is True
 
         sell_graph = scene.graph(
@@ -466,15 +470,10 @@ def test_live_workbench_etf_sell_and_unit_external_sell_reconcile_same_day_lots_
         assert sell_plans["513050"]["shares"] == 200
         sell_513 = scene.call("POST", f"plans/{sell_plans['513050']['plan_id']}/confirm")
 
-        def offline_market(*_args, **_kwargs):
-            raise Rejected(Problem("read_failed", "行情插件离线"))
-
-        monkeypatch.setattr(scene.market_capability, "facts", offline_market)
-        monkeypatch.setattr(scene.market_capability, "quote", offline_market)
+        _disable_market(scene, monkeypatch)
         calls_before = len(scene.market_capability.calls)
 
         t2 = t1 + timedelta(seconds=1)
-        scene.clock.at = t2
         scene.window.orders += (
             order_fact(
                 "513050",
@@ -522,6 +521,7 @@ def test_live_workbench_etf_sell_and_unit_external_sell_reconcile_same_day_lots_
         )
         scene.window.holdings = (position_fact("159941", "SZ", 50, 50),)
         scene.window.available_cash = Decimal(61480)
+        scene.advance(t2)
 
         reconciled = scene.call("POST", "account/refresh")
         assert reconciled["complete"] is True
@@ -530,6 +530,28 @@ def test_live_workbench_etf_sell_and_unit_external_sell_reconcile_same_day_lots_
         assert "513050" not in positions
         assert positions["159941"]["shares"] == 50
         assert Decimal(scene.call("GET", f"units/{unit}")["cash"]) == Decimal(11480)
+
+
+def _preview_today(scene: Scene, unit: str, snapshot_id: str, *lots: tuple[str, str, int, str]) -> dict:
+    return scene.call(
+        "POST",
+        "allocations",
+        {
+            "unit_id": unit,
+            "account_snapshot_id": snapshot_id,
+            "cash": "0",
+            "lots": [
+                {
+                    "security": {"market": market, "code": code},
+                    "shares": shares,
+                    "amount": amount,
+                    "fee": "5",
+                    "bought": scene.clock.now().date().isoformat(),
+                }
+                for market, code, shares, amount in lots
+            ],
+        },
+    )
 
 
 def test_same_day_unallocated_etf_allocation_before_and_after_baseline_and_immediate_sell(tmp_path: Path) -> None:
@@ -544,30 +566,12 @@ def test_same_day_unallocated_etf_allocation_before_and_after_baseline_and_immed
         today_iso = scene.clock.now().date().isoformat()
 
         assets = scene.call("GET", "account/unassigned")
-        pre_baseline_preview = scene.call(
-            "POST",
-            "allocations",
-            {
-                "unit_id": unit,
-                "account_snapshot_id": assets["account_snapshot_id"],
-                "cash": "0",
-                "lots": [
-                    {
-                        "security": {"market": "SH", "code": "513050"},
-                        "shares": 200,
-                        "amount": "240",
-                        "fee": "5",
-                        "bought": today_iso,
-                    }
-                ],
-            },
-        )
+        pre_baseline_preview = _preview_today(scene, unit, assets["account_snapshot_id"], ("SH", "513050", 200, "240"))
         confirmed_before = scene.call("POST", f"allocations/{pre_baseline_preview['allocation_id']}/confirm")
         assert confirmed_before["status"] == "confirmed"
 
         day = scene.clock.now().strftime("%Y%m%d")
         t1 = scene.clock.now() + timedelta(seconds=1)
-        scene.clock.at = t1
         scene.window.fills = (
             replace(
                 fill_fact(
@@ -589,6 +593,7 @@ def test_same_day_unallocated_etf_allocation_before_and_after_baseline_and_immed
             position_fact("510300", "SH", 200, 0),
         )
         scene.window.available_cash = Decimal(56190)
+        scene.advance(t1)
         assert scene.call("POST", "account/refresh")["complete"] is True
 
         refreshed_assets = scene.call("GET", "account/unassigned")
@@ -611,30 +616,12 @@ def test_same_day_unallocated_etf_allocation_before_and_after_baseline_and_immed
         )
         assert stock_rejected.status_code == 409 and stock_rejected.json()["code"] == "insufficient_assets"
 
-        post_baseline_preview = scene.call(
-            "POST",
-            "allocations",
-            {
-                "unit_id": unit,
-                "account_snapshot_id": refreshed_assets["account_snapshot_id"],
-                "cash": "0",
-                "lots": [
-                    {
-                        "security": {"market": "SZ", "code": "159941"},
-                        "shares": 300,
-                        "amount": "3000",
-                        "fee": "5",
-                        "bought": today_iso,
-                    },
-                    {
-                        "security": {"market": "SH", "code": "510300"},
-                        "shares": 200,
-                        "amount": "800",
-                        "fee": "5",
-                        "bought": today_iso,
-                    },
-                ],
-            },
+        post_baseline_preview = _preview_today(
+            scene,
+            unit,
+            refreshed_assets["account_snapshot_id"],
+            ("SZ", "159941", 300, "3000"),
+            ("SH", "510300", 200, "800"),
         )
         confirmed_after = scene.call("POST", f"allocations/{post_baseline_preview['allocation_id']}/confirm")
         assert confirmed_after["status"] == "confirmed"
@@ -663,32 +650,13 @@ def test_same_day_t0_etf_allocation_keeps_account_resources_neutral_under_sell_r
     with scene.open():
         unit = scene.setup_unit("甲", 10000)
         scene.call("PUT", f"units/{unit}", {"name": "甲", "max_holdings": 5})
-        today_iso = scene.clock.now().date().isoformat()
 
         assets = scene.call("GET", "account/unassigned")
-        pre_preview = scene.call(
-            "POST",
-            "allocations",
-            {
-                "unit_id": unit,
-                "account_snapshot_id": assets["account_snapshot_id"],
-                "cash": "0",
-                "lots": [
-                    {
-                        "security": {"market": "SH", "code": "513050"},
-                        "shares": 200,
-                        "amount": "240",
-                        "fee": "5",
-                        "bought": today_iso,
-                    }
-                ],
-            },
-        )
+        pre_preview = _preview_today(scene, unit, assets["account_snapshot_id"], ("SH", "513050", 200, "240"))
         assert scene.call("POST", f"allocations/{pre_preview['allocation_id']}/confirm")["status"] == "confirmed"
 
         day = scene.clock.now().strftime("%Y%m%d")
         t1 = scene.clock.now() + timedelta(seconds=1)
-        scene.clock.at = t1
         scene.window.fills = (
             replace(
                 fill_fact(
@@ -702,26 +670,12 @@ def test_same_day_t0_etf_allocation_keeps_account_resources_neutral_under_sell_r
             position_fact("159941", "SZ", 300, 300),
         )
         scene.window.available_cash = Decimal(56995)
+        scene.advance(t1)
         assert scene.call("POST", "account/refresh")["complete"] is True
 
         refreshed_assets = scene.call("GET", "account/unassigned")
-        post_preview = scene.call(
-            "POST",
-            "allocations",
-            {
-                "unit_id": unit,
-                "account_snapshot_id": refreshed_assets["account_snapshot_id"],
-                "cash": "0",
-                "lots": [
-                    {
-                        "security": {"market": "SZ", "code": "159941"},
-                        "shares": 300,
-                        "amount": "3000",
-                        "fee": "5",
-                        "bought": today_iso,
-                    }
-                ],
-            },
+        post_preview = _preview_today(
+            scene, unit, refreshed_assets["account_snapshot_id"], ("SZ", "159941", 300, "3000")
         )
         assert scene.call("POST", f"allocations/{post_preview['allocation_id']}/confirm")["status"] == "confirmed"
 

@@ -84,6 +84,9 @@ class Evidence:
         return sum((bought + timedelta(days=i)).weekday() < 5 for i in range(1, (as_of - bought).days + 1))
 
 
+type LedgerDesk = tuple[WorkbenchLedger, AccountService, MemoryUnitOfWork, Evidence]
+
+
 @pytest.fixture
 def desk():
     db = MemoryUnitOfWork()
@@ -690,7 +693,9 @@ def test_sync_unassigned_cash_updates_only_unassigned_and_records_delta(desk):
         assert PortfolioStore().get_external_cash(tx) == D("3999.98")
 
 
-def test_live_etf_sell_consumes_mature_then_same_day_fifo_offline_while_stock_and_sim_stay_strict(desk):
+def test_live_etf_sell_consumes_mature_then_same_day_fifo_offline_while_stock_and_sim_stay_strict(
+    desk: LedgerDesk,
+) -> None:
     ledger, account, db, facts = desk
     etf = Security("SH", "513050")
     facts.snapshot = AccountSnapshot(
@@ -786,7 +791,9 @@ def test_live_etf_sell_consumes_mature_then_same_day_fifo_offline_while_stock_an
         ledger.apply_fill(tx, sim_sell, Fill("f-sim-s1", "o-sim-s1", "e7", NOW.date(), 100, D(130)), 0, D(0))
 
 
-def test_same_day_etf_allocation_matches_unsellable_and_sellable_buckets_while_stock_stays_strict(desk):
+def test_same_day_etf_allocation_matches_unsellable_and_sellable_buckets_while_stock_stays_strict(
+    desk: LedgerDesk,
+) -> None:
     ledger, account, db, facts = desk
     t0_etf = Security("SH", "513050")
     t1_etf = Security("SH", "510300")

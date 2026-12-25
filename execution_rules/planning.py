@@ -24,7 +24,6 @@ from contracts.common import (
     Security,
     Side,
     deadline_after,
-    is_etf_security,
 )
 from contracts.data import MarketData, Quote, SecurityFacts
 from contracts.dry_run import DryRunPreviewSkip
@@ -44,6 +43,7 @@ from storage.execution import ExecutionStore, PlanningDecision
 from .rules import (
     CENT,
     PriceResolution,
+    allows_same_day_sale,
     buy_quantity,
     legal_buy_shares,
     max_affordable_buy_shares,
@@ -692,7 +692,7 @@ class Planner:
             )
 
         val_price = _valuation_price(data[0])
-        same_day_sellable = is_etf_security(sec) and data[1].t_plus_zero is True
+        same_day_sellable = allows_same_day_sale(sec, data[1])
         fee_fn = lambda amt, rule=baseline.fee_rule, target=sec: self.ledger.cumulative_fee(rule, "buy", amt, target)
 
         if intent.action == "buy":

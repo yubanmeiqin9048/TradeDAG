@@ -7,7 +7,6 @@ import {
   defaultComputedField,
   defaultConfig,
   expressionOperand,
-  isEtfCode,
   isEtfSecurity,
   isMarketReferenceCode,
   marketForCode,
@@ -70,10 +69,6 @@ describe("Ticket #270 命名计算与统一值来源纯逻辑", () => {
     expect(marketForCode("160105")).toBeUndefined();
     expect(marketForCode("430047")).toBeUndefined();
 
-    expect(isEtfCode("510300")).toBe(true);
-    expect(isEtfCode("159915")).toBe(true);
-    expect(isEtfCode("510301")).toBe(false);
-    expect(isEtfCode("600519")).toBe(false);
     expect(isEtfSecurity({ market: "SH", code: "510300" })).toBe(true);
     expect(isEtfSecurity({ market: "SZ", code: "510300" })).toBe(false);
     expect(isEtfSecurity({ market: "SZ", code: "158001" })).toBe(true);
