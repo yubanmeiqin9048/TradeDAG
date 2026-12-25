@@ -3,6 +3,7 @@ import { renderWithRouter } from "@/test/router";
 import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { EnvironmentDot, EnvironmentPill } from "@/components/environment-pill";
 import { FormulaEditor } from "@/components/formula-editor";
 import { ThemeSwitch } from "@/components/theme-switch";
 import { Badge } from "@/components/ui/badge";
@@ -206,6 +207,7 @@ it("StatusDot 与 Badge 遵循暗座舱注意力分层：ok 静默无勾、live 
       <Badge tone="live" dot>跟踪中</Badge>
       <Badge tone="warn" dot>结果未知</Badge>
       <Badge tone="fail" dot>失败</Badge>
+      <Badge tone="draft" dot>草稿未发布</Badge>
     </div>,
   );
 
@@ -234,5 +236,53 @@ it("StatusDot 与 Badge 遵循暗座舱注意力分层：ok 静默无勾、live 
   expect(failed.querySelector("i")).toBeNull();
   expect(failed).toHaveClass("bg-fail-surface", "text-fail-fg", "border-fail-border");
 
+  const draft = screen.getByText("草稿未发布");
+  expect(draft.querySelector("i")).toBeNull();
+  expect(draft.querySelector("svg")).toBeNull();
+  expect(draft).toHaveClass("border-dashed", "border-border", "bg-inset/75", "text-muted-foreground");
+  expect(draft).not.toHaveClass("bg-warn-surface", "text-warn-fg");
+
   expect(container.querySelector(".bg-ok")).toBeNull();
+});
+
+it("EnvironmentDot 与 EnvironmentPill 以实心靛蓝圆点和空心紫梅圆环区分实盘与模拟，彻底脱离 warn 琥珀色", () => {
+  const { container } = render(
+    <div>
+      <span data-testid="env-live"><EnvironmentDot environment="live" /></span>
+      <span data-testid="env-sim"><EnvironmentDot environment="simulated" size="md" /></span>
+      <span data-testid="env-live-off"><EnvironmentDot environment="live" authorized={false} /></span>
+      <span data-testid="env-sim-off"><EnvironmentDot environment="simulated" authorized={false} /></span>
+      <EnvironmentPill environment="live" />
+      <EnvironmentPill environment="simulated" />
+      <EnvironmentPill environment="simulated" full />
+    </div>,
+  );
+
+  const liveDot = screen.getByTestId("env-live").querySelector("i")!;
+  expect(liveDot).toHaveAttribute("data-env-dot", "live");
+  expect(liveDot).toHaveClass("bg-info", "size-1.5", "rounded-full");
+
+  const simDot = screen.getByTestId("env-sim").querySelector("i")!;
+  expect(simDot).toHaveAttribute("data-env-dot", "simulated");
+  expect(simDot).toHaveClass("border-[1.75px]", "border-sim", "bg-transparent", "size-2", "rounded-full");
+  expect(simDot).not.toHaveClass("bg-warn");
+
+  const liveOff = screen.getByTestId("env-live-off").querySelector("i")!;
+  expect(liveOff).toHaveAttribute("data-env-dot", "off");
+  expect(liveOff).toHaveClass("border-[1.5px]", "border-faint", "bg-transparent");
+
+  const simOff = screen.getByTestId("env-sim-off").querySelector("i")!;
+  expect(simOff).toHaveAttribute("data-env-dot", "off");
+  expect(simOff).toHaveClass("border-[1.5px]", "border-faint", "bg-transparent");
+
+  const livePill = screen.getByText("实盘");
+  expect(livePill.querySelector('[data-env-dot="live"]')).toBeInTheDocument();
+
+  const simPill = screen.getByText("模拟");
+  expect(simPill.querySelector('[data-env-dot="simulated"]')).toBeInTheDocument();
+
+  const simFullPill = screen.getByText("模拟交易");
+  expect(simFullPill.querySelector('[data-env-dot="simulated"]')).toBeInTheDocument();
+
+  expect(container.querySelector(".bg-warn")).toBeNull();
 });

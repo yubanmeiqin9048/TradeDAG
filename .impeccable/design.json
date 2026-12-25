@@ -34,6 +34,12 @@
         "canonical": "#18864b",
         "tonalRamp": ["#052e16", "#14532d", "#146c3d", "#18864b", "#30a46c", "#5cd69a", "#86efac", "#e2f5e5"]
       },
+      "sim": {
+        "role": "tertiary",
+        "displayName": "Swiss Plum Simulated",
+        "canonical": "#8b46c7",
+        "tonalRamp": ["#1d132b", "#272036", "#483663", "#6e30a8", "#8b46c7", "#b67ef0", "#d0a9fa", "#f7f2fd"]
+      },
       "warn": {
         "role": "tertiary",
         "displayName": "Honest Unknown Amber",
@@ -126,17 +132,17 @@
       "name": "Status Badges",
       "kind": "chip",
       "refersTo": "badge-ok",
-      "description": "Dark-cockpit orthogonal badges: quiet neutral pills for ok/mute (no dot, no check), 5px indigo dot exclusively for live/active, and soft-tinted semantic pills for warn/fail.",
-      "html": "<div class=\"ds-badges\"><span class=\"ds-badge ds-badge-ok\">已就绪</span><span class=\"ds-badge ds-badge-live\"><i class=\"ds-dot ds-dot-live\"></i>运行中</span><span class=\"ds-badge ds-badge-warn\">结果未知</span><span class=\"ds-badge ds-badge-fail\">失败</span><span class=\"ds-badge ds-badge-mute\">已归档</span></div>",
-      "css": ".ds-badges { display: inline-flex; gap: 6px; align-items: center; } .ds-badge { display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--border-soft); font-size: 11px; font-weight: 500; white-space: nowrap; } .ds-badge-ok { background: var(--inset); color: var(--body); } .ds-badge-live { background: var(--muted); color: var(--body); } .ds-badge-warn { border-color: var(--warn-border); background: var(--warn-surface); color: var(--warn-fg); } .ds-badge-fail { border-color: var(--fail-border); background: var(--fail-surface); color: var(--fail-fg); } .ds-badge-mute { background: var(--muted); color: var(--muted-foreground); } .ds-dot { width: 5px; height: 5px; border-radius: 9999px; display: inline-block; flex: none; } .ds-dot-live { background: var(--info); }"
+      "description": "Dark-cockpit orthogonal badges: quiet neutral pills for ok/mute (covering nominal, paused, partial-permission, partial-sell, and scope filters; no dot, no check), dashed neutral pill for draft, 5px indigo dot exclusively for live/active, and soft-tinted semantic pills strictly reserved for warn/fail.",
+      "html": "<div class=\"ds-badges\"><span class=\"ds-badge ds-badge-ok\">已就绪</span><span class=\"ds-badge ds-badge-draft\">草稿未发布</span><span class=\"ds-badge ds-badge-live\"><i class=\"ds-dot ds-dot-live\"></i>运行中</span><span class=\"ds-badge ds-badge-warn\">结果未知</span><span class=\"ds-badge ds-badge-fail\">失败</span><span class=\"ds-badge ds-badge-mute\">已暂停</span></div>",
+      "css": ".ds-badges { display: inline-flex; gap: 6px; align-items: center; } .ds-badge { display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--border-soft); font-size: 11px; font-weight: 500; white-space: nowrap; } .ds-badge-ok { background: var(--inset); color: var(--body); } .ds-badge-draft { border-style: dashed; border-color: var(--border); background: color-mix(in srgb, var(--inset) 75%, transparent); color: var(--muted-foreground); } .ds-badge-live { background: var(--muted); color: var(--body); } .ds-badge-warn { border-color: var(--warn-border); background: var(--warn-surface); color: var(--warn-fg); } .ds-badge-fail { border-color: var(--fail-border); background: var(--fail-surface); color: var(--fail-fg); } .ds-badge-mute { background: var(--muted); color: var(--muted-foreground); } .ds-dot { width: 5px; height: 5px; border-radius: 9999px; display: inline-block; flex: none; } .ds-dot-live { background: var(--info); }"
     },
     {
       "name": "Environment Pill",
       "kind": "chip",
       "refersTo": "badge-ok",
-      "description": "18px neutral capsule distinguishing live and simulated trading by text plus semantic dot.",
+      "description": "20px neutral capsule distinguishing live and simulated trading by text, hue, and solid-vs-hollow geometry (live = solid indigo dot, simulated = hollow Swiss Plum ring, decoupled from warn amber).",
       "html": "<div class=\"ds-envs\"><span class=\"ds-env\"><i class=\"ds-env-dot ds-env-live\"></i>实盘</span><span class=\"ds-env\"><i class=\"ds-env-dot ds-env-sim\"></i>模拟</span></div>",
-      "css": ".ds-envs { display: inline-flex; gap: 6px; align-items: center; } .ds-env { display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--border-soft); background: var(--muted); color: var(--body); font-size: 11px; font-weight: 600; white-space: nowrap; } .ds-env-dot { width: 6px; height: 6px; border-radius: 9999px; display: inline-block; } .ds-env-live { background: var(--info); } .ds-env-sim { background: var(--warn); }"
+      "css": ".ds-envs { display: inline-flex; gap: 6px; align-items: center; } .ds-env { display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--border-soft); background: var(--muted); color: var(--body); font-size: 11px; font-weight: 500; white-space: nowrap; } .ds-env-dot { width: 6px; height: 6px; border-radius: 9999px; display: inline-block; box-sizing: border-box; } .ds-env-live { background: var(--info); } .ds-env-sim { border: 1.75px solid var(--sim); background: transparent; }"
     },
     {
       "name": "Indigo Switch",
@@ -150,9 +156,9 @@
       "name": "Active Workspace Nav",
       "kind": "nav",
       "refersTo": "nav-item-active",
-      "description": "Tonal accent capsule active item resting inside the platinum or deep-indigo sidebar rail, with a low-noise pending count pill.",
+      "description": "Tonal accent capsule active item resting inside the platinum or deep-indigo sidebar rail, with a soft-amber warn pending count pill.",
       "html": "<div class=\"ds-rail\"><a class=\"ds-nav-active\" href=\"#\"><span>盘中执行</span><span class=\"ds-nav-pill\">3</span></a></div>",
-      "css": ".ds-rail { padding: 8px; background: var(--sidebar); border-radius: 10px; width: 210px; } .ds-nav-active { display: flex; align-items: center; justify-content: space-between; gap: 10px; height: 36px; padding: 0 10px; border-radius: 10px; background: var(--accent); color: var(--foreground); font-size: 13px; font-weight: 500; text-decoration: none; transition: background-color 150ms, transform 150ms; } .ds-nav-active:active { transform: scale(0.985); } .ds-nav-active:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; } .ds-nav-pill { font-family: var(--font-mono); font-size: 11px; font-weight: 600; padding: 0 6px; height: 18px; min-width: 20px; display: inline-grid; place-items: center; border-radius: 9999px; background: var(--muted); color: var(--fail-fg); }"
+      "css": ".ds-rail { padding: 8px; background: var(--sidebar); border-radius: 10px; width: 210px; } .ds-nav-active { display: flex; align-items: center; justify-content: space-between; gap: 10px; height: 36px; padding: 0 10px; border-radius: 10px; background: var(--accent); color: var(--foreground); font-size: 13px; font-weight: 500; text-decoration: none; transition: background-color 150ms, transform 150ms; } .ds-nav-active:active { transform: scale(0.985); } .ds-nav-active:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; } .ds-nav-pill { font-family: var(--font-mono); font-size: 11px; font-weight: 600; padding: 0 6px; height: 18px; min-width: 20px; display: inline-grid; place-items: center; border-radius: 9999px; border: 1px solid var(--warn-border); background: var(--warn-surface); color: var(--warn-fg); }"
     },
     {
       "name": "Execution Ticket Card",
@@ -173,17 +179,17 @@
   ],
   "narrative": {
     "northStar": "Swiss Clearing Sheet",
-    "overview": "TradeDAG 采用无色系骨架、微浮内嵌画布与单一克制交互强调色的现代桌面执行台体系（Operate 模式）。浅色模式对标 Linear Light：清润铂灰外框（#efeff0）托起低眩光柔雪主画布（#f9f9fa）与微浮纯白卡片（#ffffff）；深色模式对标 Linear Magic Blue：深靛外轨（#13131c）托起沉稳暮蓝主画布（#191a23）与微抬升靛灰卡片（#21222c），兼顾全天盯盘舒适度与工艺深度。\n\n全站状态遵循暗座舱（Dark Cockpit）注意力分层：正常/可用/已完成基线退居静默无色灰阶（不亮主色、不加圆钩），克制的 Linear 靛蓝（#5e6ad2）专留给稀缺主按钮、激活态开关/复选框/聚焦环与实时进行中圆点；警示与失败采用极淡语义底色微标在静默基线上自然浮现；A 股买卖方向（买入红、卖出天青蓝）与盈亏涨跌（盈利红、亏损绿）彻底解耦，全站非亏损场景零绿色。工作台采用分组扁平 6+1 一级导航（执行：总览／盘中执行／委托与成交；策略：工作流／公式库；资产：账户账本；底部设置），以「总览」交易数据分析看板为默认首页，用同一套克制的仪表语言承载收益曲线、KPI 与归因；实盘与模拟通过中性环境胶囊加语义圆点明确区分。系统明确拒绝老式蓝灰后台、卡片套卡片的重边框堆叠，以及一侧竖条装饰。",
+    "overview": "TradeDAG 采用无色系骨架、微浮内嵌画布与单一克制交互强调色的现代桌面执行台体系（Operate 模式）。浅色模式对标 Linear Light：清润铂灰外框（#efeff0）托起低眩光柔雪主画布（#f9f9fa）与微浮纯白卡片（#ffffff）；深色模式对标 Linear Magic Blue：深靛外轨（#13131c）托起沉稳暮蓝主画布（#191a23）与微抬升靛灰卡片（#21222c），兼顾全天盯盘舒适度与工艺深度。\n\n全站状态遵循暗座舱（Dark Cockpit）注意力分层：正常/可用/已完成、主动暂停、部分许可、部分卖出及范围筛选退居静默无色灰阶（ok / mute，不亮主色、不加圆钩），未发布草稿使用虚线中性胶囊（draft），画布静态节点图标（KindIcon）采用无色系中性基底；克制的 Linear 靛蓝（#5e6ad2）专留给稀缺主按钮、激活态开关/复选框/聚焦环与实时进行中/实盘圆点；模拟环境采用专属冷紫梅色（--sim，浅色 #8b46c7 / 深色 #b67ef0）空心圆环与文字三重区分，彻底解耦警示琥珀（--warn），让 --warn 严留给未知、受限、受阻与待办关注；A 股买卖方向（买入红、卖出天青蓝）与盈亏涨跌（盈利红、亏损绿）彻底解耦，全站非亏损场景零绿色。工作台采用分组扁平 6+1 一级导航（执行：总览／盘中执行／委托与成交；策略：工作流／股票池／公式库；资产：账户账本；底部设置），以「总览」交易数据分析看板为默认首页，用同一套克制的仪表语言承载收益曲线、KPI 与归因。系统明确拒绝老式蓝灰后台、卡片套卡片的重边框堆叠，以及一侧竖条装饰。",
     "keyCharacteristics": [
       "微浮圆角内嵌画布：浅灰/深靛侧栏外轨与带微阴影的圆角主画布（14px）自然拉出空间层次，主工作区内部优先采用发丝分隔的无框双栏或留白清晰的单列卡片，避免多层盒子嵌套。",
-      "暗座舱静默基线与单一克制靛蓝主控：导航激活态、分段切换、常规按钮与正常/完成基线（ok）使用中性灰阶；稀缺主提交、开关、复选框、聚焦环与实时进行中圆点统一采用 Linear 靛蓝；绿色严格专留给 A 股亏损（--loss），淡底语义微标留给警示琥珀与危险红，买卖红/天青蓝与盈亏红/绿专司交易信号。",
+      "暗座舱静默基线与单一克制靛蓝主控：导航激活态、分段切换、常规按钮、画布静态节点基底（KindIcon）、正常/完成与主动暂停/部分许可（ok / mute）使用中性灰阶，草稿使用虚线中性胶囊（draft）；稀缺主提交、开关、复选框、聚焦环与实时进行中/实盘圆点统一采用 Linear 靛蓝；模拟盘使用冷紫梅（--sim）空心圆环；绿色严格专留给 A 股亏损（--loss），琥珀（--warn）严留给未知、受限、受阻与待办关注，危险红留给失败与阻断，买卖红/天青蓝与盈亏红/绿专司交易信号。",
       "离线自托管锐利字形：将可变 WOFF2 字体（Geist + JetBrains Mono）直接打包进本地静态产物，解决 Windows 下西文与数字回退发虚问题，同时坚守零外网请求；总览图表为自绘 SVG，无外部图表库或网络依赖。",
       "任务导向 6+1 信息架构：顶栏内嵌当前工作区子切页与全局快切（Ctrl+K），跨页链接带来源返回条，把垂直视野还给绩效看板、待处理队列、工作流画布与账本明细。"
     ],
     "rules": [
       {
         "name": "The Achromatic Chrome Rule",
-        "body": "导航、分段切换、普通选中态与正常/完成基线（ok）一律遵循暗座舱无色系灰阶，不加亮色圆钩；单一克制靛蓝强调色专留给稀缺主按钮、激活态交互控件（开关、复选框、聚焦环）与实时进行中/实盘圆点；绿色严格专留给 A 股亏损（--loss），淡底语义微标留给真正的警示（warn）与失败（fail）状态。",
+        "body": "导航、分段切换、普通选中态、画布静态节点图标基底（KindIcon 中数据输入、条件分流与撤单节点均用无色系中性底色）、正常/完成基线与主动暂停/部分许可/范围筛选（ok / mute）及未发布草稿（draft 虚线中性胶囊）一律遵循暗座舱无色系灰阶，不加亮色圆钩；单一克制靛蓝强调色专留给稀缺主按钮、激活态交互控件（开关、复选框、聚焦环）与实时进行中/实盘圆点；绿色严格专留给 A 股亏损（--loss），--warn 严留给未知、受限、受阻与待办关注，--fail-* 留给失败与阻断状态。",
         "section": "colors"
       },
       {
@@ -198,7 +204,7 @@
       },
       {
         "name": "The Environment Distinction Rule",
-        "body": "实盘与模拟在列表、表格、详情与计划票据中始终同时以文字与圆点可辨（实盘＝--info 圆点，模拟＝--warn 圆点），不得仅靠底色或位置区分，也不可用颜色单独传达。",
+        "body": "实盘与模拟在列表、表格、筛选器、工作流许可、详情与计划票据中始终通过色彩、实心/空心几何形态与文字三重区分（实盘＝--info 实心靛蓝圆点，模拟＝--sim 空心紫梅圆环，未授权＝--faint 空心灰环），彻底解耦警示琥珀 --warn，不得仅靠底色或位置区分，也不可用颜色单独传达。",
         "section": "colors"
       },
       {
@@ -226,7 +232,7 @@
       "Do 始终使用 web/src/index.css 中的语义令牌，保证浅色「Linear Light」与深色「Linear Magic Blue（深靛暮蓝）」同等清晰且满足 AA 对比度。",
       "Do 保持全站文字、金额、代码、收益率、倒计时使用本地打包的 Geist + JetBrains Mono 与等宽数字对齐。",
       "Do 将错误、表单校验失败与 commit_unknown 持久内联展示在 Banner / ErrorBanner 中，高危操作一律走非阻塞 ConfirmDialog。",
-      "Do 在列表、表格、计划票据与详情中同时用文字与圆点标明「实盘／模拟」，并在总览、盘中执行、委托与成交、账户账本之间保留一致的环境筛选。",
+      "Do 在列表、表格、筛选器、工作流许可、计划票据与详情中同时用文字与环境标识（实盘＝--info 实心靛蓝圆点，模拟＝--sim 空心紫梅圆环）标明「实盘／模拟」，并在总览、盘中执行、委托与成交、账户账本之间保留一致的环境筛选。",
       "Do 用中性卡片、发丝分隔与等宽数字组织总览看板；收益曲线与柱图以 A 股红盈绿亏配合数值符号表达，缺失估值显示「未知」并说明原因。",
       "Do 让顶栏承载工作区子视图切换与全站快切，保持单层主导航与清晰双栏/三栏停靠结构，避免页面内部叠放多层工具条或卡片套卡片。"
     ],

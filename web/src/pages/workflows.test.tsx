@@ -256,8 +256,15 @@ it("总览按全部入口分页显示实盘与模拟提交许可，部分允许�
     items: [items[query?.offset ?? 0]], total: items.length, refreshed_at: NOW,
   }));
   renderPage(<WorkflowsPage />);
-  expect(await screen.findByText("实盘：部分允许")).toBeInTheDocument();
-  expect(screen.getByText("模拟：全禁止")).toBeInTheDocument();
+  const livePerm = await screen.findByText("实盘：部分允许");
+  expect(livePerm).toBeInTheDocument();
+  expect(livePerm.parentElement?.querySelector('[data-env-dot="live"]')).not.toBeNull();
+  const simPerm = screen.getByText("模拟：全禁止");
+  expect(simPerm).toBeInTheDocument();
+  expect(simPerm.parentElement?.querySelector('[data-env-dot="off"]')).not.toBeNull();
+  const pausedBanner = screen.getByText(/全部入口已暂停：不按计划触发/).parentElement;
+  expect(pausedBanner?.className).toContain("text-muted-foreground");
+  expect(pausedBanner?.className).not.toContain("text-warn");
   fireEvent.click(screen.getByRole("button", { name: "触发入口" }));
   expect(within(await screen.findByRole("region", { name: "第二页入口" })).getByRole("switch", { name: "允许实盘提交" })).toBeChecked();
   expect(within(screen.getByRole("region", { name: "首页入口" })).getByRole("switch", { name: "允许实盘提交" })).not.toBeChecked();
@@ -933,7 +940,7 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
     const input = screen.getByRole("textbox", {name: label});
     expect(input).toHaveValue(String(initial));
     fireEvent.change(input, {target: {value: "0"}});
-    expect(await screen.findByText(`${label.replace("（秒）", "")}须为正整数秒`)).toBeInTheDocument();
+    expect((await screen.findAllByText(`${label.replace("（秒）", "")}须为正整数秒`)).length).toBeGreaterThan(0);
     fireEvent.change(input, {target: {value: String(value)}});
   }
   await selectOption(screen.getByRole("combobox", { name: "调度模式" }), "交易日指定时刻");
@@ -958,6 +965,7 @@ it("从画布连接一个新入口，保存后手动运行并查看归属", asyn
   const savedImpactBtn = await screen.findByRole("button", { name: /已保存 · 新增 1 入口/ });
   fireEvent.click(savedImpactBtn);
   const impact = within(await screen.findByRole("region", {name: "已保存的入口影响"}));
+  expect(impact.getByText("新增").querySelector(".bg-info")).toBeNull();
   expect(impact.getByText(/开盘检查/)).toBeInTheDocument();
   expect(impact.getByText(/暂停且禁止提交/)).toBeInTheDocument();
   expect(confirm).not.toHaveBeenCalled();
@@ -3351,4 +3359,39 @@ it("统一编排工作室点击节点直开检查器，双击展开三栏节点�
   expect(debugDialog.getByRole("region", { name: "节点配置" })).toBeInTheDocument();
   expect(debugDialog.getByRole("region", { name: "试算输出" })).toBeInTheDocument();
   expect(debugDialog.getAllByRole("button", { name: "试算本节点" }).length).toBeGreaterThan(0);
+});
+
+it("运行记录侧栏支持按异常状态筛选与键盘上下键切换轮次，并在上下文条直显整轮交易产出漏斗", async () => {
+  historyPage();
+  const failedOld: Run = { ...RUN, run_id: "run-0001", entry_id: "alpha", node_ids: ["shared"], status: "failed" };
+  const succeededRecent: Run = { ...RUN, run_id: "run-0002", entry_id: "beta", revision_id: "rev-2", node_ids: ["shared"], status: "succeeded" };
+  vi.mocked(api.workflowRuns).mockResolvedValue({
+    items: [succeededRecent, failedOld],
+    total: 2,
+    refreshed_at: NOW,
+  });
+  vi.mocked(api.run).mockImplementation(async (id) => (id === failedOld.run_id ? failedOld : succeededRecent));
+  window.location.hash = "#/workflows/wf-1/runs";
+  renderPage(<WorkflowsPage />);
+
+  const runSidebar = within(await screen.findByRole("complementary", { name: "轮次记录列表" }));
+  const betaBtn = await runSidebar.findByRole("button", { name: /beta/ });
+  expect(betaBtn).toHaveAttribute("aria-current", "true");
+
+  await act(async () => {
+    betaBtn.focus();
+  });
+  fireEvent.keyDown(betaBtn, { key: "ArrowDown" });
+  const alphaBtn = runSidebar.getByRole("button", { name: /alpha/ });
+  await waitFor(() => expect(alphaBtn).toHaveAttribute("aria-current", "true"));
+
+  fireEvent.keyDown(alphaBtn, { key: "ArrowUp" });
+  await waitFor(() => expect(betaBtn).toHaveAttribute("aria-current", "true"));
+
+  const statusFilterGroup = within(runSidebar.getByRole("group", { name: "按状态筛选轮次" }));
+  fireEvent.click(statusFilterGroup.getByRole("button", { name: /异常/ }));
+  expect(runSidebar.getByRole("button", { name: /alpha/ })).toBeInTheDocument();
+  expect(runSidebar.queryByRole("button", { name: /beta/ })).not.toBeInTheDocument();
+  fireEvent.click(statusFilterGroup.getByRole("button", { name: /全部/ }));
+  expect(runSidebar.getByRole("button", { name: /beta/ })).toBeInTheDocument();
 });

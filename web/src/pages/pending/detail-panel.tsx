@@ -605,7 +605,7 @@ export function OtherDetail({
       <div className="flex-none border-b border-border-soft px-5 pt-4 pb-3.5">
         <div className="flex flex-wrap items-center gap-2">
           <EnvironmentPill environment={o.environment} full />
-          <Badge tone={isUnknown ? "warn" : "live"}>{isUnknown ? "结果未知" : "需补证据"}</Badge>
+          <Badge tone="warn">{isUnknown ? "结果未知" : "需补证据"}</Badge>
           <PeekLink
             target={{ kind: "plan", id: o.plan_id }}
             className="font-mono text-2xs text-muted-foreground hover:text-foreground hover:underline"

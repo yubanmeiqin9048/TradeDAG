@@ -127,9 +127,19 @@ it("侧栏支持手动折叠为纯图标轨并持久化到 localStorage，适配
 
   const sidebar = await screen.findByRole("complementary", { name: "主导航侧栏" });
   expect(sidebar).not.toHaveAttribute("data-collapsed");
+  const expandedBadge = await within(sidebar).findByText("2");
+  expect(expandedBadge.className).toContain("border-warn-border");
+  expect(expandedBadge.className).toContain("bg-warn-surface");
+  expect(expandedBadge.className).toContain("text-warn-fg");
+  expect(expandedBadge.className).not.toContain("text-fail-fg");
 
   fireEvent.click(screen.getByRole("button", { name: "收起导航侧栏" }));
   expect(sidebar).toHaveAttribute("data-collapsed", "true");
+  const collapsedDeskLink = within(sidebar).getByRole("link", { name: "盘中执行（2）" });
+  const collapsedBadge = within(collapsedDeskLink).getByText("2");
+  expect(collapsedBadge.className).toContain("bg-warn");
+  expect(collapsedBadge.className).toContain("text-primary-foreground");
+  expect(collapsedBadge.className).not.toContain("bg-destructive");
   expect(localStorage.getItem("workbench.sidebar.collapsed")).toBe("1");
   unmount();
 

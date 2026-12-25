@@ -661,6 +661,20 @@ it("需补证据原单在盘中执行页可直接滑出补录抽屉原地完成�
   renderPending();
 
   const detail = within(await screen.findByRole("complementary"));
+  const toolbar = within(screen.getByRole("toolbar", { name: "队列分类筛选" }));
+  const evidenceChip = toolbar.getByRole("button", { name: /需补证据/ });
+  expect(evidenceChip.className).toContain("text-body");
+
+  const detailBadge = await detail.findByText("需补证据");
+  expect(detailBadge.className).toContain("bg-warn-surface");
+  expect(detailBadge.className).toContain("text-warn-fg");
+  expect(detailBadge.querySelector(".bg-info")).toBeNull();
+
+  const queueSection = within(screen.getByRole("region", { name: "待处理队列" }));
+  const rowBadges = queueSection.getAllByText("需补证据").filter((el) => el.tagName === "SPAN" && el !== evidenceChip);
+  const queueBadge = rowBadges.find((el) => el.className.includes("rounded-md"));
+  expect(queueBadge?.className).toContain("bg-warn-surface");
+
   fireEvent.click(await detail.findByRole("button", { name: "补录券商证据" }));
   expect(await screen.findByRole("heading", { name: "补录券商证据" })).toBeInTheDocument();
 });

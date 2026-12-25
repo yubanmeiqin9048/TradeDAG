@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { EntryOverview, Workflow } from "@/api/resources";
-import { workflowScheduleState } from "./workflow-summary";
+import { workflowScheduleState, workflowSubmissionSummary } from "./workflow-summary";
 import {
   describeEntryState,
   formatNextTrigger,
@@ -127,7 +127,7 @@ describe("summarizeWorkflowEntries 同批并发与多态聚合", () => {
     expect(summary.nextBatchIds.has("a")).toBe(true);
   });
 
-  it("存在部分暂停或受阻入口时保留最近触发时间并提升圆点为 warn", () => {
+  it("部分入口暂停不染黄下次触发胶囊，仅存在受阻入口时提升为 warn", () => {
     const active = makeEntry({
       entry_id: "active",
       next_scheduled_at: "2026-12-21T09:26:00+08:00",
@@ -139,7 +139,7 @@ describe("summarizeWorkflowEntries 同批并发与多态聚合", () => {
       next_scheduled_at: null,
     });
 
-    const summary = summarizeWorkflowEntries([active, paused], {
+    const withPaused = summarizeWorkflowEntries([active, paused], {
       workflowPaused: false,
       workflowArchived: false,
       loading: false,
@@ -147,9 +147,28 @@ describe("summarizeWorkflowEntries 同批并发与多态聚合", () => {
       now,
     });
 
-    expect(summary.capsuleLabel).toBe("下次 09:26");
-    expect(summary.tone).toBe("warn");
-    expect(summary.cautionNote).toBe("1 个已暂停");
+    expect(withPaused.capsuleLabel).toBe("下次 09:26");
+    expect(withPaused.tone).toBe("ok");
+    expect(withPaused.cautionNote).toBe("1 个已暂停");
+
+    const blocked = makeEntry({
+      entry_id: "blocked",
+      name: "异常入口",
+      next_scheduled_at: null,
+      schedule_problem: "缺少交易日历",
+    });
+
+    const withBlocked = summarizeWorkflowEntries([active, blocked], {
+      workflowPaused: false,
+      workflowArchived: false,
+      loading: false,
+      error: false,
+      now,
+    });
+
+    expect(withBlocked.capsuleLabel).toBe("下次 09:26");
+    expect(withBlocked.tone).toBe("warn");
+    expect(withBlocked.cautionNote).toBe("1 个受阻");
   });
 
   it("运行中优先级高于下次调度，多入口并发运行时标 ×N", () => {
@@ -188,7 +207,7 @@ describe("summarizeWorkflowEntries 同批并发与多态聚合", () => {
       now,
     });
     expect(allPaused.capsuleLabel).toBe("已暂停");
-    expect(allPaused.tone).toBe("warn");
+    expect(allPaused.tone).toBe("mute");
 
     const blocked = summarizeWorkflowEntries(
       [makeEntry({ next_scheduled_at: null, schedule_problem: "缺少交易日历" })],
@@ -202,10 +221,23 @@ describe("summarizeWorkflowEntries 同批并发与多态聚合", () => {
       { workflowPaused: false, workflowArchived: false, loading: false, error: false, now },
     );
     expect(manual.capsuleLabel).toBe("仅手动");
+    expect(manual.tone).toBe("mute");
     expect(manual.showPlayIcon).toBe(true);
+
+    const manualWithPaused = summarizeWorkflowEntries(
+      [
+        makeEntry({ entry_id: "m1", schedule: { mode: "manual" }, next_scheduled_at: null }),
+        makeEntry({ entry_id: "p1", paused: true, next_scheduled_at: null }),
+      ],
+      { workflowPaused: false, workflowArchived: false, loading: false, error: false, now },
+    );
+    expect(manualWithPaused.capsuleLabel).toBe("仅手动");
+    expect(manualWithPaused.tone).toBe("mute");
+    expect(manualWithPaused.showPlayIcon).toBe(true);
+    expect(manualWithPaused.cautionNote).toBe("1 个已暂停");
   });
 
-  it("describeEntryState 仅按入口自身暂停状态判定，不再叠加整图第二层暂停", () => {
+  it("describeEntryState 仅按入口自身暂停状态判定为静默 mute，防循环阻断仍保持 warn", () => {
     const runningEntry = describeEntryState(makeEntry({ paused: false }), {
       workflowPaused: true,
       workflowArchived: false,
@@ -219,10 +251,22 @@ describe("summarizeWorkflowEntries 同批并发与多态聚合", () => {
       now,
     });
     expect(pausedEntry.kind).toBe("paused");
+    expect(pausedEntry.tone).toBe("mute");
     expect(pausedEntry.triggerLine).toBe("入口已暂停");
+
+    const loopBlockedEntry = describeEntryState(
+      makeEntry({
+        schedule: { mode: "watchlist_event", watchlist_id: "wl-1", change: "joined" },
+        next_scheduled_at: null,
+        loop_blocked_event_count: 2,
+      }),
+      { workflowArchived: false, now },
+    );
+    expect(loopBlockedEntry.kind).toBe("scheduled");
+    expect(loopBlockedEntry.tone).toBe("warn");
   });
 
-  it("workflowScheduleState 按 run_state 汇总为运行中、部分运行、已暂停与已归档", () => {
+  it("workflowScheduleState 与 workflowSubmissionSummary 将主动暂停与部分运行/部分许可归入静默中性，不占用 warn", () => {
     const base: Workflow = {
       workflow_id: "w1",
       name: "汇总测试",
@@ -232,18 +276,39 @@ describe("summarizeWorkflowEntries 同批并发与多态聚合", () => {
       simulated_authorized: false,
       archived: false,
       entry_count: 2,
-      live_authorized_entries: 0,
-      simulated_authorized_entries: 0,
+      live_authorized_entries: 1,
+      simulated_authorized_entries: 1,
       running_entries: 2,
       run_state: "running",
       has_draft: false,
     };
     expect(workflowScheduleState(base)).toEqual(["运行中", "live"]);
-    expect(workflowScheduleState({ ...base, running_entries: 1, run_state: "partial" })).toEqual(["部分运行", "warn"]);
+    expect(workflowScheduleState({ ...base, running_entries: 1, run_state: "partial" })).toEqual(["部分运行", "ok"]);
     expect(workflowScheduleState({ ...base, paused: true, running_entries: 0, run_state: "paused" })).toEqual([
       "已暂停",
-      "warn",
+      "mute",
     ]);
     expect(workflowScheduleState({ ...base, archived: true })).toEqual(["已归档", "mute"]);
+
+    expect(workflowSubmissionSummary(base, "live")).toMatchObject({
+      level: "partial",
+      label: "部分(1/2)",
+      shortLabel: "1/2",
+      tone: "ok",
+    });
+    expect(workflowSubmissionSummary(base, "simulated")).toMatchObject({
+      level: "partial",
+      label: "部分(1/2)",
+      shortLabel: "1/2",
+      tone: "ok",
+    });
+    expect(workflowSubmissionSummary({ ...base, live_authorized_entries: 2 }, "live")).toMatchObject({
+      level: "all",
+      tone: "ok",
+    });
+    expect(workflowSubmissionSummary({ ...base, live_authorized_entries: 0 }, "live")).toMatchObject({
+      level: "none",
+      tone: "mute",
+    });
   });
 });

@@ -853,3 +853,26 @@ it("全部成交时原单进度条仍跟随买卖方向色而不使用绿色", a
     expect(cls).not.toContain("bg-ok");
   });
 });
+
+it("按交易单元或模拟周期范围筛选时顶部范围胶囊使用静默中性样式", async () => {
+  window.location.hash = "#/execution?unit_id=unit-alpha-01&cycle_id=cycle-sim-01";
+  vi.spyOn(api, "orders").mockResolvedValue(EMPTY_PAGE);
+  vi.spyOn(api, "orderSummary").mockResolvedValue({
+    total: 0,
+    tracking: 0,
+    needs_evidence: 0,
+    reconciled: 0,
+    possibly_sent: 0,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "units").mockResolvedValue({ items: [SAMPLE_UNIT], total: 1, refreshed_at: NOW });
+
+  renderApp();
+
+  const unitScopeBadge = await screen.findByText("单元：动量主仓");
+  const cycleScopeBadge = screen.getByText(/周期：C-CYCL/i);
+  expect(unitScopeBadge.className).toContain("bg-inset");
+  expect(unitScopeBadge.querySelector(".bg-info")).toBeNull();
+  expect(cycleScopeBadge.className).toContain("bg-inset");
+  expect(cycleScopeBadge.className).not.toContain("bg-warn-surface");
+});

@@ -18,6 +18,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 
 import { allWorkflowsQueryOptions } from "@/api/queries";
 import type { Workflow } from "@/api/resources";
+import { EnvironmentDot } from "@/components/environment-pill";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tip } from "@/components/ui/tooltip";
@@ -268,14 +269,16 @@ export function QuickSwitcher({
                             {!w.archived && (
                               <>
                                 <span className="inline-flex items-center gap-1 font-mono text-muted-foreground tabular-nums">
-                                  <StatusDot
-                                    tone={live.level === "all" ? "ok" : live.level === "partial" ? "warn" : "mute"}
+                                  <EnvironmentDot
+                                    environment="live"
+                                    authorized={live.level !== "none" && live.level !== "empty"}
                                   />
                                   实盘：{live.label}
                                 </span>
                                 <span className="inline-flex items-center gap-1 font-mono text-muted-foreground tabular-nums">
-                                  <StatusDot
-                                    tone={sim.level === "all" ? "ok" : sim.level === "partial" ? "warn" : "mute"}
+                                  <EnvironmentDot
+                                    environment="simulated"
+                                    authorized={sim.level !== "none" && sim.level !== "empty"}
                                   />
                                   模拟：{sim.label}
                                 </span>

@@ -15,7 +15,7 @@ const EFFECT = {
 };
 
 const CHANGE_BADGE = {
-  created: ["新增", "live"],
+  created: ["新增", "ok"],
   updated: ["更新", "mute"],
   deleted: ["删除", "fail"],
 } as const;

@@ -352,7 +352,7 @@ export function PendingPage() {
         ]
       : []),
     { id: "unknown", label: "结果未知", count: counts.unknown, tone: "warn", icon: AlertTriangle },
-    { id: "evidence", label: "需补证据", count: counts.evidence, tone: "live", icon: FileSearch },
+    { id: "evidence", label: "需补证据", count: counts.evidence, tone: "warn", icon: FileSearch },
     { id: "run", label: "失败轮次", count: counts.run, tone: "fail", icon: XCircle },
     { id: "invalid", label: "最近失效", count: counts.invalid, tone: "mute", icon: History },
   ];
@@ -939,7 +939,7 @@ function QueueRow({
     cells = (
       <>
         <td>
-          <Badge tone={isUnknown ? "warn" : "live"}>{isUnknown ? "结果未知" : "需补证据"}</Badge>
+          <Badge tone="warn">{isUnknown ? "结果未知" : "需补证据"}</Badge>
         </td>
         <td className="truncate text-body">
           原单 · <span className="font-mono text-muted-foreground">{shortId(o.plan_id, "P-")}</span>

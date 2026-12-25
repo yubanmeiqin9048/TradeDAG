@@ -8,6 +8,7 @@ import {
   Ellipsis,
   Eye,
   History,
+  Loader2,
   Pause,
   PenLine,
   Pencil,
@@ -17,14 +18,17 @@ import {
   RotateCcw,
   Search,
   Workflow as WorkflowIcon,
+  X,
 } from "lucide-react";
 import { Fragment, useMemo, useState } from "react";
 
 import type { ApiError } from "@/api/client";
 import { queryKeys, workflowEntriesQueryOptions } from "@/api/queries";
 import { api, type EntryOverview, type TradingEnvironment, type Workflow } from "@/api/resources";
+import { EnvironmentDot } from "@/components/environment-pill";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
+import { ErrorBanner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -115,7 +119,11 @@ export function WorkflowListPage({
   const [query, setQuery] = useState("");
   const [archiveTarget, setArchiveTarget] = useState<Workflow | null>(null);
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(() => new Set());
-  const [busyEntryKey, setBusyEntryKey] = useState<string | null>(null);
+  const [busyEntryAction, setBusyEntryAction] = useState<{
+    key: string;
+    kind: "schedule" | "live" | "simulated";
+  } | null>(null);
+  const busyEntryKey = busyEntryAction?.key ?? null;
   const [entryAuthTarget, setEntryAuthTarget] = useState<{
     workflow: Workflow;
     entry: EntryOverview;
@@ -236,9 +244,9 @@ export function WorkflowListPage({
 
   const toggleEntrySchedule = async (wf: Workflow, entry: EntryOverview) => {
     const key = `${wf.workflow_id}:${entry.entry_id}`;
-    if (busyEntryKey) return;
+    if (busyEntryAction) return;
     const action = entry.paused ? "resume" : "pause";
-    setBusyEntryKey(key);
+    setBusyEntryAction({ key, kind: "schedule" });
     try {
       await api.entryAction(wf.workflow_id, entry.entry_id, action);
       void queryClient.invalidateQueries({
@@ -253,7 +261,7 @@ export function WorkflowListPage({
       const msg = err instanceof Error ? err.message : "操作失败，请重试";
       toast.error(action === "pause" ? "暂停入口失败" : "恢复入口失败", msg);
     } finally {
-      setBusyEntryKey(null);
+      setBusyEntryAction(null);
     }
   };
 
@@ -264,8 +272,8 @@ export function WorkflowListPage({
     next: boolean,
   ) => {
     const key = `${wf.workflow_id}:${entry.entry_id}`;
-    if (busyEntryKey) return;
-    setBusyEntryKey(key);
+    if (busyEntryAction) return;
+    setBusyEntryAction({ key, kind: environment });
     try {
       await api.authorizeEntry(wf.workflow_id, entry.entry_id, environment, next);
       void queryClient.invalidateQueries({
@@ -281,7 +289,7 @@ export function WorkflowListPage({
       const msg = err instanceof Error ? err.message : "操作失败，请重试";
       toast.error(`修改入口${ENVIRONMENT_LABEL[environment]}提交许可失败`, msg);
     } finally {
-      setBusyEntryKey(null);
+      setBusyEntryAction(null);
     }
   };
 
@@ -339,14 +347,7 @@ export function WorkflowListPage({
           <div className="px-4 py-3">
             <div className="text-2xs font-medium text-muted-foreground">触发入口运行</div>
             <div className="mt-1 flex items-baseline gap-2">
-              <span
-                className={cn(
-                  "font-mono text-lg font-semibold tabular-nums",
-                  pausedEntriesTotal > 0 && runningEntriesTotal < totalActiveEntries
-                    ? "text-warn-fg"
-                    : "text-foreground",
-                )}
-              >
+              <span className="font-mono text-lg font-semibold text-foreground tabular-nums">
                 {runningEntriesTotal}
                 <span className="text-xs font-normal text-faint">/{totalActiveEntries}</span>
               </span>
@@ -355,7 +356,7 @@ export function WorkflowListPage({
               ) : pausedEntriesTotal === 0 ? (
                 <span className="text-2xs text-faint">全部入口已启动</span>
               ) : (
-                <span className="text-2xs font-medium text-warn-fg">
+                <span className="text-2xs text-muted-foreground">
                   {pausedEntriesTotal} 个入口已暂停
                 </span>
               )}
@@ -374,15 +375,12 @@ export function WorkflowListPage({
           <div className="px-4 py-3">
             <div className="text-2xs font-medium text-muted-foreground">含未发布草稿</div>
             <div className="mt-1 flex items-baseline gap-2">
-              <span
-                className={cn(
-                  "font-mono text-lg font-semibold tabular-nums",
-                  draftCount > 0 ? "text-warn-fg" : "text-foreground",
-                )}
-              >
+              <span className="font-mono text-lg font-semibold text-foreground tabular-nums">
                 {draftCount}
               </span>
-              <span className="text-2xs text-faint">发布后才作用于正式轮次</span>
+              <span className={cn("text-2xs", draftCount > 0 ? "text-muted-foreground" : "text-faint")}>
+                发布后才作用于正式轮次
+              </span>
             </div>
           </div>
         </section>
@@ -434,8 +432,18 @@ export function WorkflowListPage({
               placeholder="按名称或编号筛选…"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              className="h-8 bg-card pl-8 text-xs"
+              className={cn("h-8 bg-card pl-8 text-xs", query && "pr-7")}
             />
+            {query && (
+              <button
+                type="button"
+                aria-label="清空工作流搜索"
+                onClick={() => setQuery("")}
+                className="absolute top-1/2 right-2 grid size-4 -translate-y-1/2 place-items-center rounded text-faint transition-colors hover:text-foreground"
+              >
+                <X className="size-3" />
+              </button>
+            )}
           </div>
 
           <div className="ml-auto flex items-center gap-2">
@@ -446,6 +454,8 @@ export function WorkflowListPage({
             </Button>
           </div>
         </div>
+
+        {error && workflows.length > 0 && <ErrorBanner error={error} />}
 
         {/* 主表格列表 */}
         {loading && workflows.length === 0 ? (
@@ -564,7 +574,7 @@ export function WorkflowListPage({
                                   togglePin(w.workflow_id);
                                 }}
                                 className={cn(
-                                  "grid size-6 flex-none place-items-center rounded-md transition-colors hover:bg-accent",
+                                  "grid size-6 flex-none place-items-center rounded-md transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
                                   pinned
                                     ? "text-primary opacity-100"
                                     : "text-faint opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100",
@@ -579,7 +589,7 @@ export function WorkflowListPage({
                                   {w.name}
                                 </span>
                                 {w.has_draft && !w.archived && (
-                                  <Badge tone="warn" className="h-[18px] px-1.5 text-[10px]">
+                                  <Badge tone="draft" className="h-[18px] px-1.5 text-[10px]">
                                     草稿未发布
                                   </Badge>
                                 )}
@@ -610,14 +620,7 @@ export function WorkflowListPage({
                                 {w.entry_count === 0 && !w.archived ? "无入口" : schedLabel}
                               </span>
                               {w.entry_count > 0 && !w.archived && (
-                                <span
-                                  className={cn(
-                                    "font-mono text-2xs tabular-nums",
-                                    w.running_entries < w.entry_count
-                                      ? "font-medium text-warn-fg"
-                                      : "text-muted-foreground",
-                                  )}
-                                >
+                                <span className="font-mono text-2xs text-muted-foreground tabular-nums">
                                   {w.running_entries}/{w.entry_count} 入口
                                 </span>
                               )}
@@ -631,22 +634,33 @@ export function WorkflowListPage({
                             {!w.archived && w.entry_count > 0 && (
                               <Tip
                                 content={
-                                  w.paused
-                                    ? "恢复全部入口调度"
-                                    : w.run_state === "partial"
-                                      ? "暂停其余运行中的入口（可展开按单入口恢复）"
-                                      : "暂停全部入口调度"
+                                  busy
+                                    ? "正在提交变更，请稍候…"
+                                    : w.paused
+                                      ? "恢复全部入口调度"
+                                      : w.run_state === "partial"
+                                        ? "暂停其余运行中的入口（可展开按单入口恢复）"
+                                        : "暂停全部入口调度"
                                 }
                               >
-                                <button
-                                  type="button"
-                                  disabled={busy}
-                                  aria-label={w.paused ? `恢复调度 ${w.name}` : `暂停调度 ${w.name}`}
-                                  onClick={() => void quick.toggleSchedule(w)}
-                                  className="grid size-6 place-items-center rounded-md border border-transparent text-muted-foreground transition-colors hover:border-border-soft hover:bg-card hover:text-foreground disabled:opacity-40"
-                                >
-                                  {w.paused ? <Play className="size-3" /> : <Pause className="size-3" />}
-                                </button>
+                                <span className="inline-flex">
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    aria-busy={busy || undefined}
+                                    aria-label={w.paused ? `恢复调度 ${w.name}` : `暂停调度 ${w.name}`}
+                                    onClick={() => void quick.toggleSchedule(w)}
+                                    className="grid size-6 place-items-center rounded-md border border-transparent text-muted-foreground transition-colors hover:border-border-soft hover:bg-card hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
+                                  >
+                                    {busy ? (
+                                      <Loader2 className="size-3 animate-spin" />
+                                    ) : w.paused ? (
+                                      <Play className="size-3" />
+                                    ) : (
+                                      <Pause className="size-3" />
+                                    )}
+                                  </button>
+                                </span>
                               </Tip>
                             )}
 
@@ -676,76 +690,80 @@ export function WorkflowListPage({
                             <div className="flex flex-wrap items-center gap-1.5">
                               <Tip
                                 content={
-                                  canAuth
-                                    ? liveAllowNext
-                                      ? "点击允许全部入口实盘提交（需确认）"
-                                      : "点击立即禁止全部入口实盘提交"
-                                    : "请先在编排中添加触发入口"
+                                  busy
+                                    ? "正在提交变更，请稍候…"
+                                    : canAuth
+                                      ? liveAllowNext
+                                        ? "点击允许全部入口实盘提交（需确认）"
+                                        : "点击立即禁止全部入口实盘提交"
+                                      : "请先在编排中添加触发入口"
                                 }
                               >
-                                <button
-                                  type="button"
-                                  disabled={!canAuth || busy}
-                                  onClick={() => quick.requestAuthorize(w, "live", liveAllowNext)}
-                                  className={cn(
-                                    "inline-flex h-6 items-center gap-1.5 rounded-md border px-2 text-2xs font-medium transition-colors disabled:pointer-events-none disabled:opacity-45",
-                                    live.level === "all"
-                                      ? "border-primary/35 bg-primary/[0.08] text-info-fg hover:bg-primary/15"
-                                      : live.level === "partial"
-                                        ? "border-warn-border bg-warn-surface text-warn-fg hover:bg-warn-surface/80"
-                                        : "border-border-soft bg-inset/60 text-muted-foreground hover:border-border hover:text-foreground",
-                                  )}
-                                >
-                                  <StatusDot
-                                    tone={
+                                <span className="inline-flex">
+                                  <button
+                                    type="button"
+                                    disabled={!canAuth || busy}
+                                    onClick={() => quick.requestAuthorize(w, "live", liveAllowNext)}
+                                    className={cn(
+                                      "inline-flex h-6 items-center gap-1.5 rounded-md border px-2 text-2xs font-medium transition-colors disabled:pointer-events-none disabled:opacity-45",
                                       live.level === "all"
-                                        ? "live"
+                                        ? "border-primary/35 bg-primary/[0.08] text-info-fg hover:bg-primary/15"
                                         : live.level === "partial"
-                                          ? "warn"
-                                          : "mute"
-                                    }
-                                  />
-                                  <span>实盘：{live.label}</span>
-                                  {live.total > 0 && live.level !== "partial" && (
-                                    <span className="font-mono text-[10px] opacity-75 tabular-nums">
-                                      {live.allowed}/{live.total}
-                                    </span>
-                                  )}
-                                </button>
+                                          ? "border-primary/25 bg-card text-info-fg hover:bg-primary/[0.06]"
+                                          : "border-border-soft bg-inset/60 text-muted-foreground hover:border-border hover:text-foreground",
+                                    )}
+                                  >
+                                    <EnvironmentDot
+                                      environment="live"
+                                      authorized={live.level !== "none" && live.level !== "empty"}
+                                    />
+                                    <span>实盘：{live.label}</span>
+                                    {live.total > 0 && live.level !== "partial" && (
+                                      <span className="font-mono text-[10px] opacity-75 tabular-nums">
+                                        {live.allowed}/{live.total}
+                                      </span>
+                                    )}
+                                  </button>
+                                </span>
                               </Tip>
 
                               <Tip
                                 content={
-                                  canAuth
-                                    ? simAllowNext
-                                      ? "点击允许全部入口模拟提交（需确认）"
-                                      : "点击立即禁止全部入口模拟提交"
-                                    : "请先在编排中添加触发入口"
+                                  busy
+                                    ? "正在提交变更，请稍候…"
+                                    : canAuth
+                                      ? simAllowNext
+                                        ? "点击允许全部入口模拟提交（需确认）"
+                                        : "点击立即禁止全部入口模拟提交"
+                                      : "请先在编排中添加触发入口"
                                 }
                               >
-                                <button
-                                  type="button"
-                                  disabled={!canAuth || busy}
-                                  onClick={() => quick.requestAuthorize(w, "simulated", simAllowNext)}
-                                  className={cn(
-                                    "inline-flex h-6 items-center gap-1.5 rounded-md border px-2 text-2xs font-medium transition-colors disabled:pointer-events-none disabled:opacity-45",
-                                    sim.level === "all"
-                                      ? "border-warn-border bg-warn-surface text-warn-fg hover:bg-warn-surface/80"
-                                      : sim.level === "partial"
-                                        ? "border-warn-border bg-warn-surface/70 text-warn-fg"
-                                        : "border-border-soft bg-inset/60 text-muted-foreground hover:border-border hover:text-foreground",
-                                  )}
-                                >
-                                  <StatusDot
-                                    tone={sim.level === "none" || sim.level === "empty" ? "mute" : "warn"}
-                                  />
-                                  <span>模拟：{sim.label}</span>
-                                  {sim.total > 0 && sim.level !== "partial" && (
-                                    <span className="font-mono text-[10px] opacity-75 tabular-nums">
-                                      {sim.allowed}/{sim.total}
-                                    </span>
-                                  )}
-                                </button>
+                                <span className="inline-flex">
+                                  <button
+                                    type="button"
+                                    disabled={!canAuth || busy}
+                                    onClick={() => quick.requestAuthorize(w, "simulated", simAllowNext)}
+                                    className={cn(
+                                      "inline-flex h-6 items-center gap-1.5 rounded-md border px-2 text-2xs font-medium transition-colors disabled:pointer-events-none disabled:opacity-45",
+                                      sim.level === "all"
+                                        ? "border-sim-border bg-sim-surface text-sim-fg hover:bg-sim-surface/80"
+                                        : sim.level === "partial"
+                                          ? "border-sim-border/80 bg-card text-sim-fg hover:bg-sim-surface/50"
+                                          : "border-border-soft bg-inset/60 text-muted-foreground hover:border-border hover:text-foreground",
+                                    )}
+                                  >
+                                    <EnvironmentDot
+                                      environment="simulated"
+                                      authorized={sim.level !== "none" && sim.level !== "empty"}
+                                    />
+                                    <span>模拟：{sim.label}</span>
+                                    {sim.total > 0 && sim.level !== "partial" && (
+                                      <span className="font-mono text-[10px] opacity-75 tabular-nums">
+                                        {sim.allowed}/{sim.total}
+                                      </span>
+                                    )}
+                                  </button>
+                                </span>
                               </Tip>
                             </div>
                           )}
@@ -845,7 +863,7 @@ export function WorkflowListPage({
 
                       {expanded && w.entry_count > 0 && (
                         <DataTableRow interactive={false} className="bg-inset/35 hover:bg-inset/35">
-                          <DataTableCell colSpan={4} className="px-4 py-2.5 pl-12">
+                          <DataTableCell colSpan={4} className="px-4 py-2.5 sm:pl-12">
                             {entryMeta?.loading && sortedItems.length === 0 ? (
                               <div className="space-y-1.5">
                                 {Array.from({ length: Math.min(w.entry_count, 3) }).map((_, i) => (
@@ -860,24 +878,35 @@ export function WorkflowListPage({
                               <div className="divide-y divide-border-soft/70 overflow-hidden rounded-lg border border-border-soft/80 bg-card/85">
                                 {sortedItems.map(({ entry, state }) => {
                                   const entryKey = `${w.workflow_id}:${entry.entry_id}`;
-                                  const entryBusy = busyEntryKey === entryKey;
+                                  const anyEntryBusy = Boolean(busyEntryAction);
+                                  const scheduleBusy =
+                                    busyEntryAction?.key === entryKey && busyEntryAction.kind === "schedule";
+                                  const liveBusy =
+                                    busyEntryAction?.key === entryKey && busyEntryAction.kind === "live";
+                                  const simBusy =
+                                    busyEntryAction?.key === entryKey && busyEntryAction.kind === "simulated";
                                   return (
                                     <div
                                       key={entry.entry_id}
-                                      className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2 text-xs"
+                                      className={cn(
+                                        "flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2 text-xs",
+                                        w.archived
+                                          ? "md:grid md:grid-cols-[minmax(176px,1.1fr)_minmax(0,1fr)]"
+                                          : "md:grid md:grid-cols-[minmax(176px,1.1fr)_minmax(0,1.9fr)_auto]",
+                                      )}
                                     >
-                                      <div className="flex min-w-[150px] items-center gap-2">
+                                      <div className="flex min-w-[160px] items-center gap-2">
                                         <StatusDot tone={state.tone} pulse={state.pulse} />
                                         <button
                                           type="button"
                                           onClick={() => openStudio(w.workflow_id, "edit", entry.entry_id)}
-                                          className="truncate font-medium text-foreground transition-colors hover:text-primary"
+                                          className="truncate font-medium text-foreground transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                                         >
                                           {entry.name}
                                         </button>
                                         <span
                                           className={cn(
-                                            "text-2xs",
+                                            "flex-none text-2xs",
                                             state.tone === "warn"
                                               ? "font-medium text-warn-fg"
                                               : state.tone === "live"
@@ -903,84 +932,119 @@ export function WorkflowListPage({
                                       </div>
 
                                       {!w.archived && (
-                                        <div className="ml-auto flex items-center gap-1.5">
+                                        <div className="ml-auto flex items-center gap-1.5 md:ml-0 md:justify-self-end">
                                           <Tip
                                             content={
-                                              entry.live_authorized
-                                                ? `点击立即禁止「${entry.name}」实盘提交`
-                                                : `点击允许「${entry.name}」实盘提交（需确认）`
+                                              anyEntryBusy
+                                                ? "入口操作提交中，请稍候…"
+                                                : entry.live_authorized
+                                                  ? `点击立即禁止「${entry.name}」实盘提交`
+                                                  : `点击允许「${entry.name}」实盘提交（需确认）`
                                             }
                                           >
-                                            <button
-                                              type="button"
-                                              disabled={Boolean(busyEntryKey)}
-                                              aria-pressed={entry.live_authorized}
-                                              aria-label={`入口 ${entry.name} 实盘：${entry.live_authorized ? "允许" : "禁止"}`}
-                                              onClick={() =>
-                                                requestEntryAuthorize(w, entry, "live", !entry.live_authorized)
-                                              }
-                                              className={cn(
-                                                "inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-2xs font-medium transition-colors disabled:pointer-events-none disabled:opacity-45",
-                                                entry.live_authorized
-                                                  ? "border-primary/35 bg-primary/[0.08] text-info-fg hover:bg-primary/15"
-                                                  : "border-border-soft bg-inset/60 text-muted-foreground hover:border-border hover:text-foreground",
-                                              )}
-                                            >
-                                              <StatusDot tone={entry.live_authorized ? "live" : "mute"} />
-                                              实盘：{entry.live_authorized ? "允许" : "禁止"}
-                                            </button>
+                                            <span className="inline-flex">
+                                              <button
+                                                type="button"
+                                                disabled={anyEntryBusy}
+                                                aria-busy={liveBusy || undefined}
+                                                aria-pressed={entry.live_authorized}
+                                                aria-label={`入口 ${entry.name} 实盘：${entry.live_authorized ? "允许" : "禁止"}`}
+                                                onClick={() =>
+                                                  requestEntryAuthorize(w, entry, "live", !entry.live_authorized)
+                                                }
+                                                className={cn(
+                                                  "inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-2xs font-medium transition-colors disabled:pointer-events-none disabled:opacity-45",
+                                                  entry.live_authorized
+                                                    ? "border-primary/35 bg-primary/[0.08] text-info-fg hover:bg-primary/15"
+                                                    : "border-border-soft bg-inset/60 text-muted-foreground hover:border-border hover:text-foreground",
+                                                )}
+                                              >
+                                                {liveBusy ? (
+                                                  <Loader2 aria-hidden className="size-2.5 animate-spin" />
+                                                ) : (
+                                                  <EnvironmentDot
+                                                    environment="live"
+                                                    authorized={entry.live_authorized}
+                                                  />
+                                                )}
+                                                实盘：{entry.live_authorized ? "允许" : "禁止"}
+                                              </button>
+                                            </span>
                                           </Tip>
                                           <Tip
                                             content={
-                                              entry.simulated_authorized
-                                                ? `点击立即禁止「${entry.name}」模拟提交`
-                                                : `点击允许「${entry.name}」模拟提交（需确认）`
+                                              anyEntryBusy
+                                                ? "入口操作提交中，请稍候…"
+                                                : entry.simulated_authorized
+                                                  ? `点击立即禁止「${entry.name}」模拟提交`
+                                                  : `点击允许「${entry.name}」模拟提交（需确认）`
                                             }
                                           >
-                                            <button
-                                              type="button"
-                                              disabled={Boolean(busyEntryKey)}
-                                              aria-pressed={entry.simulated_authorized}
-                                              aria-label={`入口 ${entry.name} 模拟：${entry.simulated_authorized ? "允许" : "禁止"}`}
-                                              onClick={() =>
-                                                requestEntryAuthorize(
-                                                  w,
-                                                  entry,
-                                                  "simulated",
-                                                  !entry.simulated_authorized,
-                                                )
-                                              }
-                                              className={cn(
-                                                "inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-2xs font-medium transition-colors disabled:pointer-events-none disabled:opacity-45",
-                                                entry.simulated_authorized
-                                                  ? "border-warn-border bg-warn-surface text-warn-fg hover:bg-warn-surface/80"
-                                                  : "border-border-soft bg-inset/60 text-muted-foreground hover:border-border hover:text-foreground",
-                                              )}
-                                            >
-                                              <StatusDot tone={entry.simulated_authorized ? "warn" : "mute"} />
-                                              模拟：{entry.simulated_authorized ? "允许" : "禁止"}
-                                            </button>
+                                            <span className="inline-flex">
+                                              <button
+                                                type="button"
+                                                disabled={anyEntryBusy}
+                                                aria-busy={simBusy || undefined}
+                                                aria-pressed={entry.simulated_authorized}
+                                                aria-label={`入口 ${entry.name} 模拟：${entry.simulated_authorized ? "允许" : "禁止"}`}
+                                                onClick={() =>
+                                                  requestEntryAuthorize(
+                                                    w,
+                                                    entry,
+                                                    "simulated",
+                                                    !entry.simulated_authorized,
+                                                  )
+                                                }
+                                                className={cn(
+                                                  "inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-2xs font-medium transition-colors disabled:pointer-events-none disabled:opacity-45",
+                                                  entry.simulated_authorized
+                                                    ? "border-sim-border bg-sim-surface text-sim-fg hover:bg-sim-surface/80"
+                                                    : "border-border-soft bg-inset/60 text-muted-foreground hover:border-border hover:text-foreground",
+                                                )}
+                                              >
+                                                {simBusy ? (
+                                                  <Loader2 aria-hidden className="size-2.5 animate-spin" />
+                                                ) : (
+                                                  <EnvironmentDot
+                                                    environment="simulated"
+                                                    authorized={entry.simulated_authorized}
+                                                  />
+                                                )}
+                                                模拟：{entry.simulated_authorized ? "允许" : "禁止"}
+                                              </button>
+                                            </span>
                                           </Tip>
-                                          <Tip content={entry.paused ? "恢复该入口调度" : "暂停该入口调度"}>
-                                            <Button
-                                              size="icon"
-                                              variant="ghost"
-                                              className="size-6"
-                                              disabled={Boolean(busyEntryKey)}
-                                              aria-busy={entryBusy || undefined}
-                                              aria-label={
-                                                entry.paused
-                                                  ? `恢复入口 ${entry.name}`
-                                                  : `暂停入口 ${entry.name}`
-                                              }
-                                              onClick={() => void toggleEntrySchedule(w, entry)}
-                                            >
-                                              {entry.paused ? (
-                                                <Play className="size-3" />
-                                              ) : (
-                                                <Pause className="size-3" />
-                                              )}
-                                            </Button>
+                                          <Tip
+                                            content={
+                                              anyEntryBusy
+                                                ? "入口操作提交中，请稍候…"
+                                                : entry.paused
+                                                  ? "恢复该入口调度"
+                                                  : "暂停该入口调度"
+                                            }
+                                          >
+                                            <span className="inline-flex">
+                                              <Button
+                                                size="icon"
+                                                variant="ghost"
+                                                className="size-6"
+                                                disabled={anyEntryBusy}
+                                                pending={scheduleBusy}
+                                                aria-label={
+                                                  entry.paused
+                                                    ? `恢复入口 ${entry.name}`
+                                                    : `暂停入口 ${entry.name}`
+                                                }
+                                                onClick={() => void toggleEntrySchedule(w, entry)}
+                                              >
+                                                {!scheduleBusy &&
+                                                  (entry.paused ? (
+                                                    <Play className="size-3" />
+                                                  ) : (
+                                                    <Pause className="size-3" />
+                                                  ))}
+                                              </Button>
+                                            </span>
                                           </Tip>
                                         </div>
                                       )}

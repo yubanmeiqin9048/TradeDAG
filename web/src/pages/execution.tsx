@@ -228,11 +228,11 @@ export function ExecutionPage() {
             {hasScopedQuery && (
               <div className="flex flex-wrap items-center gap-1 text-2xs">
                 {scopedUnitId && (
-                  <Badge tone="live">
+                  <Badge tone="ok">
                     单元：{unitMap.get(scopedUnitId)?.config.name ?? shortId(scopedUnitId, "U-")}
                   </Badge>
                 )}
-                {scopedCycleId && <Badge tone="warn">周期：{shortId(scopedCycleId, "C-")}</Badge>}
+                {scopedCycleId && <Badge tone="ok">周期：{shortId(scopedCycleId, "C-")}</Badge>}
                 <Button
                   size="sm"
                   variant="ghost"

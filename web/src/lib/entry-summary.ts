@@ -193,7 +193,7 @@ export function describeEntryState(
     return {
       kind: "paused",
       statusLabel: "已暂停",
-      tone: "warn",
+      tone: "mute",
       pulse: false,
       scheduleCompact,
       triggerLine: "入口已暂停",
@@ -422,7 +422,7 @@ export function summarizeWorkflowEntries(
     return {
       capsuleLabel: "已暂停",
       tabular: false,
-      tone: "warn",
+      tone: "mute",
       pulse: false,
       showPlayIcon: false,
       headline: "全部触发入口均已暂停",
@@ -438,7 +438,7 @@ export function summarizeWorkflowEntries(
     return {
       capsuleLabel: batchCount > 1 ? `下次 ${firstNext.short} ×${batchCount}` : `下次 ${firstNext.short}`,
       tabular: true,
-      tone: blocked.length > 0 || paused.length > 0 ? "warn" : "ok",
+      tone: blocked.length > 0 ? "warn" : "ok",
       pulse: false,
       showPlayIcon: false,
       headline:
@@ -468,9 +468,9 @@ export function summarizeWorkflowEntries(
   return {
     capsuleLabel: "仅手动",
     tabular: false,
-    tone: paused.length > 0 ? "warn" : "mute",
+    tone: "mute",
     pulse: false,
-    showPlayIcon: paused.length === 0,
+    showPlayIcon: true,
     headline: paused.length > 0 ? `仅手动触发（另有 ${paused.length} 个入口已暂停）` : "仅手动触发，无自动调度",
     cautionNote,
     nextBatchIds,

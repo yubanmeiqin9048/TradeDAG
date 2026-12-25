@@ -20,8 +20,8 @@ export interface SubmissionSummary {
 export function workflowScheduleState(w: Workflow): [string, Tone] {
   if (w.archived) return ["已归档", "mute"];
   if (w.run_state === "running") return ["运行中", "live"];
-  if (w.run_state === "partial") return ["部分运行", "warn"];
-  return ["已暂停", "warn"];
+  if (w.run_state === "partial") return ["部分运行", "ok"];
+  return ["已暂停", "mute"];
 }
 
 export function workflowSubmissionSummary(
@@ -49,7 +49,7 @@ export function workflowSubmissionSummary(
     total,
     label: `部分(${allowed}/${total})`,
     shortLabel: `${allowed}/${total}`,
-    tone: "warn",
+    tone: "ok",
   };
 }
 

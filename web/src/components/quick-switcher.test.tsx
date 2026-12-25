@@ -122,15 +122,38 @@ it("工作流列表总览页支持搜索、置顶、快捷暂停与二次确认�
   );
 
   expect(screen.getByText("阿尔法·双因子")).toBeInTheDocument();
-  expect(screen.getByText("草稿未发布")).toBeInTheDocument();
+  const draftBadge = screen.getByText("草稿未发布");
+  expect(draftBadge).toBeInTheDocument();
+  expect(draftBadge.className).toContain("border-dashed");
+  expect(draftBadge.className).not.toContain("bg-warn-surface");
   expect(screen.queryByText("历史策略")).not.toBeInTheDocument();
-  expect(screen.getByText("2/3 入口")).toBeInTheDocument();
+  const partialCount = screen.getByText("2/3 入口");
+  expect(partialCount).toBeInTheDocument();
+  expect(partialCount.className).toContain("text-muted-foreground");
+  expect(partialCount.className).not.toContain("text-warn-fg");
+  const overviewStrip = screen.getByRole("region", { name: "工作流态势概览" });
+  expect(overviewStrip.querySelector(".text-warn-fg")).toBeNull();
+  const livePartialBtn = screen.getByRole("button", { name: /实盘：部分\(1\/3\)/ });
+  expect(livePartialBtn.className).toContain("text-info-fg");
+  expect(livePartialBtn.className).not.toContain("bg-warn-surface");
+  expect(livePartialBtn.querySelector('[data-env-dot="live"]')).not.toBeNull();
+  const simAllBtn = screen.getByRole("button", { name: /模拟：全允许/ });
+  expect(simAllBtn.className).toContain("bg-sim-surface");
+  expect(simAllBtn.className).toContain("text-sim-fg");
+  expect(simAllBtn.className).not.toContain("bg-warn-surface");
+  expect(simAllBtn.querySelector('[data-env-dot="simulated"]')).not.toBeNull();
 
   // 展开入口明细面板，可查看各入口状态、单入口启停及单独操作交易许可
   await user.click(screen.getByRole("button", { name: "展开 阿尔法·双因子 的入口明细" }));
   expect(await screen.findByRole("button", { name: "早盘选股" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "午盘调仓" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "尾盘风控" })).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "入口 早盘选股 实盘：允许" }).querySelector('[data-env-dot="live"]'),
+  ).not.toBeNull();
+  expect(
+    screen.getByRole("button", { name: "入口 早盘选股 模拟：禁止" }).querySelector('[data-env-dot="off"]'),
+  ).not.toBeNull();
   await user.click(screen.getByRole("button", { name: "恢复入口 午盘调仓" }));
   await waitFor(() => {
     expect(entryActionSpy).toHaveBeenCalledWith("w1", "e2", "resume");
@@ -215,8 +238,11 @@ it("按 Ctrl+K 呼出全局快切面板，展示提交许可状态并回车直�
   fireEvent.keyDown(window, { key: "k", ctrlKey: true });
 
   const input = await screen.findByLabelText("搜索工作流或页面");
-  await screen.findByText("实盘：部分(1/2)");
-  await screen.findByText("模拟：全允许");
+  const liveSummary = (await screen.findByText("实盘：部分(1/2)")).closest("span")!;
+  expect(liveSummary.querySelector('[data-env-dot="live"]')).not.toBeNull();
+  const simAllowedSummary = (await screen.findByText("模拟：全允许")).closest("span")!;
+  expect(simAllowedSummary.querySelector('[data-env-dot="simulated"]')).not.toBeNull();
+  expect(document.querySelector(".bg-warn")).toBeNull();
 
   fireEvent.change(input, { target: { value: "竞价" } });
   fireEvent.keyDown(input, { key: "Enter" });

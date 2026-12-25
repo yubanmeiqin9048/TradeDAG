@@ -143,12 +143,12 @@ export function FillsPage() {
             {hasScopedQuery && (
               <div className="flex flex-wrap items-center gap-1.5 text-2xs">
                 {unitFilter && (
-                  <Badge tone="live">
+                  <Badge tone="ok">
                     单元：{unitMap.get(unitFilter)?.config.name ?? shortId(unitFilter, "U-")}
                   </Badge>
                 )}
                 {cycleFilter && (
-                  <Badge tone="warn">周期：{shortId(cycleFilter, "C-")}</Badge>
+                  <Badge tone="ok">周期：{shortId(cycleFilter, "C-")}</Badge>
                 )}
                 {orderFilter && (
                   <Badge tone="mute">原单：{shortId(orderFilter, "O-")}</Badge>

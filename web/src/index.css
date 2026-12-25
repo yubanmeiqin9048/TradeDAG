@@ -100,6 +100,10 @@
   --info: #5e6ad2;
   --info-fg: #4b56c0;
   --info-foreground: #ffffff;
+  --sim: #8b46c7;
+  --sim-fg: #6e30a8;
+  --sim-surface: #f7f2fd;
+  --sim-border: #e2d0f5;
   --buy-fg: #b42329;
   --sell-fg: #0369a1;
   --gain-fg: #b42329;
@@ -182,6 +186,10 @@
   --info: #6e79e8;
   --info-fg: #939cf7;
   --info-foreground: #ffffff;
+  --sim: #b67ef0;
+  --sim-fg: #d0a9fa;
+  --sim-surface: #272036;
+  --sim-border: #483663;
   --buy-fg: #ff8b8e;
   --sell-fg: #7dd3fc;
   --gain-fg: #ff8b8e;
@@ -252,6 +260,10 @@
   --color-info: var(--info);
   --color-info-fg: var(--info-fg);
   --color-info-foreground: var(--info-foreground);
+  --color-sim: var(--sim);
+  --color-sim-fg: var(--sim-fg);
+  --color-sim-surface: var(--sim-surface);
+  --color-sim-border: var(--sim-border);
   --color-buy-fg: var(--buy-fg);
   --color-sell-fg: var(--sell-fg);
   --color-gain-fg: var(--gain-fg);
@@ -364,22 +376,19 @@
   animation: shake-x 0.24s ease-in-out 1;
 }
 
-/* React Flow 主题变量对齐 TradeDAG 浅色 / 深色语义令牌 */
 .tradedag-flow {
   --xy-background-color: var(--inset);
-  --xy-edge-stroke: var(--input);
-  --xy-edge-stroke-selected: var(--primary);
-  --xy-connectionline-stroke: var(--primary);
+  --xy-edge-stroke: var(--faint);
+  --xy-edge-stroke-selected: var(--info);
+  --xy-connectionline-stroke: var(--info);
   --xy-connectionline-stroke-width: 2;
-  --xy-selection-background-color: rgb(94 106 210 / 0.12);
-  --xy-selection-border: 1px dashed var(--primary);
+  --xy-selection-background-color: var(--selection);
+  --xy-selection-border: 1px dashed var(--info);
   --xy-minimap-background-color: var(--card);
-  --xy-minimap-mask-background-color: rgb(24 24 28 / 0.08);
-  --xy-minimap-mask-stroke-color: var(--primary);
-}
-
-.dark .tradedag-flow {
-  --xy-minimap-mask-background-color: rgb(6 7 14 / 0.45);
+  --xy-minimap-mask-background-color: color-mix(in srgb, var(--inset) 74%, transparent);
+  --xy-minimap-mask-stroke-color: var(--info);
+  --xy-minimap-mask-stroke-width: 1.5;
+  --xy-resize-background-color: var(--info);
 }
 
 .tradedag-flow .react-flow__node {
@@ -389,24 +398,138 @@
   box-shadow: none;
 }
 
+.tradedag-flow .react-flow__node.tradedag-group-node {
+  pointer-events: none;
+}
+
 .tradedag-flow .react-flow__handle {
   width: 10px;
   height: 10px;
   border-width: 1.5px;
-  transition: transform 150ms ease, background-color 150ms ease, border-color 150ms ease;
+  border-radius: 9999px;
+  background-color: var(--card);
+  box-shadow: 0 0 0 2px var(--card);
+  transition:
+    transform 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 140ms ease,
+    border-color 140ms ease,
+    box-shadow 140ms ease;
 }
 
-.tradedag-flow .react-flow__handle:hover {
-  transform: scale(1.35);
+.tradedag-flow .react-flow__handle::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 22px;
+  height: 22px;
+  transform: translate(-50%, -50%);
+  border-radius: 9999px;
+}
+
+.tradedag-flow .react-flow__handle-left.connectionindicator:hover,
+.tradedag-flow .react-flow__handle-left.connectingfrom,
+.tradedag-flow .react-flow__handle-left.connectingto {
+  transform: translate(-50%, -50%) scale(1.3);
+}
+
+.tradedag-flow .react-flow__handle-right.connectionindicator:hover,
+.tradedag-flow .react-flow__handle-right.connectingfrom,
+.tradedag-flow .react-flow__handle-right.connectingto {
+  transform: translate(50%, -50%) scale(1.3);
+}
+
+.tradedag-flow .react-flow__handle-top.connectionindicator:hover,
+.tradedag-flow .react-flow__handle-top.connectingfrom,
+.tradedag-flow .react-flow__handle-top.connectingto {
+  transform: translate(-50%, -50%) scale(1.3);
+}
+
+.tradedag-flow .react-flow__handle-bottom.connectionindicator:hover,
+.tradedag-flow .react-flow__handle-bottom.connectingfrom,
+.tradedag-flow .react-flow__handle-bottom.connectingto {
+  transform: translate(-50%, 50%) scale(1.3);
+}
+
+.tradedag-flow .react-flow__handle.connectionindicator:hover,
+.tradedag-flow .react-flow__handle.connectingfrom,
+.tradedag-flow .react-flow__handle.connectingto.valid {
+  border-color: var(--info);
+  background-color: var(--info);
+  box-shadow: 0 0 0 2px var(--card), 0 0 0 5px var(--selection);
+}
+
+.tradedag-flow .react-flow__handle.connectingto:not(.valid) {
+  border-color: var(--destructive);
+  background-color: var(--fail-surface);
+}
+
+.tradedag-flow .react-flow__connection-path {
+  stroke-linecap: round;
+  stroke-dasharray: 5 4;
+}
+
+.tradedag-flow .react-flow__resize-control {
+  pointer-events: auto;
+}
+
+.tradedag-flow .react-flow__resize-control.handle {
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--info);
+  border-radius: 3px;
+  background-color: var(--card);
+  box-shadow: var(--control-shadow);
+}
+
+.tradedag-flow .react-flow__resize-control.handle::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 18px;
+  height: 18px;
+  transform: translate(-50%, -50%);
+}
+
+.tradedag-flow .react-flow__resize-control.line.left::after,
+.tradedag-flow .react-flow__resize-control.line.right::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -4px;
+  width: 8px;
+  height: 100%;
+}
+
+.tradedag-flow .react-flow__resize-control.line.top::after,
+.tradedag-flow .react-flow__resize-control.line.bottom::after {
+  content: "";
+  position: absolute;
+  top: -4px;
+  left: 0;
+  width: 100%;
+  height: 8px;
 }
 
 .tradedag-flow .react-flow__minimap {
+  margin: 0;
   border-radius: 10px;
   border: 1px solid var(--border);
-  box-shadow: var(--control-shadow);
+  background-color: var(--card);
+  box-shadow: var(--popover-shadow);
   overflow: hidden;
 }
 
 .tradedag-flow .react-flow__attribution {
   display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tradedag-flow .react-flow__handle {
+    transition: none;
+  }
+  .tradedag-flow .react-flow__edge.animated path {
+    animation: none;
+  }
 }

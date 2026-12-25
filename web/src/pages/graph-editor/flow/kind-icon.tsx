@@ -21,31 +21,24 @@ import {
 
 import { cn } from "@/lib/utils";
 
-/**
- * 节点类别图标与克制语义底色：
- * - 触发：克制靛蓝（主控强调）
- * - 获取/数据：清透天青/中性
- * - 处理/分流：中性石板 / 琥珀决策
- * - 执行/买卖：A 股红买、天青蓝卖、靛蓝调仓、警示红撤单
- */
 const KIND_VISUAL: Record<string, { icon: LucideIcon; tone: string }> = {
   trigger: { icon: Zap, tone: "bg-primary/12 text-primary" },
-  source: { icon: Database, tone: "bg-sell/10 text-sell-fg" },
-  watchlist: { icon: Bookmark, tone: "bg-sell/10 text-sell-fg" },
-  positions: { icon: Briefcase, tone: "bg-sell/10 text-sell-fg" },
-  open_orders: { icon: Clock, tone: "bg-sell/10 text-sell-fg" },
-  securities: { icon: List, tone: "bg-sell/10 text-sell-fg" },
+  source: { icon: Database, tone: "bg-inset text-muted-foreground" },
+  watchlist: { icon: Bookmark, tone: "bg-inset text-muted-foreground" },
+  positions: { icon: Briefcase, tone: "bg-inset text-muted-foreground" },
+  open_orders: { icon: Clock, tone: "bg-inset text-muted-foreground" },
+  securities: { icon: List, tone: "bg-inset text-muted-foreground" },
   compute: { icon: Calculator, tone: "bg-inset text-foreground" },
-  route: { icon: GitFork, tone: "bg-warn-surface text-warn-fg" },
+  route: { icon: GitFork, tone: "bg-secondary text-foreground" },
   set: { icon: Merge, tone: "bg-inset text-foreground" },
   sort: { icon: ListOrdered, tone: "bg-inset text-foreground" },
   take: { icon: Scissors, tone: "bg-inset text-foreground" },
   watchlist_write: { icon: BookmarkPlus, tone: "bg-inset text-body" },
   buy: { icon: CirclePlus, tone: "bg-buy/12 text-buy-fg" },
   sell: { icon: CircleMinus, tone: "bg-sell/12 text-sell-fg" },
-  rebalance: { icon: CircleEqual, tone: "bg-primary/12 text-info-fg" },
-  trade: { icon: ArrowLeftRight, tone: "bg-inset text-body" },
-  cancel: { icon: CircleX, tone: "bg-fail-surface text-fail-fg" },
+  rebalance: { icon: CircleEqual, tone: "bg-primary/10 text-info-fg" },
+  trade: { icon: ArrowLeftRight, tone: "bg-secondary text-foreground" },
+  cancel: { icon: CircleX, tone: "bg-secondary text-body" },
 };
 
 export function KindIcon({

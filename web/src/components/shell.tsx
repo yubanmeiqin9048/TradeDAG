@@ -253,14 +253,14 @@ export function Shell({
         />
         {!isCollapsed && <span className="truncate">{item.label}</span>}
         {!!count && !isCollapsed && (
-          <span className="ml-auto inline-grid h-[18px] min-w-[20px] place-items-center rounded-full bg-muted px-1.5 font-mono text-2xs font-semibold text-fail-fg">
+          <span className="ml-auto inline-grid h-[18px] min-w-[20px] place-items-center rounded-full border border-warn-border bg-warn-surface px-1.5 font-mono text-2xs font-semibold text-warn-fg">
             {count}
           </span>
         )}
         {!!count && isCollapsed && (
           <span
             aria-hidden
-            className="absolute top-1 right-1 grid h-3.5 min-w-3.5 place-items-center rounded-full bg-destructive px-0.5 font-mono text-[10px] leading-none font-semibold text-destructive-foreground"
+            className="absolute top-1 right-1 grid h-3.5 min-w-3.5 place-items-center rounded-full bg-warn px-0.5 font-mono text-[10px] leading-none font-semibold text-primary-foreground"
           >
             {count > 9 ? "9+" : count}
           </span>

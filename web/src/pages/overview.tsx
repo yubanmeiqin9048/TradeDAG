@@ -37,7 +37,7 @@ import {
   type PositionSortKey,
 } from "@/api/resources";
 import { EnvironmentFilterControl } from "@/components/environment-filter";
-import { EnvironmentPill } from "@/components/environment-pill";
+import { EnvironmentDot, EnvironmentPill } from "@/components/environment-pill";
 import {
   CalendarHeatmapPanel,
   DistributionPanel,
@@ -120,9 +120,9 @@ function pctToneClass(value: string | null | undefined): string {
   return "text-muted-foreground";
 }
 
-function buyStatusBadge(status: OverviewBuyPerformance["status"]): { label: string; tone: "live" | "warn" | "mute" } {
+function buyStatusBadge(status: OverviewBuyPerformance["status"]): { label: string; tone: "live" | "ok" | "mute" } {
   if (status === "open") return { label: "持仓中", tone: "live" };
-  if (status === "partial") return { label: "部分卖出", tone: "warn" };
+  if (status === "partial") return { label: "部分卖出", tone: "ok" };
   return { label: "已清仓", tone: "mute" };
 }
 
@@ -524,7 +524,7 @@ export function OverviewPage() {
                 {filterOptions.units.map((u) => (
                   <SelectItem key={u.id} value={u.id}>
                     <span className="flex min-w-0 items-center gap-1.5">
-                      {u.environment && <StatusDot tone={u.environment === "live" ? "live" : "warn"} />}
+                      {u.environment && <EnvironmentDot environment={u.environment} />}
                       <span className="truncate">{u.name}</span>
                     </span>
                   </SelectItem>

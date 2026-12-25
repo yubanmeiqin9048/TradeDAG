@@ -1,9 +1,39 @@
 /**
- * 全站统一的交易环境视觉与文字标识胶囊，明确区分「实盘」与「模拟」。
+ * 全站统一的交易环境视觉与文字标识原语，通过色彩与实心/空心几何形态明确区分「实盘」与「模拟」。
  */
 import type { TradingEnvironment } from "@/api/resources";
 import { ENVIRONMENT_LABEL, ENVIRONMENT_TRADE_LABEL } from "@/lib/labels";
 import { cn } from "@/lib/utils";
+
+export function EnvironmentDot({
+  environment,
+  authorized = true,
+  size = "sm",
+  className,
+}: {
+  environment: TradingEnvironment;
+  authorized?: boolean;
+  size?: "sm" | "md";
+  className?: string;
+}) {
+  const dotState = !authorized ? "off" : environment;
+  return (
+    <i
+      aria-hidden
+      data-env-dot={dotState}
+      className={cn(
+        "flex-none rounded-full",
+        size === "md" ? "size-2" : "size-1.5",
+        !authorized
+          ? "border-[1.5px] border-faint bg-transparent"
+          : environment === "live"
+            ? "bg-info"
+            : "border-[1.75px] border-sim bg-transparent",
+        className,
+      )}
+    />
+  );
+}
 
 export function EnvironmentPill({
   environment,
@@ -25,10 +55,7 @@ export function EnvironmentPill({
         className,
       )}
     >
-      <i
-        aria-hidden
-        className={cn("size-1.5 rounded-full", environment === "live" ? "bg-info" : "bg-warn")}
-      />
+      <EnvironmentDot environment={environment} />
       {full ? ENVIRONMENT_TRADE_LABEL[environment] : ENVIRONMENT_LABEL[environment]}
     </span>
   );

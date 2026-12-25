@@ -69,10 +69,11 @@ import {
   type UnitTradeTrace,
   type Workflow,
 } from "@/api/resources";
+import { EnvironmentDot, EnvironmentPill } from "@/components/environment-pill";
+import { PeekLink } from "@/components/quick-peek";
 import { SecurityLabel, securityText } from "@/components/security-label";
 import { StatusDot } from "@/components/ui/status-dot";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
-import { EnvironmentPill } from "@/components/environment-pill";
 import { Badge } from "@/components/ui/badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
@@ -104,12 +105,12 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Progress } from "@/components/ui/progress";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Sheet, SheetBody, SheetClose, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
-import { Toggle } from "@/components/ui/toggle-group";
+import { Toggle, ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { isUncertain, useAction, useCommand } from "@/hooks/use-command";
 import { Link, linkOptions, useMatch, useNavigate, useSearch } from "@tanstack/react-router";
@@ -198,6 +199,7 @@ const skipReason = formatSkipReason;
 function TriggerHoverPreview({ summary }: { summary: WorkflowTriggerSummary }) {
   const visibleItems = summary.items.slice(0, 6);
   const hiddenCount = Math.max(0, summary.items.length - visibleItems.length);
+  const hasBlocked = summary.items.some(({ state }) => state.kind === "blocked");
   return (
     <div className="w-[308px] overflow-hidden rounded-md text-left">
       <div className="flex items-start gap-2 border-b border-border-soft bg-inset/60 px-2.5 py-2">
@@ -211,7 +213,12 @@ function TriggerHoverPreview({ summary }: { summary: WorkflowTriggerSummary }) {
             {summary.headline}
           </div>
           {summary.cautionNote && (
-            <div className="mt-0.5 text-[10.5px] leading-snug text-warn-fg">
+            <div
+              className={cn(
+                "mt-0.5 text-[10.5px] leading-snug",
+                hasBlocked ? "text-warn-fg" : "text-muted-foreground",
+              )}
+            >
               另有 {summary.cautionNote}
             </div>
           )}
@@ -263,19 +270,19 @@ function TriggerHoverPreview({ summary }: { summary: WorkflowTriggerSummary }) {
                   <span
                     className={cn(
                       "inline-flex items-center gap-1",
-                      entry.live_authorized ? "font-medium text-popover-foreground" : "text-faint",
+                      entry.live_authorized ? "font-medium text-info-fg" : "text-faint",
                     )}
                   >
-                    <StatusDot tone={entry.live_authorized ? "live" : "mute"} />
+                    <EnvironmentDot environment="live" authorized={entry.live_authorized} />
                     <span>{entry.live_authorized ? "实允" : "实禁"}</span>
                   </span>
                   <span
                     className={cn(
                       "inline-flex items-center gap-1",
-                      entry.simulated_authorized ? "font-medium text-popover-foreground" : "text-faint",
+                      entry.simulated_authorized ? "font-medium text-sim-fg" : "text-faint",
                     )}
                   >
-                    <StatusDot tone={entry.simulated_authorized ? "warn" : "mute"} />
+                    <EnvironmentDot environment="simulated" authorized={entry.simulated_authorized} />
                     <span>{entry.simulated_authorized ? "模允" : "模禁"}</span>
                   </span>
                   {entry.skip_count > 0 && (
@@ -320,12 +327,19 @@ function blockingTarget(id: string, plan: boolean) {
     : linkOptions({ to: "/execution/orders/$orderId", params: { orderId: id } });
 }
 
-function submissionState(entries: EntryOverview[], environment: TradingEnvironment): [string, Tone] {
+type SubmissionScopeLevel = "none" | "partial" | "all";
+
+function submissionState(
+  entries: EntryOverview[],
+  environment: TradingEnvironment,
+): { label: string; level: SubmissionScopeLevel; authorized: boolean } {
   const allowed = entries.filter((entry) =>
     environment === "live" ? entry.live_authorized : entry.simulated_authorized,
   ).length;
-  if (!allowed) return ["全禁止", "mute"];
-  return allowed === entries.length ? ["全允许", "ok"] : ["部分允许", "warn"];
+  if (!allowed) return { label: "全禁止", level: "none", authorized: false };
+  return allowed === entries.length
+    ? { label: "全允许", level: "all", authorized: true }
+    : { label: "部分允许", level: "partial", authorized: true };
 }
 
 function resolveEntryLabel(
@@ -668,18 +682,19 @@ function StudioWorkflowSwitcher({
     >
       <PopoverTrigger
         aria-label={`切换工作流，当前：${current.name}`}
-        className="inline-flex h-8 max-w-[240px] cursor-pointer items-center gap-2 rounded-lg border border-transparent px-2 text-left transition-colors hover:border-border-soft hover:bg-inset/70 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+        className="inline-flex h-8 max-w-[168px] cursor-pointer items-center gap-2 rounded-lg border border-transparent px-2 text-left transition-colors hover:border-border-soft hover:bg-inset/70 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring sm:max-w-[220px] xl:max-w-[264px]"
       >
         <StatusDot tone={schedTone} pulse={schedTone === "live"} />
         <span className="truncate text-[13px] font-semibold text-foreground">{current.name}</span>
         <span className="hidden flex-none text-2xs text-faint sm:inline">{schedLabel}</span>
         <ChevronDown aria-hidden className="size-3.5 flex-none text-faint" />
       </PopoverTrigger>
-      <PopoverContent align="start" sideOffset={6} className="w-[296px] overflow-hidden p-0">
+      <PopoverContent align="start" sideOffset={6} className="w-[304px] overflow-hidden p-0">
         <div className="flex items-center gap-2 border-b border-border-soft bg-inset/50 px-3 py-2">
           <Search aria-hidden className="size-3.5 flex-none text-faint" />
           <input
             type="text"
+            autoFocus
             aria-label="搜索工作流"
             placeholder="快速切换工作流…"
             value={query}
@@ -713,11 +728,16 @@ function StudioWorkflowSwitcher({
                   }}
                   className={cn(
                     "flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors",
-                    on ? "bg-inset font-medium text-foreground" : "text-body hover:bg-overlay/[.04]",
+                    on ? "bg-inset font-medium text-foreground" : "text-body hover:bg-accent/60",
                   )}
                 >
                   <StatusDot tone={sTone} />
                   <span className="min-w-0 flex-1 truncate">{w.name}</span>
+                  {w.has_draft && !w.archived && (
+                    <Badge tone="draft" className="h-4 flex-none px-1 text-[10px]">
+                      草稿
+                    </Badge>
+                  )}
                   <span className="flex-none text-2xs text-faint">{sLabel}</span>
                   {on && <Check aria-hidden className="size-3.5 flex-none text-primary" />}
                 </button>
@@ -788,6 +808,8 @@ function WorkflowStudio({
     "archive" | { kind: "authorize"; environment: TradingEnvironment; entry?: EntryOverview }
   >();
   const [entryFilter, setEntryFilter] = useState<string>();
+  const [runStatusFilter, setRunStatusFilter] = useState<"all" | "running" | "attention">("all");
+  const [runQuery, setRunQuery] = useState("");
   const [entriesSheetOpen, setEntriesSheetOpen] = useState(false);
   const [skipInspectorEntryId, setSkipInspectorEntryId] = useState<string>();
 
@@ -850,20 +872,42 @@ function WorkflowStudio({
   const hasSimAllowed = entryList.some((entry) => entry.simulated_authorized);
   const hasSimBlocked = entryList.some((entry) => !entry.simulated_authorized);
   const permissionKnown = !!entries.data && !entries.error;
-  const [liveSubmission, liveSubmissionTone] = permissionKnown
+  const liveSubmission = permissionKnown
     ? submissionState(entryList, "live")
-    : ([entries.error ? "读取失败" : "读取中…", "mute"] as const);
-  const [simSubmission, simSubmissionTone] = permissionKnown
+    : { label: entries.error ? "读取失败" : "读取中…", level: "none" as const, authorized: false };
+  const simSubmission = permissionKnown
     ? submissionState(entryList, "simulated")
-    : ([entries.error ? "读取失败" : "读取中…", "mute"] as const);
+    : { label: entries.error ? "读取失败" : "读取中…", level: "none" as const, authorized: false };
   const canChangeSubmission = permissionKnown && !authorization.pending;
   const confirmAuth = typeof confirmState === "object" ? confirmState : undefined;
   const entryNamesById = new Map(entries.data?.items.map((e) => [e.entry_id, e.name]));
-  const shownRuns = entryFilter ? runList.filter((r) => r.entry_id === entryFilter) : runList;
+  const resolvedDeepRun = resolveDeepLinkedRun(runId, listedRun, fetchedRun, id);
+  const baseRuns =
+    resolvedDeepRun && !runList.some((r) => r.run_id === resolvedDeepRun.run_id)
+      ? [resolvedDeepRun, ...runList]
+      : runList;
+  const entryFilteredRuns = entryFilter ? baseRuns.filter((r) => r.entry_id === entryFilter) : baseRuns;
+  const runningRunsCount = entryFilteredRuns.filter((r) => r.status === "running").length;
+  const isAttentionRun = (r: Run) =>
+    r.status === "failed" || r.status === "timed_out" || r.status === "partial" || r.status === "interrupted";
+  const attentionRunsCount = entryFilteredRuns.filter(isAttentionRun).length;
+  const runNeedle = runQuery.trim().toLowerCase();
+  const shownRuns = entryFilteredRuns.filter((r) => {
+    if (runStatusFilter === "running" && r.status !== "running") return false;
+    if (runStatusFilter === "attention" && !isAttentionRun(r)) return false;
+    if (!runNeedle) return true;
+    const entryName = entryNamesById.get(r.entry_id) ?? r.entry_id;
+    return (
+      r.run_id.toLowerCase().includes(runNeedle) ||
+      shortId(r.run_id, "#").toLowerCase().includes(runNeedle) ||
+      entryName.toLowerCase().includes(runNeedle) ||
+      r.entry_id.toLowerCase().includes(runNeedle)
+    );
+  });
   const hasEntryFilter = (entries.data?.total ?? 0) > 1 || Boolean(entryFilter);
   const orphanFilter = entryFilter && !entryList.some((e) => e.entry_id === entryFilter) ? entryFilter : undefined;
+  const hasActiveRunFilters = Boolean(entryFilter || runStatusFilter !== "all" || runNeedle);
 
-  const resolvedDeepRun = resolveDeepLinkedRun(runId, listedRun, fetchedRun, id);
   const activeRun = runId ? resolvedDeepRun : shownRuns[0];
 
   const runAction = async (a: "archive" | "restore" | "pause" | "resume") => {
@@ -912,14 +956,24 @@ function WorkflowStudio({
 
   const permissionSummary = (
     <>
-      <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-        <StatusDot tone={liveSubmissionTone} />
-        <span>实盘：{liveSubmission}</span>
+      <span
+        className={cn(
+          "inline-flex items-center gap-1.5 whitespace-nowrap",
+          liveSubmission.authorized ? "font-medium text-info-fg" : "text-muted-foreground",
+        )}
+      >
+        <EnvironmentDot environment="live" authorized={liveSubmission.authorized} />
+        <span>实盘：{liveSubmission.label}</span>
       </span>
       <span aria-hidden className="h-3 w-px flex-none bg-border-soft" />
-      <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-        <StatusDot tone={simSubmissionTone} />
-        <span>模拟：{simSubmission}</span>
+      <span
+        className={cn(
+          "inline-flex items-center gap-1.5 whitespace-nowrap",
+          simSubmission.authorized ? "font-medium text-sim-fg" : "text-muted-foreground",
+        )}
+      >
+        <EnvironmentDot environment="simulated" authorized={simSubmission.authorized} />
+        <span>模拟：{simSubmission.label}</span>
       </span>
     </>
   );
@@ -944,6 +998,18 @@ function WorkflowStudio({
         onSelect={onSelectWorkflow}
         onCreate={onCreateWorkflow}
       />
+      <Tip content={`当前已发布修订：${wf.revision_id}`}>
+        <span className="hidden flex-none rounded border border-border-soft bg-inset/65 px-1.5 py-0.5 font-mono text-2xs text-muted-foreground tabular-nums xl:inline-flex">
+          {shortId(wf.revision_id, "r-")}
+        </span>
+      </Tip>
+      {tab === "runs" && wf.has_draft && !wf.archived && (
+        <Tip content="编排画布中有尚未发布的草稿；正式运行仍使用已发布修订">
+          <Badge tone="draft" className="hidden flex-none lg:inline-flex">
+            草稿未发布
+          </Badge>
+        </Tip>
+      )}
       {wf.archived && <Badge tone="mute">已归档</Badge>}
     </div>
   );
@@ -954,6 +1020,14 @@ function WorkflowStudio({
     <div
       role="tablist"
       aria-label="工作室视图"
+      onKeyDown={(e) => {
+        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+        e.preventDefault();
+        const nextTab = tab === "orchestrate" ? "runs" : "orchestrate";
+        switchTab(nextTab);
+        const tabs = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+        tabs[nextTab === "orchestrate" ? 0 : 1]?.focus();
+      }}
       className="inline-flex items-center gap-0.5 rounded-lg border border-border-soft/80 bg-inset p-0.5"
     >
       <button
@@ -1085,7 +1159,7 @@ function WorkflowStudio({
     <>
       {wf.paused && !wf.archived && (
         <Banner
-          tone="warn"
+          tone="mute"
           action={
             <Button size="sm" variant="secondary" className="h-6 border-border-soft text-body hover:bg-accent" disabled={action.pending} onClick={() => runAction("resume")}>
               <Play />
@@ -1116,11 +1190,16 @@ function WorkflowStudio({
   const dialogs = (
     <>
       <Sheet open={entriesSheetOpen} onOpenChange={setEntriesSheetOpen} side="right">
-        <SheetContent className="flex w-[min(440px,94vw)] flex-col overflow-hidden p-0">
-          <SheetHeader className="flex-none border-b border-border-soft bg-inset/50 px-4 py-3">
-            <SheetTitle className="text-sm font-semibold">触发入口与执行许可</SheetTitle>
+        <SheetContent className="flex w-[min(448px,94vw)] flex-col overflow-hidden p-0">
+          <SheetHeader className="flex-none border-b border-border-soft bg-card px-4 py-3">
+            <div className="flex items-center gap-2 pr-7">
+              <SheetTitle className="text-sm font-semibold">触发入口与执行许可</SheetTitle>
+              <span className="rounded border border-border-soft bg-inset/65 px-1.5 py-0.5 font-mono text-2xs text-muted-foreground tabular-nums">
+                {shortId(wf.revision_id, "r-")}
+              </span>
+            </div>
             <SheetDescription className="text-2xs">
-              按入口单独控制暂停、立即运行与实盘/模拟提交许可；正式运行使用已发布修订。
+              按入口独立控制调度启停、手动运行与实盘/模拟交易许可；正式运行使用已发布修订。
             </SheetDescription>
           </SheetHeader>
           <SheetBody className="flex min-h-0 flex-1 flex-col overflow-hidden p-0">
@@ -1151,9 +1230,14 @@ function WorkflowStudio({
               }}
               onNavigateRun={(targetRunId) => {
                 setEntriesSheetOpen(false);
+                setRunStatusFilter("all");
+                setRunQuery("");
                 go(id, targetRunId);
               }}
               onRun={(run) => {
+                if (entryFilter && entryFilter !== run.entry_id) setEntryFilter(undefined);
+                setRunStatusFilter("all");
+                setRunQuery("");
                 void runs.refetch();
                 setEntriesSheetOpen(false);
                 go(id, run.run_id);
@@ -1357,7 +1441,7 @@ function WorkflowStudio({
                         {entryList.map((e) => (
                           <SelectItem key={e.entry_id} value={e.entry_id}>
                             <span className="flex min-w-0 items-center gap-1.5">
-                              <StatusDot tone={e.paused ? "warn" : "ok"} />
+                              <StatusDot tone={e.paused ? "mute" : "ok"} />
                               <span className="truncate">{e.name}</span>
                             </span>
                           </SelectItem>
@@ -1382,12 +1466,79 @@ function WorkflowStudio({
             {runs.isPending && !runs.data ? (
               <div className="space-y-2 p-3">
                 <Skeleton className="h-5 w-16" />
-                <Skeleton className="h-11 w-full rounded-lg" />
-                <Skeleton className="h-11 w-full rounded-lg" />
-                <Skeleton className="h-11 w-full rounded-lg" />
+                <Skeleton className="h-12 w-full rounded-lg" />
+                <Skeleton className="h-12 w-full rounded-lg" />
+                <Skeleton className="h-12 w-full rounded-lg" />
               </div>
             ) : (
               <>
+                {baseRuns.length > 0 && (
+                  <div className="flex flex-none flex-col gap-1.5 border-b border-border-soft bg-inset/35 px-2.5 py-1.5">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <ToggleGroup
+                        value={[runStatusFilter]}
+                        onValueChange={(next) => {
+                          const v = next[0] as "all" | "running" | "attention" | undefined;
+                          if (v) setRunStatusFilter(v);
+                        }}
+                        aria-label="按状态筛选轮次"
+                        className="w-full"
+                      >
+                        <ToggleGroupItem value="all" className="h-6 flex-1 px-2 text-[11px]">
+                          <span>全部</span>
+                          <span className="font-mono text-[10px] text-faint tabular-nums">
+                            {entryFilteredRuns.length}
+                          </span>
+                        </ToggleGroupItem>
+                        {(runningRunsCount > 0 || runStatusFilter === "running") && (
+                          <ToggleGroupItem value="running" className="h-6 flex-1 px-2 text-[11px]">
+                            <StatusDot tone="live" pulse={runningRunsCount > 0} />
+                            <span>运行中</span>
+                            <span className="font-mono text-[10px] text-faint tabular-nums">
+                              {runningRunsCount}
+                            </span>
+                          </ToggleGroupItem>
+                        )}
+                        <ToggleGroupItem value="attention" className="h-6 flex-1 px-2 text-[11px]">
+                          <span>异常</span>
+                          <span
+                            className={cn(
+                              "font-mono text-[10px] tabular-nums",
+                              attentionRunsCount > 0 ? "font-semibold text-warn-fg" : "text-faint",
+                            )}
+                          >
+                            {attentionRunsCount}
+                          </span>
+                        </ToggleGroupItem>
+                      </ToggleGroup>
+                    </div>
+                    {(entryFilteredRuns.length >= 6 || Boolean(runQuery)) && (
+                      <div className="relative">
+                        <Search
+                          aria-hidden
+                          className="pointer-events-none absolute top-1/2 left-2 size-3 -translate-y-1/2 text-faint"
+                        />
+                        <Input
+                          aria-label="搜索轮次记录"
+                          placeholder="搜轮次号或入口…"
+                          value={runQuery}
+                          onChange={(e) => setRunQuery(e.target.value)}
+                          className="h-6.5 bg-card pr-6 pl-6.5 text-2xs shadow-none"
+                        />
+                        {runQuery && (
+                          <button
+                            type="button"
+                            aria-label="清空轮次搜索"
+                            onClick={() => setRunQuery("")}
+                            className="absolute top-1/2 right-1.5 grid size-4 -translate-y-1/2 place-items-center rounded text-faint hover:text-foreground"
+                          >
+                            <X className="size-3" />
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
                 <RunList
                   runs={shownRuns}
                   currentId={activeRun?.run_id}
@@ -1401,11 +1552,27 @@ function WorkflowStudio({
                 <PollStatus
                   poll={{ error: runs.error, loading: runs.isPending }}
                   compact
-                  empty={entryFilter && runList.length ? "该入口暂无记录" : "尚无运行轮次"}
+                  empty={hasActiveRunFilters && baseRuns.length ? "无匹配轮次" : "尚无运行轮次"}
                   emptyHint={
-                    entryFilter && runList.length
-                      ? "当前筛选入口暂无执行记录"
+                    hasActiveRunFilters && baseRuns.length
+                      ? "当前筛选条件下暂无执行记录"
                       : "点击右上角「触发入口」立即运行第一轮"
+                  }
+                  emptyAction={
+                    hasActiveRunFilters && baseRuns.length ? (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        className="h-6 px-2 text-2xs"
+                        onClick={() => {
+                          setEntryFilter(undefined);
+                          setRunStatusFilter("all");
+                          setRunQuery("");
+                        }}
+                      >
+                        重置筛选
+                      </Button>
+                    ) : undefined
                   }
                   count={shownRuns.length}
                 />
@@ -1539,7 +1706,7 @@ function EntryEventHistory({
     else go(id, targetRunId);
   };
   return (
-    <div className="rounded-md border bg-inset/70 text-2xs" data-testid="entry-event-history">
+    <div className="rounded-lg border border-border-soft/80 bg-inset/55 text-2xs" data-testid="entry-event-history">
       {events.isPending && !events.data ? (
         <div className="space-y-1.5 p-2.5">
           <Skeleton className="h-5 w-full" />
@@ -1618,7 +1785,7 @@ function SkipHistory({
     else go(id, targetRunId);
   };
   return (
-    <div className="rounded-md border bg-inset/70 text-2xs">
+    <div className="rounded-lg border border-border-soft/80 bg-inset/55 text-2xs">
       {history.isPending && !history.data ? (
         <div className="space-y-1.5 p-2.5">
           <Skeleton className="h-5 w-full" />
@@ -1732,57 +1899,6 @@ function EntriesSheetPanel({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-card">
-      {!skipEntry && !wf.archived && entryList.length > 0 && (
-        <div className="flex flex-none items-center justify-between gap-2 border-b border-border-soft bg-inset/40 px-3 py-2">
-          <div className="flex min-w-0 items-center gap-2 text-2xs text-body">
-            {permissionSummary}
-          </div>
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  aria-label="批量提交许可"
-                  disabled={!canChangeSubmission}
-                  className="h-6 flex-none gap-1 px-2 text-2xs"
-                >
-                  <span>批量许可</span>
-                  <ChevronDown aria-hidden className="size-3 text-faint" />
-                </Button>
-              }
-            />
-            <DropdownMenuContent align="end">
-              {hasLiveBlocked && (
-                <DropdownMenuItem onClick={() => onBatchAuthorize("live", true)}>
-                  <ShieldCheck />
-                  全部允许实盘提交
-                </DropdownMenuItem>
-              )}
-              {hasLiveAllowed && (
-                <DropdownMenuItem onClick={() => onBatchAuthorize("live", false)}>
-                  <ShieldOff />
-                  全部禁止实盘提交
-                </DropdownMenuItem>
-              )}
-              <DropdownMenuSeparator />
-              {hasSimBlocked && (
-                <DropdownMenuItem onClick={() => onBatchAuthorize("simulated", true)}>
-                  <ShieldCheck />
-                  全部允许模拟提交
-                </DropdownMenuItem>
-              )}
-              {hasSimAllowed && (
-                <DropdownMenuItem onClick={() => onBatchAuthorize("simulated", false)}>
-                  <ShieldOff />
-                  全部禁止模拟提交
-                </DropdownMenuItem>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      )}
-
       {skipEntry ? (
         <section aria-label={`跳过记录 · ${skipEntry.name}`} className="flex min-h-0 flex-1 flex-col bg-card">
           <div className="flex flex-none items-center gap-2 border-b border-border-soft px-3 py-2">
@@ -1808,22 +1924,76 @@ function EntriesSheetPanel({
         </section>
       ) : (
         <section aria-label="触发入口" className="flex min-h-0 flex-1 flex-col bg-card">
-          <PanelHeader
-            title="触发入口"
-            count={entries.data?.total}
-            aside={
-              summaryParts.length > 0 ? (
-                <span
-                  className={cn(
-                    "truncate text-2xs font-normal",
-                    runningCount > 0 ? "text-foreground" : "text-faint",
-                  )}
-                >
-                  {summaryParts.join(" · ")}
-                </span>
-              ) : undefined
-            }
-          />
+          <header className="flex flex-none flex-col gap-2 border-b border-border-soft bg-inset/45 px-3.5 py-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <h2 className="flex-none text-xs font-semibold text-body">触发入口</h2>
+                {entries.data?.total !== undefined && entries.data.total !== 0 && (
+                  <CountBadge value={entries.data.total} />
+                )}
+                {summaryParts.length > 0 && (
+                  <span
+                    className={cn(
+                      "truncate text-2xs font-normal",
+                      runningCount > 0 ? "text-foreground" : "text-faint",
+                    )}
+                  >
+                    {summaryParts.join(" · ")}
+                  </span>
+                )}
+              </div>
+              {!wf.archived && entryList.length > 0 && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        aria-label="批量提交许可"
+                        disabled={!canChangeSubmission}
+                        className="h-6 flex-none gap-1 px-2 text-2xs"
+                      >
+                        <span>批量许可</span>
+                        <ChevronDown aria-hidden className="size-3 text-faint" />
+                      </Button>
+                    }
+                  />
+                  <DropdownMenuContent align="end">
+                    {hasLiveBlocked && (
+                      <DropdownMenuItem onClick={() => onBatchAuthorize("live", true)}>
+                        <ShieldCheck />
+                        全部允许实盘提交
+                      </DropdownMenuItem>
+                    )}
+                    {hasLiveAllowed && (
+                      <DropdownMenuItem onClick={() => onBatchAuthorize("live", false)}>
+                        <ShieldOff />
+                        全部禁止实盘提交
+                      </DropdownMenuItem>
+                    )}
+                    <DropdownMenuSeparator />
+                    {hasSimBlocked && (
+                      <DropdownMenuItem onClick={() => onBatchAuthorize("simulated", true)}>
+                        <ShieldCheck />
+                        全部允许模拟提交
+                      </DropdownMenuItem>
+                    )}
+                    {hasSimAllowed && (
+                      <DropdownMenuItem onClick={() => onBatchAuthorize("simulated", false)}>
+                        <ShieldOff />
+                        全部禁止模拟提交
+                      </DropdownMenuItem>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+            </div>
+            {!wf.archived && entryList.length > 0 && (
+              <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-md border border-border-soft bg-card/85 px-2.5 py-1.5 text-2xs">
+                {permissionSummary}
+              </div>
+            )}
+          </header>
           {entries.isPending && !entries.data ? (
             <div className="space-y-2 p-3">
               <Skeleton className="h-16 w-full rounded-md" />
@@ -1955,6 +2125,17 @@ function EntryRow({
   const isEventEntry = entry.schedule.mode === "watchlist_event" || entry.schedule.mode === "order_event";
   const canRun = !isEventEntry && !trigger.pending && (!!original || (!wf.archived && !entry.paused));
   const scheduleLabel = scheduleText(entry.schedule);
+  const entryState = describeEntryState(entry, {
+    workflowPaused: wf.paused,
+    workflowArchived: wf.archived,
+  });
+  const runDisabledReason = isEventEntry
+    ? "事件触发入口由股票池变化或委托事件驱动，请在编排页使用事件样本试运行"
+    : wf.archived
+      ? "工作流已归档，恢复后方可运行"
+      : entry.paused && !original
+        ? "该入口已暂停，请先点击右下角「恢复入口」"
+        : undefined;
 
   return (
     <section
@@ -1962,35 +2143,54 @@ function EntryRow({
       aria-label={entry.name}
       data-focused={focused ? "true" : undefined}
       className={cn(
-        "px-3 py-2 transition-colors hover:bg-inset/45",
+        "px-3.5 py-2.5 transition-colors hover:bg-inset/45",
         focused && "bg-inset/80 ring-1 ring-inset ring-ring/35",
       )}
     >
       <Collapsible>
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-1.5">
-            <StatusDot tone={entry.paused ? "warn" : "ok"} />
+            <StatusDot tone={entryState.tone} pulse={entryState.pulse} />
             <Tip content={entry.name}>
               <strong className="min-w-0 truncate text-xs font-semibold text-foreground">{entry.name}</strong>
             </Tip>
-            {entry.paused && <span className="flex-none text-2xs text-body">已暂停</span>}
+            {entryState.kind === "running" ? (
+              <Badge tone="live" className="h-4 flex-none px-1.5 text-[10px]">
+                运行中
+              </Badge>
+            ) : entryState.kind === "paused" ? (
+              <Badge tone="mute" className="h-4 flex-none px-1.5 text-[10px]">
+                已暂停
+              </Badge>
+            ) : entryState.kind === "blocked" ? (
+              <Badge tone="warn" className="h-4 flex-none px-1.5 text-[10px]">
+                受阻
+              </Badge>
+            ) : (
+              <span className="flex-none text-2xs text-faint">{entryState.statusLabel}</span>
+            )}
           </div>
-          <Button
-            size="sm"
-            variant="secondary"
-            className="h-6 flex-none px-2 text-2xs"
-            disabled={!canRun}
-            onClick={async () => {
-              const run = await trigger.run();
-              if (run) {
-                toast.success("已发起手动运行", `${entry.name} · 轮次 ${shortId(run.run_id, "#")}`);
-                onRun(run);
-              }
-            }}
-          >
-            <Play className={cn(canRun && "text-foreground")} />
-            {trigger.pending ? "请求中…" : original ? "按原身份重试" : "立即运行"}
-          </Button>
+          <Tip content={runDisabledReason}>
+            <span className="inline-flex flex-none">
+              <Button
+                size="sm"
+                variant="secondary"
+                className="h-6 flex-none px-2 text-2xs"
+                disabled={!canRun}
+                pending={trigger.pending}
+                onClick={async () => {
+                  const run = await trigger.run();
+                  if (run) {
+                    toast.success("已发起手动运行", `${entry.name} · 轮次 ${shortId(run.run_id, "#")}`);
+                    onRun(run);
+                  }
+                }}
+              >
+                {!trigger.pending && <Play className={cn(canRun && "text-foreground")} />}
+                {trigger.pending ? "请求中…" : original ? "按原身份重试" : "立即运行"}
+              </Button>
+            </span>
+          </Tip>
         </div>
 
         <div className="mt-1 space-y-0.5 pl-3 text-2xs leading-snug text-muted-foreground">
@@ -2057,8 +2257,8 @@ function EntryRow({
           )}
         </div>
 
-        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 pl-3">
-          <div className="flex flex-wrap items-center gap-3">
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 pl-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <div className="flex items-center gap-1.5">
               <Switch
                 size="sm"
@@ -2069,11 +2269,14 @@ function EntryRow({
               />
               <span
                 className={cn(
-                  "text-2xs font-medium",
-                  entry.live_authorized ? "text-foreground" : "text-faint",
+                  "inline-flex h-5 shrink-0 items-center gap-1 rounded-md border px-1.5 text-2xs font-medium whitespace-nowrap transition-colors",
+                  entry.live_authorized
+                    ? "border-primary/35 bg-primary/[0.08] text-info-fg"
+                    : "border-border-soft bg-inset/60 text-muted-foreground",
                 )}
               >
-                {entry.live_authorized ? "实盘允许" : "实盘禁止"}
+                <EnvironmentDot environment="live" authorized={entry.live_authorized} />
+                <span>实盘：{entry.live_authorized ? "允许" : "禁止"}</span>
               </span>
             </div>
             <div className="flex items-center gap-1.5">
@@ -2086,11 +2289,14 @@ function EntryRow({
               />
               <span
                 className={cn(
-                  "text-2xs font-medium",
-                  entry.simulated_authorized ? "text-foreground" : "text-faint",
+                  "inline-flex h-5 shrink-0 items-center gap-1 rounded-md border px-1.5 text-2xs font-medium whitespace-nowrap transition-colors",
+                  entry.simulated_authorized
+                    ? "border-sim-border bg-sim-surface text-sim-fg"
+                    : "border-border-soft bg-inset/60 text-muted-foreground",
                 )}
               >
-                {entry.simulated_authorized ? "模拟允许" : "模拟禁止"}
+                <EnvironmentDot environment="simulated" authorized={entry.simulated_authorized} />
+                <span>模拟：{entry.simulated_authorized ? "允许" : "禁止"}</span>
               </span>
             </div>
           </div>
@@ -2099,6 +2305,7 @@ function EntryRow({
             variant="ghost"
             className="h-6 px-1.5 text-2xs text-muted-foreground hover:text-foreground"
             disabled={wf.archived || action.pending}
+            pending={action.pending}
             onClick={async () => {
               const next = entry.paused ? "resume" : "pause";
               if (await action.run(id, entry.entry_id, next)) {
@@ -2107,7 +2314,7 @@ function EntryRow({
               }
             }}
           >
-            {entry.paused ? <Play /> : <Pause />}
+            {!action.pending && (entry.paused ? <Play /> : <Pause />)}
             {entry.paused ? "恢复入口" : "暂停入口"}
           </Button>
         </div>
@@ -2871,6 +3078,12 @@ function duration(run: Run): string {
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s`;
 }
 
+function runTriggerModeLabel(run: Run): string {
+  if (run.event_id) return "事件";
+  if (run.scheduled_at) return "定时";
+  return "手动";
+}
+
 function RunList({
   runs,
   currentId,
@@ -2885,6 +3098,7 @@ function RunList({
   entryNames: Map<string, string>;
   onSelect: (runId: string) => void;
 }) {
+  const listRef = useRef<HTMLDivElement>(null);
   const groups: { day: string; runs: Run[] }[] = [];
   for (const r of runs) {
     const day = dayLabel(r.started_at);
@@ -2892,13 +3106,31 @@ function RunList({
     if (last?.day === day) last.runs.push(r);
     else groups.push({ day, runs: [r] });
   }
+
+  const moveByKey = (runId: string, key: string): boolean => {
+    const idx = runs.findIndex((item) => item.run_id === runId);
+    if (idx < 0) return false;
+    let nextIdx = -1;
+    if (key === "ArrowDown") nextIdx = Math.min(runs.length - 1, idx + 1);
+    else if (key === "ArrowUp") nextIdx = Math.max(0, idx - 1);
+    else if (key === "Home") nextIdx = 0;
+    else if (key === "End") nextIdx = runs.length - 1;
+    if (nextIdx < 0 || nextIdx === idx) return nextIdx === idx;
+    const target = runs[nextIdx];
+    if (!target) return false;
+    onSelect(target.run_id);
+    const buttons = listRef.current?.querySelectorAll<HTMLButtonElement>("[data-run-item-id]");
+    buttons?.[nextIdx]?.focus();
+    return true;
+  };
+
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto">
+    <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto">
       {groups.map((g) => (
         <section key={g.day}>
           <h3 className="sticky top-0 z-10 flex items-center justify-between border-b border-border-soft bg-background/95 px-3.5 py-1 text-2xs font-medium text-faint backdrop-blur-[2px]">
             {g.day}
-            <span className="font-mono font-normal">{g.runs.length}</span>
+            <span className="font-mono font-normal tabular-nums">{g.runs.length}</span>
           </h3>
           <ul className="relative p-1.5">
             <span aria-hidden className="pointer-events-none absolute top-4 bottom-4 left-[17px] w-px bg-border-soft" />
@@ -2908,16 +3140,26 @@ function RunList({
               const current = r.revision_id === revisionId;
               const entryLabel = resolveEntryLabel(entryNames, r.entry_id);
               const calmStatus = r.status === "succeeded";
+              const triggerMode = runTriggerModeLabel(r);
               return (
                 <li key={r.run_id} className="relative">
-                  <Tip side="left" content={`入口 ${r.entry_id} · ${current ? "当前修订" : "旧修订"} ${r.revision_id}${on ? " · 再次点击取消选择" : ""}`}>
+                  <Tip
+                    side="left"
+                    content={`入口 ${entryLabel.label}（${triggerMode}触发）· 轮次 ${r.run_id} · ${current ? "当前修订" : "历史修订"} ${r.revision_id} · ↑/↓ 切换轮次`}
+                  >
                     <button
                       type="button"
+                      data-run-item-id={r.run_id}
                       onClick={() => onSelect(r.run_id)}
+                      onKeyDown={(e) => {
+                        if (moveByKey(r.run_id, e.key)) {
+                          e.preventDefault();
+                        }
+                      }}
                       aria-current={on || undefined}
                       className={cn(
                         "relative flex w-full items-center gap-2 rounded-lg py-2 pr-2.5 pl-6 text-left transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                        on && "bg-card shadow-control ring-1 ring-border/80 ring-inset",
+                        on && "bg-inset font-medium shadow-control ring-1 ring-border/85 ring-inset dark:bg-accent/80",
                       )}
                     >
                       <StatusDot
@@ -2925,34 +3167,49 @@ function RunList({
                         pulse={tone === "live"}
                         className={cn(
                           "absolute top-1/2 left-[8px] -translate-y-1/2 ring-2",
-                          on ? "ring-card" : "ring-background",
+                          on ? "ring-inset dark:ring-accent" : "ring-card",
                         )}
                       />
                       <span className="min-w-0 flex-1">
-                        <span className="flex items-baseline gap-1.5">
-                          <span className="font-mono text-xs font-medium text-foreground tabular-nums">
-                            {beijingTime(r.started_at)}
+                        <span className="flex items-center justify-between gap-1.5">
+                          <span className="flex min-w-0 items-baseline gap-1.5">
+                            <span className="font-mono text-xs font-semibold text-foreground tabular-nums">
+                              {beijingTime(r.started_at)}
+                            </span>
+                            <span className="flex-none text-[10.5px] text-muted-foreground">
+                              {triggerMode}
+                            </span>
+                            <span className="font-mono text-2xs text-faint tabular-nums">
+                              {duration(r)}
+                            </span>
                           </span>
-                          <span className="font-mono text-2xs text-faint tabular-nums">{duration(r)}</span>
+                          {calmStatus ? (
+                            <span className="flex-none text-2xs text-faint">{label}</span>
+                          ) : (
+                            <Badge tone={tone} className="h-4.5 flex-none px-1.5 text-[10px]">
+                              {label}
+                            </Badge>
+                          )}
                         </span>
                         <span className="mt-0.5 flex items-center gap-1.5 text-2xs">
-                          <span className={cn("truncate", entryLabel.resolved ? "text-muted-foreground" : "font-mono text-faint")}>
+                          <span
+                            className={cn(
+                              "min-w-0 flex-1 truncate",
+                              entryLabel.resolved ? "text-body" : "font-mono text-muted-foreground",
+                            )}
+                          >
                             {entryLabel.label}
                           </span>
+                          <span className="flex-none font-mono text-[10px] text-faint tabular-nums">
+                            {shortId(r.run_id, "#")}
+                          </span>
                           {!current && (
-                            <span className="flex-none font-mono text-2xs text-faint">
-                              {shortId(r.revision_id, "r-")}
+                            <span className="flex-none rounded border border-border-soft bg-card px-1 py-px font-mono text-[10px] text-muted-foreground tabular-nums">
+                              旧 {shortId(r.revision_id, "r-")}
                             </span>
                           )}
                         </span>
                       </span>
-                      {calmStatus ? (
-                        <span className="flex-none text-2xs text-faint">{label}</span>
-                      ) : (
-                        <Badge tone={tone} dot={tone === "live"} className="flex-none">
-                          {label}
-                        </Badge>
-                      )}
                     </button>
                   </Tip>
                 </li>
@@ -3137,7 +3394,15 @@ export function RunDetail({
         const { items: [batch] } = await api.batches({ run_id: run.run_id, limit: 1 }, signal);
         const plansByNode = new Map<string, Plan[]>();
         const skipsByNode = new Map<string, NodeSkip[]>();
-        if (!batch) return { plansByNode, skipsByNode };
+        if (!batch) {
+          return {
+            batch: null as Batch | null,
+            allPlans: [] as Plan[],
+            allSkips: [] as NodeSkip[],
+            plansByNode,
+            skipsByNode,
+          };
+        }
         const intents = new Map(batch.intents.map((intent) => [intent.intent_id, intent]));
         const [plans, skips] = await Promise.all([
           allPages((offset) => api.plans({ batch_id: batch.batch_id, offset, limit: 200 }, signal)),
@@ -3151,14 +3416,23 @@ export function RunDetail({
             plansByNode.set(nodeId, group);
           }
         }
+        const allSkips: NodeSkip[] = [];
         for (const skip of skips.items) {
           const intent = intents.get(skip.intent_id);
           if (!intent) continue;
+          const enriched: NodeSkip = { ...skip, position: intent.position, environment: intent.environment };
+          allSkips.push(enriched);
           const group = skipsByNode.get(intent.node_id) ?? [];
-          group.push({ ...skip, position: intent.position, environment: intent.environment });
+          group.push(enriched);
           skipsByNode.set(intent.node_id, group);
         }
-        return { plansByNode, skipsByNode };
+        return {
+          batch,
+          allPlans: plans.items,
+          allSkips,
+          plansByNode,
+          skipsByNode,
+        };
       },
       enabled: hasTrades,
       topics: ["plans", "runs"],
@@ -3515,6 +3789,11 @@ export function RunDetail({
     </Tip>
   );
   const drawerOpen = drawerState.mode !== "closed";
+  const drawerPanelRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!drawerOpen) return;
+    drawerPanelRef.current?.focus();
+  }, [drawerOpen]);
   const drawerMeta = drawerResult ? describeResult(drawerResult) : undefined;
   const overviewFilter = drawerState.mode === "overview" ? drawerState.filter : "all";
   const overviewList =
@@ -3523,6 +3802,47 @@ export function RunDetail({
     hasTrades && (run.status === "succeeded" || run.status === "partial") ? `计算${label}` : label;
   const entryDisplayName = entry?.kind === "trigger" ? entry.name : run.entry_id;
 
+  const failedNodesCount = list.filter((r) => isNodeFailureStatus(r.status)).length;
+  const incomputableNodesCount = list.filter((r) => (r.skipped_total ?? 0) > 0).length;
+  const allPlans = execution.data?.allPlans ?? [];
+  const allSkips = execution.data?.allSkips ?? [];
+  const batchIntents = execution.data?.batch?.intents ?? [];
+  const computedIntentCount =
+    batchIntents.length > 0
+      ? batchIntents.length
+      : list
+          .filter((r) => nodeOf(r.node_id)?.config.kind === "trade" && (r.status === "succeeded" || r.status === "partial"))
+          .reduce((sum, r) => sum + r.total, 0);
+  const submittedPlansCount = allPlans.filter((p) => p.status === "submitted").length;
+  const pendingPlansCount = allPlans.filter((p) => p.status === "pending" || p.status === "authorized").length;
+  const previewPlansCount = allPlans.filter((p) => p.status === "preview").length;
+  const involvedEnvs = useMemo<TradingEnvironment[]>(() => {
+    const envSet = new Set<TradingEnvironment>();
+    for (const intent of batchIntents) envSet.add(intent.environment);
+    for (const plan of allPlans) envSet.add(plan.environment);
+    if (envSet.size === 0 && hasTrades) {
+      const unitById = new Map(catalog.units.map((u) => [u.unit_id, u]));
+      for (const nid of run.node_ids) {
+        const n = nodes.find((x) => x.node_id === nid);
+        if (n?.config.kind === "trade") {
+          for (const uid of n.config.unit_ids) {
+            const unit = unitById.get(uid);
+            if (unit) envSet.add(unit.environment);
+          }
+        }
+      }
+    }
+    const ordered: TradingEnvironment[] = [];
+    if (envSet.has("live")) ordered.push("live");
+    if (envSet.has("simulated")) ordered.push("simulated");
+    return ordered;
+  }, [batchIntents, allPlans, hasTrades, catalog.units, run.node_ids, nodes]);
+  const hasRunDigest =
+    involvedEnvs.length > 0 ||
+    failedNodesCount > 0 ||
+    incomputableNodesCount > 0 ||
+    (hasTrades && Boolean(execution.data));
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <ContextStrip>
@@ -3530,9 +3850,12 @@ export function RunDetail({
           <span className="max-w-full truncate">
             入口 {entryDisplayName} · 轮次 <span className="font-mono">{shortId(run.run_id, "#")}</span>
           </span>
-          <Badge tone={tone} dot={tone === "live" || tone === "ok"}>
+          <Badge tone={tone}>
             {runStatusLabel}
           </Badge>
+          {involvedEnvs.map((env) => (
+            <EnvironmentPill key={env} environment={env} className="h-[18px] px-1.5 font-normal" />
+          ))}
           {run.details_pruned && (
             <Badge tone="mute" title="非交易受保护的普通逐股中间明细已按保留天数清理，摘要与交易依据仍保留">
               已清理
@@ -3624,14 +3947,75 @@ export function RunDetail({
             )}
           </span>
         )}
-        <p className="flex basis-full flex-wrap items-center gap-x-2.5 gap-y-0.5 text-2xs text-muted-foreground @6xl:order-2 @6xl:basis-auto [&>span]:whitespace-nowrap sm:[&>span+span]:border-l sm:[&>span+span]:border-border-soft sm:[&>span+span]:pl-2.5">
-          <span className="font-mono tabular-nums">{beijingTime(run.started_at)} 开始</span>
-          {run.ended_at && <span className="font-mono tabular-nums">{beijingTime(run.ended_at)} 结束 · 用时 {duration(run)}</span>}
-          <span className="font-mono tabular-nums">截止 {beijingTime(run.deadline)}</span>
-          <span className="hidden sm:inline">最长轮次 {run.run_seconds} 秒 · 实时结果 {run.result_seconds} 秒 · 计划 {run.plan_seconds} 秒</span>
+        <p className="flex basis-full flex-wrap items-center gap-x-2.5 gap-y-1 text-2xs text-muted-foreground @6xl:order-2 @6xl:basis-auto">
+          <span className="font-mono whitespace-nowrap tabular-nums">{beijingTime(run.started_at)} 开始</span>
+          {run.ended_at && (
+            <span className="font-mono whitespace-nowrap tabular-nums sm:border-l sm:border-border-soft sm:pl-2.5">
+              {beijingTime(run.ended_at)} 结束 · 用时 {duration(run)}
+            </span>
+          )}
+          <span className="font-mono whitespace-nowrap tabular-nums sm:border-l sm:border-border-soft sm:pl-2.5">
+            截止 {beijingTime(run.deadline)}
+          </span>
+          <span className="hidden whitespace-nowrap sm:inline sm:border-l sm:border-border-soft sm:pl-2.5">
+            最长轮次 {run.run_seconds} 秒 · 实时结果 {run.result_seconds} 秒 · 计划 {run.plan_seconds} 秒
+          </span>
+          {hasRunDigest && (
+            <span
+              data-testid="run-summary-strip"
+              className="ml-auto inline-flex flex-wrap items-center gap-1.5 font-mono text-[11px] tabular-nums"
+            >
+              {hasTrades && execution.data && (
+                <button
+                  type="button"
+                  onClick={() => setDrawerState({ mode: "overview", filter: "all" })}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-border-soft bg-card/85 px-2 py-0.5 text-2xs text-body transition-colors hover:border-border hover:bg-card hover:text-foreground"
+                >
+                  <span>意图 {computedIntentCount}</span>
+                  <span className="text-faint">·</span>
+                  <span>计划 {allPlans.length}</span>
+                  {submittedPlansCount > 0 && (
+                    <>
+                      <span className="text-faint">·</span>
+                      <span className="font-medium text-foreground">原单 {submittedPlansCount}</span>
+                    </>
+                  )}
+                  {pendingPlansCount > 0 && (
+                    <>
+                      <span className="text-faint">·</span>
+                      <span className="font-medium text-warn-fg">待确认 {pendingPlansCount}</span>
+                    </>
+                  )}
+                  {previewPlansCount > 0 && (
+                    <>
+                      <span className="text-faint">·</span>
+                      <span className="text-faint">预览 {previewPlansCount}</span>
+                    </>
+                  )}
+                  {allSkips.length > 0 && (
+                    <>
+                      <span className="text-faint">·</span>
+                      <span className="font-medium text-warn-fg">规划跳过 {allSkips.length}</span>
+                    </>
+                  )}
+                </button>
+              )}
+              {failedNodesCount > 0 && (
+                <Badge tone="fail" className="h-4.5 px-1.5 text-[10px]">
+                  失败节点 {failedNodesCount}
+                </Badge>
+              )}
+              {incomputableNodesCount > 0 && (
+                <Badge tone="warn" className="h-4.5 px-1.5 text-[10px]">
+                  含跳过节点 {incomputableNodesCount}
+                </Badge>
+              )}
+            </span>
+          )}
         </p>
       </ContextStrip>
-      <section aria-label="轮次原修订画布" className="relative min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+      <section aria-label="轮次原修订画布" className="relative min-h-0 min-w-0 flex-1">
         <Canvas
           graph={graph}
           kindName={kindName}
@@ -3651,11 +4035,11 @@ export function RunDetail({
         {stockSearchQuery && (
           <div
             data-testid="stock-trace-panel"
-            className="pointer-events-auto absolute top-3 left-3 z-20 flex max-h-[calc(100%-24px)] w-[min(420px,calc(100%-24px))] flex-col overflow-hidden rounded-lg border border-border bg-card/95 text-2xs shadow-popover backdrop-blur-xs"
+            className="pointer-events-auto absolute top-3 left-3 z-20 flex max-h-[calc(100%-24px)] w-[min(436px,calc(100%-24px))] flex-col overflow-hidden rounded-xl border border-border bg-card/96 text-2xs shadow-popover backdrop-blur-xs"
           >
-            <div className="flex flex-none items-center gap-2 border-b border-border-soft bg-inset/50 px-3 py-2">
+            <div className="flex flex-none items-center gap-2 border-b border-border-soft bg-inset/50 px-3.5 py-2">
               <Search aria-hidden className="size-3 text-muted-foreground" />
-              <span className="font-semibold text-foreground">按股追溯：{stockSearchQuery}</span>
+              <span className="truncate font-semibold text-foreground">按股追溯：{stockSearchQuery}</span>
               {stockTraceQuery.error ? (
                 <Badge tone="warn">读取失败</Badge>
               ) : activeStockTrace?.detail_state === "pruned" ? (
@@ -3663,13 +4047,15 @@ export function RunDetail({
               ) : activeStockTrace?.detail_state === "empty" ? (
                 <Badge tone="mute">当轮为空</Badge>
               ) : activeStockTrace ? (
-                <Badge tone="live">{activeStockTrace.matches.length} 只命中</Badge>
+                <Badge tone="ok" className="font-mono tabular-nums">
+                  {activeStockTrace.matches.length} 只命中
+                </Badge>
               ) : null}
               <Button
                 type="button"
                 size="sm"
                 variant="ghost"
-                className="ml-auto h-5 px-1.5 text-2xs"
+                className="ml-auto h-5 flex-none px-1.5 text-2xs"
                 onClick={() => {
                   setStockSearchInput("");
                   setStockSearchQuery("");
@@ -3679,32 +4065,41 @@ export function RunDetail({
                 关闭
               </Button>
             </div>
-            <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3">
-              {stockTraceQuery.isLoading && !activeStockTrace && !stockTraceQuery.error && (
-                <p className="text-muted-foreground">正在按冻结原修订读取轨迹…</p>
+            <div className="min-h-0 flex-1 divide-y divide-border-soft overflow-y-auto">
+              {(stockTraceQuery.isLoading && !activeStockTrace && !stockTraceQuery.error) && (
+                <div className="space-y-1.5 p-3.5">
+                  <Skeleton className="h-5 w-2/3" />
+                  <Skeleton className="h-14 w-full rounded-lg" />
+                </div>
               )}
               {stockTraceQuery.error && (
-                <Banner tone="fail" variant="inline" role="alert">
-                  读取失败：{stockTraceQuery.error.problem.message}
-                </Banner>
+                <div className="p-3.5">
+                  <Banner tone="fail" variant="inline" role="alert">
+                    读取失败：{stockTraceQuery.error.problem.message}
+                  </Banner>
+                </div>
               )}
               {activeStockTrace?.detail_state === "pruned" && (
-                <Banner tone="mute" variant="inline">
-                  已清理：该轮次超过保留期限的非交易逐股中间明细已清理；各节点出口计数、集合统计分母及受保护交易依据仍完整保留。
-                </Banner>
+                <div className="p-3.5">
+                  <Banner tone="mute" variant="inline">
+                    已清理：该轮次超过保留期限的非交易逐股中间明细已清理；各节点出口计数、集合统计分母及受保护交易依据仍完整保留。
+                  </Banner>
+                </div>
               )}
               {activeStockTrace?.detail_state === "empty" && (
-                <Banner tone="mute" variant="inline">
-                  当轮为空：本轮次未命中与「{activeStockTrace.query}」匹配的证券记录。
-                </Banner>
+                <div className="p-3.5">
+                  <Banner tone="mute" variant="inline">
+                    当轮为空：本轮次未命中与「{activeStockTrace.query}」匹配的证券记录。
+                  </Banner>
+                </div>
               )}
               {activeStockTrace?.matches.map((match: StockTraceMatch) => (
                 <div
                   key={`${match.security.market}.${match.security.code}`}
-                  className="space-y-2 rounded-md border border-border-soft bg-inset/35 p-2.5"
+                  className="space-y-2.5 px-3.5 py-3"
                 >
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-mono font-semibold text-foreground">
+                    <span className="text-xs font-semibold text-foreground">
                       <SecurityLabel security={match.security} />
                     </span>
                     <span className="font-mono text-faint tabular-nums">
@@ -3713,67 +4108,110 @@ export function RunDetail({
                     {match.protected && <Badge tone="ok">受保护交易依据</Badge>}
                   </div>
                   {match.hops.length > 0 && (
-                    <ul className="space-y-1">
-                      {match.hops.map((hop, idx) => (
-                        <li
-                          key={`${hop.result_id}-${hop.port_id ?? "end"}-${idx}`}
-                          className="rounded border border-border-soft/70 bg-card px-2 py-1"
-                        >
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-medium text-foreground">
-                              {hop.node_name || kindName(hop.node_kind)}
-                            </span>
-                            {hop.port_id && (
-                              <Badge tone="mute">{outputPortLabel(nodes.find((n) => n.node_id === hop.node_id), hop.port_id)}</Badge>
+                    <ul className="divide-y divide-border-soft/70 overflow-hidden rounded-lg bg-inset/55">
+                      {match.hops.map((hop, idx) => {
+                        const canJump = list.some((r) => r.result_id === hop.result_id);
+                        return (
+                          <li
+                            key={`${hop.result_id}-${hop.port_id ?? "end"}-${idx}`}
+                            className="px-2.5 py-1.5"
+                          >
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {canJump ? (
+                                <button
+                                  type="button"
+                                  onClick={() => openDrawerFor(hop.result_id, hop.port_id ?? undefined)}
+                                  className="font-medium text-foreground transition-colors hover:text-primary hover:underline"
+                                >
+                                  {hop.node_name || kindName(hop.node_kind)}
+                                </button>
+                              ) : (
+                                <span className="font-medium text-foreground">
+                                  {hop.node_name || kindName(hop.node_kind)}
+                                </span>
+                              )}
+                              {hop.port_id && (
+                                <Badge
+                                  tone={hop.port_id === ROUTE_INCOMPUTABLE_PORT_ID || hop.member_kind === "skipped" ? "warn" : "mute"}
+                                >
+                                  {outputPortLabel(nodes.find((n) => n.node_id === hop.node_id), hop.port_id)}
+                                </Badge>
+                              )}
+                              {hop.rank != null && <span className="font-mono text-muted-foreground tabular-nums">第 {hop.rank} 名</span>}
+                              {hop.score != null && <span className="font-mono text-muted-foreground tabular-nums">分 {num(hop.score)}</span>}
+                              {hop.watchlist_snapshot && (
+                                <span className="font-mono text-muted-foreground tabular-nums">
+                                  入池价 {hop.watchlist_snapshot.entry_price ?? "不可算"}
+                                  {hop.watchlist_snapshot.entry_rank != null ? ` · 入池第 ${hop.watchlist_snapshot.entry_rank} 名` : ""}
+                                </span>
+                              )}
+                            </div>
+                            {hop.order_event && (
+                              <p className="mt-0.5 font-mono text-muted-foreground tabular-nums">
+                                委托事件：累计成交 {hop.order_event.cumulative_filled_shares} 股
+                              </p>
                             )}
-                            {hop.rank != null && <span className="font-mono text-muted-foreground">第 {hop.rank} 名</span>}
-                            {hop.score != null && <span className="font-mono text-muted-foreground">分 {hop.score}</span>}
-                            {hop.watchlist_snapshot && (
-                              <span className="font-mono text-muted-foreground">
-                                入池价 {hop.watchlist_snapshot.entry_price ?? "不可算"}
-                                {hop.watchlist_snapshot.entry_rank != null ? ` · 入池第 ${hop.watchlist_snapshot.entry_rank} 名` : ""}
-                              </span>
-                            )}
-                          </div>
-                          {hop.order_event && (
-                            <p className="mt-0.5 font-mono text-muted-foreground">
-                              委托事件：累计成交 {hop.order_event.cumulative_filled_shares} 股
-                            </p>
-                          )}
-                          {hop.problem && <p className="mt-0.5 text-warn-text">{hop.problem.message}</p>}
-                        </li>
-                      ))}
+                            {hop.problem && <p className="mt-0.5 text-warn-fg">{hop.problem.message}</p>}
+                          </li>
+                        );
+                      })}
                     </ul>
                   )}
                   {match.units.length > 0 && (
-                    <div className="space-y-1.5 border-t border-border-soft pt-1.5">
+                    <div className="divide-y divide-border-soft/70 border-t border-border-soft pt-2">
                       {match.units.map((unit: UnitTradeTrace) => (
-                        <div key={unit.unit_id} className="space-y-1 rounded border border-border-soft bg-card px-2 py-1.5">
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-medium text-foreground">{unitLabel(unit.unit_id, catalog)}</span>
+                        <div key={unit.unit_id} className="space-y-1 py-1.5 first:pt-0 last:pb-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <PeekLink
+                              target={{ kind: "unit", id: unit.unit_id }}
+                              className="font-medium text-foreground transition-colors hover:text-primary hover:underline"
+                            >
+                              {unitLabel(unit.unit_id, catalog)}
+                            </PeekLink>
                             <EnvironmentPill environment={unit.environment} />
-                            <span className="font-mono text-faint">
+                            <span className="font-mono text-faint tabular-nums">
                               计划 {unit.plans.length} · 原单 {unit.orders.length} · 成交 {unit.fills.length}
                             </span>
                           </div>
                           {unit.plans.map((plan) => (
-                            <p key={plan.plan_id} className="font-mono text-body">
-                              {plan.action} · {plan.side === "buy" ? "买" : "卖"} {plan.shares} 股 @ {plan.limit_price}
-                              （{plan.current_shares} → {plan.target_shares}）· {PLAN_OUTCOME[plan.status]}
-                            </p>
+                            <div key={plan.plan_id} className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-body tabular-nums">
+                              <span>
+                                {TRADE_ACTION_LABEL[plan.action]} ·{" "}
+                                <span className={plan.side === "buy" ? "font-semibold text-buy-fg" : "font-semibold text-sell-fg"}>
+                                  {plan.side === "buy" ? "买" : "卖"}
+                                </span>{" "}
+                                {plan.shares} 股 @ {plan.limit_price}（{plan.current_shares} → {plan.target_shares}）· {PLAN_OUTCOME[plan.status]}
+                              </span>
+                              <PeekLink
+                                target={{ kind: "plan", id: plan.plan_id }}
+                                className="inline-flex items-center gap-0.5 text-info-fg hover:underline"
+                              >
+                                {shortId(plan.plan_id, "P-")}
+                                <ArrowUpRight aria-hidden className="size-2.5" />
+                              </PeekLink>
+                            </div>
                           ))}
                           {unit.skips.map((skip) => (
-                            <p key={skip.intent_id} className="text-muted-foreground">
+                            <p key={skip.intent_id} className="text-warn-fg">
                               跳过（{skip.node_name}）：{skip.reason}
                             </p>
                           ))}
                           {unit.orders.map((ord) => (
-                            <p key={ord.order_id} className="font-mono text-muted-foreground">
-                              原单 {shortId(ord.order_id)} · 已成 {ord.filled_shares} 股 · {orderTerminationLabel(ord.termination, ord.filled_shares)}
-                            </p>
+                            <div key={ord.order_id} className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-muted-foreground tabular-nums">
+                              <PeekLink
+                                target={{ kind: "order", id: ord.order_id }}
+                                className="inline-flex items-center gap-0.5 text-info-fg hover:underline"
+                              >
+                                原单 {shortId(ord.order_id, "O-")}
+                                <ArrowUpRight aria-hidden className="size-2.5" />
+                              </PeekLink>
+                              <span>
+                                · 已成 {ord.filled_shares} 股 · {orderTerminationLabel(ord.termination, ord.filled_shares)}
+                              </span>
+                            </div>
                           ))}
                           {unit.fills.map((fill) => (
-                            <p key={fill.fill_id} className="font-mono text-muted-foreground">
+                            <p key={fill.fill_id} className="font-mono text-muted-foreground tabular-nums">
                               成交 {fill.shares} 股 · 金额 {fill.amount}
                             </p>
                           ))}
@@ -3784,7 +4222,7 @@ export function RunDetail({
                 </div>
               ))}
               {activeStockTrace && activeStockTrace.formula_snapshots.length > 0 && (
-                <div className="border-t border-border-soft pt-2 text-2xs text-muted-foreground">
+                <div className="bg-inset/35 px-3.5 py-2 text-2xs text-muted-foreground">
                   <span className="font-medium text-foreground">冻结公式快照：</span>
                   {activeStockTrace.formula_snapshots.map((snap) => snap.definition.name).join("、")}
                 </div>
@@ -3828,6 +4266,671 @@ export function RunDetail({
           </div>
         )}
       </section>
+
+      {drawerOpen && (
+        <div
+          ref={drawerPanelRef}
+          role="dialog"
+          aria-modal="false"
+          aria-label={
+            drawerState.mode === "overview"
+              ? "本轮节点总览"
+              : `${kindOf(drawerResult?.node_id ?? "")} · 成员明细`
+          }
+          tabIndex={-1}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && !e.defaultPrevented) {
+              e.stopPropagation();
+              setDrawerState({ mode: "closed" });
+            }
+          }}
+          className={cn(
+            "flex h-full flex-none flex-col overflow-hidden bg-card text-card-foreground transition-[width] duration-200 focus:outline-none motion-reduce:transition-none",
+            drawerWide
+              ? "absolute inset-y-0 right-0 z-30 w-[min(1040px,calc(100%-12px))] border-l border-border shadow-popover 2xl:w-[min(1160px,calc(100%-16px))]"
+              : "absolute inset-y-0 right-0 z-30 w-[min(580px,calc(100%-12px))] border-l border-border shadow-popover xl:static xl:inset-auto xl:z-auto xl:w-[480px] xl:border-border-soft xl:shadow-none 2xl:w-[620px]",
+          )}
+        >
+          {drawerState.mode === "overview" ? (
+            <>
+              <div className="flex flex-none items-start gap-3 border-b border-border-soft bg-card px-5 py-3">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-[15px] leading-snug font-semibold text-foreground">本轮节点总览</h3>
+                      <Badge tone={tone}>
+                        {runStatusLabel}
+                      </Badge>
+                    </div>
+                    <p className="mt-0.5 font-mono text-2xs text-muted-foreground tabular-nums">
+                      入口 {entryDisplayName} · 轮次 {shortId(run.run_id, "#")} · 截止 {beijingTime(run.deadline)} · {ok}/{list.length}
+                    </p>
+                  </div>
+                  <div className="flex flex-none items-center gap-1.5">
+                    {attentionResults.length > 0 && (
+                      <Tabs
+                        value={overviewFilter}
+                        onValueChange={(next) =>
+                          setDrawerState({ mode: "overview", filter: next as "all" | "attention" })
+                        }
+                      >
+                        <TabsList aria-label="总览筛选" className="h-7 p-0.5">
+                          <TabsTrigger value="all" className="h-6 px-2.5 py-0 text-2xs">
+                            全部 {list.length}
+                          </TabsTrigger>
+                          <TabsTrigger value="attention" className="h-6 px-2.5 py-0 text-2xs">
+                            需关注 {attentionResults.length}
+                          </TabsTrigger>
+                        </TabsList>
+                      </Tabs>
+                    )}
+                    {drawerWidthToggle}
+                    <button
+                      type="button"
+                      aria-label="关闭抽屉"
+                      onClick={() => setDrawerState({ mode: "closed" })}
+                      className="grid size-7 flex-none place-items-center rounded-md text-faint transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    >
+                      <X className="size-4" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div className="flex min-h-0 flex-1 flex-col overflow-auto bg-background">
+                {results.isPending && !results.data ? (
+                  <div className="flex flex-col gap-2.5 p-5">
+                    <Skeleton className="h-14 w-full rounded-lg" />
+                    <Skeleton className="h-14 w-full rounded-lg" />
+                    <Skeleton className="h-14 w-full rounded-lg" />
+                  </div>
+                ) : overviewList.length > 0 ? (
+                  <ul aria-label="本轮节点总览" className="divide-y divide-border-soft bg-card">
+                    {overviewList.map((r) => {
+                      const meta = describeResult(r);
+                      const customDeadline = r.deadline !== run.deadline;
+                      return (
+                        <li
+                          key={r.result_id}
+                          data-overview-result={r.result_id}
+                          className={cn(
+                            "group flex flex-col gap-2 px-5 py-3 transition-colors hover:bg-inset/45",
+                            meta.attention && "bg-inset",
+                          )}
+                        >
+                          <button
+                            type="button"
+                            aria-label={`查看${kindOf(r.node_id)}成员`}
+                            onClick={() => openDrawerFor(r.result_id)}
+                            className="flex w-full flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                          >
+                            {meta.kind && <KindIcon kind={meta.kind} action={meta.tradeAction} className="size-6 flex-none" />}
+                            <span className="flex-none text-xs font-semibold text-foreground">
+                              {kindOf(r.node_id)}
+                            </span>
+                            {meta.summary && (
+                              <span className="min-w-0 flex-1 truncate text-2xs text-muted-foreground">
+                                {meta.summary}
+                              </span>
+                            )}
+                            <div className="ml-auto flex flex-none items-center gap-2 font-mono tabular-nums">
+                              <Badge tone={meta.badgeTone}>
+                                {meta.badgeLabel}
+                              </Badge>
+                              {(customDeadline || r.deadline_reason) && (
+                                <span className="text-2xs whitespace-nowrap text-faint">
+                                  截止 {beijingTime(r.deadline)}
+                                  {r.deadline_reason ? `（${r.deadline_reason}）` : ""}
+                                </span>
+                              )}
+                              {meta.known ? (
+                                <>
+                                  <span className="text-2xs font-semibold text-foreground">
+                                    {meta.kind
+                                      ? resultCountText(
+                                          meta.kind,
+                                          {
+                                            total: r.total,
+                                            skipped_total: 0,
+                                          },
+                                          undefined,
+                                          meta.tradeAction,
+                                        )
+                                      : r.total}
+                                  </span>
+                                  {!!r.skipped_total && (
+                                    <span className="rounded-md bg-muted px-1.5 py-0.5 text-2xs text-body">
+                                      {meta.independent ? "不可计算" : "跳过"} {r.skipped_total}
+                                    </span>
+                                  )}
+                                </>
+                              ) : (
+                                <>
+                                  <span className="text-2xs text-faint">—</span>
+                                  {!!r.skipped_total && (
+                                    <span className="rounded-md bg-muted px-1.5 py-0.5 text-2xs text-body">
+                                      跳过 {r.skipped_total}
+                                    </span>
+                                  )}
+                                </>
+                              )}
+                              <ChevronRight aria-hidden className="size-3.5 text-faint transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
+                            </div>
+                          </button>
+
+                          {r.ports.length > 1 && (
+                            <div className="flex flex-wrap items-center gap-1.5 pl-8.5">
+                              {r.ports.map((p) => {
+                                const connected = graph.edges.some(
+                                  (e) => e.kind === "data" && e.source_node_id === r.node_id && e.source_port_id === p.port_id,
+                                );
+                                const portKnown = p.status === "succeeded" || p.status === "partial";
+                                const ratio = formatPortRatio(
+                                  calcPortRatioPercent(p.total, r.input_total, portKnown),
+                                );
+                                const isIncompWarn =
+                                  p.port_id === ROUTE_INCOMPUTABLE_PORT_ID && portKnown && p.total > 0;
+                                return (
+                                  <button
+                                    key={p.port_id}
+                                    type="button"
+                                    onClick={() => openDrawerFor(r.result_id, p.port_id)}
+                                    className={cn(
+                                      "inline-flex h-6 items-center gap-1.5 rounded-md border px-2 text-2xs transition-colors hover:border-border hover:bg-accent/55 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                                      isIncompWarn
+                                        ? "border-warn-border bg-warn-surface text-warn-fg hover:bg-warn-surface/80"
+                                        : portKnown && p.total === 0
+                                          ? "border-border-soft bg-inset/50 text-faint opacity-75"
+                                          : "border-border-soft bg-inset/70 text-body",
+                                    )}
+                                  >
+                                    <span>
+                                      {outputPortLabel(meta.node, p.port_id)}
+                                      {!connected ? "（未连接）" : ""}
+                                    </span>
+                                    <span className="font-mono font-semibold tabular-nums">
+                                      {portKnown ? p.total : "—"}
+                                    </span>
+                                    {portKnown && r.input_total > 0 && ratio !== "—" && (
+                                      <span className="font-mono text-[10px] text-faint tabular-nums">{ratio}</span>
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {(meta.outcome || meta.skips.length > 0) && (
+                            <div className="flex flex-col gap-1.5 pl-8.5 text-2xs">
+                              {meta.outcome && (
+                                <span
+                                  className={cn(
+                                    "inline-flex items-center gap-1.5 leading-relaxed",
+                                    meta.outcomeTone === "fail" && "font-medium text-fail-fg",
+                                    meta.outcomeTone === "warn" && "font-medium text-warn-fg",
+                                    meta.outcomeTone === "ok" && "font-medium text-body",
+                                    meta.outcomeTone === "info" && "font-medium text-foreground",
+                                    meta.outcomeTone === "mute" && "text-muted-foreground",
+                                  )}
+                                >
+                                  {meta.outcomeTone === "ok" && <StatusDot tone="ok" className="flex-none" />}
+                                  <span>{meta.outcome}</span>
+                                </span>
+                              )}
+                              {meta.skips.length > 0 && (
+                                <div className="flex flex-wrap gap-1.5">
+                                  {meta.skips.map((skip) => {
+                                    const id = skip.blocking_plan_id ?? skip.blocking_order_id;
+                                    const label = skipLabel(skip, catalog);
+                                    return id ? (
+                                      <Tip key={skip.intent_id} content={`跳转到阻挡项 ${id}`}>
+                                        <Link
+                                          {...blockingTarget(id, !!skip.blocking_plan_id)}
+                                          className="inline-flex items-center gap-1 rounded-md border border-border-soft bg-inset px-2 py-0.5 text-2xs font-medium text-foreground transition-colors hover:bg-accent"
+                                        >
+                                          <span>{label} {shortId(id, skip.blocking_plan_id ? "P-" : "O-")}</span>
+                                          <ArrowUpRight aria-hidden className="size-3 shrink-0" />
+                                        </Link>
+                                      </Tip>
+                                    ) : (
+                                      <span
+                                        key={skip.intent_id}
+                                        className="inline-flex items-center rounded-md border border-border-soft bg-inset px-2 py-0.5 text-2xs text-body"
+                                      >
+                                        {label}
+                                      </span>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <div className="p-6">
+                    <PollStatus poll={{ error: results.error, loading: results.isPending }} compact empty="该轮次尚无节点结果" count={overviewList.length} />
+                  </div>
+                )}
+              </div>
+            </>
+          ) : drawerResult && drawerMeta ? (
+            <>
+              <div className="flex h-10 flex-none items-center gap-1.5 border-b border-border-soft bg-inset/50 px-3 sm:gap-2 sm:px-4">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label="返回节点总览"
+                  className="-ml-1.5 h-7 flex-none px-1.5 text-2xs text-muted-foreground hover:text-foreground sm:px-2"
+                  onClick={() => {
+                    setTraceExpanded(false);
+                    setDrawerState({ mode: "overview", filter: "all" });
+                  }}
+                >
+                  <ArrowLeft className="size-3.5" />
+                  <span className="hidden sm:inline">总览</span>
+                </Button>
+                {(branchList.length > 1 || branches.length > 1) ? (
+                  <>
+                    <span className="h-3.5 w-px flex-none bg-border-soft" aria-hidden />
+                    {branches.length > 1 && activeBranch && (
+                      <div className="flex flex-none items-center">
+                        <BranchSelect
+                          ariaLabel="切换抽屉分支"
+                          value={activeBranch.id}
+                          branches={branches}
+                          labelOf={branchLabel}
+                          onValueChange={selectBranch}
+                        />
+                      </div>
+                    )}
+                    <nav
+                      aria-label="抽屉步骤切换"
+                      onWheel={(e) => {
+                        if (e.deltaY !== 0 && !e.ctrlKey && !e.metaKey) {
+                          e.currentTarget.scrollLeft += e.deltaY;
+                        }
+                      }}
+                      className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                    >
+                      {branchList.map((r, idx) => {
+                        const active = r.result_id === drawerResultId;
+                        const itemMeta = describeResult(r);
+                        const step = describeSwimlaneStep(r, itemMeta);
+                        return (
+                          <div key={r.result_id} className="flex flex-none items-center gap-0.5">
+                            {idx > 0 && <ChevronRight aria-hidden className="size-3 text-faint/60" />}
+                            <Tip
+                              content={
+                                <div className="flex flex-col gap-0.5">
+                                  <div className="font-semibold">
+                                    {kindOf(r.node_id)}
+                                    {step.portLabel ? ` · ${step.portLabel}` : itemMeta.summary ? ` · ${itemMeta.summary}` : ""}
+                                  </div>
+                                  <div className="text-muted-foreground">
+                                    {itemMeta.badgeLabel}
+                                    {step.portResult && step.portKnown
+                                      ? ` · 本出口 ${step.portResult.total}${step.ratio && step.ratio !== "—" ? `（${step.ratio}）` : ""}`
+                                      : itemMeta.known && itemMeta.kind
+                                        ? ` · ${resultCountText(itemMeta.kind, r, itemMeta.independent ? "不可计算" : undefined)}`
+                                        : ""}
+                                  </div>
+                                  {itemMeta.outcome && <div className="text-body">{itemMeta.outcome}</div>}
+                                </div>
+                              }
+                            >
+                              <button
+                                type="button"
+                                aria-current={active ? "step" : undefined}
+                                onClick={() => openDrawerFor(r.result_id, step.branchPortId)}
+                                className={cn(
+                                  "inline-flex h-6.5 items-center gap-1.5 rounded-md px-2 text-2xs whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                                  active
+                                    ? "bg-card font-medium text-foreground shadow-control ring-1 ring-border"
+                                    : "text-muted-foreground hover:bg-card/70 hover:text-foreground",
+                                )}
+                              >
+                                <StatusDot tone={step.dotTone} />
+                                {step.isRouteOutlet ? (
+                                  <>
+                                    <GitFork aria-hidden className="size-3 shrink-0 text-faint" />
+                                    <span className="max-w-[136px] truncate">{step.portLabel}</span>
+                                  </>
+                                ) : (
+                                  <span>{pipelineStepLabel(itemMeta.kind, itemMeta.known, kindOf(r.node_id), itemMeta.tradeAction)}</span>
+                                )}
+                                <span className="font-mono text-2xs font-semibold tabular-nums">
+                                  {step.countText}
+                                </span>
+                              </button>
+                            </Tip>
+                          </div>
+                        );
+                      })}
+                    </nav>
+                    <div className="flex flex-none items-center gap-0.5">
+                      <Tip content="上一节点">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="size-6.5 p-0"
+                          aria-label="上一节点"
+                          disabled={drawerIndex <= 0}
+                          onClick={() => {
+                            if (drawerIndex <= 0) return;
+                            const prev = branchList[drawerIndex - 1]!;
+                            openDrawerFor(prev.result_id, activeBranch?.routePorts?.[prev.node_id]);
+                          }}
+                        >
+                          <ArrowLeft />
+                        </Button>
+                      </Tip>
+                      <Tip content="下一节点">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="size-6.5 p-0"
+                          aria-label="下一节点"
+                          disabled={drawerIndex < 0 || drawerIndex >= branchList.length - 1}
+                          onClick={() => {
+                            if (drawerIndex < 0 || drawerIndex >= branchList.length - 1) return;
+                            const next = branchList[drawerIndex + 1]!;
+                            openDrawerFor(next.result_id, activeBranch?.routePorts?.[next.node_id]);
+                          }}
+                        >
+                          <ArrowRight />
+                        </Button>
+                      </Tip>
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex-1" />
+                )}
+
+                <span className="h-3.5 w-px flex-none bg-border-soft" aria-hidden />
+                {drawerWidthToggle}
+                <button
+                  type="button"
+                  aria-label="关闭抽屉"
+                  onClick={() => setDrawerState({ mode: "closed" })}
+                  className="grid size-7 flex-none place-items-center rounded-md text-faint transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+
+              <div className="flex-none border-b border-border-soft bg-card px-3 py-2 sm:px-5 sm:py-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 sm:gap-x-5 sm:gap-y-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {drawerMeta.kind && (
+                        <KindIcon kind={drawerMeta.kind} action={drawerMeta.tradeAction} className="size-6 flex-none" />
+                      )}
+                      <h3 className="text-[15px] leading-snug font-semibold text-foreground">
+                        {kindOf(drawerResult.node_id)} · 成员明细
+                      </h3>
+                      <Badge tone={drawerMeta.badgeTone}>
+                        {drawerMeta.badgeLabel}
+                      </Badge>
+                    </div>
+                    <p className="mt-0.5 truncate text-2xs text-muted-foreground">
+                      {branches.length > 1 && activeBranchName ? `${activeBranchName} · ` : ""}
+                      步骤 {String(Math.max(drawerIndex, 0) + 1).padStart(2, "0")}/{String(branchList.length).padStart(2, "0")} · 轮次 {shortId(run.run_id, "#")} · 截止 {beijingTime(drawerResult.deadline)}
+                      {drawerResult.deadline_reason ? `（${drawerResult.deadline_reason}）` : ""}
+                      {drawerMeta.summary ? ` · ${drawerMeta.summary}` : ""}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-none flex-wrap items-center divide-x divide-border-soft text-right">
+                    {drawerMeta.known && (
+                      <div className="pr-3">
+                        <span className="block text-[10.5px] text-faint">输入成员</span>
+                        <b className="font-mono text-xs font-semibold text-foreground tabular-nums">
+                          {drawerResult.input_total}
+                        </b>
+                      </div>
+                    )}
+                    {(() => {
+                      const scopedPortId =
+                        branches.length > 1 ? activeBranch?.routePorts?.[drawerResult.node_id] : undefined;
+                      const scopedActive = Boolean(scopedPortId && (!drawerPortId || drawerPortId === scopedPortId));
+                      const scopedPort = scopedActive
+                        ? drawerResult.ports.find((p) => p.port_id === scopedPortId)
+                        : undefined;
+                      const scopedKnown = scopedPort
+                        ? scopedPort.status === "succeeded" || scopedPort.status === "partial"
+                        : false;
+                      const scopedRatio =
+                        scopedPort && scopedKnown
+                          ? formatPortRatio(calcPortRatioPercent(scopedPort.total, drawerResult.input_total, scopedKnown))
+                          : undefined;
+                      return (
+                        <div className={cn(drawerMeta.known && "pl-3", (drawerMeta.kind === "route" || drawerMeta.kind === "sort" || (drawerResult.skipped_total ?? 0) > 0 || drawerMeta.trade) && "pr-3")}>
+                          <span className="block text-[10.5px] text-faint">
+                            {scopedPort ? "本出口输出" : "输出成员"}
+                          </span>
+                          <b className="font-mono text-xs font-semibold text-foreground tabular-nums">
+                            {scopedPort
+                              ? scopedKnown
+                                ? `${scopedPort.total}${scopedRatio && scopedRatio !== "—" ? `（${scopedRatio}）` : ""}`
+                                : "—"
+                              : drawerMeta.known
+                                ? drawerMeta.kind
+                                  ? resultCountText(drawerMeta.kind, {
+                                      total: drawerResult.total,
+                                      skipped_total: 0,
+                                    })
+                                  : drawerResult.total
+                                : "—"}
+                          </b>
+                        </div>
+                      );
+                    })()}
+                    {(drawerMeta.kind === "route" || drawerMeta.kind === "sort" || (drawerResult.skipped_total ?? 0) > 0) && (
+                      <div className={cn("pl-3", drawerMeta.trade && "pr-3")}>
+                        <span className="block text-[10.5px] text-faint">不可计算</span>
+                        <b className={cn("font-mono text-xs font-semibold tabular-nums", (drawerResult.skipped_total ?? 0) > 0 ? "text-body" : "text-muted-foreground")}>
+                          {drawerResult.skipped_total ?? 0}
+                        </b>
+                      </div>
+                    )}
+                    {drawerMeta.trade && (
+                      <div className="pl-3">
+                        <span className="block text-[10.5px] text-faint">执行跳过</span>
+                        <b className={cn("font-mono text-xs font-semibold tabular-nums", drawerMeta.skips.length > 0 ? "text-body" : "text-muted-foreground")}>
+                          {drawerMeta.skips.length}
+                        </b>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {(drawerResult.set_stats?.length ?? 0) > 0 && (
+                  <div className="mt-2.5 flex flex-wrap gap-1.5" aria-label="集合统计汇总">
+                    {drawerResult.set_stats.map((st, idx) => (
+                      <div
+                        key={`${st.label || st.stat}-${idx}`}
+                        className="inline-flex items-center gap-1.5 rounded border border-border bg-muted/30 px-2 py-1 text-2xs"
+                      >
+                        <span className="font-medium text-foreground">
+                          {st.label || SET_STAT_LABELS[st.stat] || st.stat}
+                        </span>
+                        <span className="font-mono tabular-nums text-body">
+                          {st.value != null
+                            ? st.stat === "match_ratio"
+                              ? `${(st.value * 100).toFixed(1)}%`
+                              : st.value.toFixed(4).replace(/\.?0+$/, "")
+                            : st.stat === "share_of_sum" && !st.problem
+                              ? "按股占比"
+                              : "不可计算"}
+                        </span>
+                        <span className="text-faint tabular-nums">
+                          有效 {st.valid_count} / 缺失 {st.missing_count}
+                          {st.denominator != null ? ` · 分母 ${st.denominator}` : ""}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {(drawerMeta.outcome || drawerMeta.skips.length > 0) && (
+                  <div className="mt-2.5 flex flex-col gap-1.5">
+                    {drawerMeta.outcome && (
+                      drawerMeta.outcomeTone === "ok" ? (
+                        <Banner tone="mute" variant="inline" icon={false}>
+                          <span className="inline-flex items-center gap-1.5 font-medium text-body">
+                            <StatusDot tone="ok" />
+                            {drawerMeta.outcome}
+                          </span>
+                        </Banner>
+                      ) : (
+                        <Banner
+                          tone={
+                            drawerMeta.outcomeTone === "fail"
+                              ? "fail"
+                              : drawerMeta.outcomeTone === "warn"
+                                ? "warn"
+                                : drawerMeta.outcomeTone === "info"
+                                  ? "info"
+                                  : "mute"
+                          }
+                          variant="inline"
+                        >
+                          {drawerMeta.outcome}
+                        </Banner>
+                      )
+                    )}
+                    {drawerMeta.plans.length > 0 && (
+                      <div className="divide-y divide-border-soft overflow-hidden rounded-lg border border-border-soft bg-inset/55">
+                        {drawerMeta.plans.map((plan) => (
+                          <div
+                            key={plan.plan_id}
+                            className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2.5 py-1.5 text-2xs"
+                          >
+                            <EnvironmentPill environment={plan.environment} />
+                            <PeekLink
+                              target={{ kind: "unit", id: plan.position.unit_id }}
+                              className="font-medium text-foreground transition-colors hover:text-primary hover:underline"
+                            >
+                              {unitLabel(plan.position.unit_id, catalog)}
+                            </PeekLink>
+                            <span className="text-body">
+                              {TRADE_ACTION_LABEL[plan.action ?? plan.side]}→
+                              <span className={plan.side === "buy" ? "font-semibold text-buy-fg" : "font-semibold text-sell-fg"}>
+                                {SIDE[plan.side]}
+                              </span>{" "}
+                              <SecurityLabel security={plan.position.security} />
+                            </span>
+                            <span className="font-mono text-muted-foreground tabular-nums">
+                              {shares(plan.current_shares ?? 0)}→{shares(plan.target_shares ?? plan.shares)} 股（差额{" "}
+                              {(plan.delta_shares ?? 0) >= 0 ? "+" : ""}
+                              {shares(plan.delta_shares ?? plan.shares)}） · {decimal(plan.limit_price)} 元 ×{" "}
+                              {shares(plan.shares)} 股 · 费 {yuan(plan.estimated_fee)} 元
+                            </span>
+                            {(plan.source_node_ids?.length ?? 0) > 1 && (
+                              <span className="text-2xs text-muted-foreground">
+                                合并来源：{plan.source_node_ids.join("、")}
+                              </span>
+                            )}
+                            <div className="ml-auto flex items-center gap-1.5">
+                              <Badge
+                                tone={
+                                  plan.status === "submitted"
+                                    ? "ok"
+                                    : plan.status === "pending"
+                                      ? "warn"
+                                      : plan.status === "authorized"
+                                        ? "live"
+                                        : "mute"
+                                }
+                              >
+                                {PLAN_OUTCOME[plan.status]}
+                              </Badge>
+                              <PeekLink
+                                target={{ kind: "plan", id: plan.plan_id }}
+                                className="inline-flex items-center gap-0.5 font-mono text-2xs text-info-fg hover:underline"
+                              >
+                                {shortId(plan.plan_id, "P-")}
+                                <ArrowUpRight aria-hidden className="size-3" />
+                              </PeekLink>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {drawerMeta.skips.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {drawerMeta.skips.map((skip) => {
+                          const id = skip.blocking_plan_id ?? skip.blocking_order_id;
+                          const label = skipLabel(skip, catalog);
+                          return id ? (
+                            <Link
+                              key={skip.intent_id}
+                              {...blockingTarget(id, !!skip.blocking_plan_id)}
+                              className="inline-flex items-center gap-1 rounded-md border border-border-soft bg-inset px-2 py-1 text-2xs font-medium text-foreground transition-colors hover:bg-accent"
+                            >
+                              <span>{label} {shortId(id, skip.blocking_plan_id ? "P-" : "O-")}</span>
+                              <ArrowUpRight aria-hidden className="size-3 shrink-0" />
+                            </Link>
+                          ) : (
+                            <span
+                              key={skip.intent_id}
+                              className="inline-flex items-center rounded-md border border-border-soft bg-inset px-2 py-1 text-2xs text-body"
+                            >
+                              {label}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                <Members
+                  key={drawerResult.result_id}
+                  result={drawerResult}
+                  node={drawerMeta.node}
+                  nodes={nodes}
+                  edges={graph.edges}
+                  kindName={kindName}
+                  catalog={catalog}
+                  initialPortId={drawerPortId}
+                  swimlanePortId={branches.length > 1 ? activeBranch?.routePorts?.[drawerResult.node_id] : undefined}
+                  onActivePortChange={handleDrawerPortChange}
+                  runSnapshots={runSnapshots}
+                  selectedSubjectKey={tracedKey || undefined}
+                  onSelectSubject={setTracedSubject}
+                  traceExpanded={Boolean(tracedSubject && traceExpanded)}
+                  tracePanel={
+                    tracedSubject ? (
+                      <MemberTracePanel
+                        trace={activeTrace}
+                        loading={memberTraceQuery.isLoading}
+                        error={memberTraceQuery.error}
+                        nodes={nodes}
+                        currentNodeId={drawerResult.node_id}
+                        kindName={kindName}
+                        catalog={catalog}
+                        snaps={runSnapshots}
+                        expanded={traceExpanded}
+                        onExpandedChange={setTraceExpanded}
+                        onClear={() => {
+                          setTracedSubject(undefined);
+                          setTraceExpanded(false);
+                        }}
+                        onJumpNode={(rid, pid) => openDrawerFor(rid, pid)}
+                      />
+                    ) : undefined
+                  }
+                />
+              </div>
+            </>
+          ) : null}
+        </div>
+      )}
+      </div>
 
       <div className="flex h-11 min-w-0 flex-none items-center gap-1.5 overflow-hidden border-t border-border-soft bg-card/95 px-3 sm:gap-2.5 sm:px-4">
         <Tip content="在右侧抽屉查看本轮全部节点状态、执行进度与阻挡项">
@@ -3982,7 +5085,7 @@ export function RunDetail({
                     setDrawerState({ mode: "overview", filter: "attention" });
                   }
                 }}
-                className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border-soft bg-inset px-2 text-2xs font-medium text-body transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring sm:px-2.5"
+                className="inline-flex h-7 items-center gap-1.5 rounded-md border border-warn-border bg-warn-surface px-2 text-2xs font-medium text-warn-fg transition-colors hover:bg-warn-surface/80 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring sm:px-2.5"
               >
                 <AlertTriangle aria-hidden className="size-3.5" />
                 <span className="hidden sm:inline">需关注</span>
@@ -3992,632 +5095,6 @@ export function RunDetail({
           </div>
         )}
       </div>
-
-      <Sheet open={drawerOpen} onOpenChange={(open) => !open && setDrawerState({ mode: "closed" })}>
-        <SheetContent
-          className={cn(
-            "transition-[width] duration-200",
-            drawerWide ? "w-[min(1260px,96vw)]" : "w-[min(920px,92vw)]",
-          )}
-        >
-          {drawerState.mode === "overview" ? (
-            <>
-              <SheetHeader showClose={false} className="bg-card px-5 py-3">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <SheetTitle>本轮节点总览</SheetTitle>
-                      <Badge tone={tone} dot={tone === "live" || tone === "ok"}>
-                        {runStatusLabel}
-                      </Badge>
-                    </div>
-                    <SheetDescription className="mt-0.5 font-mono tabular-nums">
-                      入口 {entryDisplayName} · 轮次 {shortId(run.run_id, "#")} · 截止 {beijingTime(run.deadline)} · {ok}/{list.length}
-                    </SheetDescription>
-                  </div>
-                  <div className="flex flex-none items-center gap-2">
-                    {attentionResults.length > 0 && (
-                      <Tabs
-                        value={overviewFilter}
-                        onValueChange={(next) =>
-                          setDrawerState({ mode: "overview", filter: next as "all" | "attention" })
-                        }
-                      >
-                        <TabsList aria-label="总览筛选">
-                          <TabsTrigger value="all" className="h-6 py-0">
-                            全部 {list.length}
-                          </TabsTrigger>
-                          <TabsTrigger value="attention" className="h-6 py-0">
-                            需关注 {attentionResults.length}
-                          </TabsTrigger>
-                        </TabsList>
-                      </Tabs>
-                    )}
-                    {drawerWidthToggle}
-                    <SheetClose
-                      aria-label="关闭抽屉"
-                      className="grid size-7 flex-none place-items-center rounded-md text-faint transition-colors hover:bg-overlay/5 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                    >
-                      <X className="size-4" />
-                    </SheetClose>
-                  </div>
-                </div>
-              </SheetHeader>
-              <SheetBody className="flex flex-col bg-background">
-                {results.isPending && !results.data ? (
-                  <div className="flex flex-col gap-2.5 p-5">
-                    <Skeleton className="h-14 w-full rounded-lg" />
-                    <Skeleton className="h-14 w-full rounded-lg" />
-                    <Skeleton className="h-14 w-full rounded-lg" />
-                  </div>
-                ) : overviewList.length > 0 ? (
-                  <ul aria-label="本轮节点总览" className="divide-y divide-border-soft bg-card">
-                    {overviewList.map((r) => {
-                      const meta = describeResult(r);
-                      const customDeadline = r.deadline !== run.deadline;
-                      return (
-                        <li
-                          key={r.result_id}
-                          data-overview-result={r.result_id}
-                          className={cn(
-                            "group flex flex-col gap-2 px-5 py-3 transition-colors hover:bg-inset/45",
-                            meta.attention && "bg-inset",
-                          )}
-                        >
-                          <button
-                            type="button"
-                            aria-label={`查看${kindOf(r.node_id)}成员`}
-                            onClick={() => openDrawerFor(r.result_id)}
-                            className="flex w-full flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                          >
-                            {meta.kind && <KindIcon kind={meta.kind} action={meta.tradeAction} className="size-6 flex-none" />}
-                            <span className="flex-none text-xs font-semibold text-foreground">
-                              {kindOf(r.node_id)}
-                            </span>
-                            {meta.summary && (
-                              <span className="min-w-0 flex-1 truncate text-2xs text-muted-foreground">
-                                {meta.summary}
-                              </span>
-                            )}
-                            <div className="ml-auto flex flex-none items-center gap-2 font-mono tabular-nums">
-                              <Badge tone={meta.badgeTone} dot={meta.badgeTone === "live" || meta.badgeTone === "ok"}>
-                                {meta.badgeLabel}
-                              </Badge>
-                              {(customDeadline || r.deadline_reason) && (
-                                <span className="text-2xs whitespace-nowrap text-faint">
-                                  截止 {beijingTime(r.deadline)}
-                                  {r.deadline_reason ? `（${r.deadline_reason}）` : ""}
-                                </span>
-                              )}
-                              {meta.known ? (
-                                <>
-                                  <span className="text-2xs font-semibold text-foreground">
-                                    {meta.kind
-                                      ? resultCountText(
-                                          meta.kind,
-                                          {
-                                            total: r.total,
-                                            skipped_total: 0,
-                                          },
-                                          undefined,
-                                          meta.tradeAction,
-                                        )
-                                      : r.total}
-                                  </span>
-                                  {!!r.skipped_total && (
-                                    <span className="rounded-md bg-muted px-1.5 py-0.5 text-2xs text-body">
-                                      {meta.independent ? "不可计算" : "跳过"} {r.skipped_total}
-                                    </span>
-                                  )}
-                                </>
-                              ) : (
-                                <>
-                                  <span className="text-2xs text-faint">—</span>
-                                  {!!r.skipped_total && (
-                                    <span className="rounded-md bg-muted px-1.5 py-0.5 text-2xs text-body">
-                                      跳过 {r.skipped_total}
-                                    </span>
-                                  )}
-                                </>
-                              )}
-                              <ChevronRight aria-hidden className="size-3.5 text-faint transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
-                            </div>
-                          </button>
-
-                          {r.ports.length > 1 && (
-                            <div className="flex flex-wrap items-center gap-1.5 pl-8.5">
-                              {r.ports.map((p) => {
-                                const connected = graph.edges.some(
-                                  (e) => e.kind === "data" && e.source_node_id === r.node_id && e.source_port_id === p.port_id,
-                                );
-                                const portKnown = p.status === "succeeded" || p.status === "partial";
-                                const ratio = formatPortRatio(
-                                  calcPortRatioPercent(p.total, r.input_total, portKnown),
-                                );
-                                const isIncompWarn =
-                                  p.port_id === ROUTE_INCOMPUTABLE_PORT_ID && portKnown && p.total > 0;
-                                return (
-                                  <button
-                                    key={p.port_id}
-                                    type="button"
-                                    onClick={() => openDrawerFor(r.result_id, p.port_id)}
-                                    className={cn(
-                                      "inline-flex h-6 items-center gap-1.5 rounded-md border px-2 text-2xs transition-colors hover:border-border hover:bg-accent/55 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                                      isIncompWarn
-                                        ? "border-border-soft bg-inset text-body"
-                                        : portKnown && p.total === 0
-                                          ? "border-border-soft bg-inset/50 text-faint opacity-75"
-                                          : "border-border-soft bg-inset/70 text-body",
-                                    )}
-                                  >
-                                    <span>
-                                      {outputPortLabel(meta.node, p.port_id)}
-                                      {!connected ? "（未连接）" : ""}
-                                    </span>
-                                    <span className="font-mono font-semibold tabular-nums">
-                                      {portKnown ? p.total : "—"}
-                                    </span>
-                                    {portKnown && r.input_total > 0 && ratio !== "—" && (
-                                      <span className="font-mono text-[10px] text-faint tabular-nums">{ratio}</span>
-                                    )}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          )}
-
-                          {(meta.outcome || meta.skips.length > 0) && (
-                            <div className="flex flex-col gap-1.5 pl-8.5 text-2xs">
-                              {meta.outcome && (
-                                <span
-                                  className={cn(
-                                    "inline-flex items-center gap-1.5 leading-relaxed",
-                                    meta.outcomeTone === "fail" && "font-medium text-fail-fg",
-                                    meta.outcomeTone === "warn" && "text-body",
-                                    meta.outcomeTone === "ok" && "font-medium text-body",
-                                    meta.outcomeTone === "info" && "font-medium text-foreground",
-                                    meta.outcomeTone === "mute" && "text-muted-foreground",
-                                  )}
-                                >
-                                  {meta.outcomeTone === "ok" && <StatusDot tone="ok" className="flex-none" />}
-                                  <span>{meta.outcome}</span>
-                                </span>
-                              )}
-                              {meta.skips.length > 0 && (
-                                <div className="flex flex-wrap gap-1.5">
-                                  {meta.skips.map((skip) => {
-                                    const id = skip.blocking_plan_id ?? skip.blocking_order_id;
-                                    const label = skipLabel(skip, catalog);
-                                    return id ? (
-                                      <Tip key={skip.intent_id} content={`跳转到阻挡项 ${id}`}>
-                                        <Link
-                                          {...blockingTarget(id, !!skip.blocking_plan_id)}
-                                          className="inline-flex items-center gap-1 rounded-md border border-border-soft bg-inset px-2 py-0.5 text-2xs font-medium text-foreground transition-colors hover:bg-accent"
-                                        >
-                                          <span>{label} {shortId(id, skip.blocking_plan_id ? "P-" : "O-")}</span>
-                                          <ArrowUpRight aria-hidden className="size-3 shrink-0" />
-                                        </Link>
-                                      </Tip>
-                                    ) : (
-                                      <span
-                                        key={skip.intent_id}
-                                        className="inline-flex items-center rounded-md border border-border-soft bg-inset px-2 py-0.5 text-2xs text-body"
-                                      >
-                                        {label}
-                                      </span>
-                                    );
-                                  })}
-                                </div>
-                              )}
-                            </div>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                ) : (
-                  <div className="p-6">
-                    <PollStatus poll={{ error: results.error, loading: results.isPending }} compact empty="该轮次尚无节点结果" count={overviewList.length} />
-                  </div>
-                )}
-              </SheetBody>
-            </>
-          ) : drawerResult && drawerMeta ? (
-            <>
-              <div className="flex h-10 flex-none items-center gap-1.5 border-b border-border-soft bg-inset/50 px-3 sm:gap-2 sm:px-4">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  aria-label="返回节点总览"
-                  className="-ml-1.5 h-7 flex-none px-1.5 text-2xs text-muted-foreground hover:text-foreground sm:px-2"
-                  onClick={() => {
-                    setTraceExpanded(false);
-                    setDrawerState({ mode: "overview", filter: "all" });
-                  }}
-                >
-                  <ArrowLeft className="size-3.5" />
-                  <span className="hidden sm:inline">总览</span>
-                </Button>
-                {(branchList.length > 1 || branches.length > 1) ? (
-                  <>
-                    <span className="h-3.5 w-px flex-none bg-border-soft" aria-hidden />
-                    {branches.length > 1 && activeBranch && (
-                      <div className="flex flex-none items-center">
-                        <BranchSelect
-                          ariaLabel="切换抽屉分支"
-                          value={activeBranch.id}
-                          branches={branches}
-                          labelOf={branchLabel}
-                          onValueChange={selectBranch}
-                        />
-                      </div>
-                    )}
-                    <nav
-                      aria-label="抽屉步骤切换"
-                      onWheel={(e) => {
-                        if (e.deltaY !== 0 && !e.ctrlKey && !e.metaKey) {
-                          e.currentTarget.scrollLeft += e.deltaY;
-                        }
-                      }}
-                      className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-                    >
-                      {branchList.map((r, idx) => {
-                        const active = r.result_id === drawerResultId;
-                        const itemMeta = describeResult(r);
-                        const step = describeSwimlaneStep(r, itemMeta);
-                        return (
-                          <div key={r.result_id} className="flex flex-none items-center gap-0.5">
-                            {idx > 0 && <ChevronRight aria-hidden className="size-3 text-faint/60" />}
-                            <Tip
-                              content={
-                                <div className="flex flex-col gap-0.5">
-                                  <div className="font-semibold">
-                                    {kindOf(r.node_id)}
-                                    {step.portLabel ? ` · ${step.portLabel}` : itemMeta.summary ? ` · ${itemMeta.summary}` : ""}
-                                  </div>
-                                  <div className="text-muted-foreground">
-                                    {itemMeta.badgeLabel}
-                                    {step.portResult && step.portKnown
-                                      ? ` · 本出口 ${step.portResult.total}${step.ratio && step.ratio !== "—" ? `（${step.ratio}）` : ""}`
-                                      : itemMeta.known && itemMeta.kind
-                                        ? ` · ${resultCountText(itemMeta.kind, r, itemMeta.independent ? "不可计算" : undefined)}`
-                                        : ""}
-                                  </div>
-                                  {itemMeta.outcome && <div className="text-body">{itemMeta.outcome}</div>}
-                                </div>
-                              }
-                            >
-                              <button
-                                type="button"
-                                aria-current={active ? "step" : undefined}
-                                onClick={() => openDrawerFor(r.result_id, step.branchPortId)}
-                                className={cn(
-                                  "inline-flex h-6.5 items-center gap-1.5 rounded-md px-2 text-2xs whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                                  active
-                                    ? "bg-card font-medium text-foreground shadow-control ring-1 ring-border"
-                                    : "text-muted-foreground hover:bg-card/70 hover:text-foreground",
-                                )}
-                              >
-                                <StatusDot tone={step.dotTone} />
-                                {step.isRouteOutlet ? (
-                                  <>
-                                    <GitFork aria-hidden className="size-3 shrink-0 text-faint" />
-                                    <span className="max-w-[136px] truncate">{step.portLabel}</span>
-                                  </>
-                                ) : (
-                                  <span>{pipelineStepLabel(itemMeta.kind, itemMeta.known, kindOf(r.node_id), itemMeta.tradeAction)}</span>
-                                )}
-                                <span className="font-mono text-2xs font-semibold tabular-nums">
-                                  {step.countText}
-                                </span>
-                              </button>
-                            </Tip>
-                          </div>
-                        );
-                      })}
-                    </nav>
-                    <div className="flex flex-none items-center gap-0.5">
-                      <Tip content="上一节点">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="size-6.5 p-0"
-                          aria-label="上一节点"
-                          disabled={drawerIndex <= 0}
-                          onClick={() => {
-                            if (drawerIndex <= 0) return;
-                            const prev = branchList[drawerIndex - 1]!;
-                            openDrawerFor(prev.result_id, activeBranch?.routePorts?.[prev.node_id]);
-                          }}
-                        >
-                          <ArrowLeft />
-                        </Button>
-                      </Tip>
-                      <Tip content="下一节点">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="size-6.5 p-0"
-                          aria-label="下一节点"
-                          disabled={drawerIndex < 0 || drawerIndex >= branchList.length - 1}
-                          onClick={() => {
-                            if (drawerIndex < 0 || drawerIndex >= branchList.length - 1) return;
-                            const next = branchList[drawerIndex + 1]!;
-                            openDrawerFor(next.result_id, activeBranch?.routePorts?.[next.node_id]);
-                          }}
-                        >
-                          <ArrowRight />
-                        </Button>
-                      </Tip>
-                    </div>
-                  </>
-                ) : (
-                  <div className="flex-1" />
-                )}
-
-                <span className="h-3.5 w-px flex-none bg-border-soft" aria-hidden />
-                {drawerWidthToggle}
-                <SheetClose
-                  aria-label="关闭抽屉"
-                  className="grid size-7 flex-none place-items-center rounded-md text-faint transition-colors hover:bg-overlay/5 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                >
-                  <X className="size-4" />
-                </SheetClose>
-              </div>
-
-              <SheetHeader showClose={false} className="bg-card px-3 py-2 sm:px-5 sm:py-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 sm:gap-x-5 sm:gap-y-2">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      {drawerMeta.kind && (
-                        <KindIcon kind={drawerMeta.kind} action={drawerMeta.tradeAction} className="size-6 flex-none" />
-                      )}
-                      <SheetTitle>{kindOf(drawerResult.node_id)} · 成员明细</SheetTitle>
-                      <Badge tone={drawerMeta.badgeTone} dot={drawerMeta.badgeTone === "live" || drawerMeta.badgeTone === "ok"}>
-                        {drawerMeta.badgeLabel}
-                      </Badge>
-                    </div>
-                    <SheetDescription className="mt-0.5 truncate">
-                      {branches.length > 1 && activeBranchName ? `${activeBranchName} · ` : ""}
-                      步骤 {String(Math.max(drawerIndex, 0) + 1).padStart(2, "0")}/{String(branchList.length).padStart(2, "0")} · 轮次 {shortId(run.run_id, "#")} · 截止 {beijingTime(drawerResult.deadline)}
-                      {drawerResult.deadline_reason ? `（${drawerResult.deadline_reason}）` : ""}
-                      {drawerMeta.summary ? ` · ${drawerMeta.summary}` : ""}
-                    </SheetDescription>
-                  </div>
-
-                  <div className="flex flex-none flex-wrap items-center divide-x divide-border-soft text-right">
-                    {drawerMeta.known && (
-                      <div className="pr-3">
-                        <span className="block text-[10.5px] text-faint">输入成员</span>
-                        <b className="font-mono text-xs font-semibold text-foreground tabular-nums">
-                          {drawerResult.input_total}
-                        </b>
-                      </div>
-                    )}
-                    {(() => {
-                      const scopedPortId =
-                        branches.length > 1 ? activeBranch?.routePorts?.[drawerResult.node_id] : undefined;
-                      const scopedActive = Boolean(scopedPortId && (!drawerPortId || drawerPortId === scopedPortId));
-                      const scopedPort = scopedActive
-                        ? drawerResult.ports.find((p) => p.port_id === scopedPortId)
-                        : undefined;
-                      const scopedKnown = scopedPort
-                        ? scopedPort.status === "succeeded" || scopedPort.status === "partial"
-                        : false;
-                      const scopedRatio =
-                        scopedPort && scopedKnown
-                          ? formatPortRatio(calcPortRatioPercent(scopedPort.total, drawerResult.input_total, scopedKnown))
-                          : undefined;
-                      return (
-                        <div className={cn(drawerMeta.known && "pl-3", (drawerMeta.kind === "route" || drawerMeta.kind === "sort" || (drawerResult.skipped_total ?? 0) > 0 || drawerMeta.trade) && "pr-3")}>
-                          <span className="block text-[10.5px] text-faint">
-                            {scopedPort ? "本出口输出" : "输出成员"}
-                          </span>
-                          <b className="font-sans text-xs font-semibold text-foreground tabular-nums">
-                            {scopedPort
-                              ? scopedKnown
-                                ? `${scopedPort.total}${scopedRatio && scopedRatio !== "—" ? `（${scopedRatio}）` : ""}`
-                                : "—"
-                              : drawerMeta.known
-                                ? drawerMeta.kind
-                                  ? resultCountText(drawerMeta.kind, {
-                                      total: drawerResult.total,
-                                      skipped_total: 0,
-                                    })
-                                  : drawerResult.total
-                                : "—"}
-                          </b>
-                        </div>
-                      );
-                    })()}
-                    {(drawerMeta.kind === "route" || drawerMeta.kind === "sort" || (drawerResult.skipped_total ?? 0) > 0) && (
-                      <div className={cn("pl-3", drawerMeta.trade && "pr-3")}>
-                        <span className="block text-[10.5px] text-faint">不可计算</span>
-                        <b className={cn("font-mono text-xs font-semibold tabular-nums", (drawerResult.skipped_total ?? 0) > 0 ? "text-body" : "text-muted-foreground")}>
-                          {drawerResult.skipped_total ?? 0}
-                        </b>
-                      </div>
-                    )}
-                    {drawerMeta.trade && (
-                      <div className="pl-3">
-                        <span className="block text-[10.5px] text-faint">执行跳过</span>
-                        <b className={cn("font-mono text-xs font-semibold tabular-nums", drawerMeta.skips.length > 0 ? "text-body" : "text-muted-foreground")}>
-                          {drawerMeta.skips.length}
-                        </b>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {(drawerResult.set_stats?.length ?? 0) > 0 && (
-                  <div className="mt-2.5 flex flex-wrap gap-1.5" aria-label="集合统计汇总">
-                    {drawerResult.set_stats.map((st, idx) => (
-                      <div
-                        key={`${st.label || st.stat}-${idx}`}
-                        className="inline-flex items-center gap-1.5 rounded border border-border bg-muted/30 px-2 py-1 text-2xs"
-                      >
-                        <span className="font-medium text-foreground">
-                          {st.label || SET_STAT_LABELS[st.stat] || st.stat}
-                        </span>
-                        <span className="font-mono tabular-nums text-body">
-                          {st.value != null
-                            ? st.stat === "match_ratio"
-                              ? `${(st.value * 100).toFixed(1)}%`
-                              : st.value.toFixed(4).replace(/\.?0+$/, "")
-                            : st.stat === "share_of_sum" && !st.problem
-                              ? "按股占比"
-                              : "不可计算"}
-                        </span>
-                        <span className="text-faint tabular-nums">
-                          有效 {st.valid_count} / 缺失 {st.missing_count}
-                          {st.denominator != null ? ` · 分母 ${st.denominator}` : ""}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {(drawerMeta.outcome || drawerMeta.skips.length > 0) && (
-                  <div className="mt-2.5 flex flex-col gap-1.5">
-                    {drawerMeta.outcome && (
-                      drawerMeta.outcomeTone === "ok" ? (
-                        <Banner tone="mute" variant="inline" icon={false}>
-                          <span className="inline-flex items-center gap-1.5 font-medium text-body">
-                            <StatusDot tone="ok" />
-                            {drawerMeta.outcome}
-                          </span>
-                        </Banner>
-                      ) : (
-                        <Banner
-                          tone={
-                            drawerMeta.outcomeTone === "fail"
-                              ? "fail"
-                              : drawerMeta.outcomeTone === "warn"
-                                ? "warn"
-                                : drawerMeta.outcomeTone === "info"
-                                  ? "info"
-                                  : "mute"
-                          }
-                          variant="inline"
-                        >
-                          {drawerMeta.outcome}
-                        </Banner>
-                      )
-                    )}
-                    {drawerMeta.plans.length > 0 && (
-                      <div className="flex flex-col gap-1.5">
-                        {drawerMeta.plans.map((plan) => (
-                          <div
-                            key={plan.plan_id}
-                            className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-border-soft bg-inset px-2.5 py-1.5 text-2xs"
-                          >
-                            <EnvironmentPill environment={plan.environment} />
-                            <span className="font-medium text-foreground">
-                              {unitLabel(plan.position.unit_id, catalog)}
-                            </span>
-                            <span className="text-body">
-                              {TRADE_ACTION_LABEL[plan.action ?? plan.side]}→{SIDE[plan.side]}{" "}
-                              <SecurityLabel security={plan.position.security} />
-                            </span>
-                            <span className="font-mono text-muted-foreground">
-                              {shares(plan.current_shares ?? 0)}→{shares(plan.target_shares ?? plan.shares)} 股（差额{" "}
-                              {(plan.delta_shares ?? 0) >= 0 ? "+" : ""}
-                              {shares(plan.delta_shares ?? plan.shares)}） · {decimal(plan.limit_price)} 元 ×{" "}
-                              {shares(plan.shares)} 股 · 费 {yuan(plan.estimated_fee)} 元
-                            </span>
-                            {(plan.source_node_ids?.length ?? 0) > 1 && (
-                              <span className="text-2xs text-muted-foreground">
-                                合并来源：{plan.source_node_ids.join("、")}
-                              </span>
-                            )}
-                            <Badge
-                              tone={
-                                plan.status === "submitted"
-                                  ? "ok"
-                                  : plan.status === "pending"
-                                    ? "warn"
-                                    : plan.status === "authorized"
-                                      ? "live"
-                                      : "mute"
-                              }
-                            >
-                              {PLAN_OUTCOME[plan.status]}
-                            </Badge>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                    {drawerMeta.skips.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5">
-                        {drawerMeta.skips.map((skip) => {
-                          const id = skip.blocking_plan_id ?? skip.blocking_order_id;
-                          const label = skipLabel(skip, catalog);
-                          return id ? (
-                            <Link
-                              key={skip.intent_id}
-                              {...blockingTarget(id, !!skip.blocking_plan_id)}
-                              className="inline-flex items-center gap-1 rounded-md border border-border-soft bg-inset px-2 py-1 text-2xs font-medium text-foreground transition-colors hover:bg-accent"
-                            >
-                              <span>{label} {shortId(id, skip.blocking_plan_id ? "P-" : "O-")}</span>
-                              <ArrowUpRight aria-hidden className="size-3 shrink-0" />
-                            </Link>
-                          ) : (
-                            <span
-                              key={skip.intent_id}
-                              className="inline-flex items-center rounded-md border border-border-soft bg-inset px-2 py-1 text-2xs text-body"
-                            >
-                              {label}
-                            </span>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </SheetHeader>
-              <SheetBody className="flex flex-col overflow-hidden">
-                <Members
-                  key={drawerResult.result_id}
-                  result={drawerResult}
-                  node={drawerMeta.node}
-                  nodes={nodes}
-                  edges={graph.edges}
-                  kindName={kindName}
-                  catalog={catalog}
-                  initialPortId={drawerPortId}
-                  swimlanePortId={branches.length > 1 ? activeBranch?.routePorts?.[drawerResult.node_id] : undefined}
-                  onActivePortChange={handleDrawerPortChange}
-                  runSnapshots={runSnapshots}
-                  selectedSubjectKey={tracedKey || undefined}
-                  onSelectSubject={setTracedSubject}
-                  traceExpanded={Boolean(tracedSubject && traceExpanded)}
-                  tracePanel={
-                    tracedSubject ? (
-                      <MemberTracePanel
-                        trace={activeTrace}
-                        loading={memberTraceQuery.isLoading}
-                        error={memberTraceQuery.error}
-                        nodes={nodes}
-                        currentNodeId={drawerResult.node_id}
-                        kindName={kindName}
-                        catalog={catalog}
-                        snaps={runSnapshots}
-                        expanded={traceExpanded}
-                        onExpandedChange={setTraceExpanded}
-                        onClear={() => {
-                          setTracedSubject(undefined);
-                          setTraceExpanded(false);
-                        }}
-                        onJumpNode={(rid, pid) => openDrawerFor(rid, pid)}
-                      />
-                    ) : undefined
-                  }
-                />
-              </SheetBody>
-            </>
-          ) : null}
-        </SheetContent>
-      </Sheet>
     </div>
   );
 }
@@ -4949,7 +5426,7 @@ function Members({
         <div className="flex flex-none flex-wrap items-center gap-1.5 border-b border-border-soft bg-card px-3 py-1.5 sm:gap-2 sm:px-5 sm:py-2">
           {multiPort &&
             (isSwimlaneScoped ? (
-              <span className="inline-flex h-6 items-center gap-1.5 rounded-md border border-border-soft bg-inset/70 px-2 text-2xs font-medium text-foreground">
+              <span className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border-soft bg-inset/70 px-2.5 text-2xs font-medium text-foreground">
                 <GitFork aria-hidden className="size-3 shrink-0 text-faint" />
                 <span className="max-w-[140px] truncate sm:max-w-[200px]">{outputPortLabel(node, resolvedPortId)}</span>
                 <span className="font-mono font-semibold tabular-nums">
@@ -4961,7 +5438,7 @@ function Members({
               </span>
             ) : (
               <Tabs value={resolvedPortId} onValueChange={selectPort}>
-                <TabsList aria-label="输出端口">
+                <TabsList aria-label="输出端口" className="h-7 p-0.5">
                   {result.ports.map((p) => {
                     const connected = edges.some(
                       (e) => e.kind === "data" && e.source_node_id === result.node_id && e.source_port_id === p.port_id,
@@ -4973,9 +5450,9 @@ function Members({
                         key={p.port_id}
                         value={p.port_id}
                         className={cn(
-                          "h-6 gap-1 py-0",
+                          "h-6 gap-1 px-2 py-0 text-2xs",
                           portKnown && p.total === 0 && "opacity-65",
-                          p.port_id === ROUTE_INCOMPUTABLE_PORT_ID && portKnown && p.total > 0 && "text-body",
+                          p.port_id === ROUTE_INCOMPUTABLE_PORT_ID && portKnown && p.total > 0 && "text-warn-fg",
                         )}
                       >
                         <span>
@@ -5006,16 +5483,16 @@ function Members({
                 setSearch("");
               }}
             >
-              <TabsList aria-label="成员分类">
+              <TabsList aria-label="成员分类" className="h-7 p-0.5">
                 {tabs.map((r) => (
-                  <TabsTrigger key={r} value={r} className="h-6 py-0">
+                  <TabsTrigger key={r} value={r} className="h-6 px-2.5 py-0 text-2xs">
                     {memberTabLabel(nodeKind, r, activePort ?? result)}
                   </TabsTrigger>
                 ))}
               </TabsList>
             </Tabs>
           ) : (
-            <span className="text-2xs font-medium text-muted-foreground tabular-nums">
+            <span className="inline-flex h-7 items-center text-2xs font-medium text-muted-foreground tabular-nums">
               {memberTabLabel(nodeKind, kind, activePort ?? result)}
             </span>
           )}
@@ -5024,7 +5501,7 @@ function Members({
               <DropdownMenu>
                 <DropdownMenuTrigger
                   aria-label="切换其他出口"
-                  className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-2xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-2xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                 >
                   <span>其他出口</span>
                   <ChevronDown aria-hidden className="size-3 text-faint" />
@@ -5042,7 +5519,7 @@ function Members({
                           key={p.port_id}
                           value={p.port_id}
                           closeOnClick
-                          className="flex cursor-pointer items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-xs text-body outline-none select-none transition-colors data-highlighted:bg-overlay/[.06]"
+                          className="flex cursor-pointer items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-xs text-body outline-none select-none transition-colors data-highlighted:bg-accent"
                         >
                           <span className="flex min-w-0 items-center gap-1.5">
                             <DropdownMenuRadioItemIndicator keepMounted className="shrink-0 text-foreground data-unchecked:invisible">
@@ -5072,7 +5549,7 @@ function Members({
                   placeholder="搜名称或代码…"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  className="h-6.5 pr-6 pl-7 text-2xs"
+                  className="h-7 pr-6 pl-7 text-2xs"
                 />
                 {search && (
                   <button
@@ -5222,7 +5699,7 @@ function Members({
                   aria-selected={isTraced || undefined}
                   onClick={() => onSelectSubject(m.subject)}
                   className={cn(
-                    "cursor-pointer tabular-nums transition-colors even:bg-overlay/[.012] hover:bg-inset/70 [&>td]:h-9 [&>td]:whitespace-nowrap [&>td]:border-b [&>td]:border-border-soft [&>td]:px-3 [&>td]:text-right sm:[&>td]:px-4 [&:last-child>td]:border-b-0",
+                    "cursor-pointer tabular-nums transition-colors even:bg-inset/35 hover:bg-inset/70 [&>td]:h-9 [&>td]:whitespace-nowrap [&>td]:border-b [&>td]:border-border-soft [&>td]:px-3 [&>td]:text-right sm:[&>td]:px-4 [&:last-child>td]:border-b-0",
                     isTraced && "bg-inset hover:bg-accent",
                   )}
                 >
@@ -5294,7 +5771,7 @@ function Members({
                                         : item.status === "not_matched"
                                           ? "border-destructive/25 bg-inset text-fail-fg"
                                           : item.status === "not_computable"
-                                            ? "border-border-soft bg-muted text-body"
+                                            ? "border-warn-border bg-warn-surface text-warn-fg"
                                             : "border-border-soft bg-inset/40 text-faint",
                                     )}
                                   >

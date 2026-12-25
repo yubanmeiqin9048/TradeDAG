@@ -924,3 +924,40 @@ it("当前持仓表格按券商习惯将高精度涨跌幅四舍五入保留两�
   expect(within(detailSection).getByText("0.00%")).toBeInTheDocument();
   expect(within(detailSection).queryByText(/2\.2708/)).not.toBeInTheDocument();
 });
+
+it("交易单元下拉筛选使用环境专属标识点且部分卖出记录呈现静默中性徽标", async () => {
+  window.location.hash = "";
+  vi.spyOn(api, "status").mockResolvedValue(HEALTHY_STATUS);
+  vi.spyOn(api, "plans").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "overview").mockResolvedValue(ANALYTICS_OVERVIEW);
+  vi.spyOn(api, "overviewBuys").mockResolvedValue({
+    items: [
+      {
+        ...BUY_RECORDS[0],
+        fill_id: "fill-buy-partial",
+        status: "partial",
+        sold_shares: 200,
+        remaining_shares: 300,
+      },
+    ],
+    total: 1,
+    refreshed_at: NOW,
+  });
+
+  renderApp();
+
+  const detailSection = await screen.findByRole("region", { name: "交易收益明细分析" });
+  const partialBadge = await within(detailSection).findByText("部分卖出");
+  expect(partialBadge.className).toContain("bg-inset");
+  expect(partialBadge.className).not.toContain("bg-warn-surface");
+
+  const unitTrigger = await screen.findByLabelText("按交易单元筛选");
+  fireEvent.click(unitTrigger);
+  const liveOption = await screen.findByRole("option", { name: "实盘主仓" });
+  const simOption = screen.getByRole("option", { name: "模拟策略A" });
+  expect(liveOption.querySelector('[data-env-dot="live"]')).not.toBeNull();
+  const simDot = simOption.querySelector('[data-env-dot="simulated"]');
+  expect(simDot).not.toBeNull();
+  expect(simDot?.className).toContain("border-sim");
+  expect(simDot?.className).not.toContain("bg-warn");
+});
