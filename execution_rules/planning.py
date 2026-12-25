@@ -15,7 +15,17 @@ from uuid import uuid4
 
 from pydantic_core import to_jsonable_python
 
-from contracts.common import BEIJING, Clock, PositionKey, Problem, Rejected, Security, Side, deadline_after
+from contracts.common import (
+    BEIJING,
+    Clock,
+    PositionKey,
+    Problem,
+    Rejected,
+    Security,
+    Side,
+    deadline_after,
+    is_etf_security,
+)
 from contracts.data import MarketData, Quote, SecurityFacts
 from contracts.dry_run import DryRunPreviewSkip
 from contracts.execution import Batch, Intent, Plan, TradingTerminal
@@ -137,6 +147,7 @@ class _ConvertedIntent:
     pricing_observed_at: datetime | None = None
     planned_budget: Decimal | None = None
     no_trade_reason: str | None = None
+    same_day_sellable: bool = False
 
     @property
     def signature(self) -> tuple[int, tuple[object, ...]]:
@@ -168,6 +179,7 @@ class _UnitCandidate:
     replacing_plan: Plan | None = None
     planned_budget: Decimal | None = None
     shortage_note: str | None = None
+    same_day_sellable: bool = False
 
 
 @dataclass
@@ -680,6 +692,7 @@ class Planner:
             )
 
         val_price = _valuation_price(data[0])
+        same_day_sellable = is_etf_security(sec) and data[1].t_plus_zero is True
         fee_fn = lambda amt, rule=baseline.fee_rule, target=sec: self.ledger.cumulative_fee(rule, "buy", amt, target)
 
         if intent.action == "buy":
@@ -701,7 +714,12 @@ class Planner:
             if conv is None:
                 return None, err
             return (
-                replace(conv, pricing_source_kind=resolved.source_kind, pricing_observed_at=resolved.observed_at),
+                replace(
+                    conv,
+                    pricing_source_kind=resolved.source_kind,
+                    pricing_observed_at=resolved.observed_at,
+                    same_day_sellable=same_day_sellable,
+                ),
                 None,
             )
         if intent.action == "sell":
@@ -718,7 +736,7 @@ class Planner:
                 replace(conv, pricing_source_kind=resolved.source_kind, pricing_observed_at=resolved.observed_at),
                 None,
             )
-        return self._convert_rebalance_intent(
+        conv, err = self._convert_rebalance_intent(
             intent,
             baseline,
             current_shares,
@@ -727,6 +745,9 @@ class Planner:
             val,
             equal_weight_divisors,
         )
+        if conv is None:
+            return None, err
+        return replace(conv, same_day_sellable=(conv.side == "buy" and same_day_sellable)), None
 
     def _convert_buy_intent(
         self,
@@ -1195,6 +1216,7 @@ class Planner:
             replacing_plan=replacing_plan,
             planned_budget=lead.planned_budget,
             shortage_note=shortage_note,
+            same_day_sellable=(side == "buy" and lead.same_day_sellable),
         )
 
     def _arbitrate_cross_unit(
@@ -1460,6 +1482,7 @@ class Planner:
                 replaces_plan_id=old_plan.plan_id if old_plan is not None and plan_status != "preview" else None,
                 planned_budget=planned_budget,
                 shortage_note=shortage_note,
+                same_day_sellable=(cand.side == "buy" and cand.same_day_sellable),
             )
             if sink.write_tx is not None:
                 self.store.save_plan(sink.write_tx, plan)

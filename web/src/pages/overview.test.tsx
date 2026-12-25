@@ -751,6 +751,7 @@ it("点击顶部脉搏胶囊可直达对应业务页并显示返回总览条，�
     delta_shares: 100,
     source_node_ids: ["buy-1"],
     source_actions: ["buy"],
+    same_day_sellable: false,
   };
   const unknownOrder: Order = {
     order_id: "ord-u1",

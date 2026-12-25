@@ -51,6 +51,7 @@ const WAITING: Plan = {
   source_node_ids: ["buy"],
   source_actions: ["buy"],
   pricing_source_kind: "frozen",
+  same_day_sellable: false,
 };
 
 const EXPIRED: Plan = {

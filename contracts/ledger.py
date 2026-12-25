@@ -173,6 +173,9 @@ class Lot:
     remaining_amount: Decimal
     remaining_fee: Decimal
     fill_id: str | None
+    same_day_sellable: Annotated[
+        bool, Field(description="该批次是否允许在买入当日卖出（仅确认支持 T+0 的场内 ETF 为真）")
+    ] = False
 
 
 @with_config(ConfigDict(extra="forbid"))

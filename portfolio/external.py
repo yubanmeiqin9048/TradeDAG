@@ -92,7 +92,7 @@ class ExternalSettlement(Settlement):
             if lot.position.unit_id not in live_ids:
                 continue
             owned[lot.position.security] += lot.remaining_shares
-            if lot.trading_date < today:
+            if lot.trading_date < today or (lot.trading_date == today and lot.same_day_sellable):
                 mature[lot.position.security] += lot.remaining_shares
         actual = {h.security: h for h in account.holdings}
         if cash < 0 or any(s not in actual or actual[s].shares < q for s, q in owned.items()):

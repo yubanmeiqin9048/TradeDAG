@@ -148,6 +148,7 @@ class _BuyLotReplay:
     remaining_shares: int
     remaining_amount: Decimal
     remaining_fee: Decimal
+    same_day_sellable: bool = False
     sold_shares: int = 0
     sold_realized_pnl: Decimal = _ZERO
     last_sold_date: date | None = None
@@ -487,6 +488,7 @@ def _replay_fifo(
                 remaining_shares=posting.shares,
                 remaining_amount=posting.amount,
                 remaining_fee=posting.fee,
+                same_day_sellable=posting.same_day_sellable,
             )
             all_buys.append(replay)
             open_buys_by_key[key].append(replay)
@@ -494,7 +496,19 @@ def _replay_fifo(
 
         net_proceeds = posting.amount - posting.fee
         realized_pnl = net_proceeds - posting.cost_removed
-        eligible = [b for b in open_buys_by_key[key] if b.remaining_shares > 0 and b.bought_date < posting.trading_date]
+        eligible = [
+            b
+            for b in open_buys_by_key[key]
+            if b.remaining_shares > 0
+            and (
+                b.bought_date < posting.trading_date
+                or (
+                    b.bought_date == posting.trading_date
+                    and (b.same_day_sellable or (posting.environment == "live" and is_etf_security(posting.security)))
+                )
+            )
+        ]
+        eligible.sort(key=lambda b: b.bought_date)
         earliest_buy: date | None = None
         buy_wf_id: str | None = None
         buy_wf_name: str | None = None
@@ -1146,7 +1160,11 @@ def _value_open_positions(
         board_open_positions[board_key] += 1
 
         total_shares = sum(item.remaining_shares for item in sec_lots)
-        mature_shares = sum(item.remaining_shares for item in sec_lots if item.trading_date < snapshot.today)
+        mature_shares = sum(
+            item.remaining_shares
+            for item in sec_lots
+            if item.trading_date < snapshot.today or (item.trading_date == snapshot.today and item.same_day_sellable)
+        )
         reserved_sell = snapshot.sell_reserved_by_pos.get(PositionKey(uid, sec), 0)
         sellable_shares = max(0, mature_shares - reserved_sell)
         cost_qty = sum((item.remaining_amount + item.remaining_fee for item in sec_lots), _ZERO)
