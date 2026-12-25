@@ -1567,6 +1567,10 @@ function TradeForm({
   const minDeltaDefaultUnit: ValueUnit =
     minDeltaUnit === "shares" ? "shares" : minDeltaUnit === "weight_pct" ? "percent" : "yuan";
 
+  const priorityValue = rule.priority ?? 0;
+  const activeTradeNodeCount = editorContext?.graph
+    ? editorContext.graph.nodes.filter((n) => n.enabled !== false && n.config.kind === "trade").length
+    : undefined;
   const offsetSummary = pricingOffsetLabel(p);
   const nonDefaultMore: string[] = [];
   if (c.action === "buy" && c.max_buy_count != null) nonDefaultMore.push(`限买 ${c.max_buy_count} 只`);
@@ -1574,7 +1578,6 @@ function TradeForm({
     nonDefaultMore.push(`最小差额 ${operandText(sizing.min_delta, catalog.formulas)}`);
   }
   if (offsetSummary) nonDefaultMore.push(`偏移 ${offsetSummary}`);
-  if ((rule.priority ?? 0) !== 0) nonDefaultMore.push(`优先级 ${rule.priority}`);
   if (rule.shortage_policy === "skip") nonDefaultMore.push("不足跳过");
   if (rule.opening_auction) nonDefaultMore.push("开盘竞价");
   if (rule.closing_auction) nonDefaultMore.push("收盘竞价");
@@ -2038,17 +2041,6 @@ function TradeForm({
           </div>
         </Field>
 
-        <Field label="优先级" tip="数字越小优先级越高，默认 0。同级冲突时跳过该股票。">
-          <div className="w-28">
-            <NumberInput
-              aria-label="优先级"
-              integer
-              value={rule.priority ?? 0}
-              onChange={(priority) => setRule({ ...rule, priority })}
-            />
-          </div>
-        </Field>
-
         <Field label="数量不足处理" tip="资金、单股上限或可卖量不足时的处理方式。">
           <Segmented
             label="数量不足处理"
@@ -2098,6 +2090,30 @@ function TradeForm({
                 </Label>
               );
             })}
+          </div>
+        </Field>
+      </CollapsibleSection>
+
+      <CollapsibleSection
+        title="高级设置"
+        summary={priorityValue !== 0 ? `优先级 ${priorityValue}` : "默认"}
+      >
+        <Field
+          label="优先级"
+          tip="仅在同轮多个交易节点命中同一股票目标冲突、跨实盘单元同股反向，或共用同一单元争抢可用资金与持股名额时生效。数字越小优先级越高，默认 0（同级冲突跳过）。"
+          hint={
+            activeTradeNodeCount !== undefined && activeTradeNodeCount <= 1 && priorityValue === 0
+              ? "当前工作流仅 1 个启用交易节点，保持默认 0 即可。"
+              : "同轮多交易节点冲突或共用单元分配资金时，数字越小越优先；同级冲突跳过。"
+          }
+        >
+          <div className="w-28">
+            <NumberInput
+              aria-label="优先级"
+              integer
+              value={priorityValue}
+              onChange={(priority) => setRule({ ...rule, priority })}
+            />
           </div>
         </Field>
       </CollapsibleSection>

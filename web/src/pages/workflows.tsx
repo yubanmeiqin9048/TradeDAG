@@ -3012,7 +3012,7 @@ function nodeConfigDetails(
           `时段：${sessionsText(c.rule)}`,
           `定价：${pricingText(c.rule.pricing)}`,
           c.rule.confirmation === "auto" ? "自动确认" : "人工确认",
-          `优先级 ${c.rule.priority}`,
+          ...((c.rule.priority ?? 0) !== 0 ? [`优先级 ${c.rule.priority}`] : []),
         ],
       };
     }

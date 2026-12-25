@@ -217,7 +217,7 @@ export function PlanDetail({
             <Kv k="定价依据" v={PRICING_SOURCE_KIND[plan.pricing_source_kind]} />
             <Kv k="确认方式" v={manual ? "人工" : "自动"} />
             <Kv k="允许时段" v={sessionsText(plan.rule)} />
-            <Kv k="优先级" v={String(plan.rule.priority)} />
+            {(plan.rule.priority ?? 0) !== 0 && <Kv k="优先级" v={String(plan.rule.priority)} />}
             <Kv k="原意图" v={TRADE_ACTION_LABEL[plan.action]} />
             <Kv
               k="目标与差额"

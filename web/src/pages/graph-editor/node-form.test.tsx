@@ -12,6 +12,7 @@ import {
   emptyUse,
   fieldRefOperand,
   formulaOperand,
+  type Graph,
   type NodeConfig,
 } from "@/lib/graph";
 import { selectOption } from "@/test/ui";
@@ -1569,4 +1570,80 @@ it("定价规则支持对手/同侧/最新/字段/公式与金额比例偏移，
   expect(latest.kind === "trade" && latest.rule.pricing.offset_mode).toBe("amount");
   expect(latest.kind === "trade" && latest.rule.pricing.offset_value).toBe("0.05");
   expect(screen.getByText("偏移 +0.05 元")).toBeInTheDocument();
+});
+
+it("交易节点将优先级收折入独立高级设置，并根据工作流启用交易节点数给出情境提示", () => {
+  const baseTrade: Extract<NodeConfig, { kind: "trade" }> = {
+    kind: "trade",
+    action: "rebalance",
+    unit_scope: "fixed",
+    unit_ids: ["u1"],
+    sizing: {
+      mode: "target_weight_pct",
+      value: constantOperand(0.2, "percent"),
+      direction: "both",
+      min_delta_unit: "amount",
+    },
+    rule: {
+      priority: 0,
+      pricing: { mode: "counterparty", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0" },
+      confirmation: "manual",
+      shortage_policy: "best_effort",
+      opening_auction: false,
+      closing_auction: false,
+      pre_submit: false,
+    },
+  };
+  let latest: NodeConfig = baseTrade;
+  const singleTradeGraph: Graph = {
+    nodes: [{ node_id: "t1", x: 0, y: 0, enabled: true, name: "", config: baseTrade }],
+    edges: [],
+  };
+  const multiTradeGraph: Graph = {
+    nodes: [
+      { node_id: "t1", x: 0, y: 0, enabled: true, name: "", config: baseTrade },
+      { node_id: "t2", x: 200, y: 0, enabled: true, name: "", config: baseTrade },
+    ],
+    edges: [],
+  };
+  function Harness({ graph }: { graph: Graph }) {
+    const [config, setConfig] = useState<NodeConfig>(latest);
+    latest = config;
+    return (
+      <NodeForm
+        config={config}
+        catalog={catalog}
+        inputs={[]}
+        editorContext={{ graph }}
+        onChange={setConfig}
+      />
+    );
+  }
+  const { rerender } = render(<Harness graph={singleTradeGraph} />);
+
+  const moreBtn = screen.getByRole("button", { name: /更多设置/ });
+  const advBtn = screen.getByRole("button", { name: /高级设置/ });
+  expect(moreBtn).toHaveTextContent("默认");
+  expect(advBtn).toHaveTextContent("默认");
+
+  // 展开常规「更多设置」不暴露优先级输入框
+  fireEvent.click(moreBtn);
+  expect(screen.queryByRole("textbox", { name: "优先级" })).not.toBeInTheDocument();
+  fireEvent.click(moreBtn);
+
+  // 单交易节点图展开「高级设置」时给出保持默认 0 的提示
+  fireEvent.click(advBtn);
+  expect(screen.getByText("当前工作流仅 1 个启用交易节点，保持默认 0 即可。")).toBeInTheDocument();
+
+  // 多交易节点图切换为冲突与资金分配优先级说明
+  rerender(<Harness graph={multiTradeGraph} />);
+  expect(
+    screen.getByText("同轮多交易节点冲突或共用单元分配资金时，数字越小越优先；同级冲突跳过。"),
+  ).toBeInTheDocument();
+
+  fireEvent.change(screen.getByRole("textbox", { name: "优先级" }), { target: { value: "-1" } });
+  expect(latest.kind === "trade" && latest.rule.priority).toBe(-1);
+  fireEvent.click(advBtn);
+  expect(advBtn).toHaveTextContent("优先级 -1");
+  expect(moreBtn).toHaveTextContent("默认");
 });
