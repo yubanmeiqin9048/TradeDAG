@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { Play, RotateCcw, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Columns3, Play, RotateCcw, X } from "lucide-react";
 
 import {
   api,
@@ -11,12 +11,14 @@ import {
   type Unit,
   type Watchlist,
 } from "@/api/resources";
+import { EnvironmentPill } from "@/components/environment-pill";
 import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { beijingDateTime } from "@/lib/format";
 import { RESULT_STATUS, type Tone } from "@/lib/labels";
-import { ROUTE_INCOMPUTABLE_PORT_ID, type DraftNode, type Graph } from "@/lib/graph";
+import { ROUTE_INCOMPUTABLE_PORT_ID, findPort, type DraftNode, type Graph } from "@/lib/graph";
 import { cn } from "@/lib/utils";
 
 import type { Overlay, PortStatOverlay } from "./canvas";
@@ -36,18 +38,22 @@ function displayNodeName(node: DraftNode | undefined, fallbackId: string): strin
   return node.node_id;
 }
 
-function fmtShortTime(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  const match = iso.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})/);
-  if (match) return `${match[1]} ${match[2]}`;
-  return iso;
-}
-
-function subjectCode(subject: { code?: string; security?: { market: string; code: string; name?: string | null }; market?: string; name?: string | null }): string {
+function subjectParts(subject: {
+  code?: string;
+  security?: { market: string; code: string; name?: string | null };
+  market?: string;
+  name?: string | null;
+}): { name: string; code: string } {
   if ("security" in subject && subject.security) {
-    return `${subject.security.market}.${subject.security.code}${subject.security.name ? ` ${subject.security.name}` : ""}`;
+    return {
+      name: subject.security.name?.trim() ?? "",
+      code: `${subject.security.market}.${subject.security.code}`,
+    };
   }
-  return `${subject.market ?? ""}.${subject.code ?? ""}${subject.name ? ` ${subject.name}` : ""}`;
+  return {
+    name: subject.name?.trim() ?? "",
+    code: `${subject.market ?? ""}.${subject.code ?? ""}`,
+  };
 }
 
 export function buildDryRunOverlay(graph: Graph, report: DryRunEntryReport): Map<string, Overlay> {
@@ -61,7 +67,7 @@ export function buildDryRunOverlay(graph: Graph, report: DryRunEntryReport): Map
     if (id === report.entry_id) {
       overlay.set(id, {
         label: report.source_kind === "draft" ? "试运行入口(草稿)" : "试运行入口",
-        tone: report.status === "failed" ? "fail" : "live",
+        tone: report.status === "failed" ? "fail" : "mute",
         count: r ? `${r.total} 只` : undefined,
       });
     } else if (!covered.has(id)) {
@@ -69,6 +75,8 @@ export function buildDryRunOverlay(graph: Graph, report: DryRunEntryReport): Map
     } else if (r) {
       const [statusLabel, statusTone] = RESULT_STATUS[r.status] ?? [r.status, "mute" as Tone];
       const known = r.status === "succeeded" || r.status === "partial";
+      const count = known ? `${r.total} 只` : undefined;
+      const showLabel = r.status === "succeeded" && count ? "" : statusLabel;
       const abnormal =
         r.status === "failed" ||
         r.status === "read_failed" ||
@@ -101,9 +109,9 @@ export function buildDryRunOverlay(graph: Graph, report: DryRunEntryReport): Map
         }
       }
       overlay.set(id, {
-        label: statusLabel,
+        label: showLabel,
         tone: statusTone,
-        count: known ? `${r.total} 只` : undefined,
+        count,
         outputTotal: known ? r.total : undefined,
         title: r.problem?.message,
         inputTotal: r.input_total,
@@ -430,41 +438,69 @@ export function DryRunToolbar({
   );
 }
 
+const WATCHLIST_WRITE_OP_LABEL: Record<string, string> = {
+  add: "添加",
+  replace: "覆盖",
+  remove: "移除",
+};
+
 export function DryRunResultDrawer({
   graph,
   response,
+  units = [],
   activeReportIndex,
   onSelectReportIndex,
   focusedNodeId,
   onFocusNodeId,
+  onOpenDebugNode,
   onClose,
 }: {
   graph: Graph;
   response: DryRunResponse;
+  units?: readonly Unit[];
   activeReportIndex: number;
   onSelectReportIndex: (index: number) => void;
   focusedNodeId: string | null;
   onFocusNodeId: (nodeId: string) => void;
+  onOpenDebugNode?: (nodeId: string) => void;
   onClose: () => void;
 }) {
   const report = response.reports[activeReportIndex] ?? response.reports[0];
   const [tab, setTab] = useState<"nodes" | "watchlists" | "trades" | "cancels">("nodes");
+  const nodeRowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+
+  const activeNodeId = useMemo(() => {
+    if (!report) return null;
+    if (focusedNodeId && report.node_results.some((r) => r.node_id === focusedNodeId)) {
+      return focusedNodeId;
+    }
+    if (
+      report.target_node_id &&
+      report.node_results.some((r) => r.node_id === report.target_node_id)
+    ) {
+      return report.target_node_id;
+    }
+    return report.node_results[0]?.node_id ?? null;
+  }, [report, focusedNodeId]);
+
+  useEffect(() => {
+    if (!activeNodeId) return;
+    nodeRowRefs.current.get(activeNodeId)?.scrollIntoView?.({ block: "nearest" });
+  }, [activeNodeId]);
 
   if (!report) return null;
 
+  const unitNameById = new Map(units.map((u) => [u.unit_id, u.config.name]));
   const targetNode = report.target_node_id
     ? graph.nodes.find((n) => n.node_id === report.target_node_id)
     : undefined;
-  const activeNodeId =
-    focusedNodeId && report.node_results.some((r) => r.node_id === focusedNodeId)
-      ? focusedNodeId
-      : report.node_results[report.node_results.length - 1]?.node_id ?? null;
+  const activeNode = activeNodeId ? graph.nodes.find((n) => n.node_id === activeNodeId) : undefined;
   const activePorts = activeNodeId ? (report.port_members ?? {})[activeNodeId] ?? [] : [];
 
   return (
     <section
       aria-label="试运行结果面板"
-      className="flex max-h-[260px] flex-none flex-col border-t border-border bg-card text-xs"
+      className="flex max-h-[268px] flex-none flex-col border-t border-border bg-card text-xs"
     >
       <div className="flex flex-wrap items-center gap-2 border-b border-border-soft bg-inset/60 px-3 py-1.5 sm:px-4">
         <Badge tone={report.source_kind === "draft" ? "warn" : "mute"}>
@@ -474,17 +510,17 @@ export function DryRunResultDrawer({
           {report.status === "succeeded" ? "试运行完成" : report.status === "partial" ? "部分完成" : "试运行失败"}
         </Badge>
         {response.mode === "all" ? (
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 rounded-md bg-muted p-0.5">
             {response.reports.map((rep, idx) => (
               <button
                 key={rep.entry_id}
                 type="button"
                 onClick={() => onSelectReportIndex(idx)}
                 className={cn(
-                  "rounded px-2 py-0.5 text-2xs font-medium",
+                  "rounded px-2 py-0.5 text-2xs font-medium transition-colors",
                   idx === activeReportIndex
-                    ? "bg-primary/15 text-foreground"
-                    : "text-muted-foreground hover:bg-muted",
+                    ? "bg-card text-foreground shadow-control"
+                    : "text-muted-foreground hover:text-foreground",
                 )}
               >
                 {rep.entry_name}
@@ -497,16 +533,16 @@ export function DryRunResultDrawer({
         {targetNode && <Badge tone="live">局部至：{displayNodeName(targetNode, targetNode.node_id)}</Badge>}
         {report.event_sample_manual && <Badge tone="warn">手动样本</Badge>}
         {report.event_time && (
-          <span className="font-mono text-2xs text-muted-foreground">
-            事件时间：{fmtShortTime(report.event_time)}
+          <span className="font-mono text-2xs text-muted-foreground tabular-nums">
+            事件时间：{beijingDateTime(report.event_time)}
           </span>
         )}
-        <span className="font-mono text-2xs text-muted-foreground">
-          取数时间：{fmtShortTime(report.fetched_at)}
+        <span className="font-mono text-2xs text-muted-foreground tabular-nums">
+          取数时间：{beijingDateTime(report.fetched_at)}
         </span>
 
         <div className="ml-auto flex flex-wrap items-center gap-1">
-          <div className="inline-flex flex-wrap items-center gap-0.5 rounded-lg bg-overlay/[.06] p-0.5">
+          <div className="inline-flex flex-wrap items-center gap-0.5 rounded-lg bg-muted p-0.5">
             {(
               [
                 ["nodes", `节点出口 (${report.node_results.length})`],
@@ -522,7 +558,7 @@ export function DryRunResultDrawer({
                 className={cn(
                   "rounded-md px-2 py-0.5 text-2xs transition-colors",
                   tab === key
-                    ? "bg-card font-medium text-foreground shadow-xs ring-1 ring-border"
+                    ? "bg-card font-medium text-foreground shadow-control"
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -534,7 +570,7 @@ export function DryRunResultDrawer({
             type="button"
             aria-label="关闭试运行结果"
             onClick={onClose}
-            className="ml-1 grid size-6 place-items-center rounded-md text-faint hover:bg-muted hover:text-foreground"
+            className="ml-1 grid size-6 place-items-center rounded-md text-faint hover:bg-accent hover:text-foreground"
           >
             <X className="size-3.5" />
           </button>
@@ -550,78 +586,136 @@ export function DryRunResultDrawer({
 
         {tab === "nodes" && (
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            <div className="space-y-1">
+            <div className="divide-y divide-border-soft/80 overflow-hidden rounded-lg bg-inset/55 p-1">
               {report.node_results.map((nr) => {
                 const n = graph.nodes.find((x) => x.node_id === nr.node_id);
+                const known = nr.status === "succeeded" || nr.status === "partial";
+                const isActive = nr.node_id === activeNodeId;
                 return (
-                  <button
+                  <div
                     key={nr.node_id}
-                    type="button"
-                    onClick={() => onFocusNodeId(nr.node_id)}
+                    ref={(el) => {
+                      if (el) nodeRowRefs.current.set(nr.node_id, el);
+                      else nodeRowRefs.current.delete(nr.node_id);
+                    }}
+                    data-active={isActive ? "true" : undefined}
                     className={cn(
-                      "flex w-full items-center justify-between rounded-md border px-2.5 py-1.5 text-left",
-                      nr.node_id === activeNodeId
-                        ? "border-primary/50 bg-primary/5"
-                        : "border-border-soft hover:bg-muted/50",
+                      "flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 transition-colors",
+                      isActive
+                        ? "bg-card font-medium text-foreground shadow-control ring-1 ring-primary/40"
+                        : "hover:bg-card/65",
                     )}
                   >
-                    <span className="font-medium text-foreground">{displayNodeName(n, nr.node_id)}</span>
-                    <span className="font-mono text-2xs text-muted-foreground">
-                      输出 {nr.total} · 跳过 {nr.skipped_total}
-                    </span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => onFocusNodeId(nr.node_id)}
+                      className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
+                    >
+                      <span className="truncate font-medium text-foreground">
+                        {displayNodeName(n, nr.node_id)}
+                      </span>
+                      <span className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
+                        输出 {known ? nr.total : "—"} · 跳过 {nr.skipped_total}
+                      </span>
+                    </button>
+                    {onOpenDebugNode && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-5 px-1.5 text-[10.5px]"
+                        onClick={() => onOpenDebugNode(nr.node_id)}
+                      >
+                        <Columns3 className="size-3" />
+                        三栏
+                      </Button>
+                    )}
+                  </div>
                 );
               })}
               {report.node_results.length === 0 && (
-                <p className="text-2xs text-faint">本次试运行无节点输出明细。</p>
+                <p className="px-3 py-2.5 text-2xs text-faint">本次试运行无节点输出明细。</p>
               )}
             </div>
             <div className="space-y-2">
-              {activePorts.map((pm) => (
-                <div key={pm.port_id || "_terminal"} className="rounded-md border border-border-soft p-2">
-                  <div className="mb-1 flex items-center justify-between text-2xs font-medium text-muted-foreground">
-                    <span>出口：{pm.port_id || "结果"}</span>
-                    <span>
-                      交付 {pm.members.length} · 跳过 {pm.skipped.length}
-                    </span>
+              {activePorts.map((pm) => {
+                const portDesc = activeNode && pm.port_id ? findPort(activeNode.config, pm.port_id) : undefined;
+                const portTitle = portDesc?.label ?? (pm.port_id || "结果");
+                const nodeTitle = activeNode
+                  ? displayNodeName(activeNode, activeNode.node_id)
+                  : activeNodeId;
+                return (
+                  <div key={pm.port_id || "_terminal"} className="rounded-lg bg-inset/55 p-2.5">
+                    <div className="mb-1.5 flex items-center justify-between gap-2 text-2xs font-medium text-muted-foreground">
+                      <span className="truncate">
+                        {nodeTitle ? `${nodeTitle} · ` : ""}出口：{portTitle}
+                      </span>
+                      <span className="shrink-0 font-mono tabular-nums">
+                        交付 {pm.members.length} · 跳过 {pm.skipped.length}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {pm.members.map((m, idx) => {
+                        const s = subjectParts(m.subject);
+                        return (
+                          <Badge key={idx} tone="ok" className="gap-1">
+                            {s.name && <span className="font-medium text-foreground">{s.name}</span>}
+                            <span className="font-mono text-muted-foreground">{s.code}</span>
+                          </Badge>
+                        );
+                      })}
+                      {pm.skipped.map((m, idx) => {
+                        const s = subjectParts(m.subject);
+                        return (
+                          <Badge key={`s-${idx}`} tone="warn" title={m.problem?.message} className="gap-1">
+                            {s.name && <span className="font-medium">{s.name}</span>}
+                            <span className="font-mono">{s.code}</span>
+                          </Badge>
+                        );
+                      })}
+                      {pm.members.length === 0 && pm.skipped.length === 0 && (
+                        <span className="text-2xs text-faint">该出口无交付或跳过成员</span>
+                      )}
+                    </div>
                   </div>
-                  <div className="flex flex-wrap gap-1">
-                    {pm.members.map((m, idx) => (
-                      <Badge key={idx} tone="ok">
-                        {subjectCode(m.subject)}
-                      </Badge>
-                    ))}
-                    {pm.skipped.map((m, idx) => (
-                      <Badge key={`s-${idx}`} tone="warn" title={m.problem?.message}>
-                        {subjectCode(m.subject)}
-                      </Badge>
-                    ))}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
 
         {(tab === "watchlists" || (tab === "nodes" && report.watchlist_diffs.length > 0)) && (
-          <div className={cn("space-y-1.5", tab === "nodes" && "mt-3 border-t border-border-soft pt-2")}>
+          <div className={cn("space-y-1.5", tab === "nodes" && "mt-3 border-t border-border-soft pt-2.5")}>
             {report.watchlist_diffs.map((d) => (
-              <div key={`${d.watchlist_id}-${d.occurred_at}`} className="rounded-md border border-border-soft p-2">
-                <div className="flex items-center gap-2 font-medium text-foreground">
+              <div key={`${d.watchlist_id}-${d.occurred_at}`} className="rounded-lg bg-inset/55 px-3 py-2">
+                <div className="flex flex-wrap items-center gap-2 font-medium text-foreground">
                   <span>股票池差异：{d.watchlist_name}</span>
-                  <Badge tone="mute">{d.operation}</Badge>
-                  <span className="font-mono text-2xs text-muted-foreground">
+                  <Badge tone="mute">{WATCHLIST_WRITE_OP_LABEL[d.operation] ?? d.operation}</Badge>
+                  <span className="font-mono text-2xs text-muted-foreground tabular-nums">
                     +{d.joined.length} / -{d.removed.length} / 更新 {d.updated.length} / 不变 {d.unchanged.length}
                   </span>
                 </div>
                 {d.joined.length > 0 && (
-                  <p className="mt-1 font-mono text-2xs text-ok-fg">
-                    加入：{d.joined.map((m) => `${m.security.market}.${m.security.code}`).join("、")}
+                  <p className="mt-1 text-2xs text-foreground">
+                    加入：
+                    {d.joined
+                      .map((m) =>
+                        m.security.name
+                          ? `${m.security.name} ${m.security.market}.${m.security.code}`
+                          : `${m.security.market}.${m.security.code}`,
+                      )
+                      .join("、")}
                   </p>
                 )}
                 {d.removed.length > 0 && (
-                  <p className="mt-0.5 font-mono text-2xs text-fail-fg">
-                    移出：{d.removed.map((m) => `${m.security.market}.${m.security.code}`).join("、")}
+                  <p className="mt-0.5 text-2xs text-muted-foreground">
+                    移出：
+                    {d.removed
+                      .map((m) =>
+                        m.security.name
+                          ? `${m.security.name} ${m.security.market}.${m.security.code}`
+                          : `${m.security.market}.${m.security.code}`,
+                      )
+                      .join("、")}
                   </p>
                 )}
               </div>
@@ -633,24 +727,46 @@ export function DryRunResultDrawer({
         )}
 
         {(tab === "trades" || (tab === "nodes" && (report.preview_plans.length > 0 || report.preview_skips.length > 0))) && (
-          <div className={cn("space-y-1.5", tab === "nodes" && "mt-3 border-t border-border-soft pt-2")}>
+          <div className={cn("space-y-1.5", tab === "nodes" && "mt-3 border-t border-border-soft pt-2.5")}>
             {report.preview_plans.map((p) => (
-              <div key={p.plan_id} className="flex flex-wrap items-center gap-2 rounded-md border border-border-soft px-2.5 py-1.5">
-                <Badge tone="live">预览计划</Badge>
-                <span className="font-mono text-foreground">
-                  {p.position.security.market}.{p.position.security.code}
+              <div key={p.plan_id} className="flex flex-wrap items-center gap-2 rounded-lg bg-inset/55 px-3 py-1.5">
+                <EnvironmentPill environment={p.environment} />
+                <span className="text-foreground">
+                  {p.position.security.name && (
+                    <span className="mr-1.5 font-medium">{p.position.security.name}</span>
+                  )}
+                  <span className="font-mono text-muted-foreground">
+                    {p.position.security.market}.{p.position.security.code}
+                  </span>
                 </span>
-                <span>{p.side === "buy" ? "买入" : "卖出"} {p.shares} 股 @ {p.limit_price}</span>
-                <span className="text-2xs text-muted-foreground">单元 {p.position.unit_id}</span>
+                <span
+                  className={cn(
+                    "font-mono font-medium tabular-nums",
+                    p.side === "buy" ? "text-buy-fg" : "text-sell-fg",
+                  )}
+                >
+                  {p.side === "buy" ? "买入" : "卖出"} {p.shares} 股 @ {p.limit_price}
+                </span>
+                <span className="font-mono text-2xs text-faint tabular-nums">
+                  预估费 {p.estimated_fee} 元
+                </span>
+                <span className="text-2xs text-muted-foreground">
+                  {unitNameById.get(p.position.unit_id) ?? `单元 ${p.position.unit_id}`}
+                </span>
               </div>
             ))}
             {report.preview_skips.map((s) => (
-              <div key={s.intent_id} className="flex flex-wrap items-center gap-2 rounded-md border border-border-soft px-2.5 py-1.5">
+              <div key={s.intent_id} className="flex flex-wrap items-center gap-2 rounded-lg border border-warn-border bg-warn-surface/60 px-3 py-1.5">
                 <Badge tone="warn">跳过</Badge>
-                <span className="font-mono text-foreground">
-                  {s.position.security.market}.{s.position.security.code}
+                <span className="text-foreground">
+                  {s.position.security.name && (
+                    <span className="mr-1.5 font-medium">{s.position.security.name}</span>
+                  )}
+                  <span className="font-mono text-muted-foreground">
+                    {s.position.security.market}.{s.position.security.code}
+                  </span>
                 </span>
-                <span className="text-2xs text-muted-foreground">{s.reason}</span>
+                <span className="text-2xs text-warn-fg">{s.reason}</span>
               </div>
             ))}
             {tab === "trades" && report.preview_plans.length === 0 && report.preview_skips.length === 0 && (
@@ -660,14 +776,17 @@ export function DryRunResultDrawer({
         )}
 
         {(tab === "cancels" || (tab === "nodes" && report.preview_cancels.length > 0)) && (
-          <div className={cn("space-y-1.5", tab === "nodes" && "mt-3 border-t border-border-soft pt-2")}>
+          <div className={cn("space-y-1.5", tab === "nodes" && "mt-3 border-t border-border-soft pt-2.5")}>
             {report.preview_cancels.map((c) => (
-              <div key={`${c.node_id}-${c.order_id}`} className="flex flex-wrap items-center gap-2 rounded-md border border-border-soft px-2.5 py-1.5">
+              <div key={`${c.node_id}-${c.order_id}`} className="flex flex-wrap items-center gap-2 rounded-lg bg-inset/55 px-3 py-1.5">
                 <Badge tone="warn">预览撤单</Badge>
-                <span className="font-mono text-foreground">
-                  {c.security.market}.{c.security.code} · {c.order_id}
+                <span className="text-foreground">
+                  {c.security.name && <span className="mr-1.5 font-medium">{c.security.name}</span>}
+                  <span className="font-mono text-muted-foreground">
+                    {c.security.market}.{c.security.code} · {c.order_id}
+                  </span>
                 </span>
-                <span>余量 {c.remaining_shares} 股</span>
+                <span className="font-mono tabular-nums">余量 {c.remaining_shares} 股</span>
                 <span className="text-2xs text-muted-foreground">
                   范围：{c.scope === "current_workflow" ? "仅本工作流" : "单元受管委托"} · {c.message}
                 </span>

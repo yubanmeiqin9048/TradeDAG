@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 
 import type { NodeCategory, NodeType } from "@/api/resources";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Tip } from "@/components/ui/tooltip";
 import type { AnnotationKind, NodeKind } from "@/lib/graph";
 import { cn } from "@/lib/utils";
 
@@ -50,6 +51,7 @@ export function QuickNodePalette({
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (open) {
@@ -100,6 +102,16 @@ export function QuickNodePalette({
 
   const clampedIndex = flatItems.length ? Math.min(activeIndex, flatItems.length - 1) : -1;
 
+  useEffect(() => {
+    if (!open || clampedIndex < 0) return;
+    const activeEl = listRef.current?.querySelector<HTMLElement>(
+      `[data-palette-idx="${clampedIndex}"]`,
+    );
+    if (activeEl && typeof activeEl.scrollIntoView === "function") {
+      activeEl.scrollIntoView({ block: "nearest" });
+    }
+  }, [open, clampedIndex]);
+
   const grouped = useMemo(() => {
     const map = new Map<string, Array<{ idx: number; item: (typeof flatItems)[number] }>>();
     flatItems.forEach((item, idx) => {
@@ -131,124 +143,165 @@ export function QuickNodePalette({
   };
 
   return (
-    <Popover open={open} onOpenChange={onOpenChange}>
-      <PopoverTrigger
-        data-canvas-ui
-        aria-label="添加节点"
-        className="group absolute top-3 left-3 z-20 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card/95 px-3 text-xs font-medium text-foreground shadow-control backdrop-blur-xs transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring data-popup-open:border-primary/50 data-popup-open:bg-card"
-      >
-        <Plus aria-hidden className="size-3.5 text-primary" />
-        <span>添加节点</span>
-        <kbd className="ml-0.5 rounded border border-border-soft bg-inset px-1 font-mono text-[10px] text-faint">
-          /
-        </kbd>
-      </PopoverTrigger>
-      <PopoverContent
-        align="start"
-        sideOffset={8}
-        role="dialog"
-        aria-label="节点面板"
-        className="flex max-h-[min(500px,78vh)] w-[308px] flex-col overflow-hidden rounded-xl p-0"
-        onKeyDown={handleKeyDown}
-      >
-        <div className="flex h-10 flex-none items-center gap-2 border-b border-border-soft bg-inset/45 px-3">
-          <Search aria-hidden className="size-3.5 flex-none text-faint" />
-          <input
-            ref={inputRef}
-            type="text"
-            aria-label="搜索节点类型"
-            placeholder="搜索节点、操作或分组注释…"
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setActiveIndex(0);
-            }}
-            className="min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-faint focus:outline-none"
-          />
-          <span className="flex-none text-[10px] text-faint">可拖入画布</span>
-        </div>
+    <div
+      data-canvas-ui
+      onPointerDown={(e) => e.stopPropagation()}
+      className="pointer-events-auto absolute top-3 left-3 z-20 flex items-center gap-0.5 rounded-lg border border-border bg-card/95 p-0.5 shadow-control backdrop-blur-xs"
+    >
+      <Popover open={open} onOpenChange={onOpenChange}>
+        <PopoverTrigger
+          aria-label="添加节点"
+          className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring data-popup-open:bg-accent"
+        >
+          <Plus aria-hidden className="size-3.5 text-info-fg" />
+          <span>添加节点</span>
+          <kbd className="ml-0.5 rounded border border-border-soft bg-inset px-1 font-mono text-[10px] leading-tight text-faint">
+            /
+          </kbd>
+        </PopoverTrigger>
+        <PopoverContent
+          initialFocus={inputRef}
+          align="start"
+          sideOffset={8}
+          role="dialog"
+          aria-label="节点面板"
+          className="flex max-h-[min(500px,calc(var(--available-height,78vh)-12px))] w-[312px] flex-col overflow-hidden rounded-xl p-0"
+          onKeyDown={handleKeyDown}
+        >
+          <div className="flex h-10 flex-none items-center gap-2 border-b border-border-soft bg-inset/50 px-3">
+            <Search aria-hidden className="size-3.5 flex-none text-faint" />
+            <input
+              ref={inputRef}
+              type="text"
+              aria-label="搜索节点类型"
+              placeholder="搜索节点、操作或分组注释…"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setActiveIndex(0);
+              }}
+              className="min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-faint focus:outline-none"
+            />
+            {query && (
+              <span className="flex-none font-mono text-[10px] text-faint tabular-nums">
+                {flatItems.length}
+              </span>
+            )}
+          </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
-          {grouped.length === 0 ? (
-            <div className="px-3 py-6 text-center text-2xs text-faint">
-              没有匹配的节点类型
-            </div>
-          ) : (
-            grouped.map(([category, entries]) => (
-              <div key={category} className="mb-2 last:mb-0">
-                <div className="px-2 py-1 text-[10.5px] font-medium text-faint">
-                  {category}
-                </div>
-                <div className="flex flex-col gap-0.5">
-                  {entries.map(({ idx, item }) => {
-                    const active = idx === clampedIndex;
-                    if (item.itemType === "node") {
+          <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto p-1.5">
+            {grouped.length === 0 ? (
+              <div className="px-3 py-6 text-center text-2xs text-faint">
+                没有匹配的节点类型
+              </div>
+            ) : (
+              grouped.map(([category, entries]) => (
+                <div key={category} className="mb-2 last:mb-0">
+                  <div className="flex items-center justify-between px-2 py-1 text-[10.5px] font-medium text-faint">
+                    <span>{category}</span>
+                    <span className="font-mono text-[10px] tabular-nums">{entries.length}</span>
+                  </div>
+                  <div className="flex flex-col gap-0.5">
+                    {entries.map(({ idx, item }) => {
+                      const active = idx === clampedIndex;
+                      if (item.itemType === "node") {
+                        return (
+                          <button
+                            key={item.type.kind}
+                            type="button"
+                            data-palette-idx={idx}
+                            draggable
+                            onMouseEnter={() => setActiveIndex(idx)}
+                            onDragStart={(e) => {
+                              e.dataTransfer.setData(NODE_DRAG_MIME, item.type.kind);
+                              e.dataTransfer.effectAllowed = "copy";
+                            }}
+                            onDragEnd={() => onOpenChange(false)}
+                            onClick={() => activate(item)}
+                            className={cn(
+                              "flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors",
+                              active ? "bg-accent text-foreground" : "hover:bg-inset",
+                            )}
+                          >
+                            <KindIcon kind={item.type.kind} className="size-7 rounded-md" />
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-xs font-medium text-foreground">
+                                {item.type.name}
+                              </div>
+                              {item.desc && (
+                                <div className="truncate text-[10.5px] text-muted-foreground">
+                                  {item.desc}
+                                </div>
+                              )}
+                            </div>
+                          </button>
+                        );
+                      }
                       return (
                         <button
-                          key={item.type.kind}
+                          key={item.kind}
                           type="button"
-                          draggable
+                          data-palette-idx={idx}
                           onMouseEnter={() => setActiveIndex(idx)}
-                          onDragStart={(e) => {
-                            e.dataTransfer.setData(NODE_DRAG_MIME, item.type.kind);
-                            e.dataTransfer.effectAllowed = "copy";
-                          }}
-                          onDragEnd={() => onOpenChange(false)}
                           onClick={() => activate(item)}
                           className={cn(
                             "flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors",
-                            active ? "bg-accent text-foreground" : "hover:bg-overlay/[.04]",
+                            active ? "bg-accent text-foreground" : "hover:bg-inset",
                           )}
                         >
-                          <KindIcon kind={item.type.kind} className="size-7 rounded-md" />
+                          <span className="grid size-7 flex-none place-items-center rounded-md bg-inset text-muted-foreground ring-1 ring-inset ring-border-soft">
+                            {item.kind === "group" ? (
+                              <BoxSelect className="size-3.5" />
+                            ) : (
+                              <StickyNote className="size-3.5" />
+                            )}
+                          </span>
                           <div className="min-w-0 flex-1">
                             <div className="truncate text-xs font-medium text-foreground">
-                              {item.type.name}
+                              {item.name}
                             </div>
-                            {item.desc && (
-                              <div className="truncate text-[10.5px] text-muted-foreground">
-                                {item.desc}
-                              </div>
-                            )}
+                            <div className="truncate text-[10.5px] text-muted-foreground">
+                              {item.desc}
+                            </div>
                           </div>
                         </button>
                       );
-                    }
-                    return (
-                      <button
-                        key={item.kind}
-                        type="button"
-                        onMouseEnter={() => setActiveIndex(idx)}
-                        onClick={() => activate(item)}
-                        className={cn(
-                          "flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors",
-                          active ? "bg-accent text-foreground" : "hover:bg-overlay/[.04]",
-                        )}
-                      >
-                        <span className="grid size-7 flex-none place-items-center rounded-md bg-inset text-muted-foreground ring-1 ring-inset ring-overlay/[0.04]">
-                          {item.kind === "group" ? (
-                            <BoxSelect className="size-3.5" />
-                          ) : (
-                            <StickyNote className="size-3.5" />
-                          )}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-xs font-medium text-foreground">
-                            {item.name}
-                          </div>
-                          <div className="truncate text-[10.5px] text-muted-foreground">
-                            {item.desc}
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  })}
+                    })}
+                  </div>
                 </div>
-              </div>
-            ))
-          )}
-        </div>
-      </PopoverContent>
-    </Popover>
+              ))
+            )}
+          </div>
+
+          <div className="flex flex-none items-center justify-between border-t border-border-soft bg-inset/45 px-3 py-1.5 text-[10px] text-faint">
+            <span>↑↓ 选择 · Enter 添加</span>
+            <span>支持拖入画布</span>
+          </div>
+        </PopoverContent>
+      </Popover>
+
+      <span aria-hidden className="mx-0.5 h-3.5 w-px bg-border-soft" />
+
+      <Tip content="添加分组框">
+        <button
+          type="button"
+          aria-label="添加分组框"
+          onClick={() => onAddAnnotation("group")}
+          className="grid size-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        >
+          <BoxSelect className="size-3.5" />
+        </button>
+      </Tip>
+      <Tip content="添加便签注释">
+        <button
+          type="button"
+          aria-label="添加便签注释"
+          onClick={() => onAddAnnotation("note")}
+          className="grid size-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        >
+          <StickyNote className="size-3.5" />
+        </button>
+      </Tip>
+    </div>
   );
 }

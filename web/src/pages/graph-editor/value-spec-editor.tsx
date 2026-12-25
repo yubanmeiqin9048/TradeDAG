@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ArrowUpRight, ChevronRight, Plus, Search, SlidersHorizontal, X } from "lucide-react";
+import { ArrowUpRight, ChevronDown, ChevronRight, Plus, Search, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { formulaPresetsQueryOptions } from "@/api/queries";
@@ -68,6 +68,88 @@ import {
 } from "./inspector-primitives";
 
 export { HelpTip };
+
+export function CollapsibleFieldSelect({
+  fields,
+  namespace,
+  field,
+  sourceNodeId,
+  searchAriaLabel,
+  triggerAriaLabel,
+  onPick,
+}: {
+  fields: readonly AvailableField[];
+  namespace: FieldNamespace;
+  field: string;
+  sourceNodeId?: string | null;
+  searchAriaLabel: string;
+  triggerAriaLabel: string;
+  onPick: (picked: AvailableField) => void;
+}) {
+  const matched = fields.find(
+    (f) =>
+      f.namespace === namespace &&
+      f.field === field &&
+      (sourceNodeId ? f.source_node_id === sourceNodeId : true),
+  );
+  const [open, setOpen] = useState(() => !matched);
+
+  useEffect(() => {
+    if (!matched) setOpen(true);
+  }, [matched]);
+
+  const currentLabel =
+    matched?.display_label ??
+    fieldLabel(namespace, field) ??
+    (field || "未选字段");
+  const suffix = matched ? VALUE_UNIT_SUFFIX[matched.unit] : "";
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <button
+        type="button"
+        aria-label={triggerAriaLabel}
+        aria-expanded={open}
+        onClick={() => setOpen((prev) => !prev)}
+        className="flex h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-md border border-input bg-card px-2.5 text-left text-xs shadow-control transition-colors hover:bg-accent/45 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/25 focus-visible:outline-none"
+      >
+        <span className="min-w-0 truncate font-medium text-foreground">
+          {currentLabel}
+          {!matched && field && (
+            <span className="ml-1 text-2xs font-normal text-warn-fg">（当前不可用）</span>
+          )}
+        </span>
+        <span className="flex shrink-0 items-center gap-1.5">
+          {suffix && <span className="font-mono text-2xs text-faint">{suffix}</span>}
+          {matched && (
+            <Badge tone="mute" className="h-4 px-1 text-[10px]">
+              {CATEGORY_LABEL[matched.category]}
+            </Badge>
+          )}
+          <ChevronDown
+            aria-hidden
+            className={cn(
+              "size-3.5 text-muted-foreground transition-transform duration-150",
+              open && "rotate-180",
+            )}
+          />
+        </span>
+      </button>
+      {open && (
+        <SearchableFieldPicker
+          fields={fields}
+          mode="select"
+          ariaLabel={searchAriaLabel}
+          selectedKey={`${namespace}:${field}:${sourceNodeId ?? ""}`}
+          onPick={(picked) => {
+            onPick(picked);
+            setOpen(false);
+          }}
+        />
+      )}
+    </div>
+  );
+}
 
 export interface EditorContext {
   workflowId?: string;
@@ -201,7 +283,7 @@ export function SearchableFieldPicker({
   }, [fields, query]);
 
   return (
-    <div className="flex flex-col gap-1.5 rounded-lg border border-border-soft bg-card p-2">
+    <div className="flex flex-col gap-1.5 rounded-lg bg-inset/65 p-2">
       <div className="relative">
         <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
         <Input
@@ -209,10 +291,10 @@ export function SearchableFieldPicker({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="搜索中文名称、字段标识或来源…"
-          className="h-7 pl-7 text-xs"
+          className="h-7 bg-card pl-7 text-xs"
         />
       </div>
-      <div className="max-h-40 divide-y divide-border-soft/60 overflow-y-auto">
+      <div className="max-h-40 divide-y divide-border-soft/60 overflow-y-auto rounded-md">
         {filtered.length === 0 ? (
           <p className="py-2 text-center text-2xs text-faint">没有匹配的可用字段</p>
         ) : (
@@ -226,8 +308,8 @@ export function SearchableFieldPicker({
                 type="button"
                 onClick={() => onPick(item)}
                 className={cn(
-                  "flex w-full cursor-pointer items-center justify-between gap-2 px-2 py-1.5 text-left text-xs transition-colors hover:bg-inset",
-                  isSelected && "bg-inset font-medium text-foreground",
+                  "flex w-full cursor-pointer items-center justify-between gap-2 px-2 py-1.5 text-left text-xs transition-colors hover:bg-card/80",
+                  isSelected && "bg-card font-medium text-foreground shadow-control",
                 )}
               >
                 <span className="min-w-0 truncate">
@@ -357,16 +439,16 @@ export function ReferenceSecurityPicker({
   return (
     <Collapsible
       defaultOpen={Boolean(security)}
-      className="group overflow-hidden rounded-lg border border-border-soft bg-inset/35"
+      className="group border-t border-border-soft/75 pt-1.5"
     >
-      <CollapsibleTrigger className="flex w-full cursor-pointer items-center gap-1.5 px-2.5 py-2 text-left text-2xs text-muted-foreground transition-colors select-none hover:bg-overlay/[.03] hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none">
-        <ChevronRight className="size-3 shrink-0 transition-transform group-data-open:rotate-90" />
+      <CollapsibleTrigger className="flex w-full cursor-pointer items-center gap-1.5 rounded-md px-1 py-1 text-left text-2xs text-muted-foreground transition-colors select-none hover:bg-inset/70 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none">
+        <ChevronRight className="size-3 shrink-0 transition-transform duration-150 group-data-open:rotate-90" />
         <span className="font-medium">参考证券</span>
-        <span className="ml-auto truncate rounded bg-card px-1.5 py-0.5 font-mono text-2xs text-faint">
+        <span className="ml-auto truncate rounded bg-inset px-1.5 py-0.5 font-mono text-2xs text-faint">
           {summary}
         </span>
       </CollapsibleTrigger>
-      <CollapsibleContent className="flex flex-col gap-2 border-t border-border-soft bg-card p-2.5">
+      <CollapsibleContent className="flex flex-col gap-2 pt-2 pb-1">
         <Field
           label="参考证券 / 指数"
           aside={
@@ -451,7 +533,6 @@ export function ReferenceSecurityPicker({
   );
 }
 
-/** 轻量 K 线输入口径面板（周期、复权、进行中 K 线、窗口根数）；依据后端 input_requirement 自动隐藏或锁定已收盘日线。 */
 export function KlineInputSpecEditor({
   spec,
   inputRequirement,
@@ -473,34 +554,39 @@ export function KlineInputSpecEditor({
   const closedDayMismatch = closedDay && (spec.period !== "day" || spec.include_in_progress);
 
   return (
-    <Collapsible className="group overflow-hidden rounded-lg border border-border-soft bg-inset/35">
-      <CollapsibleTrigger className="flex w-full cursor-pointer items-center gap-1.5 px-2.5 py-2 text-left text-2xs text-muted-foreground transition-colors select-none hover:bg-overlay/[.03] hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none">
-        <ChevronRight className="size-3 shrink-0 transition-transform group-data-open:rotate-90" />
+    <Collapsible className="group border-t border-border-soft/75 pt-1.5">
+      <CollapsibleTrigger className="flex w-full cursor-pointer items-center gap-1.5 rounded-md px-1 py-1 text-left text-2xs text-muted-foreground transition-colors select-none hover:bg-inset/70 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none">
+        <ChevronRight className="size-3 shrink-0 transition-transform duration-150 group-data-open:rotate-90" />
         <SlidersHorizontal aria-hidden className="size-3 shrink-0 text-faint" />
         <span className="font-medium">{closedDay ? "已收盘日线输入" : "K 线输入"}</span>
-        <span className="ml-auto flex min-w-0 items-center gap-1 truncate font-mono text-2xs text-faint">
+        <span className="ml-auto flex min-w-0 items-center gap-1 truncate font-mono text-2xs text-faint tabular-nums">
           {closedDay ? (
             <>
-              <span className={cn("rounded px-1 py-0.5", closedDayMismatch ? "bg-muted text-body" : "bg-card")}>
+              <span
+                className={cn(
+                  "rounded px-1.5 py-0.5",
+                  closedDayMismatch ? "bg-warn-surface text-warn-fg" : "bg-inset",
+                )}
+              >
                 {closedDayMismatch ? `${periodLabel}${spec.include_in_progress ? " · 含当前" : ""}` : "已收盘日线"}
               </span>
-              {inputRequirement?.uses_history && <span className="rounded bg-card px-1 py-0.5">{adjustLabel}</span>}
-              <span className="rounded bg-card px-1 py-0.5">{spec.window} 根</span>
+              {inputRequirement?.uses_history && <span className="rounded bg-inset px-1.5 py-0.5">{adjustLabel}</span>}
+              <span className="rounded bg-inset px-1.5 py-0.5">{spec.window} 根</span>
             </>
           ) : (
             <>
-              <span className="rounded bg-card px-1 py-0.5">{periodLabel}</span>
-              <span className="rounded bg-card px-1 py-0.5">{adjustLabel}</span>
-              <span className="rounded bg-card px-1 py-0.5">
+              <span className="rounded bg-inset px-1.5 py-0.5">{periodLabel}</span>
+              <span className="rounded bg-inset px-1.5 py-0.5">{adjustLabel}</span>
+              <span className="rounded bg-inset px-1.5 py-0.5">
                 {spec.window} 根{spec.include_in_progress ? " · 含当前" : ""}
               </span>
             </>
           )}
         </span>
       </CollapsibleTrigger>
-      <CollapsibleContent className="flex flex-col gap-2.5 border-t border-border-soft bg-card p-2.5">
+      <CollapsibleContent className="flex flex-col gap-2.5 pt-2 pb-1">
         {closedDayMismatch && (
-          <div className="flex items-center justify-between gap-2 rounded-md border border-border-soft bg-muted px-2.5 py-1.5 text-2xs text-body">
+          <div className="flex items-center justify-between gap-2 rounded-md border border-warn-border bg-warn-surface px-2.5 py-1.5 text-2xs text-warn-fg">
             <span>逐日事件仅支持已收盘日线，当前配置保存时会被拒绝。</span>
             <Button
               type="button"
@@ -562,7 +648,6 @@ export function KlineInputSpecEditor({
   );
 }
 
-/** 显式单股缺失回退值编辑器；仅在单股字段缺失时生效，不掩盖公共行情故障。 */
 export function MissingFallbackEditor({
   fallback,
   unit = "number",
@@ -598,16 +683,16 @@ export function MissingFallbackEditor({
   return (
     <Collapsible
       defaultOpen={mode !== "none"}
-      className="group overflow-hidden rounded-lg border border-border-soft bg-inset/35"
+      className="group border-t border-border-soft/75 pt-1.5"
     >
-      <CollapsibleTrigger className="flex w-full cursor-pointer items-center gap-1.5 px-2.5 py-2 text-left text-2xs text-muted-foreground transition-colors select-none hover:bg-overlay/[.03] hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none">
-        <ChevronRight className="size-3 shrink-0 transition-transform group-data-open:rotate-90" />
+      <CollapsibleTrigger className="flex w-full cursor-pointer items-center gap-1.5 rounded-md px-1 py-1 text-left text-2xs text-muted-foreground transition-colors select-none hover:bg-inset/70 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none">
+        <ChevronRight className="size-3 shrink-0 transition-transform duration-150 group-data-open:rotate-90" />
         <span className="font-medium">缺失回退</span>
-        <span className="ml-auto truncate rounded bg-card px-1.5 py-0.5 font-mono text-2xs text-faint">
+        <span className="ml-auto truncate rounded bg-inset px-1.5 py-0.5 font-mono text-2xs text-faint">
           {fallbackSummary}
         </span>
       </CollapsibleTrigger>
-      <CollapsibleContent className="flex flex-col gap-2 border-t border-border-soft bg-card p-2.5">
+      <CollapsibleContent className="flex flex-col gap-2 pt-2 pb-1">
         <Field
           label="单股缺失回退"
           tip="仅在单只股票字段缺失时生效，不掩盖公共行情故障。"
@@ -644,11 +729,13 @@ export function MissingFallbackEditor({
           </div>
         )}
         {mode === "field" && fallback?.kind === "field" && (
-          <SearchableFieldPicker
+          <CollapsibleFieldSelect
             fields={fields}
-            mode="select"
-            ariaLabel={`${prefix}搜索替代字段`}
-            selectedKey={`${fallback.namespace}:${fallback.field}:${fallback.source_node_id ?? ""}`}
+            namespace={fallback.namespace}
+            field={fallback.field}
+            sourceNodeId={fallback.source_node_id}
+            triggerAriaLabel={`${prefix}选择替代字段`}
+            searchAriaLabel={`${prefix}搜索替代字段`}
             onPick={(picked) =>
               onChange(
                 fieldRefOperand(picked.namespace as FieldNamespace, picked.field, {
@@ -693,7 +780,7 @@ export function FormulaParameterBindings({
   if (def.parameters.length === 0) return null;
 
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-border-soft bg-inset/45 p-2.5">
+    <div className="flex flex-col gap-2.5 border-t border-border-soft/80 pt-2.5">
       <span className="text-2xs font-medium text-muted-foreground">公式参数绑定</span>
       {presets.length > 0 && (
         <Field label="参数预设">
@@ -728,12 +815,12 @@ export function FormulaParameterBindings({
         return (
           <div
             key={`${def.formula_id}:${p.name}`}
-            className="flex flex-col gap-2 rounded-lg border border-border-soft bg-card p-2.5"
+            className="flex flex-col gap-1.5"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-foreground">
                 {p.name}
-                <span className="ml-1 font-mono text-2xs font-normal text-faint">
+                <span className="ml-1 font-mono text-2xs font-normal text-faint tabular-nums">
                   ({p.minimum}–{p.maximum})
                 </span>
               </span>
@@ -794,11 +881,13 @@ export function FormulaParameterBindings({
               />
             )}
             {bindingMode === "field" && raw?.kind === "field" && (
-              <SearchableFieldPicker
+              <CollapsibleFieldSelect
                 fields={fields}
-                mode="select"
-                ariaLabel={`${prefix}${p.name} 搜索字段`}
-                selectedKey={`${raw.namespace}:${raw.field}:${raw.source_node_id ?? ""}`}
+                namespace={raw.namespace}
+                field={raw.field}
+                sourceNodeId={raw.source_node_id}
+                triggerAriaLabel={`${prefix}${p.name} 选择绑定字段`}
+                searchAriaLabel={`${prefix}${p.name} 搜索字段`}
                 onPick={(picked) =>
                   onChange({
                     ...use,
@@ -1120,7 +1209,7 @@ export function SetStatSubEditor({
   };
 
   return (
-    <div className="flex flex-col gap-2.5 rounded-lg border border-border-soft bg-inset/45 p-2.5">
+    <div className="flex flex-col gap-2.5 border-t border-border-soft/80 pt-2.5">
       <Field label="统计类型" tip={SET_STAT_HINT[value.stat]}>
         <Select
           ariaLabel={`${prefix}统计类型`}
@@ -1256,38 +1345,30 @@ function FieldRefSubEditor({
       f.field === value.field &&
       (value.source_node_id ? f.source_node_id === value.source_node_id : true),
   );
-  const currentLabel =
-    matched?.display_label ??
-    fieldLabel(value.namespace, value.field) ??
-    (value.field || "未选字段");
   const supportsSecurity =
     matched?.supports_security_override ?? value.namespace === "market";
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex items-center justify-between gap-2 rounded-md border border-border-soft bg-inset/50 px-2.5 py-1.5 text-xs">
-        <span className="truncate font-medium text-foreground">{currentLabel}</span>
-        {matched && (
-          <Badge tone="mute" className="h-4 px-1 text-[10px]">
-            {CATEGORY_LABEL[matched.category]}
-          </Badge>
-        )}
-      </div>
-      <SearchableFieldPicker
-        fields={fields}
-        mode="select"
-        ariaLabel={ariaPrefix ? `${ariaPrefix} 搜索可用字段` : "搜索可用字段"}
-        selectedKey={`${value.namespace}:${value.field}:${value.source_node_id ?? ""}`}
-        onPick={(picked) =>
-          onChange(
-            fieldRefOperand(picked.namespace as FieldNamespace, picked.field, {
-              source_node_id: picked.namespace === "computed" ? picked.source_node_id ?? null : null,
-              security: picked.supports_security_override ? value.security ?? null : null,
-              fallback: value.fallback ?? null,
-            }),
-          )
-        }
-      />
+      <Field label="选择字段">
+        <CollapsibleFieldSelect
+          fields={fields}
+          namespace={value.namespace}
+          field={value.field}
+          sourceNodeId={value.source_node_id}
+          triggerAriaLabel={ariaPrefix ? `${ariaPrefix} 选择字段` : "选择字段"}
+          searchAriaLabel={ariaPrefix ? `${ariaPrefix} 搜索可用字段` : "搜索可用字段"}
+          onPick={(picked) =>
+            onChange(
+              fieldRefOperand(picked.namespace as FieldNamespace, picked.field, {
+                source_node_id: picked.namespace === "computed" ? picked.source_node_id ?? null : null,
+                security: picked.supports_security_override ? value.security ?? null : null,
+                fallback: value.fallback ?? null,
+              }),
+            )
+          }
+        />
+      </Field>
       {supportsSecurity && (
         <ReferenceSecurityPicker
           security={value.security}
@@ -1441,7 +1522,7 @@ function FormulaOutputSubEditor({
         </Field>
       </div>
       {onAddOutputs && (def?.outputs.length ?? 0) > 1 && otherOutputs.length > 0 && (
-        <div className="flex flex-col gap-2 rounded-lg border border-dashed border-border-soft bg-inset/45 p-2.5">
+        <div className="flex flex-col gap-2 rounded-lg bg-inset/65 p-2.5">
           <span className="text-2xs text-muted-foreground">
             同一公式的其他输出，勾选后一次性追加为新{addLabel ?? "项"}
           </span>
@@ -1454,7 +1535,7 @@ function FormulaOutputSubEditor({
             {otherOutputs.map((o) => (
               <Label
                 key={o.name}
-                className="flex cursor-pointer items-center gap-1.5 rounded-md border border-border-soft bg-card px-2 py-1 text-2xs font-normal"
+                className="flex cursor-pointer items-center gap-1.5 rounded-md bg-card px-2 py-1 text-2xs font-normal shadow-control"
               >
                 <Checkbox value={o.name} className="size-3.5" />
                 <span className="font-mono text-foreground">{o.name}</span>
@@ -1463,8 +1544,8 @@ function FormulaOutputSubEditor({
           </CheckboxGroup>
           <Button
             size="sm"
-            variant="ghost"
-            className="w-full border-dashed border-input bg-card hover:border-foreground/35 hover:bg-accent/55 hover:text-foreground"
+            variant="secondary"
+            className="w-full"
             disabled={!pickedOther.length}
             onClick={() => {
               onAddOutputs(pickedOther);

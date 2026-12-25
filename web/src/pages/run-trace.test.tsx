@@ -396,7 +396,16 @@ it("按代码或简称追踪股票高亮全部多分支路径，并清晰区分�
   expect(within(panel).getByText("受保护交易依据")).toBeInTheDocument();
   expect(within(panel).getByText("双路分流V1")).toBeInTheDocument();
   expect(within(panel).getByText(/入池价 10\.00/)).toBeInTheDocument();
+  expect(within(panel).getByText(/调仓 ·/)).toBeInTheDocument();
   expect(within(panel).getByText(/100 → 200/)).toBeInTheDocument();
+  expect(within(panel).getByRole("link", { name: /P-PLAN/i })).toHaveAttribute(
+    "href",
+    expect.stringContaining("/pending/plans/plan-1"),
+  );
+  expect(within(panel).getByRole("link", { name: /原单 O-ORD-/i })).toHaveAttribute(
+    "href",
+    expect.stringContaining("/execution/orders/ord-1"),
+  );
   expect(within(panel).getByText(/原始冻结指标V1/)).toBeInTheDocument();
 
   // 2. Pruned detail state

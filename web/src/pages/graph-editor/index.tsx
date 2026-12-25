@@ -1,8 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import {
+  AlertTriangle,
   ArrowLeft,
   BoxSelect,
-  Check,
+  ChevronDown,
+  ChevronUp,
   CircleExclamationPoint,
   CircleHelp,
   ClipboardPaste,
@@ -354,6 +356,8 @@ export function GraphEditor({
   const [checked, setChecked] = useState<string>();
   const [debugModalNodeId, setDebugModalNodeId] = useState<string | null>(null);
   const [dryDrawerExpanded, setDryDrawerExpanded] = useState(false);
+  const [issuesCollapsed, setIssuesCollapsed] = useState(false);
+  const [drySessionActive, setDrySessionActive] = useState(false);
   const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null);
   const [pendingRuleDelete, setPendingRuleDelete] = useState<{
     nodeId: string;
@@ -468,6 +472,11 @@ export function GraphEditor({
 
   const { issues, warnings } = inspection;
   const problem = (save.error ?? check.error)?.problem;
+  useEffect(() => {
+    if (issues.length > 0 || problem) {
+      setIssuesCollapsed(false);
+    }
+  }, [issues.length, problem]);
   const flagged = new Set(
     [
       ...issues.flatMap((i) => [i.entry_id, i.node_id, i.edge_id]),
@@ -1122,6 +1131,7 @@ export function GraphEditor({
     }
     if (res.mode === "single") {
       drySessionActiveRef.current = true;
+      setDrySessionActive(true);
     }
     setDryRunResult(res);
     setDryReportIdx(0);
@@ -1134,6 +1144,7 @@ export function GraphEditor({
   const resetDryRun = async () => {
     await dryResetAction.run(wf.workflow_id, drySessionIdRef.current);
     drySessionActiveRef.current = false;
+    setDrySessionActive(false);
     setDryRunResult(null);
     setDryFocusedNodeId(null);
     toast.success("已重置试运行状态", "临时股票池、来源进度与条件历史均已清空");
@@ -1342,13 +1353,11 @@ export function GraphEditor({
             {studioNav.left}
             {!readOnly && hasUnsavedChanges && (
               <>
-                <Badge tone="warn" dot>
-                  未发布
-                </Badge>
+                <Badge tone="warn">未发布</Badge>
                 {draftState === "saving" ? (
-                  <span className="hidden text-2xs text-faint xl:inline">暂存中…</span>
+                  <span className="hidden text-2xs text-faint 2xl:inline">暂存中…</span>
                 ) : hasServerDraft ? (
-                  <span className="hidden text-2xs text-faint xl:inline">草稿已暂存</span>
+                  <span className="hidden text-2xs text-faint 2xl:inline">草稿已暂存</span>
                 ) : null}
                 <Button
                   size="sm"
@@ -1378,9 +1387,7 @@ export function GraphEditor({
               </Tip>
               {hasUnsavedChanges && (
                 <>
-                  <Badge tone="warn" dot>
-                    未保存
-                  </Badge>
+                  <Badge tone="warn">未保存</Badge>
                   {draftState === "saving" ? (
                     <span className="text-2xs text-faint">暂存中…</span>
                   ) : hasServerDraft ? (
@@ -1438,23 +1445,72 @@ export function GraphEditor({
                   onClick={handleAutoLayout}
                 >
                   <LayoutGrid />
-                  <span className="hidden xl:inline">自动排版</span>
+                  <span className="hidden 2xl:inline">自动排版</span>
                 </Button>
               </Tip>
             </div>
           )}
 
-          {issues.length ? (
-            <Badge tone="fail">{issues.length} 个问题</Badge>
+          {issues.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => {
+                setIssuesCollapsed(false);
+                const first = issues.find((i) => i.node_id || i.edge_id);
+                if (first?.node_id) {
+                  setSel(first.port_id ? { node: first.node_id, portId: first.port_id } : { node: first.node_id });
+                  canvasRef.current?.focusNode(first.node_id);
+                } else if (first?.edge_id) {
+                  setSel({ edge: first.edge_id });
+                }
+              }}
+              className="inline-flex cursor-pointer"
+            >
+              <Badge tone="fail">{issues.length} 个问题</Badge>
+            </button>
           ) : problem ? (
-            <Badge tone="fail">后端未通过</Badge>
+            <button
+              type="button"
+              onClick={() => setIssuesCollapsed(false)}
+              className="inline-flex cursor-pointer"
+            >
+              <Badge tone="fail">后端未通过</Badge>
+            </button>
           ) : checked === structure ? (
-            <span className="hidden items-center gap-1 px-1 text-2xs font-medium text-ok-fg 2xl:inline-flex">
-              <Check aria-hidden className="size-3" />
+            <span className="hidden px-1 text-2xs text-muted-foreground 2xl:inline">
               校验通过
             </span>
           ) : null}
-          {warnings.length > 0 && <Badge tone="warn">{warnings.length} 项警告</Badge>}
+
+          {warnings.length > 0 && (
+            <Popover>
+              <PopoverTrigger className="inline-flex cursor-pointer rounded-md focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none">
+                <Badge tone="warn">{warnings.length} 项警告</Badge>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="w-[340px] p-0">
+                <div className="border-b border-border-soft bg-inset/60 px-3 py-2 text-xs font-semibold text-foreground">
+                  规则检查警告（点击定位）
+                </div>
+                <ul className="max-h-64 divide-y divide-border-soft/80 overflow-y-auto">
+                  {warnings.map((w, wi) => (
+                    <li key={wi}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSel(w.port_id ? { node: w.node_id, portId: w.port_id } : { node: w.node_id });
+                          canvasRef.current?.focusNode(w.node_id);
+                        }}
+                        className="flex w-full cursor-pointer items-start gap-2 px-3 py-2 text-left text-2xs transition-colors hover:bg-inset"
+                      >
+                        <AlertTriangle aria-hidden className="mt-0.5 size-3.5 shrink-0 text-warn" />
+                        <span className="min-w-0 flex-1 leading-snug text-body">{w.message}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </PopoverContent>
+            </Popover>
+          )}
 
           {!readOnly && (
             <EntryImpactPopover
@@ -1489,6 +1545,7 @@ export function GraphEditor({
                 units={catalog.units}
                 pending={dryRunAction.pending}
                 resetting={dryResetAction.pending}
+                hasActiveSession={drySessionActive}
                 onRun={() => void runDryRun()}
                 onReset={() => void resetDryRun()}
               />
@@ -1738,158 +1795,186 @@ export function GraphEditor({
         {node && (
           <aside
             aria-label="检查器"
-            className="absolute inset-y-2 right-2 z-30 flex w-[min(384px,calc(100%-16px))] flex-none flex-col overflow-hidden rounded-xl border border-border bg-background shadow-popover lg:static lg:inset-auto lg:z-auto lg:w-[384px] lg:rounded-none lg:border-0 lg:border-l lg:border-border-soft lg:shadow-none"
+            className="absolute inset-y-2 right-2 z-30 flex w-[min(376px,calc(100%-16px))] flex-none flex-col overflow-hidden rounded-xl border border-border bg-card shadow-popover xl:static xl:inset-auto xl:z-auto xl:w-[368px] xl:rounded-none xl:border-0 xl:border-l xl:border-border-soft xl:shadow-none 2xl:w-[392px]"
           >
-            <div className="flex min-w-0 flex-none items-center gap-2 border-b border-border-soft bg-inset px-3.5 py-2.5">
-              <KindIcon
-                kind={node.config.kind}
-                action={node.config.kind === "trade" ? node.config.action : undefined}
-                className="size-7 shrink-0 rounded-lg"
-              />
-              <div className="group/title min-w-0 flex-1">
-                <div className="flex min-w-0 items-center gap-1">
-                  {node.config.kind === "trigger" ? (() => {
-                    const triggerConfig = node.config;
-                    return (
+            <div className="flex flex-none flex-col gap-2 border-b border-border-soft px-3.5 py-2.5">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <KindIcon
+                  kind={node.config.kind}
+                  action={node.config.kind === "trade" ? node.config.action : undefined}
+                  className="size-7 shrink-0 rounded-lg"
+                />
+                <div className="group/title min-w-0 flex-1">
+                  <div className="flex min-w-0 items-center gap-1">
+                    {node.config.kind === "trigger" ? (() => {
+                      const triggerConfig = node.config;
+                      return (
+                        <input
+                          type="text"
+                          aria-label="入口名称"
+                          placeholder="触发入口"
+                          value={triggerConfig.name}
+                          disabled={readOnly}
+                          onChange={(e) =>
+                            putNode(node.node_id, { config: { ...triggerConfig, name: e.target.value } })
+                          }
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") e.currentTarget.blur();
+                          }}
+                          className="-ml-1.5 min-w-0 flex-1 truncate rounded-md bg-transparent px-1.5 py-0.5 text-sm font-semibold text-foreground placeholder:text-foreground/75 transition-colors hover:bg-inset focus:bg-inset/70 focus:ring-1 focus:ring-ring focus:outline-none"
+                        />
+                      );
+                    })() : (
                       <input
                         type="text"
-                        aria-label="入口名称"
-                        placeholder="触发入口"
-                        value={triggerConfig.name}
-                        onChange={(e) =>
-                          putNode(node.node_id, { config: { ...triggerConfig, name: e.target.value } })
+                        aria-label="节点名称"
+                        placeholder={
+                          node.config.kind === "trade"
+                            ? TRADE_ACTION_LABEL[node.config.action]
+                            : kindName(node.config.kind)
                         }
+                        value={node.name ?? ""}
+                        disabled={readOnly}
+                        onChange={(e) => putNode(node.node_id, { name: e.target.value })}
                         onKeyDown={(e) => {
                           if (e.key === "Enter") e.currentTarget.blur();
                         }}
-                        className="-ml-1.5 min-w-0 flex-1 truncate rounded-md bg-transparent px-1.5 py-0.5 text-sm font-semibold text-foreground placeholder:text-foreground/75 transition-colors hover:bg-overlay/[.05] focus:bg-card focus:ring-1 focus:ring-ring focus:outline-none"
+                        className="-ml-1.5 min-w-0 flex-1 truncate rounded-md bg-transparent px-1.5 py-0.5 text-sm font-semibold text-foreground placeholder:text-foreground transition-colors hover:bg-inset focus:bg-inset/70 focus:ring-1 focus:ring-ring focus:outline-none"
                       />
-                    );
-                  })() : (
-                    <input
-                      type="text"
-                      aria-label="节点名称"
-                      placeholder={
-                        node.config.kind === "trade"
-                          ? TRADE_ACTION_LABEL[node.config.action]
-                          : kindName(node.config.kind)
-                      }
-                      value={node.name ?? ""}
-                      onChange={(e) => putNode(node.node_id, { name: e.target.value })}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") e.currentTarget.blur();
-                      }}
-                      className="-ml-1.5 min-w-0 flex-1 truncate rounded-md bg-transparent px-1.5 py-0.5 text-sm font-semibold text-foreground placeholder:text-foreground transition-colors hover:bg-overlay/[.05] focus:bg-card focus:ring-1 focus:ring-ring focus:outline-none"
-                    />
-                  )}
-                  <Pencil
-                    aria-hidden
-                    className="pointer-events-none size-3 shrink-0 text-faint opacity-0 transition-opacity group-hover/title:opacity-100 group-focus-within/title:opacity-0"
-                  />
+                    )}
+                    {!readOnly && (
+                      <Pencil
+                        aria-hidden
+                        className="pointer-events-none size-3 shrink-0 text-faint opacity-0 transition-opacity group-hover/title:opacity-100 group-focus-within/title:opacity-0"
+                      />
+                    )}
+                  </div>
+                  <Tip content={`节点标识：${node.node_id}`}>
+                    <p className="truncate font-mono text-2xs text-faint">
+                      {node.config.kind === "trade"
+                        ? TRADE_ACTION_LABEL[node.config.action]
+                        : kindName(node.config.kind)}
+                      {" · "}
+                      {shortId(node.node_id.replace(/^n_/, ""), "n-")}
+                      {node.config.kind !== "trigger" && !node.enabled && " · 已停用"}
+                    </p>
+                  </Tip>
                 </div>
-                <Tip content={`节点标识：${node.node_id}`}>
-                  <p className="truncate font-mono text-2xs text-faint">
-                    {node.config.kind === "trade"
-                      ? TRADE_ACTION_LABEL[node.config.action]
-                      : kindName(node.config.kind)}
-                    {" · "}
-                    {shortId(node.node_id.replace(/^n_/, ""), "n-")}
-                    {node.config.kind !== "trigger" && !node.enabled && " · 已停用"}
-                  </p>
-                </Tip>
-              </div>
-              <div className="flex shrink-0 items-center gap-1">
-                {node.config.kind !== "trigger" ? (
-                  <Tip content={node.enabled ? "停用后本节点不参与运行" : "启用此节点"}>
-                    <span className="mr-0.5 inline-flex shrink-0 items-center">
-                      <Switch
-                        size="sm"
-                        aria-label="启用节点"
-                        checked={node.enabled}
-                        onCheckedChange={(checked) => putNode(node.node_id, { enabled: checked })}
-                      />
-                    </span>
-                  </Tip>
-                ) : (
-                  <Tip content="复制入口（含启动连线）">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="size-7 shrink-0 p-0"
-                      aria-label="复制入口"
-                      onClick={() => copyEntry(node)}
+
+                <div className="flex shrink-0 items-center gap-1">
+                  {!readOnly && node.config.kind !== "trigger" && (
+                    <Tip content={node.enabled ? "停用后本节点不参与运行" : "启用此节点"}>
+                      <span className="mr-0.5 inline-flex shrink-0 items-center">
+                        <Switch
+                          size="sm"
+                          aria-label="启用节点"
+                          checked={node.enabled}
+                          onCheckedChange={(checked) => putNode(node.node_id, { enabled: checked })}
+                        />
+                      </span>
+                    </Tip>
+                  )}
+                  <Tip content="关闭检查器（Esc）">
+                    <button
+                      type="button"
+                      aria-label="关闭检查器"
+                      onClick={() => setSel(undefined)}
+                      className="grid size-7 shrink-0 place-items-center rounded-md text-faint hover:bg-accent hover:text-foreground"
                     >
-                      <Copy className="size-3.5" />
-                    </Button>
+                      <X className="size-3.5" />
+                    </button>
                   </Tip>
-                )}
-                <Tip content="展开三栏调试（输入 | 配置 | 输出）">
+                </div>
+              </div>
+
+              {!readOnly && (
+                <div className="flex items-center gap-1.5">
                   <Button
                     size="sm"
-                    variant="ghost"
-                    className="size-7 shrink-0 p-0"
+                    variant="secondary"
                     aria-label="展开三栏调试"
+                    className="h-6 flex-1 px-2 text-2xs"
                     onClick={() => setDebugModalNodeId(node.node_id)}
                   >
-                    <Columns3 className="size-3.5" />
+                    <Columns3 className="size-3" />
+                    三栏调试
                   </Button>
-                </Tip>
-                <Tip content="运行到此节点（试运行）">
                   <Button
                     size="sm"
-                    variant="ghost"
-                    className="size-7 shrink-0 p-0"
+                    variant="secondary"
                     aria-label="运行到此节点"
+                    pending={dryRunAction.pending}
+                    pendingText="试算中…"
+                    className="h-6 flex-1 px-2 text-2xs"
                     onClick={() => void runDryRun(node.node_id)}
                   >
-                    <Play className="size-3.5" />
+                    {!dryRunAction.pending && <Play className="size-3" />}
+                    试算到此
                   </Button>
-                </Tip>
-                <Tip content="删除节点（Delete / Backspace）">
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="size-7 shrink-0 p-0 hover:text-fail-fg"
-                    aria-label="删除节点"
-                    onClick={removeSelected}
-                  >
-                    <Trash2 className="size-3.5" />
-                  </Button>
-                </Tip>
-                <Tip content="关闭检查器">
-                  <button
-                    type="button"
-                    aria-label="关闭检查器"
-                    onClick={() => setSel(undefined)}
-                    className="grid size-7 shrink-0 place-items-center rounded-md text-faint hover:bg-overlay/[.05] hover:text-foreground"
-                  >
-                    <X className="size-3.5" />
-                  </button>
-                </Tip>
-              </div>
+                  {node.config.kind === "trigger" ? (
+                    <Tip content="复制入口（含启动连线）">
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        className="size-6 shrink-0"
+                        aria-label="复制入口"
+                        onClick={() => copyEntry(node)}
+                      >
+                        <Copy className="size-3.5" />
+                      </Button>
+                    </Tip>
+                  ) : (
+                    <Tip content="克隆此节点（Ctrl+D）">
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        className="size-6 shrink-0"
+                        aria-label="克隆节点"
+                        onClick={() => duplicateNodes([node.node_id])}
+                      >
+                        <Copy className="size-3.5" />
+                      </Button>
+                    </Tip>
+                  )}
+                  <Tip content="删除节点（Delete / Backspace）">
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      className="size-6 shrink-0 hover:text-fail-fg"
+                      aria-label="删除节点"
+                      onClick={removeSelected}
+                    >
+                      <Trash2 className="size-3.5" />
+                    </Button>
+                  </Tip>
+                </div>
+              )}
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3.5">
-              <div className="flex flex-col gap-3">
-              {!node.enabled && (
-                <Banner tone="mute" variant="inline">
-                  当前节点已停用，轮次执行时不会参与计算。
-                </Banner>
-              )}
-              {nodeIssues.length > 0 && (
-                <Banner tone="fail" variant="inline" icon={false} className="block rounded-xl px-3 py-2.5">
-                  <p className="mb-1 flex items-center gap-1.5 text-2xs font-semibold text-fail-fg">
-                    <CircleExclamationPoint aria-hidden className="size-3.5" />
-                    需修正 {nodeIssues.length} 项配置问题
-                  </p>
-                  <ul className="list-disc space-y-0.5 pl-4">
-                    {nodeIssues.map((i, k) => (
-                      <li key={k} className="text-2xs text-fail-fg">
-                        {i.message}
-                      </li>
-                    ))}
-                  </ul>
-                </Banner>
-              )}
+              <div className="flex flex-col gap-3.5">
+                {!node.enabled && (
+                  <Banner tone="mute" variant="inline">
+                    当前节点已停用，轮次执行时不会参与计算。
+                  </Banner>
+                )}
+                {nodeIssues.length > 0 && (
+                  <div
+                    role="alert"
+                    className="rounded-lg border border-fail-border bg-fail-surface/75 px-3 py-2.5"
+                  >
+                    <p className="mb-1 flex items-center gap-1.5 text-2xs font-semibold text-fail-fg">
+                      <CircleExclamationPoint aria-hidden className="size-3.5" />
+                      需修正 {nodeIssues.length} 项配置问题
+                    </p>
+                    <ul className="list-disc space-y-0.5 pl-4">
+                      {nodeIssues.map((i, k) => (
+                        <li key={k} className="text-2xs text-fail-fg">
+                          {i.message}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               <NodeForm
                 key={node.node_id}
                 config={node.config}
@@ -1953,79 +2038,105 @@ export function GraphEditor({
       {(issues.length > 0 || problem) && (
         <section
           aria-label="校验问题"
-          className="flex max-h-40 flex-none flex-col border-t border-destructive/25 bg-card shadow-danger-panel"
+          className="flex max-h-40 flex-none flex-col border-t border-fail-border bg-card"
         >
-          <h3 className="flex flex-none items-center gap-2 border-b border-border-soft bg-inset px-5 py-2 text-2xs font-semibold text-fail-fg">
-            <CircleExclamationPoint aria-hidden className="size-3.5" />
-            校验问题 {issues.length + (problem ? 1 : 0)}
-            <span className="font-normal text-muted-foreground">点问题定位到对应节点或连线</span>
-          </h3>
-          <ul className="flex min-h-0 flex-col gap-1 overflow-y-auto px-5 py-2">
-            {problem && (
-              <li className="text-2xs text-fail-fg">
-                {conflict ? (
-                  `预期修订 ${revId}，当前修订 ${problem.current_revision_id}。关闭编辑器载入最新修订后再改。`
-                ) : (
-                  <button
-                    type="button"
-                    className={cn(
-                      "text-left text-2xs text-fail-fg",
-                      (problem.node_id || problem.edge_id) && "hover:underline",
-                    )}
-                    onClick={() => {
-                      if (problem.node_id) {
-                        setSel(
-                          problem.port_id
-                            ? { node: problem.node_id, portId: problem.port_id }
-                            : { node: problem.node_id },
-                        );
-                        canvasRef.current?.focusNode(problem.node_id);
-                      } else if (problem.edge_id) {
-                        setSel({ edge: problem.edge_id });
-                      }
-                    }}
-                  >
-                    后端：{problem.message}
-                    {problem.port_id && (
-                      <span className="ml-1.5 font-mono text-faint">端口 {problem.port_id}</span>
-                    )}
-                    {problem.field && <span className="ml-1.5 font-mono text-faint">{problem.field}</span>}
-                  </button>
-                )}
-              </li>
-            )}
-            {issues.map((i, k) => {
-              const targetNode = i.node_id ? graph.nodes.find((n) => n.node_id === i.node_id) : undefined;
-              const targetPort =
-                targetNode && i.port_id ? findPort(targetNode.config, i.port_id) : undefined;
-              const prefix = i.node_id
-                ? targetPort
-                  ? `${label(i.node_id)} · ${targetPort.label}：`
-                  : `${label(i.node_id)}：`
-                : i.edge_id
-                  ? "连线："
-                  : "";
-              return (
-                <li key={k}>
-                  <button
-                    type="button"
-                    className={cn("text-left text-2xs text-fail-fg", (i.node_id || i.edge_id) && "hover:underline")}
-                    onClick={() => {
-                      if (i.node_id) {
-                        setSel(i.port_id ? { node: i.node_id, portId: i.port_id } : { node: i.node_id });
-                        canvasRef.current?.focusNode(i.node_id);
-                      } else if (i.edge_id) {
-                        setSel({ edge: i.edge_id });
-                      }
-                    }}
-                  >
-                    {prefix}
-                    {i.message}
-                  </button>
+          <div className="flex flex-none items-center justify-between gap-2 bg-fail-surface/65 px-4 py-1.5">
+            <h3 className="flex items-center gap-2 text-2xs font-semibold text-fail-fg">
+              <CircleExclamationPoint aria-hidden className="size-3.5" />
+              <span>校验问题 {issues.length + (problem ? 1 : 0)}</span>
+              <span className="font-normal text-muted-foreground">点击问题直达并选中对应节点或连线</span>
+            </h3>
+            <button
+              type="button"
+              aria-label={issuesCollapsed ? "展开校验问题" : "收起校验问题"}
+              onClick={() => setIssuesCollapsed((prev) => !prev)}
+              className="inline-flex h-5 cursor-pointer items-center gap-1 rounded px-1.5 text-2xs text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              {issuesCollapsed ? (
+                <>
+                  <span>展开</span>
+                  <ChevronUp className="size-3" />
+                </>
+              ) : (
+                <>
+                  <span>收起</span>
+                  <ChevronDown className="size-3" />
+                </>
+              )}
+            </button>
+          </div>
+          {!issuesCollapsed && (
+            <ul className="flex min-h-0 flex-col divide-y divide-border-soft/70 overflow-y-auto border-t border-border-soft px-4 py-1">
+              {problem && (
+                <li className="py-1 text-2xs text-fail-fg">
+                  {conflict ? (
+                    `预期修订 ${revId}，当前修订 ${problem.current_revision_id}。关闭编辑器载入最新修订后再改。`
+                  ) : (
+                    <button
+                      type="button"
+                      className={cn(
+                        "flex w-full items-center gap-1.5 text-left text-2xs text-fail-fg",
+                        (problem.node_id || problem.edge_id) && "cursor-pointer hover:underline",
+                      )}
+                      onClick={() => {
+                        if (problem.node_id) {
+                          setSel(
+                            problem.port_id
+                              ? { node: problem.node_id, portId: problem.port_id }
+                              : { node: problem.node_id },
+                          );
+                          canvasRef.current?.focusNode(problem.node_id);
+                        } else if (problem.edge_id) {
+                          setSel({ edge: problem.edge_id });
+                        }
+                      }}
+                    >
+                      <span>后端：{problem.message}</span>
+                      {problem.port_id && (
+                        <span className="font-mono text-faint">端口 {problem.port_id}</span>
+                      )}
+                      {problem.field && <span className="font-mono text-faint">{problem.field}</span>}
+                    </button>
+                  )}
                 </li>
-              );
-            })}
-          </ul>
+              )}
+              {issues.map((i, k) => {
+                const targetNode = i.node_id ? graph.nodes.find((n) => n.node_id === i.node_id) : undefined;
+                const targetPort =
+                  targetNode && i.port_id ? findPort(targetNode.config, i.port_id) : undefined;
+                const nodeTitle = targetNode ? nodeDisplayTitle(targetNode, kindName) : i.node_id;
+                const prefix = i.node_id
+                  ? targetPort
+                    ? `${nodeTitle} · ${targetPort.label}：`
+                    : `${nodeTitle}：`
+                  : i.edge_id
+                    ? "连线："
+                    : "";
+                return (
+                  <li key={k} className="py-1">
+                    <button
+                      type="button"
+                      className={cn(
+                        "flex w-full items-center gap-1.5 rounded px-1 py-0.5 text-left text-2xs transition-colors",
+                        (i.node_id || i.edge_id) && "cursor-pointer hover:bg-inset",
+                      )}
+                      onClick={() => {
+                        if (i.node_id) {
+                          setSel(i.port_id ? { node: i.node_id, portId: i.port_id } : { node: i.node_id });
+                          canvasRef.current?.focusNode(i.node_id);
+                        } else if (i.edge_id) {
+                          setSel({ edge: i.edge_id });
+                        }
+                      }}
+                    >
+                      {prefix && <span className="font-medium text-foreground">{prefix}</span>}
+                      <span className="text-fail-fg">{i.message}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </section>
       )}
 
@@ -2033,6 +2144,7 @@ export function GraphEditor({
         <DryRunResultDrawer
           graph={graph}
           response={dryRunResult}
+          units={catalog.units}
           activeReportIndex={dryReportIdx}
           onSelectReportIndex={setDryReportIdx}
           focusedNodeId={dryFocusedNodeId}
@@ -2041,6 +2153,14 @@ export function GraphEditor({
             setSel({ node: nid });
             canvasRef.current?.focusNode(nid);
           }}
+          onOpenDebugNode={
+            readOnly
+              ? undefined
+              : (nid) => {
+                  setSel({ node: nid });
+                  setDebugModalNodeId(nid);
+                }
+          }
           onClose={() => setDryDrawerExpanded(false)}
         />
       )}
@@ -2067,6 +2187,11 @@ export function GraphEditor({
           onChangeNode={(patch) => putNode(debugModalNode.node_id, patch)}
           onDeleteRule={(portId) => handleRequestDeleteRule(debugModalNode.node_id, portId)}
           onRunToNode={() => void runDryRun(debugModalNode.node_id)}
+          onSelectNode={(nextId) => {
+            setSel({ node: nextId });
+            setDebugModalNodeId(nextId);
+            canvasRef.current?.focusNode(nextId);
+          }}
           hasTradePath={
             debugModalNode.config.kind === "trigger"
               ? entryHasTradePath(graph, debugModalNode.node_id)

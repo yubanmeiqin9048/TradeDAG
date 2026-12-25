@@ -397,7 +397,7 @@ describe("GraphEditor 试运行交互", () => {
     expect(dryRunSpy.mock.calls[0]?.[1].entry_id).toBe("all");
     // Shows watchlist diff and preview cancel
     expect(await screen.findByText(/股票池差异：早盘观察池/)).toBeInTheDocument();
-    expect(await screen.findByText(/加入：SH\.600519/)).toBeInTheDocument();
+    expect(await screen.findByText(/加入：贵州茅台 SH\.600519/)).toBeInTheDocument();
     expect(await screen.findByText(/ord-open-1/)).toBeInTheDocument();
 
     // 2. Select node "候选名单" on canvas, open 3-column debug modal, and run to this node
@@ -409,19 +409,22 @@ describe("GraphEditor 试运行交互", () => {
     await waitFor(() => expect(dryRunSpy).toHaveBeenCalledTimes(2));
     expect(dryRunSpy.mock.calls[1]?.[1].target_node_id).toBe("n-sec");
 
-    // 2b. Expand 3-column debug modal ("输入 | 参数配置 | 本节点输出")
+    // 2b. Expand 3-column debug modal ("输入 | 参数配置 | 本节点输出") and switch to downstream neighbor without closing
     fireEvent.click(screen.getByRole("button", { name: "展开三栏调试" }));
     expect(await screen.findByRole("region", { name: "上游输入" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "节点配置" })).toBeInTheDocument();
     const outputRegion = screen.getByRole("region", { name: "试算输出" });
     expect(within(outputRegion).getByText("贵州茅台")).toBeInTheDocument();
+    const neighborNav = screen.getByRole("navigation", { name: "相邻节点切换" });
+    fireEvent.click(within(neighborNav).getByRole("button", { name: "写入观察池" }));
+    expect(await screen.findByRole("button", { name: "立即试算到此节点" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "关闭三栏调试" }));
 
     // 3. Open "试运行设置" popover and click "重置试运行状态" -> calls reset endpoint and clears panel
     fireEvent.click(screen.getByRole("button", { name: "试运行设置" }));
     fireEvent.click(await screen.findByRole("button", { name: /重置试运行状态/ }));
     await waitFor(() => expect(resetSpy).toHaveBeenCalledTimes(1));
-  });
+  }, 15_000);
 
   it("事件入口无真实记录时回退手动样本并显示手动标识与双时间戳，有真实记录时默认最近匹配", async () => {
     stubCatalog();

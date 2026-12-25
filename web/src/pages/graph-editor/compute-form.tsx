@@ -191,7 +191,7 @@ function ComputeItemEditor({
           </Field>
 
           {def && def.outputs.length > 0 && (
-            <div className="flex flex-col gap-2 rounded-lg border border-border-soft bg-inset/45 p-2.5">
+            <div className="flex flex-col gap-2 border-t border-border-soft/80 pt-2.5">
               <span className="text-2xs font-medium text-muted-foreground">
                 导出输出及可选别名
               </span>
@@ -369,15 +369,15 @@ export function ComputeForm({
 
   return (
     <>
-      <div className="flex items-center justify-between gap-2 px-0.5">
-        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+      <div className="flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-[-0.01em] text-foreground">
           <span>顺序计算项</span>
           <HelpTip
             label="顺序计算项说明"
             content="按顺序计算，后项可引用前项。生成的命名字段随股票传递给下游筛选、排序或交易节点。"
           />
         </span>
-        <span className="rounded-md border border-border-soft bg-card px-1.5 py-0.5 font-mono text-2xs text-muted-foreground tabular-nums">
+        <span className="font-mono text-2xs text-muted-foreground tabular-nums">
           共 {c.fields.length} 项
         </span>
       </div>
@@ -517,52 +517,54 @@ export function ComputeForm({
             {trialRes.items.length === 0 ? (
               <p className="text-2xs text-faint">当前输入集合为空，无可试算对象。</p>
             ) : (
-              trialRes.items.map((item, idx) => {
-                const [statusLabel] = TRIAL_STATUS_LABEL[item.status];
-                const problemLabel = item.problem
-                  ? PROBLEM_CODE_LABEL[item.problem.code] ?? item.problem.code
-                  : null;
-                const loc = problemLocation(item.problem);
-                const outputEntries = Object.entries(item.outputs ?? {});
-                const inputEntries = Object.entries(item.inputs ?? {});
-                return (
-                  <div
-                    key={idx}
-                    className="flex flex-col gap-1 rounded-lg border border-border-soft bg-inset/45 p-2 text-2xs"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-foreground">{formatSubject(item)}</span>
-                      <Badge tone={item.problem ? "warn" : "mute"} className="h-4 px-1.5 text-[10px]">
-                        {problemLabel ?? statusLabel}
-                      </Badge>
+              <div className="divide-y divide-border-soft/80 overflow-hidden rounded-lg bg-inset/65">
+                {trialRes.items.map((item, idx) => {
+                  const [statusLabel] = TRIAL_STATUS_LABEL[item.status];
+                  const problemLabel = item.problem
+                    ? PROBLEM_CODE_LABEL[item.problem.code] ?? item.problem.code
+                    : null;
+                  const loc = problemLocation(item.problem);
+                  const outputEntries = Object.entries(item.outputs ?? {});
+                  const inputEntries = Object.entries(item.inputs ?? {});
+                  return (
+                    <div
+                      key={idx}
+                      className="flex flex-col gap-1 px-2.5 py-2 text-2xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium text-foreground">{formatSubject(item)}</span>
+                        <Badge tone={item.problem ? "warn" : "mute"} className="h-4 px-1.5 text-[10px]">
+                          {problemLabel ?? statusLabel}
+                        </Badge>
+                      </div>
+                      {outputEntries.length > 0 && (
+                        <div className="flex flex-wrap gap-2 font-mono text-foreground tabular-nums">
+                          {outputEntries.map(([k, v]) => (
+                            <span key={k}>
+                              {k}: {formatValueWithUnit(v, activeFieldUnit)}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {inputEntries.length > 0 && (
+                        <div className="flex flex-wrap gap-2 font-mono text-[10px] text-muted-foreground tabular-nums">
+                          {inputEntries.map(([k, v]) => (
+                            <span key={k} className={v == null ? "text-warn-fg" : undefined}>
+                              输入 {k}={v == null ? "缺失" : String(Number(v.toFixed(4)))}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {item.problem && (
+                        <p className="text-fail-fg">
+                          {item.problem.message}
+                          {loc ? `（${loc}）` : ""}
+                        </p>
+                      )}
                     </div>
-                    {outputEntries.length > 0 && (
-                      <div className="flex flex-wrap gap-2 font-mono text-foreground">
-                        {outputEntries.map(([k, v]) => (
-                          <span key={k}>
-                            {k}: {formatValueWithUnit(v, activeFieldUnit)}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                    {inputEntries.length > 0 && (
-                      <div className="flex flex-wrap gap-2 font-mono text-[10px] text-faint">
-                        {inputEntries.map(([k, v]) => (
-                          <span key={k}>
-                            输入 {k}={v == null ? "缺失" : String(Number(v.toFixed(4)))}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                    {item.problem && (
-                      <p className="text-fail-fg">
-                        {item.problem.message}
-                        {loc ? `（${loc}）` : ""}
-                      </p>
-                    )}
-                  </div>
-                );
-              })
+                  );
+                })}
+              </div>
             )}
           </div>
         )}

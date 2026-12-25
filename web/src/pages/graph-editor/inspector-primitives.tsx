@@ -39,7 +39,7 @@ export function HelpTip({ content, label = "说明" }: { content?: ReactNode; la
       <button
         type="button"
         aria-label={label}
-        className="inline-flex size-4 shrink-0 cursor-help items-center justify-center rounded-full text-faint transition-colors hover:bg-overlay/[.06] hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+        className="inline-flex size-4 shrink-0 cursor-help items-center justify-center rounded-full text-faint transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
       >
         <CircleHelp aria-hidden className="size-3" />
       </button>
@@ -63,13 +63,13 @@ export function Field({
   children: ReactNode;
 }) {
   return (
-    <div className={cn("flex min-w-0 flex-col gap-1", className)}>
+    <div className={cn("flex min-w-0 flex-col gap-1.5", className)}>
       <div className="flex items-center justify-between gap-2">
         <span className="inline-flex min-w-0 items-center gap-1 text-2xs font-medium text-muted-foreground">
           <span className="truncate">{label}</span>
           {tip && <HelpTip content={tip} label={`${label}说明`} />}
         </span>
-        {aside && <span className="truncate font-mono text-2xs text-faint">{aside}</span>}
+        {aside && <span className="truncate font-mono text-2xs text-faint tabular-nums">{aside}</span>}
       </div>
       {children}
       {hint && <span className="text-2xs leading-snug text-faint">{hint}</span>}
@@ -128,19 +128,20 @@ export function Select<T extends string>({
   );
 }
 
-/** 互斥小选项（基于 Base UI RadioGroup）：圆角滑槽 + 卡片高光态，支持方向键漫游。 */
 export function Segmented<T extends string>({
   value,
   options,
   onChange,
   disabled,
   label,
+  renderIndicator,
 }: {
   value: T;
   options: readonly [T, string][];
   onChange: (v: T) => void;
   disabled?: boolean;
   label?: string;
+  renderIndicator?: (v: T, active: boolean) => ReactNode;
 }) {
   return (
     <RadioGroup
@@ -148,14 +149,15 @@ export function Segmented<T extends string>({
       value={value}
       disabled={disabled}
       onValueChange={onChange}
-      className="grid h-8 min-w-0 auto-cols-fr grid-flow-col gap-0.5 rounded-lg bg-overlay/[.06] p-0.5"
+      className="grid h-8 min-w-0 auto-cols-fr grid-flow-col gap-0.5 rounded-lg bg-muted p-0.5"
     >
       {options.map(([v, text]) => (
         <RadioGroupItem
           key={v}
           value={v}
-          className="flex min-w-0 items-center justify-center rounded-md px-2 text-2xs text-muted-foreground transition-colors hover:text-foreground data-checked:bg-card data-checked:font-medium data-checked:text-foreground data-checked:shadow-xs data-checked:ring-1 data-checked:ring-border"
+          className="flex min-w-0 items-center justify-center gap-1.5 rounded-md px-2 text-2xs text-muted-foreground transition-colors hover:text-foreground data-checked:bg-card data-checked:font-medium data-checked:text-foreground data-checked:shadow-control"
         >
+          {renderIndicator?.(v, value === v)}
           <span className="truncate">{text}</span>
         </RadioGroupItem>
       ))}
@@ -190,7 +192,6 @@ export function Check({
   );
 }
 
-/** 分组信息卡片：清晰界定配置块，标题右侧附带当前配置的实时摘要胶囊。 */
 export function Section({
   title,
   aside,
@@ -203,12 +204,12 @@ export function Section({
   children: ReactNode;
 }) {
   return (
-    <section className="flex flex-col gap-2.5 rounded-xl border border-border-soft bg-inset/45 p-3">
+    <section className="flex flex-col gap-2.5 border-t border-border-soft pt-3.5 first:border-t-0 first:pt-0">
       <div className="flex min-w-0 items-center gap-1.5">
-        <h4 className="shrink-0 text-xs font-semibold text-foreground">{title}</h4>
+        <h4 className="shrink-0 text-xs font-semibold tracking-[-0.01em] text-foreground">{title}</h4>
         {tip && <HelpTip content={tip} label={`${title}说明`} />}
         {aside && (
-          <span className="ml-auto max-w-[65%] truncate rounded-md border border-border-soft bg-card px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
+          <span className="ml-auto max-w-[65%] truncate font-mono text-2xs text-muted-foreground tabular-nums">
             {aside}
           </span>
         )}
@@ -218,7 +219,6 @@ export function Section({
   );
 }
 
-/** 统一折叠区块：默认收起低频/高级设置，头部右侧展示非默认摘要。 */
 export function CollapsibleSection({
   title,
   icon,
@@ -243,34 +243,33 @@ export function CollapsibleSection({
       open={open}
       defaultOpen={defaultOpen}
       onOpenChange={onOpenChange}
-      className="group overflow-hidden rounded-xl border border-border-soft bg-inset/35"
+      className="group border-t border-border-soft pt-3 first:border-t-0 first:pt-0"
     >
       <CollapsibleTrigger
         aria-label={triggerAriaLabel}
-        className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2.5 text-left text-xs font-medium text-foreground transition-colors select-none hover:bg-overlay/[.03] focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md py-0.5 text-left text-xs font-semibold tracking-[-0.01em] text-foreground transition-colors select-none hover:text-body focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
       >
         <span className="flex shrink-0 items-center gap-1.5">
           <ChevronRight
             aria-hidden
-            className="size-3.5 text-faint transition-transform group-data-open:rotate-90"
+            className="size-3.5 text-faint transition-transform duration-150 group-data-open:rotate-90"
           />
           {icon}
           <span>{title}</span>
         </span>
         {summary != null && (
-          <span className="min-w-0 truncate font-mono text-2xs font-normal text-muted-foreground tabular-nums">
+          <span className="min-w-0 truncate rounded bg-inset px-1.5 py-0.5 font-mono text-2xs font-normal text-muted-foreground tabular-nums">
             {summary}
           </span>
         )}
       </CollapsibleTrigger>
-      <CollapsibleContent className="flex flex-col gap-3 border-t border-border-soft bg-card p-3">
+      <CollapsibleContent className="flex flex-col gap-3 pt-2.5">
         {children}
       </CollapsibleContent>
     </Collapsible>
   );
 }
 
-/** 可折叠、可排序、可删除的规则/计算项卡片：收起时以紧凑胶囊展示完整摘要。 */
 export function Item({
   index,
   title,
@@ -305,39 +304,39 @@ export function Item({
       open={open}
       onOpenChange={onToggle}
       className={cn(
-        "overflow-hidden rounded-xl border transition-colors",
+        "overflow-hidden rounded-lg transition-colors",
         warning
-          ? "border-destructive/55 bg-card"
+          ? "bg-fail-surface/45 ring-1 ring-fail-border"
           : open
-            ? "border-primary/35 bg-card shadow-xs ring-1 ring-primary/10"
-            : "border-border-soft bg-card/70 hover:border-input hover:bg-card",
+            ? "bg-inset/40 ring-1 ring-border"
+            : "bg-inset/65 hover:bg-inset",
       )}
     >
-      <div className={cn("flex min-h-9 items-center gap-1 pr-1.5", open && "bg-inset/40")}>
+      <div className={cn("flex min-h-9 items-center gap-1 pr-1.5", open && "bg-inset/75")}>
         <CollapsibleTrigger className="flex min-h-9 min-w-0 flex-1 cursor-pointer items-center gap-2 pl-2.5 text-left focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none">
           <ChevronRight
             className={cn(
-              "size-3.5 shrink-0 text-faint transition-transform",
+              "size-3.5 shrink-0 text-faint transition-transform duration-150",
               open && "rotate-90 text-foreground",
             )}
           />
           <span
             className={cn(
-              "grid size-5 shrink-0 place-items-center rounded-md font-mono text-2xs font-semibold",
-              open ? "bg-primary/14 text-foreground" : "bg-overlay/[.06] text-muted-foreground",
+              "grid size-5 shrink-0 place-items-center rounded font-mono text-2xs font-semibold tabular-nums",
+              open ? "bg-card text-foreground shadow-control" : "bg-card/80 text-muted-foreground",
             )}
           >
             {index + 1}
           </span>
           <span className="shrink-0 text-xs font-medium text-foreground">{title}</span>
           {warning && (
-            <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-2xs font-medium text-fail-fg">
+            <span className="shrink-0 rounded border border-fail-border bg-fail-surface px-1.5 py-0.5 text-2xs font-medium text-fail-fg">
               {warning}
             </span>
           )}
           {!open && (
             <Tip content={summary}>
-              <span className="min-w-0 truncate rounded bg-inset px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
+              <span className="min-w-0 truncate font-mono text-2xs text-muted-foreground">
                 {summary}
               </span>
             </Tip>
@@ -349,7 +348,7 @@ export function Item({
               <button
                 type="button"
                 aria-label={moveUpLabel ?? `上移${title}`}
-                className="grid size-6 place-items-center rounded-md text-faint hover:bg-overlay/[.06] hover:text-foreground"
+                className="grid size-6 place-items-center rounded-md text-faint hover:bg-accent hover:text-foreground"
                 onClick={onMoveUp}
               >
                 <ArrowUp className="size-3" />
@@ -361,7 +360,7 @@ export function Item({
               <button
                 type="button"
                 aria-label={moveDownLabel ?? `下移${title}`}
-                className="grid size-6 place-items-center rounded-md text-faint hover:bg-overlay/[.06] hover:text-foreground"
+                className="grid size-6 place-items-center rounded-md text-faint hover:bg-accent hover:text-foreground"
                 onClick={onMoveDown}
               >
                 <ArrowDown className="size-3" />
@@ -382,7 +381,7 @@ export function Item({
           )}
         </div>
       </div>
-      <CollapsibleContent className="flex flex-col gap-3 border-t border-border-soft p-3">
+      <CollapsibleContent className="flex flex-col gap-3 border-t border-border-soft/80 p-3">
         {children}
       </CollapsibleContent>
     </Collapsible>
@@ -401,7 +400,7 @@ export function AddButtonRow({
       className={cn(
         "grid auto-cols-fr grid-flow-col gap-2",
         stickyAtPanelBottom &&
-          "sticky -bottom-3.5 z-10 -mx-4 -mb-3.5 bg-gradient-to-t from-background via-background to-transparent px-4 pt-2 pb-3.5",
+          "sticky -bottom-3.5 z-10 -mx-4 -mb-3.5 border-t border-border-soft/70 bg-card/95 px-4 pt-2.5 pb-3.5 backdrop-blur-xs",
       )}
     >
       {children}
@@ -414,7 +413,7 @@ export function AddButton({ onClick, children }: { onClick: () => void; children
     <Button
       size="sm"
       variant="ghost"
-      className="w-full rounded-lg border-dashed border-input bg-card hover:border-foreground/35 hover:bg-accent/55 hover:text-foreground"
+      className="w-full rounded-lg border border-dashed border-border bg-transparent text-muted-foreground hover:border-input hover:bg-inset/70 hover:text-foreground"
       onClick={onClick}
     >
       <Plus />
@@ -425,7 +424,7 @@ export function AddButton({ onClick, children }: { onClick: () => void; children
 
 export function Empty({ children }: { children: ReactNode }) {
   return (
-    <p className="rounded-xl border border-dashed border-border-soft bg-inset/30 px-3 py-4 text-center text-2xs text-faint">
+    <p className="rounded-lg bg-inset/65 px-3 py-3.5 text-center text-2xs text-muted-foreground">
       {children}
     </p>
   );

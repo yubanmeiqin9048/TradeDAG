@@ -1,5 +1,5 @@
 import { NodeResizer, NodeToolbar, Position, type NodeProps } from "@xyflow/react";
-import { StickyNote, Trash2 } from "lucide-react";
+import { BoxSelect, StickyNote, Trash2 } from "lucide-react";
 import { memo } from "react";
 
 import type { AnnotationColor } from "@/lib/graph";
@@ -11,50 +11,49 @@ const COLOR_SWATCHES: ReadonlyArray<{
   key: AnnotationColor;
   label: string;
   dot: string;
-  groupSurface: string;
+  groupFrame: string;
+  groupHeader: string;
   noteSurface: string;
 }> = [
   {
     key: "neutral",
     label: "石墨灰",
     dot: "bg-muted-foreground",
-    groupSurface: "border-border bg-card/35 text-foreground",
+    groupFrame: "border-border bg-card/30 text-foreground",
+    groupHeader: "border-border-soft/80 bg-card/75",
     noteSurface: "border-border bg-card text-foreground",
   },
   {
     key: "indigo",
     label: "靛蓝",
-    dot: "bg-primary",
-    groupSurface: "border-primary/30 bg-primary/[0.045] text-foreground",
-    noteSurface: "border-primary/35 bg-primary/[0.07] text-foreground",
+    dot: "bg-info",
+    groupFrame: "border-info/35 bg-info/[0.045] text-foreground",
+    groupHeader: "border-info/25 bg-[color-mix(in_srgb,var(--card)_88%,var(--info))]/85",
+    noteSurface: "border-info/35 bg-[color-mix(in_srgb,var(--card)_91%,var(--info))] text-foreground",
   },
   {
     key: "amber",
     label: "琥珀",
     dot: "bg-warn",
-    groupSurface: "border-warn-border bg-warn-surface/50 text-foreground",
+    groupFrame: "border-warn-border bg-warn-surface/45 text-foreground",
+    groupHeader: "border-warn-border/80 bg-warn-surface/85",
     noteSurface: "border-warn-border bg-warn-surface text-foreground",
   },
   {
     key: "sky",
     label: "天青",
     dot: "bg-sell",
-    groupSurface: "border-sell/30 bg-sell/[0.045] text-foreground",
-    noteSurface: "border-sell/35 bg-sell/[0.08] text-foreground",
+    groupFrame: "border-sell/35 bg-sell/[0.045] text-foreground",
+    groupHeader: "border-sell/25 bg-[color-mix(in_srgb,var(--card)_88%,var(--sell))]/85",
+    noteSurface: "border-sell/35 bg-[color-mix(in_srgb,var(--card)_91%,var(--sell))] text-foreground",
   },
   {
     key: "red",
     label: "绯红",
     dot: "bg-buy",
-    groupSurface: "border-fail-border bg-fail-surface/55 text-foreground",
+    groupFrame: "border-fail-border bg-fail-surface/45 text-foreground",
+    groupHeader: "border-fail-border/80 bg-fail-surface/85",
     noteSurface: "border-fail-border bg-fail-surface text-foreground",
-  },
-  {
-    key: "emerald",
-    label: "松绿",
-    dot: "bg-loss",
-    groupSurface: "border-loss/30 bg-loss/[0.045] text-foreground",
-    noteSurface: "border-loss/35 bg-loss/[0.08] text-foreground",
   },
 ];
 
@@ -73,8 +72,8 @@ export const AnnotationNode = memo(function AnnotationNode({
           isVisible={selected}
           minWidth={isGroup ? 240 : 180}
           minHeight={isGroup ? 140 : 92}
-          lineClassName="!border-primary/70"
-          handleClassName="!size-2 !rounded-sm !border-primary !bg-card"
+          lineClassName="!border-info/70"
+          handleClassName="!rounded-[3px] !border-info !bg-card"
           onResizeEnd={(_ev, params) => {
             onUpdate?.(annotation.annotation_id, {
               x: Math.round(params.x / 8) * 8,
@@ -88,7 +87,7 @@ export const AnnotationNode = memo(function AnnotationNode({
 
       {editable && (
         <NodeToolbar isVisible={selected} position={Position.Top} offset={8}>
-          <div className="nodrag nopan flex items-center gap-1 rounded-lg border border-border bg-card px-2 py-1 shadow-popover">
+          <div className="nodrag nopan flex items-center gap-1 rounded-lg border border-border bg-popover px-2 py-1 shadow-popover">
             {COLOR_SWATCHES.map((swatch) => (
               <button
                 key={swatch.key}
@@ -98,7 +97,7 @@ export const AnnotationNode = memo(function AnnotationNode({
                 onClick={() => onUpdate?.(annotation.annotation_id, { color: swatch.key })}
                 className={cn(
                   "grid size-5 place-items-center rounded-md transition-colors hover:bg-accent",
-                  annotation.color === swatch.key && "ring-1 ring-primary",
+                  annotation.color === swatch.key && "bg-accent ring-1 ring-info",
                 )}
               >
                 <span className={cn("size-2.5 rounded-full", swatch.dot)} />
@@ -122,58 +121,72 @@ export const AnnotationNode = memo(function AnnotationNode({
         <div
           data-canvas-annotation={annotation.annotation_id}
           className={cn(
-            "flex h-full w-full flex-col rounded-2xl border border-dashed p-3 transition-shadow",
-            palette.groupSurface,
-            selected && "ring-2 ring-primary/30",
+            "pointer-events-none relative flex h-full w-full flex-col rounded-xl border border-dashed transition-shadow",
+            palette.groupFrame,
+            selected && "ring-2 ring-info/30",
           )}
         >
-          <div className="flex items-center gap-2">
-            {editable ? (
-              <input
-                type="text"
-                aria-label="分组标题"
-                value={annotation.title ?? ""}
-                placeholder="分组名称"
-                onChange={(e) =>
-                  onUpdate?.(annotation.annotation_id, { title: e.target.value })
-                }
-                className="nodrag nopan min-w-0 flex-1 rounded bg-transparent px-1 py-0.5 text-xs font-semibold text-foreground placeholder:text-faint focus:bg-card/80 focus:ring-1 focus:ring-ring focus:outline-none"
-              />
-            ) : (
-              <span className="truncate text-xs font-semibold text-foreground">
-                {annotation.title || "分组"}
-              </span>
+          <span aria-hidden className="pointer-events-auto absolute inset-x-0 -top-1 h-2.5 cursor-grab active:cursor-grabbing" />
+          <span aria-hidden className="pointer-events-auto absolute inset-x-0 -bottom-1 h-2.5 cursor-grab active:cursor-grabbing" />
+          <span aria-hidden className="pointer-events-auto absolute inset-y-0 -left-1 w-2.5 cursor-grab active:cursor-grabbing" />
+          <span aria-hidden className="pointer-events-auto absolute inset-y-0 -right-1 w-2.5 cursor-grab active:cursor-grabbing" />
+
+          <div
+            className={cn(
+              "pointer-events-auto flex flex-col gap-0.5 rounded-t-[13px] border-b border-dashed px-3 py-1.5",
+              editable && "cursor-grab active:cursor-grabbing",
+              palette.groupHeader,
+            )}
+          >
+            <div className="flex items-center gap-1.5">
+              <BoxSelect aria-hidden className="size-3.5 flex-none text-muted-foreground" />
+              {editable ? (
+                <input
+                  type="text"
+                  aria-label="分组标题"
+                  value={annotation.title ?? ""}
+                  placeholder="分组名称"
+                  onChange={(e) =>
+                    onUpdate?.(annotation.annotation_id, { title: e.target.value })
+                  }
+                  className="nodrag nopan min-w-0 flex-1 rounded bg-transparent px-1 py-0.5 text-xs font-semibold text-foreground placeholder:text-faint focus:bg-card focus:ring-1 focus:ring-ring focus:outline-none"
+                />
+              ) : (
+                <span className="truncate text-xs font-semibold text-foreground">
+                  {annotation.title || "分组"}
+                </span>
+              )}
+            </div>
+            {(editable || annotation.body) && (
+              editable ? (
+                <input
+                  type="text"
+                  aria-label="分组说明"
+                  value={annotation.body ?? ""}
+                  placeholder="添加分组说明…"
+                  onChange={(e) =>
+                    onUpdate?.(annotation.annotation_id, { body: e.target.value })
+                  }
+                  className="nodrag nopan w-full rounded bg-transparent px-1 py-0.5 pl-5 text-[11px] text-muted-foreground placeholder:text-faint focus:bg-card focus:ring-1 focus:ring-ring focus:outline-none"
+                />
+              ) : (
+                <p className="truncate pl-5 text-[11px] text-muted-foreground">
+                  {annotation.body}
+                </p>
+              )
             )}
           </div>
-          {(editable || annotation.body) && (
-            editable ? (
-              <input
-                type="text"
-                aria-label="分组说明"
-                value={annotation.body ?? ""}
-                placeholder="添加分组说明…"
-                onChange={(e) =>
-                  onUpdate?.(annotation.annotation_id, { body: e.target.value })
-                }
-                className="nodrag nopan mt-0.5 w-full rounded bg-transparent px-1 py-0.5 text-[11px] text-muted-foreground placeholder:text-faint/70 focus:bg-card/80 focus:ring-1 focus:ring-ring focus:outline-none"
-              />
-            ) : (
-              <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                {annotation.body}
-              </p>
-            )
-          )}
         </div>
       ) : (
         <div
           data-canvas-annotation={annotation.annotation_id}
           className={cn(
-            "flex h-full w-full flex-col rounded-xl border p-2.5 shadow-control transition-shadow",
+            "flex h-full w-full flex-col rounded-xl border p-2.5 shadow-node transition-shadow",
             palette.noteSurface,
-            selected && "ring-2 ring-primary/35 shadow-node-hover",
+            selected && "ring-2 ring-info/35 shadow-node-hover",
           )}
         >
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 border-b border-border-soft/70 pb-1.5">
             <StickyNote aria-hidden className="size-3.5 flex-none text-muted-foreground" />
             {editable ? (
               <input
@@ -184,7 +197,7 @@ export const AnnotationNode = memo(function AnnotationNode({
                 onChange={(e) =>
                   onUpdate?.(annotation.annotation_id, { title: e.target.value })
                 }
-                className="nodrag nopan min-w-0 flex-1 rounded bg-transparent px-1 py-0.5 text-xs font-semibold text-foreground placeholder:text-faint focus:bg-card/80 focus:ring-1 focus:ring-ring focus:outline-none"
+                className="nodrag nopan min-w-0 flex-1 rounded bg-transparent px-1 py-0.5 text-xs font-semibold text-foreground placeholder:text-faint focus:bg-card focus:ring-1 focus:ring-ring focus:outline-none"
               />
             ) : (
               <span className="truncate text-xs font-semibold text-foreground">
@@ -200,7 +213,7 @@ export const AnnotationNode = memo(function AnnotationNode({
               onChange={(e) =>
                 onUpdate?.(annotation.annotation_id, { body: e.target.value })
               }
-              className="nodrag nopan mt-1.5 min-h-0 flex-1 resize-none rounded bg-transparent px-1 py-0.5 text-[11.5px] leading-relaxed text-body placeholder:text-faint/70 focus:bg-card/80 focus:ring-1 focus:ring-ring focus:outline-none"
+              className="nodrag nopan mt-1.5 min-h-0 flex-1 resize-none rounded bg-transparent px-1 py-0.5 text-[11.5px] leading-relaxed text-body placeholder:text-faint focus:bg-card focus:ring-1 focus:ring-ring focus:outline-none"
             />
           ) : (
             <p className="mt-1.5 flex-1 overflow-auto whitespace-pre-wrap text-[11.5px] leading-relaxed text-body">

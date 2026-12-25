@@ -19,6 +19,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { type AvailableField, type Definition, type StrategyGroup, type Unit, type Watchlist } from "@/api/resources";
+import { EnvironmentPill } from "@/components/environment-pill";
 import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
@@ -166,7 +167,7 @@ function UnitPickerList({
   return (
     <CheckboxGroup
       aria-label={ariaLabel}
-      className="flex flex-col gap-1"
+      className="divide-y divide-border-soft/80 overflow-hidden rounded-lg border border-border-soft bg-card"
       value={selectedIds}
       onValueChange={onChange}
     >
@@ -176,19 +177,15 @@ function UnitPickerList({
           <Label
             key={u.unit_id}
             className={cn(
-              "flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-normal transition-colors",
-              checked
-                ? "border-primary/35 bg-primary/[.07]"
-                : "border-border-soft bg-card hover:border-input",
+              "flex cursor-pointer items-center gap-2 px-2.5 py-2 text-xs font-normal transition-colors",
+              checked ? "bg-primary/[.07]" : "hover:bg-inset/60",
             )}
           >
             <Checkbox className="size-3.5 shrink-0" value={u.unit_id} />
             <span className="min-w-0 flex-1 truncate font-medium text-foreground">
               {u.config.name}
             </span>
-            <Badge tone={u.environment === "live" ? "live" : "mute"} className="h-4 shrink-0 px-1 text-[10px]">
-              {u.environment === "live" ? "实盘" : "模拟"}
-            </Badge>
+            <EnvironmentPill environment={u.environment} className="h-4 px-1.5 text-[10px]" />
             <Tip content={`持股名额 ${u.occupied_holding_quota}/${u.config.max_holdings} · 可用现金 ${yuan(u.cash)}`}>
               <span className="shrink-0 font-mono text-2xs text-faint tabular-nums">
                 {u.occupied_holding_quota}/{u.config.max_holdings} · {yuan(u.cash)}
@@ -396,10 +393,10 @@ function ScheduleForm({
             {schedule.times.map((at, index) => (
               <div
                 key={index}
-                className="flex items-center gap-1.5 rounded-lg border border-border-soft bg-card px-2 py-1.5"
+                className="grid grid-cols-[24px_minmax(0,1fr)_28px] items-center gap-1.5"
               >
-                <span className="w-8 flex-none text-2xs font-mono text-faint">#{index + 1}</span>
-                <div className="min-w-0 flex-1">
+                <span className="font-mono text-2xs text-faint tabular-nums">#{index + 1}</span>
+                <div className="min-w-0">
                   <ClockField
                     compact
                     label={`每日指定时刻 ${index + 1}`}
@@ -469,7 +466,7 @@ function ScheduleForm({
               {schedule.windows.map((win, idx) => (
                 <div
                   key={idx}
-                  className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_28px] items-center gap-1.5 rounded-lg border border-border-soft bg-card p-1.5"
+                  className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_28px] items-center gap-1.5"
                 >
                   <ClockField
                     compact
@@ -975,8 +972,8 @@ export function NodeForm({
             />
           </Field>
           {c.operation === "difference" && (
-            <div className="flex flex-col gap-2 rounded-lg border border-border-soft bg-inset/60 p-2.5 text-2xs">
-              <div className="flex flex-col gap-1">
+            <div className="divide-y divide-border-soft/75 rounded-lg bg-inset/65 px-2.5 text-2xs">
+              <div className="flex flex-col gap-1 py-2">
                 <span className="font-medium text-foreground">保留名单</span>
                 {minuends.length > 0 ? (
                   minuends.map((item, idx) => (
@@ -988,7 +985,7 @@ export function NodeForm({
                   <span className="text-faint">未连接，拖线到画布左侧「保留名单」端口</span>
                 )}
               </div>
-              <div className="flex flex-col gap-1">
+              <div className="flex flex-col gap-1 py-2">
                 <span className="font-medium text-foreground">排除名单</span>
                 {subtrahends.length > 0 ? (
                   subtrahends.map((item, idx) => (
@@ -1096,7 +1093,7 @@ export function NodeForm({
                 onChange={(scope) => onChange({ ...c, scope })}
               />
             </Field>
-            <p className="rounded-md border border-border-soft bg-inset/60 px-2.5 py-2 text-2xs text-muted-foreground">
+            <p className="text-2xs leading-relaxed text-faint">
               目标环境交易许可关闭时，撤单节点仅记录预览结果，不会向终端发起撤单；订单管理页的人工主动撤单独立于工作流许可。
             </p>
           </Section>
@@ -1601,6 +1598,19 @@ function TradeForm({
           ["sell", "卖出"],
           ["rebalance", "调仓"],
         ]}
+        renderIndicator={(action, active) =>
+          action === "buy" ? (
+            <i
+              aria-hidden
+              className={cn("size-1.5 shrink-0 rounded-full bg-buy", !active && "opacity-55")}
+            />
+          ) : action === "sell" ? (
+            <i
+              aria-hidden
+              className={cn("size-1.5 shrink-0 rounded-full bg-sell", !active && "opacity-55")}
+            />
+          ) : null
+        }
         onChange={(nextAction) => {
           setSizingDynamic(false);
           const isDefaultPreviousClose =
@@ -1923,7 +1933,7 @@ function TradeForm({
               />
             </div>
             {sizing.min_delta != null && (
-              <div className="flex flex-col gap-2 rounded-lg border border-border-soft bg-inset/40 p-2.5">
+              <div className="flex flex-col gap-2 rounded-lg bg-inset/60 p-2.5">
                 <Field label="阈值单位">
                   <Segmented
                     label="阈值单位"
@@ -2056,7 +2066,7 @@ function TradeForm({
           aside={sessionsText(rule)}
           tip={book ? "盘口档位只在连续竞价时段有效，不能用于集合竞价或预埋。" : undefined}
         >
-          <div className="flex flex-col gap-1.5">
+          <div className="divide-y divide-border-soft/80 overflow-hidden rounded-lg border border-border-soft bg-card">
             {TRADING_SESSIONS.map((item) => {
               const checked = item.id === "continuous" || !!rule[item.id];
               const disabled = item.id === "continuous" || book;
@@ -2064,10 +2074,8 @@ function TradeForm({
                 <Label
                   key={item.id}
                   className={cn(
-                    "flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-normal transition-colors",
-                    checked
-                      ? "border-primary/30 bg-primary/[.05]"
-                      : "border-border-soft bg-card hover:border-input",
+                    "flex cursor-pointer items-center gap-2 px-2.5 py-2 text-xs font-normal transition-colors",
+                    checked ? "bg-primary/[.05]" : "hover:bg-inset/60",
                     disabled && "cursor-default opacity-75",
                   )}
                 >
@@ -2086,7 +2094,7 @@ function TradeForm({
                     <span className="truncate font-medium text-foreground">{item.label}</span>
                     <HelpTip content={item.note} label={`${item.label}说明`} />
                   </span>
-                  <span className="shrink-0 font-mono text-2xs text-faint">{item.window}</span>
+                  <span className="shrink-0 font-mono text-2xs text-faint tabular-nums">{item.window}</span>
                 </Label>
               );
             })}
@@ -2147,13 +2155,13 @@ function SecuritiesForm({
         {error && <p className="text-2xs text-fail-fg">{error}</p>}
       </Field>
       {c.securities.length ? (
-        <div className="flex flex-col gap-1">
+        <div className="divide-y divide-border-soft/80 overflow-hidden rounded-lg bg-inset/65">
           {c.securities.map((sec) => (
             <div
               key={`${sec.market}.${sec.code}`}
-              className="flex items-center justify-between gap-2 rounded-lg border border-border-soft bg-card px-2.5 py-1.5 text-xs"
+              className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs"
             >
-              <span className="font-mono text-foreground">
+              <span className="font-mono text-foreground tabular-nums">
                 {sec.market}.{sec.code}
                 {sec.name ? ` ${sec.name}` : ""}
               </span>
@@ -2168,7 +2176,7 @@ function SecuritiesForm({
                     ),
                   })
                 }
-                className="grid size-6 place-items-center rounded text-faint hover:bg-muted hover:text-foreground"
+                className="grid size-6 place-items-center rounded text-faint hover:bg-accent hover:text-fail-fg"
               >
                 <Trash2 className="size-3" />
               </button>
@@ -2286,25 +2294,23 @@ function ConditionGroupEditor({
               onRemove={() => removeItem(i)}
             >
               <div className="flex flex-col gap-2.5">
-                <div className="rounded-lg border border-border bg-inset/60 p-2.5">
-                  <ValueSpecEditor
-                    ariaPrefix="左侧"
-                    value={item.left}
-                    formulas={formulas}
-                    fields={fields}
-                    onChange={(left) => {
-                      const nextLeftIsSignal = isSignalOperand(left, formulas);
-                      let nextComparison = item.comparison;
-                      if (nextLeftIsSignal && (!leftIsSignal || signalComparisonValue(item.comparison) === null)) {
-                        nextComparison = signalComparison(true);
-                      } else if (!nextLeftIsSignal && leftIsSignal) {
-                        nextComparison = defaultComparison();
-                      }
-                      putItem(i, { ...item, left, comparison: nextComparison });
-                    }}
-                  />
-                </div>
-                <div className="rounded-lg border border-border bg-inset/60 p-2.5">
+                <ValueSpecEditor
+                  ariaPrefix="左侧"
+                  value={item.left}
+                  formulas={formulas}
+                  fields={fields}
+                  onChange={(left) => {
+                    const nextLeftIsSignal = isSignalOperand(left, formulas);
+                    let nextComparison = item.comparison;
+                    if (nextLeftIsSignal && (!leftIsSignal || signalComparisonValue(item.comparison) === null)) {
+                      nextComparison = signalComparison(true);
+                    } else if (!nextLeftIsSignal && leftIsSignal) {
+                      nextComparison = defaultComparison();
+                    }
+                    putItem(i, { ...item, left, comparison: nextComparison });
+                  }}
+                />
+                <div className="border-t border-border-soft/80 pt-2.5">
                   {leftIsSignal ? (
                     <SignalComparisonForm
                       label="比较"
@@ -2340,7 +2346,7 @@ function ConditionGroupEditor({
   return (
     <section
       aria-label={`条件组 ${pathLabel}`}
-      className="flex flex-col gap-2 rounded-lg border border-border border-l-2 border-l-primary/50 bg-inset/40 p-2.5"
+      className="flex flex-col gap-2.5 rounded-lg bg-inset/75 p-2.5 ring-1 ring-border-soft"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
@@ -2569,14 +2575,14 @@ function RouteForm({
                   handleReorder(from, idx);
                 }}
                 className={cn(
-                  "rounded-lg border bg-card transition-colors",
+                  "overflow-hidden rounded-lg transition-colors",
                   isFocused
-                    ? "border-primary/65 ring-1 ring-primary/20"
-                    : "border-border-soft hover:border-border",
-                  dropIdx === idx && "border-t-2 border-t-primary",
+                    ? "bg-inset/80 ring-1 ring-primary/45"
+                    : "bg-inset/45 hover:bg-inset/75",
+                  dropIdx === idx && "ring-2 ring-primary",
                 )}
               >
-                <div className="flex items-center gap-1.5 px-2 py-1.5">
+                <div className="flex items-start gap-1.5 px-2 py-1.5">
                   <Tip content="拖动调整规则顺序">
                     <span
                       role="img"
@@ -2590,12 +2596,12 @@ function RouteForm({
                         draggingIdxRef.current = null;
                         setDropIdx(null);
                       }}
-                      className="grid size-5 flex-none cursor-grab place-items-center rounded text-faint hover:bg-muted hover:text-foreground active:cursor-grabbing"
+                      className="mt-0.5 grid size-5 flex-none cursor-grab place-items-center rounded text-faint hover:bg-accent hover:text-foreground active:cursor-grabbing"
                     >
                       <GripVertical className="size-3.5" />
                     </span>
                   </Tip>
-                  <span className="inline-flex size-4 flex-none items-center justify-center rounded bg-muted font-mono text-[10px] font-semibold text-muted-foreground tabular-nums">
+                  <span className="mt-0.5 inline-flex size-4 flex-none items-center justify-center rounded bg-card font-mono text-[10px] font-semibold text-muted-foreground shadow-control tabular-nums">
                     {idx + 1}
                   </span>
                   {isRenaming ? (
@@ -2617,7 +2623,7 @@ function RouteForm({
                           setInlineRename(null);
                         }
                       }}
-                      className="h-6 min-w-0 flex-1 rounded border border-primary bg-background px-1.5 text-xs font-medium text-foreground outline-none"
+                      className="h-6 min-w-0 flex-1 rounded border border-primary bg-card px-1.5 text-xs font-medium text-foreground outline-none"
                     />
                   ) : (
                     <Tip content={`${rule.name}（双击自定义名称）`}>
@@ -2633,21 +2639,21 @@ function RouteForm({
                         <span className="block truncate text-xs font-medium text-foreground">
                           {rule.name}
                         </span>
-                        <span className="block truncate font-mono text-[10.5px] text-muted-foreground">
+                        <span className="mt-0.5 block truncate font-mono text-[10.5px] text-muted-foreground">
                           {summaryText}
                         </span>
                       </button>
                     </Tip>
                   )}
-                  {ruleWarnings.length > 0 && (
-                    <Badge tone="warn" className="h-4 flex-none px-1 text-[10px]">
-                      {diagnosticBadgeLabel(ruleWarnings[0]!.kind)}
-                    </Badge>
-                  )}
-                  {connCount > 0 && (
-                    <Badge className="h-4 flex-none px-1 text-[10px]">已连 {connCount}</Badge>
-                  )}
                   <div className="flex flex-none items-center gap-0.5">
+                    {ruleWarnings.length > 0 && (
+                      <Badge tone="warn" className="mr-0.5 h-4 flex-none px-1 text-[10px]">
+                        {diagnosticBadgeLabel(ruleWarnings[0]!.kind)}
+                      </Badge>
+                    )}
+                    {connCount > 0 && (
+                      <Badge className="mr-0.5 h-4 flex-none px-1 text-[10px]">已连 {connCount}</Badge>
+                    )}
                     {rule.custom_name && (
                       <Tip content="恢复随条件自动命名">
                         <button
@@ -2661,7 +2667,7 @@ function RouteForm({
                             );
                             onChange({ ...c, rules: nextRules });
                           }}
-                          className="grid size-6 place-items-center rounded text-faint hover:bg-muted hover:text-foreground"
+                          className="grid size-6 place-items-center rounded text-faint hover:bg-accent hover:text-foreground"
                         >
                           <RotateCcw className="size-3" />
                         </button>
@@ -2674,7 +2680,7 @@ function RouteForm({
                           aria-label={`上移规则 ${rule.name}`}
                           disabled={idx === 0}
                           onClick={() => handleReorder(idx, idx - 1)}
-                          className="grid size-6 place-items-center rounded text-faint hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-30"
+                          className="grid size-6 place-items-center rounded text-faint hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-30"
                         >
                           <ArrowUp className="size-3" />
                         </button>
@@ -2683,7 +2689,7 @@ function RouteForm({
                           aria-label={`下移规则 ${rule.name}`}
                           disabled={idx === c.rules.length - 1}
                           onClick={() => handleReorder(idx, idx + 1)}
-                          className="grid size-6 place-items-center rounded text-faint hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-30"
+                          className="grid size-6 place-items-center rounded text-faint hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-30"
                         >
                           <ArrowDown className="size-3" />
                         </button>
@@ -2694,7 +2700,7 @@ function RouteForm({
                         type="button"
                         aria-label={`复制规则 ${rule.name}`}
                         onClick={() => handleDuplicateRule(idx)}
-                        className="grid size-6 place-items-center rounded text-faint hover:bg-muted hover:text-foreground"
+                        className="grid size-6 place-items-center rounded text-faint hover:bg-accent hover:text-foreground"
                       >
                         <Copy className="size-3" />
                       </button>
@@ -2713,18 +2719,18 @@ function RouteForm({
                   </div>
                 </div>
                 {isRenaming && inlineRename.error && (
-                  <p className="border-t border-destructive/20 bg-inset px-2.5 py-1 text-2xs text-fail-fg">
+                  <p className="border-t border-fail-border bg-fail-surface/60 px-2.5 py-1 text-2xs text-fail-fg">
                     {inlineRename.error}
                   </p>
                 )}
                 {ruleWarnings.length > 0 && (
-                  <div className="space-y-1 border-t border-border-soft bg-inset px-2.5 py-1.5">
+                  <div className="space-y-1 border-t border-warn-border/60 bg-warn-surface/60 px-2.5 py-1.5">
                     {ruleWarnings.map((d, wi) => (
                       <p
                         key={`${d.kind}-${wi}`}
                         role="status"
                         data-rule-warning={d.kind}
-                        className="flex items-start gap-1.5 text-2xs leading-snug text-body"
+                        className="flex items-start gap-1.5 text-2xs leading-snug text-warn-fg"
                       >
                         <AlertTriangle aria-hidden className="mt-0.5 size-3 flex-none" />
                         <span>{d.message}</span>
@@ -2741,21 +2747,31 @@ function RouteForm({
           size="sm"
           variant="ghost"
           onClick={handleAddRule}
-          className="h-7 w-full rounded-lg border border-dashed border-input bg-card text-2xs hover:border-foreground/35"
+          className="h-7 w-full rounded-lg border border-dashed border-border bg-transparent text-2xs text-muted-foreground hover:border-input hover:bg-inset/70 hover:text-foreground"
         >
           <Plus className="size-3.5" />
           添加分流规则
         </Button>
       </Section>
 
-      <ConditionGroupEditor
-        key={activeRule.port_id}
-        group={activeRule.condition}
-        onChange={(condition) => updateRule(activeIdx, { ...activeRule, condition }, true)}
-        formulas={formulas}
-        editorContext={editorContext}
-        actionsStickyAtPanelBottom={false}
-      />
+      <div className="flex flex-col gap-2.5 border-t border-border-soft pt-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-semibold tracking-[-0.01em] text-foreground">规则条件</span>
+          {c.rules.length >= 2 && (
+            <span className="max-w-[65%] truncate font-mono text-2xs text-muted-foreground tabular-nums">
+              #{activeIdx + 1} · {activeRule.name}
+            </span>
+          )}
+        </div>
+        <ConditionGroupEditor
+          key={activeRule.port_id}
+          group={activeRule.condition}
+          onChange={(condition) => updateRule(activeIdx, { ...activeRule, condition }, true)}
+          formulas={formulas}
+          editorContext={editorContext}
+          actionsStickyAtPanelBottom={false}
+        />
+      </div>
 
       {(() => {
         const activeUnits = units.filter((u) => !u.archived);
@@ -2891,68 +2907,70 @@ function RouteForm({
                   content="仅控制画布是否展示出口连线点，不影响分流判定。已连接的出口需先断开连线才能隐藏。"
                 />
               </div>
-              <div
-                ref={specialOtherRef}
-                data-panel-special-port={ROUTE_OTHER_PORT_ID}
-                className={cn(
-                  "flex items-center justify-between gap-2 rounded-lg border border-border-soft bg-inset/45 px-2.5 py-2 transition-shadow",
-                  activePortId === ROUTE_OTHER_PORT_ID && "ring-1 ring-primary/40",
-                )}
-              >
-                <span className="inline-flex min-w-0 items-center gap-1 text-xs font-medium text-foreground">
-                  <span className="truncate">显示「其他」出口</span>
-                  <HelpTip
-                    label="其他出口说明"
-                    content={
-                      otherCount > 0
-                        ? "已连接下游，断开连线后才可隐藏。仅接收全部普通规则明确不满足的成员。"
-                        : "接收全部普通规则明确不满足的成员。未命中且存在不可计算规则时归属仍未知。"
-                    }
-                  />
-                  {otherCount > 0 && (
-                    <Badge className="h-4 flex-none px-1 text-[10px]">已连 {otherCount}</Badge>
+              <div className="divide-y divide-border-soft/80 overflow-hidden rounded-lg bg-inset/65">
+                <div
+                  ref={specialOtherRef}
+                  data-panel-special-port={ROUTE_OTHER_PORT_ID}
+                  className={cn(
+                    "flex items-center justify-between gap-2 px-2.5 py-2 transition-shadow",
+                    activePortId === ROUTE_OTHER_PORT_ID && "ring-1 ring-inset ring-primary/40",
                   )}
-                </span>
-                <Switch
-                  aria-label="在画布显示「其他」出口"
-                  checked={Boolean(c.show_other) || otherCount > 0}
-                  disabled={otherCount > 0}
-                  onCheckedChange={(checked) => {
-                    if (!checked && otherCount > 0) return;
-                    onChange({ ...c, show_other: checked });
-                  }}
-                />
-              </div>
-              <div
-                data-panel-special-port={ROUTE_INCOMPUTABLE_PORT_ID}
-                className={cn(
-                  "flex items-center justify-between gap-2 rounded-lg border border-border-soft bg-inset/45 px-2.5 py-2 transition-shadow",
-                  activePortId === ROUTE_INCOMPUTABLE_PORT_ID && "ring-1 ring-primary/40",
-                )}
-              >
-                <span className="inline-flex min-w-0 items-center gap-1 text-xs font-medium text-foreground">
-                  <span className="truncate">显示「不可计算」出口</span>
-                  <HelpTip
-                    label="不可计算出口说明"
-                    content={
-                      incomputableConnected
-                        ? "已连接下游，断开连线后才可隐藏。须经独立替代判断得出明确结果才可交易。"
-                        : "接收至少一路规则缺数据无法判定的成员。展开后可接入替代判断。"
-                    }
+                >
+                  <span className="inline-flex min-w-0 items-center gap-1 text-xs font-medium text-foreground">
+                    <span className="truncate">显示「其他」出口</span>
+                    <HelpTip
+                      label="其他出口说明"
+                      content={
+                        otherCount > 0
+                          ? "已连接下游，断开连线后才可隐藏。仅接收全部普通规则明确不满足的成员。"
+                          : "接收全部普通规则明确不满足的成员。未命中且存在不可计算规则时归属仍未知。"
+                      }
+                    />
+                    {otherCount > 0 && (
+                      <Badge className="h-4 flex-none px-1 text-[10px]">已连 {otherCount}</Badge>
+                    )}
+                  </span>
+                  <Switch
+                    aria-label="在画布显示「其他」出口"
+                    checked={Boolean(c.show_other) || otherCount > 0}
+                    disabled={otherCount > 0}
+                    onCheckedChange={(checked) => {
+                      if (!checked && otherCount > 0) return;
+                      onChange({ ...c, show_other: checked });
+                    }}
                   />
-                  {incomputableConnected && (
-                    <Badge className="h-4 flex-none px-1 text-[10px]">已连接</Badge>
+                </div>
+                <div
+                  data-panel-special-port={ROUTE_INCOMPUTABLE_PORT_ID}
+                  className={cn(
+                    "flex items-center justify-between gap-2 px-2.5 py-2 transition-shadow",
+                    activePortId === ROUTE_INCOMPUTABLE_PORT_ID && "ring-1 ring-inset ring-primary/40",
                   )}
-                </span>
-                <Switch
-                  aria-label="展开不可计算出口"
-                  checked={Boolean(c.show_incomputable || incomputableConnected)}
-                  disabled={incomputableConnected}
-                  onCheckedChange={(checked) => {
-                    if (!checked && incomputableConnected) return;
-                    onChange({ ...c, show_incomputable: checked });
-                  }}
-                />
+                >
+                  <span className="inline-flex min-w-0 items-center gap-1 text-xs font-medium text-foreground">
+                    <span className="truncate">显示「不可计算」出口</span>
+                    <HelpTip
+                      label="不可计算出口说明"
+                      content={
+                        incomputableConnected
+                          ? "已连接下游，断开连线后才可隐藏。须经独立替代判断得出明确结果才可交易。"
+                          : "接收至少一路规则缺数据无法判定的成员。展开后可接入替代判断。"
+                      }
+                    />
+                    {incomputableConnected && (
+                      <Badge className="h-4 flex-none px-1 text-[10px]">已连接</Badge>
+                    )}
+                  </span>
+                  <Switch
+                    aria-label="展开不可计算出口"
+                    checked={Boolean(c.show_incomputable || incomputableConnected)}
+                    disabled={incomputableConnected}
+                    onCheckedChange={(checked) => {
+                      if (!checked && incomputableConnected) return;
+                      onChange({ ...c, show_incomputable: checked });
+                    }}
+                  />
+                </div>
               </div>
             </div>
           </CollapsibleSection>

@@ -1,11 +1,3 @@
-/**
- * 基于 React Flow (@xyflow/react) 的无限画布引擎。
- * 统一服务于「编排」与「运行记录」双切页：
- * - 宽节点卡片 + 两行结构化摘要 + 克制语义图标底色；
- * - 数据连线中点自动叠加通过股数漏斗胶囊，0 通过分支降透，单股追溯路径高亮；
- * - 支持分组框 / 便签注释（可缩放、调色、就地编辑）、拖线到空白处建节点、连线中点插入节点、
- *   双击空白处快捷添加、拖入节点面板项、小地图与缩放控制。
- */
 import {
   Background,
   BackgroundVariant,
@@ -18,6 +10,7 @@ import {
   type Connection,
   type Edge as RFEdge,
   type EdgeTypes,
+  type FinalConnectionState,
   type Node as RFNode,
   type NodeTypes,
   type OnConnectStartParams,
@@ -50,10 +43,10 @@ import {
 import { AnnotationNode } from "./flow/annotation-node";
 import { KindIcon } from "./flow/kind-icon";
 import {
+  NODE_BODY_H,
   NODE_DRAG_MIME,
   NODE_H,
   NODE_HEADER_H,
-  NODE_BODY_H,
   NODE_ROW_GAP,
   NODE_SHELL_PAD_B,
   NODE_W,
@@ -127,6 +120,10 @@ const MAX_ZOOM = 2;
 const SNAP_GRID: [number, number] = [8, 8];
 const ANNOTATION_NODE_PREFIX = "ann::";
 
+function snapTo8(value: number): number {
+  return Math.round(value / 8) * 8;
+}
+
 function toRfAnnotationId(annotationId: string): string {
   return `${ANNOTATION_NODE_PREFIX}${annotationId}`;
 }
@@ -137,7 +134,14 @@ function fromRfAnnotationId(rfId: string): string | null {
     : null;
 }
 
-/** 推导某条数据边上流过的股票数量，用于在连线中点展示漏斗计数胶囊。 */
+function extractClientPoint(ev: MouseEvent | TouchEvent): { x: number; y: number } {
+  if ("changedTouches" in ev) {
+    const touch = ev.changedTouches[0] ?? ev.touches[0];
+    return { x: touch?.clientX ?? 0, y: touch?.clientY ?? 0 };
+  }
+  return { x: ev.clientX, y: ev.clientY };
+}
+
 function resolveEdgeFunnel(
   edge: Edge,
   overlay?: Map<string, Overlay>,
@@ -156,7 +160,8 @@ function resolveEdgeFunnel(
       count: known ? portStat.total : undefined,
       known,
       abnormal: Boolean(
-        portStat.abnormal || (edge.source_port_id === ROUTE_INCOMPUTABLE_PORT_ID && known && portStat.total > 0),
+        portStat.abnormal ||
+          (edge.source_port_id === ROUTE_INCOMPUTABLE_PORT_ID && known && portStat.total > 0),
       ),
     };
   }
@@ -205,18 +210,18 @@ function CanvasBottomControls({
           <button
             type="button"
             aria-label="缩小"
-            className="grid size-6 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
+            className="grid size-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40"
             disabled={zoom <= MIN_ZOOM + 0.01}
             onClick={() => void rf.zoomOut({ duration: 150 })}
           >
             <Minus className="size-3.5" />
           </button>
         </Tip>
-        <Tip content="恢复 100%">
+        <Tip content="恢复 100% 视图">
           <button
             type="button"
             aria-label="恢复 100%"
-            className="h-6 w-11 rounded-md font-mono text-2xs text-body tabular-nums hover:bg-accent"
+            className="h-7 w-12 rounded-md font-mono text-2xs text-body tabular-nums transition-colors hover:bg-accent"
             onClick={() => void rf.zoomTo(1, { duration: 150 })}
           >
             {Math.round(zoom * 100)}%
@@ -226,7 +231,7 @@ function CanvasBottomControls({
           <button
             type="button"
             aria-label="放大"
-            className="grid size-6 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
+            className="grid size-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40"
             disabled={zoom >= MAX_ZOOM - 0.01}
             onClick={() => void rf.zoomIn({ duration: 150 })}
           >
@@ -234,10 +239,10 @@ function CanvasBottomControls({
           </button>
         </Tip>
         <Separator orientation="vertical" className="mx-0.5 h-3.5" />
-        <Tip content="适应窗口：把整张图居中收进视口（F）">
+        <Tip content="适应窗口：居中收拢整张图（F）">
           <button
             type="button"
-            className="flex h-6 items-center gap-1 rounded-md px-2 text-2xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
+            className="flex h-7 items-center gap-1 rounded-md px-2 text-2xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40"
             disabled={!hasNodes}
             onClick={onFit}
           >
@@ -251,7 +256,7 @@ function CanvasBottomControls({
             pressed={showMinimap}
             disabled={!hasNodes}
             onPressedChange={onToggleMinimap}
-            className="grid size-6 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40 data-pressed:bg-accent data-pressed:text-foreground"
+            className="grid size-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40 data-pressed:bg-accent data-pressed:text-foreground"
           >
             <MapIcon className="size-3.5" />
           </Toggle>
@@ -317,25 +322,26 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
     [onSelect],
   );
 
-  // 纯声明式派生 React Flow 节点：仅在拖动过程中叠加本地坐标偏移，彻底杜绝 useEffect 同步循环
   const rfNodes = useMemo<RFNode[]>(() => {
     const annNodes: RFNode<AnnotationNodeData>[] = (graph.annotations ?? []).map((ann) => {
       const rfId = toRfAnnotationId(ann.annotation_id);
+      const isSelectedAnn = selectedAnnotationId === ann.annotation_id;
       return {
         id: rfId,
         type: "annotationNode",
+        className: ann.kind === "group" ? "tradedag-group-node" : "tradedag-note-node",
         position: dragPositions[rfId] ?? { x: ann.x, y: ann.y },
         width: ann.width,
         height: ann.height,
         style: { width: ann.width, height: ann.height },
-        zIndex: ann.kind === "group" ? -10 : 5,
-        selected: selectedAnnotationId === ann.annotation_id,
+        zIndex: ann.kind === "group" ? -10 : isSelectedAnn ? 15 : 5,
+        selected: isSelectedAnn,
         draggable: editable,
         selectable: true,
         data: {
           annotation: ann,
           editable,
-          selected: selectedAnnotationId === ann.annotation_id,
+          selected: isSelectedAnn,
           onUpdate: onUpdateAnnotation,
           onDelete: onDeleteAnnotation,
         },
@@ -510,8 +516,8 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
       if (!editable) return;
       const wfMoves: Array<{ id: string; x: number; y: number }> = [];
       for (const item of draggedNodes) {
-        const x = Math.round(item.position.x / 8) * 8;
-        const y = Math.round(item.position.y / 8) * 8;
+        const x = snapTo8(item.position.x);
+        const y = snapTo8(item.position.y);
         const annId = fromRfAnnotationId(item.id);
         if (annId) {
           onUpdateAnnotation?.(annId, { x, y });
@@ -555,31 +561,79 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
     [onConnect],
   );
 
-  const handleConnectStart = useCallback((_ev: MouseEvent | TouchEvent, params: OnConnectStartParams) => {
-    connectStartRef.current = params;
-    didConnectRef.current = false;
-  }, []);
+  const handleConnectStart = useCallback(
+    (_ev: MouseEvent | TouchEvent, params: OnConnectStartParams) => {
+      connectStartRef.current = params;
+      didConnectRef.current = false;
+    },
+    [],
+  );
 
   const handleConnectEnd = useCallback(
-    (ev: MouseEvent | TouchEvent) => {
+    (ev: MouseEvent | TouchEvent, connectionState: FinalConnectionState) => {
       const start = connectStartRef.current;
       connectStartRef.current = null;
-      if (!editable || !onDropLink || didConnectRef.current || !start?.nodeId || start.handleType !== "source") {
+      if (
+        !editable ||
+        didConnectRef.current ||
+        connectionState.isValid === true ||
+        !start?.nodeId ||
+        start.handleType !== "source"
+      ) {
         return;
       }
-      const target = ev.target as Element | null;
-      if (!target?.closest(".react-flow__pane")) return;
-      const clientX = "changedTouches" in ev ? ev.changedTouches[0]?.clientX ?? 0 : ev.clientX;
-      const clientY = "changedTouches" in ev ? ev.changedTouches[0]?.clientY ?? 0 : ev.clientY;
+
+      const { x: clientX, y: clientY } = extractClientPoint(ev);
+      const rect = wrapperRef.current?.getBoundingClientRect();
+      if (
+        rect &&
+        rect.width > 0 &&
+        rect.height > 0 &&
+        (clientX < rect.left ||
+          clientX > rect.right ||
+          clientY < rect.top ||
+          clientY > rect.bottom)
+      ) {
+        return;
+      }
+
+      const hitFromPoint =
+        typeof document.elementFromPoint === "function"
+          ? document.elementFromPoint(clientX, clientY)
+          : null;
+      const hitEl =
+        hitFromPoint && wrapperRef.current?.contains(hitFromPoint)
+          ? hitFromPoint
+          : (ev.target as Element | null);
+
+      if (hitEl?.closest("[data-canvas-ui]")) return;
+      if (hitEl?.closest(".react-flow__handle") || connectionState.toHandle) return;
+
+      const targetCard = hitEl?.closest("[data-canvas-node]");
+      if (targetCard) {
+        const targetNodeId = targetCard.getAttribute("data-canvas-node");
+        if (targetNodeId && targetNodeId !== start.nodeId && start.handleId && onConnect) {
+          onConnect(start.nodeId, start.handleId, targetNodeId, "");
+        }
+        return;
+      }
+
+      if (hitEl?.closest(".tradedag-note-node")) return;
+      if (!onDropLink) return;
+      if (hitEl && wrapperRef.current && !wrapperRef.current.contains(hitEl)) return;
+
       const worldPos = rf.screenToFlowPosition({ x: clientX, y: clientY });
       onDropLink(
         start.nodeId,
-        { x: Math.round(worldPos.x / 8) * 8, y: Math.round(worldPos.y / 8) * 8 },
+        {
+          x: snapTo8(worldPos.x),
+          y: snapTo8(worldPos.y - NODE_H / 2),
+        },
         { x: clientX, y: clientY },
         start.handleId ?? undefined,
       );
     },
-    [editable, onDropLink, rf],
+    [editable, onConnect, onDropLink, rf],
   );
 
   const handleSelectionChange = useCallback(
@@ -619,13 +673,16 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
     [onSelect, selection],
   );
 
-  const handleDragOver = useCallback((e: DragEvent<HTMLDivElement>) => {
-    if (!editable) return;
-    if (e.dataTransfer.types.includes(NODE_DRAG_MIME)) {
-      e.preventDefault();
-      e.dataTransfer.dropEffect = "copy";
-    }
-  }, [editable]);
+  const handleDragOver = useCallback(
+    (e: DragEvent<HTMLDivElement>) => {
+      if (!editable) return;
+      if (e.dataTransfer.types.includes(NODE_DRAG_MIME)) {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+      }
+    },
+    [editable],
+  );
 
   const handleDrop = useCallback(
     (e: DragEvent<HTMLDivElement>) => {
@@ -634,7 +691,10 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
       if (!kind) return;
       e.preventDefault();
       const pos = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY });
-      onDropNodeKind(kind, { x: Math.round(pos.x / 8) * 8, y: Math.round(pos.y / 8) * 8 });
+      onDropNodeKind(kind, {
+        x: snapTo8(pos.x - NODE_W / 2),
+        y: snapTo8(pos.y - NODE_H / 2),
+      });
     },
     [editable, onDropNodeKind, rf],
   );
@@ -702,7 +762,7 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
             ) {
               const worldPos = rf.screenToFlowPosition({ x: ev.clientX, y: ev.clientY });
               onQuickAddAt(
-                { x: Math.round(worldPos.x / 8) * 8, y: Math.round(worldPos.y / 8) * 8 },
+                { x: snapTo8(worldPos.x), y: snapTo8(worldPos.y - NODE_H / 2) },
                 { x: ev.clientX, y: ev.clientY },
               );
               lastPaneClickRef.current = { time: 0, x: 0, y: 0 };
@@ -727,7 +787,7 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
           const worldPos = rf.screenToFlowPosition({ x: ev.clientX, y: ev.clientY });
           onContextMenu({
             kind: "pane",
-            worldPos: { x: Math.round(worldPos.x / 8) * 8, y: Math.round(worldPos.y / 8) * 8 },
+            worldPos: { x: snapTo8(worldPos.x), y: snapTo8(worldPos.y) },
             clientX: ev.clientX,
             clientY: ev.clientY,
           });
@@ -748,7 +808,7 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
         <Background
           variant={BackgroundVariant.Dots}
           gap={20}
-          size={1.1}
+          size={1.25}
           color="var(--border)"
         />
         {showMinimap && graph.nodes.length > 0 && (
@@ -756,10 +816,18 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
             pannable
             zoomable
             position="bottom-right"
-            style={{ marginBottom: 48, marginRight: 12, width: 176, height: 108 }}
+            nodeBorderRadius={4}
+            nodeStrokeWidth={1.5}
+            style={{ bottom: 48, right: 12, width: 180, height: 112 }}
             nodeColor={(node) => {
-              if (fromRfAnnotationId(node.id)) return "var(--border-soft)";
-              return node.selected ? "var(--primary)" : "var(--muted-foreground)";
+              if (fromRfAnnotationId(node.id)) return "var(--inset)";
+              return node.selected
+                ? "var(--info)"
+                : "color-mix(in srgb, var(--muted-foreground) 32%, var(--card))";
+            }}
+            nodeStrokeColor={(node) => {
+              if (fromRfAnnotationId(node.id)) return "var(--border)";
+              return node.selected ? "var(--info)" : "var(--muted-foreground)";
             }}
           />
         )}
@@ -772,11 +840,15 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
       </ReactFlow>
 
       {!graph.nodes.length && editable && (
-        <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center">
-          <div className="flex flex-col items-center gap-1.5 rounded-xl border border-dashed border-border bg-card/80 px-6 py-4 text-center backdrop-blur-xs">
+        <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center p-6">
+          <div className="flex max-w-sm flex-col items-center gap-1.5 rounded-xl border border-dashed border-border bg-card/90 px-6 py-4 text-center shadow-surface backdrop-blur-xs">
             <span className="text-xs font-semibold text-foreground">空白画布</span>
-            <p className="text-2xs text-muted-foreground">
-              点击左上角「添加节点」、按 <kbd className="rounded border border-border bg-inset px-1 font-mono text-[10px]">/</kbd> 快捷搜索，或双击画布空白处开始搭建
+            <p className="text-2xs leading-relaxed text-muted-foreground">
+              点击左上角「添加节点」、按{" "}
+              <kbd className="rounded border border-border-soft bg-inset px-1 font-mono text-[10px] text-body">
+                /
+              </kbd>{" "}
+              快捷搜索，或双击空白处搭建工作流；从节点右侧端口拖出连线到空白处即可连续追加下游节点
             </p>
           </div>
         </div>

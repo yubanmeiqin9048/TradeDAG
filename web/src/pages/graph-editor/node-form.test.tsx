@@ -475,6 +475,7 @@ it("支持编辑、保存和重开嵌套条件组，组内逻辑与顶层逻辑�
   fireEvent.change(within(subGroup).getByLabelText("比较 右侧 数值"), { target: { value: "3" } });
   fireEvent.click(within(subGroup).getByRole("button", { name: "添加条件" }));
   await selectOption(within(subGroup).getByRole("combobox", { name: "左侧 值来源" }), "引用字段");
+  fireEvent.click(within(subGroup).getByRole("button", { name: "左侧 选择字段" }));
   fireEvent.click(within(subGroup).getByRole("button", { name: /排序名次/ }));
   fireEvent.change(within(subGroup).getByLabelText("比较 右侧 数值"), { target: { value: "5" } });
 
@@ -825,6 +826,7 @@ it("按后端可用字段目录开放排序名次与排序得分并支持引用�
 
   const { rerender } = render(<Editor initial={compareStart} availableFields={[baseMarketField]} />);
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
+  fireEvent.click(screen.getByRole("button", { name: "左侧 选择字段" }));
   expect(screen.queryByRole("button", { name: /排序名次/ })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /排序得分/ })).not.toBeInTheDocument();
 
@@ -839,6 +841,7 @@ it("按后端可用字段目录开放排序名次与排序得分并支持引用�
     kind: "compare",
     left: { kind: "field", namespace: "sort", field: "score" },
   });
+  expect(screen.queryByLabelText("左侧 搜索可用字段")).not.toBeInTheDocument();
 });
 
 test("RouteForm 对后端返回的遮蔽、重复与区间矛盾警告在对应规则上展示并在清空后移除", () => {
