@@ -332,11 +332,14 @@ class ReferenceIndexItem(Form):
 
 class SecurityRulesCatalog(Form):
     """
-    沪深普通 A 股与参考指数识别规则目录。
+    沪深普通 A 股、场内 ETF 与参考指数识别规则目录。
     """
 
     sh_stock_prefixes: tuple[str, ...] = Field(description="沪市普通 A 股三位代码前缀")
     sz_stock_prefixes: tuple[str, ...] = Field(description="深市普通 A 股三位代码前缀")
+    sh_etf_prefixes: tuple[str, ...] = Field(description="沪市场内 ETF 三位代码前缀")
+    sh_etf_suffix: str = Field(description="沪市场内 ETF 二级市场交易代码末位字符约束")
+    sz_etf_prefixes: tuple[str, ...] = Field(description="深市场内 ETF 三位代码前缀")
     sh_index_prefixes: tuple[str, ...] = Field(description="沪市参考指数三位代码前缀")
     sz_index_prefixes: tuple[str, ...] = Field(description="深市参考指数三位代码前缀")
     reference_indices: tuple[ReferenceIndexItem, ...] = Field(description="常用参考指数列表")
@@ -397,7 +400,7 @@ class FieldCatalogResponse(Form):
     fields: FieldCatalogGroups = Field(description="按上下文分组的静态业务字段")
     language: FormulaLanguageCatalog = Field(description="公式语言符号与函数目录")
     change_topics: tuple[ChangeTopic, ...] = Field(description="SSE 变更事件流支持的全部主题")
-    security_rules: SecurityRulesCatalog = Field(description="普通 A 股与参考指数代码识别规则")
+    security_rules: SecurityRulesCatalog = Field(description="沪深普通 A 股、场内 ETF 与参考指数代码识别规则")
     trade_rules: TradeRulesCatalog = Field(description="交易数量、盘口定价与分流保留规则")
     node_types: tuple[NodeType, ...] = Field(description="14 类原生工作流节点目录（含端口契约与默认配置）")
     node_templates: NodeTemplatesCatalog = Field(description="节点模式切换模板与动态端口变体")

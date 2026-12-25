@@ -17,7 +17,7 @@ DEFAULT_EVENT_DAYS_CAPACITY = 256
 
 CAPITAL_FIELDS = frozenset({"circulating_shares", "total_shares"})
 FINANCE_FIELDS = CAPITAL_FIELDS | {"listing_date"}
-DIRECTORY_FIELDS = frozenset({"name", "industry"})
+DIRECTORY_FIELDS = frozenset({"name", "industry", "exchange_traded_etf", "t_plus_zero"})
 
 _CORE_QUOTE_FIELDS = frozenset(
     {
@@ -35,11 +35,13 @@ _CORE_QUOTE_FIELDS = frozenset(
 )
 _AUCTION_QUOTE_FIELDS = frozenset({"auction_price", "auction_amount"})
 _FLOW_QUOTE_FIELDS = frozenset({"main_net_inflow"})
+_IOPV_QUOTE_FIELDS = frozenset({"iopv"})
 
 _BOOK_PROBLEM_FIELDS = frozenset({"bids", "asks", "book", "book_stamp"})
 _AUCTION_PROBLEM_FIELDS = frozenset({"auction_price", "auction_amount"})
 _FLOW_PROBLEM_FIELDS = frozenset({"main_net_inflow", "flow_stamp"})
-_NON_CORE_PROBLEM_FIELDS = _BOOK_PROBLEM_FIELDS | _AUCTION_PROBLEM_FIELDS | _FLOW_PROBLEM_FIELDS
+_IOPV_PROBLEM_FIELDS = frozenset({"iopv"})
+_NON_CORE_PROBLEM_FIELDS = _BOOK_PROBLEM_FIELDS | _AUCTION_PROBLEM_FIELDS | _FLOW_PROBLEM_FIELDS | _IOPV_PROBLEM_FIELDS
 
 
 def fresh(clock: Clock, evidence: Stamp) -> bool:
@@ -93,6 +95,13 @@ class _FlowSlice:
 
 
 @dataclass(frozen=True)
+class _IopvSlice:
+    iopv: Decimal | None
+    stamp: Stamp
+    problems: tuple[Problem, ...]
+
+
+@dataclass(frozen=True)
 class _QuoteSlot:
     core: Quote | None = None
     core_fields: frozenset[str] = frozenset()
@@ -100,6 +109,7 @@ class _QuoteSlot:
     auction: _AuctionSlice | None = None
     book: _BookSlice | None = None
     flow: _FlowSlice | None = None
+    iopv: _IopvSlice | None = None
     last_book_quote: Quote | None = None
 
 
@@ -110,6 +120,8 @@ class _FactsSlot:
     directory_stamp: Stamp | None = None
     name: str | None = None
     ordinary_a_share: bool | None = None
+    exchange_traded_etf: bool | None = None
+    t_plus_zero: bool | None = None
     industry: str | None = None
     finance_day: date | None = None
     finance_stamp: Stamp | None = None
@@ -215,12 +227,13 @@ class MarketCache:
 
     def store_book_quote(self, security: Security, quote: Quote) -> None:
         """
-        写入单股报价与五档盘口，同时固定当日开昨收并保留仍新鲜的资金流与竞价字段组。
+        写入单股报价与五档盘口，同时固定当日开昨收并保留仍新鲜的资金流、竞价与 IOPV 字段组。
         """
         self.pin_prices(security, quote.stamp.trading_date, quote.open, quote.previous_close)
         ident = _identity(security)
         core_problems = tuple(p for p in quote.problems if p.field not in _NON_CORE_PROBLEM_FIELDS)
         book_problems = tuple(p for p in quote.problems if p.field in _BOOK_PROBLEM_FIELDS)
+        iopv_problems = tuple(p for p in quote.problems if p.field in _IOPV_PROBLEM_FIELDS)
 
         def merge(current: _QuoteSlot | None) -> _QuoteSlot:
             prev = current or _QuoteSlot()
@@ -231,6 +244,10 @@ class MarketCache:
             )
             auction = prev.auction if prev.auction and fresh(self._clock, prev.auction.stamp) else None
             flow = prev.flow if prev.flow and fresh(self._clock, prev.flow.fresh_stamp) else None
+            if quote.iopv is not None or iopv_problems:
+                iopv = _IopvSlice(quote.iopv, quote.stamp, iopv_problems)
+            else:
+                iopv = prev.iopv if prev.iopv and fresh(self._clock, prev.iopv.stamp) else None
             return _QuoteSlot(
                 core=quote,
                 core_fields=_CORE_QUOTE_FIELDS,
@@ -238,6 +255,7 @@ class MarketCache:
                 auction=auction,
                 book=book,
                 flow=flow,
+                iopv=iopv,
                 last_book_quote=quote,
             )
 
@@ -250,13 +268,15 @@ class MarketCache:
         slot = self._quotes.get(_identity(security))
         if slot is None:
             return None
-        need_core = requested_fields - _AUCTION_QUOTE_FIELDS - _FLOW_QUOTE_FIELDS
+        need_core = requested_fields - _AUCTION_QUOTE_FIELDS - _FLOW_QUOTE_FIELDS - _IOPV_QUOTE_FIELDS
         need_auction = requested_fields & _AUCTION_QUOTE_FIELDS
         need_flow = requested_fields & _FLOW_QUOTE_FIELDS
+        need_iopv = requested_fields & _IOPV_QUOTE_FIELDS
 
         core_fresh = slot.core is not None and fresh(self._clock, slot.core.stamp)
         auction_fresh = slot.auction is not None and fresh(self._clock, slot.auction.stamp)
         flow_fresh = slot.flow is not None and fresh(self._clock, slot.flow.fresh_stamp)
+        iopv_fresh = slot.iopv is not None and fresh(self._clock, slot.iopv.stamp)
 
         if not requested_fields:
             return slot.core if core_fresh else None
@@ -265,6 +285,8 @@ class MarketCache:
         if need_auction and not auction_fresh:
             return None
         if need_flow and not flow_fresh:
+            return None
+        if need_iopv and not iopv_fresh:
             return None
 
         if slot.core is not None and core_fresh:
@@ -287,10 +309,20 @@ class MarketCache:
                     or any(p not in base.problems for p in slot.flow.problems)
                 )
             )
-            if not need_auction_patch and not need_flow_patch:
+            need_iopv_patch = (
+                bool(need_iopv)
+                and slot.iopv is not None
+                and (
+                    base.iopv != slot.iopv.iopv
+                    or any(p not in base.problems for p in slot.iopv.problems)
+                    or any(p.field in _IOPV_PROBLEM_FIELDS and p not in slot.iopv.problems for p in base.problems)
+                )
+            )
+            if not need_auction_patch and not need_flow_patch and not need_iopv_patch:
                 return base
             auction = slot.auction if auction_fresh else None
             flow = slot.flow if flow_fresh else None
+            iopv = slot.iopv if iopv_fresh else None
             book_problems = slot.book.problems if slot.book and fresh(self._clock, slot.book.stamp) else ()
             return replace(
                 base,
@@ -298,11 +330,13 @@ class MarketCache:
                 auction_amount=auction.amount if auction is not None else base.auction_amount,
                 main_net_inflow=flow.main_net_inflow if flow is not None else base.main_net_inflow,
                 flow_stamp=flow.stamp if flow is not None else base.flow_stamp,
+                iopv=iopv.iopv if iopv is not None else base.iopv,
                 problems=_merge_problems(
                     slot.core_problems,
                     book_problems,
                     auction.problems if auction is not None else (),
                     flow.problems if flow is not None else (),
+                    iopv.problems if iopv is not None else (),
                 ),
             )
 
@@ -311,11 +345,14 @@ class MarketCache:
             if auction_fresh and slot.auction is not None
             else slot.flow.fresh_stamp
             if flow_fresh and slot.flow is not None
+            else slot.iopv.stamp
+            if iopv_fresh and slot.iopv is not None
             else None
         )
         assert anchor_stamp is not None
         auction = slot.auction if auction_fresh else None
         flow = slot.flow if flow_fresh else None
+        iopv = slot.iopv if iopv_fresh else None
         return Quote(
             security=_identity(security),
             stamp=anchor_stamp,
@@ -335,11 +372,13 @@ class MarketCache:
             problems=_merge_problems(
                 auction.problems if auction is not None else (),
                 flow.problems if flow is not None else (),
+                iopv.problems if iopv is not None else (),
             ),
             auction_price=auction.price if auction is not None else None,
             auction_amount=auction.amount if auction is not None else None,
             main_net_inflow=flow.main_net_inflow if flow is not None else None,
             flow_stamp=flow.stamp if flow is not None else None,
+            iopv=iopv.iopv if iopv is not None else None,
         )
 
     def store_factor_quote(self, security: Security, quote: Quote, requested_fields: frozenset[str]) -> None:
@@ -350,13 +389,15 @@ class MarketCache:
         if not fresh(self._clock, quote.stamp):
             return
         ident = _identity(security)
-        got_core = requested_fields - _AUCTION_QUOTE_FIELDS - _FLOW_QUOTE_FIELDS
+        got_core = requested_fields - _AUCTION_QUOTE_FIELDS - _FLOW_QUOTE_FIELDS - _IOPV_QUOTE_FIELDS
         got_auction = requested_fields & _AUCTION_QUOTE_FIELDS
         got_flow = requested_fields & _FLOW_QUOTE_FIELDS
+        got_iopv = requested_fields & _IOPV_QUOTE_FIELDS
 
         core_problems = tuple(p for p in quote.problems if p.field not in _NON_CORE_PROBLEM_FIELDS)
         auction_problems = tuple(p for p in quote.problems if p.field in _AUCTION_PROBLEM_FIELDS)
         flow_problems = tuple(p for p in quote.problems if p.field in _FLOW_PROBLEM_FIELDS)
+        iopv_problems = tuple(p for p in quote.problems if p.field in _IOPV_PROBLEM_FIELDS)
 
         def merge(current: _QuoteSlot | None) -> _QuoteSlot:
             prev = current or _QuoteSlot()
@@ -379,6 +420,10 @@ class MarketCache:
                 elif quote.flow_stamp is None and (flow_problems or quote.main_net_inflow is None):
                     flow = _FlowSlice(None, None, quote.stamp, flow_problems)
 
+            iopv = prev.iopv if prev.iopv and fresh(self._clock, prev.iopv.stamp) else None
+            if got_iopv:
+                iopv = _IopvSlice(quote.iopv, quote.stamp, iopv_problems)
+
             return _QuoteSlot(
                 core=core,
                 core_fields=core_fields,
@@ -386,6 +431,7 @@ class MarketCache:
                 auction=auction,
                 book=prev.book,
                 flow=flow,
+                iopv=iopv,
                 last_book_quote=prev.last_book_quote,
             )
 
@@ -435,12 +481,14 @@ class MarketCache:
                 total_shares=slot.total_shares,
                 finance_stamp=slot.finance_stamp,
                 listing_date=slot.listing_date,
+                exchange_traded_etf=slot.exchange_traded_etf if slot.directory_day == day else None,
+                t_plus_zero=slot.t_plus_zero if slot.directory_day == day else None,
             )
         return None
 
     def store_live_facts(self, security: Security, facts: SecurityFacts, *, fetched_financial: bool) -> None:
         """
-        保存单股五秒实时辅助事实，并将当日有效名称与股本无损合并进事实槽位。
+        保存单股五秒实时辅助事实，并将当日有效名称、品种身份、当日回转标志与股本无损合并进事实槽位。
         """
         ident = _identity(security)
         day = self._today()
@@ -452,14 +500,26 @@ class MarketCache:
             dir_stamp = prev.directory_stamp if dir_same else None
             name = prev.name if dir_same else None
             ordinary = prev.ordinary_a_share if dir_same else None
+            etf = prev.exchange_traded_etf if dir_same else None
+            t_plus_zero = prev.t_plus_zero if dir_same else None
             industry = prev.industry if dir_same else None
-            if facts.stamp.trading_date == day and (facts.security.name is not None or facts.industry is not None):
+            if facts.stamp.trading_date == day and (
+                facts.security.name is not None
+                or facts.ordinary_a_share is not None
+                or facts.exchange_traded_etf is not None
+                or facts.t_plus_zero is not None
+                or facts.industry is not None
+            ):
                 dir_day = day
                 dir_stamp = facts.stamp
                 if facts.security.name is not None:
                     name = facts.security.name
                 if facts.ordinary_a_share is not None:
                     ordinary = facts.ordinary_a_share
+                if facts.exchange_traded_etf is not None:
+                    etf = facts.exchange_traded_etf
+                if facts.t_plus_zero is not None:
+                    t_plus_zero = facts.t_plus_zero
                 if facts.industry is not None:
                     industry = facts.industry
 
@@ -486,6 +546,8 @@ class MarketCache:
                 directory_stamp=dir_stamp,
                 name=name,
                 ordinary_a_share=ordinary,
+                exchange_traded_etf=etf,
+                t_plus_zero=t_plus_zero,
                 industry=industry,
                 finance_day=fin_day,
                 finance_stamp=fin_stamp,
@@ -510,6 +572,14 @@ class MarketCache:
             missing.add("name")
         if "industry" in requested_fields and (slot is None or slot.directory_day != day or slot.industry is None):
             missing.add("industry")
+        if "exchange_traded_etf" in requested_fields and (
+            slot is None or slot.directory_day != day or slot.exchange_traded_etf is None
+        ):
+            missing.add("exchange_traded_etf")
+        if "t_plus_zero" in requested_fields and (
+            slot is None or slot.directory_day != day or slot.t_plus_zero is None
+        ):
+            missing.add("t_plus_zero")
         req_fin = requested_fields & FINANCE_FIELDS
         if req_fin:
             if slot is None or slot.finance_day != day or slot.finance_stamp is None:
@@ -540,6 +610,7 @@ class MarketCache:
         got_fin = fetched_fields & FINANCE_FIELDS
         got_name = "name" in fetched_fields
         got_industry = "industry" in fetched_fields
+        got_dir = bool(fetched_fields & DIRECTORY_FIELDS)
 
         merged_result: list[SecurityFacts] = []
 
@@ -550,14 +621,20 @@ class MarketCache:
             dir_stamp = prev.directory_stamp if dir_same else None
             name = prev.name if dir_same else None
             ordinary = prev.ordinary_a_share if dir_same else None
+            etf = prev.exchange_traded_etf if dir_same else None
+            t_plus_zero = prev.t_plus_zero if dir_same else None
             industry = prev.industry if dir_same else None
-            if (got_name or got_industry) and fetched.stamp.trading_date == day:
+            if got_dir and fetched.stamp.trading_date == day:
                 dir_day = day
                 dir_stamp = fetched.stamp
                 if got_name:
                     name = fetched.security.name
-                    if fetched.ordinary_a_share is not None:
-                        ordinary = fetched.ordinary_a_share
+                if fetched.ordinary_a_share is not None:
+                    ordinary = fetched.ordinary_a_share
+                if fetched.exchange_traded_etf is not None:
+                    etf = fetched.exchange_traded_etf
+                if fetched.t_plus_zero is not None:
+                    t_plus_zero = fetched.t_plus_zero
                 if got_industry:
                     industry = fetched.industry
 
@@ -585,6 +662,8 @@ class MarketCache:
                 directory_stamp=dir_stamp,
                 name=name,
                 ordinary_a_share=ordinary,
+                exchange_traded_etf=etf,
+                t_plus_zero=t_plus_zero,
                 industry=industry,
                 finance_day=fin_day,
                 finance_stamp=fin_stamp,
@@ -598,6 +677,8 @@ class MarketCache:
                 fin_fields
                 | ({"name"} if name is not None else set())
                 | ({"industry"} if industry is not None else set())
+                | ({"exchange_traded_etf"} if etf is not None else set())
+                | ({"t_plus_zero"} if t_plus_zero is not None else set())
             )
             merged_result.append(assembled)
             return replace(next_slot, last_assembled=(covered | requested_fields, assembled))
@@ -632,6 +713,8 @@ class MarketCache:
             finance_stamp=slot.finance_stamp if fin_ok else None,
             listing_date=slot.listing_date if fin_ok else None,
             industry=slot.industry if dir_ok else None,
+            exchange_traded_etf=slot.exchange_traded_etf if dir_ok else None,
+            t_plus_zero=slot.t_plus_zero if dir_ok else None,
         )
 
     def cached_name(self, security: Security) -> str | None:

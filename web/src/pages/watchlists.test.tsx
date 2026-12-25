@@ -264,4 +264,49 @@ describe("WatchlistsPage", () => {
     const failureBox = await screen.findByTestId("watchlist-write-failure");
     expect(failureBox).toHaveTextContent("存在 1 只归属未知股票，本次覆盖失败并保留原股票池");
   });
+
+  it("supports adding mixed ordinary stocks and exchange-traded ETFs and rejects SH primary-market codes", async () => {
+    vi.spyOn(api, "watchlists").mockResolvedValue([WL_DAILY]);
+    vi.spyOn(api, "watchlist").mockResolvedValue(DAILY_DETAIL);
+    const addSpy = vi.spyOn(api, "addWatchlistMembers").mockResolvedValue({
+      watchlist: DAILY_DETAIL,
+      diff: {
+        watchlist_id: "wl-daily",
+        watchlist_name: "当日早盘池",
+        lifetime: "trading_day",
+        trading_date: "2026-11-20",
+        operation: "add",
+        occurred_at: "2026-11-20T09:42:00+08:00",
+        joined: [],
+        removed: [],
+        updated: [],
+        unchanged: [],
+        skipped: [],
+      },
+    });
+
+    renderPage();
+    expect(await screen.findByText("贵州茅台")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "添加成员" }));
+    const input = await screen.findByLabelText("股票代码");
+    fireEvent.change(input, { target: { value: "510301" } });
+    fireEvent.click(screen.getByRole("button", { name: "添加" }));
+    expect(await screen.findByText(/不是受支持的沪深普通 A 股或场内 ETF/)).toBeInTheDocument();
+    expect(addSpy).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: "600036, 510300, 159915, 158001" } });
+    fireEvent.click(screen.getByRole("button", { name: "添加" }));
+    await waitFor(() =>
+      expect(addSpy).toHaveBeenCalledWith("wl-daily", {
+        securities: [
+          { market: "SH", code: "600036" },
+          { market: "SH", code: "510300" },
+          { market: "SZ", code: "159915" },
+          { market: "SZ", code: "158001" },
+        ],
+        update_existing: false,
+      }),
+    );
+  });
 });

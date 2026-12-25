@@ -72,7 +72,7 @@ def _validate_security(security: Security) -> Security:
         raise Rejected(
             Problem(
                 "invalid",
-                f"证券 {security.market}.{security.code} 不是受支持的普通 A 股",
+                f"证券 {security.market}.{security.code} 不是受支持的沪深普通 A 股或场内 ETF",
                 field="securities",
                 subject=security,
             )

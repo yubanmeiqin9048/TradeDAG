@@ -52,7 +52,7 @@ class AddWatchlistMembersRequest:
     手工向股票池添加成员的请求体。
     """
 
-    securities: Annotated[tuple[Security, ...], Field(min_length=1, description="待加入的普通 A 股列表")]
+    securities: Annotated[tuple[Security, ...], Field(min_length=1, description="待加入的沪深普通 A 股或场内 ETF 列表")]
     update_existing: Annotated[bool, Field(description="成员已存在时是否刷新其入池快照")] = False
 
 
@@ -63,7 +63,7 @@ class RemoveWatchlistMembersRequest:
     手工从股票池移除成员的请求体。
     """
 
-    securities: Annotated[tuple[Security, ...], Field(min_length=1, description="待移出的普通 A 股列表")]
+    securities: Annotated[tuple[Security, ...], Field(min_length=1, description="待移出的沪深普通 A 股或场内 ETF 列表")]
 
 
 @router.get("/watchlists", operation_id="list_watchlists")

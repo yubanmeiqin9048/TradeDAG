@@ -296,7 +296,7 @@ def test_unsupported_security_rejected_before_calling_reader() -> None:
     clock = Clock()
     reader = FakeReader(clock)
     service = MarketService(clock, reader)
-    bad = Security("SH", "510300")
+    bad = Security("SH", "510301")
     for call in (
         lambda: service.quote(bad, END),
         lambda: service.quote_many((bad,), END, fields=("last",)),
@@ -928,7 +928,7 @@ def test_market_service_allows_index_reference_securities_for_quotes_history_and
         service.auction(hs300, clock.now().date(), "open", END)
     assert auction_err.value.problem.code == "unsupported"
     with pytest.raises(Rejected) as bad_err:
-        service.quote(Security("SH", "510300"), END)
+        service.quote(Security("SH", "510301"), END)
     assert bad_err.value.problem.code == "unsupported"
 
 

@@ -1335,11 +1335,11 @@ def _analyze_impl(
                     invalid("须明确选择不同的交易单元", "unit_ids", k)
             elif isinstance(c, SecuritiesNode):
                 if not c.securities:
-                    invalid("须至少指定一只普通 A 股", "securities", k)
+                    invalid("须至少指定一只沪深普通 A 股或场内 ETF", "securities", k)
                 seen_securities: set[tuple[str, str]] = set()
                 for sec in c.securities:
                     if market_for(sec.code) != sec.market:
-                        invalid(f"证券 {sec.market}.{sec.code} 不是受支持的普通 A 股", "securities", k)
+                        invalid(f"证券 {sec.market}.{sec.code} 不是受支持的沪深普通 A 股或场内 ETF", "securities", k)
                     sec_key = (sec.market, sec.code)
                     if sec_key in seen_securities:
                         invalid(f"指定股票包含重复证券 {sec.market}.{sec.code}", "securities", k)
