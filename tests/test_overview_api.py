@@ -586,3 +586,111 @@ def test_overview_snapshot_cache_shares_base_fifo_replay_and_coalesces_concurren
             _create_sim_unit(s, "新单元触发版本变更", initial_cash="50000")
             s.call("GET", "overview?range=30d")
             assert replay_calls == 2
+
+
+def test_overview_board_attribution_separates_exchange_traded_etfs_from_stock_boards(tmp_path: Path) -> None:
+    sh_etf = Security("SH", "510300")
+    star_etf_588 = Security("SH", "588000")
+    star_etf_589 = Security("SH", "589000")
+    sz_etf_159 = Security("SZ", "159915")
+    sz_etf_158 = Security("SZ", "158000")
+    star_stock = Security("SH", "688001")
+
+    etfs = (sh_etf, star_etf_588, star_etf_589, sz_etf_159, sz_etf_158)
+    stocks = (STOCK, STOCK2, STOCK3, star_stock)
+
+    scene = MatchingScene(tmp_path / "overview_etf_boards")
+    with scene.open_sim(plugin_available=False) as s:
+        unit = _create_sim_unit(s, "混排归因仓", initial_cash="100000", max_holdings=10)
+        uid = unit["unit_id"]
+
+        for sec in etfs:
+            s.last_price[sec] = Decimal("10.230")
+            s.upper_limit[sec] = Decimal("11.000")
+            s.lower_limit[sec] = Decimal("9.000")
+            s.bids[sec] = (BookLevel(1, Decimal("10.229"), Decimal(10000)),)
+            s.asks[sec] = (BookLevel(1, Decimal("10.300"), Decimal(10000)),)
+            s.sequence[sec] = 1
+        for sec in stocks:
+            s.last_price[sec] = Decimal("10.00")
+            s.upper_limit[sec] = Decimal("11.00")
+            s.lower_limit[sec] = Decimal("9.00")
+            s.asks[sec] = (BookLevel(1, Decimal("10.05"), Decimal(10000)),)
+            s.sequence[sec] = 1
+
+        for wf_name, secs, price in (
+            ("买入ETF流程", etfs, "10.230"),
+            ("买入股票流程", stocks, "10.00"),
+        ):
+            wf = s.call("POST", "workflows", {"name": wf_name})
+            saved = _save_graph(
+                s,
+                wf["workflow_id"],
+                wf["revision_id"],
+                {
+                    "sec": {
+                        "kind": "securities",
+                        "securities": [{"market": sec.market, "code": sec.code} for sec in secs],
+                    },
+                    "buy": buy_node([uid], price=price, shares=200, confirmation="manual"),
+                },
+                [("sec", "buy")],
+                {"entry": ["sec"]},
+            )
+            wid = wf["workflow_id"]
+            s.call("POST", f"workflows/{wid}/resume")
+            s.call("POST", f"workflows/{wid}/entries/entry/resume")
+            _authorize(s, wid, "simulated", True)
+
+            run_id = s.run(wid, saved["revision_id"])
+            (batch,) = s.call("GET", f"batches?run_id={run_id}")["items"]
+            plans = s.call("GET", f"plans?batch_id={batch['batch_id']}&limit=20")["items"]
+            assert len(plans) == len(secs)
+            for plan in plans:
+                sec_info = plan["position"]["security"]
+                sec = Security(sec_info["market"], sec_info["code"])
+                order = s.call("POST", f"plans/{plan['plan_id']}/confirm")
+                _match_sim_order(s, sec, asks=(BookLevel(1, Decimal(price), Decimal(10000)),))
+                order_state = s.call("GET", f"orders/{order['order_id']}")
+                assert order_state["reconciliation"] == "reconciled", order_state
+
+        overview = s.call("GET", "overview")
+        assert overview["detail_totals"]["boards"] == 7
+
+        positions = s.call("GET", "overview/positions?offset=0&limit=20")
+        assert positions["total"] == 9
+        pos_board = {item["security"]["code"]: item["board"] for item in positions["items"]}
+        assert pos_board == {
+            "510300": "沪市 ETF",
+            "588000": "科创 ETF",
+            "589000": "科创 ETF",
+            "159915": "深市 ETF",
+            "158000": "深市 ETF",
+            "000001": "深市主板",
+            "600001": "沪市主板",
+            "300001": "创业板",
+            "688001": "科创板",
+        }
+
+        buys = s.call("GET", "overview/buys?offset=0&limit=20")
+        buy_board = {item["security"]["code"]: item["board"] for item in buys["items"]}
+        assert buy_board == pos_board
+
+        attr_boards = s.call("GET", "overview/attributions?dimension=board&offset=0&limit=20")
+        assert attr_boards["total"] == 7
+        board_rows = {
+            row["key"]: (row["label"], row["sublabel"], row["open_positions"]) for row in attr_boards["items"]
+        }
+        assert board_rows == {
+            "sh_etf": ("沪市 ETF", "±10% 涨跌幅", 1),
+            "star_etf": ("科创 ETF", "±20% 涨跌幅", 2),
+            "sz_etf": ("深市 ETF", "±10%/±20% 涨跌幅", 2),
+            "sh_main": ("沪市主板", "±10% 涨跌幅", 1),
+            "sz_main": ("深市主板", "±10% 涨跌幅", 1),
+            "chinext": ("创业板", "±20% 涨跌幅", 1),
+            "star": ("科创板", "±20% 涨跌幅", 1),
+        }
+
+        attr_sec = s.call("GET", "overview/attributions?dimension=security&offset=0&limit=20")
+        sec_sublabels = {row["security"]["code"]: row["sublabel"] for row in attr_sec["items"]}
+        assert sec_sublabels == pos_board

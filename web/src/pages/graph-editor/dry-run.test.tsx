@@ -623,4 +623,104 @@ describe("GraphEditor 试运行交互", () => {
     expect(dryRunSpy.mock.calls[0]?.[1].event_sample?.manual).toBe(false);
     expect(dryRunSpy.mock.calls[0]?.[1].event_sample?.sample_id).toBe("ev-older");
   });
+
+  it("formats ETF preview plan prices with 3 decimals and stock prices / fees with 2 decimals in dry-run preview", async () => {
+    stubCatalog();
+    const etfPreviewPlan = {
+      plan_id: "dry-etf-plan",
+      batch_id: "dry-batch",
+      position: { unit_id: "u-sim", security: { market: "SH" as const, code: "510300", name: "沪深300ETF" } },
+      side: "buy" as const,
+      limit_price: "1.23",
+      shares: 1000,
+      estimated_fee: "5",
+      deadline: "2026-11-20T09:40:00+08:00",
+      deadline_reason: null,
+      status: "pending" as const,
+      reason: null,
+      environment: "simulated" as const,
+      rule: {
+        priority: 1,
+        pricing: { mode: "fixed" as const, price: "1.23", offset_mode: "none" as const, offset_value: "0" },
+        confirmation: "manual" as const,
+        shortage_policy: "best_effort" as const,
+        opening_auction: false,
+        closing_auction: false,
+        pre_submit: false,
+      },
+      fee_rule: {
+        commission_rate: "0.00025",
+        minimum_commission: "5",
+        transfer_fee_rate: "0.00001",
+        stamp_tax_rate: "0.0005",
+        etf_commission_rate: "0.00025",
+        etf_minimum_commission: "5",
+      },
+      generated_at: "2026-11-20T09:36:00+08:00",
+      main_node_id: "n-sec",
+      intent_ids: ["dry-int-1"],
+      input_ids: ["dry-in-1"],
+      source_node_ids: ["n-sec"],
+      source_actions: ["buy" as const],
+      action: "buy" as const,
+      current_shares: 0,
+      target_shares: 1000,
+      delta_shares: 1000,
+      cycle_id: null,
+      pricing_source_kind: "realtime" as const,
+      replaced_by_plan_id: null,
+    };
+    const stockPreviewPlan = {
+      ...etfPreviewPlan,
+      plan_id: "dry-stock-plan",
+      position: { unit_id: "u-sim", security: { market: "SZ" as const, code: "000001", name: "平安银行" } },
+      limit_price: "12.300",
+      shares: 100,
+      estimated_fee: "5.00",
+    };
+    vi.spyOn(api, "dryRunWorkflow").mockResolvedValue({
+      workflow_id: "wf-dry",
+      source_kind: "revision",
+      session_id: "sess-etf-preview",
+      mode: "single",
+      fetched_at: "2026-11-20T09:36:00+08:00",
+      reports: [
+        {
+          workflow_id: "wf-dry",
+          source_kind: "revision",
+          session_id: "sess-etf-preview",
+          entry_id: "t-manual",
+          entry_name: "早盘手动入口",
+          target_node_id: null,
+          covered_node_ids: ["n-sec"],
+          status: "succeeded",
+          fetched_at: "2026-11-20T09:36:00+08:00",
+          event_time: null,
+          event_sample_manual: false,
+          event_sample_id: null,
+          event_sample_label: null,
+          problem: null,
+          node_results: [],
+          port_members: {},
+          watchlist_diffs: [],
+          preview_plans: [etfPreviewPlan, stockPreviewPlan],
+          preview_skips: [],
+          preview_cancels: [],
+          ephemeral_state_updated: true,
+        },
+      ],
+    });
+
+    render(
+      <TooltipProvider>
+        <GraphEditor wf={WF} revision={REV} nodeTypes={NODE_TYPES} onSaved={vi.fn()} onClose={vi.fn()} />
+      </TooltipProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /^试运行$/ }));
+    expect(await screen.findByText(/买入 1000 股 @ 1\.230/)).toBeInTheDocument();
+    expect(screen.getByText(/买入 100 股 @ 12\.30/)).toBeInTheDocument();
+    expect(screen.queryByText(/12\.300/)).not.toBeInTheDocument();
+    expect(screen.getAllByText(/预估费 5\.00 元/)).toHaveLength(2);
+  });
 });

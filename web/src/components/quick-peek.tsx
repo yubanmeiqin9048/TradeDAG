@@ -28,7 +28,7 @@ import { toast } from "@/components/ui/toast";
 import { useAction, useCommand } from "@/hooks/use-command";
 import { useNow } from "@/hooks/use-now";
 import { subtractDecimal } from "@/lib/decimal";
-import { UNKNOWN, beijingDateTime, beijingTime, decimal, secondsLeft, shares, shortId, yuan } from "@/lib/format";
+import { UNKNOWN, beijingDateTime, beijingTime, formatPrice, secondsLeft, shares, shortId, yuan } from "@/lib/format";
 import {
   ACCEPTANCE,
   ENVIRONMENT_LABEL,
@@ -328,7 +328,7 @@ function PlanPeekContent({
           <>
             <PeekSection title="委托参数">
               <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 rounded-lg border border-border-soft bg-inset/50 p-3.5">
-                <PeekKv label="限价" value={`${decimal(effectivePlan.limit_price, 2)} 元/股`} mono />
+                <PeekKv label="限价" value={`${formatPrice(effectivePlan.limit_price, effectivePlan.position.security)} 元/股`} mono />
                 <PeekKv label="委托股数" value={`${shares(effectivePlan.shares)} 股`} mono />
                 <PeekKv label="定价规则" value={pricingText(effectivePlan.rule.pricing)} />
                 <PeekKv label="预估费用" value={`${yuan(effectivePlan.estimated_fee)} 元`} mono />
@@ -479,7 +479,7 @@ function PlanPeekContent({
                       <span>· <SecurityLabel security={effectivePlan.position.security} /></span>
                     </div>
                     <div className="mt-1 font-mono text-muted-foreground tabular-nums">
-                      限价 {decimal(effectivePlan.limit_price)} 元 × {shares(effectivePlan.shares)} 股 · 预估费用{" "}
+                      限价 {formatPrice(effectivePlan.limit_price, effectivePlan.position.security)} 元 × {shares(effectivePlan.shares)} 股 · 预估费用{" "}
                       {yuan(effectivePlan.estimated_fee)} 元
                     </div>
                   </div>
@@ -575,7 +575,7 @@ function PlanPeekContent({
                   </dd>
                   <dt className="text-faint">数量与限价</dt>
                   <dd className="font-mono font-medium text-foreground">
-                    {shares(effectivePlan.shares)} 股 · {decimal(effectivePlan.limit_price)} 元/股
+                    {shares(effectivePlan.shares)} 股 · {formatPrice(effectivePlan.limit_price, effectivePlan.position.security)} 元/股
                   </dd>
                   <dt className="text-faint">截止时间</dt>
                   <dd className="font-mono text-muted-foreground">{deadlineText(effectivePlan.deadline, now)}</dd>

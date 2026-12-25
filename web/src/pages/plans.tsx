@@ -33,7 +33,7 @@ import { Tip } from "@/components/ui/tooltip";
 import { useEnvironmentFilter } from "@/hooks/use-environment-filter";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useNow } from "@/hooks/use-now";
-import { decimal, secondsLeft, shares, shortId, yuan } from "@/lib/format";
+import { formatPrice, secondsLeft, shares, shortId, yuan } from "@/lib/format";
 import { ENVIRONMENT_LABEL, SERVICE, SIDE, type Tone } from "@/lib/labels";
 import { workbenchQueryOptions } from "@/lib/query";
 import { cn } from "@/lib/utils";
@@ -729,7 +729,7 @@ function PlanRow({
         <span className="mt-0.5 block truncate text-2xs text-muted-foreground">
           {item.kind === "pending" ? (
             <>
-              限价 <span className="font-mono text-body">{decimal(p.limit_price)}</span>{" "}
+              限价 <span className="font-mono text-body">{formatPrice(p.limit_price, p.position.security)}</span>{" "}
               <span className="text-faint">·</span> 预估费用{" "}
               <span className="font-mono text-body">{yuan(p.estimated_fee)}</span> 元
             </>

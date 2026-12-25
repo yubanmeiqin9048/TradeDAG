@@ -48,7 +48,7 @@ import { useLive } from "@/hooks/use-live";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useNow } from "@/hooks/use-now";
 import { useTheme } from "@/hooks/use-theme";
-import { beijingDateTime, beijingSeconds, beijingTime, decimal, secondsLeft, shares, shortId } from "@/lib/format";
+import { beijingDateTime, beijingSeconds, beijingTime, formatPrice, secondsLeft, shares, shortId } from "@/lib/format";
 import { RUN_STATUS, SERVICE, session, type Tone } from "@/lib/labels";
 import { describeCapabilityService } from "@/lib/plugins";
 import { refetchAll, workbenchQueryOptions } from "@/lib/query";
@@ -683,7 +683,7 @@ function ActionPulse({
                                   <span className="truncate">{unitLabel}</span>
                                 </span>
                                 <span className="flex-none font-mono tabular-nums">
-                                  {decimal(plan.limit_price)} × {shares(plan.shares)} 股
+                                  {formatPrice(plan.limit_price, plan.position.security)} × {shares(plan.shares)} 股
                                 </span>
                               </div>
                             </button>
