@@ -66,6 +66,7 @@ import { cn } from "@/lib/utils";
 
 import { SimulationPanel } from "./simulation-panel";
 import {
+  FEE_FIELDS,
   Field,
   Figure,
   Table,
@@ -127,15 +128,6 @@ export function UnitConfigDialog({
   );
 }
 
-const SIM_CREATE_FEE_FIELDS: [keyof FeeRule, string, string][] = [
-  ["commission_rate", "普通股佣金费率", "如 0.00025"],
-  ["minimum_commission", "普通股最低佣金（元）", "如 5"],
-  ["transfer_fee_rate", "普通股过户费率", "如 0.00001"],
-  ["stamp_tax_rate", "普通股印花税率（仅卖出）", "如 0.0005"],
-  ["etf_commission_rate", "ETF 佣金费率", "如 0.00025"],
-  ["etf_minimum_commission", "ETF 最低佣金（元）", "如 5"],
-];
-
 function ConfigForm({
   copyFrom,
   initial,
@@ -163,14 +155,14 @@ function ConfigForm({
   const [cash, setCash] = useState("1000000");
   const [feeDraft, setFeeDraft] = useState<FeeRule>(DEFAULT_SIMULATION_FEE);
   const showCreateSimFee = !initial && !copyFrom && environment === "simulated";
-  const feeValid = !showCreateSimFee || SIM_CREATE_FEE_FIELDS.every(([k]) => DEC.test(feeDraft[k].trim()));
+  const feeValid = !showCreateSimFee || FEE_FIELDS.every(({ key }) => DEC.test(feeDraft[key].trim()));
   const save = useAction(async (config: UnitConfigInput) => {
     if (action) return action(config);
     if (!environment) return;
     const target = { name: config.name, environment, ...(environment === "simulated" && { initial_cash: cash }) };
     if (copyFrom) return api.copyUnit(copyFrom.unit_id, target);
     const feeRule = showCreateSimFee
-      ? (Object.fromEntries(SIM_CREATE_FEE_FIELDS.map(([k]) => [k, feeDraft[k].trim()])) as FeeRule)
+      ? (Object.fromEntries(FEE_FIELDS.map(({ key }) => [key, feeDraft[key].trim()])) as FeeRule)
       : undefined;
     return api.createUnit({ ...config, ...target, ...(feeRule ? { fee_rule: feeRule } : {}) });
   });
@@ -227,17 +219,17 @@ function ConfigForm({
             </p>
           </div>
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-            {SIM_CREATE_FEE_FIELDS.map(([k, label, placeholder]) => {
-              const fieldOk = DEC.test(feeDraft[k].trim());
+            {FEE_FIELDS.map(({ key, compactLabel, example }) => {
+              const fieldOk = DEC.test(feeDraft[key].trim());
               return (
-                <Field key={k} label={label}>
+                <Field key={key} label={compactLabel}>
                   <Input
                     inputMode="decimal"
-                    value={feeDraft[k]}
-                    placeholder={placeholder}
+                    value={feeDraft[key]}
+                    placeholder={example}
                     aria-invalid={!fieldOk || undefined}
                     className="font-mono"
-                    onChange={(e) => setFeeDraft({ ...feeDraft, [k]: e.target.value })}
+                    onChange={(e) => setFeeDraft({ ...feeDraft, [key]: e.target.value })}
                   />
                 </Field>
               );

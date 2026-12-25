@@ -110,15 +110,10 @@ class Settlement(Book):
         *,
         allow_same_day_etf: bool = False,
     ) -> tuple[Decimal, tuple[LotConsumption, ...]]:
-        is_etf = is_etf_security(position.security)
         eligible = [
             lot
             for lot in self.lots(tx, (position.unit_id,))
-            if lot.position == position
-            and (
-                lot.trading_date < sold_on
-                or (is_etf and lot.trading_date == sold_on and (lot.same_day_sellable or allow_same_day_etf))
-            )
+            if lot.position == position and lot.is_sellable_on(sold_on, allow_same_day_etf=allow_same_day_etf)
         ]
         if sum(lot.remaining_shares for lot in eligible) < shares:
             raise Rejected(Problem("insufficient_evidence", "成交日原单元没有足够可卖批次"))
@@ -160,7 +155,7 @@ class Settlement(Book):
             (last / cost - 1) if last is not None else None,
         )
 
-    def cumulative_fee(self, rule: FeeRule, side: Side, amount: Decimal, security: Security | None = None) -> Decimal:
+    def cumulative_fee(self, rule: FeeRule, side: Side, amount: Decimal, security: Security) -> Decimal:
         """
         零成交不收费；按原单累计成交金额计算，佣金取最低值，各费用项分别四舍五入到分。
         场内 ETF 固定免征印花税与过户费并采用独立 ETF 佣金费率与最低佣金；普通股票维持四项计费。
@@ -168,7 +163,7 @@ class Settlement(Book):
         """
         if not amount:
             return ZERO
-        if security is not None and is_etf_security(security):
+        if is_etf_security(security):
             commission = max(rule.etf_minimum_commission, amount * rule.etf_commission_rate)
             return commission.quantize(CENT, rounding=ROUND_HALF_UP)
         commission = max(rule.minimum_commission, amount * rule.commission_rate)

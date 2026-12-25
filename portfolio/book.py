@@ -67,11 +67,7 @@ class Book:
         result = []
         for position, lots in groups.items():
             shares = sum(lot.remaining_shares for lot in lots)
-            sellable = sum(
-                lot.remaining_shares
-                for lot in lots
-                if lot.trading_date < today or (lot.trading_date == today and lot.same_day_sellable)
-            )
+            sellable = sum(lot.remaining_shares for lot in lots if lot.is_sellable_on(today))
             cost = sum((lot.remaining_amount + lot.remaining_fee for lot in lots), ZERO) / shares
             latest = next((lot.position for lot in reversed(lots) if lot.position.security.name), position)
             result.append(Position(latest, shares, max(0, sellable - reserved[position]), reserved[position], cost))

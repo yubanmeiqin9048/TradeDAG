@@ -655,3 +655,116 @@ def test_same_day_unallocated_etf_allocation_before_and_after_baseline_and_immed
         assert plans["159941"]["shares"] == 300
         scene.call("POST", f"plans/{plans['159941']['plan_id']}/confirm")
         assert scene.window.commands == ["sell 159941 10.00 300 -notip"]
+
+
+def test_same_day_t0_etf_allocation_keeps_account_resources_neutral_under_sell_reservation(tmp_path: Path) -> None:
+    scene, _ = _scene(tmp_path / "live")
+    scene.window.holdings = (position_fact("513050", "SH", 200, 200),)
+    with scene.open():
+        unit = scene.setup_unit("甲", 10000)
+        scene.call("PUT", f"units/{unit}", {"name": "甲", "max_holdings": 5})
+        today_iso = scene.clock.now().date().isoformat()
+
+        assets = scene.call("GET", "account/unassigned")
+        pre_preview = scene.call(
+            "POST",
+            "allocations",
+            {
+                "unit_id": unit,
+                "account_snapshot_id": assets["account_snapshot_id"],
+                "cash": "0",
+                "lots": [
+                    {
+                        "security": {"market": "SH", "code": "513050"},
+                        "shares": 200,
+                        "amount": "240",
+                        "fee": "5",
+                        "bought": today_iso,
+                    }
+                ],
+            },
+        )
+        assert scene.call("POST", f"allocations/{pre_preview['allocation_id']}/confirm")["status"] == "confirmed"
+
+        day = scene.clock.now().strftime("%Y%m%d")
+        t1 = scene.clock.now() + timedelta(seconds=1)
+        scene.clock.at = t1
+        scene.window.fills = (
+            replace(
+                fill_fact(
+                    "159941", "SZ", "买入", "M159", day, filled_day=day, identity="m-159", quantity=300, amount=3000
+                ),
+                occurred_at=t1,
+            ),
+        )
+        scene.window.holdings = (
+            position_fact("513050", "SH", 200, 200),
+            position_fact("159941", "SZ", 300, 300),
+        )
+        scene.window.available_cash = Decimal(56995)
+        assert scene.call("POST", "account/refresh")["complete"] is True
+
+        refreshed_assets = scene.call("GET", "account/unassigned")
+        post_preview = scene.call(
+            "POST",
+            "allocations",
+            {
+                "unit_id": unit,
+                "account_snapshot_id": refreshed_assets["account_snapshot_id"],
+                "cash": "0",
+                "lots": [
+                    {
+                        "security": {"market": "SZ", "code": "159941"},
+                        "shares": 300,
+                        "amount": "3000",
+                        "fee": "5",
+                        "bought": today_iso,
+                    }
+                ],
+            },
+        )
+        assert scene.call("POST", f"allocations/{post_preview['allocation_id']}/confirm")["status"] == "confirmed"
+
+        before_sell = {h["security"]["code"]: h for h in scene.call("GET", "account/resources")["holdings"]}
+        assert (before_sell["513050"]["shares"], before_sell["513050"]["sellable_shares"]) == (200, 200)
+        assert (before_sell["159941"]["shares"], before_sell["159941"]["sellable_shares"]) == (300, 300)
+
+        sell_graph = scene.graph(
+            {"positions": {"kind": "positions", "unit_ids": [unit]}, "sell": trade()},
+            [("positions", "sell")],
+        )
+        run_1 = scene.run(*sell_graph)
+        (batch_1,) = scene.call("GET", f"batches?run_id={run_1}")["items"]
+        plans_1 = {
+            p["position"]["security"]["code"]: p
+            for p in scene.call("GET", f"plans?batch_id={batch_1['batch_id']}")["items"]
+        }
+        before_plan_resources = scene.call("GET", f"plans/{plans_1['159941']['plan_id']}/resources")
+        assert before_plan_resources["unit_sellable_shares"] == 300
+        assert before_plan_resources["account_sellable_shares"] == 300
+
+        scene.call("POST", f"plans/{plans_1['513050']['plan_id']}/confirm")
+        scene.call("POST", f"plans/{plans_1['159941']['plan_id']}/confirm")
+        assert scene.window.commands == [
+            "sell 513050 10.00 200 -notip",
+            "sell 159941 10.00 300 -notip",
+        ]
+
+        after_sell = {h["security"]["code"]: h for h in scene.call("GET", "account/resources")["holdings"]}
+        assert (after_sell["513050"]["shares"], after_sell["513050"]["sellable_shares"]) == (200, 0)
+        assert (after_sell["159941"]["shares"], after_sell["159941"]["sellable_shares"]) == (300, 0)
+
+        after_plan_resources = scene.call("GET", f"plans/{plans_1['159941']['plan_id']}/resources")
+        assert after_plan_resources["unit_sellable_shares"] == 0
+        assert after_plan_resources["account_sellable_shares"] == 0
+
+        run_2 = scene.run(*sell_graph)
+        (batch_2,) = scene.call("GET", f"batches?run_id={run_2}")["items"]
+        assert scene.call("GET", f"plans?batch_id={batch_2['batch_id']}")["items"] == []
+        intent_codes = {i["intent_id"]: i["position"]["security"]["code"] for i in batch_2["intents"]}
+        skips_2 = {
+            intent_codes[s["intent_id"]]: s for s in scene.call("GET", f"batches/{batch_2['batch_id']}/skips")["items"]
+        }
+        assert set(skips_2) == {"513050", "159941"}
+        assert skips_2["513050"]["blocking_order_id"] is not None
+        assert skips_2["159941"]["blocking_order_id"] is not None

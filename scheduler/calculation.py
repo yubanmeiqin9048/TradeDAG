@@ -49,7 +49,7 @@ from contracts.workflows import (
     TradeNode,
     iter_conditions,
 )
-from factors.engine import evaluate_expression
+from factors.engine import evaluate_expression, resolve_etf_iopv, resolve_etf_premium_rate
 from factors.holding import holding_peak
 from factors.validation import compile_expression
 from market.calendar import closed_session_cutoff
@@ -1825,13 +1825,14 @@ def _evaluate_field_ref(
                     etf_members.append(m)
                 else:
                     updated = evaluator.resolved_member(m)
-                    msg = "非场内 ETF 不支持 IOPV" if op.field == "iopv" else "非场内 ETF 不支持折溢价率"
-                    out[m.subject] = _OperandResult(
-                        updated,
-                        problem=Problem(
-                            "missing_input", msg, node_id=evaluator.node_id, subject=m.subject, field=op.field
-                        ),
+                    base_where = Problem("missing_input", "", node_id=evaluator.node_id, subject=m.subject)
+                    non_etf = (
+                        resolve_etf_iopv(sec, None, where=base_where)
+                        if op.field == "iopv"
+                        else resolve_etf_premium_rate(sec, None, None, where=base_where)
                     )
+                    assert isinstance(non_etf, Problem)
+                    out[m.subject] = _OperandResult(updated, problem=non_etf)
             req_fields = ("iopv",) if op.field == "iopv" else ("last", "iopv")
             need_set = frozenset(req_fields)
             if etf_members:
@@ -1882,59 +1883,16 @@ def _evaluate_field_ref(
                     continue
                 proof = evaluator.member_evidence[m.subject]
                 proof.add(raw.stamp, evaluator.ttl)
-                if op.field == "iopv":
-                    if raw.iopv is None or not math.isfinite(raw.iopv) or raw.iopv <= 0:
-                        out[m.subject] = _OperandResult(
-                            updated,
-                            problem=Problem(
-                                "missing_input",
-                                "缺少有效的正值实时 IOPV",
-                                node_id=evaluator.node_id,
-                                subject=m.subject,
-                                field="iopv",
-                            ),
-                        )
-                        continue
-                    out[m.subject] = _OperandResult(updated, value=float(raw.iopv), data_backed=True)
-                    continue
-                if raw.last is None or not math.isfinite(raw.last) or raw.last <= 0:
-                    out[m.subject] = _OperandResult(
-                        updated,
-                        problem=Problem(
-                            "missing_input",
-                            "缺少当日有效最新价，无法计算折溢价率",
-                            node_id=evaluator.node_id,
-                            subject=m.subject,
-                            field="last",
-                        ),
-                    )
-                    continue
-                if raw.iopv is None or not math.isfinite(raw.iopv) or raw.iopv <= 0:
-                    out[m.subject] = _OperandResult(
-                        updated,
-                        problem=Problem(
-                            "missing_input",
-                            "缺少有效的正值实时 IOPV，无法计算折溢价率",
-                            node_id=evaluator.node_id,
-                            subject=m.subject,
-                            field="iopv",
-                        ),
-                    )
-                    continue
-                rate = float(raw.last / raw.iopv - 1)
-                if not math.isfinite(rate):
-                    out[m.subject] = _OperandResult(
-                        updated,
-                        problem=Problem(
-                            "overflow",
-                            "折溢价率结果不是有限值",
-                            node_id=evaluator.node_id,
-                            subject=m.subject,
-                            field="premium_rate",
-                        ),
-                    )
-                    continue
-                out[m.subject] = _OperandResult(updated, value=rate, data_backed=True)
+                base_where = Problem("missing_input", "", node_id=evaluator.node_id, subject=m.subject)
+                evaluated = (
+                    resolve_etf_iopv(sec, raw.iopv, where=base_where)
+                    if op.field == "iopv"
+                    else resolve_etf_premium_rate(sec, raw.last, raw.iopv, where=base_where)
+                )
+                if isinstance(evaluated, Problem):
+                    out[m.subject] = _OperandResult(updated, problem=evaluated)
+                else:
+                    out[m.subject] = _OperandResult(updated, value=evaluated, data_backed=True)
             return out
         if spec.history_field is not None:
             hf = spec.history_field

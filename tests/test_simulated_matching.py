@@ -527,7 +527,7 @@ def test_same_unit_multiple_orders_share_visible_liquidity_while_other_unit_is_i
                 side="buy",
                 limit_price=Decimal("10.01"),
                 shares=shares,
-                estimated_fee=ledger.cumulative_fee(fee_rule, "buy", Decimal("10.01") * shares),
+                estimated_fee=ledger.cumulative_fee(fee_rule, "buy", Decimal("10.01") * shares, STOCK),
                 fee_rule=fee_rule,
                 rule=TradeRule(1, Pricing("fixed", price=Decimal("10.01"))),
                 input_ids=(),

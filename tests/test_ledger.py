@@ -324,11 +324,12 @@ def test_fixed_buy_fees_and_partial_fills(desk):
 def test_a_share_fees_round_each_component_before_adding(desk):
     ledger, _, _, _ = desk
     rule = FeeRule(D("0.0000741"), D(5), D("0.00001"), D("0.0005"), D("0.00025"), D(5))
-    assert ledger.cumulative_fee(rule, "sell", D(0)) == 0
-    assert ledger.cumulative_fee(rule, "buy", D(499)) == D("5.00")
-    assert ledger.cumulative_fee(rule, "sell", D(499)) == D("5.25")
-    assert ledger.cumulative_fee(rule, "buy", D(500)) == D("5.01")
-    assert ledger.cumulative_fee(rule, "sell", D(500)) == D("5.26")
+    stock = Security("SH", "600000")
+    assert ledger.cumulative_fee(rule, "sell", D(0), stock) == 0
+    assert ledger.cumulative_fee(rule, "buy", D(499), stock) == D("5.00")
+    assert ledger.cumulative_fee(rule, "sell", D(499), stock) == D("5.25")
+    assert ledger.cumulative_fee(rule, "buy", D(500), stock) == D("5.01")
+    assert ledger.cumulative_fee(rule, "sell", D(500), stock) == D("5.26")
 
 
 def test_fifo_after_partial_sale_uses_only_mature_lots_of_original_unit(desk):

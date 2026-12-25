@@ -30,8 +30,8 @@ import {
   expressionOperand,
   fieldRefOperand,
   formulaOperand,
+  inferReferenceMarket,
   isMarketReferenceCode,
-  marketForCode,
   resolveDefinitionInputRequirement,
   SET_STAT_LABELS,
   setStatOperand,
@@ -550,13 +550,7 @@ export function ReferenceSecurityPicker({
                   if (/^\d{6}$/.test(nextCode)) {
                     let targetMarket = market;
                     if (!isMarketReferenceCode(targetMarket, nextCode)) {
-                      const inferred =
-                        marketForCode(nextCode) ??
-                        (isMarketReferenceCode("SZ", nextCode)
-                          ? "SZ"
-                          : isMarketReferenceCode("SH", nextCode)
-                            ? "SH"
-                            : undefined);
+                      const inferred = inferReferenceMarket(nextCode);
                       if (inferred) {
                         targetMarket = inferred;
                         setMarket(inferred);
