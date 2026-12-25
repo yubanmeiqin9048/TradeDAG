@@ -136,6 +136,8 @@ def test_tiered_position_return_multi_unit_disconnected_top_and_auth_reopen(
                 "minimum_commission": "5",
                 "transfer_fee_rate": "0",
                 "stamp_tax_rate": "0.001",
+                "etf_commission_rate": "0.00025",
+                "etf_minimum_commission": "5",
             },
         )
         unit_a = s.call("POST", "units", {"environment": "live", "name": "单元甲", "max_holdings": 5})["unit_id"]

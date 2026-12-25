@@ -129,6 +129,8 @@ const FEE_RULE = {
   minimum_commission: "5",
   stamp_tax_rate: "0.0005",
   transfer_fee_rate: "0.00001",
+  etf_commission_rate: "0.00025",
+  etf_minimum_commission: "5",
 };
 
 const CATALOG = {
@@ -473,6 +475,8 @@ it("工作流运行追溯对场内 ETF 入池价、计划限价与在途委托�
       minimum_commission: "5",
       transfer_fee_rate: "0.00001",
       stamp_tax_rate: "0.0005",
+      etf_commission_rate: "0.00025",
+      etf_minimum_commission: "5",
     },
     generated_at: "2026-12-05T01:30:02+00:00",
     main_node_id: "buy",

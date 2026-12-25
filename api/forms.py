@@ -21,7 +21,7 @@ from contracts.formulas import (
     ValueSpec,
     ValueUnit,
 )
-from contracts.ledger import TradingEnvironment, Unit
+from contracts.ledger import FeeRule, TradingEnvironment, Unit
 from contracts.workbench import (
     Form,
     OverviewDailyPnl,
@@ -491,6 +491,9 @@ class CreateUnit(CopyUnit):
         gt=0,
         le=1,
         description="可选单股最大仓位比例（0 < pct <= 1，如 0.30 表示 30%）；为空表示不限",
+    )
+    fee_rule: FeeRule | None = Field(
+        default=None, description="可选虚拟单元初始费用规则；为空时采用默认模拟费用规则，实盘单元不可指定"
     )
 
 

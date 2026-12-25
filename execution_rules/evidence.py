@@ -339,7 +339,11 @@ def apply_evidence(
         external_order_id=ext or order.external_order_id,
         filled_shares=total,
         filled_amount=amount,
-        calculated_fee=ledger.cumulative_fee(plan.fee_rule, plan.side, amount) if total else order.calculated_fee,
+        calculated_fee=(
+            ledger.cumulative_fee(plan.fee_rule, plan.side, amount, plan.position.security)
+            if total
+            else order.calculated_fee
+        ),
     )
     if accepted or total:
         result = replace(result, send_state="terminal_received", acceptance="accepted", termination="open")

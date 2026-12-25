@@ -21,7 +21,14 @@ const WAITING: Plan = {
   limit_price: "10",
   shares: 100,
   estimated_fee: "5",
-  fee_rule: { commission_rate: "0", minimum_commission: "5", transfer_fee_rate: "0", stamp_tax_rate: "0" },
+  fee_rule: {
+    commission_rate: "0",
+    minimum_commission: "5",
+    transfer_fee_rate: "0",
+    stamp_tax_rate: "0",
+    etf_commission_rate: "0",
+    etf_minimum_commission: "5",
+  },
   rule: {
     priority: 0,
     pricing: { mode: "fixed", price: "10", rank: null, offset_mode: "none", offset_value: "0" },

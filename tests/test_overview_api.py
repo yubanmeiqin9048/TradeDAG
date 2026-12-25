@@ -147,6 +147,8 @@ def test_overview_phase1_phase2_analytics_attributions_funnel_and_pagination(tmp
         "minimum_commission": "5",
         "transfer_fee_rate": "0.00001",
         "stamp_tax_rate": "0.0005",
+        "etf_commission_rate": "0.00025",
+        "etf_minimum_commission": "5",
     }
     with scene.open_sim(plugin_available=False) as s:
         unit = _create_sim_unit(s, "模拟分析仓", initial_cash="10000", max_holdings=3, fee_rule=fee_rule)

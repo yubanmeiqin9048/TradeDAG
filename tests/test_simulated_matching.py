@@ -171,6 +171,8 @@ def test_continuous_five_level_buy_matching_fees_and_traceability_without_termin
             "minimum_commission": "5",
             "transfer_fee_rate": "0.00001",
             "stamp_tax_rate": "0.0005",
+            "etf_commission_rate": "0.00025",
+            "etf_minimum_commission": "5",
         }
         unit = _create_sim_unit(s, "五档买入单元", initial_cash="50500", max_holdings=1, fee_rule=fee_rule)
         uid = unit["unit_id"]
@@ -274,6 +276,8 @@ def test_mirror_sell_partial_cancel_t_plus_one_next_day_sell_and_zero_terminal_c
         "minimum_commission": "5",
         "transfer_fee_rate": "0.00001",
         "stamp_tax_rate": "0.0005",
+        "etf_commission_rate": "0.00025",
+        "etf_minimum_commission": "5",
     }
 
     with scene.open_sim(plugin_available=False) as s:
@@ -507,7 +511,9 @@ def test_same_unit_multiple_orders_share_visible_liquidity_while_other_unit_is_i
         u2 = _create_sim_unit(s, "独立对比单元", initial_cash="50000", max_holdings=3)
         execution = cast(WorkbenchExecution, s.http.app.state.execution)
         ledger = cast(WorkbenchLedger, s.http.app.state.ledger)
-        fee_rule = FeeRule(Decimal("0.00025"), Decimal(5), Decimal("0.00001"), Decimal("0.0005"))
+        fee_rule = FeeRule(
+            Decimal("0.00025"), Decimal(5), Decimal("0.00001"), Decimal("0.0005"), Decimal("0.00025"), Decimal(5)
+        )
         now = s.clock.now()
         today = now.astimezone(BEIJING).date()
 
@@ -604,6 +610,8 @@ def test_limit_seals_suspension_minimum_commission_once_zero_fill_zero_fee_and_c
         "minimum_commission": "5",
         "transfer_fee_rate": "0.00001",
         "stamp_tax_rate": "0.0005",
+        "etf_commission_rate": "0.00025",
+        "etf_minimum_commission": "5",
     }
     with scene.open_sim(plugin_available=False) as s:
         u_buy = _create_sim_unit(s, "涨停与停牌买入", initial_cash="5500", max_holdings=1, fee_rule=fee_rule)

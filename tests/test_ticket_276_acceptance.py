@@ -21,6 +21,8 @@ def _setup_live_and_sim_units(scene: Scene) -> tuple[str, str]:
         "minimum_commission": "5",
         "transfer_fee_rate": "0.00001",
         "stamp_tax_rate": "0.0005",
+        "etf_commission_rate": "0.00025",
+        "etf_minimum_commission": "5",
     }
     scene.call("PUT", "account/fee-rule", fee_rule)
     live_unit = scene.call("POST", "units", {"name": "实盘主单元", "max_holdings": 5, "environment": "live"})["unit_id"]

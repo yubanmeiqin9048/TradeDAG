@@ -48,7 +48,14 @@ def test_create_multiple_simulated_units_without_terminal_and_keep_environment_f
 
 
 def test_simulation_copies_then_owns_its_fee_rule(tmp_path: Path) -> None:
-    rule = {"commission_rate": "0.001", "minimum_commission": "6", "transfer_fee_rate": "0", "stamp_tax_rate": "0"}
+    rule = {
+        "commission_rate": "0.001",
+        "minimum_commission": "6",
+        "transfer_fee_rate": "0",
+        "stamp_tax_rate": "0",
+        "etf_commission_rate": "0.00025",
+        "etf_minimum_commission": "5",
+    }
     with offline(tmp_path) as http:
         assert http.put("account/fee-rule", json=rule).is_success
         first = http.post("units", json=SIM).json()

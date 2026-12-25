@@ -194,6 +194,8 @@ def test_open_auction_boundaries_pre_submit_price_rules_and_continuous_carryover
         "minimum_commission": "5",
         "transfer_fee_rate": "0.00001",
         "stamp_tax_rate": "0.0005",
+        "etf_commission_rate": "0.00025",
+        "etf_minimum_commission": "5",
     }
 
     with scene.open_sim(plugin_available=False) as s:
@@ -383,7 +385,9 @@ def test_auction_unit_volume_sharing_cross_unit_isolation_and_duplicate_suppress
         u2 = _create_sim_unit(s, "独立竞价单元", initial_cash="50000", max_holdings=3)
         execution = cast(WorkbenchExecution, s.http.app.state.execution)
         ledger = cast(WorkbenchLedger, s.http.app.state.ledger)
-        fee_rule = FeeRule(Decimal("0.00025"), Decimal(5), Decimal("0.00001"), Decimal("0.0005"))
+        fee_rule = FeeRule(
+            Decimal("0.00025"), Decimal(5), Decimal("0.00001"), Decimal("0.0005"), Decimal("0.00025"), Decimal(5)
+        )
         now = s.clock.now()
 
         def seed_open_auction_buy(unit: dict[str, Any], shares: int, tag: str) -> str:
@@ -597,6 +601,8 @@ def test_lunch_break_close_auction_eod_termination_and_live_order_isolation(tmp_
         "minimum_commission": "5",
         "transfer_fee_rate": "0.00001",
         "stamp_tax_rate": "0.0005",
+        "etf_commission_rate": "0.00025",
+        "etf_minimum_commission": "5",
     }
 
     with scene.open_sim(plugin_available=True) as s:
@@ -847,6 +853,8 @@ def test_downtime_across_open_and_close_auctions_and_same_day_restart_recovery(t
         "minimum_commission": "5",
         "transfer_fee_rate": "0.00001",
         "stamp_tax_rate": "0.0005",
+        "etf_commission_rate": "0.00025",
+        "etf_minimum_commission": "5",
     }
 
     with scene.open_sim(plugin_available=False) as s:
@@ -941,6 +949,8 @@ def test_cross_day_restart_terminates_previous_day_sim_orders_without_touching_l
         "minimum_commission": "5",
         "transfer_fee_rate": "0.00001",
         "stamp_tax_rate": "0.0005",
+        "etf_commission_rate": "0.00025",
+        "etf_minimum_commission": "5",
     }
 
     with scene.open_sim(plugin_available=True) as s:

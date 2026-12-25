@@ -136,7 +136,7 @@ def test_verify_plan_submission_price_manual_keeps_fixed_price_when_book_moves_a
     t0 = datetime(2026, 11, 23, 10, 30, tzinfo=BEIJING)
     t_later = t0 + timedelta(seconds=12)
     sec = Security("SH", "600001")
-    fee = FeeRule(D("0.00025"), D(5), D("0.00001"), D("0.0005"))
+    fee = FeeRule(D("0.00025"), D(5), D("0.00001"), D("0.0005"), D("0.00025"), D(5))
 
     manual_plan = Plan(
         "p-manual",

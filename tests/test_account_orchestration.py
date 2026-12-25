@@ -118,7 +118,7 @@ def test_account_module_replaces_execution_collection_without_callback_attribute
         assert not hasattr(wb.execution, forbidden)
 
     unit = wb.ledger.create_unit(UnitConfig("编排归属", 2))
-    wb.ledger.set_fee_rule(FeeRule(D("0.001"), D(5), D(0), D("0.001")))
+    wb.ledger.set_fee_rule(FeeRule(D("0.001"), D(5), D(0), D("0.001"), D("0.00025"), D(5)))
     refreshed = wb.orchestrator.refresh_account()
     assert refreshed.complete and refreshed.snapshot is not None
 
@@ -159,7 +159,7 @@ def test_stage2_failure_preserves_stage1_confirmed_order_and_rolls_back_manual_a
         TerminalSession(OfflineTerminal({"account_id": "test"}, scene.clock, control=control), scene.clock),
     )
     wb = assemble(scene.db, scene.clock, sources=cast(Sources, object()), market=scene.market, terminal=terminal)
-    wb.ledger.set_fee_rule(FeeRule(D("0.001"), D(5), D(0), D("0.001")))
+    wb.ledger.set_fee_rule(FeeRule(D("0.001"), D(5), D(0), D("0.001"), D("0.00025"), D(5)))
     unit = wb.ledger.create_unit(UnitConfig("分阶段单元", 2))
 
     initial = wb.orchestrator.refresh_account()
@@ -354,7 +354,7 @@ def test_outer_orchestration_handles_rejection_and_ondemand_refresh_without_hold
             TerminalSession(OfflineTerminal({"account_id": "test"}, fake_clock, control=control), fake_clock),
         )
         wb = assemble(uow, fake_clock, sources=cast(Sources, object()), market=market, terminal=terminal)
-        wb.ledger.set_fee_rule(FeeRule(D("0.001"), D(5), D(0), D("0.001")))
+        wb.ledger.set_fee_rule(FeeRule(D("0.001"), D(5), D(0), D("0.001"), D("0.00025"), D(5)))
         unit = wb.ledger.create_unit(UnitConfig("外层编排单元", 2))
 
         snap = wb.orchestrator.refresh_account().snapshot
@@ -484,7 +484,7 @@ def test_query_order_records_blocker_and_pending_rejection_without_synchronous_f
         TerminalSession(CountingTerminal({"account_id": "test"}, fake_clock, control=control), fake_clock),
     )
     wb = assemble(uow, fake_clock, sources=cast(Sources, object()), market=market, terminal=terminal)
-    wb.ledger.set_fee_rule(FeeRule(D("0.001"), D(5), D(0), D("0.001")))
+    wb.ledger.set_fee_rule(FeeRule(D("0.001"), D(5), D(0), D("0.001"), D("0.00025"), D(5)))
     unit = wb.ledger.create_unit(UnitConfig("查询不触发核对", 2))
 
     snap = wb.orchestrator.refresh_account().snapshot
@@ -597,7 +597,7 @@ def test_timed_out_rejection_check_reconciles_again_only_for_independent_evidenc
             TerminalSession(FlakyTerminal({"account_id": "test"}, fake_clock, control=control), fake_clock),
         )
         wb = assemble(uow, fake_clock, sources=cast(Sources, object()), market=market, terminal=terminal)
-        wb.ledger.set_fee_rule(FeeRule(D("0.001"), D(5), D(0), D("0.001")))
+        wb.ledger.set_fee_rule(FeeRule(D("0.001"), D(5), D(0), D("0.001"), D("0.00025"), D(5)))
         unit = wb.ledger.create_unit(UnitConfig("拒单超时不吞全核对", 2))
 
         snap = wb.orchestrator.refresh_account().snapshot
@@ -739,7 +739,7 @@ def test_reconcile_order_preserves_retryable_blocker_on_lost_commit_receipt(
             TerminalSession(OfflineTerminal({"account_id": "test"}, fake_clock, control=control), fake_clock),
         )
         wb = assemble(uow, fake_clock, sources=cast(Sources, object()), market=market, terminal=terminal)
-        wb.ledger.set_fee_rule(FeeRule(D("0.001"), D(5), D(0), D("0.001")))
+        wb.ledger.set_fee_rule(FeeRule(D("0.001"), D(5), D(0), D("0.001"), D("0.00025"), D(5)))
         unit = wb.ledger.create_unit(UnitConfig("回执丢失保留重试阻断", 2))
 
         snap = wb.orchestrator.refresh_account().snapshot

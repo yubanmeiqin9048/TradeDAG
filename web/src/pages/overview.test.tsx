@@ -725,6 +725,8 @@ it("点击顶部脉搏胶囊可直达对应业务页并显示返回总览条，�
       minimum_commission: "5",
       transfer_fee_rate: "0.00001",
       stamp_tax_rate: "0.0005",
+      etf_commission_rate: "0.00025",
+      etf_minimum_commission: "5",
     },
     input_ids: ["input-1"],
     generated_at: NOW,

@@ -6,7 +6,7 @@ from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from uuid import uuid4
 
-from contracts.common import PositionKey, Problem, Rejected, Side
+from contracts.common import PositionKey, Problem, Rejected, Security, Side, is_etf_security
 from contracts.data import MarketData
 from contracts.execution import Fill, Plan
 from contracts.formulas import PositionContext
@@ -56,8 +56,8 @@ class Settlement(Book):
             shares=pre_fill_shares,
         )
         total = previous_amount + fill.amount
-        total_fee = self.cumulative_fee(plan.fee_rule, plan.side, total)
-        fee = total_fee - self.cumulative_fee(plan.fee_rule, plan.side, previous_amount)
+        total_fee = self.cumulative_fee(plan.fee_rule, plan.side, total, pos.security)
+        fee = total_fee - self.cumulative_fee(plan.fee_rule, plan.side, previous_amount, pos.security)
         cash = self.store.get_unit_cash(tx, pos.unit_id)
         removed = reserved = ZERO
         reserved_shares = 0
@@ -67,7 +67,7 @@ class Settlement(Book):
             cash -= fill.amount + fee
             new_lot = Lot(uuid4().hex, pos, fill.trading_date, fill.shares, fill.amount, fee, fill.fill_id)
             rest = plan.limit_price * remaining
-            reserved = rest + self.cumulative_fee(plan.fee_rule, "buy", total + rest) - total_fee
+            reserved = rest + self.cumulative_fee(plan.fee_rule, "buy", total + rest, pos.security) - total_fee
         else:
             removed, lot_consumptions = self._plan_lot_consumptions(tx, pos, fill.shares, fill.trading_date)
             cash += fill.amount - fee
@@ -132,13 +132,17 @@ class Settlement(Book):
             (last / cost - 1) if last is not None else None,
         )
 
-    def cumulative_fee(self, rule: FeeRule, side: Side, amount: Decimal) -> Decimal:
+    def cumulative_fee(self, rule: FeeRule, side: Side, amount: Decimal, security: Security | None = None) -> Decimal:
         """
         零成交不收费；按原单累计成交金额计算，佣金取最低值，各费用项分别四舍五入到分。
+        场内 ETF 固定免征印花税与过户费并采用独立 ETF 佣金费率与最低佣金；普通股票维持四项计费。
         规则写入时已校验非负，金额来自已校验的成交或计划，这里只做计算。
         """
         if not amount:
             return ZERO
+        if security is not None and is_etf_security(security):
+            commission = max(rule.etf_minimum_commission, amount * rule.etf_commission_rate)
+            return commission.quantize(CENT, rounding=ROUND_HALF_UP)
         commission = max(rule.minimum_commission, amount * rule.commission_rate)
         transfer_fee = amount * rule.transfer_fee_rate
         stamp_tax = amount * rule.stamp_tax_rate if side == "sell" else ZERO

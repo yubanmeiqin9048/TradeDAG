@@ -36,6 +36,8 @@ const SAMPLE_PLAN: Plan = {
     minimum_commission: "5",
     transfer_fee_rate: "0.00001",
     stamp_tax_rate: "0.0005",
+    etf_commission_rate: "0.00025",
+    etf_minimum_commission: "5",
   },
   rule: {
     priority: 1,

@@ -27,7 +27,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useAction } from "@/hooks/use-command";
 import { useVisibleOnce } from "@/hooks/use-visible-once";
 import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
-import { DEC, estimateFee, formatRateHint, isPositiveDecimal } from "@/lib/decimal";
+import { DEC, estimateEtfFee, estimateFee, formatRateHint, isPositiveDecimal } from "@/lib/decimal";
 import { beijingDateTime, shares, yuan } from "@/lib/format";
 import { refetchAll, workbenchQueryOptions } from "@/lib/query";
 import { cn } from "@/lib/utils";
@@ -320,13 +320,22 @@ export function ExternalTrades({ units }: { units: Unit[] }) {
 }
 
 const FEE_FIELDS: [keyof FeeRule, string, string, string, boolean][] = [
-  ["commission_rate", "佣金费率", "买卖双向 · 小数", "如 0.00025", true],
-  ["minimum_commission", "最低佣金（元）", "每笔委托", "如 5", false],
-  ["transfer_fee_rate", "过户费率", "买卖双向 · 小数", "如 0.00001", true],
-  ["stamp_tax_rate", "印花税率", "仅卖出 · 小数", "如 0.0005", true],
+  ["commission_rate", "佣金费率", "普通股 · 买卖双向 · 小数", "如 0.00025", true],
+  ["minimum_commission", "最低佣金（元）", "普通股 · 每笔委托", "如 5", false],
+  ["transfer_fee_rate", "过户费率", "普通股 · 买卖双向 · 小数", "如 0.00001", true],
+  ["stamp_tax_rate", "印花税率", "普通股 · 仅卖出 · 小数", "如 0.0005", true],
+  ["etf_commission_rate", "ETF 佣金费率", "场内 ETF · 买卖双向 · 小数", "如 0.00025", true],
+  ["etf_minimum_commission", "ETF 最低佣金（元）", "场内 ETF · 每笔委托", "如 5", false],
 ];
 
-const EMPTY_FEE: FeeRule = { commission_rate: "", minimum_commission: "", transfer_fee_rate: "", stamp_tax_rate: "" };
+const EMPTY_FEE: FeeRule = {
+  commission_rate: "",
+  minimum_commission: "",
+  transfer_fee_rate: "",
+  stamp_tax_rate: "",
+  etf_commission_rate: "",
+  etf_minimum_commission: "",
+};
 const SAMPLE_AMOUNTS = [10000, 50000, 100000] as const;
 
 export function FeeCard({ rule, onSaved, unitId }: { rule: FeeRule | undefined; onSaved: () => void; unitId?: string }) {
@@ -342,6 +351,7 @@ export function FeeCard({ rule, onSaved, unitId }: { rule: FeeRule | undefined; 
   useUnsavedGuard(dirty, "A 股交易费用", () => setDraft(base));
   const valid = FEE_FIELDS.every(([k]) => DEC.test(draft[k].trim()));
   const estimate = useMemo(() => estimateFee(sampleYuan, draft), [sampleYuan, draft]);
+  const etfEstimate = useMemo(() => estimateEtfFee(sampleYuan, draft), [sampleYuan, draft]);
 
   return (
     <div className="mx-auto flex w-full max-w-4xl min-w-0 flex-col gap-4">
@@ -413,10 +423,14 @@ export function FeeCard({ rule, onSaved, unitId }: { rule: FeeRule | undefined; 
             })}
           </div>
 
+          <p className="rounded-lg border border-border-soft bg-inset/50 px-3.5 py-2 text-2xs text-muted-foreground">
+            场内 ETF 固定免收印花税与过户费，买卖双向按同一原单累计成交金额适用上方 ETF 佣金费率与 ETF 最低佣金（分笔部分成交不重复计收最低佣金）。
+          </p>
+
           <ErrorBanner error={save.error} />
 
           <div className="flex items-center justify-end gap-2 border-t border-border-soft pt-3">
-            {!valid && dirty && <span className="mr-auto text-2xs text-body">四项均需填写非负十进制数</span>}
+            {!valid && dirty && <span className="mr-auto text-2xs text-body">六项均需填写非负十进制数</span>}
             <Button variant="ghost" disabled={!dirty || save.pending} onClick={() => setDraft(base)}>
               还原
             </Button>
@@ -462,57 +476,107 @@ export function FeeCard({ rule, onSaved, unitId }: { rule: FeeRule | undefined; 
             </ToggleGroup>
           }
         />
-        {estimate ? (
-          <div className="grid grid-cols-1 divide-y divide-border-soft sm:grid-cols-2 sm:divide-x sm:divide-y-0">
-            <div className="flex flex-col gap-2.5 p-4">
-              <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-buy-fg">
-                  <i aria-hidden className="size-1.5 rounded-full bg-buy" />
-                  买入 {sampleYuan.toLocaleString("zh-CN")} 元
-                </span>
-                <span className="font-mono text-sm font-semibold text-foreground">{estimate.buyTotal} 元</span>
+        {estimate && etfEstimate ? (
+          <div className="divide-y divide-border-soft">
+            <div className="grid grid-cols-1 divide-y divide-border-soft sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+              <div className="flex flex-col gap-2.5 p-4">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-buy-fg">
+                    <i aria-hidden className="size-1.5 rounded-full bg-buy" />
+                    普通股买入 {sampleYuan.toLocaleString("zh-CN")} 元
+                  </span>
+                  <span className="font-mono text-sm font-semibold text-foreground">{estimate.buyTotal} 元</span>
+                </div>
+                <dl className="flex flex-col gap-1 text-2xs text-muted-foreground">
+                  <div className="flex justify-between">
+                    <dt className="text-faint">佣金{estimate.buyMinApplied ? "（触发最低佣金）" : ""}</dt>
+                    <dd className="font-mono text-body">{estimate.buyCommission} 元</dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-faint">过户费</dt>
+                    <dd className="font-mono text-body">{estimate.transferFee} 元</dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-faint">印花税</dt>
+                    <dd className="font-mono text-faint">0.00 元</dd>
+                  </div>
+                </dl>
               </div>
-              <dl className="flex flex-col gap-1 text-2xs text-muted-foreground">
-                <div className="flex justify-between">
-                  <dt className="text-faint">佣金{estimate.buyMinApplied ? "（触发最低佣金）" : ""}</dt>
-                  <dd className="font-mono text-body">{estimate.buyCommission} 元</dd>
+              <div className="flex flex-col gap-2.5 p-4">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-sell-fg">
+                    <i aria-hidden className="size-1.5 rounded-full bg-sell" />
+                    普通股卖出 {sampleYuan.toLocaleString("zh-CN")} 元
+                  </span>
+                  <span className="font-mono text-sm font-semibold text-foreground">{estimate.sellTotal} 元</span>
                 </div>
-                <div className="flex justify-between">
-                  <dt className="text-faint">过户费</dt>
-                  <dd className="font-mono text-body">{estimate.transferFee} 元</dd>
-                </div>
-                <div className="flex justify-between">
-                  <dt className="text-faint">印花税</dt>
-                  <dd className="font-mono text-faint">0.00 元</dd>
-                </div>
-              </dl>
+                <dl className="flex flex-col gap-1 text-2xs text-muted-foreground">
+                  <div className="flex justify-between">
+                    <dt className="text-faint">佣金{estimate.buyMinApplied ? "（触发最低佣金）" : ""}</dt>
+                    <dd className="font-mono text-body">{estimate.buyCommission} 元</dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-faint">过户费</dt>
+                    <dd className="font-mono text-body">{estimate.transferFee} 元</dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-faint">印花税</dt>
+                    <dd className="font-mono text-body">{estimate.stampTax} 元</dd>
+                  </div>
+                </dl>
+              </div>
             </div>
-            <div className="flex flex-col gap-2.5 p-4">
-              <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-sell-fg">
-                  <i aria-hidden className="size-1.5 rounded-full bg-sell" />
-                  卖出 {sampleYuan.toLocaleString("zh-CN")} 元
-                </span>
-                <span className="font-mono text-sm font-semibold text-foreground">{estimate.sellTotal} 元</span>
+            <div className="grid grid-cols-1 divide-y divide-border-soft bg-inset/25 sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+              <div className="flex flex-col gap-2.5 p-4">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-buy-fg">
+                    <i aria-hidden className="size-1.5 rounded-full bg-buy" />
+                    场内 ETF 买入 {sampleYuan.toLocaleString("zh-CN")} 元
+                  </span>
+                  <span className="font-mono text-sm font-semibold text-foreground">{etfEstimate.buyTotal} 元</span>
+                </div>
+                <dl className="flex flex-col gap-1 text-2xs text-muted-foreground">
+                  <div className="flex justify-between">
+                    <dt className="text-faint">ETF 佣金{etfEstimate.minApplied ? "（触发最低佣金）" : ""}</dt>
+                    <dd className="font-mono text-body">{etfEstimate.commission} 元</dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-faint">过户费（免收）</dt>
+                    <dd className="font-mono text-faint">0.00 元</dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-faint">印花税（免收）</dt>
+                    <dd className="font-mono text-faint">0.00 元</dd>
+                  </div>
+                </dl>
               </div>
-              <dl className="flex flex-col gap-1 text-2xs text-muted-foreground">
-                <div className="flex justify-between">
-                  <dt className="text-faint">佣金{estimate.buyMinApplied ? "（触发最低佣金）" : ""}</dt>
-                  <dd className="font-mono text-body">{estimate.buyCommission} 元</dd>
+              <div className="flex flex-col gap-2.5 p-4">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-sell-fg">
+                    <i aria-hidden className="size-1.5 rounded-full bg-sell" />
+                    场内 ETF 卖出 {sampleYuan.toLocaleString("zh-CN")} 元
+                  </span>
+                  <span className="font-mono text-sm font-semibold text-foreground">{etfEstimate.sellTotal} 元</span>
                 </div>
-                <div className="flex justify-between">
-                  <dt className="text-faint">过户费</dt>
-                  <dd className="font-mono text-body">{estimate.transferFee} 元</dd>
-                </div>
-                <div className="flex justify-between">
-                  <dt className="text-faint">印花税</dt>
-                  <dd className="font-mono text-body">{estimate.stampTax} 元</dd>
-                </div>
-              </dl>
+                <dl className="flex flex-col gap-1 text-2xs text-muted-foreground">
+                  <div className="flex justify-between">
+                    <dt className="text-faint">ETF 佣金{etfEstimate.minApplied ? "（触发最低佣金）" : ""}</dt>
+                    <dd className="font-mono text-body">{etfEstimate.commission} 元</dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-faint">过户费（免收）</dt>
+                    <dd className="font-mono text-faint">0.00 元</dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-faint">印花税（免收）</dt>
+                    <dd className="font-mono text-faint">0.00 元</dd>
+                  </div>
+                </dl>
+              </div>
             </div>
           </div>
         ) : (
-          <p className="px-4 py-5 text-center text-2xs text-faint">补全四项有效费率后即可查看单笔买卖费用试算</p>
+          <p className="px-4 py-5 text-center text-2xs text-faint">补全六项有效费率后即可查看单笔买卖费用试算</p>
         )}
       </Card>
     </div>

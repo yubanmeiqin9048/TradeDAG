@@ -653,6 +653,8 @@ describe("GraphEditor 试运行交互", () => {
         minimum_commission: "5",
         transfer_fee_rate: "0.00001",
         stamp_tax_rate: "0.0005",
+        etf_commission_rate: "0.00025",
+        etf_minimum_commission: "5",
       },
       generated_at: "2026-11-20T09:36:00+08:00",
       main_node_id: "n-sec",

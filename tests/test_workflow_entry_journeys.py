@@ -907,6 +907,8 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path, monkeypatch:
                 "minimum_commission": "5",
                 "transfer_fee_rate": "0",
                 "stamp_tax_rate": "0.001",
+                "etf_commission_rate": "0.00025",
+                "etf_minimum_commission": "5",
             },
         )
         unit = s.call(
@@ -1310,6 +1312,8 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(
                 "minimum_commission": "5",
                 "transfer_fee_rate": "0",
                 "stamp_tax_rate": "0.001",
+                "etf_commission_rate": "0.00025",
+                "etf_minimum_commission": "5",
             },
         )
         unit = s.call("POST", "units", {"environment": "live", "name": "汇合单元", "max_holdings": 3})["unit_id"]
@@ -1594,6 +1598,8 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
                 "minimum_commission": "5",
                 "transfer_fee_rate": "0",
                 "stamp_tax_rate": "0.001",
+                "etf_commission_rate": "0.00025",
+                "etf_minimum_commission": "5",
             },
         )
         unit = s.call(

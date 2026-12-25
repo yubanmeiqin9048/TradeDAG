@@ -238,9 +238,11 @@ def _seed_sim_holding(
         Decimal(unit["fee_rule"]["minimum_commission"]),
         Decimal(unit["fee_rule"]["transfer_fee_rate"]),
         Decimal(unit["fee_rule"]["stamp_tax_rate"]),
+        Decimal(unit["fee_rule"]["etf_commission_rate"]),
+        Decimal(unit["fee_rule"]["etf_minimum_commission"]),
     )
     amount = price * shares
-    fee = ledger.cumulative_fee(fee_rule, "buy", amount)
+    fee = ledger.cumulative_fee(fee_rule, "buy", amount, sec)
     p = Plan(
         plan_id=uuid4().hex,
         batch_id=uuid4().hex,

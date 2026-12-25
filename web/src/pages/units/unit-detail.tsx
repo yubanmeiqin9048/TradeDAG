@@ -14,7 +14,7 @@ import {
 import { useMemo, useState } from "react";
 
 import { ACCOUNT_TOPICS, RESOURCE_TOPICS, queryKeys } from "@/api/queries";
-import { api, type ReservationStatus, type Unit, type UnitConfig, type UnitConfigInput } from "@/api/resources";
+import { api, type FeeRule, type ReservationStatus, type Unit, type UnitConfig, type UnitConfigInput } from "@/api/resources";
 import { EnvironmentPill } from "@/components/environment-pill";
 import { SecurityLabel, securityText } from "@/components/security-label";
 import { CountBadge } from "@/components/ui/count-badge";
@@ -50,7 +50,15 @@ import { Toggle } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { useAction } from "@/hooks/use-command";
 import { useVisibleOnce } from "@/hooks/use-visible-once";
-import { CENT_DEC, compareDecimal, isPositiveDecimal, subtractDecimal, sumDecimal } from "@/lib/decimal";
+import {
+  CENT_DEC,
+  DEC,
+  DEFAULT_SIMULATION_FEE,
+  compareDecimal,
+  isPositiveDecimal,
+  subtractDecimal,
+  sumDecimal,
+} from "@/lib/decimal";
 import { decimal, shares, yuan } from "@/lib/format";
 import type { Tone } from "@/lib/labels";
 import { refetchAll, workbenchQueryOptions } from "@/lib/query";
@@ -96,7 +104,7 @@ export function UnitConfigDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg">
+      <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
@@ -118,6 +126,15 @@ export function UnitConfigDialog({
     </Dialog>
   );
 }
+
+const SIM_CREATE_FEE_FIELDS: [keyof FeeRule, string, string][] = [
+  ["commission_rate", "普通股佣金费率", "如 0.00025"],
+  ["minimum_commission", "普通股最低佣金（元）", "如 5"],
+  ["transfer_fee_rate", "普通股过户费率", "如 0.00001"],
+  ["stamp_tax_rate", "普通股印花税率（仅卖出）", "如 0.0005"],
+  ["etf_commission_rate", "ETF 佣金费率", "如 0.00025"],
+  ["etf_minimum_commission", "ETF 最低佣金（元）", "如 5"],
+];
 
 function ConfigForm({
   copyFrom,
@@ -144,20 +161,27 @@ function ConfigForm({
   const [maxPctText, setMaxPctText] = useState(initialPctText);
   const [environment, setEnvironment] = useState<Unit["environment"] | "">("");
   const [cash, setCash] = useState("1000000");
+  const [feeDraft, setFeeDraft] = useState<FeeRule>(DEFAULT_SIMULATION_FEE);
+  const showCreateSimFee = !initial && !copyFrom && environment === "simulated";
+  const feeValid = !showCreateSimFee || SIM_CREATE_FEE_FIELDS.every(([k]) => DEC.test(feeDraft[k].trim()));
   const save = useAction(async (config: UnitConfigInput) => {
     if (action) return action(config);
     if (!environment) return;
     const target = { name: config.name, environment, ...(environment === "simulated" && { initial_cash: cash }) };
     if (copyFrom) return api.copyUnit(copyFrom.unit_id, target);
-    return api.createUnit({ ...config, ...target });
+    const feeRule = showCreateSimFee
+      ? (Object.fromEntries(SIM_CREATE_FEE_FIELDS.map(([k]) => [k, feeDraft[k].trim()])) as FeeRule)
+      : undefined;
+    return api.createUnit({ ...config, ...target, ...(feeRule ? { fee_rule: feeRule } : {}) });
   });
-  const ready = !!initial || environment === "live" || (environment === "simulated" && CENT_DEC.test(cash));
+  const ready =
+    !!initial || environment === "live" || (environment === "simulated" && CENT_DEC.test(cash) && feeValid);
   const maxN = Number(max);
   const trimmedPct = maxPctText.trim();
   const parsedPct = trimmedPct === "" ? null : Number(trimmedPct);
   const pctValid = parsedPct === null || (Number.isFinite(parsedPct) && parsedPct > 0 && parsedPct <= 100);
   const normalizedPct = parsedPct === null ? null : String(Number((parsedPct / 100).toFixed(4)));
-  const valid = name.trim() !== "" && Number.isInteger(maxN) && maxN >= 1 && pctValid;
+  const valid = name.trim() !== "" && Number.isInteger(maxN) && maxN >= 1 && pctValid && feeValid;
   const initialNormalizedPct =
     initial?.max_single_position_pct != null ? String(Number(initial.max_single_position_pct)) : null;
   const dirty =
@@ -193,6 +217,33 @@ function ConfigForm({
         <Field label="初始资金（元）">
           <Input inputMode="decimal" value={cash} onChange={(e) => setCash(e.target.value)} />
         </Field>
+      )}
+      {showCreateSimFee && (
+        <div className="flex flex-col gap-2.5 rounded-lg border border-border-soft bg-inset/40 p-3">
+          <div className="flex flex-col gap-0.5">
+            <span className="text-xs font-medium text-foreground">虚拟单元初始费用规则</span>
+            <p className="text-2xs text-faint">
+              场内 ETF 固定免收印花税与过户费，按原单累计成交金额适用 ETF 佣金费率与 ETF 最低佣金。
+            </p>
+          </div>
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            {SIM_CREATE_FEE_FIELDS.map(([k, label, placeholder]) => {
+              const fieldOk = DEC.test(feeDraft[k].trim());
+              return (
+                <Field key={k} label={label}>
+                  <Input
+                    inputMode="decimal"
+                    value={feeDraft[k]}
+                    placeholder={placeholder}
+                    aria-invalid={!fieldOk || undefined}
+                    className="font-mono"
+                    onChange={(e) => setFeeDraft({ ...feeDraft, [k]: e.target.value })}
+                  />
+                </Field>
+              );
+            })}
+          </div>
+        </div>
       )}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_112px]">
         <Field label="单元名称">

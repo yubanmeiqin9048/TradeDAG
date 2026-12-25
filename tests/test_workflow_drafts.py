@@ -79,16 +79,16 @@ def _snapshot_files(directory: Path) -> dict[str, bytes]:
     }
 
 
-def test_schema_version_is_21_and_v20_database_is_refused_untouched(tmp_path: Path) -> None:
-    assert SCHEMA_VERSION == 21
+def test_schema_version_is_22_and_v21_database_is_refused_untouched(tmp_path: Path) -> None:
+    assert SCHEMA_VERSION == 22
     db_dir = tmp_path / "wb"
     WorkbenchDatabase.initialize(db_dir)
 
     with sqlite3.connect(db_dir / DATABASE_NAME) as conn:
-        conn.execute("PRAGMA user_version=20")
+        conn.execute("PRAGMA user_version=21")
 
     before = _snapshot_files(db_dir)
-    with pytest.raises(FormatError, match="版本 20"):
+    with pytest.raises(FormatError, match="版本 21"):
         WorkbenchDatabase.open(db_dir)
     assert _snapshot_files(db_dir) == before
 

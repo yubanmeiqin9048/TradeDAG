@@ -38,6 +38,8 @@ const UNIT_SIM: Unit = {
     minimum_commission: "5",
     transfer_fee_rate: "0.00001",
     stamp_tax_rate: "0.0005",
+    etf_commission_rate: "0.00025",
+    etf_minimum_commission: "5",
   },
   cycle_id: "c1",
   submission_paused: false,

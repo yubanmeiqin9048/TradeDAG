@@ -375,7 +375,11 @@ def _match_order(
 
     delta_shares = previous_shares - order.filled_shares
     delta_amount = previous_amount - order.filled_amount
-    new_fee = ledger.cumulative_fee(plan.fee_rule, plan.side, previous_amount) if previous_shares else _ZERO
+    new_fee = (
+        ledger.cumulative_fee(plan.fee_rule, plan.side, previous_amount, plan.position.security)
+        if previous_shares
+        else _ZERO
+    )
     fee_delta = new_fee - previous_fee
 
     if delta_shares == 0:
@@ -745,7 +749,7 @@ def _match_auction_order(
     new_shares = previous_shares + fill_shares
     new_amount = previous_amount + fill_amount
     new_remaining = plan.shares - new_shares
-    new_fee = ledger.cumulative_fee(plan.fee_rule, plan.side, new_amount)
+    new_fee = ledger.cumulative_fee(plan.fee_rule, plan.side, new_amount, plan.position.security)
     fee_delta = new_fee - previous_fee
 
     if new_remaining == 0:

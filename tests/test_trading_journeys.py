@@ -398,6 +398,8 @@ class Scene:
             "minimum_commission": "5",
             "transfer_fee_rate": "0",
             "stamp_tax_rate": "0.001",
+            "etf_commission_rate": "0.00025",
+            "etf_minimum_commission": "5",
         }
         assert self.call("PUT", "account/fee-rule", fee_rule) == fee_rule
         assert self.call("GET", "account/fee-rule") == fee_rule

@@ -18575,6 +18575,17 @@
             ],
             "title": "Max Single Position Pct",
             "description": "可选单股最大仓位比例（0 < pct <= 1，如 0.30 表示 30%）；为空表示不限"
+          },
+          "fee_rule": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FeeRule-Input"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "可选虚拟单元初始费用规则；为空时采用默认模拟费用规则，实盘单元不可指定"
           }
         },
         "additionalProperties": false,
@@ -20136,7 +20147,7 @@
               }
             ],
             "title": "Commission Rate",
-            "description": "买卖双向的佣金费率，按成交金额的比例填写，非负"
+            "description": "普通股票买卖双向的佣金费率，按成交金额的比例填写，非负"
           },
           "minimum_commission": {
             "anyOf": [
@@ -20149,7 +20160,7 @@
               }
             ],
             "title": "Minimum Commission",
-            "description": "每笔委托的最低佣金，单位元，非负"
+            "description": "普通股票每笔委托的最低佣金，单位元，非负"
           },
           "transfer_fee_rate": {
             "anyOf": [
@@ -20162,7 +20173,7 @@
               }
             ],
             "title": "Transfer Fee Rate",
-            "description": "买卖双向的过户费率，按成交金额的比例填写，非负"
+            "description": "普通股票买卖双向的过户费率，按成交金额的比例填写，非负"
           },
           "stamp_tax_rate": {
             "anyOf": [
@@ -20175,7 +20186,33 @@
               }
             ],
             "title": "Stamp Tax Rate",
-            "description": "仅卖出收取的证券交易印花税率，按成交金额的比例填写，非负"
+            "description": "普通股票仅卖出收取的证券交易印花税率，按成交金额的比例填写，非负"
+          },
+          "etf_commission_rate": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Etf Commission Rate",
+            "description": "场内 ETF 买卖双向的佣金费率，按成交金额的比例填写，非负"
+          },
+          "etf_minimum_commission": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Etf Minimum Commission",
+            "description": "场内 ETF 每笔委托的最低佣金，单位元，非负"
           }
         },
         "additionalProperties": false,
@@ -20184,32 +20221,44 @@
           "commission_rate",
           "minimum_commission",
           "transfer_fee_rate",
-          "stamp_tax_rate"
+          "stamp_tax_rate",
+          "etf_commission_rate",
+          "etf_minimum_commission"
         ],
         "title": "FeeRule",
-        "description": "A 股交易费用按同一原单的累计成交金额计算，各项分别四舍五入到分。\n写入时由字段约束拒绝负数和非有限值，计算时不再重验。"
+        "description": "A 股普通股票与场内 ETF 的交易费用按同一原单的累计成交金额计算，各项分别四舍五入到分；\n场内 ETF 固定免征印花税与过户费，按独立的 ETF 佣金费率与 ETF 最低佣金计收。\n写入时由字段约束拒绝负数和非有限值，计算时不再重验。"
       },
       "FeeRule-Output": {
         "properties": {
           "commission_rate": {
             "type": "string",
             "title": "Commission Rate",
-            "description": "买卖双向的佣金费率，按成交金额的比例填写，非负"
+            "description": "普通股票买卖双向的佣金费率，按成交金额的比例填写，非负"
           },
           "minimum_commission": {
             "type": "string",
             "title": "Minimum Commission",
-            "description": "每笔委托的最低佣金，单位元，非负"
+            "description": "普通股票每笔委托的最低佣金，单位元，非负"
           },
           "transfer_fee_rate": {
             "type": "string",
             "title": "Transfer Fee Rate",
-            "description": "买卖双向的过户费率，按成交金额的比例填写，非负"
+            "description": "普通股票买卖双向的过户费率，按成交金额的比例填写，非负"
           },
           "stamp_tax_rate": {
             "type": "string",
             "title": "Stamp Tax Rate",
-            "description": "仅卖出收取的证券交易印花税率，按成交金额的比例填写，非负"
+            "description": "普通股票仅卖出收取的证券交易印花税率，按成交金额的比例填写，非负"
+          },
+          "etf_commission_rate": {
+            "type": "string",
+            "title": "Etf Commission Rate",
+            "description": "场内 ETF 买卖双向的佣金费率，按成交金额的比例填写，非负"
+          },
+          "etf_minimum_commission": {
+            "type": "string",
+            "title": "Etf Minimum Commission",
+            "description": "场内 ETF 每笔委托的最低佣金，单位元，非负"
           }
         },
         "additionalProperties": false,
@@ -20218,10 +20267,12 @@
           "commission_rate",
           "minimum_commission",
           "transfer_fee_rate",
-          "stamp_tax_rate"
+          "stamp_tax_rate",
+          "etf_commission_rate",
+          "etf_minimum_commission"
         ],
         "title": "FeeRule",
-        "description": "A 股交易费用按同一原单的累计成交金额计算，各项分别四舍五入到分。\n写入时由字段约束拒绝负数和非有限值，计算时不再重验。"
+        "description": "A 股普通股票与场内 ETF 的交易费用按同一原单的累计成交金额计算，各项分别四舍五入到分；\n场内 ETF 固定免征印花税与过户费，按独立的 ETF 佣金费率与 ETF 最低佣金计收。\n写入时由字段约束拒绝负数和非有限值，计算时不再重验。"
       },
       "FieldCatalogGroups": {
         "properties": {

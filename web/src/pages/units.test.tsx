@@ -17,6 +17,8 @@ const FEE: FeeRule = {
   minimum_commission: "5",
   transfer_fee_rate: "0.00001",
   stamp_tax_rate: "0.0005",
+  etf_commission_rate: "0.00025",
+  etf_minimum_commission: "5",
 };
 
 const SNAPSHOT: AccountSnapshot = {
@@ -130,10 +132,13 @@ it("虚拟单元独立设置费用、限制冻结资金并按周期查询流水�
   expect(await screen.findByText(/减少 300\.00 元/)).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "修改费率" }));
-  fireEvent.change(await screen.findByLabelText(/最低佣金（元）/), { target: { value: "8" } });
+  fireEvent.change(await screen.findByLabelText(/^最低佣金（元）/), { target: { value: "8" } });
+  fireEvent.change(screen.getByLabelText(/^ETF 佣金费率/), { target: { value: "0.0001" } });
+  fireEvent.change(screen.getByLabelText(/^ETF 最低佣金（元）/), { target: { value: "0.5" } });
   fireEvent.click(screen.getByRole("button", { name: "保存 A 股交易费用" }));
   await waitFor(() => expect(writes).toHaveLength(2));
   expect(await screen.findByText(/最低 8\.00 元/)).toBeInTheDocument();
+  expect(await screen.findByText(/ETF 佣金 0\.01%（最低 0\.50 元/)).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "重置周期" }));
   fireEvent.change(await screen.findByLabelText("新周期初始资金（元）"), { target: { value: "700" } });
@@ -141,7 +146,7 @@ it("虚拟单元独立设置费用、限制冻结资金并按周期查询流水�
   fireEvent.click(await screen.findByRole("button", { name: "恢复模拟提交" }));
   await waitFor(() => expect(writes).toEqual([
     ["sim/adjustments", { cycle_id: "first", amount: "-300" }],
-    ["sim/fee-rule", { ...FEE, minimum_commission: "8" }],
+    ["sim/fee-rule", { ...FEE, minimum_commission: "8", etf_commission_rate: "0.0001", etf_minimum_commission: "0.5" }],
     ["sim/reset", { cycle_id: "first", initial_cash: "700" }],
     ["sim/resume", { cycle_id: "second" }],
   ]));
@@ -318,16 +323,16 @@ it("工作台中只有打开交易费率页才读取费率，再次打开时补�
   await screen.findByText("实测可用现金");
   expect(fee).not.toHaveBeenCalled();
   view.rerender(<UnitsPage embedded tab="fee-rule" />);
-  expect(await screen.findByLabelText(/佣金费率/)).toHaveValue(FEE.commission_rate);
+  expect(await screen.findByLabelText(/^佣金费率/)).toHaveValue(FEE.commission_rate);
   expect(fee).toHaveBeenCalledTimes(1);
   view.rerender(<UnitsPage embedded />);
   fee.mockResolvedValue({ ...FEE, minimum_commission: "6" });
   view.rerender(<UnitsPage embedded tab="fee-rule" />);
-  await waitFor(() => expect(screen.getByLabelText(/最低佣金（元）/)).toHaveValue("6"));
+  await waitFor(() => expect(screen.getByLabelText(/^最低佣金（元）/)).toHaveValue("6"));
   expect(fee).toHaveBeenCalledTimes(2);
 });
 
-it("A 股交易费用说明四项口径、展示精确试算并按新字段保存", async () => {
+it("A 股交易费用说明六项口径、提示场内 ETF 免收印花税与过户费、展示精确试算并按新字段保存", async () => {
   let current = FEE;
   const sent: FeeRule[] = [];
   vi.stubGlobal(
@@ -350,29 +355,32 @@ it("A 股交易费用说明四项口径、展示精确试算并按新字段保�
 
   render(<UnitsPage embedded tab="fee-rule" />);
 
-  await screen.findByLabelText(/佣金费率/);
+  await screen.findByLabelText(/^佣金费率/);
   expect(screen.getByRole("heading", { name: "A 股交易费用" })).toBeInTheDocument();
   expect(screen.getByText(/对本账户所有实盘交易单元生效/)).toBeInTheDocument();
-  expect(screen.getByText("每笔委托")).toBeInTheDocument();
-  expect(screen.getByText(/仅卖出/)).toBeInTheDocument();
-  expect(screen.getAllByText(/买卖双向/)).toHaveLength(2);
+  expect(screen.getByText(/场内 ETF.*免收印花税与过户费/)).toBeInTheDocument();
 
   expect(screen.getByText("13.00 元")).toBeInTheDocument();
   expect(screen.getByText("38.00 元")).toBeInTheDocument();
+  expect(screen.getAllByText("12.50 元").length).toBeGreaterThanOrEqual(1);
   fireEvent.click(screen.getByRole("button", { name: "1 万元" }));
   expect(screen.getByText("5.10 元")).toBeInTheDocument();
   expect(screen.getByText("10.10 元")).toBeInTheDocument();
 
-  const commission = screen.getByLabelText(/佣金费率/);
+  const commission = screen.getByLabelText(/^佣金费率/);
   expect(commission).toHaveAttribute("placeholder", "如 0.00025");
-  expect(screen.getByLabelText(/最低佣金（元）/)).toHaveAttribute("placeholder", "如 5");
-  expect(screen.getByLabelText(/过户费率/)).toHaveAttribute("placeholder", "如 0.00001");
-  expect(screen.getByLabelText(/印花税率/)).toHaveAttribute("placeholder", "如 0.0005");
+  expect(screen.getByLabelText(/^最低佣金（元）/)).toHaveAttribute("placeholder", "如 5");
+  expect(screen.getByLabelText(/^过户费率/)).toHaveAttribute("placeholder", "如 0.00001");
+  expect(screen.getByLabelText(/^印花税率/)).toHaveAttribute("placeholder", "如 0.0005");
+  expect(screen.getByLabelText(/^ETF 佣金费率/)).toHaveValue("0.00025");
+  expect(screen.getByLabelText(/^ETF 最低佣金（元）/)).toHaveValue("5");
 
   fireEvent.change(commission, { target: { value: "0.0003" } });
-  fireEvent.change(screen.getByLabelText(/最低佣金（元）/), { target: { value: "6" } });
-  fireEvent.change(screen.getByLabelText(/过户费率/), { target: { value: "0.00002" } });
-  fireEvent.change(screen.getByLabelText(/印花税率/), { target: { value: "0.0006" } });
+  fireEvent.change(screen.getByLabelText(/^最低佣金（元）/), { target: { value: "6" } });
+  fireEvent.change(screen.getByLabelText(/^过户费率/), { target: { value: "0.00002" } });
+  fireEvent.change(screen.getByLabelText(/^印花税率/), { target: { value: "0.0006" } });
+  fireEvent.change(screen.getByLabelText(/^ETF 佣金费率/), { target: { value: "0.0001" } });
+  fireEvent.change(screen.getByLabelText(/^ETF 最低佣金（元）/), { target: { value: "0.5" } });
   fireEvent.click(screen.getByRole("button", { name: "保存 A 股交易费用" }));
 
   await waitFor(() =>
@@ -382,9 +390,78 @@ it("A 股交易费用说明四项口径、展示精确试算并按新字段保�
         minimum_commission: "6",
         transfer_fee_rate: "0.00002",
         stamp_tax_rate: "0.0006",
+        etf_commission_rate: "0.0001",
+        etf_minimum_commission: "0.5",
       },
     ]),
   );
+});
+
+it("新建虚拟交易单元弹窗预填默认费用并支持独立提交 ETF 佣金费率与最低佣金", async () => {
+  const units: Unit[] = [];
+  const createdPayloads: unknown[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, options?: RequestInit) => {
+      const path = new URL(input, "http://localhost").pathname;
+      if (path.endsWith("/units") && (options?.method ?? "GET") === "GET") {
+        return Response.json({ items: units, total: units.length, refreshed_at: NOW });
+      }
+      if (path.endsWith("/units") && options?.method === "POST") {
+        const body = JSON.parse(options.body as string);
+        createdPayloads.push(body);
+        const created: Unit = {
+          ...VIRTUAL,
+          unit_id: "sim-created-1",
+          config: {
+            name: body.name,
+            max_holdings: body.max_holdings,
+            max_single_position_pct: body.max_single_position_pct ?? null,
+          },
+          cash: body.initial_cash ?? "1000000",
+          fee_rule: body.fee_rule,
+        };
+        units.push(created);
+        return Response.json(created);
+      }
+      if (path.includes("/account")) return Response.json({ code: "not_found", message: "无账户" }, { status: 404 });
+      return Response.json({ items: [], total: 0, refreshed_at: NOW });
+    }),
+  );
+
+  render(<UnitsPage embedded />);
+  fireEvent.click(await screen.findByRole("button", { name: "新建" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  fireEvent.click(dialog.getByRole("radio", { name: /虚拟/ }));
+  expect(dialog.getByText(/场内 ETF.*免收印花税与过户费/)).toBeInTheDocument();
+  expect(dialog.getByLabelText(/^ETF 佣金费率/)).toHaveValue("0.00025");
+  expect(dialog.getByLabelText(/^ETF 最低佣金（元）/)).toHaveValue("5");
+
+  fireEvent.change(dialog.getByLabelText("单元名称"), { target: { value: "ETF 轮动模拟" } });
+  fireEvent.change(dialog.getByLabelText(/^ETF 佣金费率/), { target: { value: "0.0001" } });
+  fireEvent.change(dialog.getByLabelText(/^ETF 最低佣金（元）/), { target: { value: "0.2" } });
+  fireEvent.click(dialog.getByRole("button", { name: "创建单元" }));
+
+  await waitFor(() =>
+    expect(createdPayloads).toEqual([
+      {
+        name: "ETF 轮动模拟",
+        environment: "simulated",
+        initial_cash: "1000000",
+        max_holdings: 5,
+        max_single_position_pct: null,
+        fee_rule: {
+          commission_rate: "0.00025",
+          minimum_commission: "5",
+          transfer_fee_rate: "0.00001",
+          stamp_tax_rate: "0.0005",
+          etf_commission_rate: "0.0001",
+          etf_minimum_commission: "0.2",
+        },
+      },
+    ]),
+  );
+  expect(await screen.findByRole("heading", { name: "ETF 轮动模拟" })).toBeInTheDocument();
 });
 
 it("通过 Dialog 新建与修改交易单元，并通过 ConfirmDialog 归档且支持显示已归档单元", async () => {
