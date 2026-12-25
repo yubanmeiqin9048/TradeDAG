@@ -8,7 +8,7 @@ from datetime import timedelta
 from decimal import Decimal
 from uuid import uuid4
 
-from contracts.common import BEIJING, PositionKey, Problem, Rejected, Security
+from contracts.common import BEIJING, PositionKey, Problem, Rejected, Security, is_etf_security
 from contracts.ledger import (
     AccountSnapshot,
     ExternalAllocation,
@@ -47,6 +47,19 @@ def split_integer(total: int, weights: dict[str, int]) -> dict[str, int]:
     for key in ranked[: total - sum(result.values())]:
         result[key] += 1
     return result
+
+
+def _deduct_external_lots(lots: tuple[ExternalLotRecord, ...], shares: int) -> list[ExternalLotDeduction]:
+    deductions: list[ExternalLotDeduction] = []
+    remaining = shares
+    for external_lot in lots:
+        take = min(remaining, external_lot.shares)
+        if take:
+            deductions.append(ExternalLotDeduction(external_lot.lot_id, take))
+        remaining -= take
+        if not remaining:
+            break
+    return deductions
 
 
 class ExternalSettlement(Settlement):
@@ -213,32 +226,68 @@ class ExternalSettlement(Settlement):
             )
             new_external_lot = ExternalLotRecord(identity, security, fill.fill_date, fill.quantity)
         else:
-            available: dict[str, int] = {}
+            is_etf = is_etf_security(security)
+            mature_available: dict[str, int] = {}
+            same_day_available: dict[str, int] = {}
             for uid in units:
-                quantity = sum(
-                    lot.remaining_shares
-                    for lot in self.lots(tx, (uid,))
-                    if lot.position.security == security and lot.trading_date < fill.fill_date
+                unit_lots = [lot for lot in self.lots(tx, (uid,)) if lot.position.security == security]
+                mature_qty = sum(lot.remaining_shares for lot in unit_lots if lot.trading_date < fill.fill_date)
+                same_day_qty = (
+                    sum(lot.remaining_shares for lot in unit_lots if lot.trading_date == fill.fill_date)
+                    if is_etf
+                    else 0
                 )
                 reserved = sum(r.shares for r in reservations if r.position == PositionKey(uid, security))
-                available[uid] = max(0, quantity - reserved)
-            external_lots = self.store.list_external_lots_for_consumption(tx, security, fill.fill_date, mature=True)
-            own = min(fill.quantity, sum(lot.shares for lot in external_lots))
-            if fill.quantity - own > sum(available.values()):
+                mature_unreserved = max(0, mature_qty - reserved)
+                total_unreserved = max(0, mature_qty + same_day_qty - reserved)
+                mature_available[uid] = mature_unreserved
+                same_day_available[uid] = total_unreserved - mature_unreserved
+            mature_external_lots = self.store.list_external_lots_for_consumption(
+                tx, security, fill.fill_date, mature=True
+            )
+            same_day_external_lots = (
+                tuple(
+                    lot
+                    for lot in self.store.list_external_lots_for_consumption(tx, security, fill.fill_date, mature=False)
+                    if lot.bought == fill.fill_date
+                )
+                if is_etf
+                else ()
+            )
+            remaining_need = fill.quantity
+            own_mature = min(remaining_need, sum(lot.shares for lot in mature_external_lots))
+            remaining_need -= own_mature
+            unit_mature_total = sum(mature_available.values())
+            if remaining_need <= unit_mature_total:
+                unit_mature_take = split_integer(remaining_need, mature_available)
+                remaining_need = 0
+            else:
+                unit_mature_take = dict(mature_available)
+                remaining_need -= unit_mature_total
+            own_same_day = 0
+            unit_same_day_take: dict[str, int] = {}
+            if remaining_need > 0 and is_etf:
+                own_same_day = min(remaining_need, sum(lot.shares for lot in same_day_external_lots))
+                remaining_need -= own_same_day
+                if remaining_need > 0:
+                    if remaining_need > sum(same_day_available.values()):
+                        raise Rejected(Problem("insufficient_assets", "人工卖出不能挪用预占或成交日不可卖份额"))
+                    unit_same_day_take = split_integer(remaining_need, same_day_available)
+                    remaining_need = 0
+            if remaining_need > 0:
                 raise Rejected(Problem("insufficient_assets", "人工卖出不能挪用预占或成交日不可卖份额"))
-            quantities = {"": own, **split_integer(fill.quantity - own, available)}
+            quantities = {
+                "": own_mature + own_same_day,
+                **{uid: unit_mature_take.get(uid, 0) + unit_same_day_take.get(uid, 0) for uid in units},
+            }
             amounts = split_integer(int(fill.amount / CENT), quantities)
             fees = split_integer(int(fee / CENT), quantities)
             allocations = tuple(
                 ExternalAllocation(uid, q, amounts[uid] * CENT, fees[uid] * CENT, (amounts[uid] - fees[uid]) * CENT)
                 for uid, q in quantities.items()
             )
-            remaining = own
-            for external_lot in external_lots:
-                take = min(remaining, external_lot.shares)
-                if take:
-                    external_lot_deductions.append(ExternalLotDeduction(external_lot.lot_id, take))
-                remaining -= take
+            external_lot_deductions.extend(_deduct_external_lots(mature_external_lots, own_mature))
+            external_lot_deductions.extend(_deduct_external_lots(same_day_external_lots, own_same_day))
             for uid, q in quantities.items():
                 if uid and q:
                     pos_key = PositionKey(uid, security)
@@ -251,7 +300,9 @@ class ExternalSettlement(Settlement):
                         security=security,
                         shares=pre_shares,
                     )
-                    _, consumptions = self._plan_lot_consumptions(tx, pos_key, q, fill.fill_date)
+                    _, consumptions = self._plan_lot_consumptions(
+                        tx, pos_key, q, fill.fill_date, allow_same_day_etf=True
+                    )
                     unit_lot_consumptions.extend(consumptions)
         unit_cash_updates: list[tuple[str, Decimal]] = []
         new_external_cash: Decimal | None = None

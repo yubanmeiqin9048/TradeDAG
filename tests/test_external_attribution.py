@@ -4,8 +4,10 @@ from decimal import Decimal as D
 
 import pytest
 
-from contracts.common import Rejected, Security
-from contracts.ledger import AccountHolding, ExternalFill, ExternalOrderRef
+from contracts.common import PositionKey, Rejected, Security
+from contracts.execution import Fill
+from contracts.ledger import AccountHolding, AccountSnapshot, ExternalFill, ExternalOrderRef, Reservation
+from contracts.workbench import AllocateLot
 from storage.portfolio import PortfolioStore
 from tests.test_ledger import (
     CONFIG,
@@ -177,3 +179,141 @@ def test_manual_fills_cash_delta_computes_cumulative_rule_fees_without_mutating_
         portfolio_store = PortfolioStore()
         assert portfolio_store.get_external_order_fee_state(tx, buy_a.reference) is None
         assert portfolio_store.get_external_order_fee_state(tx, sell.reference) is None
+
+
+def test_manual_etf_sell_consumes_unassigned_mature_then_same_day_fifo_offline(desk) -> None:
+    ledger, _account, db, _facts = desk
+    etf = Security("SH", "513050")
+    ledger.set_fee_rule(RULE)
+    snapshot = AccountSnapshot("s-etf", NOW, D(10000), (AccountHolding(etf, 100, 100),), D(0), 0)
+    buy_same_day = ExternalFill(
+        ExternalOrderRef("test", NOW.date(), "etf-buy"),
+        NOW.date(),
+        "f-buy",
+        etf,
+        "buy",
+        200,
+        D(240),
+        NOW,
+    )
+    sell_same_day = ExternalFill(
+        ExternalOrderRef("test", NOW.date(), "etf-sell"),
+        NOW.date(),
+        "f-sell",
+        etf,
+        "sell",
+        250,
+        D(325),
+        NOW,
+    )
+    store = PortfolioStore()
+    with db.write() as tx:
+        ledger.establish_external_baseline(tx, snapshot)
+        ledger.apply_external_fill(tx, buy_same_day)
+        allocations = ledger.apply_external_fill(tx, sell_same_day)
+        assert allocations == (next(a for a in allocations if a.unit_id == ""),)
+        assert allocations[0].shares == 250
+        assert allocations[0].calculated_fee == D(5)
+        assert allocations[0].cash_delta == D(320)
+        assert store.list_external_lots_for_consumption(tx, etf, NOW.date(), mature=True) == ()
+        remaining = store.list_external_lots_for_consumption(tx, etf, NOW.date(), mature=False)
+        assert len(remaining) == 1
+        assert remaining[0].bought == NOW.date()
+        assert remaining[0].shares == 50
+
+
+def test_manual_etf_sell_prioritizes_mature_lots_then_same_day_respecting_reservations(desk) -> None:
+    ledger, account, db, facts = desk
+    etf = Security("SH", "513050")
+    ledger.set_fee_rule(RULE)
+    facts.snapshot = AccountSnapshot("s-etf-u", NOW, D(20000), (AccountHolding(etf, 100, 100),), D(0), 0)
+    a = ledger.create_unit(replace(CONFIG, name="甲")).unit_id
+    b = ledger.create_unit(replace(CONFIG, name="乙")).unit_id
+    allocate(
+        account,
+        a,
+        cash=5000,
+        lots=(AllocateLot(security=etf, shares=100, amount=D(100), fee=D(5), bought=date(2026, 11, 20)),),
+    )
+    allocate(account, b, cash=5000)
+    store = PortfolioStore()
+    a_buy1 = replace(plan(a, "buy", shares=100, fee="5", stock=etf), plan_id="p-a1", limit_price=D("1.200"))
+    a_buy2 = replace(plan(a, "buy", shares=100, fee="5", stock=etf), plan_id="p-a2", limit_price=D("1.300"))
+    b_buy = replace(plan(b, "buy", shares=200, fee="5", stock=etf), plan_id="p-b1", limit_price=D("1.250"))
+    b_sell_reserved = replace(plan(b, "sell", shares=100, fee="5", stock=etf), plan_id="p-bs", limit_price=D("1.300"))
+    ext_buy = ExternalFill(
+        ExternalOrderRef("test", NOW.date(), "ext-etf-buy"),
+        NOW.date(),
+        "fb-ext",
+        etf,
+        "buy",
+        100,
+        D(120),
+        NOW,
+    )
+    ext_sell = ExternalFill(
+        ExternalOrderRef("test", NOW.date(), "ext-etf-sell"),
+        NOW.date(),
+        "fs-ext",
+        etf,
+        "sell",
+        350,
+        D(455),
+        NOW,
+    )
+    with db.write() as tx:
+        ledger.reserve(tx, "o-a1", a_buy1, account.account_resources(tx))
+        ledger.apply_fill(tx, a_buy1, Fill("fa1", "o-a1", "ea1", NOW.date(), 100, D(120)), 0, D(0))
+        ledger.reserve(tx, "o-a2", a_buy2, account.account_resources(tx))
+        ledger.apply_fill(tx, a_buy2, Fill("fa2", "o-a2", "ea2", NOW.date(), 100, D(130)), 0, D(0))
+        ledger.reserve(tx, "o-b1", b_buy, account.account_resources(tx))
+        ledger.apply_fill(tx, b_buy, Fill("fb1", "o-b1", "eb1", NOW.date(), 200, D(250)), 0, D(0))
+        store.create_reservation(
+            tx,
+            Reservation("r-bs", "o-bs", PositionKey(b, etf), D(0), 100, "active"),
+            b_sell_reserved,
+        )
+        ledger.apply_external_fill(tx, ext_buy)
+        allocations = {item.unit_id: item.shares for item in ledger.apply_external_fill(tx, ext_sell)}
+        assert allocations == {"": 100, a: 200, b: 50}
+        a_lots = [item for item in ledger.lots(tx, (a,)) if item.position.security == etf]
+        assert len(a_lots) == 1
+        assert a_lots[0].fill_id == "fa2"
+        assert a_lots[0].remaining_shares == 100
+        b_lots = [item for item in ledger.lots(tx, (b,)) if item.position.security == etf]
+        assert len(b_lots) == 1
+        assert b_lots[0].remaining_shares == 150
+
+
+def test_manual_ordinary_stock_same_day_sell_stays_rejected(desk) -> None:
+    ledger, _account, db, _facts = desk
+    ledger.set_fee_rule(RULE)
+    snapshot = AccountSnapshot("s-stk", NOW, D(10000), (), D(0), 0)
+    buy_today = ExternalFill(
+        ExternalOrderRef("test", NOW.date(), "stk-buy"),
+        NOW.date(),
+        "f-stk-buy",
+        STOCK,
+        "buy",
+        200,
+        D(2000),
+        NOW,
+    )
+    sell_today = ExternalFill(
+        ExternalOrderRef("test", NOW.date(), "stk-sell"),
+        NOW.date(),
+        "f-stk-sell",
+        STOCK,
+        "sell",
+        100,
+        D(1000),
+        NOW,
+    )
+    with db.write() as tx:
+        ledger.establish_external_baseline(tx, snapshot)
+        ledger.apply_external_fill(tx, buy_today)
+    with pytest.raises(Rejected, match="不可卖"), db.write() as tx:
+        ledger.apply_external_fill(tx, sell_today)
+    with db.read() as tx:
+        remaining = PortfolioStore().list_external_lots_for_consumption(tx, STOCK, NOW.date(), mature=False)
+        assert [item.shares for item in remaining] == [200]
