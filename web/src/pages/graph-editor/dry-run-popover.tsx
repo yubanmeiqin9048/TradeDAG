@@ -174,7 +174,7 @@ export function DryRunControl({
             <span className="text-xs font-semibold text-foreground">试运行设置</span>
             <div className="flex items-center gap-1">
               {hasActiveSession && <Badge tone="live">连续会话</Badge>}
-              <Badge tone={hasUnsavedChanges ? "warn" : "mute"}>
+              <Badge tone={hasUnsavedChanges ? "draft" : "mute"}>
                 {hasUnsavedChanges ? "基于当前草稿" : "基于正式修订"}
               </Badge>
             </div>

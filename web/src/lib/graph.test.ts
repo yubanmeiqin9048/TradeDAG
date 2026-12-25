@@ -12,10 +12,19 @@ import {
   extractRunBranches,
   fieldRefOperand,
   formulaOperand,
+  hasNodeCollisions,
   insertNodeOnEdge,
   insertableKindsForEdge,
+  isRouteSpecialExitVisible,
+  nodeHeight,
   nodePorts,
+  nodeWidth,
   reachableNodes,
+  reconnectEdge,
+  resolveNodeCollisions,
+  ROUTE_INCOMPUTABLE_PORT_ID,
+  ROUTE_NODE_W,
+  ROUTE_OTHER_PORT_ID,
   type DraftNode,
   type Edge,
   type Graph,
@@ -199,8 +208,17 @@ describe("工作流图端口、连线与布局纯逻辑", () => {
     expect(sellMinY).toBeGreaterThan(buyMaxY);
     expect(byId.get("sell-trg")!.y).toBe(byId.get("sell")!.y);
     expect(byId.get("sell")!.x).toBeLessThan(byId.get("buy")!.x);
-    expect(byId.get("s1")!.x - byId.get("pos")!.x).toBe(304);
-    expect(byId.get("sell")!.x - byId.get("s1")!.x).toBe(336);
+    expect(byId.get("s1")!.x - byId.get("pos")!.x).toBe(328);
+    expect(byId.get("sell")!.x - byId.get("s1")!.x).toBe(368);
+
+    const measured = new Map([
+      ["pos", { width: 260, height: 110 }],
+      ["s1", { width: 296, height: 220 }],
+    ]);
+    const laidWithMeasured = autoLayoutGraph(g, measured);
+    const measuredById = new Map(laidWithMeasured.nodes.map((n) => [n.node_id, n]));
+    expect(measuredById.get("s1")!.x - measuredById.get("pos")!.x).toBe(352);
+    expect(measuredById.get("sell")!.x - measuredById.get("s1")!.x).toBe(384);
   });
 
   it("extractRunBranches 按数据边拆分多分支并优先排列买卖终点链路", () => {
@@ -391,5 +409,116 @@ describe("工作流图端口、连线与布局纯逻辑", () => {
     expect(clonedSecond.config).toMatchObject({
       fields: [{ value: { source_node_id: cloned.newIds[0] } }, { value: { source_node_id: "outside" } }],
     });
+  });
+
+  it("resolveNodeCollisions 保序消解密集多分支节点碰撞并联动对齐水平泳道，零命中隐藏出口不虚撑卡高", () => {
+    const rawCfg = defaultConfig("route", "independent");
+    if (rawCfg.kind !== "route") throw new Error("expected route config");
+    const routeCfg = rawCfg;
+    expect(nodeWidth({ config: routeCfg })).toBe(ROUTE_NODE_W);
+    expect(
+      isRouteSpecialExitVisible(routeCfg, "r0", [], ROUTE_OTHER_PORT_ID, { otherActive: false }),
+    ).toBe(false);
+    expect(
+      isRouteSpecialExitVisible(routeCfg, "r0", [], ROUTE_OTHER_PORT_ID, { otherActive: true }),
+    ).toBe(true);
+    expect(
+      isRouteSpecialExitVisible(routeCfg, "r0", [], ROUTE_INCOMPUTABLE_PORT_ID, {
+        incomputableActive: false,
+      }),
+    ).toBe(false);
+    expect(
+      isRouteSpecialExitVisible(routeCfg, "r0", [], ROUTE_INCOMPUTABLE_PORT_ID, {
+        incomputableActive: true,
+      }),
+    ).toBe(true);
+    expect(
+      nodeHeight({ node_id: "r0", config: routeCfg }, [], {
+        editable: false,
+        routeActivity: { otherActive: false, incomputableActive: false },
+      }),
+    ).toBeLessThan(
+      nodeHeight({ node_id: "r0", config: routeCfg }, [], {
+        editable: false,
+        routeActivity: { otherActive: true, incomputableActive: true },
+      }),
+    );
+
+    const crampedNodes: DraftNode[] = [
+      { ...node("calc", defaultConfig("compute")), x: 80, y: 80 },
+      { ...node("r-main", routeCfg), x: 300, y: 80 },
+      ...[0, 1, 2, 3, 4].map((idx) => ({
+        ...node(`sort-${idx}`, defaultConfig("sort")),
+        x: 560,
+        y: 80 + idx * 84,
+      })),
+      ...[0, 1, 2, 3, 4].map((idx) => ({
+        ...node(`board-${idx}`, defaultConfig("route")),
+        x: 800,
+        y: 80 + idx * 84,
+      })),
+      { ...node("buy-top", defaultConfig("trade", "buy")), x: 1056, y: 80 },
+      { ...node("watch-bot", defaultConfig("route")), x: 1056, y: 80 + 4 * 84 },
+    ];
+    const crampedEdges: Edge[] = [
+      edge("calc", "r-main"),
+      ...[0, 1, 2, 3, 4].flatMap((idx) => [
+        edge("r-main", `sort-${idx}`, "data", "rule-1", "in"),
+        edge(`sort-${idx}`, `board-${idx}`),
+      ]),
+      edge("board-0", "buy-top", "data", "rule-1", "in"),
+      edge("board-4", "watch-bot", "data", "rule-1", "in"),
+    ];
+
+    const measured = new Map<string, { width: number; height: number }>(
+      crampedNodes.map((n) => [
+        n.node_id,
+        {
+          width: nodeWidth(n),
+          height: n.config.kind === "route" ? 136 : 96,
+        },
+      ]),
+    );
+
+    expect(hasNodeCollisions(crampedNodes, measured, { edges: crampedEdges })).toBe(true);
+    const resolved = resolveNodeCollisions(crampedNodes, measured, { edges: crampedEdges });
+    const afterNodes = crampedNodes.map((n) => ({ ...n, ...(resolved.get(n.node_id) ?? {}) }));
+    expect(hasNodeCollisions(afterNodes, measured, { edges: crampedEdges })).toBe(false);
+
+    for (let idx = 0; idx < 4; idx += 1) {
+      expect(resolved.get(`board-${idx}`)!.y).toBeLessThan(resolved.get(`board-${idx + 1}`)!.y);
+    }
+    expect(resolved.get("watch-bot")!.y).toBe(resolved.get("board-4")!.y);
+  });
+
+  it("reconnectEdge 支持在单输入上限端口换绑上游连线并阻止成环", () => {
+    const g: Graph = {
+      nodes: [
+        node("s1", { kind: "source", plugin_id: "niulai", strategy_id: "s1" }),
+        node("s2", { kind: "source", plugin_id: "niulai", strategy_id: "s2" }),
+        node("tk", { kind: "take", count: 3 }),
+      ],
+      edges: [edge("s1", "tk", "data", "out", "in")],
+    };
+    const oldId = g.edges[0]!.edge_id;
+    const ok = reconnectEdge(g, oldId, {
+      from: "s2",
+      fromPort: "out",
+      to: "tk",
+      toPort: "in",
+    });
+    expect(ok.ok).toBe(true);
+    if (ok.ok) {
+      expect(ok.graph.edges).toHaveLength(1);
+      expect(ok.edge.source_node_id).toBe("s2");
+    }
+
+    const cycle = reconnectEdge(g, oldId, {
+      from: "tk",
+      fromPort: "out",
+      to: "tk",
+      toPort: "in",
+    });
+    expect(cycle.ok).toBe(false);
   });
 });

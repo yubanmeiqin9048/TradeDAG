@@ -88,9 +88,12 @@ import {
   insertNodeOnEdge,
   insertableKindsForEdge,
   newId,
+  nodeHeight,
+  nodeWidth,
   placeBranchChild,
   placeNewNode,
   reachableNodes,
+  reconnectEdge,
   removeAnnotation,
   removeEdge,
   removeNodes,
@@ -113,7 +116,6 @@ import {
   connectedRuleImpact,
   removeRouteRule,
   renameRouteRule,
-  reorderRouteRules,
 } from "@/lib/route-rules";
 import { cn } from "@/lib/utils";
 
@@ -254,20 +256,7 @@ export function GraphEditor({
   /** 顶部状态横幅（如全局暂停或归档提示）。 */
   banners?: ReactNode;
 }) {
-  const base = useMemo(() => {
-    const g = toDraft(revision);
-    const dx = Math.min(0, ...g.nodes.map((n) => n.x));
-    const dy = Math.min(0, ...g.nodes.map((n) => n.y));
-    if (!dx && !dy) return g;
-    return {
-      ...g,
-      nodes: g.nodes.map((n) => ({
-        ...n,
-        x: n.x - dx + (dx ? 24 : 0),
-        y: n.y - dy + (dy ? 24 : 0),
-      })),
-    };
-  }, [revision]);
+  const base = useMemo(() => toDraft(revision), [revision]);
 
   const [graph, setGraph] = useState(base);
   const [past, setPast] = useState<Graph[]>([]);
@@ -632,7 +621,8 @@ export function GraphEditor({
 
   const handleAutoLayout = () => {
     if (graph.nodes.length === 0) return;
-    const next = autoLayoutGraph(graph);
+    const measuredSizes = canvasRef.current?.getMeasuredSizes();
+    const next = autoLayoutGraph(graph, measuredSizes);
     if (JSON.stringify(next) === json) return;
     pushHistory(graph);
     setGraph(next);
@@ -768,11 +758,12 @@ export function GraphEditor({
 
   const copyEntry = (node: DraftNode) => {
     if (node.config.kind !== "trigger") return;
+    const h = canvasRef.current?.getMeasuredSizes().get(node.node_id)?.height ?? nodeHeight(node, graph.edges);
     const copy = {
       ...node,
       node_id: newId("n"),
       x: node.x + 24,
-      y: node.y + NODE_H + 20,
+      y: node.y + h + 24,
       config: { ...node.config, name: `${node.config.name} 副本` },
     };
     const starts = graph.edges
@@ -809,11 +800,16 @@ export function GraphEditor({
     clip.pasteCount += 1;
 
     const anchor = pasteAnchorWorld(canvasRef.current, targetWorld);
+    const measured = canvasRef.current?.getMeasuredSizes();
 
     const minX = Math.min(...clip.nodes.map((n) => n.x));
-    const maxX = Math.max(...clip.nodes.map((n) => n.x + NODE_W));
+    const maxX = Math.max(
+      ...clip.nodes.map((n) => n.x + (measured?.get(n.node_id)?.width ?? nodeWidth(n))),
+    );
     const minY = Math.min(...clip.nodes.map((n) => n.y));
-    const maxY = Math.max(...clip.nodes.map((n) => n.y + NODE_H));
+    const maxY = Math.max(
+      ...clip.nodes.map((n) => n.y + (measured?.get(n.node_id)?.height ?? nodeHeight(n, clip.edges))),
+    );
     const boxCenterX = (minX + maxX) / 2;
     const boxCenterY = (minY + maxY) / 2;
 
@@ -841,9 +837,12 @@ export function GraphEditor({
     const current = graphRef.current;
     const picked = current.nodes.filter((n) => ids.includes(n.node_id));
     if (!picked.length) return;
+    const measured = canvasRef.current?.getMeasuredSizes();
     const minY = Math.min(...picked.map((n) => n.y));
-    const maxY = Math.max(...picked.map((n) => n.y));
-    const dy = maxY - minY + 88;
+    const maxBottom = Math.max(
+      ...picked.map((n) => n.y + (measured?.get(n.node_id)?.height ?? nodeHeight(n, current.edges))),
+    );
+    const dy = Math.round((maxBottom - minY + 32) / 8) * 8;
     const { graph: next, newIds } = cloneSubgraph(current, ids, { dx: 0, dy });
     update(next);
     setSel(normalizeNodeSelection(newIds));
@@ -862,9 +861,12 @@ export function GraphEditor({
     const ids = downstreamNodes(current, nodeId);
     if (!ids.length) return;
     const picked = current.nodes.filter((n) => ids.includes(n.node_id));
+    const measured = canvasRef.current?.getMeasuredSizes();
     const minY = Math.min(...picked.map((n) => n.y));
-    const maxY = Math.max(...picked.map((n) => n.y));
-    const dy = maxY - minY + 88;
+    const maxBottom = Math.max(
+      ...picked.map((n) => n.y + (measured?.get(n.node_id)?.height ?? nodeHeight(n, current.edges))),
+    );
+    const dy = Math.round((maxBottom - minY + 32) / 8) * 8;
     const { graph: next, newIds } = cloneSubgraph(current, ids, { dx: 0, dy }, { connectParentsOf: nodeId });
     update(next);
     setSel(normalizeNodeSelection(newIds));
@@ -1013,13 +1015,46 @@ export function GraphEditor({
     setSel({ node: nodeId, portId });
   };
 
-  const handleReorderRouteRules = (nodeId: string, fromIndex: number, toIndex: number) => {
-    const target = graph.nodes.find((n) => n.node_id === nodeId);
-    if (!target || target.config.kind !== "route") return;
-    const nextConfig = reorderRouteRules(target.config, fromIndex, toIndex);
-    if (nextConfig !== target.config) {
-      putNode(nodeId, { config: nextConfig });
+  const handleReconnectEdge = (
+    oldEdgeId: string,
+    nextConn: { from: string; fromPort: string; to: string; toPort: string },
+  ) => {
+    const cur = graphRef.current;
+    const commitReconnect = (resolvedTargetPort: string) => {
+      const res = reconnectEdge(graphRef.current, oldEdgeId, {
+        ...nextConn,
+        toPort: resolvedTargetPort,
+      });
+      if (!res.ok) {
+        toast.error("无法重连端口", res.reason);
+        return;
+      }
+      update(res.graph);
+      setSel({ edge: res.edge.edge_id });
+    };
+
+    if (!nextConn.toPort) {
+      const srcNode = cur.nodes.find((n) => n.node_id === nextConn.from);
+      const tgtNode = cur.nodes.find((n) => n.node_id === nextConn.to);
+      const srcPort = srcNode ? findPort(srcNode.config, nextConn.fromPort) : undefined;
+      const withoutOld = { edges: cur.edges.filter((e) => e.edge_id !== oldEdgeId) };
+      if (tgtNode && srcPort) {
+        const available = compatibleInputPorts(withoutOld, tgtNode, srcPort);
+        if (available.length > 1) {
+          setPendingPortChoice({
+            targetLabel: nodeDisplayTitle(tgtNode, kindName),
+            ports: available,
+            onPick: (portId) => commitReconnect(portId),
+          });
+          return;
+        }
+        if (available.length === 1) {
+          commitReconnect(available[0]!.port_id);
+          return;
+        }
+      }
     }
+    commitReconnect(nextConn.toPort);
   };
 
   const handleRenameRouteRule = (nodeId: string, portId: string, name: string) => {
@@ -1347,27 +1382,38 @@ export function GraphEditor({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex min-h-[48px] flex-none flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border bg-card px-3 py-1.5 sm:px-4">
+      <header
+        className={cn(
+          "flex min-h-[48px] flex-none flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border bg-card px-3 py-1.5 sm:px-4",
+          studioNav && "lg:h-12 lg:flex-nowrap lg:justify-between lg:gap-x-2 lg:py-0",
+        )}
+      >
         {studioNav?.left ? (
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 shrink items-center gap-1.5 overflow-hidden">
             {studioNav.left}
             {!readOnly && hasUnsavedChanges && (
               <>
-                <Badge tone="warn">未发布</Badge>
+                <Badge tone="draft" className="shrink-0">
+                  未发布
+                </Badge>
                 {draftState === "saving" ? (
-                  <span className="hidden text-2xs text-faint 2xl:inline">暂存中…</span>
+                  <span className="hidden shrink-0 text-2xs text-faint 2xl:inline">暂存中…</span>
                 ) : hasServerDraft ? (
-                  <span className="hidden text-2xs text-faint 2xl:inline">草稿已暂存</span>
+                  <span className="hidden shrink-0 text-2xs text-faint 2xl:inline">草稿已暂存</span>
                 ) : null}
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={discardingDraft}
-                  onClick={() => void discardDraft()}
-                  className="h-7 px-2 text-2xs text-muted-foreground hover:text-fail-fg"
-                >
-                  放弃草稿
-                </Button>
+                <Tip content="放弃当前未发布草稿，恢复为最近正式修订">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label="放弃草稿"
+                    disabled={discardingDraft}
+                    onClick={() => void discardDraft()}
+                    className="h-7 shrink-0 px-1.5 text-2xs text-muted-foreground hover:text-fail-fg 2xl:px-2"
+                  >
+                    <span className="hidden 2xl:inline">放弃草稿</span>
+                    <span className="2xl:hidden">放弃</span>
+                  </Button>
+                </Tip>
               </>
             )}
           </div>
@@ -1387,7 +1433,7 @@ export function GraphEditor({
               </Tip>
               {hasUnsavedChanges && (
                 <>
-                  <Badge tone="warn">未保存</Badge>
+                  <Badge tone="draft">未保存</Badge>
                   {draftState === "saving" ? (
                     <span className="text-2xs text-faint">暂存中…</span>
                   ) : hasServerDraft ? (
@@ -1409,12 +1455,18 @@ export function GraphEditor({
         )}
 
         {studioNav?.center && (
-          <div className="mx-auto flex flex-none items-center">{studioNav.center}</div>
+          <div className="mx-auto flex shrink-0 items-center lg:mx-1">{studioNav.center}</div>
         )}
 
-        <div className={cn("flex flex-wrap items-center gap-1.5", !studioNav?.center && "ml-auto")}>
+        <div
+          className={cn(
+            "flex shrink-0 flex-wrap items-center gap-1 2xl:gap-1.5",
+            studioNav && "lg:flex-nowrap",
+            !studioNav?.center && "ml-auto",
+          )}
+        >
           {!readOnly && (
-            <div className="flex flex-none items-center gap-0.5 border-r border-border-soft pr-1.5">
+            <div className="flex flex-none items-center gap-0.5 border-r border-border-soft pr-1">
               <Tip content="撤销（Ctrl+Z）">
                 <Button
                   size="icon"
@@ -1441,8 +1493,10 @@ export function GraphEditor({
                 <Button
                   size="sm"
                   variant="ghost"
+                  aria-label="自动排版"
                   disabled={graph.nodes.length === 0}
                   onClick={handleAutoLayout}
+                  className="size-7 px-0 2xl:w-auto 2xl:px-2.5"
                 >
                   <LayoutGrid />
                   <span className="hidden 2xl:inline">自动排版</span>
@@ -1513,10 +1567,12 @@ export function GraphEditor({
           )}
 
           {!readOnly && (
-            <EntryImpactPopover
-              load={structuralDirty && issues.length === 0 ? preview : undefined}
-              savedEntries={!dirty ? savedImpact : undefined}
-            />
+            <span className={cn("inline-flex", studioNav && "hidden 2xl:inline-flex")}>
+              <EntryImpactPopover
+                load={structuralDirty && issues.length === 0 ? preview : undefined}
+                savedEntries={!dirty ? savedImpact : undefined}
+              />
+            </span>
           )}
 
           {studioNav?.rightBefore}
@@ -1580,7 +1636,7 @@ export function GraphEditor({
                   <ul className="mt-3 flex flex-col gap-1.5 text-2xs text-body">
                     <li>• 按 <kbd className="rounded border bg-inset px-1 font-mono">/</kbd> 或双击画布空白处快捷搜索添加节点</li>
                     <li>• <strong>双击任意节点</strong>打开三栏调试视窗（输入 | 配置 | 输出）</li>
-                    <li>• 从输出端口拖到空白处可就地新建并连接下游节点</li>
+                    <li>• 从输出端口拖到空白处可就地新建并连接下游节点；拖动已有连线端点可换绑端口</li>
                     <li>• 悬停连线中点可插入节点或删除连线；<kbd className="rounded border bg-inset px-1 font-mono">Ctrl+S</kbd> 发布新修订</li>
                   </ul>
                 </PopoverContent>
@@ -1590,13 +1646,21 @@ export function GraphEditor({
                 <Button
                   size="sm"
                   variant="primary"
+                  aria-label={studioNav ? "发布新修订" : "保存为新修订"}
                   disabled={!canSave}
                   pending={save.pending}
                   pendingText="发布中…"
                   onClick={() => void runSave()}
                 >
                   {!save.pending && <Save />}
-                  {studioNav ? "发布新修订" : "保存为新修订"}
+                  {studioNav ? (
+                    <>
+                      <span className="hidden xl:inline">发布新修订</span>
+                      <span className="xl:hidden">发布</span>
+                    </>
+                  ) : (
+                    "保存为新修订"
+                  )}
                 </Button>
               </Tip>
             </>
@@ -1612,6 +1676,7 @@ export function GraphEditor({
         <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
           <Canvas
             ref={canvasRef}
+            fitKey={wf.workflow_id}
             graph={graph}
             kindName={kindName}
             summary={summary}
@@ -1622,13 +1687,104 @@ export function GraphEditor({
             triggerOverlay={triggerOverlay}
             formulas={catalog.formulas}
             editable={!readOnly}
+            topLeftPanel={
+              !readOnly ? (
+                <QuickNodePalette
+                  open={menu === "add"}
+                  onOpenChange={(open) => setMenu(open ? "add" : null)}
+                  nodeTypes={nodeTypes}
+                  onAddNode={(kind) => addNode(kind)}
+                  onAddAnnotation={(kind) => addAnnotation(kind)}
+                />
+              ) : undefined
+            }
+            topCenterPanel={
+              selectedIds.length > 1 && !readOnly ? (
+                <div className="flex max-w-[calc(100vw-32px)] flex-wrap items-center justify-center gap-1 rounded-lg border border-border bg-card/95 px-2.5 py-1 shadow-control backdrop-blur-xs">
+                  <span className="px-1 text-2xs font-medium text-foreground">
+                    已选 {selectedIds.length} 个节点
+                  </span>
+                  <span className="h-3.5 w-px bg-border-soft" aria-hidden />
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-6 px-2 text-2xs"
+                    onClick={() => copyNodesToClipboard(selectedIds)}
+                  >
+                    <Copy className="size-3" />
+                    复制
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-6 px-2 text-2xs"
+                    onClick={() => duplicateNodes(selectedIds)}
+                  >
+                    <Copy className="size-3" />
+                    克隆
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-6 px-2 text-2xs hover:text-fail-fg"
+                    onClick={removeSelected}
+                  >
+                    <Trash2 className="size-3" />
+                    删除
+                  </Button>
+                  <button
+                    type="button"
+                    aria-label="取消多选"
+                    className="grid size-6 place-items-center rounded-md text-faint hover:bg-accent hover:text-foreground"
+                    onClick={() => setSel(undefined)}
+                  >
+                    <X className="size-3" />
+                  </button>
+                </div>
+              ) : undefined
+            }
+            bottomLeftPanel={
+              dryRunResult && !dryDrawerExpanded && activeDryReport ? (
+                <div className="flex items-center gap-2 rounded-lg border border-border bg-card/95 px-3 py-1.5 text-xs shadow-popover backdrop-blur-xs">
+                  <Badge
+                    tone={
+                      activeDryReport.status === "succeeded"
+                        ? "ok"
+                        : activeDryReport.status === "partial"
+                          ? "warn"
+                          : "fail"
+                    }
+                  >
+                    试运行
+                  </Badge>
+                  <span className="text-body">
+                    {activeDryReport.entry_name} · {activeDryReport.node_results.length} 步
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    className="h-6 px-2 text-2xs"
+                    onClick={() => setDryDrawerExpanded(true)}
+                  >
+                    展开明细
+                  </Button>
+                  <button
+                    type="button"
+                    aria-label="清除试运行叠加"
+                    onClick={() => setDryRunResult(null)}
+                    className="grid size-5 place-items-center rounded text-faint hover:bg-accent hover:text-foreground"
+                  >
+                    <X className="size-3" />
+                  </button>
+                </div>
+              ) : undefined
+            }
             onDoubleClickNode={(nodeId) => {
               setSel({ node: nodeId });
               if (!readOnly) setDebugModalNodeId(nodeId);
             }}
             onRunToNode={readOnly ? undefined : (nodeId) => void runDryRun(nodeId)}
             onAddRouteRule={readOnly ? undefined : handleAddRouteRule}
-            onReorderRouteRules={readOnly ? undefined : handleReorderRouteRules}
             onRenameRouteRule={readOnly ? undefined : handleRenameRouteRule}
             onUpdateAnnotation={readOnly ? undefined : handleUpdateAnnotation}
             onDeleteAnnotation={readOnly ? undefined : handleDeleteAnnotation}
@@ -1641,6 +1797,7 @@ export function GraphEditor({
             }}
             onMoveNodes={readOnly ? undefined : moveNodes}
             onConnect={readOnly ? undefined : connect}
+            onReconnectEdge={readOnly ? undefined : handleReconnectEdge}
             onDeleteEdge={readOnly ? undefined : handleDeleteEdge}
             onInsertOnEdge={
               readOnly
@@ -1703,93 +1860,6 @@ export function GraphEditor({
             }
             onContextMenu={readOnly ? undefined : setMenu}
           />
-
-          {selectedIds.length > 1 && !readOnly && (
-            <div
-              data-canvas-ui
-              className="absolute top-13 left-1/2 z-20 flex max-w-[calc(100%-24px)] -translate-x-1/2 flex-wrap items-center justify-center gap-1 rounded-lg border border-border bg-card/95 px-2.5 py-1 shadow-control backdrop-blur-xs sm:top-3"
-            >
-              <span className="px-1 text-2xs font-medium text-foreground">
-                已选 {selectedIds.length} 个节点
-              </span>
-              <span className="h-3.5 w-px bg-border-soft" aria-hidden />
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-6 px-2 text-2xs"
-                onClick={() => copyNodesToClipboard(selectedIds)}
-              >
-                <Copy className="size-3" />
-                复制
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-6 px-2 text-2xs"
-                onClick={() => duplicateNodes(selectedIds)}
-              >
-                <Copy className="size-3" />
-                克隆
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-6 px-2 text-2xs hover:text-fail-fg"
-                onClick={removeSelected}
-              >
-                <Trash2 className="size-3" />
-                删除
-              </Button>
-              <button
-                type="button"
-                aria-label="取消多选"
-                className="grid size-6 place-items-center rounded-md text-faint hover:bg-accent hover:text-foreground"
-                onClick={() => setSel(undefined)}
-              >
-                <X className="size-3" />
-              </button>
-            </div>
-          )}
-
-          {!readOnly && (
-            <QuickNodePalette
-              open={menu === "add"}
-              onOpenChange={(open) => setMenu(open ? "add" : null)}
-              nodeTypes={nodeTypes}
-              onAddNode={(kind) => addNode(kind)}
-              onAddAnnotation={(kind) => addAnnotation(kind)}
-            />
-          )}
-
-          {dryRunResult && !dryDrawerExpanded && activeDryReport && (
-            <div
-              data-canvas-ui
-              className="absolute bottom-3 left-3 z-20 flex items-center gap-2 rounded-lg border border-border bg-card/95 px-3 py-1.5 text-xs shadow-popover backdrop-blur-xs"
-            >
-              <Badge tone={activeDryReport.status === "succeeded" ? "ok" : activeDryReport.status === "partial" ? "warn" : "fail"}>
-                试运行
-              </Badge>
-              <span className="text-body">
-                {activeDryReport.entry_name} · {activeDryReport.node_results.length} 步
-              </span>
-              <Button
-                size="sm"
-                variant="secondary"
-                className="h-6 px-2 text-2xs"
-                onClick={() => setDryDrawerExpanded(true)}
-              >
-                展开明细
-              </Button>
-              <button
-                type="button"
-                aria-label="清除试运行叠加"
-                onClick={() => setDryRunResult(null)}
-                className="grid size-5 place-items-center rounded text-faint hover:bg-accent hover:text-foreground"
-              >
-                <X className="size-3" />
-              </button>
-            </div>
-          )}
         </div>
 
         {node && (

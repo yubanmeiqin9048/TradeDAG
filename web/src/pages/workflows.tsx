@@ -1843,7 +1843,6 @@ function EntriesSheetPanel({
   wf,
   entries,
   entryList,
-  focusedEntryId,
   skipEntry,
   onOpenSkip,
   onCloseSkip,
@@ -1862,7 +1861,6 @@ function EntriesSheetPanel({
   wf: Workflow;
   entries: UseQueryResult<Page<EntryOverview>, ApiError>;
   entryList: EntryOverview[];
-  focusedEntryId?: string;
   skipEntry?: EntryOverview;
   onOpenSkip: (entry: EntryOverview) => void;
   onCloseSkip: () => void;
@@ -2033,7 +2031,6 @@ function EntriesSheetPanel({
                       key={entry.entry_id}
                       wf={wf}
                       entry={entry}
-                      focused={focusedEntryId === entry.entry_id}
                       refresh={() => void entries.refetch()}
                       canChangeSubmission={canChangeSubmission}
                       onSubmissionChange={(environment, next) => onSubmissionChange(entry, environment, next)}
@@ -2069,7 +2066,6 @@ function EntriesSheetPanel({
 function EntryRow({
   wf,
   entry,
-  focused = false,
   refresh,
   canChangeSubmission,
   onSubmissionChange,
@@ -2079,7 +2075,6 @@ function EntryRow({
 }: {
   wf: Workflow;
   entry: EntryOverview;
-  focused?: boolean;
   refresh: () => void;
   canChangeSubmission: boolean;
   onSubmissionChange: (environment: TradingEnvironment, next: boolean) => void;
@@ -2087,14 +2082,6 @@ function EntryRow({
   onNavigateRun: (runId: string) => void;
   onRun: (run: Run) => void;
 }) {
-  const sectionRef = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (!focused) return;
-    const el = sectionRef.current;
-    if (el && typeof el.scrollIntoView === "function") {
-      el.scrollIntoView({ block: "nearest", behavior: "smooth" });
-    }
-  }, [focused]);
   const id = wf.workflow_id;
   const action = useAction(api.entryAction);
   const storageKey = `workbench.trigger.${JSON.stringify([id, entry.entry_id])}`;
@@ -2139,13 +2126,8 @@ function EntryRow({
 
   return (
     <section
-      ref={sectionRef}
       aria-label={entry.name}
-      data-focused={focused ? "true" : undefined}
-      className={cn(
-        "px-3.5 py-2.5 transition-colors hover:bg-inset/45",
-        focused && "bg-inset/80 ring-1 ring-inset ring-ring/35",
-      )}
+      className="px-3.5 py-2.5 transition-colors hover:bg-inset/45"
     >
       <Collapsible>
         <div className="flex items-center justify-between gap-2">
@@ -2374,7 +2356,6 @@ function RunSkeleton() {
   );
 }
 
-/** 当前修订：编辑模式下进入图编辑器；运行模式下只读展示当前修订画布与未接入口的节点。 */
 /** 编排视图加载器：取得当前修订与节点类型后直接渲染统一编排画布。 */
 function OrchestrateView({
   wf,
@@ -4021,6 +4002,8 @@ export function RunDetail({
           kindName={kindName}
           formulas={runFormulas}
           editable={false}
+          fitKey={`${run.run_id}:${run.revision_id}`}
+          autoResolveCollisions
           selection={drawerResult ? { node: drawerResult.node_id, portId: drawerPortId } : undefined}
           summary={(id) => nodeSummary(nodes.find((n) => n.node_id === id)!.config, catalog)}
           summaryLines={(id) => nodeSummaryLines(nodes.find((n) => n.node_id === id)!.config, catalog)}
@@ -4031,240 +4014,241 @@ export function RunDetail({
             if (rid) openDrawerFor(rid, s && "node" in s ? s.portId : undefined);
             else setDrawerState({ mode: "closed" });
           }}
-        />
-        {stockSearchQuery && (
-          <div
-            data-testid="stock-trace-panel"
-            className="pointer-events-auto absolute top-3 left-3 z-20 flex max-h-[calc(100%-24px)] w-[min(436px,calc(100%-24px))] flex-col overflow-hidden rounded-xl border border-border bg-card/96 text-2xs shadow-popover backdrop-blur-xs"
-          >
-            <div className="flex flex-none items-center gap-2 border-b border-border-soft bg-inset/50 px-3.5 py-2">
-              <Search aria-hidden className="size-3 text-muted-foreground" />
-              <span className="truncate font-semibold text-foreground">按股追溯：{stockSearchQuery}</span>
-              {stockTraceQuery.error ? (
-                <Badge tone="warn">读取失败</Badge>
-              ) : activeStockTrace?.detail_state === "pruned" ? (
-                <Badge tone="mute">已清理</Badge>
-              ) : activeStockTrace?.detail_state === "empty" ? (
-                <Badge tone="mute">当轮为空</Badge>
-              ) : activeStockTrace ? (
-                <Badge tone="ok" className="font-mono tabular-nums">
-                  {activeStockTrace.matches.length} 只命中
-                </Badge>
-              ) : null}
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                className="ml-auto h-5 flex-none px-1.5 text-2xs"
-                onClick={() => {
-                  setStockSearchInput("");
-                  setStockSearchQuery("");
-                }}
+          topLeftPanel={
+            stockSearchQuery ? (
+              <div
+                data-testid="stock-trace-panel"
+                className="flex max-h-[min(520px,calc(100dvh-176px))] w-[min(436px,calc(100vw-340px))] flex-col overflow-hidden rounded-xl border border-border bg-card/96 text-2xs shadow-popover backdrop-blur-xs"
               >
-                <X className="size-3" />
-                关闭
-              </Button>
-            </div>
-            <div className="min-h-0 flex-1 divide-y divide-border-soft overflow-y-auto">
-              {(stockTraceQuery.isLoading && !activeStockTrace && !stockTraceQuery.error) && (
-                <div className="space-y-1.5 p-3.5">
-                  <Skeleton className="h-5 w-2/3" />
-                  <Skeleton className="h-14 w-full rounded-lg" />
+                <div className="flex flex-none items-center gap-2 border-b border-border-soft bg-inset/50 px-3.5 py-2">
+                  <Search aria-hidden className="size-3 text-muted-foreground" />
+                  <span className="truncate font-semibold text-foreground">按股追溯：{stockSearchQuery}</span>
+                  {stockTraceQuery.error ? (
+                    <Badge tone="warn">读取失败</Badge>
+                  ) : activeStockTrace?.detail_state === "pruned" ? (
+                    <Badge tone="mute">已清理</Badge>
+                  ) : activeStockTrace?.detail_state === "empty" ? (
+                    <Badge tone="mute">当轮为空</Badge>
+                  ) : activeStockTrace ? (
+                    <Badge tone="ok" className="font-mono tabular-nums">
+                      {activeStockTrace.matches.length} 只命中
+                    </Badge>
+                  ) : null}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="ml-auto h-5 flex-none px-1.5 text-2xs"
+                    onClick={() => {
+                      setStockSearchInput("");
+                      setStockSearchQuery("");
+                    }}
+                  >
+                    <X className="size-3" />
+                    关闭
+                  </Button>
                 </div>
-              )}
-              {stockTraceQuery.error && (
-                <div className="p-3.5">
-                  <Banner tone="fail" variant="inline" role="alert">
-                    读取失败：{stockTraceQuery.error.problem.message}
-                  </Banner>
-                </div>
-              )}
-              {activeStockTrace?.detail_state === "pruned" && (
-                <div className="p-3.5">
-                  <Banner tone="mute" variant="inline">
-                    已清理：该轮次超过保留期限的非交易逐股中间明细已清理；各节点出口计数、集合统计分母及受保护交易依据仍完整保留。
-                  </Banner>
-                </div>
-              )}
-              {activeStockTrace?.detail_state === "empty" && (
-                <div className="p-3.5">
-                  <Banner tone="mute" variant="inline">
-                    当轮为空：本轮次未命中与「{activeStockTrace.query}」匹配的证券记录。
-                  </Banner>
-                </div>
-              )}
-              {activeStockTrace?.matches.map((match: StockTraceMatch) => (
-                <div
-                  key={`${match.security.market}.${match.security.code}`}
-                  className="space-y-2.5 px-3.5 py-3"
-                >
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-xs font-semibold text-foreground">
-                      <SecurityLabel security={match.security} />
-                    </span>
-                    <span className="font-mono text-faint tabular-nums">
-                      经过 {match.visited_node_ids.length} 节点 · {match.hops.length} 条记录
-                    </span>
-                    {match.protected && <Badge tone="ok">受保护交易依据</Badge>}
-                  </div>
-                  {match.hops.length > 0 && (
-                    <ul className="divide-y divide-border-soft/70 overflow-hidden rounded-lg bg-inset/55">
-                      {match.hops.map((hop, idx) => {
-                        const canJump = list.some((r) => r.result_id === hop.result_id);
-                        return (
-                          <li
-                            key={`${hop.result_id}-${hop.port_id ?? "end"}-${idx}`}
-                            className="px-2.5 py-1.5"
-                          >
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              {canJump ? (
-                                <button
-                                  type="button"
-                                  onClick={() => openDrawerFor(hop.result_id, hop.port_id ?? undefined)}
+                <div className="min-h-0 flex-1 divide-y divide-border-soft overflow-y-auto">
+                  {(stockTraceQuery.isLoading && !activeStockTrace && !stockTraceQuery.error) && (
+                    <div className="space-y-1.5 p-3.5">
+                      <Skeleton className="h-5 w-2/3" />
+                      <Skeleton className="h-14 w-full rounded-lg" />
+                    </div>
+                  )}
+                  {stockTraceQuery.error && (
+                    <div className="p-3.5">
+                      <Banner tone="fail" variant="inline" role="alert">
+                        读取失败：{stockTraceQuery.error.problem.message}
+                      </Banner>
+                    </div>
+                  )}
+                  {activeStockTrace?.detail_state === "pruned" && (
+                    <div className="p-3.5">
+                      <Banner tone="mute" variant="inline">
+                        已清理：该轮次超过保留期限的非交易逐股中间明细已清理；各节点出口计数、集合统计分母及受保护交易依据仍完整保留。
+                      </Banner>
+                    </div>
+                  )}
+                  {activeStockTrace?.detail_state === "empty" && (
+                    <div className="p-3.5">
+                      <Banner tone="mute" variant="inline">
+                        当轮为空：本轮次未命中与「{activeStockTrace.query}」匹配的证券记录。
+                      </Banner>
+                    </div>
+                  )}
+                  {activeStockTrace?.matches.map((match: StockTraceMatch) => (
+                    <div
+                      key={`${match.security.market}.${match.security.code}`}
+                      className="space-y-2.5 px-3.5 py-3"
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs font-semibold text-foreground">
+                          <SecurityLabel security={match.security} />
+                        </span>
+                        <span className="font-mono text-faint tabular-nums">
+                          经过 {match.visited_node_ids.length} 节点 · {match.hops.length} 条记录
+                        </span>
+                        {match.protected && <Badge tone="ok">受保护交易依据</Badge>}
+                      </div>
+                      {match.hops.length > 0 && (
+                        <ul className="divide-y divide-border-soft/70 overflow-hidden rounded-lg bg-inset/55">
+                          {match.hops.map((hop, idx) => {
+                            const canJump = list.some((r) => r.result_id === hop.result_id);
+                            return (
+                              <li
+                                key={`${hop.result_id}-${hop.port_id ?? "end"}-${idx}`}
+                                className="px-2.5 py-1.5"
+                              >
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {canJump ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => openDrawerFor(hop.result_id, hop.port_id ?? undefined)}
+                                      className="font-medium text-foreground transition-colors hover:text-primary hover:underline"
+                                    >
+                                      {hop.node_name || kindName(hop.node_kind)}
+                                    </button>
+                                  ) : (
+                                    <span className="font-medium text-foreground">
+                                      {hop.node_name || kindName(hop.node_kind)}
+                                    </span>
+                                  )}
+                                  {hop.port_id && (
+                                    <Badge
+                                      tone={hop.port_id === ROUTE_INCOMPUTABLE_PORT_ID || hop.member_kind === "skipped" ? "warn" : "mute"}
+                                    >
+                                      {outputPortLabel(nodes.find((n) => n.node_id === hop.node_id), hop.port_id)}
+                                    </Badge>
+                                  )}
+                                  {hop.rank != null && <span className="font-mono text-muted-foreground tabular-nums">第 {hop.rank} 名</span>}
+                                  {hop.score != null && <span className="font-mono text-muted-foreground tabular-nums">分 {num(hop.score)}</span>}
+                                  {hop.watchlist_snapshot && (
+                                    <span className="font-mono text-muted-foreground tabular-nums">
+                                      入池价 {hop.watchlist_snapshot.entry_price ?? "不可算"}
+                                      {hop.watchlist_snapshot.entry_rank != null ? ` · 入池第 ${hop.watchlist_snapshot.entry_rank} 名` : ""}
+                                    </span>
+                                  )}
+                                </div>
+                                {hop.order_event && (
+                                  <p className="mt-0.5 font-mono text-muted-foreground tabular-nums">
+                                    委托事件：累计成交 {hop.order_event.cumulative_filled_shares} 股
+                                  </p>
+                                )}
+                                {hop.problem && <p className="mt-0.5 text-warn-fg">{hop.problem.message}</p>}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                      {match.units.length > 0 && (
+                        <div className="divide-y divide-border-soft/70 border-t border-border-soft pt-2">
+                          {match.units.map((unit: UnitTradeTrace) => (
+                            <div key={unit.unit_id} className="space-y-1 py-1.5 first:pt-0 last:pb-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <PeekLink
+                                  target={{ kind: "unit", id: unit.unit_id }}
                                   className="font-medium text-foreground transition-colors hover:text-primary hover:underline"
                                 >
-                                  {hop.node_name || kindName(hop.node_kind)}
-                                </button>
-                              ) : (
-                                <span className="font-medium text-foreground">
-                                  {hop.node_name || kindName(hop.node_kind)}
+                                  {unitLabel(unit.unit_id, catalog)}
+                                </PeekLink>
+                                <EnvironmentPill environment={unit.environment} />
+                                <span className="font-mono text-faint tabular-nums">
+                                  计划 {unit.plans.length} · 原单 {unit.orders.length} · 成交 {unit.fills.length}
                                 </span>
-                              )}
-                              {hop.port_id && (
-                                <Badge
-                                  tone={hop.port_id === ROUTE_INCOMPUTABLE_PORT_ID || hop.member_kind === "skipped" ? "warn" : "mute"}
-                                >
-                                  {outputPortLabel(nodes.find((n) => n.node_id === hop.node_id), hop.port_id)}
-                                </Badge>
-                              )}
-                              {hop.rank != null && <span className="font-mono text-muted-foreground tabular-nums">第 {hop.rank} 名</span>}
-                              {hop.score != null && <span className="font-mono text-muted-foreground tabular-nums">分 {num(hop.score)}</span>}
-                              {hop.watchlist_snapshot && (
-                                <span className="font-mono text-muted-foreground tabular-nums">
-                                  入池价 {hop.watchlist_snapshot.entry_price ?? "不可算"}
-                                  {hop.watchlist_snapshot.entry_rank != null ? ` · 入池第 ${hop.watchlist_snapshot.entry_rank} 名` : ""}
-                                </span>
-                              )}
+                              </div>
+                              {unit.plans.map((plan) => (
+                                <div key={plan.plan_id} className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-body tabular-nums">
+                                  <span>
+                                    {TRADE_ACTION_LABEL[plan.action]} ·{" "}
+                                    <span className={plan.side === "buy" ? "font-semibold text-buy-fg" : "font-semibold text-sell-fg"}>
+                                      {plan.side === "buy" ? "买" : "卖"}
+                                    </span>{" "}
+                                    {plan.shares} 股 @ {plan.limit_price}（{plan.current_shares} → {plan.target_shares}）· {PLAN_OUTCOME[plan.status]}
+                                  </span>
+                                  <PeekLink
+                                    target={{ kind: "plan", id: plan.plan_id }}
+                                    className="inline-flex items-center gap-0.5 text-info-fg hover:underline"
+                                  >
+                                    {shortId(plan.plan_id, "P-")}
+                                    <ArrowUpRight aria-hidden className="size-2.5" />
+                                  </PeekLink>
+                                </div>
+                              ))}
+                              {unit.skips.map((skip) => (
+                                <p key={skip.intent_id} className="text-warn-fg">
+                                  跳过（{skip.node_name}）：{skip.reason}
+                                </p>
+                              ))}
+                              {unit.orders.map((ord) => (
+                                <div key={ord.order_id} className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-muted-foreground tabular-nums">
+                                  <PeekLink
+                                    target={{ kind: "order", id: ord.order_id }}
+                                    className="inline-flex items-center gap-0.5 text-info-fg hover:underline"
+                                  >
+                                    原单 {shortId(ord.order_id, "O-")}
+                                    <ArrowUpRight aria-hidden className="size-2.5" />
+                                  </PeekLink>
+                                  <span>
+                                    · 已成 {ord.filled_shares} 股 · {orderTerminationLabel(ord.termination, ord.filled_shares)}
+                                  </span>
+                                </div>
+                              ))}
+                              {unit.fills.map((fill) => (
+                                <p key={fill.fill_id} className="font-mono text-muted-foreground tabular-nums">
+                                  成交 {fill.shares} 股 · 金额 {fill.amount}
+                                </p>
+                              ))}
                             </div>
-                            {hop.order_event && (
-                              <p className="mt-0.5 font-mono text-muted-foreground tabular-nums">
-                                委托事件：累计成交 {hop.order_event.cumulative_filled_shares} 股
-                              </p>
-                            )}
-                            {hop.problem && <p className="mt-0.5 text-warn-fg">{hop.problem.message}</p>}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                  {match.units.length > 0 && (
-                    <div className="divide-y divide-border-soft/70 border-t border-border-soft pt-2">
-                      {match.units.map((unit: UnitTradeTrace) => (
-                        <div key={unit.unit_id} className="space-y-1 py-1.5 first:pt-0 last:pb-0">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <PeekLink
-                              target={{ kind: "unit", id: unit.unit_id }}
-                              className="font-medium text-foreground transition-colors hover:text-primary hover:underline"
-                            >
-                              {unitLabel(unit.unit_id, catalog)}
-                            </PeekLink>
-                            <EnvironmentPill environment={unit.environment} />
-                            <span className="font-mono text-faint tabular-nums">
-                              计划 {unit.plans.length} · 原单 {unit.orders.length} · 成交 {unit.fills.length}
-                            </span>
-                          </div>
-                          {unit.plans.map((plan) => (
-                            <div key={plan.plan_id} className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-body tabular-nums">
-                              <span>
-                                {TRADE_ACTION_LABEL[plan.action]} ·{" "}
-                                <span className={plan.side === "buy" ? "font-semibold text-buy-fg" : "font-semibold text-sell-fg"}>
-                                  {plan.side === "buy" ? "买" : "卖"}
-                                </span>{" "}
-                                {plan.shares} 股 @ {plan.limit_price}（{plan.current_shares} → {plan.target_shares}）· {PLAN_OUTCOME[plan.status]}
-                              </span>
-                              <PeekLink
-                                target={{ kind: "plan", id: plan.plan_id }}
-                                className="inline-flex items-center gap-0.5 text-info-fg hover:underline"
-                              >
-                                {shortId(plan.plan_id, "P-")}
-                                <ArrowUpRight aria-hidden className="size-2.5" />
-                              </PeekLink>
-                            </div>
-                          ))}
-                          {unit.skips.map((skip) => (
-                            <p key={skip.intent_id} className="text-warn-fg">
-                              跳过（{skip.node_name}）：{skip.reason}
-                            </p>
-                          ))}
-                          {unit.orders.map((ord) => (
-                            <div key={ord.order_id} className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-muted-foreground tabular-nums">
-                              <PeekLink
-                                target={{ kind: "order", id: ord.order_id }}
-                                className="inline-flex items-center gap-0.5 text-info-fg hover:underline"
-                              >
-                                原单 {shortId(ord.order_id, "O-")}
-                                <ArrowUpRight aria-hidden className="size-2.5" />
-                              </PeekLink>
-                              <span>
-                                · 已成 {ord.filled_shares} 股 · {orderTerminationLabel(ord.termination, ord.filled_shares)}
-                              </span>
-                            </div>
-                          ))}
-                          {unit.fills.map((fill) => (
-                            <p key={fill.fill_id} className="font-mono text-muted-foreground tabular-nums">
-                              成交 {fill.shares} 股 · 金额 {fill.amount}
-                            </p>
                           ))}
                         </div>
-                      ))}
+                      )}
+                    </div>
+                  ))}
+                  {activeStockTrace && activeStockTrace.formula_snapshots.length > 0 && (
+                    <div className="bg-inset/35 px-3.5 py-2 text-2xs text-muted-foreground">
+                      <span className="font-medium text-foreground">冻结公式快照：</span>
+                      {activeStockTrace.formula_snapshots.map((snap) => snap.definition.name).join("、")}
                     </div>
                   )}
                 </div>
-              ))}
-              {activeStockTrace && activeStockTrace.formula_snapshots.length > 0 && (
-                <div className="bg-inset/35 px-3.5 py-2 text-2xs text-muted-foreground">
-                  <span className="font-medium text-foreground">冻结公式快照：</span>
-                  {activeStockTrace.formula_snapshots.map((snap) => snap.definition.name).join("、")}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-        {!stockSearchQuery && tracedSubject && (
-          <div className="pointer-events-auto absolute top-3 left-3 z-20 flex items-center gap-2 rounded-lg border border-border-soft bg-card/95 px-2.5 py-1.5 text-2xs shadow-control backdrop-blur-xs">
-            <StatusDot tone="live" />
-            <span className="font-medium text-foreground">
-              实际路径高亮：{securityText(activeTrace?.subject ?? tracedSubject)}
-            </span>
-            {activeTrace && (
-              <span className="font-mono text-muted-foreground tabular-nums">
-                {activeTrace.node_ids.length} 步
-              </span>
-            )}
-            {!drawerResult && activeTrace?.hops[0] && (
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-5 px-1.5 text-2xs text-foreground"
-                onClick={() => openDrawerFor(activeTrace.hops[0]!.result_id, activeTrace.hops[0]!.port_id ?? undefined)}
-              >
-                查看依据
-              </Button>
-            )}
-            <Button
-              size="sm"
-              variant="ghost"
-              className="h-5 px-1.5 text-2xs"
-              onClick={() => {
-                setTracedSubject(undefined);
-                setTraceExpanded(false);
-              }}
-            >
-              <X className="size-3" />
-              清除
-            </Button>
-          </div>
-        )}
+              </div>
+            ) : tracedSubject ? (
+              <div className="flex items-center gap-2 rounded-lg border border-border-soft bg-card/95 px-2.5 py-1.5 text-2xs shadow-control backdrop-blur-xs">
+                <StatusDot tone="live" />
+                <span className="font-medium text-foreground">
+                  实际路径高亮：{securityText(activeTrace?.subject ?? tracedSubject)}
+                </span>
+                {activeTrace && (
+                  <span className="font-mono text-muted-foreground tabular-nums">
+                    {activeTrace.node_ids.length} 步
+                  </span>
+                )}
+                {!drawerResult && activeTrace?.hops[0] && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-5 px-1.5 text-2xs text-foreground"
+                    onClick={() => openDrawerFor(activeTrace.hops[0]!.result_id, activeTrace.hops[0]!.port_id ?? undefined)}
+                  >
+                    查看依据
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-5 px-1.5 text-2xs"
+                  onClick={() => {
+                    setTracedSubject(undefined);
+                    setTraceExpanded(false);
+                  }}
+                >
+                  <X className="size-3" />
+                  清除
+                </Button>
+              </div>
+            ) : undefined
+          }
+        />
       </section>
 
       {drawerOpen && (

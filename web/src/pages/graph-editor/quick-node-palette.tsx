@@ -143,11 +143,7 @@ export function QuickNodePalette({
   };
 
   return (
-    <div
-      data-canvas-ui
-      onPointerDown={(e) => e.stopPropagation()}
-      className="pointer-events-auto absolute top-3 left-3 z-20 flex items-center gap-0.5 rounded-lg border border-border bg-card/95 p-0.5 shadow-control backdrop-blur-xs"
-    >
+    <div className="flex items-center gap-0.5 rounded-lg border border-border bg-card/95 p-0.5 shadow-control backdrop-blur-xs">
       <Popover open={open} onOpenChange={onOpenChange}>
         <PopoverTrigger
           aria-label="添加节点"

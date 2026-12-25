@@ -33,6 +33,24 @@ colors:
   fail-fg: "#b02227"
   fail-surface: "#fdf2f2"
   fail-border: "#f4cfd1"
+  node-trigger-bg: "#eef0fc"
+  node-trigger-fg: "#4b56c0"
+  node-trigger-ring: "#d6daf7"
+  node-fetch-bg: "#eaf5f8"
+  node-fetch-fg: "#0e6f8a"
+  node-fetch-ring: "#cbe6ee"
+  node-compute-bg: "#f4effb"
+  node-compute-fg: "#6e30a8"
+  node-compute-ring: "#dfd0f3"
+  node-route-bg: "#fbf3e6"
+  node-route-fg: "#a34e08"
+  node-route-ring: "#eed8b8"
+  node-order-bg: "#edf2fb"
+  node-order-fg: "#2b50aa"
+  node-order-ring: "#d0ddf3"
+  node-cancel-bg: "#faeff2"
+  node-cancel-fg: "#9f2848"
+  node-cancel-ring: "#efcfd8"
   background: "#f9f9fa"
   sidebar: "#efeff0"
   sidebar-inset: "#e1e1e2"
@@ -83,6 +101,24 @@ colors:
   dark-destructive: "#e5484d"
   dark-fail-surface: "#2c1d22"
   dark-fail-border: "#4f2a31"
+  dark-node-trigger-bg: "#272a44"
+  dark-node-trigger-fg: "#9aa3f8"
+  dark-node-trigger-ring: "#383d66"
+  dark-node-fetch-bg: "#1c2d36"
+  dark-node-fetch-fg: "#67d5e0"
+  dark-node-fetch-ring: "#294552"
+  dark-node-compute-bg: "#2b233c"
+  dark-node-compute-fg: "#caa6f7"
+  dark-node-compute-ring: "#43355e"
+  dark-node-route-bg: "#31271c"
+  dark-node-route-fg: "#e5b567"
+  dark-node-route-ring: "#4c3b27"
+  dark-node-order-bg: "#20293e"
+  dark-node-order-fg: "#8ab4f8"
+  dark-node-order-ring: "#314060"
+  dark-node-cancel-bg: "#312028"
+  dark-node-cancel-fg: "#f291a8"
+  dark-node-cancel-ring: "#4d2f3c"
 typography:
   headline:
     fontFamily: "Geist, PingFang SC, Microsoft YaHei UI, Noto Sans SC, system-ui, sans-serif"
@@ -217,6 +253,7 @@ TradeDAG 采用无色系骨架、微浮内嵌画布与单一克制交互强调�
 - **警示琥珀** (`--warn` / `--warn-fg` / `--warn-surface` / `--warn-border`): 严留给 `commit_unknown` 结果未知、服务受限、触发受阻（`blocked`）、需补证据、待人工确认计划关注（侧栏待确认计数胶囊与总览脉搏胶囊）及常规倒计时，绝不与模拟环境、主动暂停、部分许可或草稿混用；`Badge` 使用极淡琥珀底色 + 细边 + 深琥珀字（无圆点），在静默基线上瞬间可扫读。
 - **危险红** (`--destructive` / `--destructive-foreground` / `--fail-fg` / `--fail-surface` / `--fail-border`): 撤单/取消/归档高危按钮、紧迫倒计时（≤15s）与失败/阻断/拒单态；`Badge` 使用极淡红底 + 细边 + 深红字（无圆点）。
 - **公式语法色** (`--syntax-*`): 仅用于公式编辑器词法高亮。
+- **工作流节点类目低眩光语义色** (`--node-*`): 专用于画布与面板 `KindIcon` 的 6 组温润低饱和矿物色相（触发靛蓝 `--node-trigger-*`、数据获取温润青黛 `--node-fetch-*`、计算与集合鸢尾冷紫梅 `--node-compute-*`、条件分流温润赭琥珀 `--node-route-*`、排序截取与写池沉稳钴钢蓝 `--node-order-*`、买卖与撤单方向色 `--buy` / `--sell` / `--node-cancel-*` 暗玫红），浅色约 `10%–13%` 柔底配深色图标、深色暗底配柔亮图标并满足 AA+ 对比度，严格避开亏损绿 `--loss`。
 
 ### Neutral
 - **外框侧栏底色** (`--sidebar` / `--sidebar-inset` / `--sidebar-foreground`): 清润铂灰/深靛外轨，托起画布与底部主题切换器。
@@ -226,7 +263,7 @@ TradeDAG 采用无色系骨架、微浮内嵌画布与单一克制交互强调�
 - **发丝边框** (`--border` / `--border-soft` / `--input` / `--slot`): 细腻冷灰/靛灰线，层次清晰不喧宾夺主。
 
 ### Named Rules
-**The Achromatic Chrome Rule.** 导航、分段切换、普通选中态、画布静态节点图标基底（`KindIcon` 中数据输入、条件分流与撤单动作节点均采用无色系中性底色，仅触发/调仓用轻靛蓝、买卖节点用轻红/天青方向色）、正常/完成基线及主动暂停/部分许可/范围筛选（`ok` / `mute`）与未发布草稿（`draft` 虚线中性胶囊）一律遵循暗座舱无色系灰阶，不加亮色圆钩；单一克制靛蓝强调色专留给稀缺主按钮、激活态交互控件（开关、复选框、聚焦环）与实时进行中/实盘圆点；绿色严格专留给 A 股亏损（`--loss`），`--warn` 严留给未知、受限、受阻与待办关注，`--fail-*` 留给失败与阻断状态。
+**The Achromatic Chrome Rule.** 导航、分段切换、普通选中态、画布卡片主体骨架（`--card` 清透抬头 + `--inset` 柔和微凹条件槽/数据井，由 `--node-*` 低眩光图标提供类目一眼扫读辨识度）、正常/完成基线及主动暂停/部分许可/范围筛选（`ok` / `mute`）与未发布草稿（`draft` 虚线中性胶囊）一律遵循暗座舱无色系灰阶，不加亮色圆钩；单一克制靛蓝强调色专留给稀缺主按钮、激活态交互控件（开关、复选框、聚焦环）与实时进行中/实盘圆点；绿色严格专留给 A 股亏损（`--loss`），`--warn` 严留给未知、受限、受阻与待办关注，`--fail-*` 留给失败与阻断状态。
 
 **The Semantic Token Only Rule.** 组件层只引用语义令牌，不得硬编码十六进制色值或 `white/`、`black/` 透明叠加。
 
@@ -331,7 +368,7 @@ Switch（`28×16px`/`36×20px` 药丸）与 Checkbox（`16×16px`、`4px` 圆角
 - **Overview KPI & P&L Chart**：KPI 卡 5 列发丝分隔，小标题 → `20px` 等宽大数 → 淡色明细；胜率含红盈绿亏细进度条。图表为自绘 SVG（`680×224`），`--border-soft` 网格、`10px` 等宽刻度；累计模式 `2px` 语义色折线 + `16%→1%` 面积渐变，每日模式语义色圆角柱（`2px`，非激活 72%）；顶部 `--inset/45` 读数条随悬停/点选同步日期、当日盈亏、累计收益、回撤、笔数与费用。风险清单为 `dl` 发丝行，缺失浮盈显示 `warn` 徽标与原因；明细表格 `--inset/60` 表头 + 右对齐等宽数字。
 - **Quick Peek Drawer**：右侧 `min(480px, 92vw)` 抽屉，头部状态徽标、环境胶囊、可复制编号与「完整页面」；内容分委托参数、追溯链路、状态与进度、关联对象、资金与名额，置于 `--inset/50` 井位块或卡片；底部吸底主按钮；无 Provider 时降级为带来源参数的普通链接。
 - **Execution Ticket (`PlanDetail`)**：`--inset` 井位中的 `14px` 微浮票据卡；顶部状态、环境、编号、名称+等宽代码与倒计时；中部发丝三栏价/量/费井、规则、资源与身份链；底部吸底墨黑主确认按钮（文案写明环境与方向）。
-- **Immersive Workflow Studio (`React Flow`)**：自动隐藏外层导航壳的全屏工作室；单层 `48px` 顶栏内嵌「列表」返回、轻量工作流快切与 **`编排` | `运行记录`** 双切页；画布节点为 `240–300px` 宽圆角浮卡 + 两行结构化摘要 + `--node-shadow` + 无色系基底 `KindIcon`（数据输入、条件分流与撤单节点均采用无色系中性底色，仅触发/调仓用轻靛蓝、买卖节点用轻红/天青方向色，把琥珀与红严留给运行态异常微标；无单侧色条）；支持分组框／便签注释、数据连线中点漏斗计数胶囊、`/` 快捷搜索节点面板、顶栏紧凑试运行分体按钮，以及双击节点唤起的「输入 | 配置 | 输出」三栏调试视窗。
+- **Immersive Workflow Studio (`React Flow`)**：自动隐藏外层导航壳的全屏工作室；单层 `48px` 顶栏内嵌「列表」返回、轻量工作流快切与 **`编排` | `运行记录`** 双切页；画布节点采用统一宽度圆角浮卡（常规 `240px`、条件分流 `280px`）+ `--card` 清透抬头 + `--inset` 无描边柔和微凹条件槽/数据井 + 等宽条件表达式 + 外边框中线锚定端口 + `--node-*` 低眩光 6 类语义 `KindIcon`（零单侧色条、零亏损绿）；支持分组框／便签注释、数据连线闭合方向箭头与中点漏斗计数胶囊、端口重连、`/` 快捷搜索节点面板、顶栏紧凑试运行分体按钮，以及双击节点唤起的「输入 | 配置 | 输出」三栏调试视窗。
 - **Formula Editor**：透明 `textarea` 叠加着色层，共用字体/行高/内边距；`--syntax-*` 仅用于词法高亮，错误 `--destructive`、警告 `--warn`。
 
 ## Do's and Don'ts

@@ -1,10 +1,14 @@
 import {
   Background,
   BackgroundVariant,
+  ConnectionLineType,
+  MarkerType,
   MiniMap,
+  Panel,
   ReactFlow,
   ReactFlowProvider,
   SelectionMode,
+  useNodesInitialized,
   useReactFlow,
   useViewport,
   type Connection,
@@ -16,6 +20,7 @@ import {
   type OnConnectStartParams,
   type OnNodeDrag,
   type OnNodesChange,
+  type OnReconnect,
 } from "@xyflow/react";
 import { Map as MapIcon, Maximize, Minus, Plus } from "lucide-react";
 import {
@@ -27,6 +32,7 @@ import {
   useRef,
   useState,
   type DragEvent,
+  type MouseEvent as ReactMouseEvent,
 } from "react";
 
 import { Separator } from "@/components/ui/separator";
@@ -35,31 +41,29 @@ import { Tip } from "@/components/ui/tooltip";
 import {
   ROUTE_INCOMPUTABLE_PORT_ID,
   canConnectPorts,
+  resolveNodeCollisions,
   type DraftNode,
   type Edge,
+  type NodeDimensions,
   type NodeKind,
+  type RouteExitActivity,
 } from "@/lib/graph";
 
 import { AnnotationNode } from "./flow/annotation-node";
 import { KindIcon } from "./flow/kind-icon";
 import {
-  NODE_BODY_H,
   NODE_DRAG_MIME,
   NODE_H,
   NODE_HEADER_H,
-  NODE_ROW_GAP,
-  NODE_SHELL_PAD_B,
   NODE_W,
   ROUTE_FOOTER_ROW_H,
-  ROUTE_HEADER_H,
   ROUTE_NODE_W,
   ROUTE_ROW_H,
-  ROUTE_RUN_NODE_W,
-  SET_PORT_ROW_H,
   isNodeSelected,
   nodeHeight,
   nodeWidth,
   normalizeNodeSelection,
+  routeExitActivityFromPorts,
   selectedNodeIds,
   type AnnotationNodeData,
   type CanvasContextMenuEvent,
@@ -78,19 +82,13 @@ import { WorkflowNode } from "./flow/workflow-node";
 
 export {
   KindIcon,
-  NODE_BODY_H,
   NODE_DRAG_MIME,
   NODE_H,
   NODE_HEADER_H,
-  NODE_ROW_GAP,
-  NODE_SHELL_PAD_B,
   NODE_W,
   ROUTE_FOOTER_ROW_H,
-  ROUTE_HEADER_H,
   ROUTE_NODE_W,
   ROUTE_ROW_H,
-  ROUTE_RUN_NODE_W,
-  SET_PORT_ROW_H,
   isNodeSelected,
   nodeHeight,
   nodeWidth,
@@ -99,6 +97,7 @@ export {
   type CanvasContextMenuEvent,
   type CanvasHandle,
   type CanvasProps,
+  type NodeDimensions,
   type Overlay,
   type PathHighlight,
   type PortStatOverlay,
@@ -200,11 +199,7 @@ function CanvasBottomControls({
   const { zoom } = useViewport();
 
   return (
-    <div
-      data-canvas-ui
-      className="pointer-events-auto absolute right-3 bottom-3 z-20 flex flex-col items-end gap-2"
-      onPointerDown={(e) => e.stopPropagation()}
-    >
+    <Panel position="bottom-right" className="!m-3 flex flex-col items-end gap-2">
       <div className="flex items-center gap-0.5 rounded-lg border border-border bg-card/95 p-0.5 shadow-control backdrop-blur-xs">
         <Tip content="缩小（滚轮向下）">
           <button
@@ -262,7 +257,7 @@ function CanvasBottomControls({
           </Toggle>
         </Tip>
       </div>
-    </div>
+    </Panel>
   );
 }
 
@@ -279,12 +274,19 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
     highlight,
     formulas,
     editable: editableProp,
+    fitKey,
+    autoResolveCollisions,
+    topLeftPanel,
+    topCenterPanel,
+    bottomLeftPanel,
+    bottomCenterPanel,
     onSelect,
     onDoubleClickNode,
     onRunToNode,
     onMove,
     onMoveNodes,
     onConnect,
+    onReconnectEdge,
     onDeleteEdge,
     onInsertOnEdge,
     onDropLink,
@@ -300,13 +302,17 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
   ref,
 ) {
   const editable = editableProp ?? Boolean(onConnect || onMove || onMoveNodes);
+  const shouldResolveCollisions = autoResolveCollisions ?? !editable;
   const rf = useReactFlow();
+  const nodesInitialized = useNodesInitialized();
   const wrapperRef = useRef<HTMLDivElement>(null);
   const pointerClientRef = useRef<{ x: number; y: number } | null>(null);
   const connectStartRef = useRef<OnConnectStartParams | null>(null);
+  const reconnectingEdgeIdRef = useRef<string | null>(null);
   const didConnectRef = useRef(false);
   const [showMinimap, setShowMinimap] = useState(false);
   const [dragPositions, setDragPositions] = useState<Record<string, { x: number; y: number }>>({});
+  const [measuredSizes, setMeasuredSizes] = useState<Map<string, NodeDimensions>>(() => new Map());
 
   const selectedAnnotationId =
     selection && "annotation" in selection ? selection.annotation : undefined;
@@ -314,6 +320,73 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
     selection && "node" in selection ? selection.portId : undefined;
   const selectedEdgeId =
     selection && "edge" in selection ? selection.edge : undefined;
+
+  const routeActivityByNode = useMemo(() => {
+    const map = new Map<string, RouteExitActivity>();
+    if (!overlay) return map;
+    for (const [nodeId, ov] of overlay.entries()) {
+      const act = routeExitActivityFromPorts(ov.ports);
+      if (act) map.set(nodeId, act);
+    }
+    return map;
+  }, [overlay]);
+
+  const measureGeometryKey = useMemo(
+    () =>
+      graph.nodes
+        .map((n) => {
+          const h = nodeHeight(n, graph.edges, {
+            editable,
+            routeActivity: routeActivityByNode.get(n.node_id),
+          });
+          return `${n.node_id}:${n.x}:${n.y}:${nodeWidth(n)}:${h}`;
+        })
+        .join("|"),
+    [graph.nodes, graph.edges, editable, routeActivityByNode],
+  );
+
+  useEffect(() => {
+    if (!nodesInitialized) return;
+    const next = new Map<string, NodeDimensions>();
+    for (const n of graph.nodes) {
+      const internal = rf.getInternalNode(n.node_id);
+      const w = internal?.measured?.width;
+      const h = internal?.measured?.height;
+      if (w && h && w > 0 && h > 0) {
+        next.set(n.node_id, { width: Math.round(w), height: Math.round(h) });
+      }
+    }
+    setMeasuredSizes((prev) => {
+      if (prev.size === next.size) {
+        let same = true;
+        for (const [id, sz] of next.entries()) {
+          const p = prev.get(id);
+          if (!p || Math.abs(p.width - sz.width) > 1 || Math.abs(p.height - sz.height) > 1) {
+            same = false;
+            break;
+          }
+        }
+        if (same) return prev;
+      }
+      return next;
+    });
+  }, [nodesInitialized, measureGeometryKey, graph.nodes, rf]);
+
+  const collisionFreePositions = useMemo(() => {
+    if (!shouldResolveCollisions || graph.nodes.length <= 1) return null;
+    return resolveNodeCollisions(graph.nodes, measuredSizes, {
+      edges: graph.edges,
+      editable,
+      routeActivityByNode,
+    });
+  }, [
+    shouldResolveCollisions,
+    graph.nodes,
+    graph.edges,
+    measuredSizes,
+    editable,
+    routeActivityByNode,
+  ]);
 
   const handleSelectPort = useCallback(
     (nodeId: string, portId: string) => {
@@ -351,13 +424,14 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
     const wfNodes: RFNode<WorkflowNodeData>[] = graph.nodes.map((n: DraftNode) => {
       const sel = isNodeSelected(selection, n.node_id);
       const nodeOverlay = overlay?.get(n.node_id);
-      const hasRunPorts = Boolean(nodeOverlay?.ports);
+      const routeActivity = routeActivityByNode.get(n.node_id);
+      const resolvedPos = collisionFreePositions?.get(n.node_id);
       return {
         id: n.node_id,
         type: "workflowNode",
-        position: dragPositions[n.node_id] ?? { x: n.x, y: n.y },
-        initialWidth: nodeWidth(n, hasRunPorts),
-        initialHeight: nodeHeight(n, graph.edges, hasRunPorts),
+        position: dragPositions[n.node_id] ?? resolvedPos ?? { x: n.x, y: n.y },
+        initialWidth: nodeWidth(n),
+        initialHeight: nodeHeight(n, graph.edges, { editable, routeActivity }),
         zIndex: sel ? 20 : 10,
         selected: sel,
         draggable: editable,
@@ -388,6 +462,8 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
     return [...annNodes, ...wfNodes];
   }, [
     dragPositions,
+    collisionFreePositions,
+    routeActivityByNode,
     graph.annotations,
     graph.nodes,
     graph.edges,
@@ -417,6 +493,15 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
     return graph.edges.map((e) => {
       const funnel = resolveEdgeFunnel(e, overlay);
       const isHighlighted = Boolean(highlight?.edgeIds.has(e.edge_id));
+      const isSelected = selectedEdgeId === e.edge_id;
+      const markerColor =
+        isHighlighted || isSelected
+          ? "var(--info)"
+          : funnel.abnormal
+            ? "var(--warn)"
+            : e.kind === "start"
+              ? "var(--muted-foreground)"
+              : "var(--faint)";
       return {
         id: e.edge_id,
         type: "workflowEdge",
@@ -424,12 +509,19 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
         sourceHandle: e.source_port_id,
         target: e.target_node_id,
         targetHandle: e.target_port_id,
-        selected: selectedEdgeId === e.edge_id,
+        selected: isSelected,
         animated: isHighlighted,
+        reconnectable: editable && Boolean(onReconnectEdge),
+        markerEnd: {
+          type: MarkerType.ArrowClosed,
+          width: 15,
+          height: 15,
+          color: markerColor,
+        },
         data: {
           edge: e,
           editable,
-          isSelected: selectedEdgeId === e.edge_id,
+          isSelected,
           isHighlighted,
           hasHighlight,
           funnelCount: funnel.count,
@@ -440,33 +532,88 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
         },
       };
     });
-  }, [graph.edges, overlay, highlight, selectedEdgeId, editable, onInsertOnEdge, onDeleteEdge]);
+  }, [
+    graph.edges,
+    overlay,
+    highlight,
+    selectedEdgeId,
+    editable,
+    onReconnectEdge,
+    onInsertOnEdge,
+    onDeleteEdge,
+  ]);
 
   const fit = useCallback(() => {
     if (!graph.nodes.length && !(graph.annotations?.length)) return;
-    void rf.fitView({ padding: 0.16, maxZoom: 1.05, duration: 180 });
+    void rf.fitView({ padding: 0.14, maxZoom: 1.05, duration: 180 });
   }, [rf, graph.nodes.length, graph.annotations?.length]);
 
-  const initialFitDone = useRef(false);
+  const lastFittedKeyRef = useRef<string | null>(null);
+  const effectiveFitKey = fitKey ?? "__initial__";
+
   useEffect(() => {
-    if (initialFitDone.current || !graph.nodes.length) return;
-    initialFitDone.current = true;
-    const timer = requestAnimationFrame(() => {
-      void rf.fitView({ padding: 0.16, maxZoom: 1.05, duration: 0 });
-    });
-    return () => cancelAnimationFrame(timer);
-  }, [graph.nodes.length, rf]);
+    if (!graph.nodes.length) return;
+    if (lastFittedKeyRef.current === effectiveFitKey) return;
+    const animateDuration = lastFittedKeyRef.current === null ? 0 : 160;
+    if (nodesInitialized) {
+      lastFittedKeyRef.current = effectiveFitKey;
+      const raf = requestAnimationFrame(() => {
+        void rf.fitView({ padding: 0.14, maxZoom: 1.05, duration: animateDuration });
+      });
+      return () => cancelAnimationFrame(raf);
+    }
+    const fallbackTimer = setTimeout(() => {
+      if (lastFittedKeyRef.current !== effectiveFitKey) {
+        lastFittedKeyRef.current = effectiveFitKey;
+        void rf.fitView({ padding: 0.14, maxZoom: 1.05, duration: 0 });
+      }
+    }, 80);
+    return () => clearTimeout(fallbackTimer);
+  }, [effectiveFitKey, graph.nodes.length, nodesInitialized, rf]);
+
+  const collectMeasuredSizes = useCallback((): Map<string, NodeDimensions> => {
+    const out = new Map<string, NodeDimensions>();
+    for (const n of graph.nodes) {
+      const internal = rf.getInternalNode(n.node_id);
+      const w = internal?.measured?.width;
+      const h = internal?.measured?.height;
+      if (w && h && w > 0 && h > 0) {
+        out.set(n.node_id, { width: Math.round(w), height: Math.round(h) });
+      }
+    }
+    return out;
+  }, [graph.nodes, rf]);
 
   useImperativeHandle(
     ref,
     () => ({
       fit,
       focusNode: (nodeId: string) => {
+        const internal = rf.getInternalNode(nodeId);
+        if (internal) {
+          const pos = internal.internals.positionAbsolute;
+          const w = internal.measured?.width || nodeWidth(internal.data.draftNode as DraftNode);
+          const h =
+            internal.measured?.height ||
+            nodeHeight(internal.data.draftNode as DraftNode, graph.edges, {
+              editable,
+              routeActivity: routeActivityByNode.get(nodeId),
+            });
+          void rf.setCenter(pos.x + w / 2, pos.y + h / 2, {
+            zoom: Math.max(rf.getZoom(), 0.9),
+            duration: 220,
+          });
+          return;
+        }
         const target = graph.nodes.find((n) => n.node_id === nodeId);
         if (!target) return;
-        const w = nodeWidth(target, Boolean(overlay?.get(nodeId)?.ports));
-        const h = nodeHeight(target, graph.edges, Boolean(overlay?.get(nodeId)?.ports));
-        void rf.setCenter(target.x + w / 2, target.y + h / 2, {
+        const pos = collisionFreePositions?.get(nodeId) ?? target;
+        const w = nodeWidth(target);
+        const h = nodeHeight(target, graph.edges, {
+          editable,
+          routeActivity: routeActivityByNode.get(nodeId),
+        });
+        void rf.setCenter(pos.x + w / 2, pos.y + h / 2, {
           zoom: Math.max(rf.getZoom(), 0.9),
           duration: 220,
         });
@@ -486,8 +633,18 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
         if (!pt) return null;
         return rf.screenToFlowPosition(pt);
       },
+      getMeasuredSizes: collectMeasuredSizes,
     }),
-    [fit, graph.nodes, graph.edges, overlay, rf],
+    [
+      fit,
+      rf,
+      graph.nodes,
+      graph.edges,
+      editable,
+      routeActivityByNode,
+      collisionFreePositions,
+      collectMeasuredSizes,
+    ],
   );
 
   const handleNodesChange: OnNodesChange = useCallback(
@@ -541,13 +698,9 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
     (conn: Connection | RFEdge) => {
       if (!conn.source || !conn.target || !conn.sourceHandle || !conn.targetHandle) return false;
       if (fromRfAnnotationId(conn.source) || fromRfAnnotationId(conn.target)) return false;
-      return canConnectPorts(
-        graph,
-        conn.source,
-        conn.sourceHandle,
-        conn.target,
-        conn.targetHandle,
-      ).ok;
+      return canConnectPorts(graph, conn.source, conn.sourceHandle, conn.target, conn.targetHandle, {
+        ignoreEdgeId: reconnectingEdgeIdRef.current ?? undefined,
+      }).ok;
     },
     [graph],
   );
@@ -560,6 +713,34 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
     },
     [onConnect],
   );
+
+  const handleReconnectStart = useCallback(
+    (_ev: ReactMouseEvent, edge: RFEdge<WorkflowEdgeData>) => {
+      reconnectingEdgeIdRef.current = edge.id;
+    },
+    [],
+  );
+
+  const handleReconnect: OnReconnect = useCallback(
+    (oldEdge, newConn) => {
+      reconnectingEdgeIdRef.current = null;
+      didConnectRef.current = true;
+      if (!newConn.source || !newConn.sourceHandle || !newConn.target || !newConn.targetHandle) {
+        return;
+      }
+      onReconnectEdge?.(oldEdge.id, {
+        from: newConn.source,
+        fromPort: newConn.sourceHandle,
+        to: newConn.target,
+        toPort: newConn.targetHandle,
+      });
+    },
+    [onReconnectEdge],
+  );
+
+  const handleReconnectEnd = useCallback(() => {
+    reconnectingEdgeIdRef.current = null;
+  }, []);
 
   const handleConnectStart = useCallback(
     (_ev: MouseEvent | TouchEvent, params: OnConnectStartParams) => {
@@ -606,7 +787,7 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
           ? hitFromPoint
           : (ev.target as Element | null);
 
-      if (hitEl?.closest("[data-canvas-ui]")) return;
+      if (hitEl?.closest(".react-flow__panel")) return;
       if (hitEl?.closest(".react-flow__handle") || connectionState.toHandle) return;
 
       const targetCard = hitEl?.closest("[data-canvas-node]");
@@ -720,11 +901,16 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
         edges={rfEdges}
         nodeTypes={NODE_TYPES}
         edgeTypes={EDGE_TYPES}
+        connectionLineType={ConnectionLineType.Bezier}
         onNodesChange={handleNodesChange}
         onNodeDragStop={handleNodeDragStop}
         onConnect={editable ? handleConnect : undefined}
         onConnectStart={editable ? handleConnectStart : undefined}
         onConnectEnd={editable ? handleConnectEnd : undefined}
+        edgesReconnectable={editable && Boolean(onReconnectEdge)}
+        onReconnectStart={editable && onReconnectEdge ? handleReconnectStart : undefined}
+        onReconnect={editable && onReconnectEdge ? handleReconnect : undefined}
+        onReconnectEnd={editable && onReconnectEdge ? handleReconnectEnd : undefined}
         isValidConnection={isValidConnection}
         onSelectionChange={handleSelectionChange}
         onNodeClick={(ev, node) => {
@@ -811,6 +997,26 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
           size={1.25}
           color="var(--border)"
         />
+        {topLeftPanel && (
+          <Panel position="top-left" className="!m-3">
+            {topLeftPanel}
+          </Panel>
+        )}
+        {topCenterPanel && (
+          <Panel position="top-center" className="!m-3">
+            {topCenterPanel}
+          </Panel>
+        )}
+        {bottomLeftPanel && (
+          <Panel position="bottom-left" className="!m-3">
+            {bottomLeftPanel}
+          </Panel>
+        )}
+        {bottomCenterPanel && (
+          <Panel position="bottom-center" className="!m-3">
+            {bottomCenterPanel}
+          </Panel>
+        )}
         {showMinimap && graph.nodes.length > 0 && (
           <MiniMap
             pannable

@@ -112,6 +112,25 @@
   --fail-fg: #b02227;
   --ok-fg: #4b56c0;
 
+  --node-trigger-bg: #eef0fc;
+  --node-trigger-fg: #4b56c0;
+  --node-trigger-ring: #d6daf7;
+  --node-fetch-bg: #eaf5f8;
+  --node-fetch-fg: #0e6f8a;
+  --node-fetch-ring: #cbe6ee;
+  --node-compute-bg: #f4effb;
+  --node-compute-fg: #6e30a8;
+  --node-compute-ring: #dfd0f3;
+  --node-route-bg: #fbf3e6;
+  --node-route-fg: #a34e08;
+  --node-route-ring: #eed8b8;
+  --node-order-bg: #edf2fb;
+  --node-order-fg: #2b50aa;
+  --node-order-ring: #d0ddf3;
+  --node-cancel-bg: #faeff2;
+  --node-cancel-fg: #9f2848;
+  --node-cancel-ring: #efcfd8;
+
   --syntax-function: #3b5bdb;
   --syntax-field: #0f766e;
   --syntax-parameter: #b45309;
@@ -198,6 +217,25 @@
   --fail-fg: #ff8b8e;
   --ok-fg: #939cf7;
 
+  --node-trigger-bg: #272a44;
+  --node-trigger-fg: #9aa3f8;
+  --node-trigger-ring: #383d66;
+  --node-fetch-bg: #1c2d36;
+  --node-fetch-fg: #67d5e0;
+  --node-fetch-ring: #294552;
+  --node-compute-bg: #2b233c;
+  --node-compute-fg: #caa6f7;
+  --node-compute-ring: #43355e;
+  --node-route-bg: #31271c;
+  --node-route-fg: #e5b567;
+  --node-route-ring: #4c3b27;
+  --node-order-bg: #20293e;
+  --node-order-fg: #8ab4f8;
+  --node-order-ring: #314060;
+  --node-cancel-bg: #312028;
+  --node-cancel-fg: #f291a8;
+  --node-cancel-ring: #4d2f3c;
+
   --syntax-function: #79b8ff;
   --syntax-field: #5cd69a;
   --syntax-parameter: #e5b567;
@@ -271,6 +309,24 @@
   --color-warn-fg: var(--warn-fg);
   --color-fail-fg: var(--fail-fg);
   --color-ok-fg: var(--ok-fg);
+  --color-node-trigger-bg: var(--node-trigger-bg);
+  --color-node-trigger-fg: var(--node-trigger-fg);
+  --color-node-trigger-ring: var(--node-trigger-ring);
+  --color-node-fetch-bg: var(--node-fetch-bg);
+  --color-node-fetch-fg: var(--node-fetch-fg);
+  --color-node-fetch-ring: var(--node-fetch-ring);
+  --color-node-compute-bg: var(--node-compute-bg);
+  --color-node-compute-fg: var(--node-compute-fg);
+  --color-node-compute-ring: var(--node-compute-ring);
+  --color-node-route-bg: var(--node-route-bg);
+  --color-node-route-fg: var(--node-route-fg);
+  --color-node-route-ring: var(--node-route-ring);
+  --color-node-order-bg: var(--node-order-bg);
+  --color-node-order-fg: var(--node-order-fg);
+  --color-node-order-ring: var(--node-order-ring);
+  --color-node-cancel-bg: var(--node-cancel-bg);
+  --color-node-cancel-fg: var(--node-cancel-fg);
+  --color-node-cancel-ring: var(--node-cancel-ring);
   --color-syntax-function: var(--syntax-function);
   --color-syntax-field: var(--syntax-field);
   --color-syntax-parameter: var(--syntax-parameter);
@@ -466,7 +522,18 @@
 
 .tradedag-flow .react-flow__connection-path {
   stroke-linecap: round;
-  stroke-dasharray: 5 4;
+}
+
+.tradedag-flow .react-flow__edgeupdater {
+  fill: transparent;
+  stroke: transparent;
+}
+
+.tradedag-flow .react-flow__edge:hover .react-flow__edgeupdater,
+.tradedag-flow .react-flow__edge.selected .react-flow__edgeupdater {
+  fill: color-mix(in srgb, var(--info) 18%, transparent);
+  stroke: var(--info);
+  stroke-width: 1;
 }
 
 .tradedag-flow .react-flow__resize-control {

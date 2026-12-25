@@ -328,7 +328,7 @@ export function DryRunToolbar({
     <div className="flex flex-wrap items-center gap-2 border-b border-border-soft bg-inset/50 px-3 py-1.5 text-xs sm:px-4">
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         <span className="font-medium text-muted-foreground">试运行</span>
-        <Badge tone={hasUnsavedChanges ? "warn" : "mute"}>{hasUnsavedChanges ? "草稿" : "正式修订"}</Badge>
+        <Badge tone={hasUnsavedChanges ? "draft" : "mute"}>{hasUnsavedChanges ? "草稿" : "正式修订"}</Badge>
         <div className="min-w-0 max-w-full">
           <Select
             size="sm"
@@ -503,7 +503,7 @@ export function DryRunResultDrawer({
       className="flex max-h-[268px] flex-none flex-col border-t border-border bg-card text-xs"
     >
       <div className="flex flex-wrap items-center gap-2 border-b border-border-soft bg-inset/60 px-3 py-1.5 sm:px-4">
-        <Badge tone={report.source_kind === "draft" ? "warn" : "mute"}>
+        <Badge tone={report.source_kind === "draft" ? "draft" : "mute"}>
           {report.source_kind === "draft" ? "草稿" : "正式修订"}
         </Badge>
         <Badge tone={report.status === "succeeded" ? "ok" : report.status === "partial" ? "warn" : "fail"}>

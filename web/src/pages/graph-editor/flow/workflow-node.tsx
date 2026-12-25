@@ -13,20 +13,15 @@ import {
 } from "@/lib/graph";
 import { formatPortRatio } from "@/lib/labels";
 import { nodeDisplayTitle } from "@/lib/node-summary";
-import {
-  ROUTE_MODES,
-  isRouteIncomputableHidden,
-  isRouteOtherHidden,
-  ruleSummary,
-} from "@/lib/route-rules";
+import { ROUTE_MODES, ruleSummary } from "@/lib/route-rules";
 import { cn } from "@/lib/utils";
 
 import { KindIcon } from "./kind-icon";
 import {
   NODE_HEADER_H,
-  NODE_W,
-  ROUTE_NODE_W,
-  ROUTE_RUN_NODE_W,
+  isRouteSpecialExitVisible,
+  nodeWidth,
+  routeExitActivityFromPorts,
   type WorkflowNodeData,
 } from "./types";
 
@@ -142,20 +137,28 @@ export const WorkflowNode = memo(function WorkflowNode({
   const dimmedByHighlight = Boolean(highlight && !isHighlighted);
   const quiet = Boolean(res?.quiet) || !n.enabled;
   const hasActiveOverlay = Boolean(res && !res.quiet);
-  const width = isRoute ? (hasRunPorts ? ROUTE_RUN_NODE_W : ROUTE_NODE_W) : NODE_W;
+  const width = nodeWidth(n);
 
   const title = nodeDisplayTitle(n, () => kindLabel);
   const primaryText = summaryLines?.primary ?? summaryText;
   const secondaryText = summaryLines?.secondary;
   const unconfigured = summaryLines?.unconfigured ?? isUnconfiguredText(primaryText);
 
+  const routeActivity = routeExitActivityFromPorts(res?.ports);
   const showOther = Boolean(
-    routeConfig && (hasRunPorts || !isRouteOtherHidden(routeConfig, n.node_id, edges)),
+    routeConfig &&
+      isRouteSpecialExitVisible(routeConfig, n.node_id, edges, ROUTE_OTHER_PORT_ID, routeActivity),
   );
   const showInc = Boolean(
-    routeConfig && (hasRunPorts || !isRouteIncomputableHidden(routeConfig, n.node_id, edges)),
+    routeConfig &&
+      isRouteSpecialExitVisible(
+        routeConfig,
+        n.node_id,
+        edges,
+        ROUTE_INCOMPUTABLE_PORT_ID,
+        routeActivity,
+      ),
   );
-  const hasAddRuleFooter = Boolean(routeConfig && editable && onAddRouteRule);
 
   const commitRuleRename = () => {
     if (editingRulePortId) {
@@ -229,7 +232,7 @@ export const WorkflowNode = memo(function WorkflowNode({
 
       <div
         style={{ minHeight: NODE_HEADER_H }}
-        className="relative flex items-center gap-2 px-3 py-2"
+        className="relative flex items-center gap-2 px-3 pt-2 pb-1.5"
       >
         <KindIcon
           kind={kind}
@@ -328,7 +331,7 @@ export const WorkflowNode = memo(function WorkflowNode({
         })()}
 
       {routeConfig ? (
-        <div className="flex flex-col">
+        <div className="flex flex-col pb-2">
           {routeConfig.rules.map((rule, idx) => {
             const portStat = res?.ports?.[rule.port_id];
             const portKnown = Boolean(
@@ -342,11 +345,6 @@ export const WorkflowNode = memo(function WorkflowNode({
             const isConnected = connectedOut.has(rule.port_id);
             const summaryStr = ruleSummary(rule, formulas ?? []);
             const ruleUnconfigured = summaryStr === "未配置条件";
-            const isLastRow =
-              idx === routeConfig.rules.length - 1 &&
-              !showOther &&
-              !showInc &&
-              !hasAddRuleFooter;
 
             return (
               <div
@@ -365,74 +363,83 @@ export const WorkflowNode = memo(function WorkflowNode({
                   setEditingRulePortId(rule.port_id);
                   setEditingRuleName(rule.name);
                 }}
-                className={cn(
-                  "group/port nodrag relative flex items-center gap-2 border-t border-border-soft/85 px-3 py-2 text-left transition-colors",
-                  isPortFocused || isPortHighlighted
-                    ? "bg-info/[0.07]"
-                    : "hover:bg-inset/55",
-                  isLastRow && "rounded-b-[13px]",
-                )}
+                className="group/port nodrag relative flex w-full items-center px-2 py-[2.5px] text-left"
               >
-                <span
+                <div
                   className={cn(
-                    "grid size-4 flex-none place-items-center rounded-[4px] font-mono text-[10px] font-semibold tabular-nums",
+                    "flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-1.5 transition-colors",
                     isPortFocused || isPortHighlighted
-                      ? "bg-info/15 text-info-fg"
-                      : "bg-inset text-muted-foreground",
+                      ? "bg-info/10 ring-1 ring-inset ring-info/30"
+                      : "bg-inset group-hover/port:bg-accent/65",
                   )}
                 >
-                  {idx + 1}
-                </span>
-                <div className="min-w-0 flex-1">
-                  {editingRulePortId === rule.port_id ? (
-                    <input
-                      autoFocus
-                      type="text"
-                      aria-label="重命名规则"
-                      value={editingRuleName}
-                      onChange={(e) => setEditingRuleName(e.target.value)}
-                      onBlur={commitRuleRename}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") commitRuleRename();
-                        if (e.key === "Escape") setEditingRulePortId(null);
-                      }}
-                      onClick={(e) => e.stopPropagation()}
-                      className="w-full rounded bg-card px-1 text-[11.5px] font-medium text-foreground ring-1 ring-ring focus:outline-none"
-                    />
-                  ) : (
-                    <div
-                      className="truncate text-[11.5px] leading-tight font-medium text-foreground"
-                      title={editable ? `${rule.name || `规则 ${idx + 1}`}（双击改名）` : undefined}
-                    >
-                      {rule.name || `规则 ${idx + 1}`}
-                    </div>
-                  )}
-                  <div
+                  <span
                     className={cn(
-                      "mt-0.5 truncate text-[10.5px] leading-tight",
-                      ruleUnconfigured ? "text-faint" : "text-muted-foreground",
+                      "grid size-[18px] flex-none place-items-center rounded-[5px] font-mono text-[10px] font-semibold tabular-nums",
+                      isPortFocused || isPortHighlighted
+                        ? "bg-info text-info-foreground"
+                        : "bg-card text-body shadow-control ring-1 ring-border-soft/80",
                     )}
-                    title={summaryStr}
                   >
-                    {summaryStr}
-                  </div>
-                </div>
-
-                {portStat && (
-                  <span className="flex flex-none items-center gap-1 font-mono text-[10.5px] tabular-nums">
-                    <span
-                      className={cn(
-                        "font-semibold",
-                        isZeroHit ? "text-faint" : "text-foreground",
-                      )}
-                    >
-                      {portKnown ? portStat.total : "—"}
-                    </span>
-                    {portKnown && portStat.ratioPercent != null && (
-                      <span className="text-faint">{formatPortRatio(portStat.ratioPercent)}</span>
-                    )}
+                    {idx + 1}
                   </span>
-                )}
+                  <div className="min-w-0 flex-1">
+                    {editingRulePortId === rule.port_id ? (
+                      <input
+                        autoFocus
+                        type="text"
+                        aria-label="重命名规则"
+                        value={editingRuleName}
+                        onChange={(e) => setEditingRuleName(e.target.value)}
+                        onBlur={commitRuleRename}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") commitRuleRename();
+                          if (e.key === "Escape") setEditingRulePortId(null);
+                        }}
+                        onClick={(e) => e.stopPropagation()}
+                        className="w-full rounded bg-card px-1 text-[11.5px] font-semibold text-foreground ring-1 ring-ring focus:outline-none"
+                      />
+                    ) : (
+                      <div
+                        className="truncate text-[11.5px] leading-snug font-semibold text-foreground"
+                        title={
+                          editable ? `${rule.name || `规则 ${idx + 1}`}（双击改名）` : undefined
+                        }
+                      >
+                        {rule.name || `规则 ${idx + 1}`}
+                      </div>
+                    )}
+                    <div
+                      className={cn(
+                        "mt-0.5 truncate text-[10.5px] leading-snug",
+                        ruleUnconfigured
+                          ? "font-sans text-faint"
+                          : "font-mono font-medium text-body tabular-nums",
+                      )}
+                      title={summaryStr}
+                    >
+                      {summaryStr}
+                    </div>
+                  </div>
+
+                  {portStat && (
+                    <span className="flex flex-none items-center gap-1 pl-1 font-mono text-[10.5px] tabular-nums">
+                      <span
+                        className={cn(
+                          "font-semibold",
+                          isZeroHit ? "text-faint" : "text-foreground",
+                        )}
+                      >
+                        {portKnown ? portStat.total : "—"}
+                      </span>
+                      {portKnown && portStat.ratioPercent != null && (
+                        <span className="text-muted-foreground">
+                          {formatPortRatio(portStat.ratioPercent)}
+                        </span>
+                      )}
+                    </span>
+                  )}
+                </div>
 
                 <Handle
                   type="source"
@@ -467,7 +474,6 @@ export const WorkflowNode = memo(function WorkflowNode({
               const isPortHighlighted = Boolean(
                 highlight?.portKeys.has(`${n.node_id}:${ROUTE_OTHER_PORT_ID}`),
               );
-              const isLastRow = !showInc && !hasAddRuleFooter;
               return (
                 <div
                   data-route-row={ROUTE_OTHER_PORT_ID}
@@ -475,31 +481,36 @@ export const WorkflowNode = memo(function WorkflowNode({
                     e.stopPropagation();
                     onSelectPort?.(n.node_id, ROUTE_OTHER_PORT_ID);
                   }}
-                  className={cn(
-                    "group/port nodrag relative flex h-7 items-center justify-between gap-2 border-t border-dashed border-border-soft px-3 text-[11px] transition-colors",
-                    (selected && focusedPortId === ROUTE_OTHER_PORT_ID) || isPortHighlighted
-                      ? "bg-info/[0.06] text-foreground"
-                      : "bg-inset/35 text-muted-foreground hover:bg-inset/60",
-                    isLastRow && "rounded-b-[13px]",
-                  )}
+                  className="group/port nodrag relative flex w-full items-center px-2 py-[2px]"
                 >
-                  <span>其他（兜底）</span>
-                  {portStat && (
-                    <span className="flex items-center gap-1 font-mono text-[10.5px] tabular-nums">
-                      <span
-                        className={
-                          portKnown && portStat.total > 0 ? "font-semibold text-body" : "text-faint"
-                        }
-                      >
-                        {portKnown ? portStat.total : "—"}
-                      </span>
-                      {portKnown && portStat.ratioPercent != null && (
-                        <span className="text-faint">
-                          {formatPortRatio(portStat.ratioPercent)}
+                  <div
+                    className={cn(
+                      "flex h-[26px] min-w-0 flex-1 items-center justify-between gap-2 rounded-md border border-dashed px-2.5 text-[11px] transition-colors",
+                      (selected && focusedPortId === ROUTE_OTHER_PORT_ID) || isPortHighlighted
+                        ? "border-info/50 bg-info/10 text-foreground"
+                        : "border-border-soft bg-transparent text-muted-foreground group-hover/port:border-border group-hover/port:bg-inset/55",
+                    )}
+                  >
+                    <span>其他（兜底）</span>
+                    {portStat && (
+                      <span className="flex items-center gap-1 font-mono text-[10.5px] tabular-nums">
+                        <span
+                          className={
+                            portKnown && portStat.total > 0
+                              ? "font-semibold text-body"
+                              : "text-faint"
+                          }
+                        >
+                          {portKnown ? portStat.total : "—"}
                         </span>
-                      )}
-                    </span>
-                  )}
+                        {portKnown && portStat.ratioPercent != null && (
+                          <span className="text-faint">
+                            {formatPortRatio(portStat.ratioPercent)}
+                          </span>
+                        )}
+                      </span>
+                    )}
+                  </div>
                   <Handle
                     type="source"
                     position={Position.Right}
@@ -529,12 +540,13 @@ export const WorkflowNode = memo(function WorkflowNode({
               const portKnown = Boolean(
                 portStat && (portStat.status === "succeeded" || portStat.status === "partial"),
               );
-              const hasAbnormal = Boolean(portKnown && portStat && portStat.total > 0);
+              const hasAbnormal = Boolean(
+                portStat && ((portKnown && portStat.total > 0) || portStat.abnormal),
+              );
               const isConnected = connectedOut.has(ROUTE_INCOMPUTABLE_PORT_ID);
               const isPortHighlighted = Boolean(
                 highlight?.portKeys.has(`${n.node_id}:${ROUTE_INCOMPUTABLE_PORT_ID}`),
               );
-              const isLastRow = !hasAddRuleFooter;
               return (
                 <div
                   data-route-row={ROUTE_INCOMPUTABLE_PORT_ID}
@@ -542,33 +554,38 @@ export const WorkflowNode = memo(function WorkflowNode({
                     e.stopPropagation();
                     onSelectPort?.(n.node_id, ROUTE_INCOMPUTABLE_PORT_ID);
                   }}
-                  className={cn(
-                    "group/port nodrag relative flex h-7 items-center justify-between gap-2 border-t px-3 text-[11px] transition-colors",
-                    hasAbnormal
-                      ? "border-warn-border bg-warn-surface text-warn-fg"
-                      : (selected && focusedPortId === ROUTE_INCOMPUTABLE_PORT_ID) ||
-                          isPortHighlighted
-                        ? "border-border-soft bg-info/[0.06] text-foreground"
-                        : "border-border-soft bg-inset/35 text-muted-foreground hover:bg-inset/60",
-                    isLastRow && "rounded-b-[13px]",
-                  )}
+                  className="group/port nodrag relative flex w-full items-center px-2 py-[2px]"
                 >
-                  <span className="inline-flex items-center gap-1">
-                    <AlertTriangle className="size-3" />
-                    不可计算
-                  </span>
-                  {portStat && (
-                    <span className="flex items-center gap-1 font-mono text-[10.5px] tabular-nums">
-                      <span className={hasAbnormal ? "font-semibold text-warn-fg" : "text-faint"}>
-                        {portKnown ? portStat.total : "—"}
-                      </span>
-                      {portKnown && portStat.ratioPercent != null && (
-                        <span className="text-faint">
-                          {formatPortRatio(portStat.ratioPercent)}
-                        </span>
-                      )}
+                  <div
+                    className={cn(
+                      "flex h-[26px] min-w-0 flex-1 items-center justify-between gap-2 rounded-md border px-2.5 text-[11px] transition-colors",
+                      hasAbnormal
+                        ? "border-warn-border bg-warn-surface text-warn-fg"
+                        : (selected && focusedPortId === ROUTE_INCOMPUTABLE_PORT_ID) ||
+                            isPortHighlighted
+                          ? "border-info/50 bg-info/10 text-foreground"
+                          : "border-dashed border-border-soft bg-transparent text-muted-foreground group-hover/port:border-border group-hover/port:bg-inset/55",
+                    )}
+                  >
+                    <span className="inline-flex items-center gap-1">
+                      <AlertTriangle className="size-3" />
+                      不可计算
                     </span>
-                  )}
+                    {portStat && (
+                      <span className="flex items-center gap-1 font-mono text-[10.5px] tabular-nums">
+                        <span
+                          className={hasAbnormal ? "font-semibold text-warn-fg" : "text-faint"}
+                        >
+                          {portKnown ? portStat.total : "—"}
+                        </span>
+                        {portKnown && portStat.ratioPercent != null && (
+                          <span className="text-faint">
+                            {formatPortRatio(portStat.ratioPercent)}
+                          </span>
+                        )}
+                      </span>
+                    )}
+                  </div>
                   <Handle
                     type="source"
                     position={Position.Right}
@@ -597,32 +614,30 @@ export const WorkflowNode = memo(function WorkflowNode({
             })()}
 
           {editable && onAddRouteRule && (
-            <button
-              type="button"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.stopPropagation();
-                onAddRouteRule(n.node_id);
-              }}
-              className="nodrag nopan flex h-7 w-full items-center justify-center gap-1 rounded-b-[13px] border-t border-dashed border-border-soft text-[11px] text-muted-foreground transition-colors hover:bg-inset/65 hover:text-foreground"
-            >
-              <Plus className="size-3" />
-              添加分流规则
-            </button>
+            <div className="px-2 pt-1">
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onAddRouteRule(n.node_id);
+                }}
+                className="nodrag nopan flex h-6 w-full items-center justify-center gap-1 rounded-md border border-dashed border-border-soft text-[10.5px] text-muted-foreground transition-colors hover:border-border hover:bg-inset/70 hover:text-foreground"
+              >
+                <Plus className="size-3" />
+                添加分流规则
+              </button>
+            </div>
           )}
         </div>
       ) : ins.length > 1 ? (
-        <div className="flex flex-col">
-          {ins.map((port, idx) => {
+        <div className="flex flex-col pb-2">
+          {ins.map((port) => {
             const isConnected = connectedIn.has(port.port_id);
-            const isLast = idx === ins.length - 1;
             return (
               <div
                 key={port.port_id}
-                className={cn(
-                  "relative flex h-[30px] items-center border-t border-border-soft/85 bg-inset/25 px-3 text-[11.5px] font-medium text-body",
-                  isLast && "rounded-b-[13px]",
-                )}
+                className="relative flex w-full items-center px-2 py-[2px]"
               >
                 <Handle
                   type="target"
@@ -634,18 +649,20 @@ export const WorkflowNode = memo(function WorkflowNode({
                   data-port-direction="in"
                   className={handleStateClass({ isConnected })}
                 />
-                <span className="truncate">{port.label}</span>
+                <div className="flex h-7 min-w-0 flex-1 items-center rounded-lg bg-inset px-2.5 text-[11.5px] font-medium text-foreground">
+                  <span className="truncate">{port.label}</span>
+                </div>
               </div>
             );
           })}
         </div>
       ) : outs.length > 1 ? (
-        <div className="flex flex-col">
-          <div className="border-t border-border-soft/80 bg-inset/25 px-3 py-1.5">
+        <div className="flex flex-col pb-2">
+          <div className="mx-2 mb-1 rounded-lg bg-inset px-2.5 py-1.5">
             <div
               className={cn(
                 "flex items-center gap-1.5 truncate text-[11.5px] leading-snug",
-                unconfigured ? "font-normal text-faint" : "font-medium text-body",
+                unconfigured ? "font-normal text-faint" : "font-medium text-foreground",
               )}
               title={primaryText}
             >
@@ -663,21 +680,19 @@ export const WorkflowNode = memo(function WorkflowNode({
               </div>
             )}
           </div>
-          {outs.map((port, idx) => {
+          {outs.map((port) => {
             const isConnected = connectedOut.has(port.port_id);
             const isPortHighlighted = Boolean(
               highlight?.portKeys.has(`${n.node_id}:${port.port_id}`),
             );
-            const isLast = idx === outs.length - 1;
             return (
               <div
                 key={port.port_id}
-                className={cn(
-                  "group/port relative flex h-7 items-center justify-end border-t border-border-soft/85 bg-inset/35 px-3 text-[11px] font-medium text-body",
-                  isLast && "rounded-b-[13px]",
-                )}
+                className="group/port relative flex w-full items-center px-2 py-[2px]"
               >
-                <span className="truncate">{port.label}</span>
+                <div className="flex h-[26px] min-w-0 flex-1 items-center justify-end rounded-md bg-inset/80 px-2.5 text-[11px] font-medium text-body transition-colors group-hover/port:bg-accent/65">
+                  <span className="truncate">{port.label}</span>
+                </div>
                 <Handle
                   type="source"
                   position={Position.Right}
@@ -702,11 +717,11 @@ export const WorkflowNode = memo(function WorkflowNode({
           })}
         </div>
       ) : (
-        <div className="rounded-b-[13px] border-t border-border-soft/80 bg-inset/25 px-3 py-2">
+        <div className="mx-2 mb-2 rounded-lg bg-inset px-2.5 py-1.5">
           <div
             className={cn(
               "flex items-center gap-1.5 truncate text-[11.5px] leading-snug",
-              unconfigured ? "font-normal text-faint" : "font-medium text-body",
+              unconfigured ? "font-normal text-faint" : "font-medium text-foreground",
             )}
             title={primaryText}
           >

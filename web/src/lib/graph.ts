@@ -619,11 +619,16 @@ export function defaultInputPort(
   });
 }
 
-function createsDataCycle(g: Pick<Graph, "edges">, sourceNodeId: string, targetNodeId: string): boolean {
+function createsDataCycle(
+  g: Pick<Graph, "edges">,
+  sourceNodeId: string,
+  targetNodeId: string,
+  ignoreEdgeId?: string,
+): boolean {
   if (sourceNodeId === targetNodeId) return true;
   const out = new Map<string, string[]>();
   for (const e of g.edges) {
-    if (e.kind !== "data") continue;
+    if (e.kind !== "data" || e.edge_id === ignoreEdgeId) continue;
     const list = out.get(e.source_node_id) ?? [];
     list.push(e.target_node_id);
     out.set(e.source_node_id, list);
@@ -652,7 +657,11 @@ export function canConnectPorts(
   sourcePortId: string,
   targetNodeId: string,
   targetPortId: string,
+  opts?: { ignoreEdgeId?: string },
 ): ConnectCheck {
+  const ignoreEdgeId = opts?.ignoreEdgeId;
+  const activeEdges = ignoreEdgeId ? g.edges.filter((e) => e.edge_id !== ignoreEdgeId) : g.edges;
+
   const sourceNode = g.nodes.find((n) => n.node_id === sourceNodeId);
   const targetNode = g.nodes.find((n) => n.node_id === targetNodeId);
   if (!sourceNode || !targetNode) return { ok: false, reason: "连线两端节点不存在" };
@@ -671,7 +680,7 @@ export function canConnectPorts(
   }
 
   if (
-    g.edges.some(
+    activeEdges.some(
       (e) =>
         e.source_node_id === sourceNodeId &&
         e.source_port_id === sourcePortId &&
@@ -682,7 +691,7 @@ export function canConnectPorts(
     return { ok: false, reason: "同一对端口不能重复连线" };
   }
 
-  const incomingCount = g.edges.filter(
+  const incomingCount = activeEdges.filter(
     (e) => e.target_node_id === targetNodeId && e.target_port_id === targetPortId,
   ).length;
   if (targetPort.max_edges != null && incomingCount >= targetPort.max_edges) {
@@ -693,12 +702,42 @@ export function canConnectPorts(
     if (!sourcePort.data_types.some((t) => targetPort.data_types.includes(t))) {
       return { ok: false, reason: "端口数据类型不匹配" };
     }
-    if (createsDataCycle(g, sourceNodeId, targetNodeId)) {
+    if (createsDataCycle(g, sourceNodeId, targetNodeId, ignoreEdgeId)) {
       return { ok: false, reason: "图中不能有循环" };
     }
   }
 
   return { ok: true, kind: sourcePort.edge_kind };
+}
+
+/** 换绑既有连线的起点或终点端口，返回通过结构校验后的更新图与连线。 */
+export function reconnectEdge(
+  g: Graph,
+  oldEdgeId: string,
+  next: { from: string; fromPort: string; to: string; toPort: string },
+): { ok: true; graph: Graph; edge: Edge } | { ok: false; reason: string } {
+  const existing = g.edges.find((e) => e.edge_id === oldEdgeId);
+  if (!existing) return { ok: false, reason: "原连线不存在" };
+  const verdict = canConnectPorts(g, next.from, next.fromPort, next.to, next.toPort, {
+    ignoreEdgeId: oldEdgeId,
+  });
+  if (!verdict.ok) return verdict;
+  const updatedEdge: Edge = {
+    edge_id: existing.edge_id,
+    kind: verdict.kind,
+    source_node_id: next.from,
+    source_port_id: next.fromPort,
+    target_node_id: next.to,
+    target_port_id: next.toPort,
+  };
+  return {
+    ok: true,
+    edge: updatedEdge,
+    graph: {
+      ...g,
+      edges: g.edges.map((e) => (e.edge_id === oldEdgeId ? updatedEdge : e)),
+    },
+  };
 }
 
 /** 批量删除节点及其关联连线。 */
@@ -745,22 +784,104 @@ export function downstreamNodes(g: Pick<Graph, "nodes" | "edges">, startId: stri
 }
 
 const SNAP_GRID = 8;
-const PLACE_NODE_W = 240;
-const PLACE_ROUTE_W = 264;
-const PLACE_NODE_H = 88;
+export const NODE_W = 240;
+export const ROUTE_NODE_W = 280;
+export const NODE_HEADER_H = 40;
+export const NODE_H = 96;
+export const ROUTE_ROW_H = 52;
+export const ROUTE_FOOTER_ROW_H = 30;
+
+export interface NodeDimensions {
+  width: number;
+  height: number;
+}
+
+export interface RouteExitActivity {
+  otherActive?: boolean;
+  incomputableActive?: boolean;
+}
+
 const snapCoord = (v: number) => Math.round(v / SNAP_GRID) * SNAP_GRID;
+const snapUpGrid = (v: number) => Math.ceil(v / SNAP_GRID) * SNAP_GRID;
+
+/** 判断条件分流的特殊出口（其他 / 不可计算）是否应在画布卡片上展开渲染。 */
+export function isRouteSpecialExitVisible(
+  config: Extract<NodeConfig, { kind: "route" }>,
+  nodeId: string,
+  edges: readonly Edge[],
+  portId: typeof ROUTE_OTHER_PORT_ID | typeof ROUTE_INCOMPUTABLE_PORT_ID,
+  activity?: RouteExitActivity,
+): boolean {
+  const connected = edges.some(
+    (e) => e.source_node_id === nodeId && e.source_port_id === portId,
+  );
+  if (connected) return true;
+  if (portId === ROUTE_OTHER_PORT_ID) {
+    return Boolean(config.show_other) || Boolean(activity?.otherActive);
+  }
+  return Boolean(config.show_incomputable) || Boolean(activity?.incomputableActive);
+}
+
+/** 节点在画布上的统一标准宽度（编排与轮次回放保持一致，零宽度跳变）。 */
+export function nodeWidth(n: Pick<DraftNode, "config">): number {
+  return n.config.kind === "route" ? ROUTE_NODE_W : NODE_W;
+}
+
+/** 节点在 DOM 真实测量前的几何预估高度。 */
+export function nodeHeight(
+  n: Pick<DraftNode, "config"> & { node_id?: string },
+  edges: readonly Edge[] = [],
+  opts?: { editable?: boolean; routeActivity?: RouteExitActivity },
+): number {
+  const editable = opts?.editable ?? true;
+  if (n.config.kind === "route") {
+    const nodeId = n.node_id ?? "";
+    const showOther = isRouteSpecialExitVisible(
+      n.config,
+      nodeId,
+      edges,
+      ROUTE_OTHER_PORT_ID,
+      opts?.routeActivity,
+    );
+    const showInc = isRouteSpecialExitVisible(
+      n.config,
+      nodeId,
+      edges,
+      ROUTE_INCOMPUTABLE_PORT_ID,
+      opts?.routeActivity,
+    );
+    const headerH = n.config.rules.length > 1 ? 46 : NODE_HEADER_H;
+    return (
+      headerH +
+      n.config.rules.length * ROUTE_ROW_H +
+      (showOther ? ROUTE_FOOTER_ROW_H : 0) +
+      (showInc ? ROUTE_FOOTER_ROW_H : 0) +
+      (editable ? ROUTE_FOOTER_ROW_H : 0) +
+      10
+    );
+  }
+  const inCount = inputPorts(n.config).length;
+  const outCount = outputPorts(n.config).length;
+  if (outCount > 1) {
+    return NODE_HEADER_H + 48 + outCount * ROUTE_FOOTER_ROW_H + 10;
+  }
+  if (inCount > 1) {
+    return NODE_HEADER_H + inCount * 32 + 10;
+  }
+  return NODE_H;
+}
 
 /** 为新节点找一个不与现有节点重叠的落位坐标（按 8px 网格对齐）。 */
 export function placeNewNode(
   nodes: ReadonlyArray<Pick<DraftNode, "x" | "y">>,
   preferred: { x: number; y: number },
   stepX = 32,
-  stepY = 120,
+  stepY = 128,
 ): { x: number; y: number } {
   let x = snapCoord(preferred.x);
   let y = snapCoord(preferred.y);
   const collides = (cx: number, cy: number) =>
-    nodes.some((n) => Math.abs(n.x - cx) < PLACE_NODE_W - 12 && Math.abs(n.y - cy) < PLACE_NODE_H - 8);
+    nodes.some((n) => Math.abs(n.x - cx) < NODE_W - 12 && Math.abs(n.y - cy) < NODE_H - 8);
   let guard = 0;
   while (collides(x, y) && guard < 40) {
     x = snapCoord(x + stepX);
@@ -770,20 +891,26 @@ export function placeNewNode(
   return { x, y };
 }
 
-/** 为某上游节点的新下游分支计算落位：默认在其右侧（按源节点宽度留足连线间距），若已有下游则向下顺延一行。 */
-export function placeBranchChild(g: Pick<Graph, "nodes" | "edges">, sourceId: string): { x: number; y: number } {
+/** 为某上游节点的新下游分支计算落位：默认在其右侧留足连线与漏斗胶囊间距，若已有下游则向下顺延一行。 */
+export function placeBranchChild(
+  g: Pick<Graph, "nodes" | "edges">,
+  sourceId: string,
+): { x: number; y: number } {
   const source = g.nodes.find((n) => n.node_id === sourceId);
   if (!source) return placeNewNode(g.nodes, { x: 248, y: 48 });
-  const stepX = source.config.kind === "route" ? PLACE_ROUTE_W + 72 : PLACE_NODE_W + 64;
+  const stepX = nodeWidth(source) + 88;
   const children = g.edges
     .filter((e) => e.source_node_id === sourceId)
     .map((e) => g.nodes.find((n) => n.node_id === e.target_node_id))
     .filter((n): n is DraftNode => !!n);
   const preferred =
     children.length > 0
-      ? { x: Math.max(source.x + stepX, ...children.map((c) => c.x)), y: Math.max(...children.map((c) => c.y)) + 120 }
+      ? {
+          x: Math.max(source.x + stepX, ...children.map((c) => c.x)),
+          y: Math.max(...children.map((c) => c.y)) + 136,
+        }
       : { x: source.x + stepX, y: source.y };
-  return placeNewNode(g.nodes, preferred, 0, 120);
+  return placeNewNode(g.nodes, preferred, 0, 136);
 }
 
 /**
@@ -1033,38 +1160,206 @@ export function entryHasTradePath(g: Graph, entryId: string): boolean {
 
 const LAYOUT_X0 = 80;
 const LAYOUT_Y0 = 64;
-const LAYOUT_COL_GAP = 304;
-const LAYOUT_ROUTE_COL_GAP = 336;
-const LAYOUT_ROW_GAP = 124;
-const LAYOUT_COMPONENT_GAP = 56;
+const LAYOUT_COL_CLEARANCE = 88;
+const LAYOUT_ROW_MIN_STEP = 136;
+const LAYOUT_ROW_CLEARANCE = 36;
+const LAYOUT_COMPONENT_GAP = 64;
 const LAYOUT_GRID = 8;
 
-function estimatedNodeRowSpan(n: DraftNode, edges: readonly Edge[]): number {
-  if (n.config.kind === "set" && n.config.operation === "difference") {
-    return Math.max(LAYOUT_ROW_GAP, snapGrid(32 + 28 * 2 + 4 + 6 + 28));
+function resolveNodeBoxSize(
+  n: Pick<DraftNode, "node_id" | "config">,
+  edges: readonly Edge[],
+  measuredSizes?: ReadonlyMap<string, NodeDimensions>,
+  opts?: { editable?: boolean; routeActivityByNode?: ReadonlyMap<string, RouteExitActivity> },
+): NodeDimensions {
+  const measured = measuredSizes?.get(n.node_id);
+  if (measured && measured.width > 0 && measured.height > 0) {
+    return measured;
   }
-  if (n.config.kind !== "route") return LAYOUT_ROW_GAP;
-  const otherConnected = edges.some(
-    (e) => e.source_node_id === n.node_id && e.source_port_id === ROUTE_OTHER_PORT_ID,
-  );
-  const incConnected = edges.some(
-    (e) => e.source_node_id === n.node_id && e.source_port_id === ROUTE_INCOMPUTABLE_PORT_ID,
-  );
-  const showOther = Boolean(n.config.show_other) || otherConnected;
-  const showInc = Boolean(n.config.show_incomputable) || incConnected;
-  const count = n.config.rules.length + (showOther ? 1 : 0) + (showInc ? 1 : 0);
-  const cardH =
-    32 +
-    n.config.rules.length * 30 +
-    (showOther ? 24 : 0) +
-    (showInc ? 24 : 0) +
-    Math.max(0, count - 1) * 4 +
-    6;
-  return Math.max(LAYOUT_ROW_GAP, snapGrid(cardH + 28));
+  return {
+    width: nodeWidth(n),
+    height: nodeHeight(n, edges, {
+      editable: opts?.editable ?? true,
+      routeActivity: opts?.routeActivityByNode?.get(n.node_id),
+    }),
+  };
 }
 
 function snapGrid(value: number): number {
   return Math.round(value / LAYOUT_GRID) * LAYOUT_GRID;
+}
+
+/** 检测当前节点集合是否存在包围盒重叠或间距小于安全阈值的情况。 */
+export function hasNodeCollisions(
+  nodes: ReadonlyArray<Pick<DraftNode, "node_id" | "x" | "y" | "config">>,
+  measuredSizes?: ReadonlyMap<string, NodeDimensions>,
+  opts?: {
+    edges?: readonly Edge[];
+    editable?: boolean;
+    routeActivityByNode?: ReadonlyMap<string, RouteExitActivity>;
+    minClearX?: number;
+    minClearY?: number;
+  },
+): boolean {
+  if (nodes.length <= 1) return false;
+  const edges = opts?.edges ?? [];
+  const minClearX = opts?.minClearX ?? 24;
+  const minClearY = opts?.minClearY ?? 26;
+  const boxes = nodes.map((n) => {
+    const sz = resolveNodeBoxSize(n, edges, measuredSizes, {
+      editable: opts?.editable ?? false,
+      routeActivityByNode: opts?.routeActivityByNode,
+    });
+    return { x: n.x, y: n.y, w: sz.width, h: sz.height };
+  });
+  for (let i = 0; i < boxes.length; i += 1) {
+    const a = boxes[i]!;
+    for (let j = i + 1; j < boxes.length; j += 1) {
+      const b = boxes[j]!;
+      const overlapX = a.x < b.x + b.w + minClearX && b.x < a.x + a.w + minClearX;
+      const overlapY = a.y < b.y + b.h + minClearY && b.y < a.y + a.h + minClearY;
+      if (overlapX && overlapY) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 保序防碰撞消解：
+ * 保持节点从左到右、同列从上到下的原始空间与拓扑相对顺序，
+ * 自动顺推横向过挤的列与纵向碰撞的卡片（兼顾顶栏运行计数浮标与列间漏斗胶囊安全间距），对齐 8px 网格。
+ */
+export function resolveNodeCollisions(
+  nodes: ReadonlyArray<Pick<DraftNode, "node_id" | "x" | "y" | "config">>,
+  measuredSizes?: ReadonlyMap<string, NodeDimensions>,
+  opts?: {
+    edges?: readonly Edge[];
+    editable?: boolean;
+    routeActivityByNode?: ReadonlyMap<string, RouteExitActivity>;
+    gapX?: number;
+    gapY?: number;
+  },
+): Map<string, { x: number; y: number }> {
+  const result = new Map<string, { x: number; y: number }>();
+  if (nodes.length === 0) return result;
+  const edges = opts?.edges ?? [];
+  const editable = opts?.editable ?? false;
+  if (
+    !hasNodeCollisions(nodes, measuredSizes, {
+      edges,
+      editable,
+      routeActivityByNode: opts?.routeActivityByNode,
+    })
+  ) {
+    for (const n of nodes) result.set(n.node_id, { x: n.x, y: n.y });
+    return result;
+  }
+
+  const gapX = opts?.gapX ?? 56;
+  const gapY = opts?.gapY ?? 26;
+  const sizeById = new Map<string, NodeDimensions>();
+  for (const n of nodes) {
+    sizeById.set(
+      n.node_id,
+      resolveNodeBoxSize(n, edges, measuredSizes, {
+        editable,
+        routeActivityByNode: opts?.routeActivityByNode,
+      }),
+    );
+  }
+
+  const connectedPairs = new Set<string>();
+  for (const e of edges) {
+    if (e.source_node_id !== e.target_node_id) {
+      connectedPairs.add(`${e.source_node_id}->${e.target_node_id}`);
+      connectedPairs.add(`${e.target_node_id}->${e.source_node_id}`);
+    }
+  }
+
+  const sortedByX = [...nodes].sort(
+    (a, b) => a.x - b.x || a.y - b.y || a.node_id.localeCompare(b.node_id),
+  );
+  const columns: Array<Array<Pick<DraftNode, "node_id" | "x" | "y" | "config">>> = [];
+  for (const n of sortedByX) {
+    const lastCol = columns[columns.length - 1];
+    if (
+      lastCol &&
+      n.x - lastCol[0]!.x <= 48 &&
+      !lastCol.some((member) => connectedPairs.has(`${member.node_id}->${n.node_id}`))
+    ) {
+      lastCol.push(n);
+    } else {
+      columns.push([n]);
+    }
+  }
+
+  const colOf = new Map<string, number>();
+  const resolvedX = new Map<string, number>();
+  let prevColRight = -Infinity;
+
+  columns.forEach((col, colIdx) => {
+    const colMinX = Math.min(...col.map((n) => n.x));
+    const shiftX =
+      prevColRight === -Infinity ? 0 : Math.max(0, prevColRight + gapX - colMinX);
+    let colRight = -Infinity;
+    for (const n of col) {
+      colOf.set(n.node_id, colIdx);
+      const nx = shiftX > 0 ? snapUpGrid(n.x + shiftX) : snapCoord(n.x);
+      resolvedX.set(n.node_id, nx);
+      colRight = Math.max(colRight, nx + sizeById.get(n.node_id)!.width);
+    }
+    prevColRight = Math.max(prevColRight, colRight);
+  });
+
+  const origById = new Map(nodes.map((n) => [n.node_id, n]));
+  const upstreamByNode = new Map<string, string[]>();
+  for (const e of edges) {
+    const sc = colOf.get(e.source_node_id);
+    const tc = colOf.get(e.target_node_id);
+    if (sc !== undefined && tc !== undefined && sc < tc) {
+      const list = upstreamByNode.get(e.target_node_id) ?? [];
+      list.push(e.source_node_id);
+      upstreamByNode.set(e.target_node_id, list);
+    }
+  }
+
+  const placed: Array<{ x: number; y: number; w: number; h: number }> = [];
+  const deltaYById = new Map<string, number>();
+
+  for (const col of columns) {
+    const orderedCol = [...col].sort(
+      (a, b) => a.y - b.y || a.x - b.x || a.node_id.localeCompare(b.node_id),
+    );
+    for (const n of orderedCol) {
+      const alignedShifts = (upstreamByNode.get(n.node_id) ?? [])
+        .filter((pid) => Math.abs(n.y - (origById.get(pid)?.y ?? 0)) <= 20)
+        .map((pid) => deltaYById.get(pid) ?? 0);
+      const swimlaneShift = alignedShifts.length > 0 ? Math.max(0, ...alignedShifts) : 0;
+
+      const ux = resolvedX.get(n.node_id)!;
+      const sz = sizeById.get(n.node_id)!;
+      let uy = snapCoord(n.y + swimlaneShift);
+
+      let bumped = true;
+      while (bumped) {
+        bumped = false;
+        for (const box of placed) {
+          const overlapX = ux < box.x + box.w + 12 && box.x < ux + sz.width + 12;
+          const overlapY = uy < box.y + box.h + gapY && box.y < uy + sz.height + gapY;
+          if (overlapX && overlapY) {
+            uy = snapUpGrid(box.y + box.h + gapY);
+            bumped = true;
+          }
+        }
+      }
+
+      placed.push({ x: ux, y: uy, w: sz.width, h: sz.height });
+      deltaYById.set(n.node_id, uy - n.y);
+      result.set(n.node_id, { x: ux, y: uy });
+    }
+  }
+
+  return result;
 }
 
 function baseStageColumn(kind: NodeKind): number {
@@ -1168,7 +1463,10 @@ export function extractRunBranches(
  * - 为跨列长边补虚拟占位节点，先按 DFS 分支聚合初排、再经双向重心扫描减少连线交叉；
  * - 纵坐标左右双遍对齐，让每条分支尽量保持平直水平泳道，并统一对齐 8px 画布网格。
  */
-export function autoLayoutGraph(g: Graph): Graph {
+export function autoLayoutGraph(
+  g: Graph,
+  measuredSizes?: ReadonlyMap<string, NodeDimensions>,
+): Graph {
   if (g.nodes.length === 0) return g;
 
   const byId = new Map(g.nodes.map((n) => [n.node_id, n]));
@@ -1186,7 +1484,6 @@ export function autoLayoutGraph(g: Graph): Graph {
     }
   }
 
-  // 1. 按最长路径计算全局列号（保留 trigger=0 / source&positions=1 的左对齐语义，不再强行把短链路终点拉到最右）
   const indeg = new Map([...incoming].map(([id, parents]) => [id, parents.length]));
   const queue = g.nodes.filter((n) => (indeg.get(n.node_id) ?? 0) === 0).map((n) => n.node_id);
   const depth = new Map<string, number>();
@@ -1216,21 +1513,21 @@ export function autoLayoutGraph(g: Graph): Graph {
     }
   }
 
-  // 压缩空列编号为连续 0..C-1，并按各列是否包含较宽的条件分流节点计算横向 X 坐标
   const uniqueCols = [...new Set(depth.values())].sort((a, b) => a - b);
   const colIndex = new Map(uniqueCols.map((c, idx) => [c, idx]));
   const nodeCol = new Map<string, number>();
-  const colHasRoute = new Set<number>();
+  const colMaxWidth = new Map<number, number>();
   for (const n of g.nodes) {
     const c = colIndex.get(depth.get(n.node_id) ?? 0) ?? 0;
     nodeCol.set(n.node_id, c);
-    if (n.config.kind === "route") colHasRoute.add(c);
+    const w = resolveNodeBoxSize(n, g.edges, measuredSizes, { editable: true }).width;
+    colMaxWidth.set(c, Math.max(colMaxWidth.get(c) ?? NODE_W, w));
   }
   const colX = new Map<number, number>();
   let curColX = LAYOUT_X0;
   for (let c = 0; c < uniqueCols.length; c += 1) {
     colX.set(c, snapGrid(curColX));
-    curColX += colHasRoute.has(c) ? LAYOUT_ROUTE_COL_GAP : LAYOUT_COL_GAP;
+    curColX += snapGrid((colMaxWidth.get(c) ?? NODE_W) + LAYOUT_COL_CLEARANCE);
   }
 
   // 2. 拆分弱连通分量，按原画布自上而下顺序排列各独立流程
@@ -1402,21 +1699,24 @@ export function autoLayoutGraph(g: Graph): Graph {
     const rowHeight = new Map<number, number>();
     for (const n of comp) {
       const row = (rowOf.get(n.node_id) ?? 0) - minRow;
-      rowHeight.set(row, Math.max(rowHeight.get(row) ?? LAYOUT_ROW_GAP, estimatedNodeRowSpan(n, g.edges)));
+      const cardH = resolveNodeBoxSize(n, g.edges, measuredSizes, { editable: true }).height;
+      const span = Math.max(LAYOUT_ROW_MIN_STEP, snapGrid(cardH + LAYOUT_ROW_CLEARANCE));
+      rowHeight.set(row, Math.max(rowHeight.get(row) ?? LAYOUT_ROW_MIN_STEP, span));
     }
 
     const rowY = new Map<number, number>();
     let curY = yOffset;
     for (let r = 0; r <= maxRow - minRow; r += 1) {
       rowY.set(r, snapGrid(curY));
-      curY += rowHeight.get(r) ?? LAYOUT_ROW_GAP;
+      curY += rowHeight.get(r) ?? LAYOUT_ROW_MIN_STEP;
     }
 
+    const defaultColStep = NODE_W + LAYOUT_COL_CLEARANCE;
     for (const n of comp) {
       const col = nodeCol.get(n.node_id) ?? 0;
       const row = (rowOf.get(n.node_id) ?? 0) - minRow;
-      assignedX.set(n.node_id, colX.get(col) ?? snapGrid(LAYOUT_X0 + col * LAYOUT_COL_GAP));
-      assignedY.set(n.node_id, rowY.get(row) ?? snapGrid(yOffset + row * LAYOUT_ROW_GAP));
+      assignedX.set(n.node_id, colX.get(col) ?? snapGrid(LAYOUT_X0 + col * defaultColStep));
+      assignedY.set(n.node_id, rowY.get(row) ?? snapGrid(yOffset + row * LAYOUT_ROW_MIN_STEP));
     }
 
     yOffset = snapGrid(curY + LAYOUT_COMPONENT_GAP);

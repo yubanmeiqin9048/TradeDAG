@@ -1,62 +1,44 @@
+import type { ReactNode } from "react";
+
 import type { Definition, ResultStatus } from "@/api/resources";
 import {
-  inputPorts,
-  outputPorts,
+  NODE_H,
+  NODE_HEADER_H,
+  NODE_W,
+  ROUTE_FOOTER_ROW_H,
+  ROUTE_INCOMPUTABLE_PORT_ID,
+  ROUTE_NODE_W,
+  ROUTE_OTHER_PORT_ID,
+  ROUTE_ROW_H,
+  isRouteSpecialExitVisible,
+  nodeHeight,
+  nodeWidth,
   type CanvasAnnotation,
   type DraftNode,
   type Edge,
   type Graph,
+  type NodeDimensions,
   type NodeKind,
+  type RouteExitActivity,
 } from "@/lib/graph";
 import type { Tone } from "@/lib/labels";
 import type { NodeSummaryLines } from "@/lib/node-summary";
-import { isRouteIncomputableHidden, isRouteOtherHidden } from "@/lib/route-rules";
 
-export const NODE_W = 240;
-export const ROUTE_NODE_W = 268;
-export const ROUTE_RUN_NODE_W = 300;
-export const NODE_HEADER_H = 40;
-export const NODE_BODY_H = 46;
-export const NODE_SHELL_PAD_B = 4;
-export const NODE_ROW_GAP = 0;
-export const NODE_H = NODE_HEADER_H + NODE_BODY_H + NODE_SHELL_PAD_B;
-export const ROUTE_HEADER_H = NODE_HEADER_H;
-export const ROUTE_ROW_H = 44;
-export const ROUTE_FOOTER_ROW_H = 28;
-export const SET_PORT_ROW_H = 30;
+export {
+  NODE_H,
+  NODE_HEADER_H,
+  NODE_W,
+  ROUTE_FOOTER_ROW_H,
+  ROUTE_NODE_W,
+  ROUTE_ROW_H,
+  isRouteSpecialExitVisible,
+  nodeHeight,
+  nodeWidth,
+  type NodeDimensions,
+  type RouteExitActivity,
+};
+
 export const NODE_DRAG_MIME = "application/x-tradedag-node-kind";
-
-export function nodeWidth(n: Pick<DraftNode, "config">, hasRunPorts = false): number {
-  if (n.config.kind === "route") return hasRunPorts ? ROUTE_RUN_NODE_W : ROUTE_NODE_W;
-  return NODE_W;
-}
-
-export function nodeHeight(
-  n: Pick<DraftNode, "config"> & { node_id?: string },
-  edges: readonly Edge[] = [],
-  hasRunPorts = false,
-): number {
-  if (n.config.kind === "route") {
-    const showOther = hasRunPorts || !isRouteOtherHidden(n.config, n.node_id ?? "", edges);
-    const showInc = hasRunPorts || !isRouteIncomputableHidden(n.config, n.node_id ?? "", edges);
-    return (
-      NODE_HEADER_H +
-      n.config.rules.length * ROUTE_ROW_H +
-      (showOther ? ROUTE_FOOTER_ROW_H : 0) +
-      (showInc ? ROUTE_FOOTER_ROW_H : 0) +
-      ROUTE_FOOTER_ROW_H
-    );
-  }
-  const inCount = inputPorts(n.config).length;
-  const outCount = outputPorts(n.config).length;
-  if (outCount > 1) {
-    return NODE_HEADER_H + NODE_BODY_H + outCount * ROUTE_FOOTER_ROW_H;
-  }
-  if (inCount > 1) {
-    return NODE_HEADER_H + inCount * SET_PORT_ROW_H;
-  }
-  return NODE_H;
-}
 
 export type Selection =
   | { node: string; portId?: string }
@@ -96,6 +78,18 @@ export type PortStatOverlay = {
   abnormal?: boolean;
 };
 
+export function routeExitActivityFromPorts(
+  ports?: Record<string, PortStatOverlay>,
+): RouteExitActivity | undefined {
+  if (!ports) return undefined;
+  const other = ports[ROUTE_OTHER_PORT_ID];
+  const inc = ports[ROUTE_INCOMPUTABLE_PORT_ID];
+  return {
+    otherActive: Boolean(other && (other.total > 0 || other.abnormal)),
+    incomputableActive: Boolean(inc && (inc.total > 0 || inc.abnormal)),
+  };
+}
+
 export type PathHighlight = {
   nodeIds: Set<string>;
   portKeys: Set<string>;
@@ -132,6 +126,7 @@ export interface CanvasHandle {
   focusNode: (nodeId: string) => void;
   getViewportCenter: () => { x: number; y: number };
   getPointerWorldPos: () => { x: number; y: number } | null;
+  getMeasuredSizes: () => Map<string, NodeDimensions>;
 }
 
 export interface CanvasProps {
@@ -146,6 +141,12 @@ export interface CanvasProps {
   highlight?: PathHighlight;
   formulas?: readonly Definition[];
   editable?: boolean;
+  fitKey?: string;
+  autoResolveCollisions?: boolean;
+  topLeftPanel?: ReactNode;
+  topCenterPanel?: ReactNode;
+  bottomLeftPanel?: ReactNode;
+  bottomCenterPanel?: ReactNode;
   onSelect?: (selection: Selection) => void;
   onDoubleClickNode?: (nodeId: string) => void;
   onRunToNode?: (nodeId: string) => void;
@@ -156,6 +157,10 @@ export interface CanvasProps {
     fromPort: string,
     to: string,
     toPort: string,
+  ) => void;
+  onReconnectEdge?: (
+    oldEdgeId: string,
+    next: { from: string; fromPort: string; to: string; toPort: string },
   ) => void;
   onDeleteEdge?: (edgeId: string) => void;
   onInsertOnEdge?: (edgeId: string, screenPos: { x: number; y: number }) => void;
@@ -176,7 +181,6 @@ export interface CanvasProps {
   ) => void;
   onDropNodeKind?: (kind: NodeKind, worldPos: { x: number; y: number }) => void;
   onAddRouteRule?: (nodeId: string) => void;
-  onReorderRouteRules?: (nodeId: string, fromIndex: number, toIndex: number) => void;
   onRenameRouteRule?: (nodeId: string, portId: string, name: string) => void;
   onUpdateAnnotation?: (annotationId: string, patch: Partial<CanvasAnnotation>) => void;
   onDeleteAnnotation?: (annotationId: string) => void;

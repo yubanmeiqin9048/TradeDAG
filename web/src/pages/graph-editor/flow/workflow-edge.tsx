@@ -15,6 +15,7 @@ export const WorkflowEdge = memo(function WorkflowEdge({
   targetY,
   sourcePosition,
   targetPosition,
+  markerEnd,
   data,
   selected,
 }: EdgeProps & { data?: WorkflowEdgeData }) {
@@ -42,21 +43,23 @@ export const WorkflowEdge = memo(function WorkflowEdge({
   const isZeroFlow = Boolean(!isStart && funnelKnown && funnelCount === 0);
 
   const showFunnelPill = !isStart && (funnelKnown || funnelCount !== undefined);
-  const showEditActions = editable && (hovered || isSelected) && Boolean(data?.onInsertOnEdge || data?.onDeleteEdge);
+  const showEditActions =
+    editable && (hovered || isSelected) && Boolean(data?.onInsertOnEdge || data?.onDeleteEdge);
 
-  const strokeColor = isHighlighted || isSelected
-    ? "var(--info)"
-    : funnelAbnormal
-      ? "var(--warn)"
-      : hovered
-        ? "var(--body)"
-        : isStart
-          ? "var(--muted-foreground)"
-          : "var(--faint)";
+  const strokeColor =
+    isHighlighted || isSelected
+      ? "var(--info)"
+      : funnelAbnormal
+        ? "var(--warn)"
+        : hovered
+          ? "var(--body)"
+          : isStart
+            ? "var(--muted-foreground)"
+            : "var(--faint)";
 
   const strokeWidth = isHighlighted ? 2.4 : isSelected ? 2.2 : hovered ? 1.9 : 1.65;
-  const opacity = hasHighlight && !isHighlighted ? 0.24 : isZeroFlow && !hovered && !isSelected ? 0.44 : 1;
-  const markerId = `tradedag-edge-arrow-${id}`;
+  const opacity =
+    hasHighlight && !isHighlighted ? 0.24 : isZeroFlow && !hovered && !isSelected ? 0.44 : 1;
   const labelZIndex = hovered || isSelected ? 30 : isHighlighted ? 20 : 10;
 
   return (
@@ -70,25 +73,6 @@ export const WorkflowEdge = memo(function WorkflowEdge({
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
     >
-      <defs>
-        <marker
-          id={markerId}
-          viewBox="0 0 10 10"
-          markerWidth="9"
-          markerHeight="9"
-          refX="8.5"
-          refY="5"
-          orient="auto"
-          markerUnits="userSpaceOnUse"
-        >
-          <path
-            d="M 1.5 2 L 8.5 5 L 1.5 8 L 3 5 Z"
-            fill={strokeColor}
-            fillOpacity={opacity}
-          />
-        </marker>
-      </defs>
-
       {(isSelected || isHighlighted) && (
         <path
           d={edgePath}
@@ -103,7 +87,7 @@ export const WorkflowEdge = memo(function WorkflowEdge({
       <BaseEdge
         id={id}
         path={edgePath}
-        markerEnd={`url(#${markerId})`}
+        markerEnd={markerEnd}
         interactionWidth={22}
         style={{
           stroke: strokeColor,
@@ -151,7 +135,7 @@ export const WorkflowEdge = memo(function WorkflowEdge({
             {showEditActions && edge && (
               <div
                 className={cn(
-                  showFunnelPill && " absolute bottom-full left-1/2 -translate-x-1/2 pb-1",
+                  showFunnelPill && "absolute bottom-full left-1/2 -translate-x-1/2 pb-1",
                 )}
               >
                 <div className="flex items-center gap-0.5 rounded-full border border-border bg-card p-0.5 shadow-popover">

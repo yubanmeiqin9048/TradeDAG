@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { NodeType } from "@/api/resources";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { getNodeTypes } from "@/lib/field-catalog";
-import { defaultConfig, type Graph } from "@/lib/graph";
+import { ROUTE_NODE_W, defaultConfig, hasNodeCollisions, type Graph } from "@/lib/graph";
 
 import { Canvas, nodeHeight, nodeWidth, type Overlay } from "./canvas";
 import { QuickNodePalette } from "./quick-node-palette";
@@ -32,7 +32,7 @@ const SAMPLE_GRAPH: Graph = {
     },
     {
       node_id: "s1",
-      x: 344,
+      x: 368,
       y: 80,
       enabled: true,
       name: "龙头池",
@@ -40,7 +40,7 @@ const SAMPLE_GRAPH: Graph = {
     },
     {
       node_id: "r1",
-      x: 648,
+      x: 696,
       y: 80,
       enabled: true,
       name: "强势筛选",
@@ -80,7 +80,7 @@ const SAMPLE_GRAPH: Graph = {
     {
       annotation_id: "note-1",
       kind: "note",
-      x: 648,
+      x: 696,
       y: 280,
       width: 240,
       height: 120,
@@ -108,38 +108,125 @@ function renderCanvas(props: Partial<Parameters<typeof Canvas>[0]> = {}) {
   );
 }
 
-it("宽节点卡片渲染两行结构化摘要、条件分流规则与分组/便签注释", () => {
-  const { container } = renderCanvas({ editable: true, onAddRouteRule: vi.fn(), onQuickAddFrom: vi.fn() });
+it("宽节点卡片渲染微凹数据井、低眩光类目语义图标、外框中线端口与分组/便签注释", () => {
+  const { container } = renderCanvas({
+    editable: true,
+    onAddRouteRule: vi.fn(),
+    onQuickAddFrom: vi.fn(),
+    topLeftPanel: <div data-testid="custom-top-left">工具坞插槽</div>,
+  });
 
   expect(screen.getByText("早盘定时")).toBeInTheDocument();
   expect(screen.getByText("主摘要-s1")).toBeInTheDocument();
   expect(screen.getByText("副摘要-s1")).toBeInTheDocument();
   expect(screen.getByText("强势筛选")).toBeInTheDocument();
+  expect(screen.getByTestId("custom-top-left")).toBeInTheDocument();
   expect(screen.getByDisplayValue("早盘竞价区")).toBeInTheDocument();
   expect(screen.getByDisplayValue("风控备忘")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "添加分流规则" })).toBeInTheDocument();
+
+  expect(container.querySelector('[data-canvas-node="t1"] .bg-node-trigger-bg')).not.toBeNull();
+  expect(container.querySelector('[data-canvas-node="s1"] .bg-node-fetch-bg')).not.toBeNull();
+  expect(container.querySelector('[data-canvas-node="r1"] .bg-node-route-bg')).not.toBeNull();
 
   const groupRfNode = container.querySelector(".react-flow__node.tradedag-group-node");
   expect(groupRfNode).not.toBeNull();
   const groupBody = container.querySelector('[data-canvas-annotation="grp-1"]');
   expect(groupBody).toHaveClass("pointer-events-none");
 
-  const routePortHandle = container.querySelector('[data-port-node="r1"][data-port-id="rule-1"]') as HTMLElement;
+  const routePortHandle = container.querySelector(
+    '[data-port-node="r1"][data-port-id="rule-1"]',
+  ) as HTMLElement;
   expect(routePortHandle).not.toBeNull();
   expect(routePortHandle.style.right).toBe("");
 });
 
-it("只读模式下渲染缩放条、小地图开关且隐藏编辑态添加规则按钮", () => {
-  renderCanvas({ editable: false });
+it("只读回放模式下自动消解密集节点碰撞，且零命中的未连线兜底与不可计算出口不虚撑卡高", () => {
+  const stackedGraph: Graph = {
+    nodes: [
+      { ...SAMPLE_GRAPH.nodes[1]!, node_id: "s1", x: 100, y: 80 },
+      { ...SAMPLE_GRAPH.nodes[2]!, node_id: "r-top", name: "主板筛选A", x: 360, y: 80 },
+      { ...SAMPLE_GRAPH.nodes[2]!, node_id: "r-bot", name: "主板筛选B", x: 360, y: 120 },
+    ],
+    edges: [
+      {
+        edge_id: "e1",
+        kind: "data",
+        source_node_id: "s1",
+        source_port_id: "out",
+        target_node_id: "r-top",
+        target_port_id: "in",
+      },
+      {
+        edge_id: "e2",
+        kind: "data",
+        source_node_id: "s1",
+        source_port_id: "out",
+        target_node_id: "r-bot",
+        target_port_id: "in",
+      },
+    ],
+    annotations: [],
+  };
+
+  const overlay = new Map<string, Overlay>([
+    [
+      "r-top",
+      {
+        count: "2 只",
+        outputTotal: 2,
+        known: true,
+        tone: "ok",
+        ports: {
+          "rule-1": { portId: "rule-1", total: 2, skippedTotal: 1, status: "succeeded", connected: false },
+          other: { portId: "other", total: 0, skippedTotal: 1, status: "succeeded", connected: false },
+          incomputable: { portId: "incomputable", total: 0, skippedTotal: 1, status: "succeeded", connected: false },
+        },
+      },
+    ],
+    [
+      "r-bot",
+      {
+        count: "1 只",
+        outputTotal: 1,
+        known: true,
+        tone: "warn",
+        ports: {
+          "rule-1": { portId: "rule-1", total: 1, skippedTotal: 0, status: "partial", connected: false },
+          other: { portId: "other", total: 0, skippedTotal: 0, status: "partial", connected: false },
+          incomputable: { portId: "incomputable", total: 1, skippedTotal: 1, status: "partial", connected: false, abnormal: true },
+        },
+      },
+    ],
+  ]);
+
+  const { container } = renderCanvas({
+    graph: stackedGraph,
+    editable: false,
+    overlay,
+    fitKey: "run-1",
+  });
 
   expect(screen.getByRole("button", { name: "恢复 100%" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "显示小地图" })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "添加分流规则" })).not.toBeInTheDocument();
-  expect(screen.getByText("早盘竞价区")).toBeInTheDocument();
-  expect(screen.getByText("单票仓位上限 20%")).toBeInTheDocument();
+
+  const topCard = container.querySelector('[data-canvas-node="r-top"]') as HTMLElement;
+  const botCard = container.querySelector('[data-canvas-node="r-bot"]') as HTMLElement;
+  expect(topCard.querySelector('[data-route-row="other"]')).toBeNull();
+  expect(topCard.querySelector('[data-route-row="incomputable"]')).toBeNull();
+  expect(botCard.querySelector('[data-route-row="other"]')).toBeNull();
+  expect(botCard.querySelector('[data-route-row="incomputable"]')).not.toBeNull();
+
+  const rfNodes = [...container.querySelectorAll<HTMLElement>(".react-flow__node-workflowNode")];
+  const ys = rfNodes.map((el) => {
+    const m = el.style.transform.match(/translate\(([-\d.]+)px,\s*([-\d.]+)px\)/);
+    return m ? Number.parseFloat(m[2]!) : 0;
+  });
+  expect(ys[2]! - ys[1]!).toBeGreaterThanOrEqual(112);
 });
 
-it("运行态在节点顶部与数据连线中点叠加计数，悬停连线时保留漏斗胶囊并展示编辑操作与箭头", () => {
+it("运行态在节点顶部与数据连线中点叠加计数，悬停连线时保留漏斗胶囊并浮叠紧凑编辑操作与原生箭头", () => {
   const onDoubleClickNode = vi.fn();
   const onRunToNode = vi.fn();
   const onDeleteEdge = vi.fn();
@@ -161,7 +248,7 @@ it("运行态在节点顶部与数据连线中点叠加计数，悬停连线时�
   expect(screen.getByText("18 只")).toBeInTheDocument();
   expect(screen.getByText("5 只")).toBeInTheDocument();
   expect(container.querySelector('[data-edge-funnel="e-data"]')).toHaveTextContent("18只");
-  expect(container.querySelector("marker#tradedag-edge-arrow-e-data")).not.toBeNull();
+  expect(container.querySelector("marker.react-flow__arrowhead")).not.toBeNull();
 
   const dataEdge = container.querySelector('[data-edge-id="e-data"]') as SVGGElement;
   fireEvent.mouseEnter(dataEdge);
@@ -200,29 +287,31 @@ it("从输出端口拖拽连线松手在空白画布或目标节点卡片上分�
     toJSON: () => {},
   });
 
-  const sourceHandle = container.querySelector('[data-port-node="s1"][data-port-id="out"]') as HTMLElement;
+  const sourceHandle = container.querySelector(
+    '[data-port-node="s1"][data-port-id="out"]',
+  ) as HTMLElement;
   const pane = container.querySelector(".react-flow__pane") as HTMLElement;
   const targetCard = container.querySelector('[data-canvas-node="r1"]') as HTMLElement;
 
   const origElementFromPoint = document.elementFromPoint;
   try {
     document.elementFromPoint = () => pane;
-    fireEvent.mouseDown(sourceHandle, { button: 0, clientX: 584, clientY: 125 });
-    fireEvent.mouseMove(document, { clientX: 880, clientY: 125 });
-    fireEvent.mouseUp(document, { clientX: 880, clientY: 125 });
+    fireEvent.mouseDown(sourceHandle, { button: 0, clientX: 608, clientY: 128 });
+    fireEvent.mouseMove(document, { clientX: 880, clientY: 128 });
+    fireEvent.mouseUp(document, { clientX: 880, clientY: 128 });
 
     expect(onDropLink).toHaveBeenCalledTimes(1);
     const [dropSourceId, dropWorldPos, dropScreenPos, dropPortId] = onDropLink.mock.calls[0]!;
     expect(dropSourceId).toBe("s1");
     expect(dropPortId).toBe("out");
-    expect(dropScreenPos).toEqual({ x: 880, y: 125 });
+    expect(dropScreenPos).toEqual({ x: 880, y: 128 });
     expect(Math.abs(dropWorldPos.x % 8)).toBe(0);
     expect(Math.abs(dropWorldPos.y % 8)).toBe(0);
 
     document.elementFromPoint = () => targetCard;
-    fireEvent.mouseDown(sourceHandle, { button: 0, clientX: 584, clientY: 125 });
-    fireEvent.mouseMove(document, { clientX: 700, clientY: 120 });
-    fireEvent.mouseUp(document, { clientX: 700, clientY: 120 });
+    fireEvent.mouseDown(sourceHandle, { button: 0, clientX: 608, clientY: 128 });
+    fireEvent.mouseMove(document, { clientX: 740, clientY: 120 });
+    fireEvent.mouseUp(document, { clientX: 740, clientY: 120 });
 
     expect(onConnect).toHaveBeenCalledWith("s1", "out", "r1", "");
   } finally {
@@ -234,7 +323,16 @@ it("左上角节点浮层工具条提供一键添加分组框与便签入口", (
   const onAddNode = vi.fn();
   const onAddAnnotation = vi.fn();
   const baseSource = getNodeTypes().find((t) => t.kind === "source")!;
-  const nodeTypes: NodeType[] = [{ ...baseSource, kind: "source", name: "选股来源", category: "fetch", input_types: [], ports: [] }];
+  const nodeTypes: NodeType[] = [
+    {
+      ...baseSource,
+      kind: "source",
+      name: "选股来源",
+      category: "fetch",
+      input_types: [],
+      ports: [],
+    },
+  ];
 
   render(
     <TooltipProvider>
@@ -265,7 +363,7 @@ it("选中便签工具条不暴露绿色亏损色标，且历史 emerald 注释�
         {
           annotation_id: "note-1",
           kind: "note",
-          x: 648,
+          x: 696,
           y: 280,
           width: 240,
           height: 120,
@@ -295,11 +393,15 @@ it("选中节点时已连线出口与试运行叠加态不常驻亮出加号微�
     onQuickAddFrom: vi.fn(),
   });
 
-  const s1AddBtn = container.querySelector('[data-canvas-node="s1"] [data-port-add="out"]') as HTMLElement;
+  const s1AddBtn = container.querySelector(
+    '[data-canvas-node="s1"] [data-port-add="out"]',
+  ) as HTMLElement;
   expect(s1AddBtn).not.toBeNull();
   expect(s1AddBtn.className).toContain("opacity-0");
 
-  const r1AddBtn = container.querySelector('[data-canvas-node="r1"] [data-port-add="rule-1"]') as HTMLElement;
+  const r1AddBtn = container.querySelector(
+    '[data-canvas-node="r1"] [data-port-add="rule-1"]',
+  ) as HTMLElement;
   expect(r1AddBtn).not.toBeNull();
   expect(r1AddBtn.className).toContain("group-hover/port:opacity-100");
 });
@@ -313,11 +415,20 @@ it("空白编辑画布展示快捷键引导文案", () => {
   expect(screen.getByText("空白画布")).toBeInTheDocument();
 });
 
-it("节点宽高计算对条件分流运行态自动加宽并按可见出口展开高度", () => {
+it("条件分流节点保持编排与回放统一宽度，且仅在实际命中特殊出口时展开高度", () => {
   const routeNode = SAMPLE_GRAPH.nodes[2]!;
-  expect(nodeWidth(routeNode, false)).toBeGreaterThan(nodeWidth(SAMPLE_GRAPH.nodes[1]!, false));
-  expect(nodeWidth(routeNode, true)).toBeGreaterThan(nodeWidth(routeNode, false));
-  expect(nodeHeight(routeNode, SAMPLE_GRAPH.edges, true)).toBeGreaterThan(
-    nodeHeight(routeNode, SAMPLE_GRAPH.edges, false),
+  expect(nodeWidth(routeNode)).toBe(ROUTE_NODE_W);
+  expect(nodeWidth(routeNode)).toBeGreaterThan(nodeWidth(SAMPLE_GRAPH.nodes[1]!));
+  expect(
+    nodeHeight(routeNode, SAMPLE_GRAPH.edges, {
+      editable: false,
+      routeActivity: { otherActive: true, incomputableActive: false },
+    }),
+  ).toBeGreaterThan(
+    nodeHeight(routeNode, SAMPLE_GRAPH.edges, {
+      editable: false,
+      routeActivity: { otherActive: false, incomputableActive: false },
+    }),
   );
+  expect(hasNodeCollisions(SAMPLE_GRAPH.nodes)).toBe(false);
 });
