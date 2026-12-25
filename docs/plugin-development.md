@@ -6,7 +6,7 @@
 | --- | --- | --- | --- | --- |
 | `terminal` | 终端接入 | `2` | 单选 | `app.plugin_api.terminal` |
 | `sources` | 选股来源 | `1` | 多选 | `app.plugin_api.sources` |
-| `market` | 行情来源 | `3` | 单选 | `app.plugin_api.market` |
+| `market` | 行情来源 | `4` | 单选 | `app.plugin_api.market` |
 
 外部插件均作为标准 Python 包独立维护，工作台通过 `importlib.metadata.entry_points(group="tradedag.plugins")` 自动发现当前虚拟环境中已安装的插件包，不要求固定目录名，也不读写任何 `.git` 目录。本仓库不内置也不绑定任何外部接入实现；未安装任何插件时工作台仍可启动，对应能力显示为“未选择/不可用”。架构边界见 [ADR-0012](adr/0012-generic-plugin-framework.md) 与 [ADR-0032](adr/0032-plugin-hot-reload.md)。
 
@@ -40,7 +40,7 @@ name = "示例插件"
 framework_version = 2
 
 [tool.tradedag.capabilities]
-market = 3
+market = 4
 ```
 
 字段约束（`[tool.tradedag]` 拒绝未定义的键）：
@@ -193,11 +193,12 @@ market = 3
 - 插件通过 `Plugin.capability("sources")` 返回 `app.plugin_api.sources.SourcesCapability` 子类实例，实现 `strategies()` 与 `read(strategy_id, trading_date, deadline, *, observed=(), stop=None)`。
 - `SourceObservation.status` 明确区分 `"complete"`（允许合法空名单）、`"pending"` 与 `"failed"`。共享在途读取与快照持久化遵循 [ADR-0006](adr/0006-shared-source-publications.md)。
 
-### 行情来源能力（`market` v3）
+### 行情来源能力（`market` v4）
 
-- 能力标识：`MARKET_CAPABILITY_ID = "market"`，接口主版本：`3`（单选）。
+- 能力标识：`MARKET_CAPABILITY_ID = "market"`，接口主版本：`4`（单选）。
 - 插件通过 `Plugin.capability("market")` 返回 `app.plugin_api.market.MarketCapability` 子类实例，实现 `quote`、`quote_many`、`facts`、`facts_many`、`history` 及可选的 `auction`、`dragon_board`、`limit_events`、`closing_limits`。
-- 价格单位为 **元**，数量单位为 **股**，缺失字段用 `None` 或 `Problem` 表达，不补零。交易日历（`trading_day`、`held_days`）固定由宿主本地 `XshgCalendar` 提供。
+- 覆盖沪深普通 A 股、场内 ETF 及参考指数；价格单位为 **元**（普通股票 `0.01` 元步长、场内 ETF `0.001` 元步长），数量单位为 **股**（场内 ETF 为 **份**），缺失字段用 `None` 或 `Problem` 表达，不补零。
+- 实时报价 `Quote` 支持按需字段 `"iopv"`（场内 ETF 每份基金实时参考净值，精确至 `0.0001` 元，非场内 ETF 或无有效正值时为 `None`）；辅助事实 `SecurityFacts` 包含品种身份（`ordinary_a_share`、`exchange_traded_etf`）与当日回转标志（`t_plus_zero`）。交易日历（`trading_day`、`held_days`）固定由宿主本地 `XshgCalendar` 提供。
 
 ## 独立插件测试与验证
 

@@ -37,19 +37,19 @@ function parseSecurityTokens(raw: string): { securities: { market: "SH" | "SZ"; 
     .map((t) => t.trim().toUpperCase())
     .filter(Boolean);
   if (!tokens.length) {
-    return { securities: [], error: "请输入至少一个 6 位普通 A 股代码" };
+    return { securities: [], error: "请输入至少一个 6 位沪深普通 A 股或场内 ETF 代码" };
   }
   const seen = new Set<string>();
   const out: { market: "SH" | "SZ"; code: string }[] = [];
   for (const token of tokens) {
     const match = token.match(/^(?:(SH|SZ)\.)?(\d{6})$/);
     if (!match) {
-      return { securities: [], error: `无法识别证券代码「${token}」，请使用 6 位代码或 SH.600519 格式` };
+      return { securities: [], error: `无法识别证券代码「${token}」，请使用 6 位代码或 SH.600519 / SH.510300 格式` };
     }
     const code = match[2]!;
     const expected = marketForCode(code);
     if (!expected || (match[1] && match[1] !== expected)) {
-      return { securities: [], error: `证券「${token}」不是受支持的普通 A 股` };
+      return { securities: [], error: `证券「${token}」不是受支持的沪深普通 A 股或场内 ETF` };
     }
     const key = `${expected}.${code}`;
     if (!seen.has(key)) {
@@ -493,7 +493,7 @@ export function WatchlistsPage() {
               <Label htmlFor="wl-add-securities">股票代码</Label>
               <Input
                 id="wl-add-securities"
-                placeholder="输入 6 位代码（可用空格或逗号分隔，如 600519, 000001）"
+                placeholder="输入 6 位代码（可用空格或逗号分隔，如 600519, 510300, 159915）"
                 value={addInput}
                 onChange={(e) => {
                   setAddInput(e.target.value);

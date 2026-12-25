@@ -509,9 +509,9 @@ export function isStart(kind: NodeKind): boolean {
 const STOCKS_DATA_TYPES: Array<"stocks"> = ["stocks"];
 
 /**
- * 识别普通 A 股代码对应的沪深市场；非受支持代码返回 undefined（前缀由后端 field-catalog 下发）。
+ * 识别普通 A 股代码对应的沪深市场；非受支持普通股代码返回 undefined（前缀由后端 field-catalog 下发）。
  */
-export function marketForCode(code: string): "SH" | "SZ" | undefined {
+export function stockMarketForCode(code: string): "SH" | "SZ" | undefined {
   if (!/^\d{6}$/.test(code)) return undefined;
   const rules = getSecurityRules();
   if (rules.sh_stock_prefixes.some((p) => code.startsWith(p))) return "SH";
@@ -519,7 +519,43 @@ export function marketForCode(code: string): "SH" | "SZ" | undefined {
   return undefined;
 }
 
-/** 识别行情参考证券（普通 A 股或沪深常见指数，前缀由后端 field-catalog 下发）。 */
+/**
+ * 识别沪深二级市场竞价场内 ETF 代码对应的市场（沪市强制校验末位字符，前缀与末位约束由后端 field-catalog 下发）。
+ */
+export function etfMarketForCode(code: string): "SH" | "SZ" | undefined {
+  if (!/^\d{6}$/.test(code)) return undefined;
+  const rules = getSecurityRules();
+  if (
+    rules.sh_etf_prefixes.some((p) => code.startsWith(p)) &&
+    code.endsWith(rules.sh_etf_suffix)
+  ) {
+    return "SH";
+  }
+  if (rules.sz_etf_prefixes.some((p) => code.startsWith(p))) return "SZ";
+  return undefined;
+}
+
+/**
+ * 识别标的范围内的沪深普通 A 股或场内 ETF 代码对应的交易所；范围外代码返回 undefined。
+ */
+export function marketForCode(code: string): "SH" | "SZ" | undefined {
+  return stockMarketForCode(code) ?? etfMarketForCode(code);
+}
+
+/** 判断 6 位代码是否属于标的范围内的沪深场内 ETF。 */
+export function isEtfCode(code: string): boolean {
+  return etfMarketForCode(code) !== undefined;
+}
+
+/** 判断证券（市场 + 6 位代码）是否属于标的范围内的沪深场内 ETF。 */
+export function isEtfSecurity(
+  security: { market: string; code: string } | null | undefined,
+): boolean {
+  if (!security) return false;
+  return etfMarketForCode(security.code) === security.market;
+}
+
+/** 识别行情参考证券（沪深普通 A 股、场内 ETF 或参考指数，前缀由后端 field-catalog 下发）。 */
 export function isMarketReferenceCode(market: "SH" | "SZ", code: string): boolean {
   if (!/^\d{6}$/.test(code)) return false;
   if (marketForCode(code) === market) return true;

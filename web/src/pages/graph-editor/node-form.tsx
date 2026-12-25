@@ -2131,10 +2131,12 @@ function SecuritiesForm({
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
   const handleAdd = () => {
-    const code = draft.trim().replace(/^(?:SH|SZ)\./i, "");
+    const raw = draft.trim().toUpperCase();
+    const match = raw.match(/^(?:(SH|SZ)\.)?(\d{6})$/);
+    const code = match?.[2] ?? "";
     const market = marketForCode(code);
-    if (!market) {
-      setError("请输入受支持的 6 位沪深普通 A 股代码");
+    if (!match || !market || (match[1] && match[1] !== market)) {
+      setError("请输入受支持的 6 位沪深普通 A 股或场内 ETF 代码");
       return;
     }
     if (c.securities.some((s) => s.market === market && s.code === code)) {
@@ -2151,7 +2153,7 @@ function SecuritiesForm({
         <div className="flex items-center gap-1.5">
           <Input
             aria-label="添加证券代码"
-            placeholder="如 600519"
+            placeholder="如 600519 或 510300"
             value={draft}
             onChange={(event) => {
               setDraft(event.target.value);

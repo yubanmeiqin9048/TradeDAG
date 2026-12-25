@@ -158,10 +158,11 @@ class MarketUpdate:
 @dataclass(frozen=True)
 class Quote:
     """
-    实际不复权报价；百分数字段 5 表示 5%。high/low 为当日最高/最低价（元），量额为当日累计股数、元。
+    实际不复权报价；百分数字段 5 表示 5%。high/low 为当日最高/最低价（元），量额为当日累计股数（或份数）、元。
     缺值不是零，分次读取单独保留依据。problems 随快照固定字段读取失败，field 为对应 Quote 字段名；
     消费方只检查实际依赖的字段，不能把来源失败降级为正常缺值。
-    竞价为当日 9:25 最终价格及金额（元）；主力净流入单位元，必须附独立的当日 flow_stamp。
+    竞价为当日 9:25 最终价格及金额（元）；主力净流入单位元，必须附独立的当日 flow_stamp；
+    iopv 为场内 ETF 每份基金实时参考净值（元/份，精确至 0.0001 元），按需读取，非 ETF 或无有效正值时保持 None。
     """
 
     security: Security
@@ -184,6 +185,7 @@ class Quote:
     auction_amount: Decimal | None = None
     main_net_inflow: Decimal | None = None
     flow_stamp: Stamp | None = None
+    iopv: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -219,6 +221,8 @@ class History:
 class SecurityFacts:
     """
     当前辅助事实；security.name 为当日行情名称，未知时为 None，不沿用请求名称。
+    ordinary_a_share 与 exchange_traded_etf 分别表达当日证券目录确认的普通 A 股与场内 ETF 身份；
+    t_plus_zero 表达是否支持当日回转交易（普通 A 股为 False，场内 ETF 按实测依据返回 True/False，未知为 None）。
     其他未知字段同样为 None，不以空名单证明正常。
     股本按需读取，单位股；finance_stamp 保留股本和上市日期的独立采集依据。
     """
@@ -233,6 +237,8 @@ class SecurityFacts:
     finance_stamp: Stamp | None = None
     listing_date: date | None = None
     industry: str | None = None
+    exchange_traded_etf: bool | None = None
+    t_plus_zero: bool | None = None
 
 
 @dataclass(frozen=True)

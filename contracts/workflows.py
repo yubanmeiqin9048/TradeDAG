@@ -221,11 +221,11 @@ class OpenOrdersNode:
 @dataclass(frozen=True)
 class SecuritiesNode:
     """
-    手动指定的普通 A 股集合，按市场和代码确定身份。
+    手动指定的沪深普通 A 股或场内 ETF 集合，按市场和代码确定身份。
     """
 
     kind: Annotated[Literal["securities"], Field(description="指定证券节点类型标记")]
-    securities: Annotated[tuple[Security, ...], Field(description="手动指定的普通 A 股列表")]
+    securities: Annotated[tuple[Security, ...], Field(description="手动指定的沪深普通 A 股或场内 ETF 列表")]
 
 
 @dataclass(frozen=True)

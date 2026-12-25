@@ -34,6 +34,8 @@ from app.plugin_api import (
     Security,
     SecurityFacts,
     Stamp,
+    is_etf_security,
+    is_ordinary_stock,
     market_for,
 )
 from app.plugin_api.market import MARKET_API_VERSION, MARKET_CAPABILITY_ID, MarketCapability, StopSignal
@@ -66,6 +68,8 @@ class OfflineMarketCapability(MarketCapability):
     def __init__(self, clock: Clock) -> None:
         self.clock = clock
         self.calls: list[tuple[str, object]] = []
+        self.iopv: dict[Security, Decimal | None] = {}
+        self.t_plus_zero: dict[Security, bool | None] = {}
 
     def _stamp(self) -> Stamp:
         now = self.clock.now()
@@ -93,6 +97,7 @@ class OfflineMarketCapability(MarketCapability):
             amount=last * Decimal(100000),
             low=last,
             problems=(),
+            iopv=self.iopv.get(security),
         )
 
     def quote_many(
@@ -115,15 +120,20 @@ class OfflineMarketCapability(MarketCapability):
     ) -> SecurityFacts:
         self.calls.append(("facts", (security, financial)))
         evidence = self._stamp()
+        etf = is_etf_security(security)
+        stock = is_ordinary_stock(security)
+        t_plus_zero = self.t_plus_zero.get(security, False if stock else None)
         return SecurityFacts(
-            security=replace(security, name="普通股"),
+            security=replace(security, name="场内ETF" if etf else "普通股"),
             stamp=evidence,
-            ordinary_a_share=True,
+            ordinary_a_share=stock,
             st=False,
             suspended=False,
-            circulating_shares=Decimal(1000000) if financial else None,
-            total_shares=Decimal(2000000) if financial else None,
-            finance_stamp=self._stamp() if financial else None,
+            circulating_shares=Decimal(1000000) if financial and stock else None,
+            total_shares=Decimal(2000000) if financial and stock else None,
+            finance_stamp=self._stamp() if financial and stock else None,
+            exchange_traded_etf=etf,
+            t_plus_zero=t_plus_zero,
         )
 
     def facts_many(

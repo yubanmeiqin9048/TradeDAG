@@ -1,5 +1,5 @@
 """
-最小离线插件示例（行情来源能力 v3）；不连接外部行情节点，可复制后替换为实际行情接入。
+最小离线插件示例（行情来源能力 v4）；不连接外部行情节点，可复制后替换为实际行情接入。
 """
 
 from datetime import datetime
@@ -23,7 +23,7 @@ from app.plugin_api.market import MarketCapability
 
 class _DemoMarket(MarketCapability):
     """
-    只演示行情来源能力 v3 契约；未实现的读取明确抛出 Rejected，避免返回伪造或补零数据。
+    只演示行情来源能力 v4 契约；未实现的读取明确抛出 Rejected，避免返回伪造或补零数据。
     """
 
     def __init__(self, server: str, timeout_seconds: int) -> None:
@@ -38,7 +38,7 @@ class _DemoMarket(MarketCapability):
         """
         读取单只证券实时报价与盘口；价格单位元、数量单位股，缺失保持 None 不补零。
 
-        :param security: 目标沪深普通 A 股身份。
+        :param security: 目标标的范围证券（沪深普通 A 股、场内 ETF）或参考指数身份。
         :param deadline: 本次读取的绝对截止时点。
         :param stop: 可选协作停止信号。
         :return: 实时报价对象。
@@ -81,7 +81,7 @@ class _DemoMarket(MarketCapability):
         """
         读取单只证券辅助事实；按需附带总股本与流通股本（单位股），未知字段保持 None。
 
-        :param security: 目标沪深普通 A 股身份。
+        :param security: 目标标的范围证券（沪深普通 A 股、场内 ETF）或参考指数身份。
         :param deadline: 本次读取的绝对截止时点。
         :param financial: 为真时附带股本财务事实。
         :param stop: 可选协作停止信号。
@@ -126,7 +126,7 @@ class _DemoMarket(MarketCapability):
         """
         读取历史 K 线并按时间升序返回；真实实现在根数不足时须抛出 `Rejected(Problem("history_short", ...))`。
 
-        :param security: 目标沪深普通 A 股身份。
+        :param security: 目标标的范围证券（沪深普通 A 股、场内 ETF）或参考指数身份。
         :param spec: 周期、复权、是否含进行中 K 线及窗口根数。
         :param as_of: 历史窗口截止时刻。
         :param deadline: 本次读取的绝对截止时点。

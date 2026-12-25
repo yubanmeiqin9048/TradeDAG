@@ -16357,7 +16357,7 @@
             "type": "array",
             "minItems": 1,
             "title": "Securities",
-            "description": "待加入的普通 A 股列表"
+            "description": "待加入的沪深普通 A 股或场内 ETF 列表"
           },
           "update_existing": {
             "type": "boolean",
@@ -20343,7 +20343,7 @@
           },
           "security_rules": {
             "$ref": "#/components/schemas/SecurityRulesCatalog",
-            "description": "普通 A 股与参考指数代码识别规则"
+            "description": "沪深普通 A 股、场内 ETF 与参考指数代码识别规则"
           },
           "trade_rules": {
             "$ref": "#/components/schemas/TradeRulesCatalog",
@@ -30349,7 +30349,7 @@
             "type": "array",
             "minItems": 1,
             "title": "Securities",
-            "description": "待移出的普通 A 股列表"
+            "description": "待移出的沪深普通 A 股或场内 ETF 列表"
           }
         },
         "additionalProperties": false,
@@ -31417,7 +31417,7 @@
             },
             "type": "array",
             "title": "Securities",
-            "description": "手动指定的普通 A 股列表"
+            "description": "手动指定的沪深普通 A 股或场内 ETF 列表"
           }
         },
         "additionalProperties": false,
@@ -31427,7 +31427,7 @@
           "securities"
         ],
         "title": "SecuritiesNode",
-        "description": "手动指定的普通 A 股集合，按市场和代码确定身份。"
+        "description": "手动指定的沪深普通 A 股或场内 ETF 集合，按市场和代码确定身份。"
       },
       "SecuritiesNode-Output": {
         "properties": {
@@ -31443,7 +31443,7 @@
             },
             "type": "array",
             "title": "Securities",
-            "description": "手动指定的普通 A 股列表"
+            "description": "手动指定的沪深普通 A 股或场内 ETF 列表"
           }
         },
         "additionalProperties": false,
@@ -31453,7 +31453,7 @@
           "securities"
         ],
         "title": "SecuritiesNode",
-        "description": "手动指定的普通 A 股集合，按市场和代码确定身份。"
+        "description": "手动指定的沪深普通 A 股或场内 ETF 集合，按市场和代码确定身份。"
       },
       "Security-Input": {
         "properties": {
@@ -31544,6 +31544,27 @@
             "title": "Sz Stock Prefixes",
             "description": "深市普通 A 股三位代码前缀"
           },
+          "sh_etf_prefixes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sh Etf Prefixes",
+            "description": "沪市场内 ETF 三位代码前缀"
+          },
+          "sh_etf_suffix": {
+            "type": "string",
+            "title": "Sh Etf Suffix",
+            "description": "沪市场内 ETF 二级市场交易代码末位字符约束"
+          },
+          "sz_etf_prefixes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sz Etf Prefixes",
+            "description": "深市场内 ETF 三位代码前缀"
+          },
           "sh_index_prefixes": {
             "items": {
               "type": "string"
@@ -31574,12 +31595,15 @@
         "required": [
           "sh_stock_prefixes",
           "sz_stock_prefixes",
+          "sh_etf_prefixes",
+          "sh_etf_suffix",
+          "sz_etf_prefixes",
           "sh_index_prefixes",
           "sz_index_prefixes",
           "reference_indices"
         ],
         "title": "SecurityRulesCatalog",
-        "description": "沪深普通 A 股与参考指数识别规则目录。"
+        "description": "沪深普通 A 股、场内 ETF 与参考指数识别规则目录。"
       },
       "SellSizingMode": {
         "type": "string",
@@ -34572,7 +34596,7 @@
         "properties": {
           "security": {
             "$ref": "#/components/schemas/Security-Input",
-            "description": "按市场与代码确定的普通 A 股身份"
+            "description": "按市场与代码确定的沪深普通 A 股或场内 ETF 身份"
           },
           "entered_at": {
             "type": "string",
@@ -34688,7 +34712,7 @@
         "properties": {
           "security": {
             "$ref": "#/components/schemas/Security-Output",
-            "description": "按市场与代码确定的普通 A 股身份"
+            "description": "按市场与代码确定的沪深普通 A 股或场内 ETF 身份"
           },
           "entered_at": {
             "type": "string",

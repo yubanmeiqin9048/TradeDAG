@@ -599,9 +599,12 @@ def test_selected_holding_outputs_do_not_require_calendar(desk, monkeypatch):
     ("sec", "allowed"),
     [
         (Security("SH", "689009"), False),
-        (Security("SH", "510300"), False),
+        (Security("SH", "510301"), False),
+        (Security("SH", "508000"), False),
         (Security("SZ", "200001"), False),
         (Security("SH", "110001"), False),
+        (Security("SH", "510300"), True),
+        (Security("SZ", "159915"), True),
         (Security("SH", "688001"), True),
         (Security("SZ", "300001"), True),
     ],

@@ -479,6 +479,9 @@ def _run_batch_trial_pinned(
                 evidence=evidence,
             )
         elif securities or positions:
+            for sec in securities:
+                if not is_market_reference(sec):
+                    raise Rejected(Problem("unsupported", "不支持该证券市场或品种。", subject=sec))
             sec_members = tuple(
                 Member(sec, (), {}, (), None, None, None, None).with_name(sec.name or market.cached_name(sec))
                 for sec in securities

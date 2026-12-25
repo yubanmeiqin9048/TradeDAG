@@ -2384,7 +2384,7 @@ export interface components {
         AddWatchlistMembersRequest: {
             /**
              * Securities
-             * @description 待加入的普通 A 股列表
+             * @description 待加入的沪深普通 A 股或场内 ETF 列表
              */
             securities: components["schemas"]["Security-Input"][];
             /**
@@ -4552,7 +4552,7 @@ export interface components {
              * @description SSE 变更事件流支持的全部主题
              */
             change_topics: components["schemas"]["ChangeTopic"][];
-            /** @description 普通 A 股与参考指数代码识别规则 */
+            /** @description 沪深普通 A 股、场内 ETF 与参考指数代码识别规则 */
             security_rules: components["schemas"]["SecurityRulesCatalog"];
             /** @description 交易数量、盘口定价与分流保留规则 */
             trade_rules: components["schemas"]["TradeRulesCatalog"];
@@ -9796,7 +9796,7 @@ export interface components {
         RemoveWatchlistMembersRequest: {
             /**
              * Securities
-             * @description 待移出的普通 A 股列表
+             * @description 待移出的沪深普通 A 股或场内 ETF 列表
              */
             securities: components["schemas"]["Security-Input"][];
         };
@@ -10412,7 +10412,7 @@ export interface components {
         };
         /**
          * SecuritiesNode
-         * @description 手动指定的普通 A 股集合，按市场和代码确定身份。
+         * @description 手动指定的沪深普通 A 股或场内 ETF 集合，按市场和代码确定身份。
          */
         "SecuritiesNode-Input": {
             /**
@@ -10423,13 +10423,13 @@ export interface components {
             kind: "securities";
             /**
              * Securities
-             * @description 手动指定的普通 A 股列表
+             * @description 手动指定的沪深普通 A 股或场内 ETF 列表
              */
             securities: components["schemas"]["Security-Input"][];
         };
         /**
          * SecuritiesNode
-         * @description 手动指定的普通 A 股集合，按市场和代码确定身份。
+         * @description 手动指定的沪深普通 A 股或场内 ETF 集合，按市场和代码确定身份。
          */
         "SecuritiesNode-Output": {
             /**
@@ -10440,7 +10440,7 @@ export interface components {
             kind: "securities";
             /**
              * Securities
-             * @description 手动指定的普通 A 股列表
+             * @description 手动指定的沪深普通 A 股或场内 ETF 列表
              */
             securities: components["schemas"]["Security-Output"][];
         };
@@ -10482,7 +10482,7 @@ export interface components {
         };
         /**
          * SecurityRulesCatalog
-         * @description 沪深普通 A 股与参考指数识别规则目录。
+         * @description 沪深普通 A 股、场内 ETF 与参考指数识别规则目录。
          */
         SecurityRulesCatalog: {
             /**
@@ -10495,6 +10495,21 @@ export interface components {
              * @description 深市普通 A 股三位代码前缀
              */
             sz_stock_prefixes: string[];
+            /**
+             * Sh Etf Prefixes
+             * @description 沪市场内 ETF 三位代码前缀
+             */
+            sh_etf_prefixes: string[];
+            /**
+             * Sh Etf Suffix
+             * @description 沪市场内 ETF 二级市场交易代码末位字符约束
+             */
+            sh_etf_suffix: string;
+            /**
+             * Sz Etf Prefixes
+             * @description 深市场内 ETF 三位代码前缀
+             */
+            sz_etf_prefixes: string[];
             /**
              * Sh Index Prefixes
              * @description 沪市参考指数三位代码前缀
@@ -12217,7 +12232,7 @@ export interface components {
          * @description 股票池中单个有效成员及其冻结的入池快照；缺报价时仍允许入池并保留不可计算原因。
          */
         "WatchlistMember-Input": {
-            /** @description 按市场与代码确定的普通 A 股身份 */
+            /** @description 按市场与代码确定的沪深普通 A 股或场内 ETF 身份 */
             security: components["schemas"]["Security-Input"];
             /**
              * Entered At
@@ -12270,7 +12285,7 @@ export interface components {
          * @description 股票池中单个有效成员及其冻结的入池快照；缺报价时仍允许入池并保留不可计算原因。
          */
         "WatchlistMember-Output": {
-            /** @description 按市场与代码确定的普通 A 股身份 */
+            /** @description 按市场与代码确定的沪深普通 A 股或场内 ETF 身份 */
             security: components["schemas"]["Security-Output"];
             /**
              * Entered At

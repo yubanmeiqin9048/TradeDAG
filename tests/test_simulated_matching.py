@@ -10,7 +10,7 @@ from time import monotonic, sleep
 from typing import Any
 from uuid import uuid4
 
-from contracts.common import Security
+from contracts.common import Security, is_etf_security, is_ordinary_stock
 from contracts.data import BookLevel, Quote, SecurityFacts, Stamp
 from contracts.ledger import Reservation
 from tests.test_mixed_workflows import _save_graph, buy_node, sell_node
@@ -59,6 +59,7 @@ class MatchingMarketCapability(OfflineMarketCapability):
             amount=last * vol,
             low=min(last, Decimal("10.00")),
             problems=(),
+            iopv=self.iopv.get(security),
         )
 
     def facts(
@@ -67,15 +68,19 @@ class MatchingMarketCapability(OfflineMarketCapability):
         scene_ref = self._scene
         now = scene_ref.clock.now()
         stamp = Stamp(uuid4().hex, now, None, now.astimezone(BEIJING).date(), "offline_market")
+        etf = is_etf_security(security)
+        stock = is_ordinary_stock(security)
         return SecurityFacts(
-            security=replace(security, name="平安银行"),
+            security=replace(security, name="场内ETF" if etf else "平安银行"),
             stamp=stamp,
-            ordinary_a_share=True,
+            ordinary_a_share=stock,
             st=False,
             suspended=scene_ref.suspended.get(security, False),
-            circulating_shares=Decimal(1_000_000) if financial else None,
-            total_shares=Decimal(2_000_000) if financial else None,
-            finance_stamp=stamp if financial else None,
+            circulating_shares=Decimal(1_000_000) if financial and stock else None,
+            total_shares=Decimal(2_000_000) if financial and stock else None,
+            finance_stamp=stamp if financial and stock else None,
+            exchange_traded_etf=etf,
+            t_plus_zero=self.t_plus_zero.get(security, False if stock else None),
         )
 
 

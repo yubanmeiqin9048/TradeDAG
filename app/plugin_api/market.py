@@ -1,5 +1,5 @@
 """
-行情来源能力 v3 公开契约；插件自行处理分批、分页、涨跌停推算、串行与重试，返回标准数据模型。
+行情来源能力 v4 公开契约；插件自行处理分批、分页、涨跌停推算、串行与重试，返回标准数据模型。
 """
 
 from __future__ import annotations
@@ -24,12 +24,12 @@ from contracts.data import (
 from .plugin import StopSignal
 
 MARKET_CAPABILITY_ID = "market"
-MARKET_API_VERSION = 3
+MARKET_API_VERSION = 4
 
 
 class MarketCapability(ABC):
     """
-    由插件 `Plugin.capability("market")` 返回的行情能力对象契约（v3）。
+    由插件 `Plugin.capability("market")` 返回的行情能力对象契约（v4）。
 
     仅承担原生读取，不包含交易日历、缓存或宿主新鲜度策略；
     不承担插件级资源关闭，释放由宿主排空宿主行情服务后调用 `Plugin.close()` 完成。
@@ -83,9 +83,9 @@ class MarketCapability(ABC):
     @abstractmethod
     def quote(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Quote:
         """
-        读取单只证券的实时报价与盘口，价格单位元、数量单位股，缺失不补零。
+        读取单只证券的实时报价与盘口，价格单位元、数量单位股（或份），缺失不补零。
 
-        :param security: 目标沪深普通 A 股身份。
+        :param security: 目标标的范围证券（沪深普通 A 股、场内 ETF）或参考指数身份。
         :param deadline: 本次读取的绝对截止时点。
         :param stop: 可选协作停止信号。
         :return: 保留独立报价与盘口采集依据的 Quote。
@@ -103,7 +103,8 @@ class MarketCapability(ABC):
         stop: StopSignal | None = None,
     ) -> dict[Security, Quote | Problem]:
         """
-        按因子字段批量读取快照，不读取盘口；单个成员缺失逐项返回 Problem，公共失败整体抛 Rejected。
+        按因子字段批量读取快照，不读取盘口；支持按需请求 `iopv`（场内 ETF 实时参考净值，精确至 0.0001 元）。
+        单个成员缺失逐项返回 Problem，公共失败整体抛 Rejected。
 
         :param securities: 去重后的证券列表。
         :param deadline: 本次读取的绝对截止时点。
@@ -124,10 +125,10 @@ class MarketCapability(ABC):
         stop: StopSignal | None = None,
     ) -> SecurityFacts:
         """
-        读取单只证券的辅助事实，按需附带股本财务事实与独立采集依据。
-        当日名称写入返回值的 security.name，未知时为 None，不沿用请求名称。
+        读取单只证券的辅助事实（含品种分类、当日回转标志 `t_plus_zero` 及停牌/ST 状态），
+        按需附带股本财务事实与独立采集依据。当日名称写入返回值的 security.name，未知时为 None，不沿用请求名称。
 
-        :param security: 目标沪深普通 A 股身份。
+        :param security: 目标标的范围证券（沪深普通 A 股、场内 ETF）或参考指数身份。
         :param deadline: 本次读取的绝对截止时点。
         :param financial: 为真时附带总股本与流通股本（单位股）。
         :param stop: 可选协作停止信号。
@@ -146,7 +147,7 @@ class MarketCapability(ABC):
         stop: StopSignal | None = None,
     ) -> dict[Security, SecurityFacts | Problem]:
         """
-        按所需字段批量读取名称或股本事实；单个成员缺失逐项返回 Problem，公共失败整体抛 Rejected。
+        按所需字段批量读取名称、行业、品种分类、当日回转属性或股本事实；单个成员缺失逐项返回 Problem，公共失败整体抛 Rejected。
         字段 name 对应 SecurityFacts.security.name，未取得当日名称时为 None，不沿用请求名称。
 
         :param securities: 去重后的证券列表。
@@ -171,7 +172,7 @@ class MarketCapability(ABC):
         """
         按请求窗口与截止时刻读取实际 K 线，升序返回，缺根数抛 history_short。
 
-        :param security: 目标沪深普通 A 股身份。
+        :param security: 目标标的范围证券（沪深普通 A 股、场内 ETF）或参考指数身份。
         :param spec: 周期、复权、是否含进行中 K 线及窗口根数。
         :param as_of: 历史窗口截止时刻。
         :param deadline: 本次读取的绝对截止时点。

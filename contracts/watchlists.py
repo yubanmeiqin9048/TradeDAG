@@ -37,7 +37,7 @@ class WatchlistMember:
     股票池中单个有效成员及其冻结的入池快照；缺报价时仍允许入池并保留不可计算原因。
     """
 
-    security: Annotated[Security, Field(description="按市场与代码确定的普通 A 股身份")]
+    security: Annotated[Security, Field(description="按市场与代码确定的沪深普通 A 股或场内 ETF 身份")]
     entered_at: Annotated[datetime, Field(description="本轮入池（或快照刷新）时刻")]
     entry_price: Annotated[Decimal | None, Field(description="入池时采集的最新成交价（元）；缺报价时为空")] = None
     entry_price_problem: Annotated[Problem | None, Field(description="入池价格不可计算的原因；报价有效时为空")] = None
