@@ -78,7 +78,13 @@ class Settlement(Book):
             rest = plan.limit_price * remaining
             reserved = rest + self.cumulative_fee(plan.fee_rule, "buy", total + rest, pos.security) - total_fee
         else:
-            removed, lot_consumptions = self._plan_lot_consumptions(tx, pos, fill.shares, fill.trading_date)
+            removed, lot_consumptions = self._plan_lot_consumptions(
+                tx,
+                pos,
+                fill.shares,
+                fill.trading_date,
+                allow_same_day_etf=plan.environment == "live",
+            )
             cash += fill.amount - fee
             reserved_shares = remaining
         self.store.record_fill_settlement(
@@ -96,13 +102,23 @@ class Settlement(Book):
         )
 
     def _plan_lot_consumptions(
-        self, tx: ReadTx, position: PositionKey, shares: int, sold_on: date
+        self,
+        tx: ReadTx,
+        position: PositionKey,
+        shares: int,
+        sold_on: date,
+        *,
+        allow_same_day_etf: bool = False,
     ) -> tuple[Decimal, tuple[LotConsumption, ...]]:
+        is_etf = is_etf_security(position.security)
         eligible = [
             lot
             for lot in self.lots(tx, (position.unit_id,))
             if lot.position == position
-            and (lot.trading_date < sold_on or (lot.trading_date == sold_on and lot.same_day_sellable))
+            and (
+                lot.trading_date < sold_on
+                or (is_etf and lot.trading_date == sold_on and (lot.same_day_sellable or allow_same_day_etf))
+            )
         ]
         if sum(lot.remaining_shares for lot in eligible) < shares:
             raise Rejected(Problem("insufficient_evidence", "成交日原单元没有足够可卖批次"))

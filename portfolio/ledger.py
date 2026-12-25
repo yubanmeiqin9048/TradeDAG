@@ -9,7 +9,17 @@ from datetime import date, datetime
 from decimal import Decimal
 from uuid import uuid4
 
-from contracts.common import BEIJING, ChangeTopic, Clock, PositionKey, Problem, Rejected, Security, market_for
+from contracts.common import (
+    BEIJING,
+    ChangeTopic,
+    Clock,
+    PositionKey,
+    Problem,
+    Rejected,
+    Security,
+    is_etf_security,
+    market_for,
+)
 from contracts.data import MarketData
 from contracts.execution import Plan
 from contracts.ledger import (
@@ -37,7 +47,7 @@ from storage.portfolio import ActiveCycleBaseline, ExternalLotDeduction, LedgerP
 
 from .book import ZERO
 from .external import ExternalSettlement
-from .settlement import CENT
+from .settlement import CENT, _proportional_lot_cost
 
 DEFAULT_SIMULATION_FEE = FeeRule(
     Decimal("0.00025"),
@@ -55,6 +65,67 @@ def _check_config(config: UnitConfig) -> None:
     pct = config.max_single_position_pct
     if pct is not None and (not pct.is_finite() or pct <= ZERO or pct > Decimal(1)):
         raise Rejected(Problem("invalid", "单股最大仓位上限须在 0 到 100% 之间（不含 0%）"))
+
+
+def _build_allocated_lots(unit_id: str, assets: Unassigned, request: Allocation) -> tuple[Lot, ...]:
+    basis_day = assets.snapshot_received_at.astimezone(BEIJING).date()
+    holdings = {h.security: h for h in assets.holdings}
+    after_basis: Counter[Security] = Counter()
+    for lot in request.lots:
+        if lot.bought > basis_day:
+            after_basis[lot.security] += lot.shares
+    rem_unsellable = {sec: h.shares - h.sellable_shares - after_basis[sec] for sec, h in holdings.items()}
+    built: list[Lot] = []
+    for lot in request.lots:
+        pos = PositionKey(unit_id, lot.security)
+        if is_etf_security(lot.security) and lot.bought == basis_day:
+            take_unsellable = min(lot.shares, max(0, rem_unsellable.get(lot.security, 0)))
+            take_sellable = lot.shares - take_unsellable
+            if take_unsellable:
+                rem_unsellable[lot.security] -= take_unsellable
+            if take_unsellable and take_sellable:
+                unsellable_amount = _proportional_lot_cost(lot.amount, take_unsellable, lot.shares, take_sellable)
+                unsellable_fee = _proportional_lot_cost(lot.fee, take_unsellable, lot.shares, take_sellable)
+                built.append(
+                    Lot(
+                        uuid4().hex,
+                        pos,
+                        lot.bought,
+                        take_unsellable,
+                        unsellable_amount,
+                        unsellable_fee,
+                        None,
+                        same_day_sellable=False,
+                    )
+                )
+                built.append(
+                    Lot(
+                        uuid4().hex,
+                        pos,
+                        lot.bought,
+                        take_sellable,
+                        lot.amount - unsellable_amount,
+                        lot.fee - unsellable_fee,
+                        None,
+                        same_day_sellable=True,
+                    )
+                )
+            else:
+                built.append(
+                    Lot(
+                        uuid4().hex,
+                        pos,
+                        lot.bought,
+                        lot.shares,
+                        lot.amount,
+                        lot.fee,
+                        None,
+                        same_day_sellable=take_sellable > 0,
+                    )
+                )
+        else:
+            built.append(Lot(uuid4().hex, pos, lot.bought, lot.shares, lot.amount, lot.fee, None))
+    return tuple(built)
 
 
 class WorkbenchLedger(ExternalSettlement):
@@ -513,6 +584,7 @@ class WorkbenchLedger(ExternalSettlement):
         inflight = {r.position.security for r in active if r.position.unit_id == unit.unit_id}
         shares: Counter[Security] = Counter()
         mature: Counter[Security] = Counter()
+        after_basis: Counter[Security] = Counter()
         basis_day = assets.snapshot_received_at.astimezone(BEIJING).date()
         for lot in request.lots:
             if (
@@ -526,16 +598,27 @@ class WorkbenchLedger(ExternalSettlement):
             shares[lot.security] += lot.shares
             if lot.bought < basis_day:
                 mature[lot.security] += lot.shares
+            elif lot.bought > basis_day:
+                after_basis[lot.security] += lot.shares
         if inflight.intersection(shares) or len(occupied | inflight | shares.keys()) > unit.config.max_holdings:
             raise Rejected(Problem("blocked", "归属与原单占用或持股名额冲突"))
         for security, q in shares.items():
             h = holdings.get(security)
-            if (
-                h is None
-                or q > h.shares
-                or mature[security] > h.sellable_shares
-                or q - mature[security] > h.shares - h.sellable_shares
-            ):
+            if is_etf_security(security):
+                mismatch = (
+                    h is None
+                    or q > h.shares
+                    or mature[security] > h.sellable_shares
+                    or after_basis[security] > h.shares - h.sellable_shares
+                )
+            else:
+                mismatch = (
+                    h is None
+                    or q > h.shares
+                    or mature[security] > h.sellable_shares
+                    or q - mature[security] > h.shares - h.sellable_shares
+                )
+            if mismatch:
                 raise Rejected(Problem("insufficient_assets", "拟归属批次与未分配持仓或可卖量不符"))
 
     def get_allocation(self, tx: ReadTx, allocation_id: str) -> AllocationView:
@@ -612,18 +695,7 @@ class WorkbenchLedger(ExternalSettlement):
         self._check_allocation(tx, assets, request, day=day)
         unit = self.get_unit(tx, request.unit_id)
         new_external_cash, external_lot_deductions = self._plan_unassigned_consumption(tx, request, day)
-        new_lots = tuple(
-            Lot(
-                uuid4().hex,
-                PositionKey(unit.unit_id, lot.security),
-                lot.bought,
-                lot.shares,
-                lot.amount,
-                lot.fee,
-                None,
-            )
-            for lot in request.lots
-        )
+        new_lots = _build_allocated_lots(unit.unit_id, assets, request)
         self.store.apply_allocation_confirmation(
             tx,
             allocation_id=allocation_id,
@@ -647,15 +719,16 @@ class WorkbenchLedger(ExternalSettlement):
             raise Rejected(Problem("insufficient_assets", "未分配现金不足"))
         bucket_cache: dict[tuple[Security, bool], list[tuple[str, int]]] = {}
         deductions: dict[str, int] = {}
-        for lot in request.lots:
-            key = (lot.security, lot.bought < day)
+
+        def draw(security: Security, mature: bool, needed: int) -> int:
+            key = (security, mature)
             if key not in bucket_cache:
                 bucket_cache[key] = [
                     (rec.lot_id, rec.shares)
-                    for rec in self.store.list_external_lots_for_consumption(tx, lot.security, day, mature=key[1])
+                    for rec in self.store.list_external_lots_for_consumption(tx, security, day, mature=mature)
                 ]
-            remaining = lot.shares
             bucket = bucket_cache[key]
+            remaining = needed
             for idx, (lid, available) in enumerate(bucket):
                 if available <= 0:
                     continue
@@ -665,6 +738,13 @@ class WorkbenchLedger(ExternalSettlement):
                 remaining -= take
                 if remaining == 0:
                     break
+            return remaining
+
+        for lot in request.lots:
+            mature_bucket = lot.bought < day
+            remaining = draw(lot.security, mature_bucket, lot.shares)
+            if remaining and not mature_bucket and lot.bought == day and is_etf_security(lot.security):
+                remaining = draw(lot.security, True, remaining)
             if remaining:
                 raise Rejected(Problem("insufficient_assets", "未分配持仓或可卖量已变化"))
         return remaining_cash, tuple(ExternalLotDeduction(lid, qty) for lid, qty in deductions.items())

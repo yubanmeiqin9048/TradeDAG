@@ -7,9 +7,9 @@ from threading import Event
 
 import pytest
 
-from app.plugin_api import ConfigValue, PluginContext
+from app.plugin_api import ConfigValue, PluginContext, Problem, Rejected, Security
 from app.plugin_api.terminal import AccountEvidence, ActivityEvidence, ReconciliationEvidence, StopSignal
-from tests.terminal_fake import OfflinePlugin, fill_fact, position_fact
+from tests.terminal_fake import OfflinePlugin, fill_fact, order_fact, position_fact
 from tests.test_trading_journeys import Scene, source, trade
 
 
@@ -275,3 +275,383 @@ def test_fixed_plan_keeps_original_quantity_and_price_after_external_fill(tmp_pa
         assert scene.call("GET", path) == original
         scene.call("POST", path + "/confirm")
         assert scene.window.commands == ["buy 000002 10.00 2900 -notip"]
+
+
+def test_live_etf_external_t0_roundtrip_reconciles_offline_while_stock_blocks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene, _ = _scene(tmp_path / "live")
+    with scene.open():
+        unit = scene.setup_unit("甲", 10000)
+
+        def offline_market(*_args, **_kwargs):
+            raise Rejected(Problem("read_failed", "行情插件离线"))
+
+        monkeypatch.setattr(scene.market_capability, "facts", offline_market)
+        monkeypatch.setattr(scene.market_capability, "quote", offline_market)
+        calls_before = len(scene.market_capability.calls)
+
+        day = scene.clock.now().strftime("%Y%m%d")
+        t1 = scene.clock.now() + timedelta(seconds=1)
+        t2 = scene.clock.now() + timedelta(seconds=2)
+        scene.clock.at = t2
+        scene.window.fills = (
+            replace(
+                fill_fact(
+                    "513050", "SH", "买入", "E101", day, filled_day=day, identity="eb1", quantity=200, amount=240
+                ),
+                occurred_at=t1,
+            ),
+            replace(
+                fill_fact(
+                    "513050", "SH", "卖出", "E102", day, filled_day=day, identity="es1", quantity=200, amount=250
+                ),
+                occurred_at=t2,
+            ),
+        )
+        scene.window.holdings = ()
+        scene.window.available_cash = Decimal(60000)
+
+        refreshed = scene.call("POST", "account/refresh")
+        assert refreshed["complete"] is True
+        assert len(scene.market_capability.calls) == calls_before
+        trades = scene.call("GET", "account/external-trades")["items"]
+        assert [item["contract_number"] for item in trades] == ["E102", "E101"]
+        assert Decimal(scene.call("GET", f"units/{unit}")["cash"]) == Decimal(10000)
+        assert Decimal(scene.call("GET", "account/unassigned")["cash"]) == Decimal(50000)
+
+        t3 = t2 + timedelta(seconds=1)
+        t4 = t2 + timedelta(seconds=2)
+        scene.clock.at = t4
+        scene.window.fills += (
+            replace(
+                fill_fact(
+                    "000001", "SZ", "买入", "S201", day, filled_day=day, identity="sb1", quantity=100, amount=1000
+                ),
+                occurred_at=t3,
+            ),
+            replace(
+                fill_fact(
+                    "000001", "SZ", "卖出", "S202", day, filled_day=day, identity="ss1", quantity=100, amount=1000
+                ),
+                occurred_at=t4,
+            ),
+        )
+        scene.window.available_cash = Decimal(59989)
+
+        blocked = scene.call("POST", "account/refresh")
+        assert blocked["complete"] is False
+        assert "不可卖" in (blocked["checks"]["activity"]["reason"] or "")
+
+
+def test_live_workbench_etf_sell_and_unit_external_sell_reconcile_same_day_lots_offline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene, _ = _scene(tmp_path / "live")
+    etf = Security("SH", "513050")
+    etf_unknown = Security("SZ", "159941")
+    scene.market_capability.t_plus_zero[etf] = True
+    scene.market_capability.t_plus_zero[etf_unknown] = None
+    scene.window.holdings = (
+        position_fact("513050", "SH", 100, 100),
+        position_fact("159941", "SZ", 100, 100),
+    )
+    with scene.open():
+        unit = scene.setup_unit(
+            "甲",
+            10000,
+            [
+                {
+                    "security": {"market": "SH", "code": "513050"},
+                    "shares": 100,
+                    "amount": 900,
+                    "fee": 5,
+                    "bought": "2026-11-19",
+                },
+                {
+                    "security": {"market": "SZ", "code": "159941"},
+                    "shares": 100,
+                    "amount": 1000,
+                    "fee": 5,
+                    "bought": "2026-11-19",
+                },
+            ],
+        )
+        scene.auction_codes = ["513050", "159941"]
+        buy_graph = scene.graph(
+            {"source": source("auction_long"), "buy": trade(unit, shares=100)},
+            [("source", "buy")],
+        )
+        scene.run(*buy_graph)
+        buy_plans = {p["position"]["security"]["code"]: p for p in scene.call("GET", "plans")["items"]}
+        buy_513 = scene.call("POST", f"plans/{buy_plans['513050']['plan_id']}/confirm")
+        buy_159 = scene.call("POST", f"plans/{buy_plans['159941']['plan_id']}/confirm")
+
+        day = scene.clock.now().strftime("%Y%m%d")
+        t1 = scene.clock.now() + timedelta(seconds=1)
+        scene.clock.at = t1
+        scene.window.orders = (
+            order_fact(
+                "513050",
+                "SH",
+                "买入",
+                buy_513["external_order_id"],
+                day,
+                quantity=100,
+                filled=100,
+                price="10.000",
+                status="已成",
+                cancelled=0,
+                amount=1000,
+            ),
+            order_fact(
+                "159941",
+                "SZ",
+                "买入",
+                buy_159["external_order_id"],
+                day,
+                quantity=100,
+                filled=100,
+                price="10.000",
+                status="已成",
+                cancelled=0,
+                amount=1000,
+            ),
+        )
+        scene.window.fills = (
+            replace(
+                fill_fact(
+                    "513050",
+                    "SH",
+                    "买入",
+                    buy_513["external_order_id"],
+                    day,
+                    filled_day=day,
+                    identity="fb-513",
+                    quantity=100,
+                    amount=1000,
+                ),
+                occurred_at=t1,
+            ),
+            replace(
+                fill_fact(
+                    "159941",
+                    "SZ",
+                    "买入",
+                    buy_159["external_order_id"],
+                    day,
+                    filled_day=day,
+                    identity="fb-159",
+                    quantity=100,
+                    amount=1000,
+                ),
+                occurred_at=t1,
+            ),
+        )
+        scene.window.holdings = (
+            position_fact("513050", "SH", 200, 200),
+            position_fact("159941", "SZ", 200, 200),
+        )
+        scene.window.available_cash = Decimal(57990)
+        assert scene.call("POST", "account/refresh")["complete"] is True
+
+        sell_graph = scene.graph(
+            {"positions": {"kind": "positions", "unit_ids": [unit]}, "sell": trade()},
+            [("positions", "sell")],
+        )
+        scene.run(*sell_graph)
+        sell_plans = {
+            p["position"]["security"]["code"]: p for p in scene.call("GET", "plans")["items"] if p["side"] == "sell"
+        }
+        assert sell_plans["513050"]["shares"] == 200
+        sell_513 = scene.call("POST", f"plans/{sell_plans['513050']['plan_id']}/confirm")
+
+        def offline_market(*_args, **_kwargs):
+            raise Rejected(Problem("read_failed", "行情插件离线"))
+
+        monkeypatch.setattr(scene.market_capability, "facts", offline_market)
+        monkeypatch.setattr(scene.market_capability, "quote", offline_market)
+        calls_before = len(scene.market_capability.calls)
+
+        t2 = t1 + timedelta(seconds=1)
+        scene.clock.at = t2
+        scene.window.orders += (
+            order_fact(
+                "513050",
+                "SH",
+                "卖出",
+                sell_513["external_order_id"],
+                day,
+                quantity=200,
+                filled=200,
+                price="10.000",
+                status="已成",
+                cancelled=0,
+                amount=2000,
+            ),
+        )
+        scene.window.fills += (
+            replace(
+                fill_fact(
+                    "513050",
+                    "SH",
+                    "卖出",
+                    sell_513["external_order_id"],
+                    day,
+                    filled_day=day,
+                    identity="fs-513",
+                    quantity=200,
+                    amount=2000,
+                ),
+                occurred_at=t2,
+            ),
+            replace(
+                fill_fact(
+                    "159941",
+                    "SZ",
+                    "卖出",
+                    "EXT-159",
+                    day,
+                    filled_day=day,
+                    identity="fs-ext-159",
+                    quantity=150,
+                    amount=1500,
+                ),
+                occurred_at=t2,
+            ),
+        )
+        scene.window.holdings = (position_fact("159941", "SZ", 50, 50),)
+        scene.window.available_cash = Decimal(61480)
+
+        reconciled = scene.call("POST", "account/refresh")
+        assert reconciled["complete"] is True
+        assert len(scene.market_capability.calls) == calls_before
+        positions = {p["position"]["security"]["code"]: p for p in scene.call("GET", "positions")["items"]}
+        assert "513050" not in positions
+        assert positions["159941"]["shares"] == 50
+        assert Decimal(scene.call("GET", f"units/{unit}")["cash"]) == Decimal(11480)
+
+
+def test_same_day_unallocated_etf_allocation_before_and_after_baseline_and_immediate_sell(tmp_path: Path) -> None:
+    scene, _ = _scene(tmp_path / "live")
+    scene.window.holdings = (
+        position_fact("513050", "SH", 200, 200),
+        position_fact("000002", "SZ", 100, 100),
+    )
+    with scene.open():
+        unit = scene.setup_unit("甲", 10000)
+        scene.call("PUT", f"units/{unit}", {"name": "甲", "max_holdings": 5})
+        today_iso = scene.clock.now().date().isoformat()
+
+        assets = scene.call("GET", "account/unassigned")
+        pre_baseline_preview = scene.call(
+            "POST",
+            "allocations",
+            {
+                "unit_id": unit,
+                "account_snapshot_id": assets["account_snapshot_id"],
+                "cash": "0",
+                "lots": [
+                    {
+                        "security": {"market": "SH", "code": "513050"},
+                        "shares": 200,
+                        "amount": "240",
+                        "fee": "5",
+                        "bought": today_iso,
+                    }
+                ],
+            },
+        )
+        confirmed_before = scene.call("POST", f"allocations/{pre_baseline_preview['allocation_id']}/confirm")
+        assert confirmed_before["status"] == "confirmed"
+
+        day = scene.clock.now().strftime("%Y%m%d")
+        t1 = scene.clock.now() + timedelta(seconds=1)
+        scene.clock.at = t1
+        scene.window.fills = (
+            replace(
+                fill_fact(
+                    "159941", "SZ", "买入", "M159", day, filled_day=day, identity="m-159", quantity=300, amount=3000
+                ),
+                occurred_at=t1,
+            ),
+            replace(
+                fill_fact(
+                    "510300", "SH", "买入", "M510", day, filled_day=day, identity="m-510", quantity=200, amount=800
+                ),
+                occurred_at=t1,
+            ),
+        )
+        scene.window.holdings = (
+            position_fact("513050", "SH", 200, 200),
+            position_fact("000002", "SZ", 100, 100),
+            position_fact("159941", "SZ", 300, 300),
+            position_fact("510300", "SH", 200, 0),
+        )
+        scene.window.available_cash = Decimal(56190)
+        assert scene.call("POST", "account/refresh")["complete"] is True
+
+        refreshed_assets = scene.call("GET", "account/unassigned")
+        stock_rejected = scene.http.post(
+            "allocations",
+            json={
+                "unit_id": unit,
+                "account_snapshot_id": refreshed_assets["account_snapshot_id"],
+                "cash": "0",
+                "lots": [
+                    {
+                        "security": {"market": "SZ", "code": "000002"},
+                        "shares": 100,
+                        "amount": "1000",
+                        "fee": "5",
+                        "bought": today_iso,
+                    }
+                ],
+            },
+        )
+        assert stock_rejected.status_code == 409 and stock_rejected.json()["code"] == "insufficient_assets"
+
+        post_baseline_preview = scene.call(
+            "POST",
+            "allocations",
+            {
+                "unit_id": unit,
+                "account_snapshot_id": refreshed_assets["account_snapshot_id"],
+                "cash": "0",
+                "lots": [
+                    {
+                        "security": {"market": "SZ", "code": "159941"},
+                        "shares": 300,
+                        "amount": "3000",
+                        "fee": "5",
+                        "bought": today_iso,
+                    },
+                    {
+                        "security": {"market": "SH", "code": "510300"},
+                        "shares": 200,
+                        "amount": "800",
+                        "fee": "5",
+                        "bought": today_iso,
+                    },
+                ],
+            },
+        )
+        confirmed_after = scene.call("POST", f"allocations/{post_baseline_preview['allocation_id']}/confirm")
+        assert confirmed_after["status"] == "confirmed"
+
+        positions = {p["position"]["security"]["code"]: p for p in scene.call("GET", "positions")["items"]}
+        assert (positions["513050"]["shares"], positions["513050"]["sellable_shares"]) == (200, 200)
+        assert (positions["159941"]["shares"], positions["159941"]["sellable_shares"]) == (300, 300)
+        assert (positions["510300"]["shares"], positions["510300"]["sellable_shares"]) == (200, 0)
+
+        sell_graph = scene.graph(
+            {"positions": {"kind": "positions", "unit_ids": [unit]}, "sell": trade()},
+            [("positions", "sell")],
+        )
+        scene.run(*sell_graph)
+        plans = {p["position"]["security"]["code"]: p for p in scene.call("GET", "plans")["items"]}
+        assert set(plans) == {"513050", "159941"}
+        assert plans["513050"]["shares"] == 200
+        assert plans["159941"]["shares"] == 300
+        scene.call("POST", f"plans/{plans['159941']['plan_id']}/confirm")
+        assert scene.window.commands == ["sell 159941 10.00 300 -notip"]
