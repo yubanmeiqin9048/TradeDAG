@@ -571,6 +571,13 @@ it("展示一/二阶段绩效 KPI、五模式图表、服务端分页明细、�
   expect(within(kpiSection).getByText("50.00%")).toBeInTheDocument();
   expect(within(kpiSection).getByText("+320.25")).toBeInTheDocument();
   expect(within(kpiSection).getByText("3.56")).toBeInTheDocument();
+  expect(within(kpiSection).getByText("已实现 +640.50")).toBeInTheDocument();
+  expect(within(kpiSection).getByText("浮盈 +245.00")).toBeInTheDocument();
+  expect(within(kpiSection).getByText("资产 60,245.00")).toBeInTheDocument();
+  expect(within(kpiSection).getByText("现金 54,995.00")).toBeInTheDocument();
+  expect(within(kpiSection).getByText("均盈 +890.50")).toBeInTheDocument();
+  expect(within(kpiSection).getByText("均亏 -250.00")).toBeInTheDocument();
+  expect(kpiSection.querySelector(".truncate")).toBeNull();
 
   const chartSection = screen.getByRole("region", { name: "收益曲线与风险剖析" });
   expect(within(chartSection).getByRole("img", { name: "累计已实现收益曲线" })).toBeInTheDocument();
