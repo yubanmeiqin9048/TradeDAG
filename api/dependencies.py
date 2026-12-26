@@ -15,6 +15,7 @@ from contracts.workbench import (
     ServiceStatus,
 )
 from market.calendar import XshgCalendar
+from market.historical_cache import HistoricalMarketCache
 from storage.backups import Backups
 
 
@@ -31,6 +32,7 @@ class AdminState:
     plugins: PluginAdmin
     reconcile: Callable[[], AccountReconciliation]
     on_status_change: Callable[[], None] = lambda: None
+    market_history_cache: HistoricalMarketCache | None = None
 
 
 async def _admin(request: Request) -> AdminState:

@@ -610,6 +610,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/market/history-cache": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Market History Cache Status
+         * @description 返回独立本地历史行情缓存库当前的磁盘占用、已缓存证券数与历史交易日范围统计。
+         */
+        get: operations["market_history_cache_status"];
+        put?: never;
+        post?: never;
+        /**
+         * Clear Market History Cache
+         * @description 清空本地历史行情缓存库并回收磁盘空间，返回清理后的最新缓存状态；不影响正式业务数据与备份。
+         */
+        delete: operations["clear_market_history_cache"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/snapshots/{snapshot_id}": {
         parameters: {
             query?: never;
@@ -5417,6 +5441,37 @@ export interface components {
              * @enum {string}
              */
             mode: "manual";
+        };
+        /**
+         * MarketHistoryCacheStatus
+         * @description 独立本地历史行情缓存库的占用与覆盖范围统计。
+         */
+        MarketHistoryCacheStatus: {
+            /**
+             * Size Bytes
+             * @description 本地历史行情缓存库及其 WAL 伴随文件占用的总字节数
+             */
+            size_bytes: number;
+            /**
+             * Security Count
+             * @description 已缓存独立证券数量
+             */
+            security_count: number;
+            /**
+             * Day Count
+             * @description 已缓存独立历史交易日数量
+             */
+            day_count: number;
+            /**
+             * Min Trading Date
+             * @description 已缓存的最早历史交易日；缓存为空时为空
+             */
+            min_trading_date?: string | null;
+            /**
+             * Max Trading Date
+             * @description 已缓存的最晚历史交易日；缓存为空时为空
+             */
+            max_trading_date?: string | null;
         };
         /**
          * MarketUpdate
@@ -15409,6 +15464,174 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MarketUpdate"] | null;
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    market_history_cache_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketHistoryCacheStatus"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    clear_market_history_cache: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketHistoryCacheStatus"];
                 };
             };
             /** @description 正文无法解析 */

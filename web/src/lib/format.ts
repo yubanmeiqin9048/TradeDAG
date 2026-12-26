@@ -115,6 +115,15 @@ export function shares(value: number | null | undefined): string {
   return value === null || value === undefined ? UNKNOWN : value.toLocaleString("zh-CN");
 }
 
+/** 格式化磁盘字节占用，缺失时返回“未知”。 */
+export function formatBytes(bytes: number | null | undefined): string {
+  if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes < 0) return UNKNOWN;
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
 /** 剩余秒数；已过期返回 0。 */
 export function secondsLeft(deadline: string, now: number): number {
   return Math.max(0, Math.floor((new Date(deadline).getTime() - now) / 1000));

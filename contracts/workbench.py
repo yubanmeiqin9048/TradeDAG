@@ -832,3 +832,15 @@ class Restored(RestoreTarget):
 
     backup_id: str = Field(description="源备份身份")
     store_id: str = Field(description="已恢复库身份")
+
+
+class MarketHistoryCacheStatus(Form):
+    """
+    独立本地历史行情缓存库的占用与覆盖范围统计。
+    """
+
+    size_bytes: int = Field(ge=0, description="本地历史行情缓存库及其 WAL 伴随文件占用的总字节数")
+    security_count: int = Field(ge=0, description="已缓存独立证券数量")
+    day_count: int = Field(ge=0, description="已缓存独立历史交易日数量")
+    min_trading_date: date | None = Field(default=None, description="已缓存的最早历史交易日；缓存为空时为空")
+    max_trading_date: date | None = Field(default=None, description="已缓存的最晚历史交易日；缓存为空时为空")
