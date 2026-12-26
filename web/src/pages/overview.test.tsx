@@ -571,12 +571,25 @@ it("展示一/二阶段绩效 KPI、五模式图表、服务端分页明细、�
   expect(within(kpiSection).getByText("50.00%")).toBeInTheDocument();
   expect(within(kpiSection).getByText("+320.25")).toBeInTheDocument();
   expect(within(kpiSection).getByText("3.56")).toBeInTheDocument();
-  expect(within(kpiSection).getByText("已实现 +640.50")).toBeInTheDocument();
-  expect(within(kpiSection).getByText("浮盈 +245.00")).toBeInTheDocument();
-  expect(within(kpiSection).getByText("资产 60,245.00")).toBeInTheDocument();
-  expect(within(kpiSection).getByText("现金 54,995.00")).toBeInTheDocument();
-  expect(within(kpiSection).getByText("均盈 +890.50")).toBeInTheDocument();
-  expect(within(kpiSection).getByText("均亏 -250.00")).toBeInTheDocument();
+  expect(within(kpiSection).getByText("已实现")).toBeInTheDocument();
+  expect(within(kpiSection).getByText("+640.50")).toBeInTheDocument();
+  expect(within(kpiSection).getByText("浮盈")).toBeInTheDocument();
+  expect(within(kpiSection).getAllByText("+245.00")).toHaveLength(2);
+  expect(within(kpiSection).getByText("资产")).toBeInTheDocument();
+  expect(within(kpiSection).getByText("60,245.00")).toBeInTheDocument();
+  expect(within(kpiSection).getByText("现金")).toBeInTheDocument();
+  expect(within(kpiSection).getByText("54,995.00")).toBeInTheDocument();
+  expect(within(kpiSection).getByText("1 / 1")).toBeInTheDocument();
+  expect(within(kpiSection).getByText("1 连亏")).toBeInTheDocument();
+  expect(within(kpiSection).getByText("3 / 2")).toBeInTheDocument();
+  expect(within(kpiSection).getByText("均盈")).toBeInTheDocument();
+  expect(within(kpiSection).getByText("+890.50")).toBeInTheDocument();
+  expect(within(kpiSection).getByText("均亏")).toBeInTheDocument();
+  expect(within(kpiSection).getAllByText("-250.00")).toHaveLength(2);
+  expect(kpiSection.querySelectorAll("dl")).toHaveLength(6);
+  for (const dl of kpiSection.querySelectorAll("dl")) {
+    expect(dl.querySelectorAll("dt")).toHaveLength(2);
+  }
   expect(kpiSection.querySelector(".truncate")).toBeNull();
 
   const chartSection = screen.getByRole("region", { name: "收益曲线与风险剖析" });
@@ -695,7 +708,7 @@ it("持仓缺少有效现价时诚实标示浮盈与今日盈亏未知，已实�
 
   const kpiSection = await screen.findByRole("region", { name: "核心交易绩效" });
   expect(within(kpiSection).getByText("浮盈未知")).toBeInTheDocument();
-  expect(within(kpiSection).getByText("+640.50")).toBeInTheDocument();
+  expect(within(kpiSection).getAllByText("+640.50")).toHaveLength(2);
 
   const detailSection = screen.getByRole("region", { name: "交易收益明细分析" });
   expect(await within(detailSection).findAllByText("未知")).not.toHaveLength(0);

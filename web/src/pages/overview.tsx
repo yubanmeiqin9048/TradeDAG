@@ -617,13 +617,16 @@ export function OverviewPage() {
                 <div key={idx} className="space-y-2 border-b border-r border-border-soft px-4 py-3.5 2xl:px-5">
                   <Skeleton className="h-3.5 w-20" />
                   <Skeleton className="h-7 w-28" />
-                  <Skeleton className="h-3 w-24" />
+                  <div className="space-y-1 pt-2">
+                    <Skeleton className="h-3 w-full" />
+                    <Skeleton className="h-3 w-full" />
+                  </div>
                 </div>
               ))}
             </div>
           ) : summary ? (
             <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 [&>*]:border-border-soft [&>*:nth-child(n+3)]:border-t sm:[&>*:nth-child(3)]:border-t-0 sm:[&>*:nth-child(n+4)]:border-t xl:[&>*:nth-child(n+2)]:border-t-0 [&>*:nth-child(even)]:border-l sm:[&>*:nth-child(even)]:border-l-0 sm:[&>*:nth-child(3n+2)]:border-l sm:[&>*:nth-child(3n+3)]:border-l xl:[&>*:nth-child(n+2)]:border-l">
-              <div className="flex min-w-0 flex-col gap-1 px-4 py-3.5 2xl:px-5">
+              <div className="flex min-w-0 flex-col px-4 py-3.5 2xl:px-5">
                 <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
                   <span>综合净收益</span>
                   {summary.total_pnl == null ? (
@@ -634,7 +637,7 @@ export function OverviewPage() {
                     </span>
                   ) : null}
                 </div>
-                <div className="mt-0.5 flex items-baseline gap-1.5">
+                <div className="mt-1.5 flex items-baseline gap-1.5">
                   <span
                     className={cn(
                       "font-mono text-xl leading-none font-semibold tracking-tight tabular-nums",
@@ -645,15 +648,18 @@ export function OverviewPage() {
                   </span>
                   <span className="text-2xs text-faint">元</span>
                 </div>
-                <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 font-mono text-2xs leading-snug text-faint tabular-nums">
-                  <span className="whitespace-nowrap">已实现 {signedYuan(summary.realized_pnl)}</span>
-                  <span className="whitespace-nowrap">
-                    浮盈 {summary.unrealized_pnl != null ? signedYuan(summary.unrealized_pnl) : "未知"}
-                  </span>
-                </div>
+                <KpiSubRows
+                  rows={[
+                    { label: "已实现", value: signedYuan(summary.realized_pnl) },
+                    {
+                      label: "浮盈",
+                      value: summary.unrealized_pnl != null ? signedYuan(summary.unrealized_pnl) : "未知",
+                    },
+                  ]}
+                />
               </div>
 
-              <div className="flex min-w-0 flex-col gap-1 px-4 py-3.5 2xl:px-5">
+              <div className="flex min-w-0 flex-col px-4 py-3.5 2xl:px-5">
                 <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
                   <Tip content="今日盈亏 = 今日平仓已实现 + 昨仓按昨收计算的当日涨跌 + 今买按含费成本计算的当日浮盈">
                     <span>今日盈亏</span>
@@ -664,7 +670,7 @@ export function OverviewPage() {
                     </Tip>
                   )}
                 </div>
-                <div className="mt-0.5 flex items-baseline gap-1.5">
+                <div className="mt-1.5 flex items-baseline gap-1.5">
                   <span
                     className={cn(
                       "font-mono text-xl leading-none font-semibold tracking-tight tabular-nums",
@@ -675,15 +681,18 @@ export function OverviewPage() {
                   </span>
                   {summary.today_pnl != null && <span className="text-2xs text-faint">元</span>}
                 </div>
-                <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 font-mono text-2xs leading-snug text-faint tabular-nums">
-                  <span className="whitespace-nowrap">今平 {signedYuan(summary.today_realized_pnl)}</span>
-                  <span className="whitespace-nowrap">
-                    持仓 {summary.today_holding_pnl != null ? signedYuan(summary.today_holding_pnl) : "未知"}
-                  </span>
-                </div>
+                <KpiSubRows
+                  rows={[
+                    { label: "今平", value: signedYuan(summary.today_realized_pnl) },
+                    {
+                      label: "持仓",
+                      value: summary.today_holding_pnl != null ? signedYuan(summary.today_holding_pnl) : "未知",
+                    },
+                  ]}
+                />
               </div>
 
-              <div className="flex min-w-0 flex-col gap-1 px-4 py-3.5 2xl:px-5">
+              <div className="flex min-w-0 flex-col px-4 py-3.5 2xl:px-5">
                 <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
                   <span>仓位与资产</span>
                   {summary.mixed_environments ? (
@@ -696,64 +705,75 @@ export function OverviewPage() {
                     </span>
                   )}
                 </div>
-                <div className="mt-0.5 flex items-baseline gap-1.5">
+                <div className="mt-1.5 flex items-baseline gap-1.5">
                   <span className="font-mono text-xl leading-none font-semibold tracking-tight text-foreground tabular-nums">
                     {summary.position_ratio_pct != null ? `${decimal(summary.position_ratio_pct, 1)}%` : "—"}
                   </span>
                   <span className="text-2xs text-faint">仓位</span>
                 </div>
-                <div className="space-y-1">
-                  <div className="h-1 w-full overflow-hidden rounded-full bg-muted">
-                    <div className="h-full rounded-full bg-info/80" style={{ width: `${posRatioBar}%` }} />
-                  </div>
-                  <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 font-mono text-2xs leading-snug text-faint tabular-nums">
-                    <span className="whitespace-nowrap">
-                      资产 {summary.total_equity != null ? yuan(summary.total_equity) : "未知"}
-                    </span>
-                    <span className="whitespace-nowrap">现金 {yuan(summary.total_cash)}</span>
-                  </div>
+                <div className="mt-2.5 h-1 w-full overflow-hidden rounded-full bg-muted">
+                  <div className="h-full rounded-full bg-info/80" style={{ width: `${posRatioBar}%` }} />
                 </div>
+                <KpiSubRows
+                  className="pt-2"
+                  rows={[
+                    {
+                      label: "资产",
+                      value: summary.total_equity != null ? yuan(summary.total_equity) : "未知",
+                    },
+                    { label: "现金", value: yuan(summary.total_cash) },
+                  ]}
+                />
               </div>
 
-              <div className="flex min-w-0 flex-col gap-1 px-4 py-3.5 2xl:px-5">
+              <div className="flex min-w-0 flex-col px-4 py-3.5 2xl:px-5">
                 <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
                   <span>平仓胜率</span>
                   {summary.sell_count > 0 && (
                     <span className="font-mono text-2xs text-faint tabular-nums">{summary.sell_count} 笔平仓</span>
                   )}
                 </div>
-                <div className="mt-0.5 flex items-baseline gap-1.5">
+                <div className="mt-1.5 flex items-baseline gap-1.5">
                   <span className="font-mono text-xl leading-none font-semibold tracking-tight text-foreground tabular-nums">
                     {summary.win_rate_pct != null ? `${decimal(summary.win_rate_pct, 1)}%` : "—"}
                   </span>
                 </div>
-                {summary.sell_count > 0 ? (
-                  <div className="space-y-1">
-                    <div className="flex h-1 w-full overflow-hidden rounded-full bg-muted">
-                      {winRatio > 0 && <span className="bg-gain" style={{ width: `${winRatio}%` }} />}
-                      {lossRatio > 0 && <span className="bg-loss" style={{ width: `${lossRatio}%` }} />}
-                    </div>
-                    <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 font-mono text-2xs leading-snug text-faint tabular-nums">
-                      <span className="whitespace-nowrap">{summary.win_count} 盈</span>
-                      <span className="whitespace-nowrap">{summary.loss_count} 亏</span>
-                      {summary.current_streak > 0 ? (
-                        <span className="whitespace-nowrap">{summary.current_streak}连盈</span>
-                      ) : summary.current_streak < 0 ? (
-                        <span className="whitespace-nowrap">{Math.abs(summary.current_streak)}连亏</span>
-                      ) : null}
-                    </div>
-                  </div>
-                ) : (
-                  <p className="text-2xs text-faint">暂无已平仓样本</p>
-                )}
+                <div className="mt-2.5 flex h-1 w-full overflow-hidden rounded-full bg-muted">
+                  {summary.sell_count > 0 && winRatio > 0 && (
+                    <span className="bg-gain" style={{ width: `${winRatio}%` }} />
+                  )}
+                  {summary.sell_count > 0 && lossRatio > 0 && (
+                    <span className="bg-loss" style={{ width: `${lossRatio}%` }} />
+                  )}
+                </div>
+                <KpiSubRows
+                  className="pt-2"
+                  rows={[
+                    {
+                      label: "盈 / 亏",
+                      value: summary.sell_count > 0 ? `${summary.win_count} / ${summary.loss_count}` : "—",
+                    },
+                    {
+                      label: "当前连势",
+                      value:
+                        summary.sell_count === 0
+                          ? "—"
+                          : summary.current_streak > 0
+                            ? `${summary.current_streak} 连盈`
+                            : summary.current_streak < 0
+                              ? `${Math.abs(summary.current_streak)} 连亏`
+                              : "—",
+                    },
+                  ]}
+                />
               </div>
 
-              <div className="flex min-w-0 flex-col gap-1 px-4 py-3.5 2xl:px-5">
+              <div className="flex min-w-0 flex-col px-4 py-3.5 2xl:px-5">
                 <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
                   <span>每笔平均收益</span>
                   <span className="font-mono text-2xs text-faint tabular-nums">{summary.trade_count} 笔</span>
                 </div>
-                <div className="mt-0.5 flex items-baseline gap-1.5">
+                <div className="mt-1.5 flex items-baseline gap-1.5">
                   <span
                     className={cn(
                       "font-mono text-xl leading-none font-semibold tracking-tight tabular-nums",
@@ -764,25 +784,22 @@ export function OverviewPage() {
                   </span>
                   {summary.avg_trade_pnl != null && <span className="text-2xs text-faint">元</span>}
                 </div>
-                <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 font-mono text-2xs leading-snug text-faint tabular-nums">
-                  {summary.avg_trade_return_pct != null ? (
-                    <>
-                      <span className="whitespace-nowrap">均收益率 {signedPct(summary.avg_trade_return_pct)}</span>
-                      <span className="whitespace-nowrap">
-                        买{summary.buy_count}/平{summary.sell_count}
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <span className="whitespace-nowrap">买 {summary.buy_count}</span>
-                      <span className="whitespace-nowrap">平 {summary.sell_count}</span>
-                      <span className="whitespace-nowrap">费 {yuan(summary.total_fees)}</span>
-                    </>
-                  )}
-                </div>
+                <KpiSubRows
+                  rows={
+                    summary.avg_trade_return_pct != null
+                      ? [
+                          { label: "均收益率", value: signedPct(summary.avg_trade_return_pct) },
+                          { label: "买 / 平", value: `${summary.buy_count} / ${summary.sell_count}` },
+                        ]
+                      : [
+                          { label: "买 / 平", value: `${summary.buy_count} / ${summary.sell_count}` },
+                          { label: "累计费用", value: yuan(summary.total_fees) },
+                        ]
+                  }
+                />
               </div>
 
-              <div className="flex min-w-0 flex-col gap-1 px-4 py-3.5 2xl:px-5">
+              <div className="flex min-w-0 flex-col px-4 py-3.5 2xl:px-5">
                 <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
                   <span>利润因子 / 赔率</span>
                   <Tip content="利润因子 PF = 总盈利 ÷ |总亏损|；赔率 = 单笔均盈 ÷ |单笔均亏|">
@@ -791,7 +808,7 @@ export function OverviewPage() {
                     </span>
                   </Tip>
                 </div>
-                <div className="mt-0.5 flex items-baseline gap-1.5">
+                <div className="mt-1.5 flex items-baseline gap-1.5">
                   <span className="font-mono text-xl leading-none font-semibold tracking-tight text-foreground tabular-nums">
                     {summary.profit_factor != null
                       ? decimal(summary.profit_factor, 2)
@@ -801,20 +818,12 @@ export function OverviewPage() {
                   </span>
                   <span className="text-2xs text-faint">PF</span>
                 </div>
-                <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 font-mono text-2xs leading-snug text-faint tabular-nums">
-                  {summary.avg_win != null || summary.avg_loss != null ? (
-                    <>
-                      <span className="whitespace-nowrap">
-                        均盈 {summary.avg_win != null ? signedYuan(summary.avg_win) : "—"}
-                      </span>
-                      <span className="whitespace-nowrap">
-                        均亏 {summary.avg_loss != null ? signedYuan(summary.avg_loss) : "—"}
-                      </span>
-                    </>
-                  ) : (
-                    <span>需同时含盈利与亏损平仓</span>
-                  )}
-                </div>
+                <KpiSubRows
+                  rows={[
+                    { label: "均盈", value: summary.avg_win != null ? signedYuan(summary.avg_win) : "—" },
+                    { label: "均亏", value: summary.avg_loss != null ? signedYuan(summary.avg_loss) : "—" },
+                  ]}
+                />
               </div>
             </div>
           ) : (
@@ -1345,6 +1354,25 @@ function PulsePill({
       <span>{label}</span>
       <span className="font-mono font-semibold tabular-nums">{count ?? 0}</span>
     </Link>
+  );
+}
+
+function KpiSubRows({
+  rows,
+  className,
+}: {
+  rows: readonly { label: string; value: React.ReactNode }[];
+  className?: string;
+}) {
+  return (
+    <dl className={cn("mt-auto space-y-1 pt-2.5 text-2xs leading-4", className)}>
+      {rows.map((row) => (
+        <div key={row.label} className="flex items-baseline justify-between gap-2">
+          <dt className="shrink-0 text-faint">{row.label}</dt>
+          <dd className="whitespace-nowrap font-mono text-muted-foreground tabular-nums">{row.value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
