@@ -55,7 +55,7 @@ const CATALOG: NodeCatalog = {
       plugin_name: "Niulai",
       available: true,
       reason: null,
-      strategies: [{ plugin_id: "niulai", strategy_id: "auction_long", name: "竞价长龙" }],
+      strategies: [{ plugin_id: "niulai", strategy_id: "auction_long", name: "竞价长龙", point_in_time: true }],
     },
   ],
   units: [

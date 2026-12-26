@@ -77,11 +77,13 @@ def _make_source_plugin(
             self,
             strategy_id: str,
             trading_date: date,
+            as_of: datetime,
             deadline: datetime,
             *,
             observed: tuple[ObservedMember, ...] = (),
             stop: StopSignal | None = None,
         ) -> SourceObservation:
+            del as_of, stop
             return read_handler(strategy_id, trading_date, deadline, observed, self._cfg)
 
     class _Plugin(Plugin):
@@ -258,14 +260,18 @@ def test_multiple_source_plugins_distinguish_same_strategy_and_record_plugin_id(
                 "plugin_name": "来源甲",
                 "available": True,
                 "reason": None,
-                "strategies": [{"plugin_id": "alpha_src", "strategy_id": "top10", "name": "精选十股"}],
+                "strategies": [
+                    {"plugin_id": "alpha_src", "strategy_id": "top10", "name": "精选十股", "point_in_time": True}
+                ],
             },
             {
                 "plugin_id": "beta_src",
                 "plugin_name": "来源乙",
                 "available": True,
                 "reason": None,
-                "strategies": [{"plugin_id": "beta_src", "strategy_id": "top10", "name": "精选十股"}],
+                "strategies": [
+                    {"plugin_id": "beta_src", "strategy_id": "top10", "name": "精选十股", "point_in_time": True}
+                ],
             },
         ]
         wid, rev = _create_ready_workflow(

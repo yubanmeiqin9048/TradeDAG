@@ -32834,6 +32834,12 @@
             "type": "string",
             "title": "Name",
             "description": "策略显示名称"
+          },
+          "point_in_time": {
+            "type": "boolean",
+            "title": "Point In Time",
+            "description": "是否支持按历史交易日与业务评估时点还原当日候选；仅提供当前最新目录或板块成分时为 False",
+            "default": true
           }
         },
         "type": "object",

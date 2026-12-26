@@ -1,5 +1,5 @@
 """
-行情来源能力 v4 公开契约；插件自行处理分批、分页、涨跌停推算、串行与重试，返回标准数据模型。
+行情来源能力 v5 公开契约；插件自行处理分批、分页、涨跌停推算、串行与重试，返回标准数据模型。
 """
 
 from __future__ import annotations
@@ -11,7 +11,19 @@ from contracts.common import Problem, Rejected, Security
 from contracts.data import (
     AuctionResult,
     AuctionSession,
+    CapitalChanges,
+    CorporateAction,
     DragonBoard,
+    HistoricalDailyBar,
+    HistoricalDailyBars,
+    HistoricalDayFacts,
+    HistoricalIntraday,
+    HistoricalMinuteBar,
+    HistoricalMinuteKind,
+    HistoricalTradeKind,
+    HistoricalTrades,
+    HistoricalTradeSide,
+    HistoricalTradeTick,
     History,
     InputSpec,
     LimitBasis,
@@ -24,12 +36,12 @@ from contracts.data import (
 from .plugin import StopSignal
 
 MARKET_CAPABILITY_ID = "market"
-MARKET_API_VERSION = 4
+MARKET_API_VERSION = 5
 
 
 class MarketCapability(ABC):
     """
-    由插件 `Plugin.capability("market")` 返回的行情能力对象契约（v4）。
+    由插件 `Plugin.capability("market")` 返回的行情能力对象契约（v5）。
 
     仅承担原生读取，不包含交易日历、缓存或宿主新鲜度策略；
     不承担插件级资源关闭，释放由宿主排空宿主行情服务后调用 `Plugin.close()` 完成。
@@ -184,13 +196,118 @@ class MarketCapability(ABC):
         """
         ...
 
+    @abstractmethod
+    def intraday_bars(
+        self,
+        security: Security,
+        trading_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> HistoricalIntraday:
+        """
+        读取指定证券单个历史交易日的升序 1 分钟分时或 K 线序列；停牌无交易日返回合法空序列。
+
+        :param security: 目标标的范围证券（沪深普通 A 股、场内 ETF）或参考指数身份。
+        :param trading_date: 目标历史交易日（北京时间自然日）。
+        :param deadline: 本次读取的绝对截止时点。
+        :param stop: 可选协作停止信号。
+        :return: 单日历史 1 分钟序列对象。
+        :raises Rejected: 超时、日期不符或上游失败时抛出。
+        """
+        ...
+
+    @abstractmethod
+    def daily_bars_range(
+        self,
+        security: Security,
+        start_date: date,
+        end_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> HistoricalDailyBars:
+        """
+        读取指定证券在 `[start_date, end_date]` 区间（含起止日）的不复权历史日线，升序返回。
+
+        :param security: 目标标的范围证券（沪深普通 A 股、场内 ETF）或参考指数身份。
+        :param start_date: 区间起始交易日（含）。
+        :param end_date: 区间结束交易日（含）。
+        :param deadline: 本次读取的绝对截止时点。
+        :param stop: 可选协作停止信号。
+        :return: 不复权历史日线区间对象；无可交易日线时允许 `bars` 为空。
+        :raises Rejected: 区间非法、超时或上游失败时抛出。
+        """
+        ...
+
+    @abstractmethod
+    def capital_changes(
+        self,
+        security: Security,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> CapitalChanges:
+        """
+        读取指定证券的除权除息与股本变动记录，按生效除权日升序返回。
+
+        :param security: 目标标的范围证券（沪深普通 A 股、场内 ETF）或参考指数身份。
+        :param deadline: 本次读取的绝对截止时点。
+        :param stop: 可选协作停止信号。
+        :return: 除权除息与股本变动记录集合。
+        :raises Rejected: 超时或上游失败时抛出。
+        """
+        ...
+
+    def historical_trades(
+        self,
+        security: Security,
+        trading_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> HistoricalTrades:
+        """
+        可选能力：按需读取指定证券单个历史交易日的全天历史分笔成交明细，按真实先后顺序排列。
+
+        缺失或当前行情来源不支持历史分笔时抛出标准 `Rejected(Problem("missing_input", ...))`。
+        """
+        raise Rejected(Problem("missing_input", "当前行情来源未提供历史分笔成交明细。", subject=security))
+
+    def historical_day_facts(
+        self,
+        securities: tuple[Security, ...],
+        trading_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> dict[Security, HistoricalDayFacts | Problem]:
+        """
+        可选能力：批量读取指定历史交易日的涨跌停边界、每日股本、09:25 开盘竞价及已收盘日度主力净流入。
+
+        当前行情来源未提供时默认返回空字典；单个成员缺失逐项返回 Problem，公共故障整体抛出 Rejected。
+        """
+        return {}
+
 
 __all__ = [
     "MARKET_API_VERSION",
     "MARKET_CAPABILITY_ID",
     "AuctionResult",
     "AuctionSession",
+    "CapitalChanges",
+    "CorporateAction",
     "DragonBoard",
+    "HistoricalDailyBar",
+    "HistoricalDailyBars",
+    "HistoricalDayFacts",
+    "HistoricalIntraday",
+    "HistoricalMinuteBar",
+    "HistoricalMinuteKind",
+    "HistoricalTradeKind",
+    "HistoricalTradeSide",
+    "HistoricalTradeTick",
+    "HistoricalTrades",
     "LimitBasis",
     "LimitEvent",
     "LimitEvents",

@@ -34,7 +34,7 @@ def _write_local_plugin(
     version: str = "1.0.0",
     framework_version: int = 2,
     requires_python: str = ">=3.14",
-    capabilities: str = "sources = 1",
+    capabilities: str = "sources = 2",
     write_manifest: bool = True,
 ) -> Path:
     plugin_dir = root / f"tradedag-{plugin_id}"
@@ -75,7 +75,8 @@ class _Sources(SourcesCapability):
     def strategies(self) -> tuple[SourceStrategy, ...]:
         return (SourceStrategy("s1", "策略一"),)
 
-    def read(self, strategy_id, trading_date, deadline, *, observed=(), stop=None):
+    def read(self, strategy_id, trading_date, as_of, deadline, *, observed=(), stop=None):
+        del as_of, stop
         return SourceObservation(status="failed", received_at=deadline, problem=Problem("unsupported", "offline"))
 
 

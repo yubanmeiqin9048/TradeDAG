@@ -61,7 +61,8 @@ class _Sources(SourcesCapability):
         suffix = RES_FILE.read_text(encoding="utf-8").strip() if RES_FILE.is_file() else ""
         return (SourceStrategy("s1", f"{{TAG}}{{suffix}}"),)
 
-    def read(self, strategy_id, trading_date, deadline, *, observed=(), stop=None):
+    def read(self, strategy_id, trading_date, as_of, deadline, *, observed=(), stop=None):
+        del as_of, stop
         return SourceObservation(
             status="complete",
             members=(ObservedMember(Security("SZ", "000001"), deadline),),
@@ -124,7 +125,7 @@ def _write_source_pkg(
         f'name = "插件 {plugin_id}"\n'
         "framework_version = 2\n\n"
         "[tool.tradedag.capabilities]\n"
-        "sources = 1\n",
+        "sources = 2\n",
         encoding="utf-8",
     )
     (pkg / "__init__.py").write_text(

@@ -243,7 +243,8 @@ def _batched_source_service(clock, db, calls, members_per_call):
         def strategies(self):
             return (SourceStrategy("auction_long", "竞价长龙"),)
 
-        def read(self, strategy_id, trading_date, deadline, *, observed=()):
+        def read(self, strategy_id, trading_date, as_of, deadline, *, observed=()):
+            del strategy_id, trading_date, as_of, deadline
             now = clock.now()
             calls.append(now)
             codes = members_per_call(len(calls))

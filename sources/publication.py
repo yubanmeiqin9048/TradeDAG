@@ -40,16 +40,18 @@ class SourceReader(Protocol):
         self,
         strategy_id: str,
         trading_date: date,
+        as_of: datetime,
         deadline: datetime,
         *,
         observed: tuple[ObservedMember, ...] = (),
     ) -> SourceObservation:
         """
-        按策略与交易日执行一次外部观测读取，返回当前观测、完整状态与建议下次检查时刻。
+        按策略、交易日与业务评估时点执行一次外部观测读取，返回当前观测、完整状态与建议下次检查时刻。
 
         :param strategy_id: 外部策略标识。
         :param trading_date: 本次交易日（北京时间自然日）。
-        :param deadline: 宿主允许本次共享读取的最晚截止时刻。
+        :param as_of: 业务评估时点（带时区北京时间）。
+        :param deadline: 宿主允许本次共享读取的最晚墙钟截止时刻。
         :param observed: 宿主已持久化的先前累计观测成员，供来源判断分批发布是否完整。
         :return: 本次原始观测结果。
         """
@@ -118,7 +120,10 @@ class SourcePublicationService:
                 strategy_id, name = item.strategy_id, item.name
                 if not isinstance(strategy_id, str) or not strategy_id.strip() or not isinstance(name, str):
                     raise ValueError("插件策略标识或名称格式无效。")
-                strategies.append(Strategy(self.plugin_id, strategy_id, name))
+                point_in_time = item.point_in_time
+                if type(point_in_time) is not bool:
+                    raise ValueError("插件策略时点属性须为布尔值。")
+                strategies.append(Strategy(self.plugin_id, strategy_id, name, point_in_time=point_in_time))
             return tuple(strategies)
 
         outcome = capture_untrusted(
@@ -297,7 +302,13 @@ class SourcePublicationService:
 
         try:
             with UntrustedBoundary(on_failure=record_failure) as boundary:
-                observation = self._reader.read(strategy_id, trading_date, read_deadline, observed=prior_members)
+                observation = self._reader.read(
+                    strategy_id,
+                    trading_date,
+                    self.clock.now(),
+                    read_deadline,
+                    observed=prior_members,
+                )
                 reading = False
                 now = self.clock.now()
                 source_end = min(read_deadline, observation.cutoff) if observation.cutoff is not None else read_deadline
@@ -426,7 +437,13 @@ class SourcePublicationService:
         *,
         prior_members: tuple[ObservedMember, ...],
     ) -> tuple[Publication, datetime, bool | None]:
-        observation = self._reader.read(strategy_id, trading_date, read_deadline, observed=prior_members)
+        observation = self._reader.read(
+            strategy_id,
+            trading_date,
+            self.clock.now(),
+            read_deadline,
+            observed=prior_members,
+        )
         now = self.clock.now()
         source_end = min(read_deadline, observation.cutoff) if observation.cutoff is not None else read_deadline
         source_end = min(source_end, day_end)

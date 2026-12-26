@@ -315,14 +315,14 @@ it("来源节点按插件分组选择同名策略并提示缺失插件状态", a
         plugin_name: "来源甲",
         available: true,
         reason: null,
-        strategies: [{ plugin_id: "alpha_src", strategy_id: "top10", name: "精选十股" }],
+        strategies: [{ plugin_id: "alpha_src", strategy_id: "top10", name: "精选十股", point_in_time: true }],
       },
       {
         plugin_id: "beta_src",
         plugin_name: "来源乙",
         available: true,
         reason: null,
-        strategies: [{ plugin_id: "beta_src", strategy_id: "top10", name: "精选十股" }],
+        strategies: [{ plugin_id: "beta_src", strategy_id: "top10", name: "精选十股", point_in_time: true }],
       },
     ],
   };

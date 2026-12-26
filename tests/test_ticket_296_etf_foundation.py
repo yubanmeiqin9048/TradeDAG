@@ -178,7 +178,7 @@ def test_market_v4_contract_models_and_cli_check(tmp_path: Path, capsys: pytest.
     from contracts.common import BEIJING, Security
     from contracts.data import Quote, SecurityFacts, Stamp
 
-    assert MARKET_API_VERSION == 4
+    assert MARKET_API_VERSION == 5
 
     now = datetime(2026, 11, 20, 10, 0, tzinfo=BEIJING)
     stamp = Stamp("s1", now, now, date(2026, 11, 20), "test")
@@ -233,7 +233,7 @@ def test_market_v4_contract_models_and_cli_check(tmp_path: Path, capsys: pytest.
 
     demo_dir = Path(__file__).resolve().parents[1] / "examples" / "market_plugins" / "demo"
     assert cli_main(["check", str(demo_dir)]) == 0
-    assert "market:v4" in capsys.readouterr().out
+    assert "market:v5" in capsys.readouterr().out
 
     v3_dir = tmp_path / "old_market_v3"
     pkg_dir = v3_dir / "old_market_v3"
@@ -474,6 +474,15 @@ def test_market_service_accepts_etfs_and_merges_iopv_and_etf_facts() -> None:
             )
             return History(security, spec, st, (bar,))
 
+        def intraday_bars(self, security, trading_date, deadline, *, stop=None):
+            raise NotImplementedError
+
+        def daily_bars_range(self, security, start_date, end_date, deadline, *, stop=None):
+            raise NotImplementedError
+
+        def capital_changes(self, security, deadline, *, stop=None):
+            raise NotImplementedError
+
     start = datetime(2026, 11, 20, 10, 0, tzinfo=BEIJING)
     end = start + timedelta(minutes=5)
     clock = _Clock(start)
@@ -583,11 +592,12 @@ def test_source_publication_accepts_etf_and_mixed_lists_and_rejects_out_of_scope
             self,
             strategy_id: str,
             trading_date: date,
+            as_of: datetime,
             deadline: datetime,
             *,
             observed: tuple[ObservedMember, ...] = (),
         ) -> SourceObservation:
-            del strategy_id, trading_date, deadline, observed
+            del strategy_id, trading_date, as_of, deadline, observed
             return SourceObservation(
                 "complete",
                 members=self._members,

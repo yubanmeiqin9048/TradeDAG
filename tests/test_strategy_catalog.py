@@ -38,10 +38,12 @@ class _CatalogOnlyReader:
         self,
         strategy_id: str,
         trading_date: date,
+        as_of: datetime,
         deadline: datetime,
         *,
         observed: tuple[ObservedMember, ...] = (),
     ) -> SourceObservation:
+        del strategy_id, trading_date, as_of, deadline, observed
         pytest.fail("目录查询不应触发来源读取")
 
 
@@ -68,8 +70,8 @@ def test_strategy_route_lists_catalog_without_triggering_reads() -> None:
                     "available": True,
                     "reason": None,
                     "strategies": [
-                        {"plugin_id": "fake_source", "strategy_id": "alpha", "name": "策略甲"},
-                        {"plugin_id": "fake_source", "strategy_id": "beta", "name": "策略乙"},
+                        {"plugin_id": "fake_source", "strategy_id": "alpha", "name": "策略甲", "point_in_time": True},
+                        {"plugin_id": "fake_source", "strategy_id": "beta", "name": "策略乙", "point_in_time": True},
                     ],
                 }
             ]
