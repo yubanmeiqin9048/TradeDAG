@@ -137,7 +137,10 @@ function editorHeightForLines(
   maxLines: number,
   paddingY: number,
 ): number {
-  return Math.min(Math.max(lineCount, minLines), maxLines) * LINE_HEIGHT + paddingY;
+  if (lineCount > maxLines) {
+    return maxLines * LINE_HEIGHT + paddingY / 2;
+  }
+  return Math.max(lineCount, minLines) * LINE_HEIGHT + paddingY;
 }
 
 function completionPopupPosition(marker: HTMLElement, editor: HTMLTextAreaElement) {

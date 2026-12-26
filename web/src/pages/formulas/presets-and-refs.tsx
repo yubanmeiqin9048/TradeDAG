@@ -61,8 +61,27 @@ export function FormulaErrorBanner({ error, className }: { error: ApiError | und
   ]
     .filter(Boolean)
     .join("");
+  const conflictWorkflowId =
+    error.problem.code === "reference_conflict" ? error.problem.workflow_id : undefined;
   return (
-    <Banner tone="fail" variant="inline" role="alert" className={className}>
+    <Banner
+      tone="fail"
+      variant="inline"
+      role="alert"
+      className={className}
+      action={
+        conflictWorkflowId ? (
+          <Link
+            to="/workflows/$workflowId"
+            params={{ workflowId: conflictWorkflowId }}
+            className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 font-medium text-foreground hover:bg-overlay/5 hover:underline"
+          >
+            查看工作流
+            <ArrowUpRight className="size-3" />
+          </Link>
+        ) : undefined
+      }
+    >
       {where ? `${where}：` : ""}
       {error.problem.message}
     </Banner>

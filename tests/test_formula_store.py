@@ -306,9 +306,15 @@ def test_multiple_output_references_protect_all_names_and_restore_snapshot(disk_
         with pytest.raises(Rejected) as position:
             library.validate_use(tx, replace(use, outputs=("甲", "未选")), "candidate")
         assert position.value.problem.output == "未选"
-    for changed in (
-        replace(definition, text="甲:1;未选:持仓成本价;", outputs=(definition.outputs[0], definition.outputs[2])),
-        replace(definition, outputs=(definition.outputs[0], Output("乙", "signal"), definition.outputs[2])),
+    for changed, expected_fragment in (
+        (
+            replace(definition, text="甲:1;未选:持仓成本价;", outputs=(definition.outputs[0], definition.outputs[2])),
+            "缺少输出 乙",
+        ),
+        (
+            replace(definition, outputs=(definition.outputs[0], Output("乙", "signal"), definition.outputs[2])),
+            "被引用输出 乙 的类型变更",
+        ),
     ):
         with pytest.raises(Rejected) as caught:
             library.save_formula(changed)
@@ -317,6 +323,10 @@ def test_multiple_output_references_protect_all_names_and_restore_snapshot(disk_
             "乙",
             "filter",
         )
+        assert caught.value.problem.line is None
+        assert caught.value.problem.column is None
+        assert expected_fragment in caught.value.problem.message
+        assert "filter" in caught.value.problem.message
     library.save_formula(replace(definition, text="甲:3;乙:4;未选:持仓成本价;"))
     reopened = FormulaService(WorkbenchDatabase.open(library.uow.directory), ReferencesView())
     assert reopened.get_snapshot(snapshot.snapshot_id) == snapshot

@@ -78,7 +78,15 @@ def _compile(
             raise Rejected(replace(problem, parameter=item.name))
         names.add(name)
     if set(parameters) != {p.name for p in definition.parameters}:
-        raise Rejected(replace(problem, message="必须显式提供全部声明参数且不能包含额外参数", field="parameters"))
+        raise Rejected(
+            replace(
+                problem,
+                message="必须显式提供全部声明参数且不能包含额外参数",
+                field="parameters",
+                line=None,
+                column=None,
+            )
+        )
     for p in definition.parameters:
         actual = parameters[p.name]
         bounds = (p.minimum, p.default, p.maximum)
@@ -323,11 +331,14 @@ def _select(
         "公式身份、输出或输入规范不匹配",
         formula_id=definition.formula_id,
         output=name,
-        line=1,
-        column=1,
     )
-    if use.formula_id != definition.formula_id or name not in outputs or spec.window < 1:
-        raise Rejected(where)
+    if use.formula_id != definition.formula_id:
+        raise Rejected(replace(where, message="公式身份不匹配"))
+    if name not in outputs:
+        message = f"缺少输出 {name}" if name is not None else "缺少末尾未命名筛选表达式"
+        raise Rejected(replace(where, message=message))
+    if spec.window < 1:
+        raise Rejected(replace(where, message="输入窗口至少需要 1 根", parameter="window"))
     root = outputs[name]
     _, bars, recursive = info[root]
     if spec.window < bars:

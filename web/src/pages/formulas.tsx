@@ -541,7 +541,7 @@ export function FormulasPage() {
       <ConfirmDialog
         open={!!pendingLeave}
         onOpenChange={(open) => !open && setPendingLeave(null)}
-        tone="warn"
+        tone="danger"
         title={pendingLeave?.kind === "cancel-new" ? "放弃未保存的新建草稿？" : "放弃当前未保存的修改？"}
         description="当前公式存在尚未保存的编辑内容，离开后这些改动将丢失。"
         details={
@@ -673,6 +673,7 @@ function FormulaDetail({
   const resetValidation = () => {
     setValidated(undefined);
     validate.reset();
+    save.reset();
   };
   const set = (patch: Partial<Definition>) => {
     setDraft((prev) => ({ ...prev, ...patch }));
@@ -697,6 +698,8 @@ function FormulaDetail({
       setReceipt({ draft: snapshot, entries: saved.affected_entries });
       toast.success("已保存公式", saved.definition.name);
       onSaved(saved.definition);
+    } else {
+      setValidated(undefined);
     }
   };
 
@@ -774,7 +777,7 @@ function FormulaDetail({
                       已修改
                     </Badge>
                   )}
-                  {validated === snapshot && (
+                  {validated === snapshot && !commandError && (
                     <Badge tone="ok" dot>
                       校验通过
                     </Badge>
@@ -999,10 +1002,16 @@ function FormulaDetail({
           {!readOnly && (
             <div className="flex flex-wrap items-center gap-2.5 px-4 py-2.5">
               <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-                {validated === snapshot ? (
+                {validated === snapshot && !commandError ? (
                   <span className="inline-flex items-center gap-1 text-2xs font-medium text-ok-fg">
                     <CheckCircle2 className="size-3.5" />
                     校验通过，可保存
+                  </span>
+                ) : save.error ? (
+                  <span className="text-2xs font-medium text-fail-fg">
+                    {save.error.problem.code === "reference_conflict"
+                      ? "与现有工作流引用冲突，保存未生效"
+                      : "保存失败，请修正后重试"}
                   </span>
                 ) : invalidReason ? (
                   <span className="text-2xs font-medium text-body">{invalidReason}</span>

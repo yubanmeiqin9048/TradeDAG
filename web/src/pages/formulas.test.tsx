@@ -888,3 +888,53 @@ it("语法速查按函数与字段分类检索并插入 DYNAINFO、FINANCE、ZTP
 
   expect(editor.value).toContain("折溢价率");
 });
+
+it("校验通过但保存遇到引用冲突时撤销校验通过态、展示工作流跳转链接，继续编辑后清除过期报错", async () => {
+  const def = makeDef({
+    formula_id: "f-ref-conflict",
+    name: "红利低波评分",
+    text: "评分:C;\n子项:O;",
+    parameters: [],
+    outputs: [
+      { name: "评分", kind: "number" },
+      { name: "子项", kind: "number" },
+    ],
+    archived: false,
+  });
+  vi.spyOn(api, "formulas").mockResolvedValue(page([def]));
+  vi.spyOn(api, "formulaImpact").mockResolvedValue([]);
+  vi.spyOn(api, "presets").mockResolvedValue(page([]));
+  vi.spyOn(api, "references").mockResolvedValue(page([]));
+  vi.spyOn(api, "workflows").mockResolvedValue(page([]));
+  vi.spyOn(api, "validateFormula").mockResolvedValue({ valid: true, input_requirement: KLINE_REQ });
+  vi.spyOn(api, "saveFormula").mockRejectedValue(
+    new ApiError(409, {
+      code: "reference_conflict",
+      message: "工作流「红利高抛低吸」节点 sort1 引用冲突：缺少输出 子项",
+      formula_id: def.formula_id,
+      output: "子项",
+      workflow_id: "wf-dividend",
+      node_id: "sort1",
+    }),
+  );
+
+  render(<FormulasPage />);
+  const editor = (await screen.findByRole("textbox", { name: "公式文本" })) as HTMLTextAreaElement;
+
+  fireEvent.change(editor, { target: { value: "评分:C;" } });
+  fireEvent.click(screen.getByRole("button", { name: "校验" }));
+  expect(await screen.findByText("校验通过，可保存")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "保存公式" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("工作流「红利高抛低吸」节点 sort1 引用冲突：缺少输出 子项");
+  expect(alert).not.toHaveTextContent("第 1 行");
+  expect(within(alert).getByRole("link", { name: "查看工作流" })).toHaveAttribute("href", "/#/workflows/wf-dividend");
+  expect(screen.queryByText("校验通过，可保存")).not.toBeInTheDocument();
+  expect(screen.getByText("与现有工作流引用冲突，保存未生效")).toBeInTheDocument();
+  expect(editor).not.toHaveAttribute("aria-invalid", "true");
+
+  fireEvent.change(editor, { target: { value: "评分:C;\n子项:L;" } });
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "保存公式" })).toBeEnabled();
+});

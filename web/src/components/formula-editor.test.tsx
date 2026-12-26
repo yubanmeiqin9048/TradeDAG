@@ -71,15 +71,15 @@ describe("FormulaEditor 多行布局与滚动同步", () => {
     const gutterClip = gutter.firstElementChild as HTMLElement;
     const gutterLines = gutterClip.firstElementChild as HTMLElement;
 
-    expect(editorPane.style.height).toBe("336px");
-    expect(gutter.style.height).toBe("336px");
+    expect(editorPane.style.height).toBe("328px");
+    expect(gutter.style.height).toBe("328px");
     expect(pre.className).toContain("[font-variant-ligatures:none]");
     expect(input.className).toContain("[font-variant-ligatures:none]");
 
     Object.defineProperty(input, "offsetWidth", { value: 600, configurable: true });
     Object.defineProperty(input, "clientWidth", { value: 588, configurable: true });
-    Object.defineProperty(input, "offsetHeight", { value: 336, configurable: true });
-    Object.defineProperty(input, "clientHeight", { value: 324, configurable: true });
+    Object.defineProperty(input, "offsetHeight", { value: 328, configurable: true });
+    Object.defineProperty(input, "clientHeight", { value: 316, configurable: true });
     input.scrollTop = 628;
     input.scrollLeft = 140;
     fireEvent.scroll(input);

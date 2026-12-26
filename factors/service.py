@@ -237,16 +237,18 @@ class FormulaService:
                                 raise Rejected(
                                     Problem(
                                         "invalid",
-                                        "被引用输出的类型变更",
+                                        f"被引用输出 {output} 的类型变更",
                                         formula_id=enriched.formula_id,
                                         output=output,
                                     )
                                 )
                     except Rejected as exc:
+                        workflow_label = ref.entries[0].workflow_name if ref.entries else ref.workflow_id
                         raise Rejected(
                             replace(
                                 exc.problem,
                                 code="reference_conflict",
+                                message=f"工作流「{workflow_label}」节点 {ref.node_id} 引用冲突：{exc.problem.message}",
                                 workflow_id=ref.workflow_id,
                                 current_revision_id=ref.revision_id,
                                 node_id=ref.node_id,
