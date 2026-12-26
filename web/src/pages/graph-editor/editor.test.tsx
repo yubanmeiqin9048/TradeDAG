@@ -1246,7 +1246,7 @@ it("页面可将同一条件分流的两个出口连到同一并集与差集并�
       plugin_id: "niulai",
       plugin_name: "Niulai",
       available: true,
-      strategies: [{ plugin_id: "niulai", strategy_id: "s1", name: "策略一" }],
+      strategies: [{ plugin_id: "niulai", strategy_id: "s1", name: "策略一", point_in_time: true }],
     },
   ]);
   vi.spyOn(api, "units").mockResolvedValue({
@@ -1428,7 +1428,7 @@ it("页面配置排序名次与得分分流及截取，保存重开后保留；�
       plugin_id: "niulai",
       plugin_name: "Niulai",
       available: true,
-      strategies: [{ plugin_id: "niulai", strategy_id: "s1", name: "策略一" }],
+      strategies: [{ plugin_id: "niulai", strategy_id: "s1", name: "策略一", point_in_time: true }],
     },
   ]);
   vi.spyOn(api, "units").mockResolvedValue({ items: [], total: 0, refreshed_at: "2026-12-05T01:00:00Z" });
@@ -1656,7 +1656,7 @@ test("编辑器展示规则遮蔽非阻断警告且允许保存，调序后警�
       plugin_id: "niulai",
       plugin_name: "牛来",
       available: true,
-      strategies: [{ plugin_id: "niulai", strategy_id: "s1", name: "策略1" }],
+      strategies: [{ plugin_id: "niulai", strategy_id: "s1", name: "策略1", point_in_time: true }],
     },
   ]);
   vi.spyOn(api, "units").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
@@ -1889,7 +1889,7 @@ it("按触发、获取、处理、执行组织四类菜单，支持出口加号�
       plugin_id: "niulai",
       plugin_name: "Niulai",
       available: true,
-      strategies: [{ plugin_id: "niulai", strategy_id: "s1", name: "竞价长龙" }],
+      strategies: [{ plugin_id: "niulai", strategy_id: "s1", name: "竞价长龙", point_in_time: true }],
     },
   ]);
   vi.spyOn(api, "units").mockResolvedValue({
@@ -2086,7 +2086,7 @@ it("未完成草稿自动暂存不产生正式修订，重开恢复未保存草�
       plugin_id: "niulai",
       plugin_name: "Niulai",
       available: true,
-      strategies: [{ plugin_id: "niulai", strategy_id: "s1", name: "竞价长龙" }],
+      strategies: [{ plugin_id: "niulai", strategy_id: "s1", name: "竞价长龙", point_in_time: true }],
     },
   ]);
   vi.spyOn(api, "units").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });

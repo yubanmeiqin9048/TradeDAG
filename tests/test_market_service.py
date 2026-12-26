@@ -15,7 +15,10 @@ from contracts.common import BEIJING, Problem, Rejected, Security
 from contracts.data import (
     Bar,
     BookLevel,
+    CapitalChanges,
     DragonBoard,
+    HistoricalDailyBars,
+    HistoricalIntraday,
     History,
     InputSpec,
     LimitBasis,
@@ -252,6 +255,39 @@ class FakeReader(MarketCapability):
             return self.history_fn(security, spec, as_of, deadline, stop=stop)
         bars = tuple(_bar(as_of - timedelta(days=n)) for n in range(spec.window, 0, -1))
         return History(security, spec, _stamp(self.clock), bars)
+
+    def intraday_bars(
+        self,
+        security: Security,
+        trading_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> HistoricalIntraday:
+        del deadline, stop
+        return HistoricalIntraday(security, trading_date, _stamp(self.clock), "ohlc", None, None, ())
+
+    def daily_bars_range(
+        self,
+        security: Security,
+        start_date: date,
+        end_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> HistoricalDailyBars:
+        del deadline, stop
+        return HistoricalDailyBars(security, start_date, end_date, _stamp(self.clock), ())
+
+    def capital_changes(
+        self,
+        security: Security,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> CapitalChanges:
+        del deadline, stop
+        return CapitalChanges(security, _stamp(self.clock), ())
 
 
 def test_calendar_comes_from_cached_xshg_sessions_without_reader(local_sessions: tuple[date, ...]) -> None:

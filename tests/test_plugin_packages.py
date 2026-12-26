@@ -48,7 +48,7 @@ def _make_package_source(
         f'name = "插件 {plugin_id}"\n'
         "framework_version = 2\n\n"
         "[tool.tradedag.capabilities]\n"
-        "sources = 1\n",
+        "sources = 2\n",
         encoding="utf-8",
     )
     (pkg_dir / "__init__.py").write_text(
@@ -105,7 +105,7 @@ def test_install_discover_upgrade_rollback_and_uninstall_standard_package(tmp_pa
         source_location="alpha-1.0.0.zip",
         source_ref=None,
         installed_commit=None,
-        capability_versions={"sources": 1},
+        capability_versions={"sources": 2},
     )
     assert installed.plugin_id == "alpha"
     assert installed.package_name == "tradedag-alpha"
@@ -123,7 +123,7 @@ def test_install_discover_upgrade_rollback_and_uninstall_standard_package(tmp_pa
             source_location="alpha-2.0.0.zip",
             source_ref=None,
             installed_commit=None,
-            capability_versions={"sources": 1},
+            capability_versions={"sources": 2},
         )
     assert dup.value.problem.code == "reference_conflict"
 
@@ -135,7 +135,7 @@ def test_install_discover_upgrade_rollback_and_uninstall_standard_package(tmp_pa
         source_location="https://github.com/org/tradedag-alpha.git",
         source_ref="v2.0.0",
         installed_commit="deadbeef1234",
-        capability_versions={"sources": 1},
+        capability_versions={"sources": 2},
     ) as upgraded:
         assert upgraded.manifest is not None and upgraded.manifest.version == "2.0.0"
         assert upgraded.source_kind == "git"
@@ -171,7 +171,7 @@ def test_editable_link_protects_source_and_never_resurrects_on_uninstall(tmp_pat
     (dev_src / ".git").mkdir()
     (dev_src / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
 
-    linked = store.install_editable(dev_src, capability_versions={"sources": 1})
+    linked = store.install_editable(dev_src, capability_versions={"sources": 2})
     assert linked.plugin_id == "dev_alpha"
     assert linked.source_kind == "editable"
     assert linked.editable is True
@@ -179,7 +179,7 @@ def test_editable_link_protects_source_and_never_resurrects_on_uninstall(tmp_pat
     assert linked.repository_url == "https://github.com/org/tradedag-dev-alpha.git"
 
     # 可编辑安装允许再次预览重连，且禁止托管覆盖升级
-    editable_preview, _ = store.preview_source(dev_src, source_kind="editable", capability_versions={"sources": 1})
+    editable_preview, _ = store.preview_source(dev_src, source_kind="editable", capability_versions={"sources": 2})
     assert editable_preview.source_kind == "editable"
     assert editable_preview.already_installed is True
     assert editable_preview.can_install is True
@@ -193,7 +193,7 @@ def test_editable_link_protects_source_and_never_resurrects_on_uninstall(tmp_pat
             source_location="dev_alpha.zip",
             source_ref=None,
             installed_commit=None,
-            capability_versions={"sources": 1},
+            capability_versions={"sources": 2},
         ),
     ):
         pass
@@ -243,7 +243,7 @@ def test_pending_restart_upgrades_apply_and_clear_on_boot(tmp_path: Path) -> Non
     preview, plan = store.preview_source(
         src_v1,
         source_kind="zip",
-        capability_versions={"sources": 1},
+        capability_versions={"sources": 2},
         dependency_manager=dep_mgr,
     )
     assert preview.restart_packages == ("live-lib>=2.0",)
@@ -255,7 +255,7 @@ def test_pending_restart_upgrades_apply_and_clear_on_boot(tmp_path: Path) -> Non
         version="1.0.0",
         framework_version=2,
         requires_python=">=3.14",
-        capabilities={"sources": 1},
+        capabilities={"sources": 2},
         dependencies=("live-lib>=2.0",),
         package_name="tradedag-dep_plug",
         entry_point="tradedag_dep_plug:Plugin",

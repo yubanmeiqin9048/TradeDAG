@@ -10,7 +10,7 @@ const CATALOG: SummaryCatalog = {
       plugin_id: "niulai",
       plugin_name: "Niulai",
       available: true,
-      strategies: [{ plugin_id: "niulai", strategy_id: "s1", name: "早盘强势" }],
+      strategies: [{ plugin_id: "niulai", strategy_id: "s1", name: "早盘强势", point_in_time: true }],
     },
   ],
   units: [

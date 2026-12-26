@@ -538,6 +538,15 @@ class _StubMarketReader(MarketCapability):
     def history(self, security, spec, as_of, deadline, *, stop=None):
         raise NotImplementedError
 
+    def intraday_bars(self, security, trading_date, deadline, *, stop=None):
+        raise NotImplementedError
+
+    def daily_bars_range(self, security, start_date, end_date, deadline, *, stop=None):
+        raise NotImplementedError
+
+    def capital_changes(self, security, deadline, *, stop=None):
+        raise NotImplementedError
+
 
 def test_market_router_isolates_caches_pins_old_service_keeps_calendar_and_revokes() -> None:
     now = datetime(2026, 11, 20, 10, 0, tzinfo=BEIJING)
@@ -585,10 +594,12 @@ class _ControlledSourceReader:
         self,
         strategy_id: str,
         trading_date: date,
+        as_of: datetime,
         deadline: datetime,
         *,
         observed: tuple[ObservedMember, ...] = (),
     ) -> SourceObservation:
+        del strategy_id, trading_date, as_of, observed
         self._seen.append(self._label)
         if self._label == "gen1":
             self._first_entered.set()
@@ -746,6 +757,15 @@ def _make_host_market(plugin_id: str, price: Decimal, clock: _MutableClock, clos
         ) -> History:
             return History(security, spec, self._stamp(), ())
 
+        def intraday_bars(self, security, trading_date, deadline, *, stop=None):
+            raise NotImplementedError
+
+        def daily_bars_range(self, security, start_date, end_date, deadline, *, stop=None):
+            raise NotImplementedError
+
+        def capital_changes(self, security, deadline, *, stop=None):
+            raise NotImplementedError
+
     class _MktPlugin(Plugin):
         @classmethod
         def config_fields(cls) -> tuple[ConfigField, ...]:
@@ -785,8 +805,16 @@ def _make_hot_source(
             return (SourceStrategy("s1", "策略一"),)
 
         def read(
-            self, strategy_id: str, trading_date: date, deadline: datetime, *, observed=(), stop=None
+            self,
+            strategy_id: str,
+            trading_date: date,
+            as_of: datetime,
+            deadline: datetime,
+            *,
+            observed=(),
+            stop=None,
         ) -> SourceObservation:
+            del trading_date, as_of, deadline, observed, stop
             calls.append((self._mode, strategy_id))
             if self._mode == "v1":
                 v1_entered.set()

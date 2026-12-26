@@ -39,6 +39,7 @@ from app.plugin_api import (
     load_plugin_manifest,
     logger,
     normalize_config,
+    validate_capability_signature,
     validate_config_fields,
     validate_manifest,
 )
@@ -47,7 +48,12 @@ from app.plugin_api.market import (
     MARKET_CAPABILITY_ID,
     AuctionResult,
     AuctionSession,
+    CapitalChanges,
     DragonBoard,
+    HistoricalDailyBars,
+    HistoricalDayFacts,
+    HistoricalIntraday,
+    HistoricalTrades,
     LimitEvents,
     MarketCapability,
 )
@@ -476,6 +482,7 @@ class ManagedSourceReader:
         self,
         strategy_id: str,
         trading_date: date,
+        as_of: datetime,
         deadline: datetime,
         *,
         observed: tuple[ObservedMember, ...] = (),
@@ -485,7 +492,8 @@ class ManagedSourceReader:
 
         :param strategy_id: 策略标识。
         :param trading_date: 本次交易日（北京时间自然日）。
-        :param deadline: 宿主允许本次读取的最晚截止时刻。
+        :param as_of: 业务评估时点（带时区北京时间）。
+        :param deadline: 宿主允许本次读取的最晚墙钟截止时刻。
         :param observed: 先前累计观测成员。
         :return: 单次原始观测结果。
         :raises Rejected: 受管包装已关闭或凭据已清空时抛出。
@@ -498,6 +506,7 @@ class ManagedSourceReader:
             return self._capability.read(
                 strategy_id,
                 trading_date,
+                as_of,
                 deadline,
                 observed=observed,
                 stop=self._stop,
@@ -557,7 +566,7 @@ def terminal_capability_spec() -> CapabilitySpec[ManagedTerminalReader]:
 
 def sources_capability_spec() -> CapabilitySpec[ManagedSourceReader]:
     """
-    构造选股来源能力 v1 的标准注册定义。
+    构造选股来源能力 v2 的标准注册定义。
 
     :return: 多选选股来源能力类型定义。
     """
@@ -705,6 +714,71 @@ class ManagedMarketReader(MarketCapability):
             lambda signal: self._capability.history(security, spec, as_of, deadline, stop=signal),
         )
 
+    def intraday_bars(
+        self,
+        security: Security,
+        trading_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> HistoricalIntraday:
+        return self._run(
+            stop,
+            lambda signal: self._capability.intraday_bars(security, trading_date, deadline, stop=signal),
+        )
+
+    def daily_bars_range(
+        self,
+        security: Security,
+        start_date: date,
+        end_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> HistoricalDailyBars:
+        return self._run(
+            stop,
+            lambda signal: self._capability.daily_bars_range(security, start_date, end_date, deadline, stop=signal),
+        )
+
+    def capital_changes(
+        self,
+        security: Security,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> CapitalChanges:
+        return self._run(
+            stop,
+            lambda signal: self._capability.capital_changes(security, deadline, stop=signal),
+        )
+
+    def historical_trades(
+        self,
+        security: Security,
+        trading_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> HistoricalTrades:
+        return self._run(
+            stop,
+            lambda signal: self._capability.historical_trades(security, trading_date, deadline, stop=signal),
+        )
+
+    def historical_day_facts(
+        self,
+        securities: tuple[Security, ...],
+        trading_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> dict[Security, HistoricalDayFacts | Problem]:
+        return self._run(
+            stop,
+            lambda signal: self._capability.historical_day_facts(securities, trading_date, deadline, stop=signal),
+        )
+
     def revoke(self) -> None:
         """
         立即阻止新读取并置位协作停止信号，不阻塞等待在途调用结束。
@@ -726,7 +800,7 @@ class ManagedMarketReader(MarketCapability):
 
 def market_capability_spec() -> CapabilitySpec[ManagedMarketReader]:
     """
-    构造行情来源能力 v3 的标准注册定义；受管包装排空仅等待在途调用，不关闭插件实例。
+    构造行情来源能力 v5 的标准注册定义；受管包装排空仅等待在途调用，不关闭插件实例。
 
     :return: 单选行情能力类型定义。
     """
@@ -752,7 +826,7 @@ def market_capability_spec() -> CapabilitySpec[ManagedMarketReader]:
 
 def default_capability_registry() -> CapabilityRegistry:
     """
-    返回宿主默认能力注册表，注册终端接入 v2、选股来源 v1 与行情来源 v3。
+    返回宿主默认能力注册表，注册终端接入 v2、选股来源 v2 与行情来源 v5。
     """
     return CapabilityRegistry((terminal_capability_spec(), sources_capability_spec(), market_capability_spec()))
 
@@ -1111,16 +1185,32 @@ class PluginManager:
             on_failure=_exception_recorder("plugin.load_failed", plugin_id=key),
         )
         if loaded.failure is not None:
+            is_incompat = isinstance(loaded.failure, PluginIncompatibleError)
+            reason = format_plugin_failure(loaded.failure)
+            cap_statuses = (
+                {
+                    cap_id: CapabilityStatus(
+                        capability_id=cap_id,
+                        declared_version=cap_ver,
+                        state="incompatible",
+                        selected=False,
+                        reason=reason,
+                    )
+                    for cap_id, cap_ver in manifest.capabilities.items()
+                }
+                if is_incompat
+                else {}
+            )
             self._records[key] = PluginRecord(
                 plugin_id=manifest.plugin_id,
                 name=manifest.name,
                 version=manifest.version,
                 framework_version=manifest.framework_version,
-                state="load_failed",
-                reason=f"{pkg.package_name}：{format_plugin_failure(loaded.failure)}",
+                state="incompatible" if is_incompat else "load_failed",
+                reason=f"{pkg.package_name}：{reason}",
                 dependencies=manifest.dependencies,
                 fields=(),
-                capabilities={},
+                capabilities=cap_statuses,
                 requires_python=manifest.requires_python,
             )
             return
@@ -2206,7 +2296,17 @@ class PluginManager:
                 fatal = True
                 break
             cap_obj = capability_outcome.value
-            if cap_obj is None or not isinstance(cap_obj, spec.interface):
+            signature_ok = False
+            if cap_obj is not None and isinstance(cap_obj, spec.interface):
+                if issubclass(type(cap_obj), spec.interface):
+                    try:
+                        validate_capability_signature(type(cap_obj), spec.interface)
+                        signature_ok = True
+                    except PluginIncompatibleError:
+                        signature_ok = False
+                else:
+                    signature_ok = True
+            if not signature_ok:
                 cap_statuses[cap_id] = replace(
                     cap_statuses[cap_id],
                     state="incompatible",

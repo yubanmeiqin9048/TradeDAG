@@ -11215,6 +11215,12 @@ export interface components {
              * @description 策略显示名称
              */
             name: string;
+            /**
+             * Point In Time
+             * @description 是否支持按历史交易日与业务评估时点还原当日候选；仅提供当前最新目录或板块成分时为 False
+             * @default true
+             */
+            point_in_time: boolean;
         };
         /**
          * StrategyGroup
