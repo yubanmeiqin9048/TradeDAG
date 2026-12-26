@@ -527,7 +527,7 @@ export function OrderDetail({
       <ConfirmDialog
         open={cancelOpen}
         onOpenChange={setCancelOpen}
-        tone="warn"
+        tone="danger"
         title={isSimulated ? "确认撤销模拟余单" : "确认请求撤单"}
         description={
           isSimulated

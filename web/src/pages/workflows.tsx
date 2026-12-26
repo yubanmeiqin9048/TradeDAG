@@ -1287,7 +1287,7 @@ function WorkflowStudio({
       <ConfirmDialog
         open={!!confirmAuth}
         onOpenChange={(open) => !open && setConfirmState(undefined)}
-        tone={confirmAuth?.environment === "live" ? "warn" : "default"}
+        tone={confirmAuth?.environment === "live" ? "danger" : "default"}
         title={
           confirmAuth
             ? confirmAuth.entry

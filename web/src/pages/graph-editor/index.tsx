@@ -2649,7 +2649,7 @@ export function GraphEditor({
       <ConfirmDialog
         open={!!pendingLeave}
         onOpenChange={(open) => !open && setPendingLeave(null)}
-        tone="warn"
+        tone="danger"
         title="放弃未保存的修改？"
         description={
           hasServerDraft

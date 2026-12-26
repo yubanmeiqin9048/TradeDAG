@@ -33,7 +33,7 @@ export function UnsavedGuardProvider({ children }: { children: ReactNode }) {
         onOpenChange={(open) => { if (!open) blocker.reset?.(); }}
         title="放弃未保存的修改并离开？"
         description={`${label || "当前页面"}存在尚未保存的编辑内容，离开后这些改动将丢失。`}
-        tone="warn"
+        tone="danger"
         confirmLabel="放弃并离开"
         cancelLabel="继续编辑"
         onConfirm={() => {

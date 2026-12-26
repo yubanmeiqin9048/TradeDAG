@@ -1322,7 +1322,7 @@ function PluginDetailBody({
         onOpenChange={(open) => {
           if (!open) setRollbackOpen(false);
         }}
-        tone="warn"
+        tone="danger"
         title={`回退「${plugin.name}」至 ${plugin.previous_version ?? "上一版本"}？`}
         description="回退将切回上一可用版本并沿用当前有效凭据；用户已显式清空的敏感项不会被恢复。"
         confirmLabel="确认回退"

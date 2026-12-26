@@ -689,7 +689,7 @@ function ResetCycleDialog({
             </Button>
             <Button
               type="submit"
-              variant="primary"
+              variant="danger"
               pending={reset.pending}
               pendingText="重置中…"
               disabled={!valid}
