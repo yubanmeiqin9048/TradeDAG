@@ -1269,14 +1269,23 @@ it("买入节点与持仓节点支持同时勾选实盘与模拟单元并展示�
   fireEvent.click(screen.getByRole("checkbox", { name: /实盘主仓/ }));
   fireEvent.click(screen.getByRole("checkbox", { name: /模拟对照/ }));
   expect(savedBuy).toMatchObject({ kind: "trade", action: "buy", unit_ids: ["u-live", "u-sim"] });
-  fireEvent.click(screen.getByRole("radio", { name: "调仓" }));
+  const buyRadio = screen.getByRole("radio", { name: "买入" });
+  const sellRadio = screen.getByRole("radio", { name: "卖出" });
+  const rebalanceRadio = screen.getByRole("radio", { name: "调仓" });
+  expect(buyRadio.querySelector("i.bg-buy")).not.toBeNull();
+  expect(sellRadio.querySelector("i.bg-sell")).not.toBeNull();
+  expect(rebalanceRadio.querySelector("i.bg-info")).not.toBeNull();
+  expect(rebalanceRadio.querySelector("i.bg-info")).toHaveClass("opacity-55");
+
+  fireEvent.click(rebalanceRadio);
+  expect(rebalanceRadio.querySelector("i.bg-info")).not.toHaveClass("opacity-55");
   expect(savedBuy).toMatchObject({
     kind: "trade",
     action: "rebalance",
     unit_ids: ["u-live", "u-sim"],
     sizing: { mode: "target_weight_pct", value: constantOperand(0.1, "percent") },
   });
-  fireEvent.click(screen.getByRole("radio", { name: "卖出" }));
+  fireEvent.click(sellRadio);
   expect(savedBuy).toMatchObject({
     kind: "trade",
     action: "sell",

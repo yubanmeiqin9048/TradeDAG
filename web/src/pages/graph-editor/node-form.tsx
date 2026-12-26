@@ -1630,19 +1630,16 @@ function TradeForm({
           ["sell", "卖出"],
           ["rebalance", "调仓"],
         ]}
-        renderIndicator={(action, active) =>
-          action === "buy" ? (
-            <i
-              aria-hidden
-              className={cn("size-1.5 shrink-0 rounded-full bg-buy", !active && "opacity-55")}
-            />
-          ) : action === "sell" ? (
-            <i
-              aria-hidden
-              className={cn("size-1.5 shrink-0 rounded-full bg-sell", !active && "opacity-55")}
-            />
-          ) : null
-        }
+        renderIndicator={(action, active) => (
+          <i
+            aria-hidden
+            className={cn(
+              "size-1.5 shrink-0 rounded-full",
+              action === "buy" ? "bg-buy" : action === "sell" ? "bg-sell" : "bg-info",
+              !active && "opacity-55",
+            )}
+          />
+        )}
         onChange={(nextAction) => {
           setSizingDynamic(false);
           const isDefaultPreviousClose =
