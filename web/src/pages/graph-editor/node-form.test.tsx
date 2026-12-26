@@ -1630,7 +1630,7 @@ it("交易节点价格偏移说明体现按品种最小报价单位四舍五入�
   expect(screen.getByText("偏移 +0.005 元")).toBeInTheDocument();
 });
 
-it("交易节点将优先级收折入独立高级设置，并根据工作流启用交易节点数给出情境提示", () => {
+it("交易节点将优先级收纳进更多设置，并根据工作流启用交易节点数给出情境提示", () => {
   const baseTrade: Extract<NodeConfig, { kind: "trade" }> = {
     kind: "trade",
     action: "rebalance",
@@ -1680,17 +1680,12 @@ it("交易节点将优先级收折入独立高级设置，并根据工作流启�
   const { rerender } = render(<Harness graph={singleTradeGraph} />);
 
   const moreBtn = screen.getByRole("button", { name: /更多设置/ });
-  const advBtn = screen.getByRole("button", { name: /高级设置/ });
   expect(moreBtn).toHaveTextContent("默认");
-  expect(advBtn).toHaveTextContent("默认");
+  expect(screen.queryByRole("button", { name: /高级设置/ })).not.toBeInTheDocument();
 
-  // 展开常规「更多设置」不暴露优先级输入框
+  // 单交易节点图展开「更多设置」时，优先级直接位于其中并给出保持默认 0 的提示
   fireEvent.click(moreBtn);
-  expect(screen.queryByRole("textbox", { name: "优先级" })).not.toBeInTheDocument();
-  fireEvent.click(moreBtn);
-
-  // 单交易节点图展开「高级设置」时给出保持默认 0 的提示
-  fireEvent.click(advBtn);
+  expect(screen.getByRole("textbox", { name: "优先级" })).toBeInTheDocument();
   expect(screen.getByText("当前工作流仅 1 个启用交易节点，保持默认 0 即可。")).toBeInTheDocument();
 
   // 多交易节点图切换为冲突与资金分配优先级说明
@@ -1701,9 +1696,85 @@ it("交易节点将优先级收折入独立高级设置，并根据工作流启�
 
   fireEvent.change(screen.getByRole("textbox", { name: "优先级" }), { target: { value: "-1" } });
   expect(latest.kind === "trade" && latest.rule.priority).toBe(-1);
-  fireEvent.click(advBtn);
-  expect(advBtn).toHaveTextContent("优先级 -1");
-  expect(moreBtn).toHaveTextContent("默认");
+  fireEvent.click(moreBtn);
+  expect(moreBtn).toHaveTextContent("优先级 -1");
+});
+
+it("交易节点价格基准按动作裁剪冗余买价/卖价并标注盘口方向，同时兼容已有旧配置回显", async () => {
+  const user = userEvent.setup();
+  let latest: NodeConfig = {
+    kind: "trade",
+    action: "buy",
+    unit_scope: "fixed",
+    unit_ids: ["u1"],
+    sizing: { mode: "fixed_shares", value: constantOperand(100, "shares"), direction: "both", min_delta_unit: "amount" },
+    rule: {
+      priority: 0,
+      pricing: { mode: "previous_close", rank: null, price: null, value: null, offset_mode: "none", offset_value: "0" },
+      confirmation: "manual",
+      shortage_policy: "best_effort",
+      opening_auction: false,
+      closing_auction: false,
+      pre_submit: false,
+    },
+  };
+  function Harness() {
+    const [config, setConfig] = useState<NodeConfig>(latest);
+    latest = config;
+    return <NodeForm config={config} catalog={catalog} inputs={[]} onChange={setConfig} />;
+  }
+  const { unmount } = render(<Harness />);
+
+  // 买入节点：隐藏冗余的买价/卖价，对手/同侧标明对应卖盘/买盘
+  await user.click(screen.getByRole("combobox", { name: "价格基准" }));
+  expect(await screen.findByRole("option", { name: "对手盘口（卖盘）" })).toBeInTheDocument();
+  expect(screen.getByRole("option", { name: "同侧盘口（买盘）" })).toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: "买价" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: "卖价" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("option", { name: "对手盘口（卖盘）" }));
+  expect(latest.kind === "trade" && latest.rule.pricing.mode).toBe("counterparty");
+
+  // 卖出节点：对手/同侧标明对应买盘/卖盘，同样隐藏买价/卖价
+  await user.click(screen.getByRole("radio", { name: "卖出" }));
+  await user.click(screen.getByRole("combobox", { name: "价格基准" }));
+  expect(await screen.findByRole("option", { name: "对手盘口（买盘）" })).toBeInTheDocument();
+  expect(screen.getByRole("option", { name: "同侧盘口（卖盘）" })).toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: "买价" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: "卖价" })).not.toBeInTheDocument();
+  await user.keyboard("{Escape}");
+
+  // 调仓节点：使用无方向括号的对手盘口/同侧盘口，且隐藏买价/卖价
+  await user.click(screen.getByRole("radio", { name: "调仓" }));
+  await user.click(screen.getByRole("combobox", { name: "价格基准" }));
+  expect(await screen.findByRole("option", { name: "对手盘口" })).toBeInTheDocument();
+  expect(screen.getByRole("option", { name: "同侧盘口" })).toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: "买价" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: "卖价" })).not.toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  unmount();
+
+  // 旧配置已存 mode="ask" 时，仍保留该已选项以便回显，但不暴露未选中的 bid
+  const legacyBuy: NodeConfig = {
+    kind: "trade",
+    action: "buy",
+    unit_scope: "fixed",
+    unit_ids: ["u1"],
+    sizing: { mode: "fixed_shares", value: constantOperand(100, "shares"), direction: "both", min_delta_unit: "amount" },
+    rule: {
+      priority: 0,
+      pricing: { mode: "ask", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0" },
+      confirmation: "manual",
+      shortage_policy: "best_effort",
+      opening_auction: false,
+      closing_auction: false,
+      pre_submit: false,
+    },
+  };
+  render(<NodeForm config={legacyBuy} catalog={catalog} inputs={[]} onChange={() => {}} />);
+  expect(screen.getByRole("combobox", { name: "价格基准" })).toHaveTextContent("卖价");
+  await user.click(screen.getByRole("combobox", { name: "价格基准" }));
+  expect(await screen.findByRole("option", { name: "卖价" })).toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: "买价" })).not.toBeInTheDocument();
 });
 
 it("参考证券选择器支持选择场内 ETF 作为行情参考基准并拒绝范围外代码", async () => {

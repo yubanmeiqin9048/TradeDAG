@@ -2017,26 +2017,22 @@ it("按触发、获取、处理、执行组织四类菜单，支持出口加号�
   ).not.toBeNull();
   await user.click(within(screen.getByLabelText("检查器")).getByRole("radio", { name: "买入" }));
 
-  // 3. 编辑自定义名称 + 分别展开更多设置与高级设置修改开盘竞价与优先级，验证画布展示自定义名称与非默认摘要
+  // 3. 编辑自定义名称 + 展开更多设置修改开盘竞价与优先级，验证画布展示自定义名称与非默认摘要
   const nameInput = screen.getByRole("textbox", { name: "节点名称" });
   fireEvent.change(nameInput, { target: { value: "早盘主仓买入" } });
   const moreBtn = screen.getByRole("button", { name: /更多设置/ });
   expect(moreBtn.parentElement).toHaveClass("shrink-0");
+  expect(screen.queryByRole("button", { name: /高级设置/ })).not.toBeInTheDocument();
   const inspectorScroll = screen.getByLabelText("检查器").querySelector(".overflow-y-auto");
   expect(inspectorScroll).not.toBeNull();
   expect(inspectorScroll).not.toHaveClass("flex-col");
   await user.click(moreBtn);
-  expect(screen.queryByRole("textbox", { name: "优先级" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("checkbox", { name: "开盘集合竞价" }));
-  await user.click(screen.getByRole("button", { name: /更多设置/ }));
-  const advBtn = screen.getByRole("button", { name: /高级设置/ });
-  await user.click(advBtn);
   expect(screen.getByText("当前工作流仅 1 个启用交易节点，保持默认 0 即可。")).toBeInTheDocument();
   fireEvent.change(screen.getByRole("textbox", { name: "优先级" }), { target: { value: "3" } });
-  await user.click(screen.getByRole("button", { name: /高级设置/ }));
+  await user.click(screen.getByRole("button", { name: /更多设置/ }));
   const inspector = within(screen.getByLabelText("检查器"));
-  expect(inspector.getByRole("button", { name: /更多设置/ })).toHaveTextContent("开盘竞价");
-  expect(inspector.getByRole("button", { name: /高级设置/ })).toHaveTextContent("优先级 3");
+  expect(inspector.getByRole("button", { name: /更多设置/ })).toHaveTextContent("开盘竞价 · 优先级 3");
   const buyCard = [...container.querySelectorAll("[data-canvas-node]")].find((el) =>
     el.textContent?.includes("早盘主仓买入"),
   ) as HTMLElement;

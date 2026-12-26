@@ -146,6 +146,33 @@ const OPS: [Comparison["operator"], string][] = [...COMPARISON_OP_OPTIONS];
 
 const MODES: [Mode, string][] = Object.entries(PRICING_MODE_LABEL) as [Mode, string][];
 
+/** 按交易动作裁剪并标注价格基准下拉项；旧配置已选中 bid/ask 时保留当前项以兼容回显。 */
+function pricingModeOptions(action: Of<"trade">["action"], currentMode: Mode): [Mode, string][] {
+  const options: [Mode, string][] = [];
+  for (const [mode, label] of MODES) {
+    if (mode === "bid" || mode === "ask") {
+      if (mode === currentMode) options.push([mode, label]);
+      continue;
+    }
+    if (mode === "counterparty") {
+      options.push([
+        mode,
+        action === "buy" ? "对手盘口（卖盘）" : action === "sell" ? "对手盘口（买盘）" : label,
+      ]);
+      continue;
+    }
+    if (mode === "same_side") {
+      options.push([
+        mode,
+        action === "buy" ? "同侧盘口（买盘）" : action === "sell" ? "同侧盘口（卖盘）" : label,
+      ]);
+      continue;
+    }
+    options.push([mode, label]);
+  }
+  return options;
+}
+
 /** 删除第 i 项后，展开项下标的去向。 */
 const shiftOpen = (open: number | null, i: number) =>
   open === null || open < i ? open : open === i ? null : open - 1;
@@ -1567,6 +1594,7 @@ function TradeForm({
   const minDeltaDefaultUnit: ValueUnit =
     minDeltaUnit === "shares" ? "shares" : minDeltaUnit === "weight_pct" ? "percent" : "yuan";
 
+  const pricingOptions = pricingModeOptions(c.action, p.mode);
   const priorityValue = rule.priority ?? 0;
   const activeTradeNodeCount = editorContext?.graph
     ? editorContext.graph.nodes.filter((n) => n.enabled !== false && n.config.kind === "trade").length
@@ -1582,6 +1610,7 @@ function TradeForm({
   if (rule.opening_auction) nonDefaultMore.push("开盘竞价");
   if (rule.closing_auction) nonDefaultMore.push("收盘竞价");
   if (rule.pre_submit) nonDefaultMore.push("提前提交");
+  if (priorityValue !== 0) nonDefaultMore.push(`优先级 ${priorityValue}`);
 
   const pctDisplayValue =
     offsetMode === "pct"
@@ -1789,7 +1818,7 @@ function TradeForm({
         <div className="flex flex-col gap-2.5 border-t border-border-soft pt-2.5">
           <div className={cn("grid gap-2", p.mode === "fixed" && "grid-cols-2 items-start")}>
             <Field label="价格基准">
-              <Select ariaLabel="价格基准" value={p.mode} options={MODES} onChange={setPricingMode} />
+              <Select ariaLabel="价格基准" value={p.mode} options={pricingOptions} onChange={setPricingMode} />
             </Field>
             {p.mode === "fixed" && (
               <Field label="委托价格">
@@ -2092,12 +2121,6 @@ function TradeForm({
             })}
           </div>
         </Field>
-      </CollapsibleSection>
-
-      <CollapsibleSection
-        title="高级设置"
-        summary={priorityValue !== 0 ? `优先级 ${priorityValue}` : "默认"}
-      >
         <Field
           label="优先级"
           tip="仅在同轮多个交易节点命中同一股票目标冲突、跨实盘单元同股反向，或共用同一单元争抢可用资金与持股名额时生效。数字越小优先级越高，默认 0（同级冲突跳过）。"
