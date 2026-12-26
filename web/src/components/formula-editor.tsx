@@ -12,6 +12,7 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type CompositionEvent,
   type KeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
@@ -153,11 +154,11 @@ function completionTriggerForEdit(
   previousText: string,
   nextText: string,
   caret: number,
+  inputType?: string,
 ): "open" | "close" | "preserve" {
-  const insertedWordCharacter =
-    nextText.length > previousText.length && WORD_CHAR.test(nextText[caret - 1] ?? "");
-  if (insertedWordCharacter) return "open";
-  return nextText.length >= previousText.length ? "close" : "preserve";
+  const isDeletion = inputType ? inputType.startsWith("delete") : nextText.length < previousText.length;
+  if (isDeletion) return "preserve";
+  return WORD_CHAR.test(nextText[caret - 1] ?? "") ? "open" : "close";
 }
 
 function completionInsertion(item: Completion, value: string, caret: number, from: number) {
@@ -218,6 +219,8 @@ export function FormulaEditor({
   const completionPopupAnchorRef = useRef<HTMLSpanElement>(null);
   const pendingCaret = useRef<number | null>(null);
   const suppressOpen = useRef(false);
+  const composingRef = useRef(false);
+  const compositionEndedRef = useRef(false);
   const hasInteracted = useRef(false);
   const id = useId();
   const listId = `${id}-list`;
@@ -355,14 +358,42 @@ export function FormulaEditor({
     const el = event.currentTarget;
     const next = el.value;
     const pos = el.selectionStart;
+    const nativeEvent = event.nativeEvent as InputEvent;
     setCaret(pos);
     setActive(0);
     if (!suppressOpen.current) {
-      const trigger = completionTriggerForEdit(value, next, pos);
-      if (trigger === "open") setCompletionPopup((prev) => prev ?? { forced: false });
-      else if (trigger === "close") setCompletionPopup(null);
+      if (composingRef.current || nativeEvent.isComposing) {
+        setCompletionPopup(null);
+      } else if (compositionEndedRef.current) {
+        compositionEndedRef.current = false;
+        if (WORD_CHAR.test(next[pos - 1] ?? "")) setCompletionPopup({ forced: false });
+        else setCompletionPopup(null);
+      } else {
+        const trigger = completionTriggerForEdit(value, next, pos, nativeEvent.inputType);
+        if (trigger === "open") setCompletionPopup((prev) => prev ?? { forced: false });
+        else if (trigger === "close") setCompletionPopup(null);
+      }
     }
     onChange(next);
+  };
+
+  const handleCompositionStart = () => {
+    composingRef.current = true;
+    compositionEndedRef.current = false;
+    setCompletionPopup(null);
+  };
+
+  const handleCompositionEnd = (event: CompositionEvent<HTMLTextAreaElement>) => {
+    const el = event.currentTarget;
+    const pos = el.selectionStart;
+    composingRef.current = false;
+    compositionEndedRef.current = true;
+    setCaret(pos);
+    setActive(0);
+    if (!readOnly && !suppressOpen.current) {
+      if (WORD_CHAR.test(el.value[pos - 1] ?? "")) setCompletionPopup({ forced: false });
+      else setCompletionPopup(null);
+    }
   };
 
   const accept = (item: Completion) => {
@@ -508,6 +539,8 @@ export function FormulaEditor({
           aria-invalid={activeProblem ? true : undefined}
           aria-describedby={statusId}
           onChange={handleChange}
+          onCompositionStart={handleCompositionStart}
+          onCompositionEnd={handleCompositionEnd}
           onKeyDown={handleKeyDown}
           onKeyUp={readCaret}
           onSelect={readCaret}
@@ -525,14 +558,12 @@ export function FormulaEditor({
             setCompletionPopup(null);
           }}
         />
-        {completionPopupPos && (
-          <span
-            ref={completionPopupAnchorRef}
-            aria-hidden
-            className="pointer-events-none absolute size-0"
-            style={{ top: completionPopupPos.top, left: completionPopupPos.left }}
-          />
-        )}
+        <span
+          ref={completionPopupAnchorRef}
+          aria-hidden
+          className="pointer-events-none absolute size-0"
+          style={completionPopupPos ?? { top: 0, left: 0 }}
+        />
         <Popover open={showing && !!completionPopupPos} modal={false}>
           <PopoverContent
             anchor={completionPopupAnchorRef}
