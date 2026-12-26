@@ -198,7 +198,7 @@ market = 4
 - 能力标识：`MARKET_CAPABILITY_ID = "market"`，接口主版本：`4`（单选）。
 - 插件通过 `Plugin.capability("market")` 返回 `app.plugin_api.market.MarketCapability` 子类实例，实现 `quote`、`quote_many`、`facts`、`facts_many`、`history` 及可选的 `auction`、`dragon_board`、`limit_events`、`closing_limits`。
 - 覆盖沪深普通 A 股、场内 ETF 及参考指数；价格单位为 **元**（普通股票 `0.01` 元步长、场内 ETF `0.001` 元步长），数量单位为 **股**（场内 ETF 为 **份**），缺失字段用 `None` 或 `Problem` 表达，不补零。
-- 实时报价 `Quote` 支持按需字段 `"iopv"`（场内 ETF 每份基金实时参考净值，精确至 `0.0001` 元，非场内 ETF 或无有效正值时为 `None`）；辅助事实 `SecurityFacts` 包含品种身份（`ordinary_a_share`、`exchange_traded_etf`）与当日回转标志（`t_plus_zero`）。交易日历（`trading_day`、`held_days`）固定由宿主本地 `XshgCalendar` 提供。
+- 实时报价 `Quote` 支持按需字段 `"iopv"`（场内 ETF 每份基金实时参考净值，精确至 `0.0001` 元，非场内 ETF 或无有效正值时为 `None`）、`"auction_unmatched_shares"`（当日 09:25 开盘集合竞价未匹配净量，单位股/份，买余为正、卖余为负，指数不适用）与 `"auction_unmatched_ratio"`（同一竞价末点未匹配净量与已匹配量之比，比例口径，`-0.03` 表示 `-3%`，已匹配量为零或指数不适用时为 `None`）；辅助事实 `SecurityFacts` 包含品种身份（`ordinary_a_share`、`exchange_traded_etf`）与当日回转标志（`t_plus_zero`）。交易日历（`trading_day`、`held_days`）固定由宿主本地 `XshgCalendar` 提供。
 
 ## 独立插件测试与验证
 

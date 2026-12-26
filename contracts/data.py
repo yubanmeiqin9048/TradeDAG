@@ -161,7 +161,9 @@ class Quote:
     实际不复权报价；百分数字段 5 表示 5%。high/low 为当日最高/最低价（元），量额为当日累计股数（或份数）、元。
     缺值不是零，分次读取单独保留依据。problems 随快照固定字段读取失败，field 为对应 Quote 字段名；
     消费方只检查实际依赖的字段，不能把来源失败降级为正常缺值。
-    竞价为当日 9:25 最终价格及金额（元）；主力净流入单位元，必须附独立的当日 flow_stamp；
+    竞价为当日 9:25 最终价格及金额（元）；竞价未匹配量为当日 9:25 开盘集合竞价末点未匹配净量（股/份，买余为正、卖余为负），
+    竞价未匹配比为同一末点未匹配净量与已匹配量之比（比例口径，-0.03 表示 -3%，已匹配量为零或指数不适用时为 None）；
+    主力净流入单位元，必须附独立的当日 flow_stamp；
     iopv 为场内 ETF 每份基金实时参考净值（元/份，精确至 0.0001 元），按需读取，非 ETF 或无有效正值时保持 None。
     """
 
@@ -186,6 +188,8 @@ class Quote:
     main_net_inflow: Decimal | None = None
     flow_stamp: Stamp | None = None
     iopv: Decimal | None = None
+    auction_unmatched_shares: Decimal | None = None
+    auction_unmatched_ratio: Decimal | None = None
 
 
 @dataclass(frozen=True)

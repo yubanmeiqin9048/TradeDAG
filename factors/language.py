@@ -33,6 +33,8 @@ HISTORY = {
 }
 CURRENT = {
     "竞价最终价": "auction_price",
+    "竞价未匹配量": "auction_unmatched_shares",
+    "竞价未匹配比": "auction_unmatched_ratio",
     "当日主力净流入": "main_net_inflow",
     "折溢价率": "premium_rate",
     "涨停价": "upper_limit",
@@ -193,6 +195,18 @@ FIELD_SPECS: tuple[FieldSpecMeta, ...] = (
     FieldSpecMeta("收盘封单额", "extension", "已收盘交易日封单额（元）"),
     FieldSpecMeta("买入以来最高价", "position", "最早剩余买入批次起的不复权最高价"),
     FieldSpecMeta("竞价最终价", "facts", "9:25 最终撮合价格"),
+    FieldSpecMeta(
+        "竞价未匹配量",
+        "facts",
+        "当日 9:25 开盘集合竞价未匹配净量（股/份，买余为正、卖余为负，指数不适用）",
+        ("竞价", "未匹配量", "未匹配", "买压", "卖压"),
+    ),
+    FieldSpecMeta(
+        "竞价未匹配比",
+        "facts",
+        "当日 9:25 开盘集合竞价未匹配净量与已匹配量之比（比例口径，-0.03 表示 -3%，可用 -3% 直接比较，指数不适用）",
+        ("竞价", "未匹配比", "未匹配", "买压", "卖压"),
+    ),
     FieldSpecMeta("当日主力净流入", "facts", "当日主力净流入（元）"),
     FieldSpecMeta(
         "折溢价率",

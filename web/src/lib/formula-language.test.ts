@@ -127,7 +127,9 @@ describe("公式补全", () => {
     expect(labels("X:=最新")).toEqual(["DYNAINFO(7)"]);
     expect(labels("X:=流通股")).toEqual(["CAPITAL"]);
     expect(labels("X:=总股本")).toEqual(["TOTALCAPITAL"]);
-    expect(labels("X:=竞价")).toEqual(["竞价最终价", "DYNAINFO(15)"]);
+    expect(labels("X:=竞价")).toEqual(["竞价最终价", "竞价未匹配比", "竞价未匹配量", "DYNAINFO(15)"]);
+    expect(labels("X:=未匹配")).toEqual(["竞价未匹配比", "竞价未匹配量"]);
+    expect(labels("X:=卖压")).toEqual(["竞价未匹配比", "竞价未匹配量"]);
     expect(labels("X:=收盘")).toEqual(["收盘封板", "收盘封单额", "C", "DYNAINFO(3)"]);
     expect(labels("X:=IO")).toContain("DYNAINFO(54)");
     expect(labels("X:=参考净值")).toEqual(["DYNAINFO(54)"]);
@@ -139,10 +141,20 @@ describe("公式补全", () => {
     expect(labels("X:=ZTP")).toEqual(["ZTPRICE"]);
     expect(labels("X:=DTP")).toEqual(["DTPRICE"]);
   });
-  it("将涨停价、跌停价、折溢价率与 ZTPRICE/DTPRICE/FINANCE(3)/DYNAINFO(54) 正确着色且不误判为参数", () => {
-    const lex = tokenizeFormula("信号:FINANCE(3)=7 AND DYNAINFO(54)>0 AND 折溢价率<1.5% AND C>=ZTPRICE(REF(C,1),0.1) AND C<=涨停价;");
+  it("将涨停价、跌停价、折溢价率、竞价未匹配字段与 ZTPRICE/DTPRICE/FINANCE(3)/DYNAINFO(54) 正确着色且不误判为参数", () => {
+    const lex = tokenizeFormula(
+      "信号:FINANCE(3)=7 AND DYNAINFO(54)>0 AND 折溢价率<1.5% AND 竞价未匹配比<-3% AND 竞价未匹配量<0 AND C>=ZTPRICE(REF(C,1),0.1) AND C<=涨停价;",
+    );
     expect(lex.parameters).toEqual([]);
-    expect(lex.tokens.filter((t) => t.kind === "field").map((t) => t.text)).toEqual(["折溢价率", "C", "C", "C", "涨停价"]);
+    expect(lex.tokens.filter((t) => t.kind === "field").map((t) => t.text)).toEqual([
+      "折溢价率",
+      "竞价未匹配比",
+      "竞价未匹配量",
+      "C",
+      "C",
+      "C",
+      "涨停价",
+    ]);
     expect(lex.tokens.filter((t) => t.kind === "function").map((t) => t.text)).toEqual([
       "FINANCE",
       "DYNAINFO",

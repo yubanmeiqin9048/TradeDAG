@@ -34,12 +34,16 @@ _CORE_QUOTE_FIELDS = frozenset(
     }
 )
 _AUCTION_QUOTE_FIELDS = frozenset({"auction_price", "auction_amount"})
+_AUCTION_UNMATCHED_FIELDS = frozenset({"auction_unmatched_shares", "auction_unmatched_ratio"})
 _FLOW_QUOTE_FIELDS = frozenset({"main_net_inflow"})
 
 _BOOK_PROBLEM_FIELDS = frozenset({"bids", "asks", "book", "book_stamp"})
 _AUCTION_PROBLEM_FIELDS = frozenset({"auction_price", "auction_amount"})
+_AUCTION_UNMATCHED_PROBLEM_FIELDS = frozenset({"auction_unmatched_shares", "auction_unmatched_ratio"})
 _FLOW_PROBLEM_FIELDS = frozenset({"main_net_inflow", "flow_stamp"})
-_NON_CORE_PROBLEM_FIELDS = _BOOK_PROBLEM_FIELDS | _AUCTION_PROBLEM_FIELDS | _FLOW_PROBLEM_FIELDS
+_NON_CORE_PROBLEM_FIELDS = (
+    _BOOK_PROBLEM_FIELDS | _AUCTION_PROBLEM_FIELDS | _AUCTION_UNMATCHED_PROBLEM_FIELDS | _FLOW_PROBLEM_FIELDS
+)
 
 
 def fresh(clock: Clock, evidence: Stamp) -> bool:
@@ -77,6 +81,15 @@ class _AuctionSlice:
 
 
 @dataclass(frozen=True)
+class _AuctionUnmatchedSlice:
+    unmatched_shares: Decimal | None
+    unmatched_ratio: Decimal | None
+    fields: frozenset[str]
+    stamp: Stamp
+    problems: tuple[Problem, ...]
+
+
+@dataclass(frozen=True)
 class _BookSlice:
     bids: tuple[BookLevel, ...]
     asks: tuple[BookLevel, ...]
@@ -98,6 +111,7 @@ class _QuoteSlot:
     core_fields: frozenset[str] = frozenset()
     core_problems: tuple[Problem, ...] = ()
     auction: _AuctionSlice | None = None
+    auction_unmatched: _AuctionUnmatchedSlice | None = None
     book: _BookSlice | None = None
     flow: _FlowSlice | None = None
     last_book_quote: Quote | None = None
@@ -252,6 +266,11 @@ class MarketCache:
                 else prev.book
             )
             auction = prev.auction if prev.auction and fresh(self._clock, prev.auction.stamp) else None
+            auction_unmatched = (
+                prev.auction_unmatched
+                if prev.auction_unmatched and fresh(self._clock, prev.auction_unmatched.stamp)
+                else None
+            )
             flow = prev.flow if prev.flow and fresh(self._clock, prev.flow.fresh_stamp) else None
             return _QuoteSlot(
                 core=quote,
@@ -260,6 +279,7 @@ class MarketCache:
                 else _CORE_QUOTE_FIELDS,
                 core_problems=core_problems,
                 auction=auction,
+                auction_unmatched=auction_unmatched,
                 book=book,
                 flow=flow,
                 last_book_quote=quote,
@@ -274,12 +294,14 @@ class MarketCache:
         slot = self._quotes.get(_identity(security))
         if slot is None:
             return None
-        need_core = requested_fields - _AUCTION_QUOTE_FIELDS - _FLOW_QUOTE_FIELDS
+        need_core = requested_fields - _AUCTION_QUOTE_FIELDS - _AUCTION_UNMATCHED_FIELDS - _FLOW_QUOTE_FIELDS
         need_auction = requested_fields & _AUCTION_QUOTE_FIELDS
+        need_unmatched = requested_fields & _AUCTION_UNMATCHED_FIELDS
         need_flow = requested_fields & _FLOW_QUOTE_FIELDS
 
         core_fresh = slot.core is not None and fresh(self._clock, slot.core.stamp)
         auction_fresh = slot.auction is not None and fresh(self._clock, slot.auction.stamp)
+        unmatched_fresh = slot.auction_unmatched is not None and fresh(self._clock, slot.auction_unmatched.stamp)
         flow_fresh = slot.flow is not None and fresh(self._clock, slot.flow.fresh_stamp)
 
         if not requested_fields:
@@ -287,6 +309,10 @@ class MarketCache:
         if need_core and not (core_fresh and need_core <= slot.core_fields):
             return None
         if need_auction and not auction_fresh:
+            return None
+        if need_unmatched and not (
+            unmatched_fresh and slot.auction_unmatched is not None and need_unmatched <= slot.auction_unmatched.fields
+        ):
             return None
         if need_flow and not flow_fresh:
             return None
@@ -302,6 +328,15 @@ class MarketCache:
                     or any(p not in base.problems for p in slot.auction.problems)
                 )
             )
+            need_unmatched_patch = (
+                bool(need_unmatched)
+                and slot.auction_unmatched is not None
+                and (
+                    base.auction_unmatched_shares != slot.auction_unmatched.unmatched_shares
+                    or base.auction_unmatched_ratio != slot.auction_unmatched.unmatched_ratio
+                    or any(p not in base.problems for p in slot.auction_unmatched.problems)
+                )
+            )
             need_flow_patch = (
                 bool(need_flow)
                 and slot.flow is not None
@@ -311,21 +346,29 @@ class MarketCache:
                     or any(p not in base.problems for p in slot.flow.problems)
                 )
             )
-            if not need_auction_patch and not need_flow_patch:
+            if not need_auction_patch and not need_unmatched_patch and not need_flow_patch:
                 return base
             auction = slot.auction if auction_fresh else None
+            unmatched = slot.auction_unmatched if unmatched_fresh else None
             flow = slot.flow if flow_fresh else None
             book_problems = slot.book.problems if slot.book and fresh(self._clock, slot.book.stamp) else ()
             return replace(
                 base,
                 auction_price=auction.price if auction is not None else base.auction_price,
                 auction_amount=auction.amount if auction is not None else base.auction_amount,
+                auction_unmatched_shares=(
+                    unmatched.unmatched_shares if unmatched is not None else base.auction_unmatched_shares
+                ),
+                auction_unmatched_ratio=(
+                    unmatched.unmatched_ratio if unmatched is not None else base.auction_unmatched_ratio
+                ),
                 main_net_inflow=flow.main_net_inflow if flow is not None else base.main_net_inflow,
                 flow_stamp=flow.stamp if flow is not None else base.flow_stamp,
                 problems=_merge_problems(
                     slot.core_problems,
                     book_problems,
                     auction.problems if auction is not None else (),
+                    unmatched.problems if unmatched is not None else (),
                     flow.problems if flow is not None else (),
                 ),
             )
@@ -333,12 +376,15 @@ class MarketCache:
         anchor_stamp = (
             slot.auction.stamp
             if auction_fresh and slot.auction is not None
+            else slot.auction_unmatched.stamp
+            if unmatched_fresh and slot.auction_unmatched is not None
             else slot.flow.fresh_stamp
             if flow_fresh and slot.flow is not None
             else None
         )
         assert anchor_stamp is not None
         auction = slot.auction if auction_fresh else None
+        unmatched = slot.auction_unmatched if unmatched_fresh else None
         flow = slot.flow if flow_fresh else None
         return Quote(
             security=_identity(security),
@@ -358,12 +404,15 @@ class MarketCache:
             low=None,
             problems=_merge_problems(
                 auction.problems if auction is not None else (),
+                unmatched.problems if unmatched is not None else (),
                 flow.problems if flow is not None else (),
             ),
             auction_price=auction.price if auction is not None else None,
             auction_amount=auction.amount if auction is not None else None,
             main_net_inflow=flow.main_net_inflow if flow is not None else None,
             flow_stamp=flow.stamp if flow is not None else None,
+            auction_unmatched_shares=unmatched.unmatched_shares if unmatched is not None else None,
+            auction_unmatched_ratio=unmatched.unmatched_ratio if unmatched is not None else None,
         )
 
     def store_factor_quote(self, security: Security, quote: Quote, requested_fields: frozenset[str]) -> None:
@@ -374,12 +423,14 @@ class MarketCache:
         if not fresh(self._clock, quote.stamp):
             return
         ident = _identity(security)
-        got_core = requested_fields - _AUCTION_QUOTE_FIELDS - _FLOW_QUOTE_FIELDS
+        got_core = requested_fields - _AUCTION_QUOTE_FIELDS - _AUCTION_UNMATCHED_FIELDS - _FLOW_QUOTE_FIELDS
         got_auction = requested_fields & _AUCTION_QUOTE_FIELDS
+        got_unmatched = requested_fields & _AUCTION_UNMATCHED_FIELDS
         got_flow = requested_fields & _FLOW_QUOTE_FIELDS
 
         core_problems = tuple(p for p in quote.problems if p.field not in _NON_CORE_PROBLEM_FIELDS)
         auction_problems = tuple(p for p in quote.problems if p.field in _AUCTION_PROBLEM_FIELDS)
+        unmatched_problems = tuple(p for p in quote.problems if p.field in _AUCTION_UNMATCHED_PROBLEM_FIELDS)
         flow_problems = tuple(p for p in quote.problems if p.field in _FLOW_PROBLEM_FIELDS)
 
         def merge(current: _QuoteSlot | None) -> _QuoteSlot:
@@ -396,6 +447,45 @@ class MarketCache:
             if got_auction:
                 auction = _AuctionSlice(quote.auction_price, quote.auction_amount, quote.stamp, auction_problems)
 
+            auction_unmatched = (
+                prev.auction_unmatched
+                if prev.auction_unmatched and fresh(self._clock, prev.auction_unmatched.stamp)
+                else None
+            )
+            if got_unmatched:
+                if auction_unmatched is None:
+                    auction_unmatched = _AuctionUnmatchedSlice(
+                        quote.auction_unmatched_shares,
+                        quote.auction_unmatched_ratio,
+                        got_unmatched,
+                        quote.stamp,
+                        unmatched_problems,
+                    )
+                else:
+                    merged_shares = (
+                        quote.auction_unmatched_shares
+                        if "auction_unmatched_shares" in got_unmatched
+                        else auction_unmatched.unmatched_shares
+                    )
+                    merged_ratio = (
+                        quote.auction_unmatched_ratio
+                        if "auction_unmatched_ratio" in got_unmatched
+                        else auction_unmatched.unmatched_ratio
+                    )
+                    kept_problems = tuple(p for p in auction_unmatched.problems if p.field not in got_unmatched)
+                    merged_stamp = (
+                        quote.stamp
+                        if got_unmatched >= auction_unmatched.fields
+                        else min(auction_unmatched.stamp, quote.stamp, key=lambda s: s.received_at)
+                    )
+                    auction_unmatched = _AuctionUnmatchedSlice(
+                        merged_shares,
+                        merged_ratio,
+                        auction_unmatched.fields | got_unmatched,
+                        merged_stamp,
+                        _merge_problems(kept_problems, unmatched_problems),
+                    )
+
             flow = prev.flow if prev.flow and fresh(self._clock, prev.flow.fresh_stamp) else None
             if got_flow:
                 if quote.flow_stamp is not None and fresh(self._clock, quote.flow_stamp):
@@ -408,6 +498,7 @@ class MarketCache:
                 core_fields=core_fields,
                 core_problems=prev_core_problems,
                 auction=auction,
+                auction_unmatched=auction_unmatched,
                 book=prev.book,
                 flow=flow,
                 last_book_quote=prev.last_book_quote,

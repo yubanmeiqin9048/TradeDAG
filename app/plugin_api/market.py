@@ -103,7 +103,9 @@ class MarketCapability(ABC):
         stop: StopSignal | None = None,
     ) -> dict[Security, Quote | Problem]:
         """
-        按因子字段批量读取快照，不读取盘口；支持按需请求 `iopv`（场内 ETF 实时参考净值，精确至 0.0001 元）。
+        按因子字段批量读取快照，不读取盘口；支持按需请求 `iopv`（场内 ETF 实时参考净值，精确至 0.0001 元）
+        与开盘集合竞价未匹配字段 `auction_unmatched_shares`（股/份，买余为正、卖余为负）、
+        `auction_unmatched_ratio`（比例口径，-0.03 表示 -3%）。
         单个成员缺失逐项返回 Problem，公共失败整体抛 Rejected。
 
         :param securities: 去重后的证券列表。
