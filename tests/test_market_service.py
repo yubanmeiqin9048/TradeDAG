@@ -389,8 +389,8 @@ def test_dynainfo_trial_preserves_quote_failures_after_cache_reuse(failure: str)
     else:
         assert service.quote_many((STOCK,), END, fields=("last", "upper_limit"))[STOCK] is first
 
-    def trial(code: int) -> float:
-        snapshot, _ = expression(f"结果:DYNAINFO({code});")
+    def trial(token: str) -> float:
+        snapshot, _ = expression(f"结果:{token};")
         formulas = Mock(evaluate=evaluate, dependencies=lambda d, u: dependencies(select(d, u)))
         outcome = run_batch_trial(
             formulas,
@@ -408,12 +408,12 @@ def test_dynainfo_trial_preserves_quote_failures_after_cache_reuse(failure: str)
             raise Rejected(item.problem)
         return item.outputs["结果"]
 
-    assert trial(7) == 8.4
+    assert trial("DYNAINFO(7)") == 8.4
     if failure == "depth":
-        assert trial(54) == 8.8
+        assert trial("涨停价") == 8.8
     else:
         with pytest.raises(Rejected) as caught:
-            trial(54)
+            trial("涨停价")
         assert (caught.value.problem.code, caught.value.problem.field) == ("read_failed", "upper_limit")
 
 
@@ -955,6 +955,7 @@ def test_facts_merge_preserves_name_industry_and_listing_date_without_overwrite(
                 finance_stamp=_stamp(clock) if fin else None,
                 listing_date=listing if "listing_date" in wanted else None,
                 industry="银行" if "industry" in wanted else None,
+                blocks=frozenset({"银行", "深股通"}) if "blocks" in wanted else None,
             )
             for sec in secs
         }
@@ -973,6 +974,14 @@ def test_facts_merge_preserves_name_industry_and_listing_date_without_overwrite(
     assert both_dir.security.name == "平安银行" and both_dir.industry == "银行"
     assert len(reader.calls) == 2
 
+    with_blocks = service.facts_many((STOCK,), END, fields=("blocks",))[STOCK]
+    assert isinstance(with_blocks, SecurityFacts)
+    assert with_blocks.blocks == frozenset({"银行", "深股通"})
+    assert with_blocks.security.name == "平安银行" and with_blocks.industry == "银行"
+    cached_blocks = service.facts_many((STOCK,), END, fields=("name", "blocks"))[STOCK]
+    assert isinstance(cached_blocks, SecurityFacts) and cached_blocks.blocks == frozenset({"银行", "深股通"})
+    assert len(reader.calls) == 3
+
     service.facts_many((STOCK,), END, fields=("listing_date",))
     service.facts(STOCK, END, financial=True)
     merged_fin = service.facts_many((STOCK,), END, fields=("circulating_shares", "total_shares", "listing_date"))[STOCK]
@@ -980,7 +989,7 @@ def test_facts_merge_preserves_name_industry_and_listing_date_without_overwrite(
     assert merged_fin.listing_date == listing
     assert merged_fin.circulating_shares == Decimal(120000)
     assert merged_fin.total_shares == Decimal(200000)
-    assert len(reader.calls) == 4
+    assert len(reader.calls) == 5
 
 
 def test_quote_orthogonal_merge_and_large_fixed_price_capacity() -> None:

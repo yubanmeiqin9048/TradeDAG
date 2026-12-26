@@ -23,6 +23,7 @@ class _EtfFieldMarketCapability(OfflineMarketCapability):
         self.last_prices: dict[Security, Decimal | None] = {}
         self.quote_problems: dict[Security, tuple[Problem, ...]] = {}
         self.industries: dict[Security, str | None] = {}
+        self.blocks: dict[Security, frozenset[str] | None] = {}
         self.listing_dates: dict[Security, date | None] = {}
         self.quote_many_requests: list[tuple[tuple[Security, ...], tuple[str, ...]]] = []
 
@@ -54,6 +55,8 @@ class _EtfFieldMarketCapability(OfflineMarketCapability):
         base = super().facts(security, deadline, financial=financial, stop=stop)
         if security in self.industries:
             base = replace(base, industry=self.industries[security])
+        if security in self.blocks:
+            base = replace(base, blocks=self.blocks[security])
         if security in self.listing_dates:
             base = replace(
                 base,
@@ -115,18 +118,18 @@ def test_formula_validation_and_trial_for_iopv_premium_rate_and_is_etf(tmp_path:
         market_fields = {item["field"]: item for item in catalog["fields"]["market"]}
         assert market_fields["iopv"]["label"] == "IOPV"
         assert market_fields["iopv"]["unit"] == "yuan"
-        assert market_fields["iopv"]["expression_token"] == "IOPV"
+        assert market_fields["iopv"]["expression_token"] == "DYNAINFO(54)"
         assert market_fields["premium_rate"]["label"] == "折溢价率"
         assert market_fields["premium_rate"]["unit"] == "percent"
         assert market_fields["premium_rate"]["expression_token"] == "折溢价率"
-        assert market_fields["is_etf"]["unit"] == "number"
-        assert market_fields["is_etf"]["expression_token"] == "是否场内ETF"
+        assert market_fields["security_type"]["unit"] == "number"
+        assert market_fields["security_type"]["expression_token"] == "FINANCE(3)"
 
         bad_iopv = s.http.post(
             "formulas/validate",
             json={
                 "name": "非法序列",
-                "text": "均值:MA(IOPV,5);",
+                "text": "均值:MA(DYNAINFO(54),5);",
                 "parameters": [],
                 "outputs": [{"name": "均值", "kind": "number"}],
             },
@@ -149,7 +152,7 @@ def test_formula_validation_and_trial_for_iopv_premium_rate_and_is_etf(tmp_path:
         is_etf_def = {
             "formula_id": "f-is-etf",
             "name": "品种判断",
-            "text": "品种:是否场内ETF;",
+            "text": "品种:FINANCE(3);",
             "parameters": [],
             "outputs": [{"name": "品种", "kind": "number"}],
         }
@@ -164,6 +167,8 @@ def test_formula_validation_and_trial_for_iopv_premium_rate_and_is_etf(tmp_path:
                     {"market": "SZ", "code": "159915"},
                     {"market": "SZ", "code": "158001"},
                     {"market": "SH", "code": "600519"},
+                    {"market": "SZ", "code": "300750"},
+                    {"market": "SH", "code": "688001"},
                     {"market": "SH", "code": "000300"},
                 ],
                 "definition": is_etf_def,
@@ -178,17 +183,19 @@ def test_formula_validation_and_trial_for_iopv_premium_rate_and_is_etf(tmp_path:
         assert market.calls == []
         assert market.quote_many_requests == []
         by_sec = _trial_batch_items(is_etf_res)
-        assert by_sec["SH.510300"]["outputs"]["品种"] == 1.0
-        assert by_sec["SH.588000"]["outputs"]["品种"] == 1.0
-        assert by_sec["SZ.159915"]["outputs"]["品种"] == 1.0
-        assert by_sec["SZ.158001"]["outputs"]["品种"] == 1.0
-        assert by_sec["SH.600519"]["outputs"]["品种"] == 0.0
+        assert by_sec["SH.510300"]["outputs"]["品种"] == 7.0
+        assert by_sec["SH.588000"]["outputs"]["品种"] == 7.0
+        assert by_sec["SZ.159915"]["outputs"]["品种"] == 7.0
+        assert by_sec["SZ.158001"]["outputs"]["品种"] == 7.0
+        assert by_sec["SH.600519"]["outputs"]["品种"] == 1.0
+        assert by_sec["SZ.300750"]["outputs"]["品种"] == 3.0
+        assert by_sec["SH.688001"]["outputs"]["品种"] == 4.0
         assert by_sec["SH.000300"]["outputs"]["品种"] == 0.0
 
         iopv_def = {
             "formula_id": "f-iopv",
             "name": "实时净值与折溢价",
-            "text": "净值:IOPV;\n溢价:折溢价率;\n低溢价:折溢价率<1.5%;",
+            "text": "净值:DYNAINFO(54);\n溢价:折溢价率;\n低溢价:折溢价率<1.5%;",
             "parameters": [],
             "outputs": [
                 {"name": "净值", "kind": "number"},
@@ -248,7 +255,7 @@ def test_formula_validation_and_trial_for_iopv_premium_rate_and_is_etf(tmp_path:
                 "definition": {
                     "formula_id": "f-only-iopv",
                     "name": "仅净值",
-                    "text": "净值:IOPV;",
+                    "text": "净值:DYNAINFO(54);",
                     "parameters": [],
                     "outputs": [{"name": "净值", "kind": "number"}],
                 },
@@ -393,12 +400,12 @@ def test_workflow_route_compute_sort_and_substitute_decision_with_etf_fields(tmp
                                             "left": {
                                                 "kind": "field",
                                                 "namespace": "market",
-                                                "field": "is_etf",
+                                                "field": "security_type",
                                                 "unit_scope": "current",
                                             },
                                             "comparison": {
                                                 "operator": "eq",
-                                                "threshold": {"kind": "constant", "value": 1, "unit": "number"},
+                                                "threshold": {"kind": "constant", "value": 7, "unit": "number"},
                                             },
                                         }
                                     ],
@@ -528,7 +535,7 @@ def test_workflow_route_compute_sort_and_substitute_decision_with_etf_fields(tmp
                                 "value": {
                                     "kind": "field",
                                     "namespace": "market",
-                                    "field": "is_etf",
+                                    "field": "security_type",
                                     "unit_scope": "current",
                                 },
                             },
@@ -592,10 +599,10 @@ def test_workflow_route_compute_sort_and_substitute_decision_with_etf_fields(tmp
                                     "items": [
                                         {
                                             "kind": "compare",
-                                            "left": {"kind": "expression", "text": "是否场内ETF"},
+                                            "left": {"kind": "expression", "text": "FINANCE(3)"},
                                             "comparison": {
                                                 "operator": "eq",
-                                                "threshold": {"kind": "constant", "value": 1, "unit": "number"},
+                                                "threshold": {"kind": "constant", "value": 7, "unit": "number"},
                                             },
                                         }
                                     ],
@@ -633,7 +640,7 @@ def test_workflow_route_compute_sort_and_substitute_decision_with_etf_fields(tmp
                                 "unit": "yuan",
                                 "value": {
                                     "kind": "expression",
-                                    "text": "IOPV",
+                                    "text": "DYNAINFO(54)",
                                     "security": {"market": "SH", "code": "510300"},
                                 },
                             }
@@ -670,7 +677,7 @@ def test_workflow_route_compute_sort_and_substitute_decision_with_etf_fields(tmp
         assert comp_by_code["588000"]["实时净值"] == pytest.approx(1.005, rel=1e-6)
         assert comp_by_code["588000"]["实时折溢价"] == pytest.approx(1.0 / 1.005 - 1, rel=1e-6)
         assert comp_by_code["588000"]["表达式折溢价"] == pytest.approx(1.0 / 1.005 - 1, rel=1e-6)
-        assert comp_by_code["588000"]["品种标识"] == 1.0
+        assert comp_by_code["588000"]["品种标识"] == 7.0
         assert comp_by_code["588000"]["基准ETF溢价"] == pytest.approx(4.185 / 4.1234 - 1, rel=1e-6)
 
         sub_etf = s.call("GET", f"runs/{run_id}/nodes/rt_sub_expr/ports/etf_sub/members")["items"]
@@ -691,6 +698,7 @@ def test_etf_missing_corporate_finance_and_industry_route_to_incomputable(tmp_pa
 
         stock = Security("SH", "600519")
         market.industries[stock] = "白酒"
+        market.blocks[stock] = frozenset({"白酒", "白酒概念"})
         market.listing_dates[stock] = date(2001, 8, 27)
 
         graph = {
@@ -773,7 +781,7 @@ def test_etf_missing_corporate_finance_and_industry_route_to_incomputable(tmp_pa
                                     "items": [
                                         {
                                             "kind": "compare",
-                                            "left": {"kind": "expression", "text": "INBLOCK('HY.白酒')"},
+                                            "left": {"kind": "expression", "text": "INBLOCK('白酒概念')"},
                                             "comparison": {
                                                 "operator": "eq",
                                                 "threshold": {"kind": "constant", "value": 1, "unit": "number"},
@@ -812,10 +820,10 @@ def test_iopv_and_premium_rate_realtime_classification_and_read_failed_honesty(t
     svc = cast(Any, None)
     assert _value_spec_is_realtime(FieldRefValue("market", "iopv"), {}, svc, frozenset()) is True
     assert _value_spec_is_realtime(FieldRefValue("market", "premium_rate"), {}, svc, frozenset()) is True
-    assert _value_spec_is_realtime(FieldRefValue("market", "is_etf"), {}, svc, frozenset()) is False
-    assert _value_spec_is_realtime(ExpressionValue("IOPV"), {}, svc, frozenset()) is True
+    assert _value_spec_is_realtime(FieldRefValue("market", "security_type"), {}, svc, frozenset()) is False
+    assert _value_spec_is_realtime(ExpressionValue("DYNAINFO(54)"), {}, svc, frozenset()) is True
     assert _value_spec_is_realtime(ExpressionValue("折溢价率"), {}, svc, frozenset()) is True
-    assert _value_spec_is_realtime(ExpressionValue("是否场内ETF"), {}, svc, frozenset()) is False
+    assert _value_spec_is_realtime(ExpressionValue("FINANCE(3)"), {}, svc, frozenset()) is False
 
     with _EtfFieldScene(tmp_path).open() as s:
         market = s.market_capability

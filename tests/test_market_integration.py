@@ -87,8 +87,8 @@ def test_dynainfo_trial_preserves_required_quote_failure_after_cache_reuse(failu
     else:
         assert market.quote_many((STOCK,), END, fields=("last", "upper_limit"))[STOCK] is first
 
-    def trial(code: int) -> float:
-        snapshot, _ = expression(f"结果:DYNAINFO({code});")
+    def trial(token: str) -> float:
+        snapshot, _ = expression(f"结果:{token};")
         formulas = Mock(evaluate=evaluate, dependencies=lambda d, u: dependencies(select(d, u)))
         outcome = run_batch_trial(
             formulas,
@@ -106,15 +106,15 @@ def test_dynainfo_trial_preserves_required_quote_failure_after_cache_reuse(failu
             raise Rejected(item.problem)
         return item.outputs["结果"]
 
-    assert trial(7) == 8.4
+    assert trial("DYNAINFO(7)") == 8.4
     if failure == "depth":
-        assert trial(54) == 8.8
+        assert trial("涨停价") == 8.8
     else:
         with pytest.raises(Rejected) as caught:
-            trial(54)
+            trial("涨停价")
         problem = caught.value.problem
         assert problem.code == ("read_failed" if failure == "limits_error" else "missing_input")
-        assert (problem.subject, problem.field, problem.function) == (STOCK, "upper_limit", "DYNAINFO(54)")
+        assert (problem.subject, problem.field, problem.function) == (STOCK, "upper_limit", "涨停价")
         assert (problem.formula_id, problem.output, problem.line, problem.column) == ("f", "结果", 1, 4)
 
 

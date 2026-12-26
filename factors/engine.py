@@ -6,11 +6,20 @@ import math
 import operator
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import replace
+from decimal import ROUND_HALF_UP, Decimal
 from itertools import repeat
 from typing import overload
 from zoneinfo import ZoneInfo
 
-from contracts.common import PositionKey, Problem, Rejected, Security, is_etf_security
+from contracts.common import (
+    PositionKey,
+    Problem,
+    Rejected,
+    Security,
+    is_etf_security,
+    price_tick,
+    security_type_code,
+)
 from contracts.data import Bar, InputSpec, Quote
 from contracts.formulas import FormulaInputs, FormulaSnapshot, FormulaUse, Parameter
 
@@ -128,7 +137,22 @@ class _Constant(Sequence[Cell]):
         return self.value
 
 
-def _compute(node: Expr, args: list[Sequence[Cell]], width: int, where: Problem) -> list[Cell]:
+def _limit_price(base: float, ratio: float, tick: Decimal, *, up: bool) -> float | None:
+    if not (math.isfinite(base) and math.isfinite(ratio)) or base <= 0 or ratio < 0:
+        return None
+    if not up and ratio >= 1:
+        return None
+    base_d = Decimal(str(base))
+    ratio_d = Decimal(str(ratio))
+    raw = base_d * (Decimal(1) + ratio_d) if up else base_d * (Decimal(1) - ratio_d)
+    quantized = raw.quantize(tick, rounding=ROUND_HALF_UP)
+    if quantized <= 0:
+        return None
+    value = float(quantized)
+    return value if math.isfinite(value) else None
+
+
+def _compute(node: Expr, args: list[Sequence[Cell]], width: int, where: Problem, *, tick: Decimal) -> list[Cell]:
     op = node.op
     first = args[0]
     if op in _ROLLING_OPS or (op == "SUM" and node.args[1].value is not None and node.args[1].value > 0):
@@ -166,6 +190,16 @@ def _compute(node: Expr, args: list[Sequence[Cell]], width: int, where: Problem)
     warmup = replace(where, code="warmup_short", message="尚无完整前置窗口")
     zero = replace(where, code="division_by_zero", message="除数为零")
     overflow = replace(where, code="overflow", message="双精度结果不是有限值")
+    if op in {"ZTPRICE", "DTPRICE"}:
+        up = op == "ZTPRICE"
+        invalid_limit = replace(where, code="invalid", message=f"{op} 基准价须为正数且比例须合法")
+        for left, right in zip(first, args[1], strict=True):
+            if isinstance(left, Problem) or isinstance(right, Problem):
+                result.append(_first_invalid_preferring_missing((left, right)) or where)
+                continue
+            computed = _limit_price(left, right, tick, up=up)
+            result.append(computed if computed is not None else invalid_limit)
+        return result
     if op in BINARY:
         operation = BINARY[op]
         for left, right in zip(first, args[1], strict=True):
@@ -575,11 +609,11 @@ def _run_plans(
                 matched = security.code.startswith(text)
                 values = _Constant(float(matched), width)
             elif function == "INBLOCK":
-                industry = inputs.facts.industry if inputs.facts else None
-                if not industry or not industry.strip():
-                    values = _Constant(replace(where, field="industry"), width)
+                blocks = inputs.facts.blocks if inputs.facts else None
+                if not blocks:
+                    values = _Constant(replace(where, field="blocks"), width)
                 else:
-                    values = _Constant(float(industry == text.removeprefix("HY.")), width)
+                    values = _Constant(float(text in blocks), width)
             else:
                 name = inputs.facts.security.name if inputs.facts else None
                 if not name:
@@ -588,8 +622,8 @@ def _run_plans(
                     matched = text in name if function == "NAMEINCLUDE" else name.startswith(text)
                     values = _Constant(float(matched), width)
         elif node.op in STATIC_FIELDS:
-            values = _Constant(1.0 if is_etf_security(security) else 0.0, width)
-        elif node.op in ("IOPV", "折溢价率"):
+            values = _Constant(float(security_type_code(security)), width)
+        elif node.op in ("DYNAINFO(54)", "折溢价率"):
             values = _Constant(resolve_etf_quote(security, CURRENT[node.op], inputs.current, where=where), width)
         elif node.op in CURRENT or node.op in POSITION:
             field = (CURRENT | POSITION)[node.op]
@@ -617,12 +651,14 @@ def _run_plans(
             args = [series(arg) for arg in node.args]
             if node.op == "CONST":
                 values = _Constant(args[0][-1], width)
-            elif node.op in {*BINARY, *UNARY, "IF", "BETWEEN", "COALESCE"} and all(
+            elif node.op in {*BINARY, *UNARY, "IF", "BETWEEN", "COALESCE", "ZTPRICE", "DTPRICE"} and all(
                 isinstance(arg, _Constant) for arg in args
             ):
-                values = _Constant(_compute(node, [arg[:1] for arg in args], 1, where)[0], width)
+                values = _Constant(
+                    _compute(node, [arg[:1] for arg in args], 1, where, tick=price_tick(security))[0], width
+                )
             else:
-                values = _compute(node, args, width, where)
+                values = _compute(node, args, width, where, tick=price_tick(security))
         memo[node] = values
         return values
 

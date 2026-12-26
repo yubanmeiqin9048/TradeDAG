@@ -359,8 +359,8 @@ describe("Ticket #297 ETF 字段浏览器与表达式自动补全", () => {
     fireEvent.change(search, { target: { value: "参考净值" } });
     expect(await screen.findByRole("button", { name: /IOPV.*元/ })).toBeInTheDocument();
 
-    fireEvent.change(search, { target: { value: "是否场内" } });
-    expect(await screen.findByRole("button", { name: /是否场内 ETF/ })).toBeInTheDocument();
+    fireEvent.change(search, { target: { value: "场内ETF" } });
+    expect(await screen.findByRole("button", { name: /品种类型/ })).toBeInTheDocument();
 
     fireEvent.change(search, { target: { value: "折溢价率" } });
     fireEvent.click(await screen.findByRole("button", { name: /折溢价率.*%/ }));

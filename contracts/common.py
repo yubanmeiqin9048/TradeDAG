@@ -216,6 +216,23 @@ def price_tick(security: SecurityIdentity) -> Decimal:
     return PRICE_TICK_ETF if is_etf_security(security) else PRICE_TICK_STOCK
 
 
+def security_type_code(security: SecurityIdentity) -> int:
+    """
+    返回通达信 FINANCE(3) 沪深品种类型编码：0 指数、1 主板、3 创业板、4 科创板、7 基金（场内 ETF）、9 其他。
+    """
+    if is_index_security(security):
+        return 0
+    if is_etf_security(security):
+        return 7
+    if is_ordinary_stock(security):
+        if security.code.startswith(("300", "301")):
+            return 3
+        if security.code.startswith("688"):
+            return 4
+        return 1
+    return 9
+
+
 @dataclass(frozen=True)
 class Security:
     """

@@ -38,9 +38,9 @@ LIMIT_STATUS = _formula(
     "{收盘涨停、封单额（元）与封成比取最近已收盘交易日，盘中为上一交易日，封成比使用同日成交额。"
     "开盘涨停、当前涨停与距涨停使用当日涨停价；距涨停按昨收计算比例（0.05 表示 5%），未涨停为正、涨停为 0。}\n"
     "收盘涨停:收盘封板;\n"
-    "开盘涨停:DYNAINFO(4)=DYNAINFO(54);\n"
-    "当前涨停:DYNAINFO(7)=DYNAINFO(54);\n"
-    "距涨停:(DYNAINFO(54)-DYNAINFO(7))/DYNAINFO(3);\n"
+    "开盘涨停:DYNAINFO(4)=涨停价;\n"
+    "当前涨停:DYNAINFO(7)=涨停价;\n"
+    "距涨停:(涨停价-DYNAINFO(7))/DYNAINFO(3);\n"
     "封单额:收盘封单额;\n"
     "封成比:收盘封单额/AMOUNT;",
     numbers=("距涨停", "封单额", "封成比"),
@@ -77,14 +77,14 @@ BUILTIN_FORMULAS = (
         "builtin-exclude-board",
         "基础筛选 · 板块排除",
         "{仅按参数过滤普通股票的沪深主板（60/00）、创业板（30）与科创板（688），不会排除 588/589 科创板 ETF 及其他场内 ETF；参数 1 排除、0 保留，末尾条件为真时保留。}\n"
-        "主板:=CODELIKE('60') OR CODELIKE('00');\n创业板:=CODELIKE('30');\n科创板:=CODELIKE('688');\n"
+        "主板:=FINANCE(3)=1;\n创业板:=FINANCE(3)=3;\n科创板:=FINANCE(3)=4;\n"
         "NOT((主板 AND MAIN=1) OR (创业板 AND GEM=1) OR (科创板 AND STAR=1));",
         parameters=tuple(Parameter(n, "integer", d, 0, 1) for n, d in (("MAIN", 0), ("GEM", 0), ("STAR", 1))),
     ),
     _formula(
         "builtin-industry",
-        "基础筛选 · 行业匹配",
-        "{复制后将云服务改为行情来源提供的行业全名。}\nINBLOCK('HY.云服务');",
+        "基础筛选 · 板块匹配",
+        "{复制后将云服务改为行情来源提供的板块全名（行业、概念、风格、地区等）。}\nINBLOCK('云服务');",
     ),
     _formula(
         "builtin-exclude-st",

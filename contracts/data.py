@@ -239,6 +239,7 @@ class SecurityFacts:
     industry: str | None = None
     exchange_traded_etf: bool | None = None
     t_plus_zero: bool | None = None
+    blocks: frozenset[str] | None = None
 
 
 @dataclass(frozen=True)

@@ -61,7 +61,16 @@ def prepared(key: str, output: str | None):
     )
     quote = replace(quote, auction_price=D(10), auction_amount=D(100000), main_net_inflow=D(5000), flow_stamp=STAMP)
     facts = SecurityFacts(
-        replace(SECURITY, name="普通股"), STAMP, True, False, False, D(10000000), D(20000000), STAMP, industry="云服务"
+        replace(SECURITY, name="普通股"),
+        STAMP,
+        True,
+        False,
+        False,
+        D(10000000),
+        D(20000000),
+        STAMP,
+        industry="云服务",
+        blocks=frozenset({"云服务", "人工智能"}),
     )
     if key == "dragon-board":
         dates = tuple(NOW.date() - timedelta(days=offset) for offset in reversed(range(10)))
@@ -227,24 +236,32 @@ def test_streak_requires_a_known_start_but_recovers_after_a_known_false():
     assert evaluate(snapshot, replace(inputs, limit_events=partial)) == {"连板数": 1}
 
 
-@pytest.mark.parametrize("industry,expected", [("云服务", 1), ("云服务商", 0), ("服务", 0)])
-def test_industry_formula_matches_exact_name(industry, expected):
-    snapshot, inputs = expression("结果:INBLOCK('HY.云服务');")
-    facts = SecurityFacts(SECURITY, STAMP, None, None, None, industry=industry)
+@pytest.mark.parametrize(
+    ("block", "blocks", "expected"),
+    [
+        ("云服务", frozenset({"云服务", "人工智能"}), 1),
+        ("人工智能", frozenset({"云服务", "人工智能"}), 1),
+        ("云服务商", frozenset({"云服务", "人工智能"}), 0),
+        ("服务", frozenset({"云服务", "人工智能"}), 0),
+    ],
+)
+def test_inblock_formula_matches_exact_block_name(block, blocks, expected):
+    snapshot, inputs = expression(f"结果:INBLOCK('{block}');")
+    facts = SecurityFacts(SECURITY, STAMP, None, None, None, blocks=blocks)
     assert evaluate(snapshot, replace(inputs, facts=facts)) == {"结果": expected}
 
 
-@pytest.mark.parametrize("industry", [None, "", " "])
-def test_missing_industry_is_not_a_negative_match(industry):
-    snapshot, inputs = expression("结果:NOT(INBLOCK('HY.云服务'));")
-    facts = SecurityFacts(SECURITY, STAMP, None, None, None, industry=industry)
+@pytest.mark.parametrize("blocks", [None, frozenset()])
+def test_missing_blocks_is_not_a_negative_match(blocks):
+    snapshot, inputs = expression("结果:NOT(INBLOCK('云服务'));")
+    facts = SecurityFacts(SECURITY, STAMP, None, None, None, blocks=blocks)
     with pytest.raises(Rejected) as exc:
         evaluate(snapshot, replace(inputs, facts=facts))
-    assert exc.value.problem.field == "industry"
+    assert exc.value.problem.field == "blocks"
 
 
-@pytest.mark.parametrize("block", ["HY.", "HY. ", "GN.云服务", "云服务"])
-def test_industry_formula_rejects_invalid_blocks(block):
+@pytest.mark.parametrize("block", ["", " ", "   "])
+def test_inblock_formula_rejects_blank_blocks(block):
     with pytest.raises(Rejected):
         evaluate(*expression(f"结果:INBLOCK('{block}');"))
 

@@ -242,7 +242,7 @@ def test_dynainfo_limit_read_failure_blocks_node_but_missing_limit_only_skips_me
 
     def snapshot(tx, run_id, use):
         snap = _snap(tx, run_id, use)
-        return replace(snap, definition=replace(snap.definition, text="out:DYNAINFO(54);"))
+        return replace(snap, definition=replace(snap.definition, text="out:涨停价;"))
 
     formulas.snapshot.side_effect = snapshot
     formulas.dependencies.side_effect = lambda definition, use: dependencies(select(definition, use))
@@ -285,7 +285,7 @@ def test_dynainfo_limit_read_failure_blocks_node_but_missing_limit_only_skips_me
         assert (first.problem.subject, first.problem.field, first.problem.function) == (
             BAD,
             "upper_limit",
-            "DYNAINFO(54)",
+            "涨停价",
         )
         assert states["again"].status == "blocked"
     else:

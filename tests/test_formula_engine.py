@@ -228,11 +228,11 @@ def test_dynainfo_requires_quote_of_selected_security():
 @pytest.mark.parametrize(
     "text",
     [
-        "结果:DYNAINFO(54);",
-        "结果:DYNAINFO(7)+DYNAINFO(54);",
-        "结果:IF(1,1,DYNAINFO(54));",
-        "结果:IF(1,1,1/0+DYNAINFO(54));",
-        "结果:CONST(MA(C,3))+DYNAINFO(54);",
+        "结果:涨停价;",
+        "结果:DYNAINFO(7)+涨停价;",
+        "结果:IF(1,1,涨停价);",
+        "结果:IF(1,1,1/0+涨停价);",
+        "结果:CONST(MA(C,3))+涨停价;",
     ],
 )
 def test_quote_read_failure_precedes_other_missing_dependencies(text: str) -> None:
@@ -259,12 +259,12 @@ def test_quote_read_failure_precedes_other_missing_dependencies(text: str) -> No
     with pytest.raises(Rejected) as caught:
         evaluate(snapshot, replace(inputs, current=quote, history=None))
     failure = caught.value.problem
-    assert (failure.code, failure.field, failure.function) == ("read_failed", "upper_limit", "DYNAINFO(54)")
-    assert failure.column == text.index("DYNAINFO(54)") + 1
+    assert (failure.code, failure.field, failure.function) == ("read_failed", "upper_limit", "涨停价")
+    assert failure.column == text.index("涨停价") + 1
 
 
 def test_unselected_output_does_not_consume_quote_failure() -> None:
-    snapshot, inputs = expression("涨停:DYNAINFO(54);结果:DYNAINFO(7);")
+    snapshot, inputs = expression("涨停:涨停价;结果:DYNAINFO(7);")
     snapshot = replace(
         snapshot, definition=replace(snapshot.definition, outputs=(Output("涨停", "number"), Output("结果", "number")))
     )

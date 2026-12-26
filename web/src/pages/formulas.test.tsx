@@ -845,7 +845,7 @@ it("试算面板支持场内 ETF 单股与股基混排集合输入并拦截范�
   );
 });
 
-it("语法速查支持浏览、按关键词检索并插入 IOPV、折溢价率与是否场内ETF", async () => {
+it("语法速查支持浏览、按关键词检索并插入 DYNAINFO(54)、折溢价率与 FINANCE(3)", async () => {
   const etfDef = makeDef({
     formula_id: "f-etf-edit",
     name: "ETF筛选",
@@ -875,11 +875,11 @@ it("语法速查支持浏览、按关键词检索并插入 IOPV、折溢价率�
   expect(premBtn).toBeInTheDocument();
 
   fireEvent.change(search, { target: { value: "参考净值" } });
-  expect(await screen.findByRole("button", { name: "插入 IOPV" })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "插入 DYNAINFO(54)" })).toBeInTheDocument();
 
   fireEvent.change(search, { target: { value: "场内ETF" } });
-  const isEtfBtn = await screen.findByRole("button", { name: "插入 是否场内ETF" });
-  fireEvent.click(isEtfBtn);
+  const secTypeBtn = await screen.findByRole("button", { name: "插入 FINANCE(3)" });
+  fireEvent.click(secTypeBtn);
 
-  expect(editor.value).toContain("是否场内ETF");
+  expect(editor.value).toContain("FINANCE(3)");
 });

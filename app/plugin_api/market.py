@@ -147,7 +147,7 @@ class MarketCapability(ABC):
         stop: StopSignal | None = None,
     ) -> dict[Security, SecurityFacts | Problem]:
         """
-        按所需字段批量读取名称、行业、品种分类、当日回转属性或股本事实；单个成员缺失逐项返回 Problem，公共失败整体抛 Rejected。
+        按所需字段批量读取名称、行业、所属板块（`blocks`）、品种分类、当日回转属性或股本事实；单个成员缺失逐项返回 Problem，公共失败整体抛 Rejected。
         字段 name 对应 SecurityFacts.security.name，未取得当日名称时为 None，不沿用请求名称。
 
         :param securities: 去重后的证券列表。

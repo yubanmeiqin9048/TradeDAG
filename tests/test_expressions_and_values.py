@@ -210,21 +210,63 @@ def test_builtin_formulas_use_ratios_and_remove_trivial_field_wrappers() -> None
 
 
 def test_tongdaxin_codes_and_removed_aliases() -> None:
+    etf = Security("SH", "510300")
     q = replace(
         _quote(10.5, 10.0),
         auction_amount=D(123456),
         upper_limit=D(11),
         lower_limit=D(9),
     )
+    etf_q = replace(_quote(4.185, 4.100), security=etf, iopv=D("4.1234"))
     assert evaluate_expression(
         compile_expression("DYNAINFO(15)", SPEC), SPEC, FormulaInputs(SEC, None, q, None)
     ) == pytest.approx(123456.0)
     assert evaluate_expression(
-        compile_expression("DYNAINFO(54)", SPEC), SPEC, FormulaInputs(SEC, None, q, None)
+        compile_expression("涨停价", SPEC), SPEC, FormulaInputs(SEC, None, q, None)
     ) == pytest.approx(11.0)
     assert evaluate_expression(
-        compile_expression("DYNAINFO(55)", SPEC), SPEC, FormulaInputs(SEC, None, q, None)
+        compile_expression("跌停价", SPEC), SPEC, FormulaInputs(SEC, None, q, None)
     ) == pytest.approx(9.0)
+    assert evaluate_expression(
+        compile_expression("DYNAINFO(54)", SPEC), SPEC, FormulaInputs(etf, None, etf_q, None)
+    ) == pytest.approx(4.1234)
+    assert evaluate_expression(
+        compile_expression("FINANCE(3)", SPEC), SPEC, FormulaInputs(SEC, None, None, None)
+    ) == pytest.approx(1.0)
+    assert evaluate_expression(
+        compile_expression("FINANCE(3)", SPEC), SPEC, FormulaInputs(etf, None, None, None)
+    ) == pytest.approx(7.0)
+    assert evaluate_expression(
+        compile_expression("FINANCE(3)", SPEC), SPEC, FormulaInputs(Security("SZ", "300750"), None, None, None)
+    ) == pytest.approx(3.0)
+    assert evaluate_expression(
+        compile_expression("FINANCE(3)", SPEC), SPEC, FormulaInputs(Security("SH", "688001"), None, None, None)
+    ) == pytest.approx(4.0)
+    assert evaluate_expression(
+        compile_expression("FINANCE(3)", SPEC), SPEC, FormulaInputs(Security("SH", "000300"), None, None, None)
+    ) == pytest.approx(0.0)
+    assert evaluate_expression(
+        compile_expression("ZTPRICE(10.05, 0.1)", SPEC), SPEC, FormulaInputs(SEC, None, None, None)
+    ) == pytest.approx(11.06)
+    assert evaluate_expression(
+        compile_expression("DTPRICE(10.05, 10%)", SPEC), SPEC, FormulaInputs(SEC, None, None, None)
+    ) == pytest.approx(9.05)
+    assert evaluate_expression(
+        compile_expression("ZTPRICE(1.005, 0.1)", SPEC), SPEC, FormulaInputs(etf, None, None, None)
+    ) == pytest.approx(1.106)
+    assert evaluate_expression(
+        compile_expression("DTPRICE(1.005, 0.1)", SPEC), SPEC, FormulaInputs(etf, None, None, None)
+    ) == pytest.approx(0.905)
+    assert evaluate_expression(
+        compile_expression("ZTPRICE(REF(C,1), IF(FINANCE(3)=3 OR FINANCE(3)=4, 0.2, 0.1))", SPEC),
+        SPEC,
+        FormulaInputs(Security("SZ", "300750"), _bars([10.0, 12.0]), None, None),
+    ) == pytest.approx(12.0)
+
+    for invalid_limit in ("ZTPRICE(0, 0.1)", "ZTPRICE(-1, 0.1)", "ZTPRICE(10, -0.1)", "DTPRICE(10, 1)"):
+        with pytest.raises(Rejected) as err:
+            evaluate_expression(compile_expression(invalid_limit, SPEC), SPEC, FormulaInputs(SEC, None, None, None))
+        assert err.value.problem.code == "invalid"
 
     for removed in (
         "最新价",
@@ -235,13 +277,14 @@ def test_tongdaxin_codes_and_removed_aliases() -> None:
         "涨跌幅",
         "成交股数",
         "成交额",
-        "涨停价",
-        "跌停价",
         "竞价成交额",
         "流通股本",
         "总股本",
         "上市自然日数",
+        "IOPV",
+        "是否场内ETF",
         "DYNAINFO(26)",
+        "DYNAINFO(55)",
         "FINANCE(1)",
         "IFNULL(DYNAINFO(7), 0)",
     ):

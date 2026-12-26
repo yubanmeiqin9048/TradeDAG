@@ -9,7 +9,17 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import cast
 
-from contracts.common import BEIJING, PositionKey, Problem, Rejected, Security, Subject, deadline_after, is_etf_security
+from contracts.common import (
+    BEIJING,
+    PositionKey,
+    Problem,
+    Rejected,
+    Security,
+    Subject,
+    deadline_after,
+    is_etf_security,
+    security_type_code,
+)
 from contracts.data import DragonBoard, History, InputSpec, LimitEvents, Quote, SecurityFacts, Stamp
 from contracts.execution import FillRecord, OpenOrderSnapshot
 from contracts.formulas import (
@@ -1812,11 +1822,11 @@ def _evaluate_field_ref(
             raise Rejected(
                 Problem("invalid", f"不支持的行情字段 {op.field}", node_id=evaluator.node_id, field=op.field)
             )
-        if op.field == "is_etf":
+        if op.field == "security_type":
             for m in members:
                 updated = evaluator.resolved_member(m)
                 sec = op.security or m.security
-                out[m.subject] = _OperandResult(updated, value=1.0 if is_etf_security(sec) else 0.0, data_backed=True)
+                out[m.subject] = _OperandResult(updated, value=float(security_type_code(sec)), data_backed=True)
             return out
         if spec.history_field is not None:
             hf = spec.history_field

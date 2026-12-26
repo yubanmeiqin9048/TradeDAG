@@ -34,8 +34,9 @@ HISTORY = {
 CURRENT = {
     "竞价最终价": "auction_price",
     "当日主力净流入": "main_net_inflow",
-    "IOPV": "iopv",
     "折溢价率": "premium_rate",
+    "涨停价": "upper_limit",
+    "跌停价": "lower_limit",
     "DYNAINFO(3)": "previous_close",
     "DYNAINFO(4)": "open",
     "DYNAINFO(5)": "high",
@@ -45,8 +46,7 @@ CURRENT = {
     "DYNAINFO(10)": "amount",
     "DYNAINFO(14)": "change_pct",
     "DYNAINFO(15)": "auction_amount",
-    "DYNAINFO(54)": "upper_limit",
-    "DYNAINFO(55)": "lower_limit",
+    "DYNAINFO(54)": "iopv",
 }
 FACTS = {
     "CAPITAL": "circulating_shares",
@@ -54,7 +54,7 @@ FACTS = {
     "FINANCE(42)": "listing_date",
 }
 STATIC_FIELDS = {
-    "是否场内ETF": "is_etf",
+    "FINANCE(3)": "security_type",
 }
 ETF_QUOTE_FIELDS = ("last", "iopv")
 
@@ -63,7 +63,7 @@ def current_quote_fields(symbol: str) -> tuple[str, ...]:
     """
     返回即时行情公式标识符依赖的实时报价字段名集合。
     """
-    if symbol in ("IOPV", "折溢价率"):
+    if symbol in ("DYNAINFO(54)", "折溢价率"):
         return ETF_QUOTE_FIELDS
     if symbol in CURRENT:
         return (CURRENT[symbol],)
@@ -92,10 +92,10 @@ _DYNAINFO_CODE_LABELS: dict[int, str] = {
     10: "总金额（元）",
     14: "涨跌幅比例（0.05 表示 5%）",
     15: "开盘金额（元）",
-    54: "涨停价",
-    55: "跌停价",
+    54: "基金实时参考净值（IOPV，仅场内 ETF）",
 }
 _FINANCE_CODE_LABELS: dict[int, str] = {
+    3: "沪深品种类型（0 指数、1 主板、3 创业板、4 科创板、7 基金/场内 ETF）",
     42: "上市自然日数",
 }
 
@@ -105,7 +105,7 @@ def _dynainfo_codes() -> list[int]:
 
 
 def _finance_codes() -> list[int]:
-    return sorted(int(name[8:-1]) for name in FACTS if name.startswith("FINANCE("))
+    return sorted(int(name[8:-1]) for name in (*FACTS, *STATIC_FIELDS) if name.startswith("FINANCE("))
 
 
 def _format_code_summary(prefix: str, codes: list[int], labels: dict[int, str]) -> str:
@@ -162,6 +162,12 @@ FUNCTION_SPECS: tuple[FunctionSpecMeta, ...] = (
     FunctionSpecMeta("ABS", ("X",), "绝对值"),
     FunctionSpecMeta("MIN", ("A", "B"), "较小值"),
     FunctionSpecMeta("MAX", ("A", "B"), "较大值"),
+    FunctionSpecMeta(
+        "ZTPRICE", ("基准价", "涨幅比例"), "按最小报价单位四舍五入计算涨停价，例如 ZTPRICE(REF(C,1), 0.1)"
+    ),
+    FunctionSpecMeta(
+        "DTPRICE", ("基准价", "跌幅比例"), "按最小报价单位四舍五入计算跌停价，例如 DTPRICE(REF(C,1), 0.1)"
+    ),
     FunctionSpecMeta("CONST", ("X",), "取序列末值作为常量"),
     FunctionSpecMeta(
         "DYNAINFO",
@@ -176,7 +182,7 @@ FUNCTION_SPECS: tuple[FunctionSpecMeta, ...] = (
     FunctionSpecMeta("CODELIKE", ("'前缀'",), "证券代码以该文本开头"),
     FunctionSpecMeta("NAMELIKE", ("'前缀'",), "证券名称以该文本开头"),
     FunctionSpecMeta("NAMEINCLUDE", ("'文本'",), "证券名称包含该文本"),
-    FunctionSpecMeta("INBLOCK", ("'HY.行业名'",), "精确匹配当前行业，例如 INBLOCK('HY.云服务')"),
+    FunctionSpecMeta("INBLOCK", ("'板块名'",), "精确匹配所属板块（行业、概念、风格、地区等），例如 INBLOCK('云服务')"),
 )
 ARITY: dict[str, int] = {spec.name: len(spec.params) for spec in FUNCTION_SPECS}
 
@@ -189,23 +195,13 @@ FIELD_SPECS: tuple[FieldSpecMeta, ...] = (
     FieldSpecMeta("竞价最终价", "facts", "9:25 最终撮合价格"),
     FieldSpecMeta("当日主力净流入", "facts", "当日主力净流入（元）"),
     FieldSpecMeta(
-        "IOPV",
-        "facts",
-        "场内 ETF 盘中实时参考净值（元/份），非 ETF 或缺少有效正值时不可计算",
-        ("参考净值", "基金净值", "净值"),
-    ),
-    FieldSpecMeta(
         "折溢价率",
         "facts",
         "场内 ETF 最新价相对实时 IOPV 的折价或溢价比例（最新价 / IOPV - 1，0.015 表示 1.5%，可用 1.5% 直接比较）",
         ("溢价率", "折价率", "折溢价"),
     ),
-    FieldSpecMeta(
-        "是否场内ETF",
-        "facts",
-        "品种标识：场内 ETF 取 1，普通股票与参考指数取 0（静态求值，不触发网络请求）",
-        ("ETF", "场内ETF", "基金"),
-    ),
+    FieldSpecMeta("涨停价", "facts", "当日涨停价（元，指数不适用）", ("涨停",)),
+    FieldSpecMeta("跌停价", "facts", "当日跌停价（元，指数不适用）", ("跌停",)),
     FieldSpecMeta("C", "history", "收盘价", ("收盘价", "收盘")),
     FieldSpecMeta("CLOSE", "history", "收盘价"),
     FieldSpecMeta("O", "history", "开盘价", ("开盘价", "开盘")),
@@ -243,7 +239,10 @@ def language_catalog() -> dict[str, Any]:
     return {
         "history": list(HISTORY),
         "current_symbols": [name for name in CURRENT if not name.startswith("DYNAINFO(")],
-        "fact_symbols": [*[name for name in FACTS if not name.startswith("FINANCE(")], *STATIC_FIELDS],
+        "fact_symbols": [
+            *[name for name in FACTS if not name.startswith("FINANCE(")],
+            *[name for name in STATIC_FIELDS if not name.startswith("FINANCE(")],
+        ],
         "position": list(POSITION),
         "event_fields": list(EVENT_FIELDS),
         "dynainfo_codes": _dynainfo_codes(),
@@ -383,8 +382,6 @@ class _Parser:
                 raise self.fail(literal, f"{word} 需要引号包围的非空文本")
             self.expect(")")
             text = literal.text[1:-1]
-            if word == "INBLOCK" and (not text.startswith("HY.") or not text[3:].strip()):
-                raise self.fail(literal, "INBLOCK 仅支持 'HY.行业名'，行业名不能为空")
             node = Expr(token, f"{word}:{text}")
         elif self.current.text == "(" and re.fullmatch(IDENT, word):
             if word not in ARITY:
@@ -417,7 +414,7 @@ class _Parser:
                 if code is None or not float(code).is_integer():
                     raise self.fail(token, "FINANCE 编码必须是固定整数或本次标量参数")
                 field = f"FINANCE({int(code)})"
-                if field not in FACTS:
+                if field not in FACTS and field not in STATIC_FIELDS:
                     codes = "、".join(str(c) for c in _finance_codes())
                     raise self.fail(token, f"FINANCE 仅支持编码 {codes}", unsupported=True)
                 node = Expr(token, field)

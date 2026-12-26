@@ -17,7 +17,7 @@ DEFAULT_EVENT_DAYS_CAPACITY = 256
 
 CAPITAL_FIELDS = frozenset({"circulating_shares", "total_shares"})
 FINANCE_FIELDS = CAPITAL_FIELDS | {"listing_date"}
-DIRECTORY_FIELDS = frozenset({"name", "industry", "ordinary_a_share", "exchange_traded_etf", "t_plus_zero"})
+DIRECTORY_FIELDS = frozenset({"name", "industry", "blocks", "ordinary_a_share", "exchange_traded_etf", "t_plus_zero"})
 
 _CORE_QUOTE_FIELDS = frozenset(
     {
@@ -113,6 +113,7 @@ class _FactsSlot:
     exchange_traded_etf: bool | None = None
     t_plus_zero: bool | None = None
     industry: str | None = None
+    blocks: frozenset[str] | None = None
     finance_day: date | None = None
     finance_stamp: Stamp | None = None
     finance_fields: frozenset[str] = frozenset()
@@ -132,6 +133,7 @@ def _merge_directory(prev: _FactsSlot, facts: SecurityFacts, day: date, fields: 
         directory_stamp=facts.stamp,
         name=facts.security.name if "name" in fields else directory.name,
         industry=facts.industry if "industry" in fields else directory.industry,
+        blocks=facts.blocks if "blocks" in fields else directory.blocks,
         ordinary_a_share=facts.ordinary_a_share if facts.ordinary_a_share is not None else directory.ordinary_a_share,
         exchange_traded_etf=facts.exchange_traded_etf
         if facts.exchange_traded_etf is not None
@@ -622,6 +624,7 @@ class MarketCache:
             industry=slot.industry if dir_ok else None,
             exchange_traded_etf=slot.exchange_traded_etf if dir_ok else None,
             t_plus_zero=slot.t_plus_zero if dir_ok else None,
+            blocks=slot.blocks if dir_ok else None,
         )
 
     def cached_name(self, security: Security) -> str | None:

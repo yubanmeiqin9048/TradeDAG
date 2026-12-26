@@ -360,7 +360,7 @@ def _select(
     if any(op.startswith(("NAMELIKE:", "NAMEINCLUDE:")) for op in ops):
         facts.add("name")
     if any(op.startswith("INBLOCK:") for op in ops):
-        facts.add("industry")
+        facts.add("blocks")
     if "return_pct" in pos:
         cur.add("last")
     min_bars = spec.window if recursive else bars

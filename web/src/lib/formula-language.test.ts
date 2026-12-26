@@ -122,28 +122,32 @@ describe("公式补全", () => {
   });
   it("支持按中文业务提示词检索并插入通达信基础字段与编号表达式", () => {
     expect(labels("X:=上市")).toEqual(["FINANCE(42)"]);
-    expect(labels("X:=涨停")).toEqual(["DYNAINFO(54)"]);
-    expect(labels("X:=跌停")).toEqual(["DYNAINFO(55)"]);
+    expect(labels("X:=涨停")).toEqual(["涨停价"]);
+    expect(labels("X:=跌停")).toEqual(["跌停价"]);
     expect(labels("X:=最新")).toEqual(["DYNAINFO(7)"]);
     expect(labels("X:=流通股")).toEqual(["CAPITAL"]);
     expect(labels("X:=总股本")).toEqual(["TOTALCAPITAL"]);
     expect(labels("X:=竞价")).toEqual(["竞价最终价", "DYNAINFO(15)"]);
     expect(labels("X:=收盘")).toEqual(["收盘封板", "收盘封单额", "C", "DYNAINFO(3)"]);
-    expect(labels("X:=IO")).toContain("IOPV");
-    expect(labels("X:=参考净值")).toEqual(["IOPV"]);
+    expect(labels("X:=IO")).toContain("DYNAINFO(54)");
+    expect(labels("X:=参考净值")).toEqual(["DYNAINFO(54)"]);
     expect(labels("X:=折溢")).toEqual(["折溢价率"]);
     expect(labels("X:=溢价率")).toEqual(["折溢价率"]);
     expect(labels("X:=折价率")).toEqual(["折溢价率"]);
-    expect(labels("X:=是否场内")).toEqual(["是否场内ETF"]);
-    expect(labels("X:=场内ETF")).toEqual(["是否场内ETF"]);
+    expect(labels("X:=品种类型")).toEqual(["FINANCE(3)"]);
+    expect(labels("X:=场内ETF")).toEqual(["FINANCE(3)"]);
+    expect(labels("X:=ZTP")).toEqual(["ZTPRICE"]);
+    expect(labels("X:=DTP")).toEqual(["DTPRICE"]);
   });
-  it("将 IOPV、折溢价率与是否场内ETF 着色为字段且不误判为公式参数", () => {
-    const lex = tokenizeFormula("信号:是否场内ETF=1 AND IOPV>0 AND 折溢价率<1.5%;");
+  it("将涨停价、跌停价、折溢价率与 ZTPRICE/DTPRICE/FINANCE(3)/DYNAINFO(54) 正确着色且不误判为参数", () => {
+    const lex = tokenizeFormula("信号:FINANCE(3)=7 AND DYNAINFO(54)>0 AND 折溢价率<1.5% AND C>=ZTPRICE(REF(C,1),0.1) AND C<=涨停价;");
     expect(lex.parameters).toEqual([]);
-    expect(lex.tokens.filter((t) => t.kind === "field").map((t) => t.text)).toEqual([
-      "是否场内ETF",
-      "IOPV",
-      "折溢价率",
+    expect(lex.tokens.filter((t) => t.kind === "field").map((t) => t.text)).toEqual(["折溢价率", "C", "C", "C", "涨停价"]);
+    expect(lex.tokens.filter((t) => t.kind === "function").map((t) => t.text)).toEqual([
+      "FINANCE",
+      "DYNAINFO",
+      "ZTPRICE",
+      "REF",
     ]);
   });
   it("注释、文本内不弹出；空前缀只在强制时列出全部", () => {
