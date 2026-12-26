@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import type { NodeType } from "@/api/resources";
@@ -431,4 +431,234 @@ it("条件分流节点保持编排与回放统一宽度，且仅在实际命中�
     }),
   );
   expect(hasNodeCollisions(SAMPLE_GRAPH.nodes)).toBe(false);
+});
+
+it("在异步 ResizeObserver 下多次重渲染不会清空节点测量与句柄边界导致连线闪烁或消失", () => {
+  const originalRO = globalThis.ResizeObserver;
+  const pending = new Set<{ target: Element; callback: ResizeObserverCallback; observer: ResizeObserver }>();
+
+  class DeferredResizeObserver implements ResizeObserver {
+    #callback: ResizeObserverCallback;
+    constructor(callback: ResizeObserverCallback) {
+      this.#callback = callback;
+    }
+    observe(target: Element) {
+      pending.add({ target, callback: this.#callback, observer: this });
+    }
+    unobserve(target: Element) {
+      for (const item of pending) {
+        if (item.target === target && item.observer === this) {
+          pending.delete(item);
+        }
+      }
+    }
+    disconnect() {
+      for (const item of pending) {
+        if (item.observer === this) {
+          pending.delete(item);
+        }
+      }
+    }
+  }
+
+  const flushResizeObserver = () => {
+    const batch = [...pending];
+    pending.clear();
+    const byObserver = new Map<ResizeObserver, { callback: ResizeObserverCallback; entries: ResizeObserverEntry[] }>();
+    for (const item of batch) {
+      const el = item.target as HTMLElement;
+      const width = el.offsetWidth || 0;
+      const height = el.offsetHeight || 0;
+      if (width <= 0 && height <= 0) continue;
+      const group = byObserver.get(item.observer) ?? { callback: item.callback, entries: [] };
+      group.entries.push({
+        target: item.target,
+        contentRect: {
+          width,
+          height,
+          x: 0,
+          y: 0,
+          top: 0,
+          left: 0,
+          right: width,
+          bottom: height,
+          toJSON: () => ({}),
+        },
+      } as ResizeObserverEntry);
+      byObserver.set(item.observer, group);
+    }
+    act(() => {
+      for (const [observer, { callback, entries }] of byObserver.entries()) {
+        if (entries.length > 0) callback(entries, observer);
+      }
+    });
+  };
+
+  globalThis.ResizeObserver = DeferredResizeObserver;
+  try {
+    const buildTree = (overrides: Partial<Parameters<typeof Canvas>[0]> = {}) => (
+      <TooltipProvider>
+        <div style={{ width: 1200, height: 800 }}>
+          <Canvas
+            graph={SAMPLE_GRAPH}
+            kindName={(k) => k}
+            summary={(id) => `摘要-${id}`}
+            summaryLines={(id) => ({ primary: `主摘要-${id}`, secondary: `副摘要-${id}` })}
+            selection={undefined}
+            editable
+            onSelect={() => {}}
+            onUpdateAnnotation={() => {}}
+            {...overrides}
+          />
+        </div>
+      </TooltipProvider>
+    );
+
+    const { container, rerender } = render(buildTree());
+
+    // 模拟刚进入编辑器时异步接口回包触发多次重渲染，发生在首次 ResizeObserver 回调之前
+    rerender(buildTree({ selection: { node: "s1" } }));
+    rerender(buildTree({ selection: undefined, flagged: new Set(["r1"]) }));
+
+    // 浏览器完成首次布局测量后，连线应当稳定渲染
+    flushResizeObserver();
+    expect(container.querySelector('[data-edge-id="e-start"]')).not.toBeNull();
+    expect(container.querySelector('[data-edge-id="e-data"]')).not.toBeNull();
+
+    // 后续重渲染（即使不再触发 ResizeObserver）连线不得消失或闪烁，且不应触发二次重新观测
+    expect(pending.size).toBe(0);
+    rerender(buildTree({ selection: { node: "r1" }, flagged: new Set() }));
+    expect(container.querySelector('[data-edge-id="e-start"]')).not.toBeNull();
+    expect(container.querySelector('[data-edge-id="e-data"]')).not.toBeNull();
+    expect(pending.size).toBe(0);
+
+    // 切换到只读态重渲染同样保留测量与连线
+    rerender(buildTree({ editable: false, selection: { node: "t1" } }));
+    expect(container.querySelector('[data-edge-id="e-start"]')).not.toBeNull();
+    expect(container.querySelector('[data-edge-id="e-data"]')).not.toBeNull();
+  } finally {
+    globalThis.ResizeObserver = originalRO;
+  }
+});
+
+it("拖拽便签右下角与分组左上角缩放手柄时框尺寸和位置随鼠标实时更新，松手后提交对齐结果", () => {
+  const onUpdateAnnotation = vi.fn();
+  const { container, rerender } = render(
+    <TooltipProvider>
+      <div style={{ width: 1200, height: 800 }}>
+        <Canvas
+          graph={SAMPLE_GRAPH}
+          kindName={(k) => k}
+          summary={(id) => `摘要-${id}`}
+          selection={{ annotation: "note-1" }}
+          editable
+          onUpdateAnnotation={onUpdateAnnotation}
+        />
+      </div>
+    </TooltipProvider>,
+  );
+
+  const rfContainer = container.querySelector(".react-flow") as HTMLElement;
+  vi.spyOn(rfContainer, "getBoundingClientRect").mockReturnValue({
+    left: 0,
+    top: 0,
+    right: 1200,
+    bottom: 800,
+    width: 1200,
+    height: 800,
+    x: 0,
+    y: 0,
+    toJSON: () => {},
+  });
+
+  // 1. 便签右下角缩放：拖拽过程中松手前即应实时变化
+  const noteNode = container.querySelector('[data-id="ann::note-1"]') as HTMLElement;
+  const noteHandle = noteNode.querySelector(
+    ".react-flow__resize-control.handle.bottom.right",
+  ) as HTMLElement;
+  expect(noteHandle).not.toBeNull();
+  expect(noteNode.style.width).toBe("240px");
+  expect(noteNode.style.height).toBe("120px");
+
+  const dispatchMouse = (
+    target: EventTarget,
+    type: "mousedown" | "mousemove" | "mouseup",
+    init: MouseEventInit,
+  ) => {
+    const ev = new MouseEvent(type, { bubbles: true, cancelable: true, ...init });
+    Object.defineProperty(ev, "view", { value: window });
+    act(() => {
+      target.dispatchEvent(ev);
+    });
+  };
+
+  dispatchMouse(noteHandle, "mousedown", { button: 0, clientX: 936, clientY: 400 });
+  dispatchMouse(window, "mousemove", { clientX: 976, clientY: 424 });
+  expect(noteNode.style.width).toBe("280px");
+  expect(noteNode.style.height).toBe("144px");
+
+  // 连续拖动验证：重渲染不会在缩放过程中重置或中断拖拽手柄
+  dispatchMouse(window, "mousemove", { clientX: 1016, clientY: 448 });
+
+  // 松手前：尺寸已随鼠标实时变化（+80, +48），且尚未触发最终提交
+  expect(noteNode.style.width).toBe("320px");
+  expect(noteNode.style.height).toBe("168px");
+  expect(onUpdateAnnotation).not.toHaveBeenCalled();
+
+  dispatchMouse(window, "mouseup", { clientX: 1016, clientY: 448 });
+  expect(onUpdateAnnotation).toHaveBeenCalledWith("note-1", {
+    x: 696,
+    y: 280,
+    width: 320,
+    height: 168,
+  });
+
+  // 2. 分组左上角缩放：同时实时更新位置与尺寸，松手后清理临时位姿
+  onUpdateAnnotation.mockClear();
+  rerender(
+    <TooltipProvider>
+      <div style={{ width: 1200, height: 800 }}>
+        <Canvas
+          graph={SAMPLE_GRAPH}
+          kindName={(k) => k}
+          summary={(id) => `摘要-${id}`}
+          selection={{ annotation: "grp-1" }}
+          editable
+          onUpdateAnnotation={onUpdateAnnotation}
+        />
+      </div>
+    </TooltipProvider>,
+  );
+
+  const groupNode = container.querySelector('[data-id="ann::grp-1"]') as HTMLElement;
+  const groupTopLeftHandle = groupNode.querySelector(
+    ".react-flow__resize-control.handle.top.left",
+  ) as HTMLElement;
+  expect(groupTopLeftHandle).not.toBeNull();
+  expect(groupNode.style.width).toBe("600px");
+  expect(groupNode.style.height).toBe("240px");
+
+  dispatchMouse(groupTopLeftHandle, "mousedown", { button: 0, clientX: 16, clientY: 24 });
+  dispatchMouse(window, "mousemove", { clientX: 32, clientY: 40 });
+  expect(groupNode.style.width).toBe("584px");
+  expect(groupNode.style.height).toBe("224px");
+  expect(groupNode.style.transform).toContain("translate(32px,40px)");
+
+  dispatchMouse(window, "mousemove", { clientX: 56, clientY: 56 });
+
+  // 松手前：分组位置向右向下移动，尺寸同步缩小（600-40=560, 240-32=208）
+  expect(groupNode.style.width).toBe("560px");
+  expect(groupNode.style.height).toBe("208px");
+  expect(groupNode.style.transform).toContain("translate(56px,56px)");
+  expect(onUpdateAnnotation).not.toHaveBeenCalled();
+
+  dispatchMouse(window, "mouseup", { clientX: 56, clientY: 56 });
+  expect(onUpdateAnnotation).toHaveBeenCalledWith("grp-1", {
+    x: 56,
+    y: 56,
+    width: 560,
+    height: 208,
+  });
+  // 松手后临时拖拽偏移已清理，回退到受控 props 坐标（测试未回写 graph）
+  expect(groupNode.style.transform).toContain("translate(16px,24px)");
 });

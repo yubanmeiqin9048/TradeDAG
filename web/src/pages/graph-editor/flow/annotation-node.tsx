@@ -1,6 +1,6 @@
-import { NodeResizer, NodeToolbar, Position, type NodeProps } from "@xyflow/react";
+import { NodeResizer, NodeToolbar, Position, type NodeProps, type OnResizeEnd } from "@xyflow/react";
 import { BoxSelect, StickyNote, Trash2 } from "lucide-react";
-import { memo } from "react";
+import { memo, useCallback, useRef } from "react";
 
 import type { AnnotationColor } from "@/lib/graph";
 import { cn } from "@/lib/utils";
@@ -62,29 +62,39 @@ export const AnnotationNode = memo(function AnnotationNode({
 }: NodeProps & { data: AnnotationNodeData }) {
   const { annotation, editable, selected, onUpdate, onDelete } = data;
   const isGroup = annotation.kind === "group";
+  const minWidth = isGroup ? 240 : 180;
+  const minHeight = isGroup ? 140 : 92;
   const palette =
     COLOR_SWATCHES.find((s) => s.key === annotation.color) ?? COLOR_SWATCHES[0]!;
 
+  const latestRef = useRef({ annotation, minWidth, minHeight, onUpdate });
+  latestRef.current = { annotation, minWidth, minHeight, onUpdate };
+
+  // Keep callback identity stable so NodeResizeControl does not tear down the active drag handler mid-resize.
+  const handleResizeEnd = useCallback<OnResizeEnd>((_ev, params) => {
+    const { annotation: cur, minWidth: minW, minHeight: minH, onUpdate: update } = latestRef.current;
+    const nextX = Math.round(params.x / 8) * 8;
+    const nextY = Math.round(params.y / 8) * 8;
+    const nextWidth = Math.max(minW, Math.round(params.width / 8) * 8);
+    const nextHeight = Math.max(minH, Math.round(params.height / 8) * 8);
+    if (
+      nextX === cur.x &&
+      nextY === cur.y &&
+      nextWidth === cur.width &&
+      nextHeight === cur.height
+    ) {
+      return;
+    }
+    update?.(cur.annotation_id, {
+      x: nextX,
+      y: nextY,
+      width: nextWidth,
+      height: nextHeight,
+    });
+  }, []);
+
   return (
     <>
-      {editable && (
-        <NodeResizer
-          isVisible={selected}
-          minWidth={isGroup ? 240 : 180}
-          minHeight={isGroup ? 140 : 92}
-          lineClassName="!border-info/70"
-          handleClassName="!rounded-[3px] !border-info !bg-card"
-          onResizeEnd={(_ev, params) => {
-            onUpdate?.(annotation.annotation_id, {
-              x: Math.round(params.x / 8) * 8,
-              y: Math.round(params.y / 8) * 8,
-              width: Math.max(isGroup ? 240 : 180, Math.round(params.width / 8) * 8),
-              height: Math.max(isGroup ? 140 : 92, Math.round(params.height / 8) * 8),
-            });
-          }}
-        />
-      )}
-
       {editable && (
         <NodeToolbar isVisible={selected} position={Position.Top} offset={8}>
           <div className="nodrag nopan flex items-center gap-1 rounded-lg border border-border bg-popover px-2 py-1 shadow-popover">
@@ -221,6 +231,17 @@ export const AnnotationNode = memo(function AnnotationNode({
             </p>
           )}
         </div>
+      )}
+
+      {editable && (
+        <NodeResizer
+          isVisible={selected}
+          minWidth={minWidth}
+          minHeight={minHeight}
+          lineClassName="!border-info/70"
+          handleClassName="!rounded-[3px] !border-info !bg-card"
+          onResizeEnd={handleResizeEnd}
+        />
       )}
     </>
   );

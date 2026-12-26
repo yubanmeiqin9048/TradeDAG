@@ -540,7 +540,12 @@
   pointer-events: auto;
 }
 
+.tradedag-flow .react-flow__resize-control.line {
+  z-index: 10;
+}
+
 .tradedag-flow .react-flow__resize-control.handle {
+  z-index: 20;
   width: 9px;
   height: 9px;
   border: 1.5px solid var(--info);

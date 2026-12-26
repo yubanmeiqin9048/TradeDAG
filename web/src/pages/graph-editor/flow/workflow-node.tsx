@@ -1,6 +1,6 @@
-import { Handle, Position, type NodeProps } from "@xyflow/react";
+import { Handle, Position, useUpdateNodeInternals, type NodeProps } from "@xyflow/react";
 import { AlertTriangle, Play, Plus } from "lucide-react";
-import { memo, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -159,6 +159,23 @@ export const WorkflowNode = memo(function WorkflowNode({
         routeActivity,
       ),
   );
+
+  const updateNodeInternals = useUpdateNodeInternals();
+  const handleSignature = [
+    ins.map((p) => p.port_id).join(","),
+    outs.map((p) => p.port_id).join(","),
+    routeConfig
+      ? `${routeConfig.rules.map((r) => r.port_id).join(",")}:${showOther ? 1 : 0}:${showInc ? 1 : 0}`
+      : "",
+  ].join("|");
+  const prevHandleSignatureRef = useRef(handleSignature);
+
+  useEffect(() => {
+    if (prevHandleSignatureRef.current !== handleSignature) {
+      prevHandleSignatureRef.current = handleSignature;
+      updateNodeInternals(n.node_id);
+    }
+  }, [handleSignature, n.node_id, updateNodeInternals]);
 
   const commitRuleRename = () => {
     if (editingRulePortId) {
