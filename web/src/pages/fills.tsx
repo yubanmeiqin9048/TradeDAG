@@ -22,7 +22,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { DataTable, DataTableBody, DataTableHead, DataTableHeader } from "@/components/ui/table";
 import { Tip } from "@/components/ui/tooltip";
 import { useEnvironmentFilter } from "@/hooks/use-environment-filter";
-import { beijingDateTime, decimal, shares, shortId, yuan } from "@/lib/format";
+import { beijingDateTime, formatPrice, shares, shortId, yuan } from "@/lib/format";
 import { ENVIRONMENT_LABEL, SIDE } from "@/lib/labels";
 import { refetchAll, workbenchQueryOptions } from "@/lib/query";
 import { useOrigin } from "@/lib/return-link";
@@ -344,7 +344,7 @@ function FillRow({
           </span>
         </div>
       </td>
-      <td className="text-right font-mono tabular-nums text-body">{decimal(record.price)}</td>
+      <td className="text-right font-mono tabular-nums text-body">{formatPrice(record.price, record.position.security)}</td>
       <td className="text-right font-mono tabular-nums font-medium text-foreground">{shares(record.shares)}</td>
       <td className="text-right font-mono tabular-nums font-medium text-foreground">{yuan(record.amount)}</td>
       <td className="text-right font-mono tabular-nums text-muted-foreground">{yuan(record.fee)}</td>

@@ -10,11 +10,21 @@ from itertools import repeat
 from typing import overload
 from zoneinfo import ZoneInfo
 
-from contracts.common import PositionKey, Problem, Rejected
-from contracts.data import Bar, InputSpec
+from contracts.common import PositionKey, Problem, Rejected, Security, is_etf_security
+from contracts.data import Bar, InputSpec, Quote
 from contracts.formulas import FormulaInputs, FormulaSnapshot, FormulaUse, Parameter
 
-from .language import CURRENT, EVENT_FIELDS, FACTS, HISTORY, POSITION, TEXT_FUNCTIONS, Expr
+from .language import (
+    CURRENT,
+    EVENT_FIELDS,
+    FACTS,
+    HISTORY,
+    POSITION,
+    STATIC_FIELDS,
+    TEXT_FUNCTIONS,
+    Expr,
+    current_quote_fields,
+)
 from .rolling import Cell, longcross, rolling
 from .validation import INLINE_FORMULA_ID, Selection, select
 
@@ -47,6 +57,25 @@ def _first_invalid_preferring_missing(cells: Sequence[Cell]) -> Problem | None:
     if not problems:
         return None
     return next((problem for problem in problems if problem.code == "missing_input"), problems[0])
+
+
+def resolve_etf_quote(
+    security: Security, field: str, quote: Quote | None, *, where: Problem | None = None
+) -> float | Problem:
+    """
+    IOPV 与折溢价率均要求同次报价的有效最新价和正值实时参考净值。
+    """
+    base = where or Problem("missing_input", "")
+    if not is_etf_security(security):
+        return replace(base, field=field, message="非场内 ETF 不支持 IOPV 与折溢价率")
+    if quote is None or quote.last is None or not quote.last.is_finite() or quote.last <= 0:
+        return replace(base, field="last", message="缺少当日有效最新价")
+    if quote.iopv is None or not quote.iopv.is_finite() or quote.iopv <= 0:
+        return replace(base, field="iopv", message="缺少有效的正值实时 IOPV")
+    value = float(quote.iopv if field == "iopv" else quote.last / quote.iopv - 1)
+    if not math.isfinite(value):
+        return replace(base, code="overflow", field=field, message="双精度结果不是有限值")
+    return value
 
 
 def _calculation_bars(bars: tuple[Bar, ...], plans: Mapping[str | None, Selection]) -> tuple[Bar, ...]:
@@ -272,20 +301,27 @@ def _validate_inputs(plan: Selection, use: FormulaUse, output: str | None, input
             if node in seen:
                 continue
             seen.add(node)
-            field = CURRENT.get(node.op) or ("last" if POSITION.get(node.op) == "return_pct" else None)
-            if field in problems:
-                problem = problems[field]
-                raise Rejected(
-                    replace(
-                        location,
-                        code=problem.code,
-                        message=problem.message,
-                        field=field,
-                        line=node.token.line,
-                        column=node.token.column,
-                        function=node.op,
+            node_fields = (
+                current_quote_fields(node.op)
+                if node.op in CURRENT
+                else ("last",)
+                if POSITION.get(node.op) == "return_pct"
+                else ()
+            )
+            for field in node_fields:
+                if field in problems:
+                    problem = problems[field]
+                    raise Rejected(
+                        replace(
+                            location,
+                            code=problem.code,
+                            message=problem.message,
+                            field=field,
+                            line=node.token.line,
+                            column=node.token.column,
+                            function=node.op,
+                        )
                     )
-                )
             todo.extend(reversed(node.args))
     bars = ()
     if plan.deps.minimum_bars:
@@ -329,11 +365,17 @@ def matches(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> bool:
     return result
 
 
-def evaluate_expression(selection: Selection, spec: InputSpec, inputs: FormulaInputs) -> float:
+def evaluate_expression(
+    selection: Selection,
+    spec: InputSpec,
+    inputs: FormulaInputs,
+    *,
+    security: Security | None = None,
+) -> float:
     """
     对已编译的内联表达式在固定输入上求值并返回单个有限数值（条件表达式返回 1.0 或 0.0）。
     """
-    use = FormulaUse(INLINE_FORMULA_ID, (), {}, spec)
+    use = FormulaUse(INLINE_FORMULA_ID, (), {}, spec, security=security)
     plans: dict[str | None, Selection] = {None: selection}
     bars = _validate_inputs(selection, use, None, inputs)
     value = _run_plans(plans, use, (), inputs, bars)[None]
@@ -545,6 +587,10 @@ def _run_plans(
                 else:
                     matched = text in name if function == "NAMEINCLUDE" else name.startswith(text)
                     values = _Constant(float(matched), width)
+        elif node.op in STATIC_FIELDS:
+            values = _Constant(1.0 if is_etf_security(security) else 0.0, width)
+        elif node.op in ("IOPV", "折溢价率"):
+            values = _Constant(resolve_etf_quote(security, CURRENT[node.op], inputs.current, where=where), width)
         elif node.op in CURRENT or node.op in POSITION:
             field = (CURRENT | POSITION)[node.op]
             owner = inputs.current if node.op in CURRENT else inputs.position

@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Annotated, Literal, Protocol
 
 from pydantic import ConfigDict, Field, with_config
 
-from .common import PositionKey, Problem, Rejected, Security, Side
+from .common import PositionKey, Problem, Rejected, Security, Side, is_etf_security
 from .formulas import PositionContext
 from .runtime import ReadTx, WriteTx
 
@@ -160,6 +160,13 @@ class Position:
     cost_price: Decimal
 
 
+def lot_is_sellable(security: Security, bought: date, as_of: date, same_day_sellable: bool) -> bool:
+    """
+    老仓可卖，当日批次仅限获准回转的场内 ETF。
+    """
+    return bought < as_of or (bought == as_of and same_day_sellable and is_etf_security(security))
+
+
 @dataclass(frozen=True)
 class Lot:
     """
@@ -173,22 +180,42 @@ class Lot:
     remaining_amount: Decimal
     remaining_fee: Decimal
     fill_id: str | None
+    same_day_sellable: Annotated[
+        bool, Field(description="该批次是否允许在买入当日卖出（仅确认支持 T+0 的场内 ETF 为真）")
+    ] = False
+
+    def is_sellable_on(self, as_of: date, *, allow_same_day_etf: bool = False) -> bool:
+        """
+        判断该批次在目标判定日是否可卖：早于判定日的历史批次可卖；买入当日仅确认支持当日回转或允许场内 ETF 当日核对时可卖。
+        """
+        return lot_is_sellable(
+            self.position.security, self.trading_date, as_of, self.same_day_sellable or allow_same_day_etf
+        )
 
 
 @with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
 class FeeRule:
     """
-    A 股交易费用按同一原单的累计成交金额计算，各项分别四舍五入到分。
+    A 股普通股票与场内 ETF 的交易费用按同一原单的累计成交金额计算，各项分别四舍五入到分；
+    场内 ETF 固定免征印花税与过户费，按独立的 ETF 佣金费率与 ETF 最低佣金计收。
     写入时由字段约束拒绝负数和非有限值，计算时不再重验。
     """
 
-    commission_rate: Annotated[Decimal, Field(ge=0, description="买卖双向的佣金费率，按成交金额的比例填写，非负")]
-    minimum_commission: Annotated[Decimal, Field(ge=0, description="每笔委托的最低佣金，单位元，非负")]
-    transfer_fee_rate: Annotated[Decimal, Field(ge=0, description="买卖双向的过户费率，按成交金额的比例填写，非负")]
-    stamp_tax_rate: Annotated[
-        Decimal, Field(ge=0, description="仅卖出收取的证券交易印花税率，按成交金额的比例填写，非负")
+    commission_rate: Annotated[
+        Decimal, Field(ge=0, description="普通股票买卖双向的佣金费率，按成交金额的比例填写，非负")
     ]
+    minimum_commission: Annotated[Decimal, Field(ge=0, description="普通股票每笔委托的最低佣金，单位元，非负")]
+    transfer_fee_rate: Annotated[
+        Decimal, Field(ge=0, description="普通股票买卖双向的过户费率，按成交金额的比例填写，非负")
+    ]
+    stamp_tax_rate: Annotated[
+        Decimal, Field(ge=0, description="普通股票仅卖出收取的证券交易印花税率，按成交金额的比例填写，非负")
+    ]
+    etf_commission_rate: Annotated[
+        Decimal, Field(ge=0, description="场内 ETF 买卖双向的佣金费率，按成交金额的比例填写，非负")
+    ]
+    etf_minimum_commission: Annotated[Decimal, Field(ge=0, description="场内 ETF 每笔委托的最低佣金，单位元，非负")]
 
 
 @dataclass(frozen=True)
@@ -424,7 +451,9 @@ class Ledger(Protocol):
         self, tx: ReadTx, position: PositionKey, as_of: date, last: Decimal | None, *, need_held_days: bool = True
     ) -> PositionContext: ...
     def fee_rule(self, tx: ReadTx) -> FeeRule: ...
-    def cumulative_fee(self, rule: FeeRule, side: Literal["buy", "sell"], amount: Decimal) -> Decimal: ...
+    def cumulative_fee(
+        self, rule: FeeRule, side: Literal["buy", "sell"], amount: Decimal, security: Security
+    ) -> Decimal: ...
     def reserve(self, tx: WriteTx, order_id: str, plan: Plan, account: AccountResources | None) -> Reservation: ...
     def check_reserved_submission(
         self, tx: ReadTx, order_id: str, plan: Plan, account: AccountResources

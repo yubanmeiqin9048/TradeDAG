@@ -187,6 +187,9 @@ class Plan:
     shortage_note: Annotated[
         str | None, Field(description="尽量执行时因资金、单股上限、可卖量或等权同比例缩减而调减股数的说明")
     ] = None
+    same_day_sellable: Annotated[
+        bool, Field(description="买单成交形成的持仓批次是否支持当日卖出（仅确认支持 T+0 的场内 ETF 为真）")
+    ] = False
 
 
 type PlanStatus = Literal["preview", "pending", "authorized", "invalid", "submitted"]

@@ -21,7 +21,13 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { useAction } from "@/hooks/use-command";
 import { useFieldCatalog } from "@/lib/field-catalog";
-import { constantOperand, defaultInputs, isMarketReferenceCode, marketForCode } from "@/lib/graph";
+import {
+  constantOperand,
+  defaultInputs,
+  inferReferenceMarket,
+  isMarketReferenceCode,
+  marketForCode,
+} from "@/lib/graph";
 import {
   getReferenceIndices,
   INPUT_ADJUSTMENT_LABEL,
@@ -57,7 +63,7 @@ function parseSecurityList(raw: string): Array<{ market: "SH" | "SZ"; code: stri
       continue;
     }
     if (/^\d{6}$/.test(clean)) {
-      const m = marketForCode(clean) ?? (isMarketReferenceCode("SZ", clean) ? "SZ" : "SH");
+      const m = inferReferenceMarket(clean) ?? "SH";
       const k = `${m}.${clean}`;
       if (!seen.has(k)) {
         seen.add(k);
@@ -129,18 +135,28 @@ export function TrialCard({
 
   const hasCustomParams = Object.keys(params).length > 0;
   const parsedCollection = useMemo(() => parseSecurityList(collectionText), [collectionText]);
+  const invalidCollectionItem = useMemo(
+    () => parsedCollection.find((item) => !isMarketReferenceCode(item.market, item.code)),
+    [parsedCollection],
+  );
   const trialDisabledReason =
     trialMode === "collection"
       ? parsedCollection.length === 0
-        ? "输入至少一只证券或指数代码（如 SH.600519, SH.000300）后试算"
-        : outputIssue ?? (inputReq.mode !== "none" && effectiveInputs.window < 1 ? "窗口根数需不少于 1" : null)
+        ? "输入至少一只沪深普通 A 股、场内 ETF 或参考指数代码（如 SH.600519, SH.510300, SH.000300）后试算"
+        : invalidCollectionItem
+          ? `证券「${invalidCollectionItem.market}.${invalidCollectionItem.code}」不是受支持的沪深普通 A 股、场内 ETF 或参考指数`
+          : outputIssue ?? (inputReq.mode !== "none" && effectiveInputs.window < 1 ? "窗口根数需不少于 1" : null)
       : trialMode === "holding"
         ? !unitId.trim() || !/^\d{6}$/.test(code)
-          ? "填写交易单元标识与 6 位证券代码后试算"
-          : outputIssue ?? (inputReq.mode !== "none" && effectiveInputs.window < 1 ? "窗口根数需不少于 1" : null)
+          ? "填写交易单元标识与 6 位沪深普通 A 股或场内 ETF 代码后试算"
+          : marketForCode(code) !== market
+            ? "请输入受支持的 6 位沪深普通 A 股或场内 ETF 代码"
+            : outputIssue ?? (inputReq.mode !== "none" && effectiveInputs.window < 1 ? "窗口根数需不少于 1" : null)
         : !/^\d{6}$/.test(code)
           ? "填写 6 位证券代码后试算（Ctrl+Enter）"
-          : outputIssue ?? (inputReq.mode !== "none" && effectiveInputs.window < 1 ? "窗口根数需不少于 1" : null);
+          : !isMarketReferenceCode(market, code)
+            ? "请输入受支持的 6 位沪深普通 A 股、场内 ETF 或参考指数代码"
+            : outputIssue ?? (inputReq.mode !== "none" && effectiveInputs.window < 1 ? "窗口根数需不少于 1" : null);
   const valid = trialDisabledReason === null;
 
   const executeTrial = async () => {
@@ -236,7 +252,7 @@ export function TrialCard({
                   <Input
                     aria-label="批量试算证券列表"
                     className="font-mono"
-                    placeholder="SH.600519, SZ.000001, SH.000300"
+                    placeholder="SH.600519, SH.510300, SZ.159915, SH.000300"
                     value={collectionText}
                     onChange={(e) => setCollectionText(e.target.value)}
                   />
@@ -271,9 +287,23 @@ export function TrialCard({
                     <Input
                       aria-label="试算证券代码"
                       className="min-w-0 flex-1 rounded-l-none font-mono"
-                      placeholder="600519"
+                      placeholder="600519 / 510300"
                       value={code}
-                      onChange={(e) => setCode(e.target.value.trim())}
+                      onChange={(e) => {
+                        const next = e.target.value.trim();
+                        setCode(next);
+                        if (/^\d{6}$/.test(next)) {
+                          const currentValid =
+                            trialMode === "holding"
+                              ? marketForCode(next) === market
+                              : isMarketReferenceCode(market, next);
+                          if (!currentValid) {
+                            const inferred =
+                              trialMode === "holding" ? marketForCode(next) : inferReferenceMarket(next);
+                            if (inferred) setMarket(inferred);
+                          }
+                        }
+                      }}
                     />
                   </span>
                 </Field>

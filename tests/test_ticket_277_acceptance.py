@@ -233,6 +233,7 @@ class GatedSourcesCapability(SourcesCapability):
         self.gate = Event()
         self.gate.set()
         self.entered = Event()
+        self.pending = False
 
     def strategies(self) -> tuple[SourceStrategy, ...]:
         return (SourceStrategy("s1", "选股策略一"),)
@@ -247,7 +248,9 @@ class GatedSourcesCapability(SourcesCapability):
         stop: StopSignal | None = None,
     ) -> SourceObservation:
         self.entered.set()
-        self.gate.wait(timeout=5.0)
+        if self.pending:
+            return SourceObservation("pending", next_check_at=self._clock.now() + timedelta(seconds=30))
+        assert self.gate.wait(timeout=5.0)
         now = self._clock.now()
         return SourceObservation(
             status="complete",
@@ -347,7 +350,7 @@ def _sec_dict(sec: Security) -> dict[str, Any]:
 
 
 def test_event_schema_dual_ports_and_event_fields_catalog(tmp_path) -> None:
-    assert SCHEMA_VERSION == 21
+    assert SCHEMA_VERSION == 22
     assert "wf_event_queue" in WORKFLOWS_SCHEMA.tables
     assert "wf_event_queue_status" in WORKFLOWS_SCHEMA.indexes
 
@@ -967,9 +970,16 @@ def test_busy_event_queueing_live_data_reread_pause_ttl_and_restart_expiration(t
         assert "过期" in (ttl_hits[0]["reason"] or "")
         assert ttl_hits[0]["run_id"] is None
 
-        clock.set(datetime(2026, 11, 24, 9, 35, tzinfo=BEIJING))
-        sources_cap.gate.clear()
+        _wait_until(
+            lambda: all(
+                run["status"] != "running" for run in client.get(f"/api/workbench/workflows/{wid}/runs").json()["items"]
+            ),
+            desc="上一个交易日的在途轮次已结束",
+        )
+        sources_cap.pending = True
         sources_cap.entered.clear()
+        clock.set(datetime(2026, 11, 24, 9, 35, tzinfo=BEIJING))
+        scheduler_wake.set()
         assert (
             client.request(
                 "DELETE",
@@ -1001,7 +1011,6 @@ def test_busy_event_queueing_live_data_reread_pause_ttl_and_restart_expiration(t
         assert len(queued_before_restart) == 1
         restart_evt_id = queued_before_restart[0]["event_id"]
         runs_before_restart = len(client.get(f"/api/workbench/workflows/{wid}/runs").json()["items"])
-        sources_cap.gate.set()
 
     with (
         _setup_workbench(tmp_path, clock, market_cap, sources_cap=sources_cap, init_dir=False) as app2,
@@ -1276,6 +1285,8 @@ def test_live_order_events_all_kinds_dedup_unknown_and_zero_fill_avg_price(tmp_p
                     "minimum_commission": "5.00",
                     "transfer_fee_rate": "0.00001",
                     "stamp_tax_rate": "0.0005",
+                    "etf_commission_rate": "0.00025",
+                    "etf_minimum_commission": "5.00",
                 },
             ).status_code
             == 200

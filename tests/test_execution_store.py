@@ -78,7 +78,7 @@ BEIJING = timezone(timedelta(hours=8))
 NOW = datetime(2026, 11, 20, 10, 0, tzinfo=BEIJING)
 STOCK_A = Security("SH", "600001")
 STOCK_B = Security("SH", "600002")
-FEE = FeeRule(D("0.001"), D(5), D(0), D("0.001"))
+FEE = FeeRule(D("0.001"), D(5), D(0), D("0.001"), D("0.00025"), D(5))
 RULE = TradeRule(1, Pricing("ask", 1), "manual")
 
 EXPECTED_EXECUTION_TABLES = (

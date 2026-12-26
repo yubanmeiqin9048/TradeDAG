@@ -27,12 +27,14 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useAction } from "@/hooks/use-command";
 import { useVisibleOnce } from "@/hooks/use-visible-once";
 import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
-import { DEC, estimateFee, formatRateHint, isPositiveDecimal } from "@/lib/decimal";
+import { DEC, estimateEtfFee, estimateFee, formatRateHint, isPositiveDecimal } from "@/lib/decimal";
 import { beijingDateTime, shares, yuan } from "@/lib/format";
 import { refetchAll, workbenchQueryOptions } from "@/lib/query";
 import { cn } from "@/lib/utils";
 
 import {
+  FEE_FIELDS,
+  parseFeeRule,
   Table,
   TableSkeleton,
   type Account,
@@ -319,15 +321,52 @@ export function ExternalTrades({ units }: { units: Unit[] }) {
   );
 }
 
-const FEE_FIELDS: [keyof FeeRule, string, string, string, boolean][] = [
-  ["commission_rate", "佣金费率", "买卖双向 · 小数", "如 0.00025", true],
-  ["minimum_commission", "最低佣金（元）", "每笔委托", "如 5", false],
-  ["transfer_fee_rate", "过户费率", "买卖双向 · 小数", "如 0.00001", true],
-  ["stamp_tax_rate", "印花税率", "仅卖出 · 小数", "如 0.0005", true],
-];
-
-const EMPTY_FEE: FeeRule = { commission_rate: "", minimum_commission: "", transfer_fee_rate: "", stamp_tax_rate: "" };
+const EMPTY_FEE: FeeRule = {
+  commission_rate: "",
+  minimum_commission: "",
+  transfer_fee_rate: "",
+  stamp_tax_rate: "",
+  etf_commission_rate: "",
+  etf_minimum_commission: "",
+};
 const SAMPLE_AMOUNTS = [10000, 50000, 100000] as const;
+
+function FeeEstimateSample({
+  side,
+  title,
+  total,
+  items,
+}: {
+  side: "buy" | "sell";
+  title: string;
+  total: string;
+  items: readonly { label: string; amount: string; muted?: boolean }[];
+}) {
+  return (
+    <div className="flex flex-col gap-2.5 p-4">
+      <div className="flex items-center justify-between">
+        <span
+          className={cn(
+            "inline-flex items-center gap-1.5 text-xs font-semibold",
+            side === "buy" ? "text-buy-fg" : "text-sell-fg",
+          )}
+        >
+          <i aria-hidden className={cn("size-1.5 rounded-full", side === "buy" ? "bg-buy" : "bg-sell")} />
+          {title}
+        </span>
+        <span className="font-mono text-sm font-semibold text-foreground">{total} 元</span>
+      </div>
+      <dl className="flex flex-col gap-1 text-2xs text-muted-foreground">
+        {items.map((item) => (
+          <div key={item.label} className="flex justify-between">
+            <dt className="text-faint">{item.label}</dt>
+            <dd className={cn("font-mono", item.muted ? "text-faint" : "text-body")}>{item.amount} 元</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
 
 export function FeeCard({ rule, onSaved, unitId }: { rule: FeeRule | undefined; onSaved: () => void; unitId?: string }) {
   const base = rule ?? EMPTY_FEE;
@@ -338,10 +377,12 @@ export function FeeCard({ rule, onSaved, unitId }: { rule: FeeRule | undefined; 
     return api.saveFeeRule(body);
   });
 
-  const dirty = FEE_FIELDS.some(([k]) => draft[k].trim() !== base[k]);
+  const dirty = FEE_FIELDS.some(({ key }) => draft[key].trim() !== base[key]);
   useUnsavedGuard(dirty, "A 股交易费用", () => setDraft(base));
-  const valid = FEE_FIELDS.every(([k]) => DEC.test(draft[k].trim()));
+  const body = parseFeeRule(draft);
+  const valid = !!body;
   const estimate = useMemo(() => estimateFee(sampleYuan, draft), [sampleYuan, draft]);
+  const etfEstimate = useMemo(() => estimateEtfFee(sampleYuan, draft), [sampleYuan, draft]);
 
   return (
     <div className="mx-auto flex w-full max-w-4xl min-w-0 flex-col gap-4">
@@ -360,21 +401,20 @@ export function FeeCard({ rule, onSaved, unitId }: { rule: FeeRule | undefined; 
           className="flex flex-col gap-4 p-4"
           onSubmit={async (e) => {
             e.preventDefault();
-            const body = Object.fromEntries(FEE_FIELDS.map(([k]) => [k, draft[k].trim()])) as FeeRule;
-            if (await save.run(body)) {
+            if (body && await save.run(body)) {
               onSaved();
               toast.success("A 股交易费用已保存", "新口径将用于后续计划预估与成交入账");
             }
           }}
         >
           <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
-            {FEE_FIELDS.map(([k, label, hint, example, isRate]) => {
-              const val = draft[k];
+            {FEE_FIELDS.map(({ key, label, hint, example, isRate }) => {
+              const val = draft[key];
               const fieldValid = val.trim() === "" || DEC.test(val.trim());
               const readable = isRate ? formatRateHint(val) : null;
               return (
                 <Label
-                  key={k}
+                  key={key}
                   className={cn(
                     "flex flex-col gap-1.5 rounded-lg border bg-inset/45 p-3.5 font-normal transition-colors focus-within:border-primary/50 focus-within:bg-card",
                     !fieldValid && "border-destructive/50",
@@ -392,7 +432,7 @@ export function FeeCard({ rule, onSaved, unitId }: { rule: FeeRule | undefined; 
                     placeholder={example}
                     value={val}
                     aria-invalid={!fieldValid || undefined}
-                    onChange={(e) => setDraft({ ...draft, [k]: e.target.value })}
+                    onChange={(e) => setDraft({ ...draft, [key]: e.target.value })}
                   />
                   <span className="min-h-4 text-2xs text-faint">
                     {!fieldValid ? (
@@ -413,10 +453,14 @@ export function FeeCard({ rule, onSaved, unitId }: { rule: FeeRule | undefined; 
             })}
           </div>
 
+          <p className="rounded-lg border border-border-soft bg-inset/50 px-3.5 py-2 text-2xs text-muted-foreground">
+            场内 ETF 固定免收印花税与过户费，买卖双向按同一原单累计成交金额适用上方 ETF 佣金费率与 ETF 最低佣金（分笔部分成交不重复计收最低佣金）。
+          </p>
+
           <ErrorBanner error={save.error} />
 
           <div className="flex items-center justify-end gap-2 border-t border-border-soft pt-3">
-            {!valid && dirty && <span className="mr-auto text-2xs text-body">四项均需填写非负十进制数</span>}
+            {!valid && dirty && <span className="mr-auto text-2xs text-body">六项均需填写非负十进制数</span>}
             <Button variant="ghost" disabled={!dirty || save.pending} onClick={() => setDraft(base)}>
               还原
             </Button>
@@ -462,57 +506,57 @@ export function FeeCard({ rule, onSaved, unitId }: { rule: FeeRule | undefined; 
             </ToggleGroup>
           }
         />
-        {estimate ? (
-          <div className="grid grid-cols-1 divide-y divide-border-soft sm:grid-cols-2 sm:divide-x sm:divide-y-0">
-            <div className="flex flex-col gap-2.5 p-4">
-              <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-buy-fg">
-                  <i aria-hidden className="size-1.5 rounded-full bg-buy" />
-                  买入 {sampleYuan.toLocaleString("zh-CN")} 元
-                </span>
-                <span className="font-mono text-sm font-semibold text-foreground">{estimate.buyTotal} 元</span>
-              </div>
-              <dl className="flex flex-col gap-1 text-2xs text-muted-foreground">
-                <div className="flex justify-between">
-                  <dt className="text-faint">佣金{estimate.buyMinApplied ? "（触发最低佣金）" : ""}</dt>
-                  <dd className="font-mono text-body">{estimate.buyCommission} 元</dd>
-                </div>
-                <div className="flex justify-between">
-                  <dt className="text-faint">过户费</dt>
-                  <dd className="font-mono text-body">{estimate.transferFee} 元</dd>
-                </div>
-                <div className="flex justify-between">
-                  <dt className="text-faint">印花税</dt>
-                  <dd className="font-mono text-faint">0.00 元</dd>
-                </div>
-              </dl>
+        {estimate && etfEstimate ? (
+          <div className="divide-y divide-border-soft">
+            <div className="grid grid-cols-1 divide-y divide-border-soft sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+              <FeeEstimateSample
+                side="buy"
+                title={`普通股买入 ${sampleYuan.toLocaleString("zh-CN")} 元`}
+                total={estimate.buyTotal}
+                items={[
+                  {
+                    label: `佣金${estimate.buyMinApplied ? "（触发最低佣金）" : ""}`,
+                    amount: estimate.buyCommission,
+                  },
+                  { label: "过户费", amount: estimate.transferFee },
+                  { label: "印花税", amount: "0.00", muted: true },
+                ]}
+              />
+              <FeeEstimateSample
+                side="sell"
+                title={`普通股卖出 ${sampleYuan.toLocaleString("zh-CN")} 元`}
+                total={estimate.sellTotal}
+                items={[
+                  {
+                    label: `佣金${estimate.buyMinApplied ? "（触发最低佣金）" : ""}`,
+                    amount: estimate.buyCommission,
+                  },
+                  { label: "过户费", amount: estimate.transferFee },
+                  { label: "印花税", amount: estimate.stampTax },
+                ]}
+              />
             </div>
-            <div className="flex flex-col gap-2.5 p-4">
-              <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-sell-fg">
-                  <i aria-hidden className="size-1.5 rounded-full bg-sell" />
-                  卖出 {sampleYuan.toLocaleString("zh-CN")} 元
-                </span>
-                <span className="font-mono text-sm font-semibold text-foreground">{estimate.sellTotal} 元</span>
-              </div>
-              <dl className="flex flex-col gap-1 text-2xs text-muted-foreground">
-                <div className="flex justify-between">
-                  <dt className="text-faint">佣金{estimate.buyMinApplied ? "（触发最低佣金）" : ""}</dt>
-                  <dd className="font-mono text-body">{estimate.buyCommission} 元</dd>
-                </div>
-                <div className="flex justify-between">
-                  <dt className="text-faint">过户费</dt>
-                  <dd className="font-mono text-body">{estimate.transferFee} 元</dd>
-                </div>
-                <div className="flex justify-between">
-                  <dt className="text-faint">印花税</dt>
-                  <dd className="font-mono text-body">{estimate.stampTax} 元</dd>
-                </div>
-              </dl>
+            <div className="grid grid-cols-1 divide-y divide-border-soft bg-inset/25 sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+              {(["buy", "sell"] as const).map((side) => (
+                <FeeEstimateSample
+                  key={side}
+                  side={side}
+                  title={`场内 ETF ${side === "buy" ? "买入" : "卖出"} ${sampleYuan.toLocaleString("zh-CN")} 元`}
+                  total={side === "buy" ? etfEstimate.buyTotal : etfEstimate.sellTotal}
+                  items={[
+                    {
+                      label: `ETF 佣金${etfEstimate.minApplied ? "（触发最低佣金）" : ""}`,
+                      amount: etfEstimate.commission,
+                    },
+                    { label: "过户费（免收）", amount: "0.00", muted: true },
+                    { label: "印花税（免收）", amount: "0.00", muted: true },
+                  ]}
+                />
+              ))}
             </div>
           </div>
         ) : (
-          <p className="px-4 py-5 text-center text-2xs text-faint">补全四项有效费率后即可查看单笔买卖费用试算</p>
+          <p className="px-4 py-5 text-center text-2xs text-faint">补全六项有效费率后即可查看单笔买卖费用试算</p>
         )}
       </Card>
     </div>

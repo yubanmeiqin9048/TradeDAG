@@ -130,7 +130,7 @@ def _test_registry() -> CapabilityRegistry:
             CapabilitySpec(
                 capability_id="market",
                 name="行情来源",
-                api_version=3,
+                api_version=4,
                 selection="single",
                 interface=FakeMarketCap,
                 wrap=lambda _pid, cap, _clock: ManagedCapability(value=cap, drain=lambda: None),
@@ -179,7 +179,7 @@ class Plugin(BasePlugin):
 """,
         name="全能插件",
         version="2.0.0",
-        capabilities="terminal = 2\nsources = 1\nmarket = 3",
+        capabilities="terminal = 2\nsources = 1\nmarket = 4",
         dependencies='["demo-sdk>=1.0"]',
     )
 
@@ -190,7 +190,7 @@ class Plugin(BasePlugin):
         'raise ModuleNotFoundError("RAW_SECRET_IMPORT_ERR: missing_pkg")\n',
         name="缺依赖插件",
         version="1.0.0",
-        capabilities="market = 3",
+        capabilities="market = 4",
         dependencies='["missing-pkg>=2.0", "extra-lib"]',
     )
 
@@ -241,7 +241,7 @@ class Plugin(BasePlugin):
         combo_caps = {cap["capability_id"]: cap for cap in combo["capabilities"]}
         assert combo_caps["sources"]["declared_version"] == 1
         assert combo_caps["sources"]["state"] == "unselected"
-        assert combo_caps["market"]["declared_version"] == 3
+        assert combo_caps["market"]["declared_version"] == 4
         assert combo_caps["terminal"]["declared_version"] == 2
 
         broken = by_id["broken_dep"]
@@ -334,7 +334,7 @@ def _dual_desc(plugin_cls: type[Plugin] = _DualCapabilityPlugin) -> PluginDescri
         plugin_id="dual",
         name="双能力插件",
         version="1.1.0",
-        capabilities={"sources": 1, "market": 3},
+        capabilities={"sources": 1, "market": 4},
         dependencies=("dual-sdk>=1.0",),
     )
 
@@ -348,7 +348,7 @@ def test_plugin_config_read_validate_save_for_unselected_multi_capability_plugin
         "broken",
         'raise RuntimeError("boom")\n',
         name="损坏插件",
-        capabilities="market = 3",
+        capabilities="market = 4",
     )
 
     with (
@@ -864,7 +864,7 @@ def test_status_aggregates_capabilities_and_distinguishes_plugin_available_from_
                     StartFailMarket,
                     plugin_id="bad_market",
                     name="启动失败行情",
-                    capabilities={"market": 3},
+                    capabilities={"market": 4},
                     dependencies=("market-dep>=3.0",),
                 ),
                 _desc(
@@ -904,7 +904,7 @@ def test_reexported_plugin_import_failure_preserves_dependencies_and_openapi_has
         "reexport_fail",
         "from .impl import CustomPlugin as Plugin\n",
         name="子模块失败插件",
-        capabilities="market = 3",
+        capabilities="market = 4",
         dependencies='["submod-dep>=3.1"]',
         extra_files={"impl.py": 'raise ImportError("PRIVATE_SUBMODULE_TOKEN")\n'},
     )
@@ -1085,7 +1085,7 @@ def test_plugins_api_reports_close_failed_when_startup_cleanup_close_fails(tmp_p
             clock=FakeClock(),
             plugins=(
                 _desc(
-                    _StartAndCloseFail, plugin_id="broken_close", name="启动清理失败插件", capabilities={"market": 3}
+                    _StartAndCloseFail, plugin_id="broken_close", name="启动清理失败插件", capabilities={"market": 4}
                 ),
             ),
             capabilities=_test_registry(),

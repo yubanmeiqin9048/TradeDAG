@@ -5,6 +5,7 @@
 
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Annotated, Any, Literal, Protocol
 
 from pydantic import Field
@@ -26,8 +27,33 @@ CHANGE_TOPICS: tuple[ChangeTopic, ...] = (
 
 SH_STOCK_PREFIXES: tuple[str, ...] = ("600", "601", "603", "605", "688")
 SZ_STOCK_PREFIXES: tuple[str, ...] = ("000", "001", "002", "003", "300", "301")
+SH_ETF_PREFIXES: tuple[str, ...] = (
+    "510",
+    "511",
+    "512",
+    "513",
+    "515",
+    "516",
+    "517",
+    "518",
+    "520",
+    "526",
+    "530",
+    "551",
+    "560",
+    "561",
+    "562",
+    "563",
+    "581",
+    "588",
+    "589",
+)
+SH_ETF_REQUIRED_SUFFIX = "0"
+SZ_ETF_PREFIXES: tuple[str, ...] = ("158", "159")
 SH_INDEX_PREFIXES: tuple[str, ...] = ("000", "880")
 SZ_INDEX_PREFIXES: tuple[str, ...] = ("399",)
+PRICE_TICK_STOCK = Decimal("0.01")
+PRICE_TICK_ETF = Decimal("0.001")
 REFERENCE_INDICES: tuple[tuple[Literal["SH", "SZ"], str, str], ...] = (
     ("SH", "000300", "沪深300（SH.000300）"),
     ("SH", "000001", "上证指数（SH.000001）"),
@@ -44,11 +70,14 @@ REFERENCE_INDICES: tuple[tuple[Literal["SH", "SZ"], str, str], ...] = (
 
 def security_rules_catalog() -> dict[str, Any]:
     """
-    导出沪深普通 A 股、参考指数代码前缀与常用参考指数目录，供前端共享单一事实来源。
+    导出沪深普通 A 股、场内 ETF、参考指数代码前缀与常用参考指数目录，供前端共享单一事实来源。
     """
     return {
         "sh_stock_prefixes": list(SH_STOCK_PREFIXES),
         "sz_stock_prefixes": list(SZ_STOCK_PREFIXES),
+        "sh_etf_prefixes": list(SH_ETF_PREFIXES),
+        "sh_etf_suffix": SH_ETF_REQUIRED_SUFFIX,
+        "sz_etf_prefixes": list(SZ_ETF_PREFIXES),
         "sh_index_prefixes": list(SH_INDEX_PREFIXES),
         "sz_index_prefixes": list(SZ_INDEX_PREFIXES),
         "reference_indices": [
@@ -98,11 +127,27 @@ def deadline_after(start: datetime, seconds: int) -> datetime:
         return datetime.max.replace(tzinfo=start.tzinfo)
 
 
-def market_for(code: str) -> Literal["SH", "SZ"] | None:
+class SecurityIdentity(Protocol):
     """
-    识别范围内的沪深普通 A 股，不把存托凭证或基金按股票单位换算。
+    按交易所和六位代码表达证券身份的轻量只读协议，同时兼容宿主证券与终端证券。
     """
-    if isinstance(code, str) and len(code) == 6 and code.isascii() and code.isdigit():
+
+    @property
+    def market(self) -> str: ...
+
+    @property
+    def code(self) -> str: ...
+
+
+def _is_six_digit_code(code: str) -> bool:
+    return isinstance(code, str) and len(code) == 6 and code.isascii() and code.isdigit()
+
+
+def stock_market_for(code: str) -> Literal["SH", "SZ"] | None:
+    """
+    识别范围内的沪深普通 A 股代码所属交易所；不命中普通股票号段时返回空值。
+    """
+    if _is_six_digit_code(code):
         if code.startswith(SH_STOCK_PREFIXES):
             return "SH"
         if code.startswith(SZ_STOCK_PREFIXES):
@@ -110,12 +155,45 @@ def market_for(code: str) -> Literal["SH", "SZ"] | None:
     return None
 
 
-def is_index_security(security: Security) -> bool:
+def etf_market_for(code: str) -> Literal["SH", "SZ"] | None:
+    """
+    识别范围内的沪深二级市场竞价场内 ETF 代码所属交易所；沪市强制末位为 0 以排除一级市场申赎与认购代码。
+    """
+    if _is_six_digit_code(code):
+        if code.startswith(SH_ETF_PREFIXES) and code[5] == SH_ETF_REQUIRED_SUFFIX:
+            return "SH"
+        if code.startswith(SZ_ETF_PREFIXES):
+            return "SZ"
+    return None
+
+
+def market_for(code: str) -> Literal["SH", "SZ"] | None:
+    """
+    识别标的范围内的沪深普通 A 股或场内 ETF 代码所属交易所；范围外证券返回空值。
+    """
+    return stock_market_for(code) or etf_market_for(code)
+
+
+def is_ordinary_stock(security: SecurityIdentity) -> bool:
+    """
+    判断证券是否为标的范围内的沪深普通 A 股。
+    """
+    return stock_market_for(security.code) == security.market
+
+
+def is_etf_security(security: SecurityIdentity) -> bool:
+    """
+    判断证券是否为标的范围内的沪深二级市场竞价场内 ETF。
+    """
+    return etf_market_for(security.code) == security.market
+
+
+def is_index_security(security: SecurityIdentity) -> bool:
     """
     识别行情公式与字段允许引用的沪深指数及板块指数（仅作比较基准，不参与交易与选股）。
     """
     code = security.code
-    if not (isinstance(code, str) and len(code) == 6 and code.isascii() and code.isdigit()):
+    if not _is_six_digit_code(code):
         return False
     if security.market == "SH":
         return code.startswith(SH_INDEX_PREFIXES)
@@ -124,11 +202,18 @@ def is_index_security(security: Security) -> bool:
     return False
 
 
-def is_market_reference(security: Security) -> bool:
+def is_market_reference(security: SecurityIdentity) -> bool:
     """
-    判断证券是否为行情读取支持的普通 A 股或参考指数。
+    判断证券是否为行情读取支持的沪深普通 A 股、场内 ETF 或参考指数。
     """
     return market_for(security.code) == security.market or is_index_security(security)
+
+
+def price_tick(security: SecurityIdentity) -> Decimal:
+    """
+    返回证券的最小报价步长（元）：场内 ETF 为 0.001 元，普通股票及其他品种为 0.01 元。
+    """
+    return PRICE_TICK_ETF if is_etf_security(security) else PRICE_TICK_STOCK
 
 
 @dataclass(frozen=True)

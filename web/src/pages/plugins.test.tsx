@@ -73,7 +73,7 @@ function makeComboPlugin(overrides?: Partial<PluginView>): PluginView {
     is_managed: true,
     capabilities: [
       { capability_id: "sources", declared_version: 1, state: "available", selected: true, reason: null },
-      { capability_id: "market", declared_version: 3, state: "available", selected: true, reason: null },
+      { capability_id: "market", declared_version: 4, state: "available", selected: true, reason: null },
     ],
     ...overrides,
   };

@@ -51,9 +51,9 @@ class _SizingMarket(Market):
 
 class _ZeroFeeBooks(Books):
     def fee_rule(self, tx: ReadTx) -> FeeRule:
-        return FeeRule(D(0), D(0), D(0), D(0))
+        return FeeRule(D(0), D(0), D(0), D(0), D(0), D(0))
 
-    def cumulative_fee(self, rule: FeeRule, side: Side, amount: D) -> D:
+    def cumulative_fee(self, rule: FeeRule, side: Side, amount: D, security: Security) -> D:
         return D(0)
 
 

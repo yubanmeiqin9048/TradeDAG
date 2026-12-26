@@ -10,7 +10,7 @@ from time import monotonic, sleep
 from typing import Any
 from uuid import uuid4
 
-from contracts.common import Security
+from contracts.common import Security, is_etf_security, is_ordinary_stock
 from contracts.data import BookLevel, Quote, SecurityFacts, Stamp
 from contracts.ledger import Reservation
 from tests.test_mixed_workflows import _save_graph, buy_node, sell_node
@@ -59,6 +59,7 @@ class MatchingMarketCapability(OfflineMarketCapability):
             amount=last * vol,
             low=min(last, Decimal("10.00")),
             problems=(),
+            iopv=self.iopv.get(security),
         )
 
     def facts(
@@ -67,15 +68,19 @@ class MatchingMarketCapability(OfflineMarketCapability):
         scene_ref = self._scene
         now = scene_ref.clock.now()
         stamp = Stamp(uuid4().hex, now, None, now.astimezone(BEIJING).date(), "offline_market")
+        etf = is_etf_security(security)
+        stock = is_ordinary_stock(security)
         return SecurityFacts(
-            security=replace(security, name="平安银行"),
+            security=replace(security, name="场内ETF" if etf else "平安银行"),
             stamp=stamp,
-            ordinary_a_share=True,
+            ordinary_a_share=stock,
             st=False,
             suspended=scene_ref.suspended.get(security, False),
-            circulating_shares=Decimal(1_000_000) if financial else None,
-            total_shares=Decimal(2_000_000) if financial else None,
-            finance_stamp=stamp if financial else None,
+            circulating_shares=Decimal(1_000_000) if financial and stock else None,
+            total_shares=Decimal(2_000_000) if financial and stock else None,
+            finance_stamp=stamp if financial and stock else None,
+            exchange_traded_etf=etf,
+            t_plus_zero=self.t_plus_zero.get(security, False if stock else None),
         )
 
 
@@ -166,6 +171,8 @@ def test_continuous_five_level_buy_matching_fees_and_traceability_without_termin
             "minimum_commission": "5",
             "transfer_fee_rate": "0.00001",
             "stamp_tax_rate": "0.0005",
+            "etf_commission_rate": "0.00025",
+            "etf_minimum_commission": "5",
         }
         unit = _create_sim_unit(s, "五档买入单元", initial_cash="50500", max_holdings=1, fee_rule=fee_rule)
         uid = unit["unit_id"]
@@ -269,6 +276,8 @@ def test_mirror_sell_partial_cancel_t_plus_one_next_day_sell_and_zero_terminal_c
         "minimum_commission": "5",
         "transfer_fee_rate": "0.00001",
         "stamp_tax_rate": "0.0005",
+        "etf_commission_rate": "0.00025",
+        "etf_minimum_commission": "5",
     }
 
     with scene.open_sim(plugin_available=False) as s:
@@ -502,7 +511,9 @@ def test_same_unit_multiple_orders_share_visible_liquidity_while_other_unit_is_i
         u2 = _create_sim_unit(s, "独立对比单元", initial_cash="50000", max_holdings=3)
         execution = cast(WorkbenchExecution, s.http.app.state.execution)
         ledger = cast(WorkbenchLedger, s.http.app.state.ledger)
-        fee_rule = FeeRule(Decimal("0.00025"), Decimal(5), Decimal("0.00001"), Decimal("0.0005"))
+        fee_rule = FeeRule(
+            Decimal("0.00025"), Decimal(5), Decimal("0.00001"), Decimal("0.0005"), Decimal("0.00025"), Decimal(5)
+        )
         now = s.clock.now()
         today = now.astimezone(BEIJING).date()
 
@@ -516,7 +527,7 @@ def test_same_unit_multiple_orders_share_visible_liquidity_while_other_unit_is_i
                 side="buy",
                 limit_price=Decimal("10.01"),
                 shares=shares,
-                estimated_fee=ledger.cumulative_fee(fee_rule, "buy", Decimal("10.01") * shares),
+                estimated_fee=ledger.cumulative_fee(fee_rule, "buy", Decimal("10.01") * shares, STOCK),
                 fee_rule=fee_rule,
                 rule=TradeRule(1, Pricing("fixed", price=Decimal("10.01"))),
                 input_ids=(),
@@ -599,6 +610,8 @@ def test_limit_seals_suspension_minimum_commission_once_zero_fill_zero_fee_and_c
         "minimum_commission": "5",
         "transfer_fee_rate": "0.00001",
         "stamp_tax_rate": "0.0005",
+        "etf_commission_rate": "0.00025",
+        "etf_minimum_commission": "5",
     }
     with scene.open_sim(plugin_available=False) as s:
         u_buy = _create_sim_unit(s, "涨停与停牌买入", initial_cash="5500", max_holdings=1, fee_rule=fee_rule)

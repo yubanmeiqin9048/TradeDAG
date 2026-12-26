@@ -9,7 +9,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import cast
 
-from contracts.common import BEIJING, PositionKey, Problem, Rejected, Security, Subject, deadline_after
+from contracts.common import BEIJING, PositionKey, Problem, Rejected, Security, Subject, deadline_after, is_etf_security
 from contracts.data import DragonBoard, History, InputSpec, LimitEvents, Quote, SecurityFacts, Stamp
 from contracts.execution import FillRecord, OpenOrderSnapshot
 from contracts.formulas import (
@@ -49,8 +49,9 @@ from contracts.workflows import (
     TradeNode,
     iter_conditions,
 )
-from factors.engine import evaluate_expression
+from factors.engine import evaluate_expression, resolve_etf_quote
 from factors.holding import holding_peak
+from factors.language import ETF_QUOTE_FIELDS
 from factors.validation import compile_expression
 from market.calendar import closed_session_cutoff
 from scheduler.collections import compare_value, not_evaluated_tree, rank
@@ -68,7 +69,7 @@ from scheduler.fields import (
 from scheduler.graph import DEFAULT_EXPRESSION_INPUT_SPEC, uses
 from scheduler.store import dump, identity
 
-_LIVE_QUOTE_FIELDS = frozenset({"last", "change_pct", "high", "low", "volume_shares", "amount"})
+_LIVE_QUOTE_FIELDS = frozenset({"last", "change_pct", "high", "low", "volume_shares", "amount", "iopv", "premium_rate"})
 _MEMBER_EVAL_ERROR_CODES = frozenset({"missing_input", "history_short", "warmup_short", "division_by_zero", "overflow"})
 
 
@@ -1811,6 +1812,12 @@ def _evaluate_field_ref(
             raise Rejected(
                 Problem("invalid", f"不支持的行情字段 {op.field}", node_id=evaluator.node_id, field=op.field)
             )
+        if op.field == "is_etf":
+            for m in members:
+                updated = evaluator.resolved_member(m)
+                sec = op.security or m.security
+                out[m.subject] = _OperandResult(updated, value=1.0 if is_etf_security(sec) else 0.0, data_backed=True)
+            return out
         if spec.history_field is not None:
             hf = spec.history_field
             input_spec = op.input_spec or DEFAULT_EXPRESSION_INPUT_SPEC
@@ -1874,11 +1881,21 @@ def _evaluate_field_ref(
             return out
         if spec.quote_field is not None:
             qf = spec.quote_field
-            evaluator._fetch_quotes_batch(members, (qf,), security_override=op.security)
-            need_set = frozenset((qf,))
+            etf_field = qf in ("iopv", "premium_rate")
+            fields = ETF_QUOTE_FIELDS if etf_field else (qf,)
+            rows = [m for m in members if not etf_field or is_etf_security(op.security or m.security)]
+            evaluator._fetch_quotes_batch(rows, fields, security_override=op.security)
+            need_set = frozenset(fields)
             for m in members:
                 updated = evaluator.resolved_member(m)
                 sec = op.security or m.security
+                if etf_field and not is_etf_security(sec):
+                    problem = resolve_etf_quote(sec, qf, None)
+                    assert isinstance(problem, Problem)
+                    out[m.subject] = _OperandResult(
+                        updated, problem=replace(problem, node_id=evaluator.node_id, subject=m.subject)
+                    )
+                    continue
                 raw = evaluator._lookup_quote(sec, need_set)
                 if raw is None:
                     out[m.subject] = _OperandResult(
@@ -1895,12 +1912,12 @@ def _evaluate_field_ref(
                         updated, problem=replace(raw, node_id=evaluator.node_id, subject=m.subject, field=qf)
                     )
                     continue
-                field_problem = next((p for p in raw.problems if p.field == qf), None)
+                field_problem = next((p for p in raw.problems if p.field in need_set), None)
                 if field_problem is not None:
                     if field_problem.code not in _MEMBER_EVAL_ERROR_CODES:
-                        raise Rejected(replace(field_problem, node_id=evaluator.node_id, subject=m.subject, field=qf))
+                        raise Rejected(replace(field_problem, node_id=evaluator.node_id, subject=m.subject))
                     out[m.subject] = _OperandResult(
-                        updated, problem=replace(field_problem, node_id=evaluator.node_id, subject=m.subject, field=qf)
+                        updated, problem=replace(field_problem, node_id=evaluator.node_id, subject=m.subject)
                     )
                     continue
                 proof = evaluator.member_evidence[m.subject]
@@ -1919,6 +1936,15 @@ def _evaluate_field_ref(
                         )
                         continue
                     proof.add(raw.flow_stamp, evaluator.ttl)
+                if etf_field:
+                    evaluated = resolve_etf_quote(sec, qf, raw)
+                    if isinstance(evaluated, Problem):
+                        out[m.subject] = _OperandResult(
+                            updated, problem=replace(evaluated, node_id=evaluator.node_id, subject=m.subject)
+                        )
+                    else:
+                        out[m.subject] = _OperandResult(updated, value=evaluated, data_backed=True)
+                    continue
                 v = getattr(raw, qf)
                 if v is None or not math.isfinite(v):
                     out[m.subject] = _OperandResult(
@@ -2444,7 +2470,7 @@ def _evaluate_expression_value(
         proof = evaluator.member_evidence[sub]
         evaluator._check_deadline(min(evaluator.evidence.deadline, proof.deadline))
         try:
-            val = evaluate_expression(selection, input_spec, fixed[sub])
+            val = evaluate_expression(selection, input_spec, fixed[sub], security=op.security)
         except Rejected as exc:
             if exc.problem.code not in _MEMBER_EVAL_ERROR_CODES:
                 raise Rejected(replace(exc.problem, node_id=evaluator.node_id, subject=sub)) from exc

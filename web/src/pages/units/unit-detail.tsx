@@ -14,7 +14,7 @@ import {
 import { useMemo, useState } from "react";
 
 import { ACCOUNT_TOPICS, RESOURCE_TOPICS, queryKeys } from "@/api/queries";
-import { api, type ReservationStatus, type Unit, type UnitConfig, type UnitConfigInput } from "@/api/resources";
+import { api, type FeeRule, type ReservationStatus, type Unit, type UnitConfig, type UnitConfigInput } from "@/api/resources";
 import { EnvironmentPill } from "@/components/environment-pill";
 import { SecurityLabel, securityText } from "@/components/security-label";
 import { CountBadge } from "@/components/ui/count-badge";
@@ -50,7 +50,15 @@ import { Toggle } from "@/components/ui/toggle-group";
 import { Tip } from "@/components/ui/tooltip";
 import { useAction } from "@/hooks/use-command";
 import { useVisibleOnce } from "@/hooks/use-visible-once";
-import { CENT_DEC, compareDecimal, isPositiveDecimal, subtractDecimal, sumDecimal } from "@/lib/decimal";
+import {
+  CENT_DEC,
+  DEC,
+  DEFAULT_SIMULATION_FEE,
+  compareDecimal,
+  isPositiveDecimal,
+  subtractDecimal,
+  sumDecimal,
+} from "@/lib/decimal";
 import { decimal, shares, yuan } from "@/lib/format";
 import type { Tone } from "@/lib/labels";
 import { refetchAll, workbenchQueryOptions } from "@/lib/query";
@@ -58,6 +66,8 @@ import { cn } from "@/lib/utils";
 
 import { SimulationPanel } from "./simulation-panel";
 import {
+  FEE_FIELDS,
+  parseFeeRule,
   Field,
   Figure,
   Table,
@@ -96,7 +106,7 @@ export function UnitConfigDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg">
+      <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
@@ -144,20 +154,25 @@ function ConfigForm({
   const [maxPctText, setMaxPctText] = useState(initialPctText);
   const [environment, setEnvironment] = useState<Unit["environment"] | "">("");
   const [cash, setCash] = useState("1000000");
+  const [feeDraft, setFeeDraft] = useState<FeeRule>(DEFAULT_SIMULATION_FEE);
+  const showCreateSimFee = !initial && !copyFrom && environment === "simulated";
+  const feeRule = showCreateSimFee ? parseFeeRule(feeDraft) : undefined;
+  const feeValid = !showCreateSimFee || !!feeRule;
   const save = useAction(async (config: UnitConfigInput) => {
     if (action) return action(config);
     if (!environment) return;
     const target = { name: config.name, environment, ...(environment === "simulated" && { initial_cash: cash }) };
     if (copyFrom) return api.copyUnit(copyFrom.unit_id, target);
-    return api.createUnit({ ...config, ...target });
+    return api.createUnit({ ...config, ...target, ...(feeRule ? { fee_rule: feeRule } : {}) });
   });
-  const ready = !!initial || environment === "live" || (environment === "simulated" && CENT_DEC.test(cash));
+  const ready =
+    !!initial || environment === "live" || (environment === "simulated" && CENT_DEC.test(cash) && feeValid);
   const maxN = Number(max);
   const trimmedPct = maxPctText.trim();
   const parsedPct = trimmedPct === "" ? null : Number(trimmedPct);
   const pctValid = parsedPct === null || (Number.isFinite(parsedPct) && parsedPct > 0 && parsedPct <= 100);
   const normalizedPct = parsedPct === null ? null : String(Number((parsedPct / 100).toFixed(4)));
-  const valid = name.trim() !== "" && Number.isInteger(maxN) && maxN >= 1 && pctValid;
+  const valid = name.trim() !== "" && Number.isInteger(maxN) && maxN >= 1 && pctValid && feeValid;
   const initialNormalizedPct =
     initial?.max_single_position_pct != null ? String(Number(initial.max_single_position_pct)) : null;
   const dirty =
@@ -193,6 +208,33 @@ function ConfigForm({
         <Field label="初始资金（元）">
           <Input inputMode="decimal" value={cash} onChange={(e) => setCash(e.target.value)} />
         </Field>
+      )}
+      {showCreateSimFee && (
+        <div className="flex flex-col gap-2.5 rounded-lg border border-border-soft bg-inset/40 p-3">
+          <div className="flex flex-col gap-0.5">
+            <span className="text-xs font-medium text-foreground">虚拟单元初始费用规则</span>
+            <p className="text-2xs text-faint">
+              场内 ETF 固定免收印花税与过户费，按原单累计成交金额适用 ETF 佣金费率与 ETF 最低佣金。
+            </p>
+          </div>
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            {FEE_FIELDS.map(({ key, compactLabel, example }) => {
+              const fieldOk = DEC.test(feeDraft[key].trim());
+              return (
+                <Field key={key} label={compactLabel}>
+                  <Input
+                    inputMode="decimal"
+                    value={feeDraft[key]}
+                    placeholder={example}
+                    aria-invalid={!fieldOk || undefined}
+                    className="font-mono"
+                    onChange={(e) => setFeeDraft({ ...feeDraft, [key]: e.target.value })}
+                  />
+                </Field>
+              );
+            })}
+          </div>
+        </div>
       )}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_112px]">
         <Field label="单元名称">

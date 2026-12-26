@@ -125,7 +125,25 @@ def test_cross_day_failed_full_round_keeps_fixed_plan_until_recovery(tmp_path: P
         unit = s.setup_unit("跨日恢复", 6000)
         graph = s.graph({"source": source("auction_long"), "buy": trade(unit)}, [("source", "buy")])
         available = False
-        scene.clock.at += timedelta(days=3)
+        s.advance(scene.clock.now() + timedelta(days=3))
+        end = monotonic() + 2
+        while monotonic() < end:
+            failed = s.call("GET", "account/reconciliation")
+            status = next(row for row in s.call("GET", "status") if row["service"] == "reconciliation")
+            if (
+                not failed["complete"]
+                and failed["checks"]["cash"]["state"] == "failed"
+                and datetime.fromisoformat(failed["checked_at"]) == scene.clock.now()
+                and status["state"] == "limited"
+                and status["reason"] == failed["checks"]["cash"]["reason"]
+            ):
+                break
+            sleep(0.005)
+        else:
+            raise AssertionError(f"跨日核对失败未落盘：{failed!r}，服务状态：{status!r}")
+        failed_at = datetime.fromisoformat(failed["checked_at"])
+        assert failed_at.tzinfo is not None
+
         run = s.run(*graph, wait=False)
         s.wait_run(run, advance_clock=False)
         (pending,) = s.call("GET", f"plans?run_id={run}")["items"]
@@ -139,28 +157,8 @@ def test_cross_day_failed_full_round_keeps_fixed_plan_until_recovery(tmp_path: P
         assert s.call("GET", f"units/{unit}")["cash"] == "6000"
         assert s.call("GET", "orders")["total"] == 0 and scene.window.commands == []
 
-        s.wake_scheduler()
-        end = monotonic() + 2
-        while monotonic() < end:
-            failed = s.call("GET", "account/reconciliation")
-            status = next(row for row in s.call("GET", "status") if row["service"] == "reconciliation")
-            if (
-                not failed["complete"]
-                and failed["checks"]["cash"]["state"] == "failed"
-                and datetime.fromisoformat(failed["checked_at"]) == scene.clock.now()
-                and status["state"] == "limited"
-                and status["checked_at"] == failed["checked_at"]
-            ):
-                break
-            s.wake_scheduler()
-            sleep(0.005)
-        else:
-            raise AssertionError("跨日核对失败未落盘")
-        failed_at = datetime.fromisoformat(failed["checked_at"])
-        assert failed_at.tzinfo is not None
         available = True
-        scene.clock.at = failed_at + timedelta(seconds=6)
-        s.wake_scheduler()
+        s.advance(failed_at + timedelta(seconds=6))
         _reconciliation(s, "2026-11-23")
         end = monotonic() + 2
         while monotonic() < end:

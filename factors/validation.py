@@ -30,10 +30,12 @@ from .language import (
     POSITION,
     RESERVED,
     SERIES_FUNCTIONS,
+    STATIC_FIELDS,
     TEXT_FUNCTIONS,
     WINDOWS,
     Expr,
     _Parser,
+    current_quote_fields,
 )
 
 INLINE_FORMULA_ID = "__inline_expression__"
@@ -110,8 +112,7 @@ def _compile(
             shape, bars = "series", 1
         elif node.op == "FINANCE(42)":
             shape = "snapshot"
-        elif node.op in FACTS or node.op.partition(":")[0] in TEXT_FUNCTIONS:
-            # 通达信当前股本及名称/代码匹配在本次输入窗口中为常量，不代表逐日历史资料。
+        elif node.op in FACTS or node.op in STATIC_FIELDS or node.op.partition(":")[0] in TEXT_FUNCTIONS:
             shape = "constant"
         elif node.op in CURRENT or node.op in POSITION or node.op.startswith(("PARAM:", "VAR:")):
             shape = "snapshot"
@@ -350,7 +351,7 @@ def _select(
             ops.add(node.op)
             todo.extend(node.args)
     hist = {HISTORY[op] for op in ops if op in HISTORY}
-    cur = {CURRENT[op] for op in ops if op in CURRENT}
+    cur = {field for op in ops if op in CURRENT for field in current_quote_fields(op)}
     pos = {POSITION[op] for op in ops if op in POSITION}
     facts = {FACTS[op] for op in ops if op in FACTS}
     event_fields = {EVENT_FIELDS[op] for op in ops if op in EVENT_FIELDS}
@@ -369,16 +370,20 @@ def _select(
     event_days = min_bars if event_fields - {"dragon_board"} else 0
     variable_fields = tuple(sorted(op.removeprefix("VAR:") for op in ops if op.startswith("VAR:")))
     dynamic_parameters = tuple(sorted(op.removeprefix("PARAM:") for op in ops if op.startswith("PARAM:")))
-    has_member_data = bool(
-        hist
-        or cur
-        or pos
-        or facts
-        or event_days
-        or variable_fields
-        or dynamic_parameters
-        or ops & {"BARSCOUNT", "BARSLASTCOUNT"}
-    ) or any(op.startswith("CODELIKE:") for op in ops)
+    has_member_data = (
+        bool(
+            hist
+            or cur
+            or pos
+            or facts
+            or event_days
+            or variable_fields
+            or dynamic_parameters
+            or ops & {"BARSCOUNT", "BARSLASTCOUNT"}
+        )
+        or any(op in STATIC_FIELDS for op in ops)
+        or any(op.startswith("CODELIKE:") for op in ops)
+    )
     is_constant = not (has_member_data or board_days)
     is_signal = name is not None and any(o.name == name and o.kind == "signal" for o in definition.outputs)
     deps = Dependencies(

@@ -302,7 +302,7 @@ class AccountService:
 
     def commit_confirmed_allocation(self, tx: WriteTx, allocation_id: str, snapshot_id: str) -> AllocationView:
         """
-        在外层完成账户核对及基准检查后的写事务内，按当前未分配资产提交归属确认；已确认时幂等返回。
+        在外层完成账户核对及基准检查后的写事务内，按当前未分配资产提交归属确认，并同步当前基准的账本持仓可卖口径；已确认时幂等返回。
 
         :param tx: 调用方提供的活动写事务句柄。
         :param allocation_id: 待确认的归属预览身份。
@@ -313,13 +313,44 @@ class AccountService:
         if view.status == "confirmed":
             return view
         today = self.clock.now().astimezone(BEIJING).date()
-        return self.ledger.commit_allocation(
+        record = self.store.get_baseline(tx)
+        before_holdings = self.ledger.account_book(tx, record.baseline.covered_through)[1] if record is not None else {}
+        confirmed = self.ledger.commit_allocation(
             tx,
             allocation_id,
             self.unassigned_in_tx(tx),
             snapshot_id,
             day=today,
         )
+        if record is not None:
+            _, after_holdings = self.ledger.account_book(tx, record.baseline.covered_through)
+            sellable_deltas = {
+                security: (
+                    after.sellable_shares
+                    - before_holdings.get(security, AccountHolding(security, 0, 0)).sellable_shares
+                )
+                for security, after in after_holdings.items()
+            }
+            if any(sellable_deltas.values()):
+                refreshed_holdings = tuple(
+                    AccountHolding(
+                        holding.security,
+                        holding.shares,
+                        min(
+                            holding.shares,
+                            max(0, holding.sellable_shares + sellable_deltas.get(holding.security, 0)),
+                        ),
+                    )
+                    for holding in record.holdings_at_read
+                )
+                self.store.save_baseline(
+                    tx,
+                    record.baseline,
+                    record.cash_at_read,
+                    refreshed_holdings,
+                    record.reservations_at_read,
+                )
+        return confirmed
 
     def save_reconciled_account(self, tx: WriteTx, snapshot: AccountSnapshot) -> None:
         """

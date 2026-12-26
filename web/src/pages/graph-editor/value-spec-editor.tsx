@@ -30,6 +30,8 @@ import {
   expressionOperand,
   fieldRefOperand,
   formulaOperand,
+  inferReferenceMarket,
+  isMarketReferenceCode,
   resolveDefinitionInputRequirement,
   SET_STAT_LABELS,
   setStatOperand,
@@ -271,16 +273,37 @@ export function SearchableFieldPicker({
   onPick: (field: AvailableField) => void;
 }) {
   const [query, setQuery] = useState("");
+  const catalog = useFieldCatalog();
+  const keywordMap = useMemo(() => {
+    const map = new Map<string, readonly string[]>();
+    for (const group of Object.values(catalog.fields)) {
+      for (const spec of group) {
+        if (spec.keywords.length > 0) {
+          map.set(`${spec.namespace}:${spec.field}`, spec.keywords);
+        }
+      }
+    }
+    return map;
+  }, [catalog]);
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return fields;
-    return fields.filter((f) =>
-      [f.label, f.display_label, f.field, f.expression_token, f.source_label ?? "", f.description]
+    return fields.filter((f) => {
+      const keywords = keywordMap.get(`${f.namespace}:${f.field}`) ?? [];
+      return [
+        f.label,
+        f.display_label,
+        f.field,
+        f.expression_token,
+        f.source_label ?? "",
+        f.description,
+        ...keywords,
+      ]
         .join(" ")
         .toLowerCase()
-        .includes(q),
-    );
-  }, [fields, query]);
+        .includes(q);
+    });
+  }, [fields, keywordMap, query]);
 
   return (
     <div className="flex flex-col gap-1.5 rounded-lg bg-inset/65 p-2">
@@ -476,7 +499,7 @@ export function ReferenceSecurityPicker({
                 `${idx.market}.${idx.code}`,
                 idx.label,
               ]),
-              ["__custom__", "其他证券或指数…"],
+              ["__custom__", "其他股票、场内 ETF 或指数…"],
             ]}
             onChange={(val) => {
               if (val === "__current__") {
@@ -499,33 +522,52 @@ export function ReferenceSecurityPicker({
           />
         </Field>
         {customOpen && (
-          <div className="grid grid-cols-[76px_minmax(0,1fr)] gap-2">
-            <Select
-              ariaLabel={`${prefix}参考市场`}
-              value={market}
-              options={[
-                ["SH", "SH"],
-                ["SZ", "SZ"],
-              ]}
-              onChange={(m) => {
-                setMarket(m);
-                if (/^\d{6}$/.test(code)) onChange({ market: m, code });
-              }}
-            />
-            <Input
-              aria-label={`${prefix}参考证券代码`}
-              value={code}
-              placeholder="6 位代码，如 000300"
-              maxLength={6}
-              className="font-mono"
-              onChange={(e) => {
-                const nextCode = e.target.value.replace(/\D/g, "").slice(0, 6);
-                setCode(nextCode);
-                if (/^\d{6}$/.test(nextCode)) {
-                  onChange({ market, code: nextCode });
-                }
-              }}
-            />
+          <div className="flex flex-col gap-1">
+            <div className="grid grid-cols-[76px_minmax(0,1fr)] gap-2">
+              <Select
+                ariaLabel={`${prefix}参考市场`}
+                value={market}
+                options={[
+                  ["SH", "SH"],
+                  ["SZ", "SZ"],
+                ]}
+                onChange={(m) => {
+                  setMarket(m);
+                  if (/^\d{6}$/.test(code) && isMarketReferenceCode(m, code)) {
+                    onChange({ market: m, code });
+                  }
+                }}
+              />
+              <Input
+                aria-label={`${prefix}参考证券代码`}
+                value={code}
+                placeholder="6 位代码，如 000300 / 510300"
+                maxLength={6}
+                className="font-mono"
+                onChange={(e) => {
+                  const nextCode = e.target.value.replace(/\D/g, "").slice(0, 6);
+                  setCode(nextCode);
+                  if (/^\d{6}$/.test(nextCode)) {
+                    let targetMarket = market;
+                    if (!isMarketReferenceCode(targetMarket, nextCode)) {
+                      const inferred = inferReferenceMarket(nextCode);
+                      if (inferred) {
+                        targetMarket = inferred;
+                        setMarket(inferred);
+                      }
+                    }
+                    if (isMarketReferenceCode(targetMarket, nextCode)) {
+                      onChange({ market: targetMarket, code: nextCode });
+                    }
+                  }
+                }}
+              />
+            </div>
+            {/^\d{6}$/.test(code) && !isMarketReferenceCode(market, code) && (
+              <p className="text-2xs text-fail-fg">
+                请输入受支持的沪深普通 A 股、场内 ETF 或参考指数代码
+              </p>
+            )}
           </div>
         )}
       </CollapsibleContent>

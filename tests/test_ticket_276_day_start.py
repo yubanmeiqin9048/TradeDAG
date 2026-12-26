@@ -26,7 +26,7 @@ BJ = timezone(timedelta(hours=8))
 DAY1 = date(2026, 11, 20)
 DAY2 = date(2026, 11, 23)
 STOCK = Security("SH", "600000", "浦发银行")
-RULE = FeeRule(D("0.00025"), D(5), D("0.00001"), D("0.0005"))
+RULE = FeeRule(D("0.00025"), D(5), D("0.00001"), D("0.0005"), D("0.00025"), D(5))
 
 
 class _FixedTimeEvidence(Evidence):
@@ -47,7 +47,7 @@ def _open_ledger(db: WorkbenchDatabase, now: datetime) -> tuple[WorkbenchLedger,
 
 
 def test_day_start_baseline_persists_across_intraday_reopen_and_isolates_units_and_cycles(tmp_path: Path) -> None:
-    assert SCHEMA_VERSION == 21
+    assert SCHEMA_VERSION == 22
     root = tmp_path / "wb"
     db = replace(WorkbenchDatabase.initialize(root), synchronous="OFF")
     now = datetime(2026, 11, 23, 10, 5, tzinfo=BJ)

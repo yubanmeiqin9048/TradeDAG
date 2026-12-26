@@ -1,9 +1,13 @@
 /**
- * 展示格式。Decimal 字段是后端十进制字符串：只做分组与补位，不转浮点；缺值显示“未知”而不是 0。
+ * 展示格式。Decimal 字段是后端十进制字符串：按显示用途分组、补位或舍入，不转浮点；缺值显示“未知”而不是 0。
  * 时间统一按北京时间展示。
  */
 
+import { isEtfSecurity } from "./graph";
+
 export const UNKNOWN = "未知";
+
+export type PriceSecurity = { market: string; code: string } | null | undefined;
 
 const TIME = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Shanghai",
@@ -51,7 +55,19 @@ export function decimal(value: string | null | undefined, places = 2): string {
 }
 
 export function yuan(value: string | null | undefined): string {
-  return decimal(value, 2);
+  return roundDecimal(value, 2);
+}
+
+export function pricePlaces(security?: PriceSecurity): 2 | 3 {
+  return isEtfSecurity(security) ? 3 : 2;
+}
+
+/**
+ * 按证券品种固定格式化价格：场内 ETF 固定 3 位小数（保留末尾 0，如 1.230），
+ * 普通 A 股及未指定证券固定 2 位小数（如 12.30），采用精确十进制 ROUND_HALF_UP。
+ */
+export function formatPrice(value: string | null | undefined, security?: PriceSecurity): string {
+  return roundDecimal(value, pricePlaces(security));
 }
 
 /**

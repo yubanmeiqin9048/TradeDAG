@@ -37,6 +37,9 @@ const EMPTY_FIELD_CATALOG: FieldCatalog = {
   security_rules: {
     sh_stock_prefixes: [],
     sz_stock_prefixes: [],
+    sh_etf_prefixes: [],
+    sh_etf_suffix: "0",
+    sz_etf_prefixes: [],
     sh_index_prefixes: [],
     sz_index_prefixes: [],
     reference_indices: [],

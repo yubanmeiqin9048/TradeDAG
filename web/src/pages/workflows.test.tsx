@@ -779,7 +779,7 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
       limit_price: "10",
       shares: 100,
       estimated_fee: "5",
-      fee_rule: { commission_rate: "0", minimum_commission: "5", transfer_fee_rate: "0", stamp_tax_rate: "0" },
+      fee_rule: { commission_rate: "0", minimum_commission: "5", transfer_fee_rate: "0", stamp_tax_rate: "0", etf_commission_rate: "0", etf_minimum_commission: "5" },
       rule: RULE,
       input_ids: [],
       generated_at: "2026-11-20T02:00:00Z",
@@ -794,6 +794,7 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
       source_node_ids: ["buy", "buy-merged"],
       source_actions: ["buy", "buy"],
       pricing_source_kind: "frozen",
+      same_day_sellable: false,
     },
   ];
   plans.push(
@@ -3007,7 +3008,7 @@ it("同轮实盘与模拟混合买入时在节点总览与抽屉明细分别显�
     limit_price: "10.00",
     shares: 200,
     estimated_fee: "5.00",
-    fee_rule: { commission_rate: "0", minimum_commission: "5", transfer_fee_rate: "0", stamp_tax_rate: "0" },
+    fee_rule: { commission_rate: "0", minimum_commission: "5", transfer_fee_rate: "0", stamp_tax_rate: "0", etf_commission_rate: "0", etf_minimum_commission: "5" },
     rule: RULE,
     input_ids: [],
     generated_at: NOW,
@@ -3022,6 +3023,7 @@ it("同轮实盘与模拟混合买入时在节点总览与抽屉明细分别显�
     source_node_ids: [buyNode.node_id],
     source_actions: ["buy"],
     pricing_source_kind: "frozen",
+    same_day_sellable: false,
   };
   const simPlan: Plan = {
     ...livePlan,

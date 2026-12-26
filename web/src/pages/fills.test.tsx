@@ -196,3 +196,47 @@ it("历史模拟周期深链按 cycle_id 过滤，并支持跨页保留所选环
     expect.any(AbortSignal),
   );
 });
+
+it("成交明细页对场内 ETF 成交价固定展示三位小数，普通股价格与金额费用保持两位小数", async () => {
+  window.location.hash = "#/fills";
+  vi.spyOn(api, "fillsList").mockResolvedValue({
+    items: [
+      {
+        ...LIVE_FILL,
+        fill_id: "fill-etf-01",
+        position: { unit_id: LIVE_UNIT.unit_id, security: { market: "SH", code: "510300", name: "沪深300ETF" } },
+        price: "1.23",
+        shares: 1000,
+        amount: "1230.00",
+        fee: "5",
+      },
+      {
+        ...LIVE_FILL,
+        fill_id: "fill-stock-01",
+        position: { unit_id: LIVE_UNIT.unit_id, security: { market: "SZ", code: "000001", name: "平安银行" } },
+        price: "12.300",
+        shares: 100,
+        amount: "1230.00",
+        fee: "5.00",
+      },
+    ],
+    total: 2,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "units").mockResolvedValue({ items: [LIVE_UNIT], total: 1, refreshed_at: NOW });
+  vi.spyOn(api, "workflows").mockResolvedValue({ items: [WF], total: 1, refreshed_at: NOW });
+  vi.spyOn(api, "status").mockResolvedValue([
+    { service: "terminal", state: "available", reason: null, checked_at: NOW },
+  ]);
+
+  renderApp();
+
+  const etfRow = await screen.findByRole("row", { name: /沪深300ETF/ });
+  expect(etfRow).toHaveTextContent("1.230");
+  expect(etfRow).toHaveTextContent("1,230.00");
+  expect(etfRow).toHaveTextContent("5.00");
+
+  const stockRow = screen.getByRole("row", { name: /平安银行/ });
+  expect(stockRow).toHaveTextContent("12.30");
+  expect(stockRow).not.toHaveTextContent("12.300");
+});

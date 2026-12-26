@@ -75,6 +75,8 @@ def _zero_fee_sim_unit(s, name: str, cash: str, *, max_holdings: int = 10) -> st
             "minimum_commission": "0",
             "transfer_fee_rate": "0",
             "stamp_tax_rate": "0",
+            "etf_commission_rate": "0",
+            "etf_minimum_commission": "0",
         },
     )
     return uid
@@ -330,6 +332,8 @@ def test_http_equal_weight_rebalance_scale_down_and_min_delta_and_shortage_skip(
                 "minimum_commission": "0",
                 "transfer_fee_rate": "0",
                 "stamp_tax_rate": "0",
+                "etf_commission_rate": "0",
+                "etf_minimum_commission": "0",
             },
         )
         unit_id = s.call("POST", "units", {"environment": "live", "name": "等权单元", "max_holdings": 5})["unit_id"]

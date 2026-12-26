@@ -1,5 +1,5 @@
 """
-沪深普通股票限价单的适用阶段、限价和单笔数量。缺证据不估价，不拆单。
+沪深普通股票与场内 ETF 限价单的适用阶段、限价和单笔数量。缺证据不估价，不拆单。
 """
 
 from collections.abc import Callable
@@ -7,7 +7,16 @@ from dataclasses import dataclass
 from datetime import datetime, time
 from decimal import ROUND_HALF_UP, Decimal
 
-from contracts.common import BEIJING, Problem, Rejected, Security, Side, market_for
+from contracts.common import (
+    BEIJING,
+    Problem,
+    Rejected,
+    Security,
+    Side,
+    is_etf_security,
+    is_ordinary_stock,
+    price_tick,
+)
 from contracts.data import Quote, SecurityFacts, Stamp, continuous_session_start
 from contracts.execution import Plan
 from contracts.workflows import BOOK_PRICING_MODES, PricingOffsetMode, PricingSourceKind, ShortagePolicy, TradeRule
@@ -100,16 +109,19 @@ def cancel_rejection_reason(now: datetime) -> str:
 
 def quantity_rule(security: Security) -> tuple[int, int, int]:
     """
-    返回普通股限价单的最低股数、增量及含端点单笔上限。
+    返回标的范围证券限价单的最低申报数量、递增步长及含端点单笔上限。
+    全部场内 ETF（含 588/589 科创板 ETF）统一执行 100 份起、100 份步长、单笔上限 1,000,000 份。
     """
-    code = security.code
-    if market_for(code) == security.market:
+    if is_etf_security(security):
+        return 100, 100, 1_000_000
+    if is_ordinary_stock(security):
+        code = security.code
         if code.startswith("688"):
             return 200, 1, 100_000
         if code.startswith(("300", "301")):
             return 100, 100, 300_000
         return 100, 100, 1_000_000
-    raise Rejected(Problem("unsupported", "证券不属于支持的沪深普通股票"))
+    raise Rejected(Problem("unsupported", "证券不属于支持的沪深普通股票或场内 ETF"))
 
 
 def buy_quantity(budget: Decimal, price: Decimal, security: Security, fee: Callable[[Decimal], Decimal]) -> int:
@@ -242,8 +254,22 @@ def resolve_sell_shares(
     return 0, "无合法可申报数量", None
 
 
-def _valid(value: Decimal | None) -> bool:
-    return value is not None and value.is_finite() and value > 0 and value % CENT == 0
+def allows_same_day_sale(security: Security, facts: SecurityFacts) -> bool:
+    """
+    场内 ETF 仅在行情明确确认支持当日回转时允许当日卖出。
+    """
+    return is_etf_security(security) and facts.t_plus_zero is True
+
+
+def fill_amount_in_yuan(price: Decimal, shares: int) -> Decimal:
+    """
+    单笔成交按价格乘以成交数量后四舍五入至分。
+    """
+    return (price * shares).quantize(CENT, ROUND_HALF_UP)
+
+
+def _valid(value: Decimal | None, tick: Decimal) -> bool:
+    return value is not None and value.is_finite() and value > 0 and value % tick == 0
 
 
 def _stamp_current(stamp: Stamp, now: datetime, *, realtime: bool) -> bool:
@@ -263,15 +289,23 @@ def _require_market_status(security: Security, quote: Quote, facts: SecurityFact
         raise Rejected(Problem("expired", "证券状态依据已过期或非当日数据"))
     if not _stamp_current(quote.stamp, now, realtime=False):
         raise Rejected(Problem("expired", "当日行情依据非当日数据或时点无效"))
-    if facts.ordinary_a_share is False:
-        raise Rejected(Problem("unsupported", "证券不属于支持的沪深普通股票"))
-    if facts.ordinary_a_share is None:
-        raise Rejected(Problem("missing_input", "缺少证券分类依据，无法确认普通 A 股身份"))
+    if is_etf_security(security):
+        if facts.exchange_traded_etf is False or facts.ordinary_a_share is True:
+            raise Rejected(Problem("unsupported", "证券不属于支持的沪深场内 ETF"))
+        if facts.exchange_traded_etf is None:
+            raise Rejected(Problem("missing_input", "缺少证券分类依据，无法确认场内 ETF 身份"))
+    elif is_ordinary_stock(security):
+        if facts.ordinary_a_share is False or facts.exchange_traded_etf is True:
+            raise Rejected(Problem("unsupported", "证券不属于支持的沪深普通股票"))
+        if facts.ordinary_a_share is None:
+            raise Rejected(Problem("missing_input", "缺少证券分类依据，无法确认普通 A 股身份"))
+    else:
+        raise Rejected(Problem("unsupported", "证券不属于支持的沪深普通股票或场内 ETF"))
     if facts.suspended is True:
         raise Rejected(Problem("blocked", "证券处于停牌状态"))
     if facts.suspended is None:
         raise Rejected(Problem("missing_input", "缺少证券停牌状态依据"))
-    if facts.st is None:
+    if is_ordinary_stock(security) and facts.st is None:
         raise Rejected(Problem("missing_input", "缺少证券风险警示（ST）状态依据"))
 
 
@@ -280,6 +314,7 @@ def _apply_offset(
     offset_mode: PricingOffsetMode,
     offset_value: Decimal,
     *,
+    tick: Decimal,
     require_exact_tick: bool,
 ) -> Decimal | None:
     if base is None or not base.is_finite() or base <= 0 or not offset_value.is_finite():
@@ -287,25 +322,25 @@ def _apply_offset(
     if offset_mode == "none":
         if offset_value != 0:
             return None
-        if _valid(base):
+        if _valid(base, tick):
             return base
-        return None if require_exact_tick else base.quantize(CENT, ROUND_HALF_UP)
+        return None if require_exact_tick else base.quantize(tick, ROUND_HALF_UP)
     if offset_mode == "amount":
-        return (base + offset_value).quantize(CENT, ROUND_HALF_UP)
+        return (base + offset_value).quantize(tick, ROUND_HALF_UP)
     if offset_value <= Decimal(-1):
         return None
-    return (base * (Decimal(1) + offset_value)).quantize(CENT, ROUND_HALF_UP)
+    return (base * (Decimal(1) + offset_value)).quantize(tick, ROUND_HALF_UP)
 
 
-def _check_limit_bounds(price: Decimal | None, quote: Quote, *, message: str) -> Decimal:
+def _check_limit_bounds(price: Decimal | None, quote: Quote, *, tick: Decimal, message: str) -> Decimal:
     lo, hi = quote.lower_limit, quote.upper_limit
     if (
         price is None
-        or not _valid(price)
+        or not _valid(price, tick)
         or lo is None
         or hi is None
-        or not _valid(lo)
-        or not _valid(hi)
+        or not _valid(lo, tick)
+        or not _valid(hi, tick)
         or not lo <= price <= hi
     ):
         raise Rejected(Problem("invalid", message))
@@ -383,13 +418,15 @@ def price_at(
     else:
         base = getattr(quote, pricing.mode)
 
+    tick = price_tick(security)
     price = _apply_offset(
         base,
         pricing.offset_mode,
         pricing.offset_value,
+        tick=tick,
         require_exact_tick=require_exact_tick,
     )
-    checked = _check_limit_bounds(price, quote, message="无有效的当日价格依据、价格步长或涨跌停边界")
+    checked = _check_limit_bounds(price, quote, tick=tick, message="无有效的当日价格依据、价格步长或涨跌停边界")
     return PriceResolution(checked, tuple(ids), source_kind, observed_at)
 
 
@@ -404,7 +441,9 @@ def verify_plan_submission_price(
     提交前复核固定计划限价合法性；人工确认保留固定限价不因盘口波动失效，自动提交额外核验实时定价依据时效。
     """
     _require_market_status(security, quote, facts, now)
-    _check_limit_bounds(plan.limit_price, quote, message="原计划限价超出当日涨跌停或价格单位无效")
+    _check_limit_bounds(
+        plan.limit_price, quote, tick=price_tick(security), message="原计划限价超出当日涨跌停或价格单位无效"
+    )
     if plan.rule.confirmation != "auto" or plan.pricing_source_kind != "realtime":
         return
     basis_at = plan.pricing_observed_at or plan.generated_at

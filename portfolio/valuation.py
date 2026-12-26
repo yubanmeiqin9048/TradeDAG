@@ -14,10 +14,10 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Literal
 
 from contracts.cache import LruCache, SingleFlight
-from contracts.common import BEIJING, PositionKey, Rejected, Security
+from contracts.common import BEIJING, PositionKey, Rejected, Security, is_etf_security
 from contracts.data import Quote
 from contracts.execution import ExecutionFunnelRaw
-from contracts.ledger import Lot, TradingEnvironment, Unit
+from contracts.ledger import Lot, TradingEnvironment, Unit, lot_is_sellable
 from contracts.workbench import (
     OverviewAttributionDimension,
     OverviewAttributionRow,
@@ -98,8 +98,14 @@ type AttributionSortKey = Literal["total_pnl", "realized_pnl", "win_rate", "trad
 
 def classify_board(security: Security) -> tuple[str, str, str]:
     """
-    依据沪深普通 A 股代码规则返回 `(板块键, 板块中文名, 涨跌幅说明)`。
+    依据沪深普通 A 股与场内 ETF 代码规则返回 `(板块键, 板块中文名, 涨跌幅说明)`。
     """
+    if is_etf_security(security):
+        if security.market == "SH" and security.code.startswith(("588", "589")):
+            return "star_etf", "科创 ETF", "±20% 涨跌幅"
+        if security.market == "SH":
+            return "sh_etf", "沪市 ETF", "±10% 涨跌幅"
+        return "sz_etf", "深市 ETF", "±10%/±20% 涨跌幅"
     if security.market == "SH" and security.code.startswith("688"):
         return "star", "科创板", "±20% 涨跌幅"
     if security.market == "SZ" and security.code.startswith("30"):
@@ -142,9 +148,13 @@ class _BuyLotReplay:
     remaining_shares: int
     remaining_amount: Decimal
     remaining_fee: Decimal
+    same_day_sellable: bool = False
     sold_shares: int = 0
     sold_realized_pnl: Decimal = _ZERO
     last_sold_date: date | None = None
+
+    def is_sellable_on(self, as_of: date, *, allow_same_day_etf: bool = False) -> bool:
+        return lot_is_sellable(self.security, self.bought_date, as_of, self.same_day_sellable or allow_same_day_etf)
 
 
 @dataclass(frozen=True)
@@ -481,6 +491,7 @@ def _replay_fifo(
                 remaining_shares=posting.shares,
                 remaining_amount=posting.amount,
                 remaining_fee=posting.fee,
+                same_day_sellable=posting.same_day_sellable,
             )
             all_buys.append(replay)
             open_buys_by_key[key].append(replay)
@@ -488,7 +499,13 @@ def _replay_fifo(
 
         net_proceeds = posting.amount - posting.fee
         realized_pnl = net_proceeds - posting.cost_removed
-        eligible = [b for b in open_buys_by_key[key] if b.remaining_shares > 0 and b.bought_date < posting.trading_date]
+        eligible = [
+            b
+            for b in open_buys_by_key[key]
+            if b.remaining_shares > 0
+            and b.is_sellable_on(posting.trading_date, allow_same_day_etf=posting.environment == "live")
+        ]
+        eligible.sort(key=lambda b: b.bought_date)
         earliest_buy: date | None = None
         buy_wf_id: str | None = None
         buy_wf_name: str | None = None
@@ -1140,7 +1157,7 @@ def _value_open_positions(
         board_open_positions[board_key] += 1
 
         total_shares = sum(item.remaining_shares for item in sec_lots)
-        mature_shares = sum(item.remaining_shares for item in sec_lots if item.trading_date < snapshot.today)
+        mature_shares = sum(item.remaining_shares for item in sec_lots if item.is_sellable_on(snapshot.today))
         reserved_sell = snapshot.sell_reserved_by_pos.get(PositionKey(uid, sec), 0)
         sellable_shares = max(0, mature_shares - reserved_sell)
         cost_qty = sum((item.remaining_amount + item.remaining_fee for item in sec_lots), _ZERO)

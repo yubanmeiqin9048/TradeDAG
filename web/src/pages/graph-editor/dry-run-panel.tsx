@@ -16,7 +16,7 @@ import { Badge } from "@/components/ui/badge";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { beijingDateTime } from "@/lib/format";
+import { beijingDateTime, formatPrice, yuan } from "@/lib/format";
 import { RESULT_STATUS, type Tone } from "@/lib/labels";
 import { ROUTE_INCOMPUTABLE_PORT_ID, findPort, type DraftNode, type Graph } from "@/lib/graph";
 import { cn } from "@/lib/utils";
@@ -745,10 +745,10 @@ export function DryRunResultDrawer({
                     p.side === "buy" ? "text-buy-fg" : "text-sell-fg",
                   )}
                 >
-                  {p.side === "buy" ? "买入" : "卖出"} {p.shares} 股 @ {p.limit_price}
+                  {p.side === "buy" ? "买入" : "卖出"} {p.shares} 股 @ {formatPrice(p.limit_price, p.position.security)}
                 </span>
                 <span className="font-mono text-2xs text-faint tabular-nums">
-                  预估费 {p.estimated_fee} 元
+                  预估费 {yuan(p.estimated_fee)} 元
                 </span>
                 <span className="text-2xs text-muted-foreground">
                   {unitNameById.get(p.position.unit_id) ?? `单元 ${p.position.unit_id}`}

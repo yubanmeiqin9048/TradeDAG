@@ -17,7 +17,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
 import { useAction } from "@/hooks/use-command";
-import { UNKNOWN, beijingDateTime, beijingTime, decimal, secondsLeft, shares, shortId, yuan } from "@/lib/format";
+import { UNKNOWN, beijingDateTime, beijingTime, formatPrice, secondsLeft, shares, shortId, yuan } from "@/lib/format";
 import {
   ENVIRONMENT_LABEL,
   ENVIRONMENT_TRADE_LABEL,
@@ -183,7 +183,7 @@ export function PlanDetail({
         <p className="mt-0.5 text-2xs text-faint">依据于 {beijingDateTime(plan.generated_at)} 固定</p>
 
         <div className="mt-3.5 grid grid-cols-3 rounded-lg border border-border-soft bg-inset px-3 py-2.5 [&>div+div]:border-l [&>div+div]:border-border-soft [&>div+div]:pl-3">
-          <Stat label="限价" value={decimal(plan.limit_price)} unit="元/股" />
+          <Stat label="限价" value={formatPrice(plan.limit_price, plan.position.security)} unit="元/股" />
           <Stat label="数量" value={shares(plan.shares)} unit="股" />
           <Stat label="预估费用" value={yuan(plan.estimated_fee)} unit="元" />
         </div>
@@ -403,7 +403,7 @@ export function PlanDetail({
                 <span>· {securityLabel}</span>
               </div>
               <div className="mt-1 font-mono text-muted-foreground">
-                限价 {decimal(plan.limit_price)} 元 × {shares(plan.shares)} 股 · 预估费用 {yuan(plan.estimated_fee)} 元
+                限价 {formatPrice(plan.limit_price, plan.position.security)} 元 × {shares(plan.shares)} 股 · 预估费用 {yuan(plan.estimated_fee)} 元
               </div>
             </div>
             <Button
@@ -492,7 +492,7 @@ export function PlanDetail({
             </dd>
             <dt className="text-faint">数量与限价</dt>
             <dd className="font-mono font-medium text-foreground">
-              {shares(plan.shares)} 股 · {decimal(plan.limit_price)} 元/股
+              {shares(plan.shares)} 股 · {formatPrice(plan.limit_price, plan.position.security)} 元/股
             </dd>
             <dt className="text-faint">预估费用</dt>
             <dd className="font-mono text-body">{yuan(plan.estimated_fee)} 元</dd>

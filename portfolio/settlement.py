@@ -6,7 +6,7 @@ from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from uuid import uuid4
 
-from contracts.common import PositionKey, Problem, Rejected, Side
+from contracts.common import PositionKey, Problem, Rejected, Security, Side, is_etf_security
 from contracts.data import MarketData
 from contracts.execution import Fill, Plan
 from contracts.formulas import PositionContext
@@ -56,8 +56,8 @@ class Settlement(Book):
             shares=pre_fill_shares,
         )
         total = previous_amount + fill.amount
-        total_fee = self.cumulative_fee(plan.fee_rule, plan.side, total)
-        fee = total_fee - self.cumulative_fee(plan.fee_rule, plan.side, previous_amount)
+        total_fee = self.cumulative_fee(plan.fee_rule, plan.side, total, pos.security)
+        fee = total_fee - self.cumulative_fee(plan.fee_rule, plan.side, previous_amount, pos.security)
         cash = self.store.get_unit_cash(tx, pos.unit_id)
         removed = reserved = ZERO
         reserved_shares = 0
@@ -65,11 +65,26 @@ class Settlement(Book):
         lot_consumptions: tuple[LotConsumption, ...] = ()
         if plan.side == "buy":
             cash -= fill.amount + fee
-            new_lot = Lot(uuid4().hex, pos, fill.trading_date, fill.shares, fill.amount, fee, fill.fill_id)
+            new_lot = Lot(
+                uuid4().hex,
+                pos,
+                fill.trading_date,
+                fill.shares,
+                fill.amount,
+                fee,
+                fill.fill_id,
+                same_day_sellable=(is_etf_security(pos.security) and plan.same_day_sellable),
+            )
             rest = plan.limit_price * remaining
-            reserved = rest + self.cumulative_fee(plan.fee_rule, "buy", total + rest) - total_fee
+            reserved = rest + self.cumulative_fee(plan.fee_rule, "buy", total + rest, pos.security) - total_fee
         else:
-            removed, lot_consumptions = self._plan_lot_consumptions(tx, pos, fill.shares, fill.trading_date)
+            removed, lot_consumptions = self._plan_lot_consumptions(
+                tx,
+                pos,
+                fill.shares,
+                fill.trading_date,
+                allow_same_day_etf=plan.environment == "live",
+            )
             cash += fill.amount - fee
             reserved_shares = remaining
         self.store.record_fill_settlement(
@@ -87,10 +102,18 @@ class Settlement(Book):
         )
 
     def _plan_lot_consumptions(
-        self, tx: ReadTx, position: PositionKey, shares: int, sold_on: date
+        self,
+        tx: ReadTx,
+        position: PositionKey,
+        shares: int,
+        sold_on: date,
+        *,
+        allow_same_day_etf: bool = False,
     ) -> tuple[Decimal, tuple[LotConsumption, ...]]:
         eligible = [
-            lot for lot in self.lots(tx, (position.unit_id,)) if lot.position == position and lot.trading_date < sold_on
+            lot
+            for lot in self.lots(tx, (position.unit_id,))
+            if lot.position == position and lot.is_sellable_on(sold_on, allow_same_day_etf=allow_same_day_etf)
         ]
         if sum(lot.remaining_shares for lot in eligible) < shares:
             raise Rejected(Problem("insufficient_evidence", "成交日原单元没有足够可卖批次"))
@@ -132,13 +155,17 @@ class Settlement(Book):
             (last / cost - 1) if last is not None else None,
         )
 
-    def cumulative_fee(self, rule: FeeRule, side: Side, amount: Decimal) -> Decimal:
+    def cumulative_fee(self, rule: FeeRule, side: Side, amount: Decimal, security: Security) -> Decimal:
         """
         零成交不收费；按原单累计成交金额计算，佣金取最低值，各费用项分别四舍五入到分。
+        场内 ETF 固定免征印花税与过户费并采用独立 ETF 佣金费率与最低佣金；普通股票维持四项计费。
         规则写入时已校验非负，金额来自已校验的成交或计划，这里只做计算。
         """
         if not amount:
             return ZERO
+        if is_etf_security(security):
+            commission = max(rule.etf_minimum_commission, amount * rule.etf_commission_rate)
+            return commission.quantize(CENT, rounding=ROUND_HALF_UP)
         commission = max(rule.minimum_commission, amount * rule.commission_rate)
         transfer_fee = amount * rule.transfer_fee_rate
         stamp_tax = amount * rule.stamp_tax_rate if side == "sell" else ZERO

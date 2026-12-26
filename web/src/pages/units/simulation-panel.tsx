@@ -71,7 +71,7 @@ function formatRatePercent(raw: string): string {
 }
 
 function formatFeeSummary(rule: FeeRule): string {
-  return `佣金 ${formatRatePercent(rule.commission_rate)}（最低 ${yuan(rule.minimum_commission)} 元）· 过户 ${formatRatePercent(rule.transfer_fee_rate)} · 印花 ${formatRatePercent(rule.stamp_tax_rate)}`;
+  return `佣金 ${formatRatePercent(rule.commission_rate)}（最低 ${yuan(rule.minimum_commission)} 元）· 过户 ${formatRatePercent(rule.transfer_fee_rate)} · 印花 ${formatRatePercent(rule.stamp_tax_rate)} · ETF 佣金 ${formatRatePercent(rule.etf_commission_rate)}（最低 ${yuan(rule.etf_minimum_commission)} 元，免过户与印花税）`;
 }
 
 export function SimulationPanel({

@@ -22,7 +22,7 @@ from app.host import open_workbench
 from app.plugin_api import ConfigValue, PluginContext
 from app.plugin_api.terminal import AccountEvidence, StopSignal
 from contracts.execution import Fill, OrderEvidence
-from contracts.runtime import ReadTx
+from contracts.runtime import ReadTx, WriteTx
 from storage.execution import ExecutionStore
 from tests.terminal_fake import OfflinePlugin, fill_fact, offline_descriptor, order_fact, position_fact
 from tests.test_trading_journeys import BASE, Scene, _wait_sse_topics, source, trade
@@ -344,7 +344,7 @@ def test_plan_resources_and_unassigned_share_single_read_snapshot_under_concurre
         unassigned_tx_ids: dict[str, int] = {}
         ua_entered = Event()
         ua_writer_mutated = Event()
-        ua_allow_finish = Event()
+        ua_writer_ready = Event()
 
         orig_saved_resources = account.saved_resources
         orig_ledger_units = ledger.units
@@ -358,10 +358,12 @@ def test_plan_resources_and_unassigned_share_single_read_snapshot_under_concurre
             if not unit_ids and not ua_entered.is_set():
                 unassigned_tx_ids["ledger"] = id(tx)
                 ua_entered.set()
-                assert ua_allow_finish.wait(timeout=3)
+                assert ua_writer_mutated.wait(timeout=3)
             return orig_ledger_units(tx, unit_ids)
 
-        def traced_store_return_cash(tx, uid: str, new_unit_cash: Decimal, returned_amount: Decimal):
+        def traced_store_return_cash(tx: WriteTx, uid: str, new_unit_cash: Decimal, returned_amount: Decimal) -> None:
+            ua_writer_ready.set()
+            assert ua_entered.wait(timeout=3)
             orig_store_return_cash(tx, uid, new_unit_cash, returned_amount)
             ua_writer_mutated.set()
 
@@ -370,11 +372,9 @@ def test_plan_resources_and_unassigned_share_single_read_snapshot_under_concurre
         ledger.store.return_unit_cash = traced_store_return_cash
         try:
             with ThreadPoolExecutor(max_workers=2) as pool:
-                ua_reader = pool.submit(s.call, "GET", "account/unassigned")
-                assert ua_entered.wait(timeout=3)
                 ua_writer = pool.submit(s.call, "POST", f"units/{unit}/return-cash", {"amount": "500"})
-                assert ua_writer_mutated.wait(timeout=3)
-                ua_allow_finish.set()
+                assert ua_writer_ready.wait(timeout=3)
+                ua_reader = pool.submit(s.call, "GET", "account/unassigned")
                 ua_before = ua_reader.result(timeout=5)
                 updated_unit = ua_writer.result(timeout=5)
         finally:

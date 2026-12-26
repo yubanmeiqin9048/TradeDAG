@@ -6,7 +6,16 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Literal, cast
 
-from contracts.common import BEIJING, Clock, PositionKey, Problem, Rejected, Security, Subject, is_market_reference
+from contracts.common import (
+    BEIJING,
+    Clock,
+    PositionKey,
+    Problem,
+    Rejected,
+    Security,
+    Subject,
+    is_market_reference,
+)
 from contracts.data import MarketData, Stamp
 from contracts.formulas import (
     Definition,
@@ -34,6 +43,7 @@ from contracts.workflows import (
     TakeNode,
     WatchlistNode,
 )
+from factors.engine import resolve_etf_quote
 from factors.service import FormulaService
 from factors.validation import compile_expression, select, validate_definition
 from scheduler.calculation import (
@@ -360,6 +370,11 @@ def _collect_item_inputs(
             for spec in MARKET_FIELDS_BY_NAME.values():
                 if spec.quote_field is None:
                     continue
+                if spec.quote_field in ("iopv", "premium_rate"):
+                    value = resolve_etf_quote(sec, spec.quote_field, raw_q)
+                    if not isinstance(value, Problem):
+                        snapshot[f"{prefix}{spec.label}"] = value
+                    continue
                 v = getattr(raw_q, spec.quote_field, None)
                 if v is not None:
                     snapshot[f"{prefix}{spec.label}"] = float(v / 100) if spec.quote_field == "change_pct" else float(v)
@@ -479,6 +494,9 @@ def _run_batch_trial_pinned(
                 evidence=evidence,
             )
         elif securities or positions:
+            for sec in securities:
+                if not is_market_reference(sec):
+                    raise Rejected(Problem("unsupported", "不支持该证券市场或品种。", subject=sec))
             sec_members = tuple(
                 Member(sec, (), {}, (), None, None, None, None).with_name(sec.name or market.cached_name(sec))
                 for sec in securities

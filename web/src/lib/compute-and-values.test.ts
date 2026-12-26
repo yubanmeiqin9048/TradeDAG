@@ -7,7 +7,9 @@ import {
   defaultComputedField,
   defaultConfig,
   expressionOperand,
+  isEtfSecurity,
   isMarketReferenceCode,
+  marketForCode,
   nodePorts,
 } from "./graph";
 import {
@@ -55,10 +57,29 @@ describe("Ticket #270 命名计算与统一值来源纯逻辑", () => {
     expect(summary).toBe("计算 2 项：五日均线、超额涨幅");
   });
 
-  it("支持指数参考证券校验且参考指数列表由后端 field-catalog 下发", () => {
+  it("支持场内 ETF 与指数参考证券校验且规则目录由后端 field-catalog 下发", () => {
+    expect(marketForCode("510300")).toBe("SH");
+    expect(marketForCode("588000")).toBe("SH");
+    expect(marketForCode("551000")).toBe("SH");
+    expect(marketForCode("158001")).toBe("SZ");
+    expect(marketForCode("159915")).toBe("SZ");
+    expect(marketForCode("510301")).toBeUndefined();
+    expect(marketForCode("588002")).toBeUndefined();
+    expect(marketForCode("508000")).toBeUndefined();
+    expect(marketForCode("160105")).toBeUndefined();
+    expect(marketForCode("430047")).toBeUndefined();
+
+    expect(isEtfSecurity({ market: "SH", code: "510300" })).toBe(true);
+    expect(isEtfSecurity({ market: "SZ", code: "510300" })).toBe(false);
+    expect(isEtfSecurity({ market: "SZ", code: "158001" })).toBe(true);
+    expect(isEtfSecurity({ market: "SH", code: "600519" })).toBe(false);
+
     expect(isMarketReferenceCode("SH", "000300")).toBe(true);
     expect(isMarketReferenceCode("SZ", "399006")).toBe(true);
-    expect(isMarketReferenceCode("SH", "510300")).toBe(false);
+    expect(isMarketReferenceCode("SH", "510300")).toBe(true);
+    expect(isMarketReferenceCode("SZ", "159915")).toBe(true);
+    expect(isMarketReferenceCode("SH", "510301")).toBe(false);
+    expect(isMarketReferenceCode("SH", "508000")).toBe(false);
     const indices = getReferenceIndices();
     for (const idx of indices) {
       expect(isMarketReferenceCode(idx.market, idx.code)).toBe(true);

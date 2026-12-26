@@ -772,3 +772,114 @@ it("试算与引用卡片按公式依赖自适应：无 K 线公式隐藏周期�
   );
   expect(await screen.findByText("上榜次数 · 已收盘日线")).toBeInTheDocument();
 });
+
+it("试算面板支持场内 ETF 单股与股基混排集合输入并拦截范围外代码", async () => {
+  const closeDef = makeDef({
+    formula_id: "f-close",
+    name: "收盘价",
+    text: "价:C;",
+    parameters: [],
+    outputs: [{ name: "价", kind: "number" }],
+    archived: false,
+  });
+  vi.spyOn(api, "formulas").mockResolvedValue(page([closeDef]));
+  vi.spyOn(api, "presets").mockResolvedValue(page([]));
+  vi.spyOn(api, "references").mockResolvedValue(page([]));
+  vi.spyOn(api, "workflows").mockResolvedValue(page([]));
+  vi.spyOn(api, "validateFormula").mockResolvedValue({ valid: true, input_requirement: KLINE_REQ });
+  const trialSpy = vi.spyOn(api, "trialFormulaBatch").mockResolvedValue({
+    evaluated_at: NOW,
+    reference_security: null,
+    total: 1,
+    succeeded: 1,
+    not_computable: 0,
+    items: [
+      {
+        subject: { market: "SZ", code: "159915", name: "创业板ETF" },
+        security_name: "创业板ETF",
+        status: "ok",
+        inputs: { 收盘价: 2.135 },
+        outputs: { 价: 2.135 },
+        matched: null,
+        problem: null,
+      },
+    ],
+    stamps: [],
+  });
+
+  render(<FormulasPage />);
+  expect(await screen.findByDisplayValue("收盘价")).toBeInTheDocument();
+
+  const codeInput = screen.getByLabelText("试算证券代码");
+  fireEvent.change(codeInput, { target: { value: "510301" } });
+  expect(screen.getByRole("button", { name: "试算" })).toBeDisabled();
+
+  fireEvent.change(codeInput, { target: { value: "159915" } });
+  expect(screen.getByRole("button", { name: "试算" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "试算" }));
+  await waitFor(() =>
+    expect(trialSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mode: "security",
+        security: { market: "SZ", code: "159915" },
+      }),
+    ),
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "批量集合" }));
+  const listInput = screen.getByLabelText("批量试算证券列表");
+  fireEvent.change(listInput, { target: { value: "600519, 510300, 159915, SH.000300" } });
+  fireEvent.click(screen.getByRole("button", { name: "试算" }));
+  await waitFor(() =>
+    expect(trialSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        mode: "collection",
+        securities: [
+          { market: "SH", code: "600519" },
+          { market: "SH", code: "510300" },
+          { market: "SZ", code: "159915" },
+          { market: "SH", code: "000300" },
+        ],
+      }),
+    ),
+  );
+});
+
+it("语法速查支持浏览、按关键词检索并插入 IOPV、折溢价率与是否场内ETF", async () => {
+  const etfDef = makeDef({
+    formula_id: "f-etf-edit",
+    name: "ETF筛选",
+    text: "结果:",
+    parameters: [],
+    outputs: [{ name: "结果", kind: "signal" }],
+    archived: false,
+  });
+  vi.spyOn(api, "formulas").mockResolvedValue(page([etfDef]));
+  vi.spyOn(api, "presets").mockResolvedValue(page([]));
+  vi.spyOn(api, "references").mockResolvedValue(page([]));
+  vi.spyOn(api, "workflows").mockResolvedValue(page([]));
+  vi.spyOn(api, "validateFormula").mockResolvedValue({ valid: true, input_requirement: KLINE_REQ });
+
+  render(<FormulasPage />);
+  expect(await screen.findByDisplayValue("ETF筛选")).toBeInTheDocument();
+
+  const editor = (await screen.findByRole("textbox", { name: "公式文本" })) as HTMLTextAreaElement;
+  editor.setSelectionRange(editor.value.length, editor.value.length);
+
+  fireEvent.click(screen.getByRole("button", { name: "语法速查" }));
+  fireEvent.click(await screen.findByRole("tab", { name: /字段/ }));
+
+  const search = screen.getByLabelText("搜索语法速查");
+  fireEvent.change(search, { target: { value: "折价率" } });
+  const premBtn = await screen.findByRole("button", { name: "插入 折溢价率" });
+  expect(premBtn).toBeInTheDocument();
+
+  fireEvent.change(search, { target: { value: "参考净值" } });
+  expect(await screen.findByRole("button", { name: "插入 IOPV" })).toBeInTheDocument();
+
+  fireEvent.change(search, { target: { value: "场内ETF" } });
+  const isEtfBtn = await screen.findByRole("button", { name: "插入 是否场内ETF" });
+  fireEvent.click(isEtfBtn);
+
+  expect(editor.value).toContain("是否场内ETF");
+});

@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 
 import { renderApp } from "@/test/router";
 import {
@@ -519,6 +519,10 @@ const EMPTY_OVERVIEW: WorkbenchOverview = {
   },
 };
 
+beforeAll(async () => {
+  await Promise.all([import("@/pages/overview"), import("@/pages/plans")]);
+});
+
 afterEach(() => {
   cleanup();
   toast.clear();
@@ -725,6 +729,8 @@ it("点击顶部脉搏胶囊可直达对应业务页并显示返回总览条，�
       minimum_commission: "5",
       transfer_fee_rate: "0.00001",
       stamp_tax_rate: "0.0005",
+      etf_commission_rate: "0.00025",
+      etf_minimum_commission: "5",
     },
     input_ids: ["input-1"],
     generated_at: NOW,
@@ -749,6 +755,7 @@ it("点击顶部脉搏胶囊可直达对应业务页并显示返回总览条，�
     delta_shares: 100,
     source_node_ids: ["buy-1"],
     source_actions: ["buy"],
+    same_day_sellable: false,
   };
   const unknownOrder: Order = {
     order_id: "ord-u1",
@@ -885,7 +892,7 @@ it("点击顶部脉搏胶囊可直达对应业务页并显示返回总览条，�
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
   fireEvent.click(screen.getByRole("link", { name: /待确认/ }));
-  expect(await screen.findByRole("button", { name: /待确认.*1/ })).toHaveAttribute("aria-pressed", "true");
+  expect(await screen.findByRole("button", { name: /待确认.*1/, pressed: true })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: /返回 总览/ })).toBeInTheDocument();
 });
 
@@ -969,4 +976,110 @@ it("交易单元下拉筛选使用环境专属标识点且部分卖出记录呈�
   expect(simDot).not.toBeNull();
   expect(simDot?.className).toContain("border-sim");
   expect(simDot?.className).not.toContain("bg-warn");
+});
+
+it("总览持仓与买入记录按品种展示场内 ETF 三位小数现价并独立呈现 ETF 市场板块归因", async () => {
+  window.location.hash = "";
+  vi.spyOn(api, "status").mockResolvedValue(HEALTHY_STATUS);
+  vi.spyOn(api, "plans").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "overview").mockResolvedValue({
+    ...ANALYTICS_OVERVIEW,
+    detail_totals: {
+      ...ANALYTICS_OVERVIEW.detail_totals,
+      open_positions: 3,
+      buy_records: 2,
+      boards: 4,
+    },
+  });
+  vi.spyOn(api, "overviewBuys").mockResolvedValue({
+    items: [
+      {
+        ...BUY_RECORDS[0],
+        fill_id: "fill-etf-buy",
+        security: { market: "SZ", code: "159915", name: "创业板ETF" },
+        board: "深市 ETF",
+        last_price: "2.34",
+        avg_buy_price: "2.310",
+        status: "open",
+      },
+      {
+        ...BUY_RECORDS[0],
+        fill_id: "fill-stock-buy",
+        security: { market: "SZ", code: "000001", name: "平安银行" },
+        board: "深市主板",
+        last_price: "10.500",
+        status: "open",
+      },
+    ],
+    total: 2,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "overviewPositions").mockResolvedValue({
+    items: [
+      {
+        ...OPEN_POSITIONS[0],
+        security: { market: "SH", code: "510300", name: "沪深300ETF" },
+        board: "沪市 ETF",
+        last_price: "1.23",
+        previous_close: "1.21",
+        market_value: "1230.00",
+      },
+      {
+        ...OPEN_POSITIONS[0],
+        security: { market: "SH", code: "588000", name: "科创50ETF" },
+        board: "科创 ETF",
+        last_price: "0.9500",
+        previous_close: "0.9400",
+        market_value: "950.00",
+      },
+      {
+        ...OPEN_POSITIONS[0],
+        security: { market: "SZ", code: "000001", name: "平安银行" },
+        board: "深市主板",
+        last_price: "10.500",
+        previous_close: "10.200",
+        market_value: "10500.00",
+      },
+    ],
+    total: 3,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "overviewAttributions").mockImplementation(async (params) => {
+    if (params?.dimension === "board") {
+      return {
+        items: [
+          { ...BOARD_ATTRIBUTIONS[0], key: "sh_etf", label: "沪市 ETF", sublabel: "±10% 涨跌幅" },
+          { ...BOARD_ATTRIBUTIONS[0], key: "star_etf", label: "科创 ETF", sublabel: "±20% 涨跌幅" },
+          { ...BOARD_ATTRIBUTIONS[0], key: "sz_etf", label: "深市 ETF", sublabel: "±10%/±20% 涨跌幅" },
+          { ...BOARD_ATTRIBUTIONS[0], key: "sz_main", label: "深市主板", sublabel: "±10% 涨跌幅" },
+        ],
+        total: 4,
+        refreshed_at: NOW,
+      };
+    }
+    return { items: [], total: 0, refreshed_at: NOW };
+  });
+
+  renderApp();
+
+  const detailSection = await screen.findByRole("region", { name: "交易收益明细分析" });
+  expect(await within(detailSection).findByText("2.340")).toBeInTheDocument();
+  expect(within(detailSection).getByText("10.50")).toBeInTheDocument();
+  expect(within(detailSection).queryByText("10.500")).not.toBeInTheDocument();
+
+  fireEvent.click(within(detailSection).getByRole("tab", { name: /当前持仓/ }));
+  expect(await within(detailSection).findByText("1.230")).toBeInTheDocument();
+  expect(within(detailSection).getByText("0.950")).toBeInTheDocument();
+  expect(within(detailSection).getByText("10.50")).toBeInTheDocument();
+  expect(within(detailSection).getByText("1,230.00")).toBeInTheDocument();
+  expect(within(detailSection).getByText("沪市 ETF")).toBeInTheDocument();
+  expect(within(detailSection).getByText("科创 ETF")).toBeInTheDocument();
+
+  fireEvent.click(within(detailSection).getByRole("tab", { name: /多维归因/ }));
+  fireEvent.click(within(detailSection).getByRole("button", { name: /市场板块/ }));
+  expect(await within(detailSection).findByText("沪市 ETF")).toBeInTheDocument();
+  expect(within(detailSection).getByText("科创 ETF")).toBeInTheDocument();
+  expect(within(detailSection).getByText("深市 ETF")).toBeInTheDocument();
+  expect(within(detailSection).getByText("±10%/±20% 涨跌幅")).toBeInTheDocument();
+  expect(within(detailSection).getByText("±20% 涨跌幅")).toBeInTheDocument();
 });

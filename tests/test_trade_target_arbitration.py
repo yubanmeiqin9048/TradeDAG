@@ -443,6 +443,8 @@ def test_http_addon_buy_rebalance_two_rounds_and_partial_sell_via_memory_termina
                 "minimum_commission": "5",
                 "transfer_fee_rate": "0",
                 "stamp_tax_rate": "0.001",
+                "etf_commission_rate": "0.00025",
+                "etf_minimum_commission": "5",
             },
         )
         live = s.call("POST", "units", {"environment": "live", "name": "实盘主仓", "max_holdings": 1})["unit_id"]

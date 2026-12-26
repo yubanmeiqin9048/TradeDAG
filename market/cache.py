@@ -17,7 +17,7 @@ DEFAULT_EVENT_DAYS_CAPACITY = 256
 
 CAPITAL_FIELDS = frozenset({"circulating_shares", "total_shares"})
 FINANCE_FIELDS = CAPITAL_FIELDS | {"listing_date"}
-DIRECTORY_FIELDS = frozenset({"name", "industry"})
+DIRECTORY_FIELDS = frozenset({"name", "industry", "ordinary_a_share", "exchange_traded_etf", "t_plus_zero"})
 
 _CORE_QUOTE_FIELDS = frozenset(
     {
@@ -110,6 +110,8 @@ class _FactsSlot:
     directory_stamp: Stamp | None = None
     name: str | None = None
     ordinary_a_share: bool | None = None
+    exchange_traded_etf: bool | None = None
+    t_plus_zero: bool | None = None
     industry: str | None = None
     finance_day: date | None = None
     finance_stamp: Stamp | None = None
@@ -118,6 +120,24 @@ class _FactsSlot:
     total_shares: Decimal | None = None
     listing_date: date | None = None
     last_assembled: tuple[frozenset[str], SecurityFacts] | None = None
+
+
+def _merge_directory(prev: _FactsSlot, facts: SecurityFacts, day: date, fields: frozenset[str]) -> _FactsSlot:
+    directory = prev if prev.directory_day == day else _FactsSlot()
+    if facts.stamp.trading_date != day or not fields & DIRECTORY_FIELDS:
+        return directory
+    return replace(
+        directory,
+        directory_day=day,
+        directory_stamp=facts.stamp,
+        name=facts.security.name if "name" in fields else directory.name,
+        industry=facts.industry if "industry" in fields else directory.industry,
+        ordinary_a_share=facts.ordinary_a_share if facts.ordinary_a_share is not None else directory.ordinary_a_share,
+        exchange_traded_etf=facts.exchange_traded_etf
+        if facts.exchange_traded_etf is not None
+        else directory.exchange_traded_etf,
+        t_plus_zero=facts.t_plus_zero if facts.t_plus_zero is not None else directory.t_plus_zero,
+    )
 
 
 @dataclass(frozen=True)
@@ -233,7 +253,9 @@ class MarketCache:
             flow = prev.flow if prev.flow and fresh(self._clock, prev.flow.fresh_stamp) else None
             return _QuoteSlot(
                 core=quote,
-                core_fields=_CORE_QUOTE_FIELDS,
+                core_fields=_CORE_QUOTE_FIELDS | {"iopv"}
+                if quote.iopv is not None or any(p.field == "iopv" for p in quote.problems)
+                else _CORE_QUOTE_FIELDS,
                 core_problems=core_problems,
                 auction=auction,
                 book=book,
@@ -435,33 +457,26 @@ class MarketCache:
                 total_shares=slot.total_shares,
                 finance_stamp=slot.finance_stamp,
                 listing_date=slot.listing_date,
+                exchange_traded_etf=slot.exchange_traded_etf if slot.directory_day == day else None,
+                t_plus_zero=slot.t_plus_zero if slot.directory_day == day else None,
             )
         return None
 
     def store_live_facts(self, security: Security, facts: SecurityFacts, *, fetched_financial: bool) -> None:
         """
-        保存单股五秒实时辅助事实，并将当日有效名称与股本无损合并进事实槽位。
+        保存单股五秒实时辅助事实，并将当日有效名称、品种身份、当日回转标志与股本无损合并进事实槽位。
         """
         ident = _identity(security)
         day = self._today()
 
         def merge(current: _FactsSlot | None) -> _FactsSlot:
             prev = current or _FactsSlot()
-            dir_same = prev.directory_day == day
-            dir_day = day if dir_same else None
-            dir_stamp = prev.directory_stamp if dir_same else None
-            name = prev.name if dir_same else None
-            ordinary = prev.ordinary_a_share if dir_same else None
-            industry = prev.industry if dir_same else None
-            if facts.stamp.trading_date == day and (facts.security.name is not None or facts.industry is not None):
-                dir_day = day
-                dir_stamp = facts.stamp
-                if facts.security.name is not None:
-                    name = facts.security.name
-                if facts.ordinary_a_share is not None:
-                    ordinary = facts.ordinary_a_share
-                if facts.industry is not None:
-                    industry = facts.industry
+            fields = frozenset(
+                field
+                for field in DIRECTORY_FIELDS
+                if (facts.security.name if field == "name" else getattr(facts, field)) is not None
+            )
+            directory = _merge_directory(prev, facts, day, fields)
 
             fin_same = prev.finance_day == day
             fin_day = day if fin_same else None
@@ -480,13 +495,10 @@ class MarketCache:
                     fin_fields = fin_fields | {"listing_date"}
                     listing = facts.listing_date
 
-            return _FactsSlot(
+            return replace(
+                directory,
                 live=facts,
-                directory_day=dir_day,
-                directory_stamp=dir_stamp,
-                name=name,
-                ordinary_a_share=ordinary,
-                industry=industry,
+                last_assembled=None,
                 finance_day=fin_day,
                 finance_stamp=fin_stamp,
                 finance_fields=fin_fields,
@@ -505,11 +517,12 @@ class MarketCache:
         """
         day = self._today()
         slot = self._facts.get(_identity(security))
-        missing: set[str] = set()
-        if "name" in requested_fields and (slot is None or slot.directory_day != day or slot.name is None):
-            missing.add("name")
-        if "industry" in requested_fields and (slot is None or slot.directory_day != day or slot.industry is None):
-            missing.add("industry")
+        missing = {
+            field
+            for field in requested_fields & DIRECTORY_FIELDS
+            if slot is None or slot.directory_day != day or getattr(slot, field) is None
+        }
+        missing.update(requested_fields - DIRECTORY_FIELDS - FINANCE_FIELDS)
         req_fin = requested_fields & FINANCE_FIELDS
         if req_fin:
             if slot is None or slot.finance_day != day or slot.finance_stamp is None:
@@ -538,29 +551,12 @@ class MarketCache:
         ident = _identity(security)
         day = self._today()
         got_fin = fetched_fields & FINANCE_FIELDS
-        got_name = "name" in fetched_fields
-        got_industry = "industry" in fetched_fields
 
         merged_result: list[SecurityFacts] = []
 
         def merge(current: _FactsSlot | None) -> _FactsSlot:
             prev = current or _FactsSlot()
-            dir_same = prev.directory_day == day
-            dir_day = day if dir_same else None
-            dir_stamp = prev.directory_stamp if dir_same else None
-            name = prev.name if dir_same else None
-            ordinary = prev.ordinary_a_share if dir_same else None
-            industry = prev.industry if dir_same else None
-            if (got_name or got_industry) and fetched.stamp.trading_date == day:
-                dir_day = day
-                dir_stamp = fetched.stamp
-                if got_name:
-                    name = fetched.security.name
-                    if fetched.ordinary_a_share is not None:
-                        ordinary = fetched.ordinary_a_share
-                if got_industry:
-                    industry = fetched.industry
-
+            directory = _merge_directory(prev, fetched, day, fetched_fields)
             fin_same = prev.finance_day == day
             fin_day = day if fin_same else None
             fin_stamp = prev.finance_stamp if fin_same else None
@@ -579,13 +575,9 @@ class MarketCache:
                 if "listing_date" in got_fin:
                     listing = fetched.listing_date
 
-            next_slot = _FactsSlot(
+            next_slot = replace(
+                directory,
                 live=prev.live,
-                directory_day=dir_day,
-                directory_stamp=dir_stamp,
-                name=name,
-                ordinary_a_share=ordinary,
-                industry=industry,
                 finance_day=fin_day,
                 finance_stamp=fin_stamp,
                 finance_fields=fin_fields,
@@ -594,11 +586,7 @@ class MarketCache:
                 listing_date=listing,
             )
             assembled = self._assemble_batch_facts(ident, next_slot, day, fallback_stamp=fetched.stamp)
-            covered = (
-                fin_fields
-                | ({"name"} if name is not None else set())
-                | ({"industry"} if industry is not None else set())
-            )
+            covered = fin_fields | {field for field in DIRECTORY_FIELDS if getattr(directory, field) is not None}
             merged_result.append(assembled)
             return replace(next_slot, last_assembled=(covered | requested_fields, assembled))
 
@@ -632,6 +620,8 @@ class MarketCache:
             finance_stamp=slot.finance_stamp if fin_ok else None,
             listing_date=slot.listing_date if fin_ok else None,
             industry=slot.industry if dir_ok else None,
+            exchange_traded_etf=slot.exchange_traded_etf if dir_ok else None,
+            t_plus_zero=slot.t_plus_zero if dir_ok else None,
         )
 
     def cached_name(self, security: Security) -> str | None:

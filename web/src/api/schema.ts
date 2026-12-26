@@ -2384,7 +2384,7 @@ export interface components {
         AddWatchlistMembersRequest: {
             /**
              * Securities
-             * @description 待加入的普通 A 股列表
+             * @description 待加入的沪深普通 A 股或场内 ETF 列表
              */
             securities: components["schemas"]["Security-Input"][];
             /**
@@ -3561,6 +3561,8 @@ export interface components {
              * @description 可选单股最大仓位比例（0 < pct <= 1，如 0.30 表示 30%）；为空表示不限
              */
             max_single_position_pct?: number | string | null;
+            /** @description 可选虚拟单元初始费用规则；为空时采用默认模拟费用规则，实盘单元不可指定 */
+            fee_rule?: components["schemas"]["FeeRule-Input"] | null;
         };
         /**
          * CreateWatchlistRequest
@@ -4430,57 +4432,79 @@ export interface components {
         };
         /**
          * FeeRule
-         * @description A 股交易费用按同一原单的累计成交金额计算，各项分别四舍五入到分。
+         * @description A 股普通股票与场内 ETF 的交易费用按同一原单的累计成交金额计算，各项分别四舍五入到分；
+         *     场内 ETF 固定免征印花税与过户费，按独立的 ETF 佣金费率与 ETF 最低佣金计收。
          *     写入时由字段约束拒绝负数和非有限值，计算时不再重验。
          */
         "FeeRule-Input": {
             /**
              * Commission Rate
-             * @description 买卖双向的佣金费率，按成交金额的比例填写，非负
+             * @description 普通股票买卖双向的佣金费率，按成交金额的比例填写，非负
              */
             commission_rate: number | string;
             /**
              * Minimum Commission
-             * @description 每笔委托的最低佣金，单位元，非负
+             * @description 普通股票每笔委托的最低佣金，单位元，非负
              */
             minimum_commission: number | string;
             /**
              * Transfer Fee Rate
-             * @description 买卖双向的过户费率，按成交金额的比例填写，非负
+             * @description 普通股票买卖双向的过户费率，按成交金额的比例填写，非负
              */
             transfer_fee_rate: number | string;
             /**
              * Stamp Tax Rate
-             * @description 仅卖出收取的证券交易印花税率，按成交金额的比例填写，非负
+             * @description 普通股票仅卖出收取的证券交易印花税率，按成交金额的比例填写，非负
              */
             stamp_tax_rate: number | string;
+            /**
+             * Etf Commission Rate
+             * @description 场内 ETF 买卖双向的佣金费率，按成交金额的比例填写，非负
+             */
+            etf_commission_rate: number | string;
+            /**
+             * Etf Minimum Commission
+             * @description 场内 ETF 每笔委托的最低佣金，单位元，非负
+             */
+            etf_minimum_commission: number | string;
         };
         /**
          * FeeRule
-         * @description A 股交易费用按同一原单的累计成交金额计算，各项分别四舍五入到分。
+         * @description A 股普通股票与场内 ETF 的交易费用按同一原单的累计成交金额计算，各项分别四舍五入到分；
+         *     场内 ETF 固定免征印花税与过户费，按独立的 ETF 佣金费率与 ETF 最低佣金计收。
          *     写入时由字段约束拒绝负数和非有限值，计算时不再重验。
          */
         "FeeRule-Output": {
             /**
              * Commission Rate
-             * @description 买卖双向的佣金费率，按成交金额的比例填写，非负
+             * @description 普通股票买卖双向的佣金费率，按成交金额的比例填写，非负
              */
             commission_rate: string;
             /**
              * Minimum Commission
-             * @description 每笔委托的最低佣金，单位元，非负
+             * @description 普通股票每笔委托的最低佣金，单位元，非负
              */
             minimum_commission: string;
             /**
              * Transfer Fee Rate
-             * @description 买卖双向的过户费率，按成交金额的比例填写，非负
+             * @description 普通股票买卖双向的过户费率，按成交金额的比例填写，非负
              */
             transfer_fee_rate: string;
             /**
              * Stamp Tax Rate
-             * @description 仅卖出收取的证券交易印花税率，按成交金额的比例填写，非负
+             * @description 普通股票仅卖出收取的证券交易印花税率，按成交金额的比例填写，非负
              */
             stamp_tax_rate: string;
+            /**
+             * Etf Commission Rate
+             * @description 场内 ETF 买卖双向的佣金费率，按成交金额的比例填写，非负
+             */
+            etf_commission_rate: string;
+            /**
+             * Etf Minimum Commission
+             * @description 场内 ETF 每笔委托的最低佣金，单位元，非负
+             */
+            etf_minimum_commission: string;
         };
         /**
          * FieldCatalogGroups
@@ -4552,7 +4576,7 @@ export interface components {
              * @description SSE 变更事件流支持的全部主题
              */
             change_topics: components["schemas"]["ChangeTopic"][];
-            /** @description 普通 A 股与参考指数代码识别规则 */
+            /** @description 沪深普通 A 股、场内 ETF 与参考指数代码识别规则 */
             security_rules: components["schemas"]["SecurityRulesCatalog"];
             /** @description 交易数量、盘口定价与分流保留规则 */
             trade_rules: components["schemas"]["TradeRulesCatalog"];
@@ -5376,6 +5400,12 @@ export interface components {
             remaining_fee: string;
             /** Fill Id */
             fill_id: string | null;
+            /**
+             * Same Day Sellable
+             * @description 该批次是否允许在买入当日卖出（仅确认支持 T+0 的场内 ETF 为真）
+             * @default false
+             */
+            same_day_sellable: boolean;
         };
         /**
          * ManualSchedule
@@ -8619,6 +8649,12 @@ export interface components {
              * @description 尽量执行时因资金、单股上限、可卖量或等权同比例缩减而调减股数的说明
              */
             shortage_note?: string | null;
+            /**
+             * Same Day Sellable
+             * @description 买单成交形成的持仓批次是否支持当日卖出（仅确认支持 T+0 的场内 ETF 为真）
+             * @default false
+             */
+            same_day_sellable: boolean;
         };
         /**
          * PlanCancellationConflict
@@ -9495,7 +9531,7 @@ export interface components {
         /**
          * Pricing
          * @description 委托限价规则。支持对手方、同侧、买卖一至五档、最新价、固定价、有效昨收、开盘价、涨跌停价、字段及公式；
-         *     支持按金额（元）或比例（如 0.02 表示 +2%）偏移，按 0.01 元价格单位四舍五入后再校验涨跌停边界。
+         *     支持按金额（元）或比例（如 0.02 表示 +2%）偏移，按目标证券最小报价单位（普通股票 0.01 元、场内 ETF 0.001 元）四舍五入后再校验涨跌停边界。
          */
         "Pricing-Input": {
             /** @description 定价方式 */
@@ -9527,7 +9563,7 @@ export interface components {
         /**
          * Pricing
          * @description 委托限价规则。支持对手方、同侧、买卖一至五档、最新价、固定价、有效昨收、开盘价、涨跌停价、字段及公式；
-         *     支持按金额（元）或比例（如 0.02 表示 +2%）偏移，按 0.01 元价格单位四舍五入后再校验涨跌停边界。
+         *     支持按金额（元）或比例（如 0.02 表示 +2%）偏移，按目标证券最小报价单位（普通股票 0.01 元、场内 ETF 0.001 元）四舍五入后再校验涨跌停边界。
          */
         "Pricing-Output": {
             /** @description 定价方式 */
@@ -9796,7 +9832,7 @@ export interface components {
         RemoveWatchlistMembersRequest: {
             /**
              * Securities
-             * @description 待移出的普通 A 股列表
+             * @description 待移出的沪深普通 A 股或场内 ETF 列表
              */
             securities: components["schemas"]["Security-Input"][];
         };
@@ -10412,7 +10448,7 @@ export interface components {
         };
         /**
          * SecuritiesNode
-         * @description 手动指定的普通 A 股集合，按市场和代码确定身份。
+         * @description 手动指定的沪深普通 A 股或场内 ETF 集合，按市场和代码确定身份。
          */
         "SecuritiesNode-Input": {
             /**
@@ -10423,13 +10459,13 @@ export interface components {
             kind: "securities";
             /**
              * Securities
-             * @description 手动指定的普通 A 股列表
+             * @description 手动指定的沪深普通 A 股或场内 ETF 列表
              */
             securities: components["schemas"]["Security-Input"][];
         };
         /**
          * SecuritiesNode
-         * @description 手动指定的普通 A 股集合，按市场和代码确定身份。
+         * @description 手动指定的沪深普通 A 股或场内 ETF 集合，按市场和代码确定身份。
          */
         "SecuritiesNode-Output": {
             /**
@@ -10440,7 +10476,7 @@ export interface components {
             kind: "securities";
             /**
              * Securities
-             * @description 手动指定的普通 A 股列表
+             * @description 手动指定的沪深普通 A 股或场内 ETF 列表
              */
             securities: components["schemas"]["Security-Output"][];
         };
@@ -10482,7 +10518,7 @@ export interface components {
         };
         /**
          * SecurityRulesCatalog
-         * @description 沪深普通 A 股与参考指数识别规则目录。
+         * @description 沪深普通 A 股、场内 ETF 与参考指数识别规则目录。
          */
         SecurityRulesCatalog: {
             /**
@@ -10495,6 +10531,21 @@ export interface components {
              * @description 深市普通 A 股三位代码前缀
              */
             sz_stock_prefixes: string[];
+            /**
+             * Sh Etf Prefixes
+             * @description 沪市场内 ETF 三位代码前缀
+             */
+            sh_etf_prefixes: string[];
+            /**
+             * Sh Etf Suffix
+             * @description 沪市场内 ETF 二级市场交易代码末位字符约束
+             */
+            sh_etf_suffix: string;
+            /**
+             * Sz Etf Prefixes
+             * @description 深市场内 ETF 三位代码前缀
+             */
+            sz_etf_prefixes: string[];
             /**
              * Sh Index Prefixes
              * @description 沪市参考指数三位代码前缀
@@ -12217,7 +12268,7 @@ export interface components {
          * @description 股票池中单个有效成员及其冻结的入池快照；缺报价时仍允许入池并保留不可计算原因。
          */
         "WatchlistMember-Input": {
-            /** @description 按市场与代码确定的普通 A 股身份 */
+            /** @description 按市场与代码确定的沪深普通 A 股或场内 ETF 身份 */
             security: components["schemas"]["Security-Input"];
             /**
              * Entered At
@@ -12270,7 +12321,7 @@ export interface components {
          * @description 股票池中单个有效成员及其冻结的入池快照；缺报价时仍允许入池并保留不可计算原因。
          */
         "WatchlistMember-Output": {
-            /** @description 按市场与代码确定的普通 A 股身份 */
+            /** @description 按市场与代码确定的沪深普通 A 股或场内 ETF 身份 */
             security: components["schemas"]["Security-Output"];
             /**
              * Entered At

@@ -129,6 +129,22 @@ describe("公式补全", () => {
     expect(labels("X:=总股本")).toEqual(["TOTALCAPITAL"]);
     expect(labels("X:=竞价")).toEqual(["竞价最终价", "DYNAINFO(15)"]);
     expect(labels("X:=收盘")).toEqual(["收盘封板", "收盘封单额", "C", "DYNAINFO(3)"]);
+    expect(labels("X:=IO")).toContain("IOPV");
+    expect(labels("X:=参考净值")).toEqual(["IOPV"]);
+    expect(labels("X:=折溢")).toEqual(["折溢价率"]);
+    expect(labels("X:=溢价率")).toEqual(["折溢价率"]);
+    expect(labels("X:=折价率")).toEqual(["折溢价率"]);
+    expect(labels("X:=是否场内")).toEqual(["是否场内ETF"]);
+    expect(labels("X:=场内ETF")).toEqual(["是否场内ETF"]);
+  });
+  it("将 IOPV、折溢价率与是否场内ETF 着色为字段且不误判为公式参数", () => {
+    const lex = tokenizeFormula("信号:是否场内ETF=1 AND IOPV>0 AND 折溢价率<1.5%;");
+    expect(lex.parameters).toEqual([]);
+    expect(lex.tokens.filter((t) => t.kind === "field").map((t) => t.text)).toEqual([
+      "是否场内ETF",
+      "IOPV",
+      "折溢价率",
+    ]);
   });
   it("注释、文本内不弹出；空前缀只在强制时列出全部", () => {
     expect(labels("{MA")).toBeUndefined();

@@ -114,7 +114,7 @@ import { Toggle, ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-gro
 import { Tip } from "@/components/ui/tooltip";
 import { isUncertain, useAction, useCommand } from "@/hooks/use-command";
 import { Link, linkOptions, useMatch, useNavigate, useSearch } from "@tanstack/react-router";
-import { beijingDateTime, beijingTime, decimal, shares, shortId, yuan } from "@/lib/format";
+import { beijingDateTime, beijingTime, formatPrice, shares, shortId, yuan } from "@/lib/format";
 import { refetchAll, workbenchQueryOptions } from "@/lib/query";
 import {
   ROUTE_INCOMPUTABLE_PORT_ID,
@@ -4124,7 +4124,7 @@ export function RunDetail({
                                   {hop.score != null && <span className="font-mono text-muted-foreground tabular-nums">分 {num(hop.score)}</span>}
                                   {hop.watchlist_snapshot && (
                                     <span className="font-mono text-muted-foreground tabular-nums">
-                                      入池价 {hop.watchlist_snapshot.entry_price ?? "不可算"}
+                                      入池价 {hop.watchlist_snapshot.entry_price != null ? formatPrice(hop.watchlist_snapshot.entry_price, match.security) : "不可算"}
                                       {hop.watchlist_snapshot.entry_rank != null ? ` · 入池第 ${hop.watchlist_snapshot.entry_rank} 名` : ""}
                                     </span>
                                   )}
@@ -4163,7 +4163,7 @@ export function RunDetail({
                                     <span className={plan.side === "buy" ? "font-semibold text-buy-fg" : "font-semibold text-sell-fg"}>
                                       {plan.side === "buy" ? "买" : "卖"}
                                     </span>{" "}
-                                    {plan.shares} 股 @ {plan.limit_price}（{plan.current_shares} → {plan.target_shares}）· {PLAN_OUTCOME[plan.status]}
+                                    {plan.shares} 股 @ {formatPrice(plan.limit_price, match.security)}（{plan.current_shares} → {plan.target_shares}）· {PLAN_OUTCOME[plan.status]}
                                   </span>
                                   <PeekLink
                                     target={{ kind: "plan", id: plan.plan_id }}
@@ -4195,7 +4195,7 @@ export function RunDetail({
                               ))}
                               {unit.fills.map((fill) => (
                                 <p key={fill.fill_id} className="font-mono text-muted-foreground tabular-nums">
-                                  成交 {fill.shares} 股 · 金额 {fill.amount}
+                                  成交 {fill.shares} 股 · 金额 {yuan(fill.amount)}
                                 </p>
                               ))}
                             </div>
@@ -4809,7 +4809,7 @@ export function RunDetail({
                             <span className="font-mono text-muted-foreground tabular-nums">
                               {shares(plan.current_shares ?? 0)}→{shares(plan.target_shares ?? plan.shares)} 股（差额{" "}
                               {(plan.delta_shares ?? 0) >= 0 ? "+" : ""}
-                              {shares(plan.delta_shares ?? plan.shares)}） · {decimal(plan.limit_price)} 元 ×{" "}
+                              {shares(plan.delta_shares ?? plan.shares)}） · {formatPrice(plan.limit_price, plan.position.security)} 元 ×{" "}
                               {shares(plan.shares)} 股 · 费 {yuan(plan.estimated_fee)} 元
                             </span>
                             {(plan.source_node_ids?.length ?? 0) > 1 && (
@@ -5872,7 +5872,7 @@ function Members({
                         <div className="flex flex-wrap gap-1.5 font-mono tabular-nums">
                           {(m.open_orders ?? []).map((o) => (
                             <span key={o.order_id} className="rounded bg-inset px-1.5 py-0.5">
-                              {unitLabelWithType(o.unit_id, catalog)} · {SIDE[o.side]} {o.order_price}元 · 成{shares(o.filled_shares)}/报{shares(o.order_shares)}/余{shares(o.remaining_shares)} · 等待{Math.round(o.wait_seconds)}s · {shortId(o.order_id, "O-")}
+                              {unitLabelWithType(o.unit_id, catalog)} · {SIDE[o.side]} {formatPrice(o.order_price, "security" in m.subject ? m.subject.security : m.subject)}元 · 成{shares(o.filled_shares)}/报{shares(o.order_shares)}/余{shares(o.remaining_shares)} · 等待{Math.round(o.wait_seconds)}s · {shortId(o.order_id, "O-")}
                             </span>
                           ))}
                         </div>

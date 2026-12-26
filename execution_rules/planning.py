@@ -15,7 +15,16 @@ from uuid import uuid4
 
 from pydantic_core import to_jsonable_python
 
-from contracts.common import BEIJING, Clock, PositionKey, Problem, Rejected, Security, Side, deadline_after
+from contracts.common import (
+    BEIJING,
+    Clock,
+    PositionKey,
+    Problem,
+    Rejected,
+    Security,
+    Side,
+    deadline_after,
+)
 from contracts.data import MarketData, Quote, SecurityFacts
 from contracts.dry_run import DryRunPreviewSkip
 from contracts.execution import Batch, Intent, Plan, TradingTerminal
@@ -34,6 +43,7 @@ from storage.execution import ExecutionStore, PlanningDecision
 from .rules import (
     CENT,
     PriceResolution,
+    allows_same_day_sale,
     buy_quantity,
     legal_buy_shares,
     max_affordable_buy_shares,
@@ -137,6 +147,7 @@ class _ConvertedIntent:
     pricing_observed_at: datetime | None = None
     planned_budget: Decimal | None = None
     no_trade_reason: str | None = None
+    same_day_sellable: bool = False
 
     @property
     def signature(self) -> tuple[int, tuple[object, ...]]:
@@ -168,6 +179,7 @@ class _UnitCandidate:
     replacing_plan: Plan | None = None
     planned_budget: Decimal | None = None
     shortage_note: str | None = None
+    same_day_sellable: bool = False
 
 
 @dataclass
@@ -680,7 +692,8 @@ class Planner:
             )
 
         val_price = _valuation_price(data[0])
-        fee_fn = lambda amt, rule=baseline.fee_rule: self.ledger.cumulative_fee(rule, "buy", amt)
+        same_day_sellable = allows_same_day_sale(sec, data[1])
+        fee_fn = lambda amt, rule=baseline.fee_rule, target=sec: self.ledger.cumulative_fee(rule, "buy", amt, target)
 
         if intent.action == "buy":
             try:
@@ -701,7 +714,12 @@ class Planner:
             if conv is None:
                 return None, err
             return (
-                replace(conv, pricing_source_kind=resolved.source_kind, pricing_observed_at=resolved.observed_at),
+                replace(
+                    conv,
+                    pricing_source_kind=resolved.source_kind,
+                    pricing_observed_at=resolved.observed_at,
+                    same_day_sellable=same_day_sellable,
+                ),
                 None,
             )
         if intent.action == "sell":
@@ -718,7 +736,7 @@ class Planner:
                 replace(conv, pricing_source_kind=resolved.source_kind, pricing_observed_at=resolved.observed_at),
                 None,
             )
-        return self._convert_rebalance_intent(
+        conv, err = self._convert_rebalance_intent(
             intent,
             baseline,
             current_shares,
@@ -727,6 +745,9 @@ class Planner:
             val,
             equal_weight_divisors,
         )
+        if conv is None:
+            return None, err
+        return replace(conv, same_day_sellable=(conv.side == "buy" and same_day_sellable)), None
 
     def _convert_buy_intent(
         self,
@@ -1149,7 +1170,7 @@ class Planner:
                     baseline.available_cash,
                     lead.price,
                     sec,
-                    lambda amt, rule=fee: self.ledger.cumulative_fee(rule, "buy", amt),
+                    lambda amt, rule=fee, target=sec: self.ledger.cumulative_fee(rule, "buy", amt, target),
                 )
                 max_add = self._single_position_max_additional(
                     baseline, lead.current_shares, lead.price, lead.val_price
@@ -1195,6 +1216,7 @@ class Planner:
             replacing_plan=replacing_plan,
             planned_budget=lead.planned_budget,
             shortage_note=shortage_note,
+            same_day_sellable=(side == "buy" and lead.same_day_sellable),
         )
 
     def _arbitrate_cross_unit(
@@ -1287,7 +1309,7 @@ class Planner:
             if wanted <= 0:
                 continue
             raw_amt = cand.price * wanted
-            total_needed = raw_amt + self.ledger.cumulative_fee(cand.fee_rule, "buy", raw_amt)
+            total_needed = raw_amt + self.ledger.cumulative_fee(cand.fee_rule, "buy", raw_amt, sec)
             demands.append((cand.position, raw_amt, total_needed))
         total_cash_needed = sum((item[2] for item in demands), Decimal(0))
         sum_raw = sum((item[1] for item in demands), Decimal(0))
@@ -1382,7 +1404,7 @@ class Planner:
                     cash_cap,
                     cand.price,
                     sec,
-                    lambda amt, rule=fee: self.ledger.cumulative_fee(rule, "buy", amt),
+                    lambda amt, rule=fee, target=sec: self.ledger.cumulative_fee(rule, "buy", amt, target),
                 )
                 max_add = self._single_position_max_additional(
                     cand.baseline, cand.current_shares, cand.price, cand.val_price
@@ -1403,7 +1425,7 @@ class Planner:
                 else:
                     shortage_note = build_note
                 amount = cand.price * shares
-                cost = self.ledger.cumulative_fee(fee, "buy", amount)
+                cost = self.ledger.cumulative_fee(fee, "buy", amount, sec)
                 remaining_cash[unit.unit_id] -= amount + cost
                 if cand.current_shares == 0:
                     selected_new_slots[unit.unit_id] += 1
@@ -1415,7 +1437,7 @@ class Planner:
             else:
                 shares = cand.order_shares
                 amount = cand.price * shares
-                cost = self.ledger.cumulative_fee(fee, "sell", amount)
+                cost = self.ledger.cumulative_fee(fee, "sell", amount, sec)
 
             if sink.write_tx is None:
                 plan_status: Literal["preview", "pending", "authorized"] = "preview"
@@ -1460,6 +1482,7 @@ class Planner:
                 replaces_plan_id=old_plan.plan_id if old_plan is not None and plan_status != "preview" else None,
                 planned_budget=planned_budget,
                 shortage_note=shortage_note,
+                same_day_sellable=(cand.side == "buy" and cand.same_day_sellable),
             )
             if sink.write_tx is not None:
                 self.store.save_plan(sink.write_tx, plan)

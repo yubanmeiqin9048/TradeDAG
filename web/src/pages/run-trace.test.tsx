@@ -2,7 +2,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/re
 import { afterEach, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/api/client";
-import { api, type Revision, type Run, type RunStockTrace } from "@/api/resources";
+import { api, type NodeResult, type Plan, type Revision, type Run, type RunStockTrace } from "@/api/resources";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { renderWithRouter as render } from "@/test/router";
 
@@ -129,6 +129,8 @@ const FEE_RULE = {
   minimum_commission: "5",
   stamp_tax_rate: "0.0005",
   transfer_fee_rate: "0.00001",
+  etf_commission_rate: "0.00025",
+  etf_minimum_commission: "5",
 };
 
 const CATALOG = {
@@ -309,6 +311,7 @@ it("按代码或简称追踪股票高亮全部多分支路径，并清晰区分�
                 source_node_ids: ["buy"],
                 source_actions: ["rebalance"],
                 pricing_source_kind: "frozen",
+                same_day_sellable: false,
               },
             ],
             skips: [],
@@ -423,4 +426,265 @@ it("按代码或简称追踪股票高亮全部多分支路径，并清晰区分�
   fireEvent.click(submitBtn);
   await waitFor(() => expect(within(panel).getByText(/历史轮次应保留的原公式快照缺失/)).toBeInTheDocument());
   expect(traceSpy).toHaveBeenCalledTimes(4);
+});
+
+it("工作流运行追溯对场内 ETF 入池价、计划限价与在途委托价固定展示三位小数，普通股与费用保持两位小数", async () => {
+  const etfSecurity = { market: "SH" as const, code: "510300", name: "沪深300ETF" };
+  const stockSecurity = { market: "SZ" as const, code: "000001", name: "平安银行" };
+  const tradeResult: NodeResult = {
+    result_id: "res-buy-etf",
+    run_id: BASE_RUN.run_id,
+    node_id: "buy",
+    status: "succeeded",
+    total: 2,
+    skipped_total: 0,
+    input_total: 2,
+    deadline: "2026-12-05T01:36:00+00:00",
+    deadline_reason: null,
+    inputs: [],
+    snapshot_ids: [],
+    problem: null,
+    submission_problem: null,
+    ports: [{ result_id: "res-buy-etf", run_id: BASE_RUN.run_id, node_id: "buy", port_id: "out", status: "succeeded", total: 2, skipped_total: 0, input_total: 2, hit_ratio: null }],
+    watchlist_diff: null,
+    set_stats: [],
+  };
+  const etfPlan: Plan = {
+    plan_id: "plan-etf-run",
+    batch_id: "batch-etf-1",
+    position: { unit_id: "u-live", security: etfSecurity },
+    side: "buy",
+    limit_price: "1.23",
+    shares: 1000,
+    estimated_fee: "5",
+    deadline: "2026-12-05T01:36:00+00:00",
+    deadline_reason: null,
+    status: "pending",
+    reason: null,
+    environment: "live",
+    rule: {
+      priority: 1,
+      pricing: { mode: "fixed", price: "1.23", offset_mode: "none", offset_value: "0" },
+      confirmation: "manual",
+      shortage_policy: "best_effort",
+      opening_auction: false,
+      closing_auction: false,
+      pre_submit: false,
+    },
+    fee_rule: {
+      commission_rate: "0.00025",
+      minimum_commission: "5",
+      transfer_fee_rate: "0.00001",
+      stamp_tax_rate: "0.0005",
+      etf_commission_rate: "0.00025",
+      etf_minimum_commission: "5",
+    },
+    generated_at: "2026-12-05T01:30:02+00:00",
+    main_node_id: "buy",
+    intent_ids: ["int-etf"],
+    input_ids: ["in-etf"],
+    source_node_ids: ["buy"],
+    source_actions: ["buy"],
+    action: "buy",
+    current_shares: 0,
+    target_shares: 1000,
+    delta_shares: 1000,
+    cycle_id: null,
+    pricing_source_kind: "realtime",
+    replaced_by_plan_id: null,
+    same_day_sellable: false,
+  };
+  const stockPlan: Plan = {
+    ...etfPlan,
+    plan_id: "plan-stock-run",
+    position: { unit_id: "u-live", security: stockSecurity },
+    limit_price: "12.300",
+    shares: 100,
+    estimated_fee: "5.00",
+  };
+
+  vi.spyOn(api, "runResults").mockResolvedValue({ items: [tradeResult], total: 1, refreshed_at: NOW });
+  vi.spyOn(api, "batches").mockResolvedValue({
+    items: [{ batch_id: "batch-etf-1", workflow_id: "wf-1", run_id: BASE_RUN.run_id, intents: [], plan_seconds: 60 }],
+    total: 1,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "plans").mockResolvedValue({ items: [etfPlan, stockPlan], total: 2, refreshed_at: NOW });
+  vi.spyOn(api, "batchSkips").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "portMembers").mockResolvedValue({
+    items: [
+      {
+        subject: etfSecurity,
+        source_ids: [],
+        outputs: {},
+        evaluations: [],
+        score: null,
+        rank: null,
+        sort_node_id: null,
+        shares: null,
+        problem: null,
+        unit_ids: ["u-live"],
+        holdings: [],
+        computed_fields: [],
+        trade_restricted: false,
+        strategy_hit_count: null,
+        watchlist_snapshot: null,
+        order_event: null,
+        open_orders: [
+          {
+            order_id: "ord-open-etf",
+            plan_id: "plan-etf-run",
+            workflow_id: "wf-1",
+            source_node_id: "buy",
+            unit_id: "u-live",
+            environment: "live",
+            side: "buy",
+            order_price: "1.23",
+            order_shares: 1000,
+            filled_shares: 0,
+            remaining_shares: 1000,
+            status: "tracking",
+            submitted_at: NOW,
+            wait_seconds: 30,
+          },
+        ],
+        cancel_actions: [],
+      },
+      {
+        subject: stockSecurity,
+        source_ids: [],
+        outputs: {},
+        evaluations: [],
+        score: null,
+        rank: null,
+        sort_node_id: null,
+        shares: null,
+        problem: null,
+        unit_ids: ["u-live"],
+        holdings: [],
+        computed_fields: [],
+        trade_restricted: false,
+        strategy_hit_count: null,
+        watchlist_snapshot: null,
+        order_event: null,
+        open_orders: [
+          {
+            order_id: "ord-open-stock",
+            plan_id: "plan-stock-run",
+            workflow_id: "wf-1",
+            source_node_id: "buy",
+            unit_id: "u-live",
+            environment: "live",
+            side: "buy",
+            order_price: "12.300",
+            order_shares: 100,
+            filled_shares: 0,
+            remaining_shares: 100,
+            status: "tracking",
+            submitted_at: NOW,
+            wait_seconds: 15,
+          },
+        ],
+        cancel_actions: [],
+      },
+    ],
+    total: 2,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "traceRunStock").mockResolvedValue({
+    run_id: BASE_RUN.run_id,
+    workflow_id: BASE_RUN.workflow_id,
+    revision_id: BASE_RUN.revision_id,
+    entry_id: "entry",
+    entry_name: "手动入口V1",
+    run_status: "succeeded",
+    started_at: NOW,
+    ended_at: NOW,
+    query: "510300",
+    detail_state: "available",
+    details_pruned: false,
+    details_pruned_at: null,
+    node_counts: [],
+    formula_snapshots: [],
+    matches: [
+      {
+        security: etfSecurity,
+        visited_node_ids: ["src", "buy"],
+        traversed_edge_ids: [],
+        protected: false,
+        has_member_details: true,
+        hops: [
+          {
+            result_id: "res-buy-etf",
+            result_status: "succeeded",
+            node_id: "src",
+            node_kind: "watchlist",
+            node_name: "早盘ETF池",
+            port_id: "out",
+            member_kind: "delivered",
+            matched_port_id: "out",
+            stop_reason: null,
+            evaluations: [],
+            outputs: {},
+            snapshot_ids: [],
+            rank: 1,
+            score: null,
+            shares: null,
+            strategy_hit_count: null,
+            source_ids: [],
+            holdings: [],
+            computed_fields: [],
+            unit_ids: ["u-live"],
+            open_orders: [],
+            cancel_actions: [],
+            trade_restricted: false,
+            problem: null,
+            watchlist_snapshot: {
+              security: etfSecurity,
+              entered_at: "2026-12-05T01:25:00+00:00",
+              entry_price: "1.22",
+              entry_quote_at: "2026-12-05T01:25:00+00:00",
+              entry_price_problem: null,
+              entry_rank: 1,
+              entry_score: null,
+              source_ids: [],
+              snapshot_fields: [],
+              updated_at: null,
+            },
+            order_event: null,
+          },
+        ],
+        units: [
+          {
+            unit_id: "u-live",
+            environment: "live",
+            plans: [etfPlan],
+            skips: [],
+            orders: [],
+            fills: [],
+          },
+        ],
+      },
+    ],
+  });
+
+  render(
+    <TooltipProvider>
+      <RunDetail run={BASE_RUN} graph={GRAPH} kindName={(k) => k} catalog={CATALOG} />
+    </TooltipProvider>,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "节点总览" }));
+  fireEvent.click(await screen.findByRole("button", { name: "查看买入成员" }));
+  expect(await screen.findByText(/1\.230 元 × 1,000 股 · 费 5\.00 元/)).toBeInTheDocument();
+  expect(screen.getByText(/12\.30 元 × 100 股 · 费 5\.00 元/)).toBeInTheDocument();
+  expect(await screen.findByText(/买入 1\.230元/)).toBeInTheDocument();
+  expect(screen.getByText(/买入 12\.30元/)).toBeInTheDocument();
+
+  const searchInput = screen.getByLabelText("按代码或简称追踪股票");
+  fireEvent.change(searchInput, { target: { value: "510300" } });
+  fireEvent.click(screen.getByRole("button", { name: "追踪" }));
+  const panel = await screen.findByTestId("stock-trace-panel");
+  expect(await within(panel).findByText(/入池价 1\.220/)).toBeInTheDocument();
+  expect(within(panel).getByText(/@ 1\.230/)).toBeInTheDocument();
 });

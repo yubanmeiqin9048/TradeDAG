@@ -34,6 +34,8 @@ HISTORY = {
 CURRENT = {
     "竞价最终价": "auction_price",
     "当日主力净流入": "main_net_inflow",
+    "IOPV": "iopv",
+    "折溢价率": "premium_rate",
     "DYNAINFO(3)": "previous_close",
     "DYNAINFO(4)": "open",
     "DYNAINFO(5)": "high",
@@ -51,6 +53,23 @@ FACTS = {
     "TOTALCAPITAL": "total_shares",
     "FINANCE(42)": "listing_date",
 }
+STATIC_FIELDS = {
+    "是否场内ETF": "is_etf",
+}
+ETF_QUOTE_FIELDS = ("last", "iopv")
+
+
+def current_quote_fields(symbol: str) -> tuple[str, ...]:
+    """
+    返回即时行情公式标识符依赖的实时报价字段名集合。
+    """
+    if symbol in ("IOPV", "折溢价率"):
+        return ETF_QUOTE_FIELDS
+    if symbol in CURRENT:
+        return (CURRENT[symbol],)
+    return ()
+
+
 TEXT_FUNCTIONS = {"CODELIKE", "NAMELIKE", "NAMEINCLUDE", "INBLOCK"}
 POSITION = {
     "持仓成本价": "cost_price",
@@ -169,6 +188,24 @@ FIELD_SPECS: tuple[FieldSpecMeta, ...] = (
     FieldSpecMeta("买入以来最高价", "position", "最早剩余买入批次起的不复权最高价"),
     FieldSpecMeta("竞价最终价", "facts", "9:25 最终撮合价格"),
     FieldSpecMeta("当日主力净流入", "facts", "当日主力净流入（元）"),
+    FieldSpecMeta(
+        "IOPV",
+        "facts",
+        "场内 ETF 盘中实时参考净值（元/份），非 ETF 或缺少有效正值时不可计算",
+        ("参考净值", "基金净值", "净值"),
+    ),
+    FieldSpecMeta(
+        "折溢价率",
+        "facts",
+        "场内 ETF 最新价相对实时 IOPV 的折价或溢价比例（最新价 / IOPV - 1，0.015 表示 1.5%，可用 1.5% 直接比较）",
+        ("溢价率", "折价率", "折溢价"),
+    ),
+    FieldSpecMeta(
+        "是否场内ETF",
+        "facts",
+        "品种标识：场内 ETF 取 1，普通股票与参考指数取 0（静态求值，不触发网络请求）",
+        ("ETF", "场内ETF", "基金"),
+    ),
     FieldSpecMeta("C", "history", "收盘价", ("收盘价", "收盘")),
     FieldSpecMeta("CLOSE", "history", "收盘价"),
     FieldSpecMeta("O", "history", "开盘价", ("开盘价", "开盘")),
@@ -192,7 +229,11 @@ KEYWORD_SPECS: tuple[tuple[str, str], ...] = (
     ("NOT", "非"),
 )
 PRIORITY = {"OR": 1, "AND": 2, ">": 3, "=": 3, "<>": 3, "<": 3, ">=": 3, "<=": 3, "+": 4, "-": 4, "*": 5, "/": 5}
-RESERVED = set(HISTORY | EVENT_FIELDS | CURRENT | FACTS | POSITION | ARITY | PRIORITY) | TEXT_FUNCTIONS | {"NOT"}
+RESERVED = (
+    set(HISTORY | EVENT_FIELDS | CURRENT | FACTS | STATIC_FIELDS | POSITION | ARITY | PRIORITY)
+    | TEXT_FUNCTIONS
+    | {"NOT"}
+)
 
 
 def language_catalog() -> dict[str, Any]:
@@ -202,7 +243,7 @@ def language_catalog() -> dict[str, Any]:
     return {
         "history": list(HISTORY),
         "current_symbols": [name for name in CURRENT if not name.startswith("DYNAINFO(")],
-        "fact_symbols": [name for name in FACTS if not name.startswith("FINANCE(")],
+        "fact_symbols": [*[name for name in FACTS if not name.startswith("FINANCE(")], *STATIC_FIELDS],
         "position": list(POSITION),
         "event_fields": list(EVENT_FIELDS),
         "dynainfo_codes": _dynainfo_codes(),
@@ -390,7 +431,14 @@ class _Parser:
             node = Expr(token, f"PARAM:{self.dynamic_parameters[word]}")
         elif word in self.external_variables:
             node = Expr(token, f"VAR:{self.external_variables[word]}")
-        elif word in HISTORY or word in EVENT_FIELDS or word in CURRENT or word in FACTS or word in POSITION:
+        elif (
+            word in HISTORY
+            or word in EVENT_FIELDS
+            or word in CURRENT
+            or word in FACTS
+            or word in STATIC_FIELDS
+            or word in POSITION
+        ):
             node = Expr(token, word)
         else:
             raise self.fail(token, "不支持的符号、语句或引用", unsupported=True)

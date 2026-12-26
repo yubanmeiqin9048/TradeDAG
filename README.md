@@ -45,7 +45,7 @@ TradeDAG 是个人单账户 A 股交易工作台。你可以用有向无环图�
                        |                        |                        |
              +---------v---------+    +---------v---------+    +---------v---------+
              | plugins/<id>/     |    | plugins/<id>/     |    | plugins/<id>/     |
-             | terminal (v2)     |    | sources (v1)      |    | market (v3)       |
+             | terminal (v2)     |    | sources (v1)      |    | market (v4)       |
              +-------------------+    +-------------------+    +-------------------+
 ```
 
@@ -131,7 +131,7 @@ TradeDAG 通过 `app.plugin_api` 统一发现并管理 `plugins/<plugin_id>/` �
 | --- | --- | --- | --- | --- |
 | `terminal` | 终端接入 | `2` | 单选 | `app.plugin_api.terminal` |
 | `sources` | 选股来源 | `1` | 多选 | `app.plugin_api.sources` |
-| `market` | 行情来源 | `3` | 单选 | `app.plugin_api.market` |
+| `market` | 行情来源 | `4` | 单选 | `app.plugin_api.market` |
 
 外部插件均为标准 Python 包，通过根目录 `pyproject.toml` 声明身份、版本、依赖、入口点与能力，可通过工作台 **设置 → 插件管理** 界面从 ZIP、Git 或本地目录安装、升级、回退与热重载，也可通过 `pip install -e` 链接本地源码并执行离线契约检查：
 

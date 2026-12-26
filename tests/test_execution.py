@@ -158,9 +158,9 @@ class Books(Ledger):
         return ()
 
     def fee_rule(self, tx: ReadTx) -> FeeRule:
-        return FeeRule(D(".001"), D(5), D(0), D(0))
+        return FeeRule(D(".001"), D(5), D(0), D(0), D(".001"), D(5))
 
-    def cumulative_fee(self, rule: FeeRule, side: Side, amount: D) -> D:
+    def cumulative_fee(self, rule: FeeRule, side: Side, amount: D, security: Security) -> D:
         return max(D(5), (amount * D(".001")).quantize(D(".01"))) if amount else D(0)
 
     def reserve(self, tx: WriteTx, order_id: str, plan: Plan, account: AccountResources | None) -> Reservation:

@@ -15,7 +15,7 @@ from typing import Literal, cast
 
 from pydantic import TypeAdapter
 
-from contracts.common import ChangeTopic, PositionKey, Security, Side
+from contracts.common import ChangeTopic, PositionKey, Security, Side, is_etf_security
 from contracts.execution import Fill, Plan
 from contracts.ledger import (
     AccountHolding,
@@ -35,6 +35,7 @@ from contracts.ledger import (
     UnitBlocker,
     UnitConfig,
     difference_blocker,
+    lot_is_sellable,
 )
 from contracts.runtime import ReadTx, WriteTx
 from contracts.workbench import Allocation, AllocationView
@@ -197,6 +198,7 @@ class LedgerPosting:
     minimum_commission: Decimal = _ZERO
     occurred_at: datetime | None = None
     broker_fill_id: str = ""
+    same_day_sellable: bool = False
 
 
 def install_portfolio_tables(conn: Connection) -> None:
@@ -219,7 +221,8 @@ def install_portfolio_tables(conn: Connection) -> None:
             balance TEXT NOT NULL)""",
         """CREATE TABLE wb_lot (
             id TEXT PRIMARY KEY, unit_id TEXT NOT NULL REFERENCES wb_unit(id), market TEXT, code TEXT, name TEXT,
-            bought TEXT, shares INTEGER, amount TEXT, fee TEXT, fill_id TEXT UNIQUE)""",
+            bought TEXT, shares INTEGER, amount TEXT, fee TEXT, fill_id TEXT UNIQUE,
+            same_day_sellable INTEGER NOT NULL DEFAULT 0)""",
         """CREATE TABLE wb_reservation (
             id TEXT PRIMARY KEY, order_id TEXT NOT NULL UNIQUE, plan_id TEXT NOT NULL UNIQUE, plan TEXT NOT NULL,
             unit_id TEXT NOT NULL REFERENCES wb_unit(id), market TEXT, code TEXT, name TEXT, cash TEXT, shares INTEGER,
@@ -284,7 +287,18 @@ PORTFOLIO_SCHEMA = SchemaComponent(
         ChangeRule("wb_unit", ("config", "archived", "cash", "environment", "fee_rule"), ("account",)),
         ChangeRule(
             "wb_lot",
-            ("unit_id", "market", "code", "name", "bought", "shares", "amount", "fee", "fill_id"),
+            (
+                "unit_id",
+                "market",
+                "code",
+                "name",
+                "bought",
+                "shares",
+                "amount",
+                "fee",
+                "fill_id",
+                "same_day_sellable",
+            ),
             ("account",),
         ),
         ChangeRule(
@@ -637,6 +651,14 @@ class PortfolioStore:
             occurred_raw = fill_data.get("occurred_at")
             confirmation_raw = rule_data.get("confirmation", "manual")
             confirmation: Literal["manual", "auto"] = "auto" if confirmation_raw == "auto" else "manual"
+            security = Security(
+                cast(Literal["SH", "SZ"], sec_data["market"]),
+                str(sec_data["code"]),
+                sec_data.get("name"),
+            )
+            etf = is_etf_security(security)
+            rate_key = "etf_commission_rate" if etf else "commission_rate"
+            min_key = "etf_minimum_commission" if etf else "minimum_commission"
             postings.append(
                 LedgerPosting(
                     fill_id=str(fill_id),
@@ -645,11 +667,7 @@ class PortfolioStore:
                     unit_id=str(uid),
                     cycle_id=str(cycle_id) if cycle_id is not None else None,
                     environment=cast(TradingEnvironment, plan_data.get("environment", "live")),
-                    security=Security(
-                        cast(Literal["SH", "SZ"], sec_data["market"]),
-                        str(sec_data["code"]),
-                        sec_data.get("name"),
-                    ),
+                    security=security,
                     side=cast(Side, plan_data["side"]),
                     trading_date=date.fromisoformat(str(fill_data["trading_date"])),
                     shares=int(fill_data["shares"]),
@@ -660,10 +678,11 @@ class PortfolioStore:
                     main_node_id=str(plan_data.get("main_node_id", "")),
                     limit_price=Decimal(str(plan_data.get("limit_price", "0"))),
                     confirmation=confirmation,
-                    commission_rate=Decimal(str(fee_rule_data.get("commission_rate", "0"))),
-                    minimum_commission=Decimal(str(fee_rule_data.get("minimum_commission", "0"))),
+                    commission_rate=Decimal(str(fee_rule_data.get(rate_key, "0"))),
+                    minimum_commission=Decimal(str(fee_rule_data.get(min_key, "0"))),
                     occurred_at=datetime.fromisoformat(str(occurred_raw)) if occurred_raw else None,
                     broker_fill_id=str(fill_data.get("broker_fill_id") or fill_data.get("fill_id") or ""),
+                    same_day_sellable=bool(plan_data.get("same_day_sellable", False)),
                 )
             )
         return tuple(postings)
@@ -735,9 +754,11 @@ class PortfolioStore:
                 Decimal(amount),
                 Decimal(fee),
                 fill,
+                same_day_sellable=bool(same_day_sellable),
             )
-            for lid, uid, market, code, name, day, qty, amount, fee, fill in _read_conn(tx).execute(
-                "SELECT l.id,l.unit_id,l.market,l.code,l.name,l.bought,l.shares,l.amount,l.fee,l.fill_id FROM wb_lot l "
+            for lid, uid, market, code, name, day, qty, amount, fee, fill, same_day_sellable in _read_conn(tx).execute(
+                "SELECT l.id,l.unit_id,l.market,l.code,l.name,l.bought,l.shares,l.amount,l.fee,l.fill_id,"
+                "l.same_day_sellable FROM wb_lot l "
                 "LEFT JOIN wb_posting p ON p.fill_id=l.fill_id LEFT JOIN wb_reservation r ON r.order_id=p.order_id "
                 "LEFT JOIN wb_cycle c ON c.id=r.cycle_id WHERE l.shares>0 AND c.ended IS NULL ORDER BY l.bought,l.rowid"
             )
@@ -881,7 +902,7 @@ class PortfolioStore:
         conn = _write_conn(tx)
         if new_lot is not None:
             conn.execute(
-                "INSERT INTO wb_lot VALUES(?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO wb_lot VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     new_lot.lot_id,
                     new_lot.position.unit_id,
@@ -893,6 +914,7 @@ class PortfolioStore:
                     str(new_lot.remaining_amount),
                     str(new_lot.remaining_fee),
                     new_lot.fill_id,
+                    int(new_lot.same_day_sellable),
                 ),
             )
         _save_lot_consumptions(conn, lot_consumptions)
@@ -1042,7 +1064,7 @@ class PortfolioStore:
         conn.execute("UPDATE wb_unit SET cash=? WHERE id=?", (str(new_unit_cash), unit_id))
         if new_lots:
             conn.executemany(
-                "INSERT INTO wb_lot VALUES(?,?,?,?,?,?,?,?,?,NULL)",
+                "INSERT INTO wb_lot VALUES(?,?,?,?,?,?,?,?,?,NULL,?)",
                 (
                     (
                         lot.lot_id,
@@ -1054,6 +1076,7 @@ class PortfolioStore:
                         lot.remaining_shares,
                         str(lot.remaining_amount),
                         str(lot.remaining_fee),
+                        int(lot.same_day_sellable),
                     )
                     for lot in new_lots
                 ),
@@ -1284,15 +1307,16 @@ class PortfolioStore:
         cash = self.total_unit_cash(tx) + (self.get_external_cash(tx) or _ZERO)
         shares: Counter[Security] = Counter()
         sellable: Counter[Security] = Counter()
-        for market, code, name, bought, quantity in conn.execute(
-            "SELECT * FROM (SELECT market,code,name,bought,shares FROM wb_lot WHERE shares>0 "
+        for market, code, name, bought, quantity, same_day_sellable in conn.execute(
+            "SELECT * FROM (SELECT market,code,name,bought,shares,same_day_sellable FROM wb_lot WHERE shares>0 "
             "AND unit_id IN (SELECT id FROM wb_unit WHERE environment='live') UNION ALL "
-            "SELECT market,code,name,bought,shares FROM wb_external_lot WHERE shares>0) "
+            "SELECT market,code,name,bought,shares,0 FROM wb_external_lot WHERE shares>0) "
             "ORDER BY name IS NULL, bought DESC"
         ):
             security = Security(market, code, name)
             shares[security] += quantity
-            if date.fromisoformat(bought) < as_of:
+            bought_day = date.fromisoformat(bought)
+            if lot_is_sellable(security, bought_day, as_of, bool(same_day_sellable)):
                 sellable[security] += quantity
         return cash, {
             security: AccountHolding(security, total, sellable[security]) for security, total in shares.items()

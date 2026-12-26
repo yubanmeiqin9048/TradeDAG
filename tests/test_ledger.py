@@ -23,6 +23,7 @@ from contracts.ledger import (
     FeeRule,
     ReconciliationCheck,
     ReconciliationChecks,
+    Reservation,
     UnitConfig,
 )
 from contracts.runtime import ReadTx, UnitOfWork
@@ -81,6 +82,9 @@ class Evidence:
 
     def held_days(self, bought: date, as_of: date) -> int:
         return sum((bought + timedelta(days=i)).weekday() < 5 for i in range(1, (as_of - bought).days + 1))
+
+
+type LedgerDesk = tuple[WorkbenchLedger, AccountService, MemoryUnitOfWork, Evidence]
 
 
 @pytest.fixture
@@ -244,7 +248,7 @@ def test_ownership_confirmation_rechecks_and_cannot_distribute_twice(desk):
         ledger.archive_unit(first)
 
 
-RULE = FeeRule(D("0.002"), D(5), D(0), D("0.001"))
+RULE = FeeRule(D("0.002"), D(5), D(0), D("0.001"), D("0.00025"), D(5))
 
 
 def plan(uid: str, side: Side = "buy", *, shares: int = 300, fee: str = "6", stock: Security = STOCK) -> Plan:
@@ -322,12 +326,13 @@ def test_fixed_buy_fees_and_partial_fills(desk):
 
 def test_a_share_fees_round_each_component_before_adding(desk):
     ledger, _, _, _ = desk
-    rule = FeeRule(D("0.0000741"), D(5), D("0.00001"), D("0.0005"))
-    assert ledger.cumulative_fee(rule, "sell", D(0)) == 0
-    assert ledger.cumulative_fee(rule, "buy", D(499)) == D("5.00")
-    assert ledger.cumulative_fee(rule, "sell", D(499)) == D("5.25")
-    assert ledger.cumulative_fee(rule, "buy", D(500)) == D("5.01")
-    assert ledger.cumulative_fee(rule, "sell", D(500)) == D("5.26")
+    rule = FeeRule(D("0.0000741"), D(5), D("0.00001"), D("0.0005"), D("0.00025"), D(5))
+    stock = Security("SH", "600000")
+    assert ledger.cumulative_fee(rule, "sell", D(0), stock) == 0
+    assert ledger.cumulative_fee(rule, "buy", D(499), stock) == D("5.00")
+    assert ledger.cumulative_fee(rule, "sell", D(499), stock) == D("5.25")
+    assert ledger.cumulative_fee(rule, "buy", D(500), stock) == D("5.01")
+    assert ledger.cumulative_fee(rule, "sell", D(500), stock) == D("5.26")
 
 
 def test_fifo_after_partial_sale_uses_only_mature_lots_of_original_unit(desk):
@@ -599,9 +604,12 @@ def test_selected_holding_outputs_do_not_require_calendar(desk, monkeypatch):
     ("sec", "allowed"),
     [
         (Security("SH", "689009"), False),
-        (Security("SH", "510300"), False),
+        (Security("SH", "510301"), False),
+        (Security("SH", "508000"), False),
         (Security("SZ", "200001"), False),
         (Security("SH", "110001"), False),
+        (Security("SH", "510300"), True),
+        (Security("SZ", "159915"), True),
         (Security("SH", "688001"), True),
         (Security("SZ", "300001"), True),
     ],
@@ -683,3 +691,194 @@ def test_sync_unassigned_cash_updates_only_unassigned_and_records_delta(desk):
     with db.write() as tx:
         assert ledger.sync_unassigned_cash(tx, deficit_snapshot, NOW) is None
         assert PortfolioStore().get_external_cash(tx) == D("3999.98")
+
+
+def test_live_etf_sell_consumes_mature_then_same_day_fifo_offline_while_stock_and_sim_stay_strict(
+    desk: LedgerDesk,
+) -> None:
+    ledger, account, db, facts = desk
+    etf = Security("SH", "513050")
+    facts.snapshot = AccountSnapshot(
+        "s-etf",
+        NOW,
+        D(10000),
+        (AccountHolding(etf, 100, 100), AccountHolding(STOCK, 100, 100)),
+        D(0),
+        0,
+    )
+    uid = ledger.create_unit(CONFIG).unit_id
+    allocate(
+        account,
+        uid,
+        cash=5000,
+        lots=(AllocateLot(security=etf, shares=100, amount=D(100), fee=D(5), bought=date(2026, 11, 20)),),
+    )
+    buy1 = replace(
+        plan(uid, "buy", shares=100, fee="5", stock=etf),
+        plan_id="p-etf-b1",
+        limit_price=D("1.200"),
+        same_day_sellable=False,
+    )
+    buy2 = replace(
+        plan(uid, "buy", shares=100, fee="5", stock=etf),
+        plan_id="p-etf-b2",
+        limit_price=D("1.300"),
+        same_day_sellable=False,
+    )
+    sell_etf = replace(
+        plan(uid, "sell", shares=250, fee="5", stock=etf),
+        plan_id="p-etf-s1",
+        limit_price=D("1.400"),
+    )
+    store = PortfolioStore()
+    with db.write() as tx:
+        ledger.reserve(tx, "o-etf-b1", buy1, account.account_resources(tx))
+        ledger.apply_fill(tx, buy1, Fill("f-etf-b1", "o-etf-b1", "e1", NOW.date(), 100, D(120)), 0, D(0))
+        ledger.reserve(tx, "o-etf-b2", buy2, account.account_resources(tx))
+        ledger.apply_fill(tx, buy2, Fill("f-etf-b2", "o-etf-b2", "e2", NOW.date(), 100, D(130)), 0, D(0))
+        store.create_reservation(
+            tx,
+            Reservation("r-etf-s1", "o-etf-s1", PositionKey(uid, etf), D(0), 250, "active"),
+            sell_etf,
+        )
+        ledger.apply_fill(tx, sell_etf, Fill("f-etf-s1", "o-etf-s1", "e3", NOW.date(), 250, D(350)), 0, D(0))
+        remaining = [item for item in ledger.lots(tx, (uid,)) if item.position.security == etf]
+        assert len(remaining) == 1
+        assert remaining[0].fill_id == "f-etf-b2"
+        assert remaining[0].remaining_shares == 50
+        assert remaining[0].remaining_amount == D(65)
+        assert remaining[0].remaining_fee == D("2.50")
+
+    stock_buy = replace(plan(uid, "buy", shares=100, fee="5", stock=STOCK), plan_id="p-stk-b1")
+    stock_sell = replace(plan(uid, "sell", shares=100, fee="5", stock=STOCK), plan_id="p-stk-s1")
+    with db.write() as tx:
+        ledger.reserve(tx, "o-stk-b1", stock_buy, account.account_resources(tx))
+        ledger.apply_fill(tx, stock_buy, Fill("f-stk-b1", "o-stk-b1", "e4", NOW.date(), 100, D(1000)), 0, D(0))
+        store.create_reservation(
+            tx,
+            Reservation("r-stk-s1", "o-stk-s1", PositionKey(uid, STOCK), D(0), 100, "active"),
+            stock_sell,
+        )
+    with pytest.raises(Rejected, match="可卖批次"), db.write() as tx:
+        ledger.apply_fill(tx, stock_sell, Fill("f-stk-s1", "o-stk-s1", "e5", NOW.date(), 100, D(1000)), 0, D(0))
+
+    sim = ledger.create_unit(replace(CONFIG, name="模拟"), environment="simulated", initial_cash=D(10000))
+    assert sim.cycle_id is not None
+    sim_buy = replace(
+        plan(sim.unit_id, "buy", shares=100, fee="5", stock=etf),
+        plan_id="p-sim-b1",
+        limit_price=D("1.200"),
+        environment="simulated",
+        cycle_id=sim.cycle_id,
+        same_day_sellable=False,
+    )
+    sim_sell = replace(
+        plan(sim.unit_id, "sell", shares=100, fee="5", stock=etf),
+        plan_id="p-sim-s1",
+        limit_price=D("1.300"),
+        environment="simulated",
+        cycle_id=sim.cycle_id,
+    )
+    with db.write() as tx:
+        ledger.reserve(tx, "o-sim-b1", sim_buy, None)
+        ledger.apply_fill(tx, sim_buy, Fill("f-sim-b1", "o-sim-b1", "e6", NOW.date(), 100, D(120)), 0, D(0))
+        store.create_reservation(
+            tx,
+            Reservation("r-sim-s1", "o-sim-s1", PositionKey(sim.unit_id, etf), D(0), 100, "active"),
+            sim_sell,
+        )
+    with pytest.raises(Rejected, match="可卖批次"), db.write() as tx:
+        ledger.apply_fill(tx, sim_sell, Fill("f-sim-s1", "o-sim-s1", "e7", NOW.date(), 100, D(130)), 0, D(0))
+
+
+def test_same_day_etf_allocation_matches_unsellable_and_sellable_buckets_while_stock_stays_strict(
+    desk: LedgerDesk,
+) -> None:
+    ledger, account, db, facts = desk
+    t0_etf = Security("SH", "513050")
+    t1_etf = Security("SH", "510300")
+    straddle_etf = Security("SZ", "159915")
+    facts.snapshot = AccountSnapshot(
+        "s-alloc-etf",
+        NOW,
+        D(10000),
+        (
+            AccountHolding(t0_etf, 300, 300),
+            AccountHolding(t1_etf, 200, 0),
+            AccountHolding(straddle_etf, 500, 300),
+            AccountHolding(STOCK, 300, 300),
+        ),
+        D(0),
+        0,
+    )
+    uid = ledger.create_unit(replace(CONFIG, max_holdings=5)).unit_id
+    allocate(
+        account,
+        uid,
+        lots=(
+            AllocateLot(security=t0_etf, shares=300, amount=D(360), fee=D(5), bought=NOW.date()),
+            AllocateLot(security=t1_etf, shares=200, amount=D(800), fee=D(5), bought=NOW.date()),
+            AllocateLot(
+                security=straddle_etf,
+                shares=400,
+                amount=D("480.01"),
+                fee=D("5.01"),
+                bought=NOW.date(),
+            ),
+        ),
+    )
+    with db.read() as tx:
+        lots_by_sec = {
+            sec: [item for item in ledger.lots(tx, (uid,)) if item.position.security == sec]
+            for sec in (t0_etf, t1_etf, straddle_etf)
+        }
+        assert [(item.remaining_shares, item.same_day_sellable) for item in lots_by_sec[t0_etf]] == [(300, True)]
+        assert [(item.remaining_shares, item.same_day_sellable) for item in lots_by_sec[t1_etf]] == [(200, False)]
+        assert [
+            (item.remaining_shares, item.same_day_sellable, item.remaining_amount, item.remaining_fee)
+            for item in lots_by_sec[straddle_etf]
+        ] == [
+            (200, False, D("240.01"), D("2.51")),
+            (200, True, D("240.00"), D("2.50")),
+        ]
+        positions = {p.position.security: p for p in ledger.positions(tx, (uid,))}
+        assert (positions[t0_etf].shares, positions[t0_etf].sellable_shares) == (300, 300)
+        assert (positions[t1_etf].shares, positions[t1_etf].sellable_shares) == (200, 0)
+        assert (positions[straddle_etf].shares, positions[straddle_etf].sellable_shares) == (400, 200)
+
+    unassigned = {h.security: h for h in account.latest_unassigned().holdings}
+    assert t0_etf not in unassigned
+    assert t1_etf not in unassigned
+    assert (unassigned[straddle_etf].shares, unassigned[straddle_etf].sellable_shares) == (100, 100)
+
+    with pytest.raises(Rejected, match="未分配持仓或可卖量"):
+        allocate(
+            account,
+            uid,
+            lots=(AllocateLot(security=STOCK, shares=100, amount=D(1000), fee=D(5), bought=NOW.date()),),
+        )
+
+    other = ledger.create_unit(replace(CONFIG, name="乙", max_holdings=5)).unit_id
+    facts.snapshot = replace(
+        facts.snapshot,
+        account_snapshot_id="s-alloc-hist",
+        holdings=(
+            *facts.snapshot.holdings,
+            AccountHolding(Security("SH", "510500"), 300, 100),
+        ),
+    )
+    reconcile_fixture(account)
+    with pytest.raises(Rejected, match="未分配持仓或可卖量"):
+        allocate(
+            account,
+            other,
+            lots=(
+                AllocateLot(
+                    security=Security("SH", "510500"),
+                    shares=200,
+                    amount=D(1000),
+                    fee=D(5),
+                    bought=date(2026, 11, 20),
+                ),
+            ),
+        )
