@@ -59,9 +59,10 @@ const COMPACT_MIN_VISIBLE_LINES = 2;
 const COMPACT_MAX_VISIBLE_LINES = 6;
 const WORD_CHAR = /[\p{L}\p{N}_]/u;
 
-const LAYER_BASE = "absolute inset-0 m-0 whitespace-pre font-mono text-xs leading-5 tracking-normal [tab-size:4]";
-const LAYER_FULL = `${LAYER_BASE} px-3 py-2`;
-const LAYER_COMPACT = `${LAYER_BASE} px-2.5 py-1.5`;
+const LAYER_TEXT =
+  "m-0 whitespace-pre font-mono text-xs leading-5 tracking-normal [tab-size:4] [font-variant-ligatures:none]";
+const LAYER_FULL_PADDING = "px-3 py-2";
+const LAYER_COMPACT_PADDING = "px-2.5 py-1.5";
 
 const COLOR: Record<TokenKind, string> = {
   space: "",
@@ -213,7 +214,9 @@ export function FormulaEditor({
   className?: string;
 }) {
   const areaRef = useRef<HTMLTextAreaElement>(null);
+  const backdropRef = useRef<HTMLDivElement>(null);
   const preRef = useRef<HTMLPreElement>(null);
+  const gutterClipRef = useRef<HTMLDivElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
   const completionAnchorRef = useRef<HTMLSpanElement>(null);
   const completionPopupAnchorRef = useRef<HTMLSpanElement>(null);
@@ -230,7 +233,6 @@ export function FormulaEditor({
   const [focused, setFocused] = useState(false);
   const [completionPopup, setCompletionPopup] = useState<{ forced: boolean } | null>(null);
   const [active, setActive] = useState(0);
-  const [scroll, setScroll] = useState({ top: 0, left: 0 });
   const [completionPopupPos, setCompletionPopupPos] = useState<{ top: number; left: number } | null>(null);
   const [problemAnchor, setProblemAnchor] = useState<{ problem: FormulaProblem; text: string } | null>(null);
 
@@ -269,15 +271,42 @@ export function FormulaEditor({
   }
   const decorate = (token: Token) => (token === errorToken ? ERROR : undefined);
 
+  const effectiveMinLines = minLines ?? (compact ? COMPACT_MIN_VISIBLE_LINES : MIN_VISIBLE_LINES);
+  const effectiveMaxLines = maxLines ?? (compact ? COMPACT_MAX_VISIBLE_LINES : MAX_VISIBLE_LINES);
+  const layerPadding = compact ? LAYER_COMPACT_PADDING : LAYER_FULL_PADDING;
+  const height = editorHeightForLines(
+    lineCount,
+    effectiveMinLines,
+    effectiveMaxLines,
+    compact ? COMPACT_PADDING_Y : PADDING_Y,
+  );
+  const showLineCol = !compact || lineCount > 1 || Boolean(activeProblem);
+
+  const updateCompletionPopupPos = () => {
+    const marker = completionAnchorRef.current;
+    const el = areaRef.current;
+    if (!marker || !el) return;
+    const next = completionPopupPosition(marker, el);
+    setCompletionPopupPos((prev) => (prev && prev.top === next.top && prev.left === next.left ? prev : next));
+  };
+
   const syncScroll = () => {
     const el = areaRef.current;
     if (!el) return;
-    if (preRef.current) {
-      preRef.current.scrollTop = el.scrollTop;
-      preRef.current.scrollLeft = el.scrollLeft;
+    const tx = el.scrollLeft ? -el.scrollLeft : 0;
+    const ty = el.scrollTop ? -el.scrollTop : 0;
+    const scrollbarRight = Math.max(0, el.offsetWidth - el.clientWidth);
+    const scrollbarBottom = Math.max(0, el.offsetHeight - el.clientHeight);
+    if (backdropRef.current) {
+      backdropRef.current.style.right = `${scrollbarRight}px`;
+      backdropRef.current.style.bottom = `${scrollbarBottom}px`;
     }
-    if (gutterRef.current) gutterRef.current.style.transform = `translateY(${-el.scrollTop}px)`;
-    setScroll((prev) => (prev.top === el.scrollTop && prev.left === el.scrollLeft ? prev : { top: el.scrollTop, left: el.scrollLeft }));
+    if (preRef.current) preRef.current.style.transform = `translate3d(${tx}px, ${ty}px, 0)`;
+    if (gutterClipRef.current) {
+      gutterClipRef.current.style.height = scrollbarBottom > 0 ? `calc(100% - ${scrollbarBottom}px)` : "";
+    }
+    if (gutterRef.current) gutterRef.current.style.transform = `translateY(${ty}px)`;
+    updateCompletionPopupPos();
   };
 
   useLayoutEffect(() => {
@@ -287,15 +316,19 @@ export function FormulaEditor({
       pendingCaret.current = null;
     }
     syncScroll();
-  }, [value]);
+  }, [value, height]);
+
+  useEffect(() => {
+    const el = areaRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => syncScroll());
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   useLayoutEffect(() => {
-    const marker = completionAnchorRef.current;
-    const el = areaRef.current;
-    if (!showing || !marker || !el) return;
-    const next = completionPopupPosition(marker, el);
-    setCompletionPopupPos((prev) => (prev && prev.top === next.top && prev.left === next.left ? prev : next));
-  }, [showing, value, caret, scroll]);
+    if (showing) updateCompletionPopupPos();
+  }, [showing, value, caret]);
 
   useEffect(() => {
     if (showing) document.getElementById(`${listId}-${activeIndex}`)?.scrollIntoView?.({ block: "nearest" });
@@ -473,17 +506,6 @@ export function FormulaEditor({
     }
   };
 
-  const effectiveMinLines = minLines ?? (compact ? COMPACT_MIN_VISIBLE_LINES : MIN_VISIBLE_LINES);
-  const effectiveMaxLines = maxLines ?? (compact ? COMPACT_MAX_VISIBLE_LINES : MAX_VISIBLE_LINES);
-  const layerClass = compact ? LAYER_COMPACT : LAYER_FULL;
-  const height = editorHeightForLines(
-    lineCount,
-    effectiveMinLines,
-    effectiveMaxLines,
-    compact ? COMPACT_PADDING_Y : PADDING_Y,
-  );
-  const showLineCol = !compact || lineCount > 1 || Boolean(activeProblem);
-
   return (
     <div
       className={cn(
@@ -496,32 +518,38 @@ export function FormulaEditor({
       {!compact && (
         <div
           aria-hidden
-          className="min-w-9 select-none overflow-hidden rounded-tl-md border-r border-border-soft bg-overlay/[.03] py-2 pr-2 pl-1.5 text-right font-mono text-xs leading-5 text-faint"
+          style={{ height }}
+          className="min-w-9 select-none overflow-hidden rounded-tl-md border-r border-border-soft bg-overlay/[.03] text-right font-mono text-xs leading-5 text-faint"
         >
-          <div ref={gutterRef}>
-            {Array.from({ length: lineCount }, (_, index) => (
-              <div
-                key={index}
-                className={cn(
-                  "h-5 tabular-nums",
-                  activeProblem?.line === index + 1 && "font-bold text-fail-fg",
-                )}
-              >
-                {index + 1}
-              </div>
-            ))}
+          <div ref={gutterClipRef} className="h-full overflow-hidden py-2 pr-2 pl-1.5">
+            <div ref={gutterRef} className="will-change-transform">
+              {Array.from({ length: lineCount }, (_, index) => (
+                <div
+                  key={index}
+                  className={cn(
+                    "h-5 tabular-nums",
+                    activeProblem?.line === index + 1 && "font-bold text-fail-fg",
+                  )}
+                >
+                  {index + 1}
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       )}
       <div className="relative min-w-0" style={{ height }}>
-        <pre ref={preRef} aria-hidden className={cn(layerClass, "pointer-events-none overflow-hidden text-foreground")}>
-          {renderTokens(lex.tokens, markers, decorate)}
-        </pre>
+        <div ref={backdropRef} aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
+          <pre ref={preRef} className={cn(LAYER_TEXT, layerPadding, "min-w-full w-max text-foreground will-change-transform")}>
+            {renderTokens(lex.tokens, markers, decorate)}
+          </pre>
+        </div>
         <textarea
           ref={areaRef}
           className={cn(
-            layerClass,
-            "size-full resize-none overflow-auto bg-transparent text-transparent caret-foreground outline-none",
+            LAYER_TEXT,
+            layerPadding,
+            "absolute inset-0 size-full resize-none overflow-auto bg-transparent text-transparent caret-foreground outline-none",
             "selection:bg-primary/30 placeholder:text-faint",
           )}
           value={value}

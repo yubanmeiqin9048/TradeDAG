@@ -58,3 +58,37 @@ describe("FormulaEditor 自动补全与中文输入法", () => {
     expect(screen.queryByRole("listbox", { name: "补全候选" })).not.toBeInTheDocument();
   });
 });
+
+describe("FormulaEditor 多行布局与滚动同步", () => {
+  it("超过最大可见行数时行号栏与编辑区等高，且滚动和滚动条裁切保持同步", () => {
+    const lines = Array.from({ length: 47 }, (_, i) => `V${i + 1}:=COUNT(C<=CONST(C),${i + 10});`);
+    const { container } = render(<ControlledEditor initial={lines.join("\n")} />);
+    const input = screen.getByRole("textbox", { name: "公式文本" }) as HTMLTextAreaElement;
+    const editorPane = input.parentElement as HTMLElement;
+    const gutter = editorPane.previousElementSibling as HTMLElement;
+    const backdrop = editorPane.firstElementChild as HTMLElement;
+    const pre = backdrop.firstElementChild as HTMLElement;
+    const gutterClip = gutter.firstElementChild as HTMLElement;
+    const gutterLines = gutterClip.firstElementChild as HTMLElement;
+
+    expect(editorPane.style.height).toBe("336px");
+    expect(gutter.style.height).toBe("336px");
+    expect(pre.className).toContain("[font-variant-ligatures:none]");
+    expect(input.className).toContain("[font-variant-ligatures:none]");
+
+    Object.defineProperty(input, "offsetWidth", { value: 600, configurable: true });
+    Object.defineProperty(input, "clientWidth", { value: 588, configurable: true });
+    Object.defineProperty(input, "offsetHeight", { value: 336, configurable: true });
+    Object.defineProperty(input, "clientHeight", { value: 324, configurable: true });
+    input.scrollTop = 628;
+    input.scrollLeft = 140;
+    fireEvent.scroll(input);
+
+    expect(backdrop.style.right).toBe("12px");
+    expect(backdrop.style.bottom).toBe("12px");
+    expect(gutterClip.style.height).toBe("calc(100% - 12px)");
+    expect(pre.style.transform).toBe("translate3d(-140px, -628px, 0)");
+    expect(gutterLines.style.transform).toBe("translateY(-628px)");
+    expect(container.querySelectorAll("pre")).toHaveLength(1);
+  });
+});
