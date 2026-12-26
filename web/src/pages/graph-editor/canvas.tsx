@@ -312,7 +312,90 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
   const didConnectRef = useRef(false);
   const [showMinimap, setShowMinimap] = useState(false);
   const [dragPositions, setDragPositions] = useState<Record<string, { x: number; y: number }>>({});
-  const [measuredSizes, setMeasuredSizes] = useState<Map<string, NodeDimensions>>(() => new Map());
+  const [resizeSizes, setResizeSizes] = useState<Record<string, NodeDimensions>>({});
+  const [nodeMeasured, setNodeMeasured] = useState<Record<string, NodeDimensions>>({});
+  const nodeMeasuredRef = useRef<Record<string, NodeDimensions>>({});
+
+  const callbacksRef = useRef({
+    onSelect,
+    onUpdateAnnotation,
+    onDeleteAnnotation,
+    onQuickAddFrom,
+    onRunToNode,
+    onAddRouteRule,
+    onRenameRouteRule,
+    onInsertOnEdge,
+    onDeleteEdge,
+  });
+  callbacksRef.current = {
+    onSelect,
+    onUpdateAnnotation,
+    onDeleteAnnotation,
+    onQuickAddFrom,
+    onRunToNode,
+    onAddRouteRule,
+    onRenameRouteRule,
+    onInsertOnEdge,
+    onDeleteEdge,
+  };
+
+  const hasUpdateAnnotation = Boolean(onUpdateAnnotation);
+  const hasDeleteAnnotation = Boolean(onDeleteAnnotation);
+  const hasQuickAddFrom = Boolean(onQuickAddFrom);
+  const hasRunToNode = Boolean(onRunToNode);
+  const hasAddRouteRule = Boolean(onAddRouteRule);
+  const hasRenameRouteRule = Boolean(onRenameRouteRule);
+  const hasInsertOnEdge = Boolean(onInsertOnEdge);
+  const hasDeleteEdge = Boolean(onDeleteEdge);
+
+  const stableUpdateAnnotation = useCallback<NonNullable<CanvasProps["onUpdateAnnotation"]>>(
+    (annotationId, patch) => {
+      callbacksRef.current.onUpdateAnnotation?.(annotationId, patch);
+    },
+    [],
+  );
+  const stableDeleteAnnotation = useCallback<NonNullable<CanvasProps["onDeleteAnnotation"]>>(
+    (annotationId) => {
+      callbacksRef.current.onDeleteAnnotation?.(annotationId);
+    },
+    [],
+  );
+  const stableQuickAddFrom = useCallback<NonNullable<CanvasProps["onQuickAddFrom"]>>(
+    (sourceId, screenPos, sourcePortId) => {
+      callbacksRef.current.onQuickAddFrom?.(sourceId, screenPos, sourcePortId);
+    },
+    [],
+  );
+  const stableRunToNode = useCallback<NonNullable<CanvasProps["onRunToNode"]>>(
+    (nodeId) => {
+      callbacksRef.current.onRunToNode?.(nodeId);
+    },
+    [],
+  );
+  const stableAddRouteRule = useCallback<NonNullable<CanvasProps["onAddRouteRule"]>>(
+    (nodeId) => {
+      callbacksRef.current.onAddRouteRule?.(nodeId);
+    },
+    [],
+  );
+  const stableRenameRouteRule = useCallback<NonNullable<CanvasProps["onRenameRouteRule"]>>(
+    (nodeId, portId, name) => {
+      callbacksRef.current.onRenameRouteRule?.(nodeId, portId, name);
+    },
+    [],
+  );
+  const stableInsertOnEdge = useCallback<NonNullable<CanvasProps["onInsertOnEdge"]>>(
+    (edgeId, screenPos) => {
+      callbacksRef.current.onInsertOnEdge?.(edgeId, screenPos);
+    },
+    [],
+  );
+  const stableDeleteEdge = useCallback<NonNullable<CanvasProps["onDeleteEdge"]>>(
+    (edgeId) => {
+      callbacksRef.current.onDeleteEdge?.(edgeId);
+    },
+    [],
+  );
 
   const selectedAnnotationId =
     selection && "annotation" in selection ? selection.annotation : undefined;
@@ -331,46 +414,71 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
     return map;
   }, [overlay]);
 
-  const measureGeometryKey = useMemo(
-    () =>
-      graph.nodes
-        .map((n) => {
-          const h = nodeHeight(n, graph.edges, {
-            editable,
-            routeActivity: routeActivityByNode.get(n.node_id),
-          });
-          return `${n.node_id}:${n.x}:${n.y}:${nodeWidth(n)}:${h}`;
-        })
-        .join("|"),
-    [graph.nodes, graph.edges, editable, routeActivityByNode],
-  );
+  const activeRfNodeIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const n of graph.nodes) ids.add(n.node_id);
+    for (const ann of graph.annotations ?? []) ids.add(toRfAnnotationId(ann.annotation_id));
+    return ids;
+  }, [graph.nodes, graph.annotations]);
 
   useEffect(() => {
-    if (!nodesInitialized) return;
-    const next = new Map<string, NodeDimensions>();
-    for (const n of graph.nodes) {
-      const internal = rf.getInternalNode(n.node_id);
-      const w = internal?.measured?.width;
-      const h = internal?.measured?.height;
-      if (w && h && w > 0 && h > 0) {
-        next.set(n.node_id, { width: Math.round(w), height: Math.round(h) });
-      }
-    }
-    setMeasuredSizes((prev) => {
-      if (prev.size === next.size) {
-        let same = true;
-        for (const [id, sz] of next.entries()) {
-          const p = prev.get(id);
-          if (!p || Math.abs(p.width - sz.width) > 1 || Math.abs(p.height - sz.height) > 1) {
-            same = false;
-            break;
-          }
+    setNodeMeasured((prev) => {
+      let pruned = false;
+      const next: Record<string, NodeDimensions> = {};
+      for (const [id, dims] of Object.entries(prev)) {
+        if (activeRfNodeIds.has(id)) {
+          next[id] = dims;
+        } else {
+          pruned = true;
         }
-        if (same) return prev;
       }
+      if (!pruned) return prev;
+      nodeMeasuredRef.current = next;
       return next;
     });
-  }, [nodesInitialized, measureGeometryKey, graph.nodes, rf]);
+    setResizeSizes((prev) => {
+      let pruned = false;
+      const next: Record<string, NodeDimensions> = {};
+      for (const [id, dims] of Object.entries(prev)) {
+        if (activeRfNodeIds.has(id)) {
+          next[id] = dims;
+        } else {
+          pruned = true;
+        }
+      }
+      return pruned ? next : prev;
+    });
+    setDragPositions((prev) => {
+      let pruned = false;
+      const next: Record<string, { x: number; y: number }> = {};
+      for (const [id, pos] of Object.entries(prev)) {
+        if (activeRfNodeIds.has(id)) {
+          next[id] = pos;
+        } else {
+          pruned = true;
+        }
+      }
+      return pruned ? next : prev;
+    });
+  }, [activeRfNodeIds]);
+
+  useEffect(() => {
+    if (!editable) {
+      setResizeSizes((prev) => (Object.keys(prev).length > 0 ? {} : prev));
+      setDragPositions((prev) => (Object.keys(prev).length > 0 ? {} : prev));
+    }
+  }, [editable]);
+
+  const measuredSizes = useMemo(() => {
+    const map = new Map<string, NodeDimensions>();
+    for (const n of graph.nodes) {
+      const dims = nodeMeasured[n.node_id];
+      if (dims && dims.width > 0 && dims.height > 0) {
+        map.set(n.node_id, { width: Math.round(dims.width), height: Math.round(dims.height) });
+      }
+    }
+    return map;
+  }, [graph.nodes, nodeMeasured]);
 
   const collisionFreePositions = useMemo(() => {
     if (!shouldResolveCollisions || graph.nodes.length <= 1) return null;
@@ -388,25 +496,28 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
     routeActivityByNode,
   ]);
 
-  const handleSelectPort = useCallback(
-    (nodeId: string, portId: string) => {
-      onSelect?.({ node: nodeId, portId });
-    },
-    [onSelect],
-  );
+  const handleSelectPort = useCallback((nodeId: string, portId: string) => {
+    callbacksRef.current.onSelect?.({ node: nodeId, portId });
+  }, []);
 
   const rfNodes = useMemo<RFNode[]>(() => {
     const annNodes: RFNode<AnnotationNodeData>[] = (graph.annotations ?? []).map((ann) => {
       const rfId = toRfAnnotationId(ann.annotation_id);
       const isSelectedAnn = selectedAnnotationId === ann.annotation_id;
+      const liveSize = resizeSizes[rfId];
+      const width = liveSize?.width ?? ann.width;
+      const height = liveSize?.height ?? ann.height;
+      const measured = liveSize ?? nodeMeasured[rfId] ?? nodeMeasuredRef.current[rfId];
       return {
         id: rfId,
         type: "annotationNode",
         className: ann.kind === "group" ? "tradedag-group-node" : "tradedag-note-node",
         position: dragPositions[rfId] ?? { x: ann.x, y: ann.y },
-        width: ann.width,
-        height: ann.height,
-        style: { width: ann.width, height: ann.height },
+        width,
+        height,
+        style: { width, height },
+        ...(measured ? { measured } : {}),
+        ...(liveSize ? { resizing: true } : {}),
         zIndex: ann.kind === "group" ? -10 : isSelectedAnn ? 15 : 5,
         selected: isSelectedAnn,
         draggable: editable,
@@ -415,8 +526,8 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
           annotation: ann,
           editable,
           selected: isSelectedAnn,
-          onUpdate: onUpdateAnnotation,
-          onDelete: onDeleteAnnotation,
+          onUpdate: hasUpdateAnnotation ? stableUpdateAnnotation : undefined,
+          onDelete: hasDeleteAnnotation ? stableDeleteAnnotation : undefined,
         },
       };
     });
@@ -426,12 +537,14 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
       const nodeOverlay = overlay?.get(n.node_id);
       const routeActivity = routeActivityByNode.get(n.node_id);
       const resolvedPos = collisionFreePositions?.get(n.node_id);
+      const measured = nodeMeasured[n.node_id] ?? nodeMeasuredRef.current[n.node_id];
       return {
         id: n.node_id,
         type: "workflowNode",
         position: dragPositions[n.node_id] ?? resolvedPos ?? { x: n.x, y: n.y },
         initialWidth: nodeWidth(n),
         initialHeight: nodeHeight(n, graph.edges, { editable, routeActivity }),
+        ...(measured ? { measured } : {}),
         zIndex: sel ? 20 : 10,
         selected: sel,
         draggable: editable,
@@ -451,10 +564,10 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
           formulas,
           editable,
           onSelectPort: handleSelectPort,
-          onQuickAddFrom,
-          onRunToNode,
-          onAddRouteRule,
-          onRenameRouteRule,
+          onQuickAddFrom: hasQuickAddFrom ? stableQuickAddFrom : undefined,
+          onRunToNode: hasRunToNode ? stableRunToNode : undefined,
+          onAddRouteRule: hasAddRouteRule ? stableAddRouteRule : undefined,
+          onRenameRouteRule: hasRenameRouteRule ? stableRenameRouteRule : undefined,
         },
       };
     });
@@ -462,6 +575,8 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
     return [...annNodes, ...wfNodes];
   }, [
     dragPositions,
+    resizeSizes,
+    nodeMeasured,
     collisionFreePositions,
     routeActivityByNode,
     graph.annotations,
@@ -469,8 +584,10 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
     graph.edges,
     selectedAnnotationId,
     editable,
-    onUpdateAnnotation,
-    onDeleteAnnotation,
+    hasUpdateAnnotation,
+    stableUpdateAnnotation,
+    hasDeleteAnnotation,
+    stableDeleteAnnotation,
     selection,
     kindName,
     summary,
@@ -482,10 +599,14 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
     highlight,
     formulas,
     handleSelectPort,
-    onQuickAddFrom,
-    onRunToNode,
-    onAddRouteRule,
-    onRenameRouteRule,
+    hasQuickAddFrom,
+    stableQuickAddFrom,
+    hasRunToNode,
+    stableRunToNode,
+    hasAddRouteRule,
+    stableAddRouteRule,
+    hasRenameRouteRule,
+    stableRenameRouteRule,
   ]);
 
   const rfEdges = useMemo<RFEdge<WorkflowEdgeData>[]>(() => {
@@ -527,8 +648,8 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
           funnelCount: funnel.count,
           funnelKnown: funnel.known,
           funnelAbnormal: funnel.abnormal,
-          onInsertOnEdge,
-          onDeleteEdge,
+          onInsertOnEdge: hasInsertOnEdge ? stableInsertOnEdge : undefined,
+          onDeleteEdge: hasDeleteEdge ? stableDeleteEdge : undefined,
         },
       };
     });
@@ -539,8 +660,10 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
     selectedEdgeId,
     editable,
     onReconnectEdge,
-    onInsertOnEdge,
-    onDeleteEdge,
+    hasInsertOnEdge,
+    stableInsertOnEdge,
+    hasDeleteEdge,
+    stableDeleteEdge,
   ]);
 
   const fit = useCallback(() => {
@@ -649,6 +772,73 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
 
   const handleNodesChange: OnNodesChange = useCallback(
     (changes) => {
+      const dimChanges = changes.getByType("dimensions");
+      if (dimChanges.length > 0) {
+        let measuredChanged = false;
+        const nextMeasured = { ...nodeMeasuredRef.current };
+        const resizeUpdates: Array<{ id: string; width: number; height: number }> = [];
+        const resizeEndedIds: string[] = [];
+
+        for (const c of dimChanges) {
+          const w = c.dimensions?.width;
+          const h = c.dimensions?.height;
+          if (w !== undefined && h !== undefined && w > 0 && h > 0) {
+            const prevDims = nextMeasured[c.id];
+            if (!prevDims || prevDims.width !== w || prevDims.height !== h) {
+              nextMeasured[c.id] = { width: w, height: h };
+              measuredChanged = true;
+            }
+          }
+          if (editable) {
+            if (c.resizing === true && w !== undefined && h !== undefined && w > 0 && h > 0) {
+              resizeUpdates.push({ id: c.id, width: w, height: h });
+            } else if (c.resizing === false) {
+              resizeEndedIds.push(c.id);
+            }
+          }
+        }
+
+        if (measuredChanged) {
+          nodeMeasuredRef.current = nextMeasured;
+          setNodeMeasured(nextMeasured);
+        }
+
+        if (resizeUpdates.length > 0 || resizeEndedIds.length > 0) {
+          setResizeSizes((prev) => {
+            let changed = false;
+            const next = { ...prev };
+            for (const u of resizeUpdates) {
+              const cur = next[u.id];
+              if (!cur || cur.width !== u.width || cur.height !== u.height) {
+                next[u.id] = { width: u.width, height: u.height };
+                changed = true;
+              }
+            }
+            for (const id of resizeEndedIds) {
+              if (id in next) {
+                delete next[id];
+                changed = true;
+              }
+            }
+            return changed ? next : prev;
+          });
+        }
+
+        if (resizeEndedIds.length > 0) {
+          setDragPositions((prev) => {
+            let changed = false;
+            const next = { ...prev };
+            for (const id of resizeEndedIds) {
+              if (id in next) {
+                delete next[id];
+                changed = true;
+              }
+            }
+            return changed ? next : prev;
+          });
+        }
+      }
+
       if (!editable) return;
       const posChanges = changes.getByType("position");
       if (posChanges.length === 0) return;
@@ -657,8 +847,11 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
         const next = { ...prev };
         for (const c of posChanges) {
           if (c.position) {
-            next[c.id] = c.position;
-            changed = true;
+            const cur = next[c.id];
+            if (!cur || cur.x !== c.position.x || cur.y !== c.position.y) {
+              next[c.id] = c.position;
+              changed = true;
+            }
           }
         }
         return changed ? next : prev;

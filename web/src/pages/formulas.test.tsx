@@ -845,7 +845,7 @@ it("试算面板支持场内 ETF 单股与股基混排集合输入并拦截范�
   );
 });
 
-it("语法速查支持浏览、按关键词检索并插入 DYNAINFO(54)、折溢价率与 FINANCE(3)", async () => {
+it("语法速查按函数与字段分类检索并插入 DYNAINFO、FINANCE、ZTPRICE 与折溢价率", async () => {
   const etfDef = makeDef({
     formula_id: "f-etf-edit",
     name: "ETF筛选",
@@ -867,19 +867,24 @@ it("语法速查支持浏览、按关键词检索并插入 DYNAINFO(54)、折溢
   editor.setSelectionRange(editor.value.length, editor.value.length);
 
   fireEvent.click(screen.getByRole("button", { name: "语法速查" }));
-  fireEvent.click(await screen.findByRole("tab", { name: /字段/ }));
-
-  const search = screen.getByLabelText("搜索语法速查");
-  fireEvent.change(search, { target: { value: "折价率" } });
-  const premBtn = await screen.findByRole("button", { name: "插入 折溢价率" });
-  expect(premBtn).toBeInTheDocument();
+  const search = await screen.findByLabelText("搜索语法速查");
 
   fireEvent.change(search, { target: { value: "参考净值" } });
-  expect(await screen.findByRole("button", { name: "插入 DYNAINFO(54)" })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "插入 DYNAINFO" })).toBeInTheDocument();
 
-  fireEvent.change(search, { target: { value: "场内ETF" } });
-  const secTypeBtn = await screen.findByRole("button", { name: "插入 FINANCE(3)" });
-  fireEvent.click(secTypeBtn);
+  fireEvent.change(search, { target: { value: "品种类型" } });
+  expect(await screen.findByRole("button", { name: "插入 FINANCE" })).toBeInTheDocument();
 
-  expect(editor.value).toContain("FINANCE(3)");
+  fireEvent.change(search, { target: { value: "ZTPRICE" } });
+  expect(await screen.findByRole("button", { name: "插入 ZTPRICE" })).toBeInTheDocument();
+
+  fireEvent.click(await screen.findByRole("tab", { name: /字段/ }));
+  fireEvent.change(search, { target: { value: "DYNAINFO" } });
+  expect(screen.queryByRole("button", { name: /插入 DYNAINFO/ })).not.toBeInTheDocument();
+
+  fireEvent.change(search, { target: { value: "折价率" } });
+  const premBtn = await screen.findByRole("button", { name: "插入 折溢价率" });
+  fireEvent.click(premBtn);
+
+  expect(editor.value).toContain("折溢价率");
 });

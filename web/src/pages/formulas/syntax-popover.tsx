@@ -13,7 +13,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { copyText } from "@/lib/clipboard";
 import { useFieldCatalog } from "@/lib/field-catalog";
-import { FIELD_GROUP_LABELS, getFields, getFieldSnippets, getFunctions, getKeywords } from "@/lib/formula-language";
+import { FIELD_GROUP_LABELS, getFields, getFunctions, getKeywords } from "@/lib/formula-language";
 
 export function SyntaxReferencePopover({
   readOnly,
@@ -28,27 +28,8 @@ export function SyntaxReferencePopover({
   const catalog = useFieldCatalog();
   const functions = getFunctions();
   const fields = getFields();
-  const snippets = getFieldSnippets();
   const keywords = getKeywords();
   const kw = search.trim().toLowerCase();
-
-  const fieldEntries = useMemo(
-    () => [
-      ...fields.map((f) => ({
-        name: f.name,
-        summary: f.summary,
-        badge: FIELD_GROUP_LABELS[f.group],
-        keywords: f.keywords ?? [],
-      })),
-      ...snippets.map((s) => ({
-        name: s.label,
-        summary: s.detail,
-        badge: s.label.startsWith("FINANCE(") ? "证券资料" : "即时行情",
-        keywords: s.keywords,
-      })),
-    ],
-    [catalog, fields, snippets],
-  );
 
   const filteredFunctions = useMemo(
     () =>
@@ -59,14 +40,14 @@ export function SyntaxReferencePopover({
   );
   const filteredFields = useMemo(
     () =>
-      fieldEntries.filter(
+      fields.filter(
         (f) =>
           !kw ||
           f.name.toLowerCase().includes(kw) ||
           f.summary.toLowerCase().includes(kw) ||
-          f.keywords.some((item) => item.toLowerCase().includes(kw)),
+          Boolean(f.keywords?.some((item) => item.toLowerCase().includes(kw))),
       ),
-    [fieldEntries, kw],
+    [catalog, fields, kw],
   );
 
   const triggerInsert = async (snippet: string, caretDelta = 0) => {
@@ -96,7 +77,7 @@ export function SyntaxReferencePopover({
               {(
                 [
                   ["functions", `函数 ${functions.length}`],
-                  ["fields", `字段 ${fieldEntries.length}`],
+                  ["fields", `字段 ${fields.length}`],
                   ["syntax", "语法"],
                 ] as const
               ).map(([k, label]) => (
@@ -180,7 +161,7 @@ export function SyntaxReferencePopover({
                           <CornerDownLeft className="size-2.5" />
                           {readOnly ? "复制" : "插入"}
                         </span>
-                        <Badge className="flex-none">{f.badge}</Badge>
+                        <Badge className="flex-none">{FIELD_GROUP_LABELS[f.group]}</Badge>
                       </div>
                     </button>
                   </li>
