@@ -1,21 +1,24 @@
 /**
  * 数据备份与隔离恢复面板（`#/plugins/backups`）。
  */
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   CheckCircle2,
   DatabaseBackup,
   FolderOutput,
+  HardDrive,
   Plus,
   RefreshCw,
   ShieldCheck,
+  Trash2,
   X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { queryKeys } from "@/api/queries";
-import { api, type BackupEntry, type Restored } from "@/api/resources";
+import { api, type BackupEntry, type MarketHistoryCacheStatus, type Restored } from "@/api/resources";
+import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
@@ -37,14 +40,15 @@ import { Label } from "@/components/ui/label";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
-import { useAction } from "@/hooks/use-command";
-import { beijingTime, shortId } from "@/lib/format";
+import { useAction, useCommand } from "@/hooks/use-command";
+import { beijingTime, formatBytes, shortId } from "@/lib/format";
 import { refetchAll, workbenchQueryOptions } from "@/lib/query";
 import { cn } from "@/lib/utils";
 
 type VerifiedMap = Record<string, { ok: boolean; at: string }>;
 
 export function BackupsPanel() {
+  const queryClient = useQueryClient();
   const backupsQuery = useQuery(
     workbenchQueryOptions({
       queryKey: queryKeys.backups.list(20),
@@ -69,6 +73,28 @@ export function BackupsPanel() {
   const saveRetention = useAction((days: number | null) => api.updateRetentionSettings(days));
   const [permanentRetention, setPermanentRetention] = useState(false);
   const [retentionDaysInput, setRetentionDaysInput] = useState("30");
+  const historyCacheQuery = useQuery(
+    workbenchQueryOptions({
+      queryKey: queryKeys.backups.historyCache,
+      queryFn: (s) => api.marketHistoryCacheStatus(s),
+      fallbackPoll: false,
+    }),
+  );
+  const clearHistoryCache = useCommand(api.clearMarketHistoryCache);
+  const [clearCacheOpen, setClearCacheOpen] = useState(false);
+
+  const cacheStatus: MarketHistoryCacheStatus | undefined =
+    historyCacheQuery.data && typeof historyCacheQuery.data.size_bytes === "number"
+      ? historyCacheQuery.data
+      : undefined;
+
+  const handleClearHistoryCache = async () => {
+    const cleared = await clearHistoryCache.run();
+    if (cleared) {
+      queryClient.setQueryData(queryKeys.backups.historyCache, cleared);
+      toast.success("历史行情缓存已清理", `当前占用 ${formatBytes(cleared.size_bytes)}`);
+    }
+  };
 
   const loadedRetention = retentionQuery.data?.detail_retention_days;
 
@@ -117,7 +143,8 @@ export function BackupsPanel() {
   };
 
   return (
-    <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
+      <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <CardHeader
         title={
           <>
@@ -390,6 +417,124 @@ export function BackupsPanel() {
         />
       )}
     </Card>
+
+    <Card data-testid="market-history-cache-card" className="flex flex-none flex-col overflow-hidden">
+      <CardHeader
+        title={
+          <>
+            <HardDrive aria-hidden className="size-3.5 text-muted-foreground" />
+            <span>历史行情缓存</span>
+          </>
+        }
+        hint="独立持久化已收盘历史分时、日线、除权除息、分笔与逐日事件，供历史回测直接复用"
+        aside={
+          <div className="flex items-center gap-1.5">
+            <RefreshButton
+              label="刷新缓存状态"
+              tip="重新读取本地历史行情缓存占用与覆盖范围"
+              refreshing={historyCacheQuery.isRefetching}
+              onRefresh={() => refetchAll(historyCacheQuery)}
+            />
+            <Button
+              size="sm"
+              variant="secondary"
+              pending={clearHistoryCache.pending}
+              pendingText="清理中…"
+              onClick={() => setClearCacheOpen(true)}
+            >
+              {!clearHistoryCache.pending && <Trash2 />}
+              清理缓存
+            </Button>
+          </div>
+        }
+      />
+      <div className="flex flex-col gap-2.5 px-4 py-3">
+        {historyCacheQuery.isPending && !cacheStatus ? (
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="flex flex-col gap-1.5">
+                <Skeleton className="h-3 w-16" />
+                <Skeleton className="h-4 w-24" />
+              </div>
+            ))}
+          </div>
+        ) : (
+          <dl className="grid grid-cols-2 divide-y divide-border-soft rounded-lg border border-border-soft bg-inset/45 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+            <div className="flex flex-col gap-0.5 px-3 py-2">
+              <dt className="text-2xs text-faint">缓存占用</dt>
+              <dd className="font-mono text-xs font-medium text-foreground tabular-nums">
+                {cacheStatus ? formatBytes(cacheStatus.size_bytes) : "—"}
+              </dd>
+            </div>
+            <div className="flex flex-col gap-0.5 px-3 py-2">
+              <dt className="text-2xs text-faint">已缓存证券</dt>
+              <dd className="font-mono text-xs font-medium text-foreground tabular-nums">
+                {cacheStatus ? `${cacheStatus.security_count} 只` : "—"}
+              </dd>
+            </div>
+            <div className="flex flex-col gap-0.5 px-3 py-2">
+              <dt className="text-2xs text-faint">已缓存交易日</dt>
+              <dd className="font-mono text-xs font-medium text-foreground tabular-nums">
+                {cacheStatus ? `${cacheStatus.day_count} 天` : "—"}
+              </dd>
+            </div>
+            <div className="flex flex-col gap-0.5 px-3 py-2">
+              <dt className="text-2xs text-faint">交易日范围</dt>
+              <dd className="font-mono text-xs font-medium text-foreground tabular-nums">
+                {cacheStatus?.min_trading_date && cacheStatus.max_trading_date
+                  ? `${cacheStatus.min_trading_date} ~ ${cacheStatus.max_trading_date}`
+                  : "—"}
+              </dd>
+            </div>
+          </dl>
+        )}
+
+        <p className="text-2xs text-muted-foreground">
+          日常业务备份创建、校验与恢复自动排除本地历史行情缓存库（
+          <span className="font-mono">market_history_cache.sqlite3</span>
+          ）及其 WAL 伴随文件，不计入备份体积；清理缓存或隔离恢复后，工作台会在后续回测时自动按需重建。
+        </p>
+
+        <ErrorBanner error={clearHistoryCache.error} />
+        {historyCacheQuery.error && (
+          <Banner
+            tone="warn"
+            variant="inline"
+            role="alert"
+            action={
+              <Button size="sm" variant="secondary" onClick={() => void historyCacheQuery.refetch()}>
+                <RefreshCw />
+                重试读取
+              </Button>
+            }
+          >
+            {historyCacheQuery.error.problem.message}
+          </Banner>
+        )}
+      </div>
+
+      <ConfirmDialog
+        open={clearCacheOpen}
+        onOpenChange={setClearCacheOpen}
+        tone="danger"
+        title="清理本地历史行情缓存"
+        description="将清空本地历史行情缓存库中全部已收盘历史分时、日线、除权除息、分笔成交与逐日事件缓存，并回收磁盘空间。不影响正式交易账本与历史备份，后续回测时将自动按需重新拉取。"
+        details={
+          cacheStatus ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 font-mono tabular-nums">
+              <span>当前占用 {formatBytes(cacheStatus.size_bytes)}</span>
+              <span>
+                {cacheStatus.security_count} 只证券 · {cacheStatus.day_count} 个交易日
+              </span>
+            </div>
+          ) : undefined
+        }
+        confirmLabel="确认清理"
+        pending={clearHistoryCache.pending}
+        onConfirm={handleClearHistoryCache}
+      />
+    </Card>
+    </div>
   );
 }
 

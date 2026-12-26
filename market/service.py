@@ -11,7 +11,7 @@ from threading import TIMEOUT_MAX, Condition, Event, Lock, RLock, Thread
 from typing import cast
 from uuid import uuid4
 
-from app.plugin_api.market import MarketCapability, StopSignal
+from app.plugin_api.market import MARKET_API_VERSION, MarketCapability, StopSignal
 from contracts.boundaries import UntrustedBoundary, UntrustedFailure
 from contracts.cache import KeyedCoalescer
 from contracts.common import BEIJING, Clock, Problem, Rejected, Security, is_market_reference, market_for
@@ -808,6 +808,20 @@ class MarketService(XshgCalendar):
         return self._cache.cached_name(security)
 
     @property
+    def source_id(self) -> str:
+        """
+        返回当前受管行情服务绑定的来源插件标识；未绑定插件时为空字符串。
+        """
+        return self._source
+
+    @property
+    def api_version(self) -> int:
+        """
+        返回当前宿主行情能力接口主版本号。
+        """
+        return MARKET_API_VERSION
+
+    @property
     def observation(self) -> tuple[datetime, bool] | None:
         """
         返回最近一次完成的原始读取时间及是否成功，未读取时为 None。
@@ -1054,6 +1068,24 @@ class MarketRouter(XshgCalendar):
     def cached_name(self, security: Security) -> str | None:
         with self._current() as service:
             return service.cached_name(security)
+
+    @property
+    def source_id(self) -> str:
+        """
+        返回当前活跃行情服务代次绑定的来源插件标识；未绑定插件时为空字符串。
+        """
+        with self._lock:
+            service = self._slot.service
+        return service.source_id
+
+    @property
+    def api_version(self) -> int:
+        """
+        返回当前活跃行情服务代次对应的行情能力接口主版本号。
+        """
+        with self._lock:
+            service = self._slot.service
+        return service.api_version
 
     @property
     def observation(self) -> tuple[datetime, bool] | None:

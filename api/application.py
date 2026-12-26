@@ -43,6 +43,7 @@ from contracts.workbench import ServiceStatus
 from execution_rules.service import WorkbenchExecution
 from factors.service import FormulaService
 from market.calendar import XshgCalendar
+from market.historical_cache import HistoricalMarketCache
 from portfolio.ledger import WorkbenchLedger
 from portfolio.valuation import OverviewSnapshotCache
 from scheduler.service import WorkflowService
@@ -108,6 +109,7 @@ def create_app(
     worker_status: Callable[[], tuple[ServiceStatus, ...]],
     reconcile: Callable[[], AccountReconciliation],
     port: int,
+    market_history_cache: HistoricalMarketCache | None = None,
 ) -> FastAPI:
     """
     绑定当前实例依赖到 `app.state` 并挂载预热后的业务路由；依赖仅在请求到达时读取。
@@ -125,6 +127,7 @@ def create_app(
         app.state.orchestrator = orchestrator
     app.state.sources = sources
     app.state.market = market
+    app.state.market_history_cache = market_history_cache
     app.state.clock = clock
     app.state.feed = feed
     app.state.overview_snapshot_cache = OverviewSnapshotCache()
@@ -137,6 +140,7 @@ def create_app(
         plugins=plugins,
         reconcile=reconcile,
         on_status_change=lambda: feed.publish(("status",)),
+        market_history_cache=market_history_cache,
     )
     app.router.routes.extend(api_routes)
 

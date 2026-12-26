@@ -46,6 +46,7 @@ export const queryKeys = {
   backups: {
     list: (limit: number) => ["backups", { limit }] as const,
     retention: ["settings", "retention"] as const,
+    historyCache: ["market", "history-cache"] as const,
   },
   workflows: {
     all: ["workflows", "all"] as const,

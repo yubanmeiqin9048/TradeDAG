@@ -83,6 +83,7 @@ export type FeeRule = S["FeeRule-Output"];
 export type Backup = S["Backup"];
 export type BackupEntry = S["BackupEntry"];
 export type Restored = S["Restored"];
+export type MarketHistoryCacheStatus = S["MarketHistoryCacheStatus"];
 export type RetentionSettings = S["RetentionSettings"];
 export type RunStockTrace = S["RunStockTrace"];
 export type StockTraceMatch = S["StockTraceMatch"];
@@ -546,6 +547,10 @@ export const api = {
     openapiCall("POST", "/api/workbench/backups/{backup_id}/verify", { path: { backup_id: id } }),
   restoreBackup: (id: string, directory: string) =>
     openapiCall("POST", "/api/workbench/backups/{backup_id}/restore", { path: { backup_id: id }, body: { directory } }),
+  marketHistoryCacheStatus: (signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/market/history-cache", { signal }),
+  clearMarketHistoryCache: (key: string) =>
+    openapiCall("DELETE", "/api/workbench/market/history-cache", { key }),
 
   watchlists: (signal?: AbortSignal) => openapiCall("GET", "/api/workbench/watchlists", { signal }),
   createWatchlist: (body: S["CreateWatchlistRequest"]) => openapiCall("POST", "/api/workbench/watchlists", { body }),

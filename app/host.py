@@ -35,6 +35,7 @@ from diagnostics.writer import workbench_logs
 from execution_rules.session import TerminalSession
 from execution_rules.terminal import WorkbenchTerminal
 from factors.builtin_formulas import BUILTIN_FORMULAS
+from market.historical_cache import HistoricalMarketCache
 from market.service import MarketRouter, MarketService
 from market.updates import MarketUpdates
 from sources.publication import SourcePublicationService
@@ -42,6 +43,7 @@ from sources.service import MultiSourceService, SourcePluginEntry, SourcesRouter
 from storage.backups import Backups
 from storage.database import FormatError, WorkbenchDatabase
 from storage.execution import ExecutionStore
+from storage.market_history import MarketHistoryCacheStore
 from storage.settings import Settings
 from storage.sources import SourceStore
 
@@ -104,6 +106,8 @@ def open_workbench(
             raise FormatError("备份不是运行现场，请先隔离恢复")
         db = WorkbenchDatabase.open(directory) if any(directory.iterdir()) else WorkbenchDatabase.initialize(directory)
         db = replace(db, on_change=feed.publish, synchronous=synchronous)
+        history_cache_store = MarketHistoryCacheStore(directory)
+        stack.callback(history_cache_store.close)
         stack.enter_context(workbench_logs(directory))
         settings = Settings(db)
         plugin_manager = PluginManager(
@@ -254,6 +258,7 @@ def open_workbench(
         active_market_state[0] = initial_market_state
         market = MarketRouter(initial_market, acquire=initial_market_acquire)
         stack.callback(market.drain)
+        historical_market_cache = HistoricalMarketCache(market, history_cache_store, clock)
 
         initial_terminal, initial_terminal_state = build_terminal_session()
         active_terminal_state[0] = initial_terminal_state
@@ -559,6 +564,7 @@ def open_workbench(
             worker_status=worker_status,
             reconcile=collection.reconnect,
             port=port,
+            market_history_cache=historical_market_cache,
         )
         mount_web(app, Path(__file__).resolve().parents[1] / "web" / "static")
         app.state.market_updates = market_updates

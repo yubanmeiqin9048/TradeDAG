@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react
 import { afterEach, expect, it, vi } from "vitest";
 
 import { renderApp, renderWithQuery as render } from "@/test/router";
-import type { Backup, BackupEntry, Page, Restored } from "@/api/resources";
+import type { Backup, BackupEntry, MarketHistoryCacheStatus, Page, Restored } from "@/api/resources";
 import { toast } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
@@ -207,4 +207,76 @@ it("支持查看与更新工作台统一的运行明细保留天数及永久保�
     expect(savedPayloads).toEqual([{ detail_retention_days: 14 }, { detail_retention_days: null }]),
   );
   expect((await screen.findAllByText("永久保留")).length).toBeGreaterThanOrEqual(2);
+});
+
+it("展示历史行情缓存占用与交易日范围，清理前走危险 ConfirmDialog 并携带幂等键清空", async () => {
+  const clearKeys: string[] = [];
+  let cacheState: MarketHistoryCacheStatus = {
+    size_bytes: 13_107_200,
+    security_count: 28,
+    day_count: 120,
+    min_trading_date: "2025-06-02",
+    max_trading_date: "2026-05-20",
+  };
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, options?: RequestInit) => {
+      const path = new URL(input, "http://localhost").pathname;
+      if (path.endsWith("/backups")) {
+        return new Response(
+          JSON.stringify({ items: [], total: 0, refreshed_at: "2026-12-05T02:00:00Z" } satisfies Page<BackupEntry>),
+        );
+      }
+      if (path.endsWith("/settings/retention")) {
+        return new Response(JSON.stringify({ detail_retention_days: 30 }));
+      }
+      if (path.endsWith("/market/history-cache")) {
+        if (options?.method === "DELETE") {
+          const headers = new Headers(options.headers);
+          clearKeys.push(headers.get("Idempotency-Key") ?? "");
+          cacheState = {
+            size_bytes: 4096,
+            security_count: 0,
+            day_count: 0,
+            min_trading_date: null,
+            max_trading_date: null,
+          };
+        }
+        return new Response(JSON.stringify(cacheState));
+      }
+      return new Response(JSON.stringify([]));
+    }),
+  );
+
+  render(
+    <TooltipProvider>
+      <BackupsPanel />
+    </TooltipProvider>,
+  );
+
+  expect(await screen.findByText("历史行情缓存")).toBeInTheDocument();
+  expect(await screen.findByText("12.50 MB")).toBeInTheDocument();
+  expect(screen.getByText("28 只")).toBeInTheDocument();
+  expect(screen.getByText("120 天")).toBeInTheDocument();
+  expect(screen.getByText("2025-06-02 ~ 2026-05-20")).toBeInTheDocument();
+  expect(screen.getByText(/日常业务备份.*自动排除/)).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "清理缓存" }));
+  expect(await screen.findByText("清理本地历史行情缓存")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "取消" }));
+  await waitFor(() => expect(screen.queryByText("清理本地历史行情缓存")).not.toBeInTheDocument());
+  expect(clearKeys).toEqual([]);
+
+  fireEvent.click(screen.getByRole("button", { name: "清理缓存" }));
+  expect(await screen.findByText("清理本地历史行情缓存")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "确认清理" }));
+
+  await waitFor(() => expect(clearKeys.length).toBe(1));
+  expect(clearKeys[0]).not.toBe("");
+  expect(await screen.findByText("4.0 KB")).toBeInTheDocument();
+  expect(screen.getByText("0 只")).toBeInTheDocument();
+  expect(screen.getByText("0 天")).toBeInTheDocument();
+  expect(screen.getByText("—")).toBeInTheDocument();
 });
