@@ -26,6 +26,8 @@ type ReplayTriggerKind = Literal["daily", "interval", "manual", "order_event", "
 type ApproximationKey = Literal["book_pricing", "static_facts", "non_pit_sources"]
 type ReplayCancelOutcome = Literal["confirmed", "deferred_after_auction", "already_requested", "rejected"]
 type ReplayRunStatus = Literal["succeeded", "partial", "failed", "timed_out", "interrupted"]
+type UnsettledHoldingStatus = Literal["suspended", "delisted", "no_subsequent_data"]
+type HoldingValuationStatus = Literal["normal", "suspended", "delisted", "no_subsequent_data"]
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -147,17 +149,28 @@ class FineDegradationRecord:
 
 @with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
-class UnresolvedHoldingWarning:
+class UnsettledHoldingWarning:
     """
-    回测结束时因长期停牌、退市或缺少后续行情而未了结的尾部持仓警示记录。
+    回测或画布回放结束时因停牌、退市或缺少后续历史行情而无法在期末交易了结的尾部持仓警示记录。
     """
 
     unit_id: Annotated[str, Field(description="所属回测单元标识")]
     security: Annotated[Security, Field(description="未了结持仓证券")]
     shares: Annotated[int, Field(ge=1, description="期末剩余持仓股数或份数")]
-    last_valuation_price: Annotated[Decimal, Field(description="采用的最新有效估值价格（元）")]
-    last_price_date: Annotated[date | None, Field(description="最近一次有效收盘价所属交易日")]
-    reason: Annotated[str, Field(description="停牌、退市或无后续行情警示说明")]
+    status: Annotated[
+        UnsettledHoldingStatus,
+        Field(description="未了结状态类别：suspended 期末停牌、delisted 已退市、no_subsequent_data 无后续历史行情"),
+    ]
+    last_valuation_price: Annotated[
+        Decimal,
+        Field(description="采用的最新有效估值价格（元，含停牌期间除权参考价修正）"),
+    ]
+    market_value: Annotated[Decimal, Field(description="按期末冻结估值价格计算的持仓市值（元）")]
+    last_price_date: Annotated[date | None, Field(description="最近一次实际成交收盘价所属交易日")]
+    reason: Annotated[str, Field(description="停牌、退市或无后续历史行情警示说明")]
+
+
+UnresolvedHoldingWarning = UnsettledHoldingWarning
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -191,10 +204,14 @@ class BacktestAssumptionsSummary:
         tuple[FineDegradationRecord, ...],
         Field(description="精细模式分笔缺失降级标的与交易日清单"),
     ] = ()
-    unresolved_holdings: Annotated[
-        tuple[UnresolvedHoldingWarning, ...],
-        Field(description="回测尾部未了结的停牌或退市持仓警示清单"),
+    unsettled_holdings: Annotated[
+        tuple[UnsettledHoldingWarning, ...],
+        Field(description="回测尾部未了结的停牌、退市或无后续历史行情持仓警示清单"),
     ] = ()
+    dividend_tax_note: Annotated[
+        str,
+        Field(description="除权派息红利税核算口径说明"),
+    ] = "现金分红按税前全额计入回测单元可用现金，不模拟持股期限差异化红利税"
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -221,6 +238,55 @@ class BacktestDailySnapshot:
 
 @with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
+class BacktestDividendRecord:
+    """
+    回测交易日盘前开盘结算阶段针对隔夜持仓生成的独立除权派息与送转股账本流水；
+    现金分红按税前全额计入回测单元可用现金（不模拟持股期限差异化红利税），计入总资产与投资收益。
+    """
+
+    dividend_id: Annotated[str, Field(description="除权派息账本流水标识")]
+    unit_id: Annotated[str, Field(description="所属回测单元标识")]
+    security: Annotated[Security, Field(description="发生除权除息的持仓证券")]
+    ex_date: Annotated[date, Field(description="生效除权除息交易日")]
+    base_shares: Annotated[int, Field(ge=1, description="除权除息登记基准持仓股数或份数（前一交易日收盘持仓）")]
+    cash_dividend_per_10: Annotated[Decimal, Field(ge=0, description="每 10 股或份派发现金红利（元，税前）")]
+    bonus_shares_per_10: Annotated[Decimal, Field(ge=0, description="每 10 股或份送股与转增股合计数量")]
+    cash_payout: Annotated[Decimal, Field(ge=0, description="四舍五入到分计入回测单元可用现金的分红金额（元）")]
+    added_shares: Annotated[int, Field(ge=0, description="送股与转增股实际增加的总股数或份数")]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class BacktestHoldingSummary:
+    """
+    回测单元期末单只剩余持仓的成本、最新估值、持有交易日数及停牌退市状态摘要。
+    """
+
+    unit_id: Annotated[str, Field(description="所属回测单元标识")]
+    security: Annotated[Security, Field(description="持仓证券")]
+    shares: Annotated[int, Field(ge=1, description="期末持仓股数或份数")]
+    sellable_shares: Annotated[int, Field(ge=0, description="截至期末交易日的可卖股数或份数")]
+    cost_price: Annotated[Decimal, Field(description="含买入费用且经送转股摊薄后的持仓成本价（元）")]
+    valuation_price: Annotated[Decimal, Field(description="期末收盘采用的有效估值价格（元）")]
+    market_value: Annotated[Decimal, Field(description="期末持仓市值（元）")]
+    unrealized_pnl: Annotated[Decimal, Field(description="期末持仓浮动盈亏（元，未扣尚未发生的卖出费用）")]
+    return_pct: Annotated[Decimal, Field(description="期末持仓收益率百分比")]
+    earliest_buy_date: Annotated[date, Field(description="最早尚有剩余份额的买入批次成交日")]
+    held_days: Annotated[int, Field(ge=0, description="截至期末交易日的持有交易日数")]
+    valuation_status: Annotated[
+        HoldingValuationStatus,
+        Field(
+            description="期末估值状态：normal 正常收盘、suspended 停牌估值、delisted 退市冻结、no_subsequent_data 无后续行情冻结"
+        ),
+    ] = "normal"
+    last_price_date: Annotated[date | None, Field(description="最近一次实际成交收盘价所属交易日")] = None
+    warning_reason: Annotated[str | None, Field(description="未了结停牌、退市或无后续行情警示说明；正常交易时为空")] = (
+        None
+    )
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
 class BacktestUnitSummary:
     """
     单个回测单元在回测区间结束时的资产、收益、交易计数、期末持仓与逐日快照汇总。
@@ -237,7 +303,17 @@ class BacktestUnitSummary:
     fill_count: Annotated[int, Field(ge=0, description="区间累计成交笔数")]
     cancelled_order_count: Annotated[int, Field(ge=0, description="区间含已撤余量的终结委托笔数")]
     total_fee: Annotated[Decimal, Field(description="区间累计交易费用（元）")]
+    dividend_count: Annotated[int, Field(ge=0, description="区间除权派息与送转股结算笔数")] = 0
+    total_cash_dividend: Annotated[Decimal, Field(ge=0, description="区间累计现金分红入账总额（元）")] = Decimal("0.00")
     positions: Annotated[tuple[Position, ...], Field(description="期末剩余持仓列表")] = ()
+    holdings: Annotated[
+        tuple[BacktestHoldingSummary, ...],
+        Field(description="期末剩余持仓估值、持有交易日数与停牌退市状态摘要列表"),
+    ] = ()
+    unsettled_holdings: Annotated[
+        tuple[UnsettledHoldingWarning, ...],
+        Field(description="本回测单元期末未了结的停牌、退市或无后续历史行情持仓警示清单"),
+    ] = ()
     daily_snapshots: Annotated[tuple[BacktestDailySnapshot, ...], Field(description="逐交易日收盘资产快照")] = ()
 
 
@@ -351,6 +427,10 @@ class CanvasReplaySessionSummary:
     plans: Annotated[tuple[Plan, ...], Field(description="沙箱内产生的全部交易计划记录")] = ()
     fills: Annotated[tuple[FillRecord, ...], Field(description="沙箱内产生的全部已入账成交记录")] = ()
     cancels: Annotated[tuple[ReplayCancelRecord, ...], Field(description="沙箱内撤单节点产生的全部撤单执行记录")] = ()
+    dividends: Annotated[
+        tuple[BacktestDividendRecord, ...],
+        Field(description="沙箱内产生的全部盘前除权派息与送转股账本流水"),
+    ] = ()
 
 
 @with_config(ConfigDict(extra="forbid"))

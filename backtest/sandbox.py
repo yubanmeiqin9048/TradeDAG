@@ -9,7 +9,7 @@ from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time
 from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING, Literal, Protocol, cast
 from uuid import uuid4
@@ -19,6 +19,8 @@ from contracts.backtest import (
     BacktestApproximations,
     BacktestAssumptionsSummary,
     BacktestDailySnapshot,
+    BacktestDividendRecord,
+    BacktestHoldingSummary,
     BacktestMatchingConfig,
     BacktestUnitConfig,
     BacktestUnitOverride,
@@ -28,6 +30,7 @@ from contracts.backtest import (
     ReplayRoundSummary,
     ReplayRunStatus,
     ReplayTriggerKind,
+    UnsettledHoldingWarning,
 )
 from contracts.common import (
     BEIJING,
@@ -179,6 +182,12 @@ from .clock import (
     compile_workflow_schedules,
     next_intraday_checkpoint,
     resolve_open_trading_days,
+)
+from .corporate_and_valuation import (
+    BacktestValuationTracker,
+    consume_sellable_lots_fifo,
+    resolve_buy_fill_same_day_sellable,
+    settle_pre_open_corporate_actions,
 )
 from .matching_standard import build_backtest_matcher
 
@@ -506,10 +515,16 @@ class _SandboxLedger:
             raise Rejected(Problem("not_found", "找不到回测交易单元", subject=position))
         lots = [
             lot
-            for lot in st.lots
-            if lot.remaining_shares > 0
-            and lot.position.security.market == position.security.market
-            and lot.position.security.code == position.security.code
+            for _, lot in sorted(
+                (
+                    (idx, item)
+                    for idx, item in enumerate(st.lots)
+                    if item.remaining_shares > 0
+                    and item.position.security.market == position.security.market
+                    and item.position.security.code == position.security.code
+                ),
+                key=lambda pair: (pair[1].trading_date, pair[0]),
+            )
         ]
         if not lots:
             raise Rejected(Problem("missing_input", "单元没有此证券的剩余批次", subject=position))
@@ -615,7 +630,11 @@ class _SandboxLedger:
                     remaining_amount=fill.amount,
                     remaining_fee=fee_delta,
                     fill_id=fill.fill_id,
-                    same_day_sellable=(is_etf_security(plan.position.security) and plan.same_day_sellable),
+                    same_day_sellable=resolve_buy_fill_same_day_sellable(
+                        plan,
+                        self._market,
+                        fill.occurred_at or self._clock.now(),
+                    ),
                 )
             )
             rest_amount = plan.limit_price * Decimal(remaining)
@@ -635,34 +654,7 @@ class _SandboxLedger:
                 status="active" if remaining > 0 else "consumed",
             )
         else:
-            eligible_indices = [
-                idx
-                for idx, lot in enumerate(st.lots)
-                if lot.remaining_shares > 0
-                and lot.position.security.market == ident_sec.market
-                and lot.position.security.code == ident_sec.code
-                and lot.is_sellable_on(fill.trading_date)
-            ]
-            available = sum(st.lots[idx].remaining_shares for idx in eligible_indices)
-            if available < fill.shares:
-                raise Rejected(Problem("insufficient_evidence", "成交日回测单元没有足够可卖批次"))
-            needed = fill.shares
-            for idx in eligible_indices:
-                if needed <= 0:
-                    break
-                lot = st.lots[idx]
-                take = min(needed, lot.remaining_shares)
-                left = lot.remaining_shares - take
-                amt_taken = _proportional_cost(lot.remaining_amount, take, lot.remaining_shares, left)
-                fee_taken = _proportional_cost(lot.remaining_fee, take, lot.remaining_shares, left)
-                st.lots[idx] = replace(
-                    lot,
-                    remaining_shares=left,
-                    remaining_amount=lot.remaining_amount - amt_taken,
-                    remaining_fee=lot.remaining_fee - fee_taken,
-                )
-                needed -= take
-            st.lots = [lot for lot in st.lots if lot.remaining_shares > 0]
+            st.lots = consume_sellable_lots_fifo(st.lots, ident_sec, fill.trading_date, fill.shares)
             st.cash += fill.amount - fee_delta
             st.reservations[fill.order_id] = replace(
                 res,
@@ -979,7 +971,7 @@ class _SandboxExecutionView:
         cycle_id: str | None = None,
     ) -> tuple[FillRecord, ...]:
         del tx, environment, cycle_id
-        return self._sandbox.list_fill_records(unit_id=unit_id)
+        return tuple(reversed(self._sandbox.list_fill_records(unit_id=unit_id)))
 
     def cancel_order(self, order_id: str, key: str) -> Order:
         del key
@@ -1411,6 +1403,8 @@ class BacktestSandbox:
         self._fill_prices_by_id: dict[str, Decimal] = {}
         self._fill_records: list[FillRecord] = []
         self._cancels: list[ReplayCancelRecord] = []
+        self._dividends: list[BacktestDividendRecord] = []
+        self._valuation = BacktestValuationTracker()
         self._rounds: list[RecordedRoundTrace] = []
         self._rounds_by_id: dict[str, RecordedRoundTrace] = {}
         self._rounds_by_day: dict[date, list[ReplayRoundSummary]] = {d: [] for d in prepared.trading_days}
@@ -1488,6 +1482,41 @@ class BacktestSandbox:
         按撤单发起顺序返回沙箱内撤单节点产生的全部撤单执行记录。
         """
         return tuple(self._cancels)
+
+    def record_dividend(self, record: BacktestDividendRecord) -> None:
+        """
+        登记一条盘前除权派息或送转股账本流水记录。
+        """
+        self._dividends.append(record)
+
+    def list_dividend_records(self, *, unit_id: str | None = None) -> tuple[BacktestDividendRecord, ...]:
+        """
+        按除权除息结算顺序返回沙箱内全部除权派息与送转股流水，可按回测单元过滤。
+        """
+        if unit_id is None:
+            return tuple(self._dividends)
+        return tuple(rec for rec in self._dividends if rec.unit_id == unit_id)
+
+    def list_unsettled_holding_warnings(self, *, unit_id: str | None = None) -> tuple[UnsettledHoldingWarning, ...]:
+        """
+        返回回测或回放结束时未了结的停牌、退市或无后续历史行情持仓警示列表，可按回测单元过滤。
+        """
+        _, warnings_by_unit, all_warnings = self._valuation.inspect_terminal_holdings(self)
+        if unit_id is None:
+            return all_warnings
+        return warnings_by_unit.get(unit_id, ())
+
+    def build_holding_summaries(self, *, unit_id: str | None = None) -> tuple[BacktestHoldingSummary, ...]:
+        """
+        返回回测或回放结束时剩余持仓的成本、估值、持有交易日数与停牌退市状态摘要列表，可按回测单元过滤。
+        """
+        holdings_by_unit, _, _ = self._valuation.inspect_terminal_holdings(self)
+        if unit_id is not None:
+            return holdings_by_unit.get(unit_id, ())
+        merged: list[BacktestHoldingSummary] = []
+        for cfg in self.prepared.units:
+            merged.extend(holdings_by_unit.get(cfg.unit_id, ()))
+        return tuple(merged)
 
     def update_order_waiting_reason(self, order_id: str, reason: str) -> None:
         """
@@ -1787,6 +1816,7 @@ class BacktestSandbox:
         pre_open_at = datetime.combine(trading_date, PRE_OPEN_SETTLEMENT_TIME, BEIJING)
         self.clock.set(pre_open_at)
         self.pit_market.set_as_of(pre_open_at)
+        settle_pre_open_corporate_actions(self, trading_date)
         if self._pre_open_hook is not None:
             self._pre_open_hook(self, trading_date)
         self._watchlists.reset_daily_pools()
@@ -3625,40 +3655,7 @@ class BacktestSandbox:
         return tuple(submitted_plans), tuple(skips), tuple(trace_skips), tuple(submitted_orders)
 
     def _resolve_close_valuation_price(self, unit_id: str, security: Security, trading_date: date) -> Decimal:
-        st = self._ledger.state(unit_id)
-        ident = Security(security.market, security.code)
-        close_at = datetime.combine(trading_date, CLOSE_AUCTION_TIME, BEIJING)
-        prev_as_of = self.pit_market.as_of
-        try:
-            self.pit_market.set_as_of(close_at)
-            quote = self.pit_market.quote(ident, close_at + timedelta(seconds=30))
-        except Rejected:
-            quote = None
-        finally:
-            self.pit_market.set_as_of(prev_as_of)
-
-        if quote is not None:
-            if quote.last is not None and quote.last.is_finite() and quote.last > 0:
-                st.last_close_prices[ident] = (quote.last, trading_date)
-                return quote.last
-            if quote.previous_close is not None and quote.previous_close.is_finite() and quote.previous_close > 0:
-                st.last_close_prices.setdefault(ident, (quote.previous_close, trading_date))
-                return quote.previous_close
-
-        prior = st.last_close_prices.get(ident)
-        if prior is not None:
-            return prior[0]
-
-        with self._uow.read() as tx:
-            pos = next(
-                (
-                    p
-                    for p in self._ledger.positions(tx, (unit_id,), as_of=trading_date)
-                    if p.position.security.market == ident.market and p.position.security.code == ident.code
-                ),
-                None,
-            )
-        return pos.cost_price.quantize(_CENT, rounding=ROUND_HALF_UP) if pos is not None else Decimal(0)
+        return self._valuation.resolve_eod_valuation_price(self, unit_id, security, trading_date)
 
     def _record_day_eod_snapshots(self, trading_date: date) -> None:
         with self._uow.read() as tx:
@@ -3778,6 +3775,7 @@ class BacktestSandbox:
             used.append("static_facts")
         if snap.non_pit_sources:
             used.append("non_pit_sources")
+        _, _, unsettled_warnings = self._valuation.inspect_terminal_holdings(self)
         return BacktestAssumptionsSummary(
             approximations=self.prepared.approximations,
             used_approximations=tuple(used),
@@ -3786,6 +3784,7 @@ class BacktestSandbox:
             non_pit_sources_count=snap.non_pit_sources_count,
             coalesced_triggers=self.prepared.schedule_plan.coalesced_triggers,
             tick_series_days=snap.tick_series_days,
+            unsettled_holdings=unsettled_warnings,
         )
 
     def build_unit_summaries(self) -> tuple[BacktestUnitSummary, ...]:
@@ -3815,6 +3814,14 @@ class BacktestSandbox:
             uid = rec.position.unit_id
             fills_by_unit[uid] += 1
             fees_by_unit[uid] += rec.fee
+
+        dividends_count_by_unit: Counter[str] = Counter()
+        cash_div_by_unit: defaultdict[str, Decimal] = defaultdict(lambda: Decimal(0))
+        for div in self._dividends:
+            dividends_count_by_unit[div.unit_id] += 1
+            cash_div_by_unit[div.unit_id] += div.cash_payout
+
+        holdings_by_unit, warnings_by_unit, _ = self._valuation.inspect_terminal_holdings(self)
 
         summaries: list[BacktestUnitSummary] = []
         for cfg in self.prepared.units:
@@ -3853,7 +3860,11 @@ class BacktestSandbox:
                     fill_count=fills_by_unit[uid],
                     cancelled_order_count=cancelled_by_unit[uid],
                     total_fee=fees_by_unit[uid].quantize(_CENT, rounding=ROUND_HALF_UP),
+                    dividend_count=dividends_count_by_unit[uid],
+                    total_cash_dividend=cash_div_by_unit[uid].quantize(_CENT, rounding=ROUND_HALF_UP),
                     positions=tuple(by_unit_pos.get(uid, ())),
+                    holdings=holdings_by_unit.get(uid, ()),
+                    unsettled_holdings=warnings_by_unit.get(uid, ()),
                     daily_snapshots=daily,
                 )
             )

@@ -2919,11 +2919,17 @@ export interface components {
              */
             fine_degradations: components["schemas"]["FineDegradationRecord"][];
             /**
-             * Unresolved Holdings
-             * @description 回测尾部未了结的停牌或退市持仓警示清单
+             * Unsettled Holdings
+             * @description 回测尾部未了结的停牌、退市或无后续历史行情持仓警示清单
              * @default []
              */
-            unresolved_holdings: components["schemas"]["UnresolvedHoldingWarning"][];
+            unsettled_holdings: components["schemas"]["UnsettledHoldingWarning"][];
+            /**
+             * Dividend Tax Note
+             * @description 除权派息红利税核算口径说明
+             * @default 现金分红按税前全额计入回测单元可用现金，不模拟持股期限差异化红利税
+             */
+            dividend_tax_note: string;
         };
         /**
          * BacktestDailySnapshot
@@ -2997,8 +3003,132 @@ export interface components {
              */
             fee_amount: string;
         };
+        /**
+         * BacktestDividendRecord
+         * @description 回测交易日盘前开盘结算阶段针对隔夜持仓生成的独立除权派息与送转股账本流水；
+         *     现金分红按税前全额计入回测单元可用现金（不模拟持股期限差异化红利税），计入总资产与投资收益。
+         */
+        BacktestDividendRecord: {
+            /**
+             * Dividend Id
+             * @description 除权派息账本流水标识
+             */
+            dividend_id: string;
+            /**
+             * Unit Id
+             * @description 所属回测单元标识
+             */
+            unit_id: string;
+            /** @description 发生除权除息的持仓证券 */
+            security: components["schemas"]["Security-Output"];
+            /**
+             * Ex Date
+             * Format: date
+             * @description 生效除权除息交易日
+             */
+            ex_date: string;
+            /**
+             * Base Shares
+             * @description 除权除息登记基准持仓股数或份数（前一交易日收盘持仓）
+             */
+            base_shares: number;
+            /**
+             * Cash Dividend Per 10
+             * @description 每 10 股或份派发现金红利（元，税前）
+             */
+            cash_dividend_per_10: string;
+            /**
+             * Bonus Shares Per 10
+             * @description 每 10 股或份送股与转增股合计数量
+             */
+            bonus_shares_per_10: string;
+            /**
+             * Cash Payout
+             * @description 四舍五入到分计入回测单元可用现金的分红金额（元）
+             */
+            cash_payout: string;
+            /**
+             * Added Shares
+             * @description 送股与转增股实际增加的总股数或份数
+             */
+            added_shares: number;
+        };
         /** @enum {string} */
         BacktestFineFallback: "downgrade" | "strict";
+        /**
+         * BacktestHoldingSummary
+         * @description 回测单元期末单只剩余持仓的成本、最新估值、持有交易日数及停牌退市状态摘要。
+         */
+        BacktestHoldingSummary: {
+            /**
+             * Unit Id
+             * @description 所属回测单元标识
+             */
+            unit_id: string;
+            /** @description 持仓证券 */
+            security: components["schemas"]["Security-Output"];
+            /**
+             * Shares
+             * @description 期末持仓股数或份数
+             */
+            shares: number;
+            /**
+             * Sellable Shares
+             * @description 截至期末交易日的可卖股数或份数
+             */
+            sellable_shares: number;
+            /**
+             * Cost Price
+             * @description 含买入费用且经送转股摊薄后的持仓成本价（元）
+             */
+            cost_price: string;
+            /**
+             * Valuation Price
+             * @description 期末收盘采用的有效估值价格（元）
+             */
+            valuation_price: string;
+            /**
+             * Market Value
+             * @description 期末持仓市值（元）
+             */
+            market_value: string;
+            /**
+             * Unrealized Pnl
+             * @description 期末持仓浮动盈亏（元，未扣尚未发生的卖出费用）
+             */
+            unrealized_pnl: string;
+            /**
+             * Return Pct
+             * @description 期末持仓收益率百分比
+             */
+            return_pct: string;
+            /**
+             * Earliest Buy Date
+             * Format: date
+             * @description 最早尚有剩余份额的买入批次成交日
+             */
+            earliest_buy_date: string;
+            /**
+             * Held Days
+             * @description 截至期末交易日的持有交易日数
+             */
+            held_days: number;
+            /**
+             * @description 期末估值状态：normal 正常收盘、suspended 停牌估值、delisted 退市冻结、no_subsequent_data 无后续行情冻结
+             * @default normal
+             */
+            valuation_status: components["schemas"]["HoldingValuationStatus"];
+            /**
+             * Last Price Date
+             * @description 最近一次实际成交收盘价所属交易日
+             */
+            last_price_date?: string | null;
+            /**
+             * Warning Reason
+             * @description 未了结停牌、退市或无后续行情警示说明；正常交易时为空
+             */
+            warning_reason?: string | null;
+        };
         /**
          * BacktestMatchingConfig
          * @description 回测撮合模式、缺分笔降级策略、滑点与成交量参与比例上限配置。
@@ -3175,11 +3305,35 @@ export interface components {
              */
             total_fee: string;
             /**
+             * Dividend Count
+             * @description 区间除权派息与送转股结算笔数
+             * @default 0
+             */
+            dividend_count: number;
+            /**
+             * Total Cash Dividend
+             * @description 区间累计现金分红入账总额（元）
+             * @default 0.00
+             */
+            total_cash_dividend: string;
+            /**
              * Positions
              * @description 期末剩余持仓列表
              * @default []
              */
             positions: components["schemas"]["Position"][];
+            /**
+             * Holdings
+             * @description 期末剩余持仓估值、持有交易日数与停牌退市状态摘要列表
+             * @default []
+             */
+            holdings: components["schemas"]["BacktestHoldingSummary"][];
+            /**
+             * Unsettled Holdings
+             * @description 本回测单元期末未了结的停牌、退市或无后续历史行情持仓警示清单
+             * @default []
+             */
+            unsettled_holdings: components["schemas"]["UnsettledHoldingWarning"][];
             /**
              * Daily Snapshots
              * @description 逐交易日收盘资产快照
@@ -3809,6 +3963,12 @@ export interface components {
              * @default []
              */
             cancels: components["schemas"]["ReplayCancelRecord"][];
+            /**
+             * Dividends
+             * @description 沙箱内产生的全部盘前除权派息与送转股账本流水
+             * @default []
+             */
+            dividends: components["schemas"]["BacktestDividendRecord"][];
         };
         /**
          * CapabilitySummaryView
@@ -6074,6 +6234,8 @@ export interface components {
              */
             related_port_id?: string | null;
         };
+        /** @enum {string} */
+        HoldingValuationStatus: "normal" | "suspended" | "delisted" | "no_subsequent_data";
         /**
          * InputSpec
          * @description 实际 K 线选择；window 为根数，递推时含显式固定的 W。
@@ -13066,11 +13228,13 @@ export interface components {
              */
             fills: components["schemas"]["BookedFill"][];
         };
+        /** @enum {string} */
+        UnsettledHoldingStatus: "suspended" | "delisted" | "no_subsequent_data";
         /**
-         * UnresolvedHoldingWarning
-         * @description 回测结束时因长期停牌、退市或缺少后续行情而未了结的尾部持仓警示记录。
+         * UnsettledHoldingWarning
+         * @description 回测或画布回放结束时因停牌、退市或缺少后续历史行情而无法在期末交易了结的尾部持仓警示记录。
          */
-        UnresolvedHoldingWarning: {
+        UnsettledHoldingWarning: {
             /**
              * Unit Id
              * @description 所属回测单元标识
@@ -13083,19 +13247,26 @@ export interface components {
              * @description 期末剩余持仓股数或份数
              */
             shares: number;
+            /** @description 未了结状态类别：suspended 期末停牌、delisted 已退市、no_subsequent_data 无后续历史行情 */
+            status: components["schemas"]["UnsettledHoldingStatus"];
             /**
              * Last Valuation Price
-             * @description 采用的最新有效估值价格（元）
+             * @description 采用的最新有效估值价格（元，含停牌期间除权参考价修正）
              */
             last_valuation_price: string;
             /**
+             * Market Value
+             * @description 按期末冻结估值价格计算的持仓市值（元）
+             */
+            market_value: string;
+            /**
              * Last Price Date
-             * @description 最近一次有效收盘价所属交易日
+             * @description 最近一次实际成交收盘价所属交易日
              */
             last_price_date: string | null;
             /**
              * Reason
-             * @description 停牌、退市或无后续行情警示说明
+             * @description 停牌、退市或无后续历史行情警示说明
              */
             reason: string;
         };

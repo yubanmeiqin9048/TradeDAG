@@ -14,6 +14,12 @@ from .clock import (
     next_intraday_checkpoint,
     resolve_open_trading_days,
 )
+from .corporate_and_valuation import (
+    BacktestValuationTracker,
+    consume_sellable_lots_fifo,
+    resolve_buy_fill_same_day_sellable,
+    settle_pre_open_corporate_actions,
+)
 from .matching_standard import StandardBacktestMatcher, build_backtest_matcher
 from .replay import CanvasReplayManager, CanvasReplaySession, SourcesBackendAdapter
 from .sandbox import (
@@ -32,6 +38,7 @@ __all__ = [
     "PRE_OPEN_SETTLEMENT_TIME",
     "BacktestSandbox",
     "BacktestTickMatcher",
+    "BacktestValuationTracker",
     "CanvasReplayManager",
     "CanvasReplaySession",
     "CompiledSchedulePlan",
@@ -46,7 +53,10 @@ __all__ = [
     "align_trigger_checkpoint_time",
     "build_backtest_matcher",
     "compile_workflow_schedules",
+    "consume_sellable_lots_fifo",
     "next_intraday_checkpoint",
     "prepare_backtest_config",
+    "resolve_buy_fill_same_day_sellable",
     "resolve_open_trading_days",
+    "settle_pre_open_corporate_actions",
 ]
