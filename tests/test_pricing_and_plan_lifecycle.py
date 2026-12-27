@@ -1,6 +1,7 @@
 from dataclasses import replace
 from datetime import datetime, timedelta
 from decimal import Decimal as D
+from time import monotonic, sleep
 
 import pytest
 
@@ -831,7 +832,7 @@ def test_http_pricing_modes_offsets_and_frozen_vs_realtime_freshness(tmp_path) -
         refs = s.call("GET", f"formulas/{fid}/references")["items"]
         assert any(r["workflow_id"] == wid and r["node_id"] == "t_formula" for r in refs)
 
-        rid = s.run(wid, rev)
+        rid = s.run(wid, rev, advance_clock=False)
         (batch,) = s.call("GET", f"batches?run_id={rid}")["items"]
         plans = {p["position"]["unit_id"]: p for p in s.call("GET", f"plans?batch_id={batch['batch_id']}")["items"]}
         assert D(plans[u1]["limit_price"]) == D("10.13")
@@ -843,12 +844,21 @@ def test_http_pricing_modes_offsets_and_frozen_vs_realtime_freshness(tmp_path) -
         assert D(plans[u4]["limit_price"]) == D("10.05")
         assert plans[u4]["pricing_source_kind"] == "realtime"
 
-        scene.clock.at += timedelta(seconds=12)
+        auto_ids = {plans[u1]["plan_id"], plans[u3]["plan_id"]}
+        deadline = monotonic() + 8
+        while True:
+            orders = s.call("GET", "orders")["items"]
+            if auto_ids <= {o["plan_id"] for o in orders if o["external_order_id"]}:
+                break
+            assert monotonic() < deadline, orders
+            sleep(0.01)
+
         book_prices["000001"] = (D("10.25"), D("10.30"), D("10.28"))
+        s.advance(scene.clock.at + timedelta(seconds=12))
         order_u4 = s.call("POST", f"plans/{plans[u4]['plan_id']}/confirm")
         assert order_u4["plan_id"] == plans[u4]["plan_id"]
         assert D(s.call("GET", f"plans/{plans[u4]['plan_id']}")["limit_price"]) == D("10.05")
-        assert any("10.05 100" in cmd for cmd in scene.window.commands)
+        assert "10.05 100" in scene.window.commands[-1]
 
     scene2 = Scene(tmp_path / "ticket-275-freshness")
     orig_q2 = scene2.market_capability.quote
@@ -912,13 +922,13 @@ def test_http_pricing_modes_offsets_and_frozen_vs_realtime_freshness(tmp_path) -
             [("sec", "cmp"), ("cmp", "auto_rt"), ("cmp", "auto_frz")],
             entries={"entry": ["sec"]},
         )
-        rid2 = s.run(wid2, rev2)
+        rid2 = s.run(wid2, rev2, advance_clock=False)
         (b2,) = s.call("GET", f"batches?run_id={rid2}")["items"]
         p2 = {p["position"]["unit_id"]: p for p in s.call("GET", f"plans?batch_id={b2['batch_id']}")["items"]}
         assert p2[u_rt]["status"] == "authorized" and p2[u_rt]["pricing_source_kind"] == "realtime"
         assert p2[u_frz]["status"] == "authorized" and p2[u_frz]["pricing_source_kind"] == "frozen"
 
-        scene2.clock.at += timedelta(seconds=10)
+        s.advance(scene2.clock.at + timedelta(seconds=10))
         res_rt = s.http.post(f"plans/{p2[u_rt]['plan_id']}/confirm")
         assert res_rt.is_error and "过期" in res_rt.json()["message"]
         invalid_rt = s.call("GET", f"plans/{p2[u_rt]['plan_id']}")
