@@ -140,6 +140,39 @@ export const queryKeys = {
     list: ["watchlists", "list"] as const,
     detail: (watchlistId: string) => ["watchlists", watchlistId] as const,
   },
+  replay: {
+    summary: (workflowId: string, sessionId: string) =>
+      ["workflows", workflowId, "replay", sessionId] as const,
+    run: (workflowId: string, sessionId: string, runId: string) =>
+      ["workflows", workflowId, "replay", sessionId, "runs", runId] as const,
+    portMembers: (
+      workflowId: string,
+      sessionId: string,
+      runId: string,
+      nodeId: string,
+      portId: string,
+      kind: "members" | "skipped-members",
+      offset: number,
+      limit: number,
+    ) =>
+      [
+        "workflows",
+        workflowId,
+        "replay",
+        sessionId,
+        "runs",
+        runId,
+        "nodes",
+        nodeId,
+        portId,
+        kind,
+        { offset, limit },
+      ] as const,
+    stockTrace: (workflowId: string, sessionId: string, runId: string, query: string) =>
+      ["workflows", workflowId, "replay", sessionId, "runs", runId, "trace", query] as const,
+    memberTrace: (workflowId: string, sessionId: string, runId: string, key: string) =>
+      ["workflows", workflowId, "replay", sessionId, "runs", runId, "member-trace", key] as const,
+  },
 };
 
 export async function loadAllWorkflows(signal: AbortSignal): Promise<Page<Workflow>> {
