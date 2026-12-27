@@ -107,7 +107,7 @@ const GRAPH: Revision["graph"] = {
         },
         rule: {
           priority: 10,
-          pricing: { mode: "fixed", price: "10.00", offset_mode: "none", offset_value: "0" },
+          pricing: { mode: "fixed", price: "10.00", offset_mode: "none", offset_value: "0", clamp_to_limits: false },
           confirmation: "manual",
           shortage_policy: "best_effort",
           opening_auction: false,
@@ -289,7 +289,7 @@ it("按代码或简称追踪股票高亮全部多分支路径，并清晰区分�
                 fee_rule: FEE_RULE,
                 rule: {
                   priority: 10,
-                  pricing: { mode: "fixed", price: "9.70", offset_mode: "none", offset_value: "0" },
+                  pricing: { mode: "fixed", price: "9.70", offset_mode: "none", offset_value: "0", clamp_to_limits: false },
                   confirmation: "manual",
                   shortage_policy: "best_effort",
                   opening_auction: false,
@@ -464,7 +464,7 @@ it("工作流运行追溯对场内 ETF 入池价、计划限价与在途委托�
     environment: "live",
     rule: {
       priority: 1,
-      pricing: { mode: "fixed", price: "1.23", offset_mode: "none", offset_value: "0" },
+      pricing: { mode: "fixed", price: "1.23", offset_mode: "none", offset_value: "0", clamp_to_limits: false },
       confirmation: "manual",
       shortage_policy: "best_effort",
       opening_auction: false,

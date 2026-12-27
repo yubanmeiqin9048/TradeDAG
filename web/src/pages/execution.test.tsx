@@ -41,7 +41,7 @@ const SAMPLE_PLAN: Plan = {
   },
   rule: {
     priority: 1,
-    pricing: { mode: "ask", rank: 1, offset_mode: "none", offset_value: "0" },
+    pricing: { mode: "ask", rank: 1, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
     confirmation: "manual",
     shortage_policy: "best_effort",
     opening_auction: false,

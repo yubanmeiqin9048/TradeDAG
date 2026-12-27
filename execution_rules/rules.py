@@ -332,17 +332,29 @@ def _apply_offset(
     return (base * (Decimal(1) + offset_value)).quantize(tick, ROUND_HALF_UP)
 
 
-def _check_limit_bounds(price: Decimal | None, quote: Quote, *, tick: Decimal, message: str) -> Decimal:
+def _check_limit_bounds(
+    price: Decimal | None,
+    quote: Quote,
+    *,
+    tick: Decimal,
+    message: str,
+    clamp: bool = False,
+) -> Decimal:
     lo, hi = quote.lower_limit, quote.upper_limit
     if (
         price is None
-        or not _valid(price, tick)
+        or not price.is_finite()
+        or price % tick != 0
         or lo is None
         or hi is None
         or not _valid(lo, tick)
         or not _valid(hi, tick)
-        or not lo <= price <= hi
+        or lo > hi
     ):
+        raise Rejected(Problem("invalid", message))
+    if clamp:
+        return min(hi, max(lo, price))
+    if not _valid(price, tick) or not lo <= price <= hi:
         raise Rejected(Problem("invalid", message))
     return price
 
@@ -426,7 +438,13 @@ def price_at(
         tick=tick,
         require_exact_tick=require_exact_tick,
     )
-    checked = _check_limit_bounds(price, quote, tick=tick, message="无有效的当日价格依据、价格步长或涨跌停边界")
+    checked = _check_limit_bounds(
+        price,
+        quote,
+        tick=tick,
+        message="无有效的当日价格依据、价格步长或涨跌停边界",
+        clamp=pricing.clamp_to_limits,
+    )
     return PriceResolution(checked, tuple(ids), source_kind, observed_at)
 
 

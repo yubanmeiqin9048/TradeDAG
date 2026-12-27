@@ -374,7 +374,7 @@ it("顶栏待处理浮层中场内 ETF 计划限价展示三位小数，普通�
     environment: "live" as const,
     rule: {
       priority: 1,
-      pricing: { mode: "fixed" as const, price: "1.23", offset_mode: "none" as const, offset_value: "0" },
+      pricing: { mode: "fixed" as const, price: "1.23", offset_mode: "none" as const, offset_value: "0", clamp_to_limits: false },
       confirmation: "manual" as const,
       shortage_policy: "best_effort" as const,
       opening_auction: false,
