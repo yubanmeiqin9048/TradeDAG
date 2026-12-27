@@ -332,23 +332,35 @@ def _apply_offset(
     return (base * (Decimal(1) + offset_value)).quantize(tick, ROUND_HALF_UP)
 
 
-def _check_limit_bounds(price: Decimal | None, quote: Quote, *, tick: Decimal, message: str) -> Decimal:
+def _check_limit_bounds(
+    price: Decimal | None,
+    quote: Quote,
+    *,
+    tick: Decimal,
+    message: str,
+    clamp: bool = False,
+) -> Decimal:
     lo, hi = quote.lower_limit, quote.upper_limit
     if (
         price is None
-        or not _valid(price, tick)
+        or not price.is_finite()
+        or price % tick != 0
         or lo is None
         or hi is None
         or not _valid(lo, tick)
         or not _valid(hi, tick)
-        or not lo <= price <= hi
+        or lo > hi
     ):
+        raise Rejected(Problem("invalid", message))
+    if clamp:
+        return min(hi, max(lo, price))
+    if not _valid(price, tick) or not lo <= price <= hi:
         raise Rejected(Problem("invalid", message))
     return price
 
 
 def _clamp_known_limits(price: Decimal | None, quote: Quote, *, tick: Decimal, message: str) -> Decimal:
-    if price is None or not _valid(price, tick):
+    if price is None or not price.is_finite() or price % tick != 0:
         raise Rejected(Problem("invalid", message))
     lo, hi = quote.lower_limit, quote.upper_limit
     if lo is not None and not _valid(lo, tick):
@@ -362,6 +374,8 @@ def _clamp_known_limits(price: Decimal | None, quote: Quote, *, tick: Decimal, m
         clamped = max(lo, clamped)
     if hi is not None:
         clamped = min(hi, clamped)
+    if not _valid(clamped, tick):
+        raise Rejected(Problem("invalid", message))
     return clamped
 
 
@@ -473,7 +487,13 @@ def price_at(
             raise Rejected(Problem("invalid", msg))
         checked = price
     else:
-        checked = _check_limit_bounds(price, quote, tick=tick, message=msg)
+        checked = _check_limit_bounds(
+            price,
+            quote,
+            tick=tick,
+            message=msg,
+            clamp=pricing.clamp_to_limits,
+        )
     return PriceResolution(checked, tuple(ids), source_kind, observed_at)
 
 

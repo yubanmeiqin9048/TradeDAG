@@ -125,7 +125,8 @@ function pricingShortLabel(p: TradeRule["pricing"] | Pricing): string {
     base = PRICING_MODE_LABEL[p.mode] ?? p.mode;
   }
   const offset = pricingOffsetLabel(p);
-  return offset ? `${base} ${offset}` : base;
+  const label = offset ? `${base} ${offset}` : base;
+  return p.clamp_to_limits ? `${label} 截断` : label;
 }
 
 function formatPctRatio(ratio: number): string {
@@ -197,6 +198,7 @@ function tradeRuleSummaryParts(rule: AnyTradeRule): string[] {
         value: null,
         offset_mode: "none",
         offset_value: "0",
+        clamp_to_limits: false,
       },
     ),
     rule.confirmation === "auto" ? "自动提交" : "人工确认",

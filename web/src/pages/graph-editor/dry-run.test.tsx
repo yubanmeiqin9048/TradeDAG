@@ -114,7 +114,7 @@ const REV: Revision = {
           },
           rule: {
             priority: 0,
-            pricing: { mode: "counterparty", rank: 1, offset_mode: "none", offset_value: "0" },
+            pricing: { mode: "counterparty", rank: 1, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
             confirmation: "manual",
             shortage_policy: "best_effort",
             opening_auction: false,
@@ -641,7 +641,7 @@ describe("GraphEditor 试运行交互", () => {
       environment: "simulated" as const,
       rule: {
         priority: 1,
-        pricing: { mode: "fixed" as const, price: "1.23", offset_mode: "none" as const, offset_value: "0" },
+        pricing: { mode: "fixed" as const, price: "1.23", offset_mode: "none" as const, offset_value: "0", clamp_to_limits: false },
         confirmation: "manual" as const,
         shortage_policy: "best_effort" as const,
         opening_auction: false,

@@ -12328,7 +12328,8 @@ export interface components {
         /**
          * Pricing
          * @description 委托限价规则。支持对手方、同侧、买卖一至五档、最新价、固定价、有效昨收、开盘价、涨跌停价、字段及公式；
-         *     支持按金额（元）或比例（如 0.02 表示 +2%）偏移，按目标证券最小报价单位（普通股票 0.01 元、场内 ETF 0.001 元）四舍五入后再校验涨跌停边界。
+         *     支持按金额（元）或比例（如 0.02 表示 +2%）偏移，按目标证券最小报价单位（普通股票 0.01 元、场内 ETF 0.001 元）四舍五入后再校验涨跌停边界，
+         *     可选开启超涨跌停边界自动截断至涨停价或跌停价。
          */
         "Pricing-Input": {
             /** @description 定价方式 */
@@ -12356,11 +12357,18 @@ export interface components {
              * @default 0
              */
             offset_value: number | string;
+            /**
+             * Clamp To Limits
+             * @description 委托限价超出当日涨跌停边界时是否自动截断至涨停价或跌停价；关闭时超界拒绝规划
+             * @default false
+             */
+            clamp_to_limits: boolean;
         };
         /**
          * Pricing
          * @description 委托限价规则。支持对手方、同侧、买卖一至五档、最新价、固定价、有效昨收、开盘价、涨跌停价、字段及公式；
-         *     支持按金额（元）或比例（如 0.02 表示 +2%）偏移，按目标证券最小报价单位（普通股票 0.01 元、场内 ETF 0.001 元）四舍五入后再校验涨跌停边界。
+         *     支持按金额（元）或比例（如 0.02 表示 +2%）偏移，按目标证券最小报价单位（普通股票 0.01 元、场内 ETF 0.001 元）四舍五入后再校验涨跌停边界，
+         *     可选开启超涨跌停边界自动截断至涨停价或跌停价。
          */
         "Pricing-Output": {
             /** @description 定价方式 */
@@ -12388,6 +12396,12 @@ export interface components {
              * @default 0
              */
             offset_value: string;
+            /**
+             * Clamp To Limits
+             * @description 委托限价超出当日涨跌停边界时是否自动截断至涨停价或跌停价；关闭时超界拒绝规划
+             * @default false
+             */
+            clamp_to_limits: boolean;
         };
         /** @enum {string} */
         PricingMode: "counterparty" | "same_side" | "bid" | "ask" | "last" | "fixed" | "previous_close" | "open" | "upper_limit" | "lower_limit" | "field" | "formula";
@@ -14510,6 +14524,7 @@ export interface components {
              * @default {
              *       "priority": 0,
              *       "pricing": {
+             *         "clamp_to_limits": false,
              *         "mode": "previous_close",
              *         "offset_mode": "none",
              *         "offset_value": "0"
@@ -14572,6 +14587,7 @@ export interface components {
              * @default {
              *       "priority": 0,
              *       "pricing": {
+             *         "clamp_to_limits": false,
              *         "mode": "previous_close",
              *         "offset_mode": "none",
              *         "offset_value": "0"
@@ -14605,7 +14621,8 @@ export interface components {
              * @default {
              *       "mode": "previous_close",
              *       "offset_mode": "none",
-             *       "offset_value": "0"
+             *       "offset_value": "0",
+             *       "clamp_to_limits": false
              *     }
              */
             pricing: components["schemas"]["Pricing-Input"];
@@ -14651,7 +14668,8 @@ export interface components {
              * @default {
              *       "mode": "previous_close",
              *       "offset_mode": "none",
-             *       "offset_value": "0"
+             *       "offset_value": "0",
+             *       "clamp_to_limits": false
              *     }
              */
             pricing: components["schemas"]["Pricing-Output"];

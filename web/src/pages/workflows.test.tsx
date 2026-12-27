@@ -680,7 +680,7 @@ it("翻页读取所选节点的成员，切换出口或结果类别从第一页�
 
 const RULE: Plan["rule"] = {
   priority: 0,
-  pricing: { mode: "fixed", price: "10", rank: null, offset_mode: "none", offset_value: "0" },
+  pricing: { mode: "fixed", price: "10", rank: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
   confirmation: "manual",
   shortage_policy: "best_effort",
   opening_auction: false,

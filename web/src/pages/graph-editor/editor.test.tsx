@@ -529,7 +529,7 @@ it("编辑器按端口接线、即时拒绝非法方向/类型/循环，并支�
             sizing: { mode: "all", value: null, direction: "both", min_delta_unit: "amount" },
             rule: {
               priority: 0,
-              pricing: { mode: "previous_close", rank: null, price: null, value: null, offset_mode: "none", offset_value: "0" },
+              pricing: { mode: "previous_close", rank: null, price: null, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
               confirmation: "manual",
               shortage_policy: "best_effort",
               opening_auction: false,
@@ -1130,7 +1130,7 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
             sizing: { mode: "all", value: null, direction: "both", min_delta_unit: "amount" },
             rule: {
               priority: 0,
-              pricing: { mode: "previous_close", rank: null, price: null, value: null, offset_mode: "none", offset_value: "0" },
+              pricing: { mode: "previous_close", rank: null, price: null, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
               confirmation: "manual",
               shortage_policy: "best_effort",
               opening_auction: false,

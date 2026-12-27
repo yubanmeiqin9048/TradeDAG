@@ -218,7 +218,7 @@ export function pricingOffsetLabel(p: {
   return `${pct > 0 ? "+" : ""}${pct}%`;
 }
 
-/** 定价规则的一句话描述，例如“对手 1 档 · 偏移 +2%”。未启用偏移时不显示。 */
+/** 定价规则的一句话描述，例如“对手 1 档 · 偏移 +2% · 超涨跌停截断”。未启用偏移或截断时不显示。 */
 export function pricingText(p: Pricing): string {
   let base = PRICING_MODE[p.mode];
   if (p.mode === "counterparty") base = `对手 ${p.rank ?? 1} 档`;
@@ -236,8 +236,11 @@ export function pricingText(p: Pricing): string {
       base = "公式定价";
     }
   }
+  const parts = [base];
   const offset = pricingOffsetLabel(p);
-  return offset ? `${base} · 偏移 ${offset}` : base;
+  if (offset) parts.push(`偏移 ${offset}`);
+  if (p.clamp_to_limits) parts.push("超涨跌停截断");
+  return parts.join(" · ");
 }
 
 /** 各节点类型 total 计数的名词，用于结果面板替代裸数字。 */

@@ -130,7 +130,7 @@ const REV: Revision = {
           },
           rule: {
             priority: 0,
-            pricing: { mode: "counterparty", rank: 1, offset_mode: "none", offset_value: "0" },
+            pricing: { mode: "counterparty", rank: 1, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
             confirmation: "manual",
             shortage_policy: "best_effort",
             opening_auction: false,
@@ -484,7 +484,7 @@ describe("GraphEditor 画布回放交互", () => {
       environment: "simulated" as const,
       rule: {
         priority: 0,
-        pricing: { mode: "counterparty" as const, rank: 1, offset_mode: "none" as const, offset_value: "0" },
+        pricing: { mode: "counterparty" as const, rank: 1, offset_mode: "none" as const, offset_value: "0", clamp_to_limits: false },
         confirmation: "auto" as const,
         shortage_policy: "best_effort" as const,
         opening_auction: false,
@@ -1203,7 +1203,7 @@ describe("GraphEditor 画布回放交互", () => {
                   environment: "simulated",
                   rule: {
                     priority: 0,
-                    pricing: { mode: "counterparty", rank: 1, offset_mode: "none", offset_value: "0" },
+                    pricing: { mode: "counterparty", rank: 1, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
                     confirmation: "auto",
                     shortage_policy: "best_effort",
                     opening_auction: false,

@@ -183,7 +183,7 @@ const LOCKED_REVISION: Revision = {
           },
           rule: {
             priority: 0,
-            pricing: { mode: "counterparty", rank: 1, offset_mode: "none", offset_value: "0" },
+            pricing: { mode: "counterparty", rank: 1, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
             confirmation: "auto",
             shortage_policy: "best_effort",
             opening_auction: false,
@@ -964,7 +964,7 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
           environment: "simulated",
           rule: {
             priority: 0,
-            pricing: { mode: "counterparty", rank: 1, offset_mode: "none", offset_value: "0" },
+            pricing: { mode: "counterparty", rank: 1, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
             confirmation: "auto",
             shortage_policy: "best_effort",
             opening_auction: false,
