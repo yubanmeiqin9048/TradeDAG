@@ -42,6 +42,7 @@ from contracts.common import (
     deadline_after,
     is_etf_security,
     market_for,
+    price_tick,
 )
 from contracts.data import Quote, Stamp
 from contracts.execution import (
@@ -179,6 +180,7 @@ from .clock import (
     next_intraday_checkpoint,
     resolve_open_trading_days,
 )
+from .matching_standard import build_backtest_matcher
 
 if TYPE_CHECKING:
     from scheduler.commands import WorkflowCommands
@@ -1338,7 +1340,9 @@ class BacktestSandbox:
     ) -> None:
         self.prepared = prepared
         self._calendar = calendar if calendar is not None else XshgCalendar()
-        self._matcher = matcher
+        self._matcher: BacktestTickMatcher | None = (
+            matcher if matcher is not None else build_backtest_matcher(prepared.matching)
+        )
         self._max_chain_depth = max_chain_depth
         self._pre_open_hook = pre_open_hook
 
@@ -1404,6 +1408,7 @@ class BacktestSandbox:
         ] = {}
         self._pending_cancel_after_auction: set[str] = set()
         self._booked_fills_by_order: dict[str, list[BookedFill]] = defaultdict(list)
+        self._fill_prices_by_id: dict[str, Decimal] = {}
         self._fill_records: list[FillRecord] = []
         self._cancels: list[ReplayCancelRecord] = []
         self._rounds: list[RecordedRoundTrace] = []
@@ -1478,6 +1483,24 @@ class BacktestSandbox:
             return tuple(self._fill_records)
         return tuple(rec for rec in self._fill_records if rec.position.unit_id == unit_id)
 
+    def list_cancel_records(self) -> tuple[ReplayCancelRecord, ...]:
+        """
+        按撤单发起顺序返回沙箱内撤单节点产生的全部撤单执行记录。
+        """
+        return tuple(self._cancels)
+
+    def update_order_waiting_reason(self, order_id: str, reason: str) -> None:
+        """
+        更新未终结且未处于顺延待撤状态的在途原单的未成交或等待原因说明。
+        """
+        order = self._planning_store.orders.get(order_id)
+        if order is None or order.termination != "open" or order.cancel_state == "requested":
+            return
+        if order.waiting_reason == reason:
+            return
+        with self._uow.write() as tx:
+            self._planning_store.save_order(tx, replace(order, waiting_reason=reason))
+
     def list_open_order_snapshots(
         self,
         *,
@@ -1548,7 +1571,9 @@ class BacktestSandbox:
         if shares > rem_before:
             raise Rejected(Problem("invalid", "成交股数超过原单剩余未成交数量"))
 
-        amount = fill_amount_in_yuan(price, shares)
+        tick = price_tick(plan.position.security)
+        execution_price = price.quantize(tick, rounding=ROUND_HALF_UP)
+        amount = fill_amount_in_yuan(execution_price, shares)
         trading_date = filled_at.astimezone(BEIJING).date()
         fill_id = f"btfill-{identity()}"
         raw_fill = Fill(
@@ -1575,16 +1600,28 @@ class BacktestSandbox:
         cum_fee = order.calculated_fee + fee_delta
         rem_after = plan.shares - cum_shares
         is_done = rem_after == 0
+        has_pending_cancel = order_id in self._pending_cancel_after_auction or order.cancel_state == "requested"
+        next_cancel_state = "rejected" if (is_done and order.cancel_state == "requested") else order.cancel_state
+        if is_done:
+            next_waiting = None
+            next_actions = OrderActions(can_cancel=False)
+        elif has_pending_cancel:
+            next_waiting = order.waiting_reason
+            next_actions = OrderActions(can_cancel=False, cancel_blocked_reason="已登记竞价后顺延撤单")
+        else:
+            next_waiting = "部分成交，等待后续行情继续撮合"
+            next_actions = OrderActions(can_cancel=True)
         updated_order = replace(
             order,
             termination="filled" if is_done else "open",
+            cancel_state=next_cancel_state,
             reconciliation="reconciled" if is_done else "tracking",
             filled_shares=cum_shares,
             filled_amount=cum_amount,
             calculated_fee=cum_fee,
             remaining_shares=rem_after,
-            waiting_reason=None if is_done else "部分成交，等待后续行情继续撮合",
-            actions=OrderActions(can_cancel=not is_done),
+            waiting_reason=next_waiting,
+            actions=next_actions,
         )
         with self._uow.write() as tx:
             self._planning_store.save_order(tx, updated_order)
@@ -1602,6 +1639,7 @@ class BacktestSandbox:
             occurred_at=filled_at,
         )
         self._booked_fills_by_order[order_id].append(booked)
+        self._fill_prices_by_id[fill_id] = execution_price
         self._fill_records.append(
             FillRecord(
                 fill_id=fill_id,
@@ -1619,7 +1657,7 @@ class BacktestSandbox:
                 trading_date=trading_date,
                 filled_at=filled_at,
                 shares=shares,
-                price=amount / Decimal(shares),
+                price=execution_price,
                 amount=amount,
                 fee=fee_delta,
             )
@@ -1693,6 +1731,7 @@ class BacktestSandbox:
         at: datetime,
         *,
         incoming_path: tuple[str, ...] = (),
+        cancel_state: Literal["none", "confirmed"] = "confirmed",
     ) -> Order:
         self._pending_cancel_after_auction.discard(order.order_id)
         with self._uow.write() as tx:
@@ -1700,7 +1739,7 @@ class BacktestSandbox:
             cancelled = replace(
                 order,
                 termination="remainder_cancelled",
-                cancel_state="confirmed",
+                cancel_state=cancel_state,
                 reconciliation="reconciled",
                 remaining_shares=0,
                 waiting_reason=None,
@@ -1811,7 +1850,7 @@ class BacktestSandbox:
         for oid in list(self._planning_store.order_order):
             order = self._planning_store.orders[oid]
             if order.termination == "open":
-                self._confirm_order_cancellation(order, virtual_now)
+                self._confirm_order_cancellation(order, virtual_now, cancel_state="none")
 
     def _iter_enabled_event_entries(
         self, mode: Literal["order_event", "watchlist_event"]
@@ -1873,7 +1912,7 @@ class BacktestSandbox:
             side = plan.side
 
             if isinstance(note, OrderFillNotification):
-                fill_px = note.fill.amount / Decimal(note.fill.shares)
+                fill_px = self._fill_prices_by_id.get(note.fill.fill_id, note.fill.amount / Decimal(note.fill.shares))
                 avg_px = (
                     note.cumulative_filled_amount / Decimal(note.cumulative_filled_shares)
                     if note.cumulative_filled_shares > 0

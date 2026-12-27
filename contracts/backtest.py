@@ -350,6 +350,7 @@ class CanvasReplaySessionSummary:
     orders: Annotated[tuple[Order, ...], Field(description="沙箱内产生的全部原单记录")] = ()
     plans: Annotated[tuple[Plan, ...], Field(description="沙箱内产生的全部交易计划记录")] = ()
     fills: Annotated[tuple[FillRecord, ...], Field(description="沙箱内产生的全部已入账成交记录")] = ()
+    cancels: Annotated[tuple[ReplayCancelRecord, ...], Field(description="沙箱内撤单节点产生的全部撤单执行记录")] = ()
 
 
 @with_config(ConfigDict(extra="forbid"))
