@@ -14,6 +14,7 @@ import {
   type BacktestUnitOverride,
   type CreateBacktestRequest,
 } from "@/api/resources";
+import { useBacktestDates } from "@/hooks/use-backtest-dates";
 import { EnvironmentPill } from "@/components/environment-pill";
 import { Badge } from "@/components/ui/badge";
 import { Banner, ErrorBanner } from "@/components/ui/banner";
@@ -42,13 +43,11 @@ import {
   CUSTOM_ETF_OPTION,
   DATE_PRESETS,
   buildUnitOverrideEntry,
-  computeBacktestDateRange,
   getBenchmarkIndexOptions,
   isValidPositiveAmount,
   normalizeManualTimes,
   percentToRatioString,
   resolveCustomEtfBenchmark,
-  type DatePresetKey,
   type UnitOverrideDraftState,
 } from "./helpers";
 
@@ -69,9 +68,8 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
   const [notes, setNotes] = useState("");
   const [selectedWorkflowIds, setSelectedWorkflowIds] = useState<string[]>([]);
 
-  const initialDates = useMemo(() => computeBacktestDateRange("1m"), []);
-  const [startDate, setStartDate] = useState(initialDates.startDate);
-  const [endDate, setEndDate] = useState(initialDates.endDate);
+  const { startDate, endDate, setStartDate, setEndDate, applyPreset, calendarError } =
+    useBacktestDates(open, "1m");
 
   const benchmarkIndexOptions = useMemo(() => getBenchmarkIndexOptions(), []);
   const [benchmarkChoice, setBenchmarkChoice] = useState<string>("SH000300");
@@ -132,12 +130,6 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
       }
       return prev.filter((id) => id !== workflowId);
     });
-  };
-
-  const applyDatePreset = (preset: DatePresetKey) => {
-    const next = computeBacktestDateRange(preset);
-    setStartDate(next.startDate);
-    setEndDate(next.endDate);
   };
 
   const handleMatchingModeChange = (next: BacktestMatchingMode) => {
@@ -466,7 +458,7 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
                     size="sm"
                     variant="ghost"
                     className="h-6 px-2 text-[11px]"
-                    onClick={() => applyDatePreset(preset.key)}
+                    onClick={() => applyPreset(preset.key)}
                   >
                     {preset.label}
                   </Button>
@@ -474,6 +466,7 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
               </div>
             </div>
 
+            {calendarError && <ErrorBanner error={calendarError} />}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="flex flex-col gap-1">
                 <span className="text-[11px] text-faint">起始日期</span>

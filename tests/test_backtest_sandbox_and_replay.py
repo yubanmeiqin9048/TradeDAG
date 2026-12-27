@@ -57,6 +57,7 @@ from contracts.workflows import Pricing, TradeRule
 from execution_rules.rules import price_at
 from market.calendar import XshgCalendar
 from market.point_in_time import ApproximationUsageTracker
+from market.service import MarketService
 from storage.database import WorkbenchDatabase
 from storage.settings import Settings
 
@@ -471,6 +472,8 @@ class _ReplayMarketCap(MarketCapability):
             entry = self.day_facts_by_key.get((ident, trading_date))
             if entry is not None:
                 out[ident] = entry
+            elif is_ordinary_stock(ident):
+                out[ident] = HistoricalDayFacts(ident, trading_date, self._stamp(), st=False)
         return out
 
     def dragon_board(
@@ -1360,7 +1363,7 @@ def test_replay_trigger_alignment_subminute_coalescing_condition_history_and_man
                 "source_kind": "revision",
                 "start_date": "2024-06-03",
                 "end_date": "2024-06-04",
-                "manual_schedules": {"trig_manual": ["14:00:15"]},
+                "manual_schedules": {"trig_manual": ["09:24:59", "09:29:59", "14:00:15", "14:59:59"]},
             },
         )
         assert replay_resp.status_code == 200, replay_resp.text
@@ -1382,17 +1385,21 @@ def test_replay_trigger_alignment_subminute_coalescing_condition_history_and_man
                 for r in day_rounds
             ]
             assert schedule_pairs == [
+                ("trig_manual", "09:24:59"),
                 ("trig_auction", "09:25:00"),
+                ("trig_manual", "09:30:00"),
                 ("trig_submin", "09:30:00"),
                 ("trig_submin", "09:31:00"),
                 ("trig_submin", "09:32:00"),
                 ("trig_submin", "09:33:00"),
                 ("trig_ceil", "10:31:00"),
                 ("trig_manual", "14:01:00"),
+                ("trig_manual", "14:59:59"),
             ], f"Unexpected schedule on {day_str}: {schedule_pairs}"
 
             submin_rounds = [r for r in day_rounds if r["entry_id"] == "trig_submin"]
-            assert [r["submitted_order_count"] for r in submin_rounds] == [0, 0, 1, 0]
+            expected = [0, 0, 1, 0] if day_idx == 0 else [0, 0, 0, 1]
+            assert [r["submitted_order_count"] for r in submin_rounds] == expected
 
         d1_rounds = {r["entry_id"]: r for r in summary["days"][0]["rounds"] if r["entry_id"] != "trig_submin"}
         auc_members = http.get(
@@ -2819,10 +2826,29 @@ def test_end_date_live_today_pre_market_rejection_and_intraday_1030_ceiling_no_l
         ]
         sh_d2_pos = next(p for p in d2_positions if p["security"]["code"] == "600519")
         assert Decimal(sh_d2_pos["valuation_price"]) == Decimal("10.20")
+        bench.clock.at = datetime(2024, 6, 4, 16, 0, tzinfo=BEIJING)
+        other = Security("SZ", "399006")
+        bench.market_cap.daily_by_sec[other] = bench.market_cap.daily_by_sec[sec_bench]
+        bench.market_cap.intraday_by_key[(other, D2)] = replace(
+            bench.market_cap.intraday_by_key[(sec_bench, D2)], security=other
+        )
+        bench.market_cap.daily_by_sec[sec_bench] = []
+        bench.market_cap.intraday_by_key[(sec_bench, D2)] = replace(
+            bench.market_cap.intraday_by_key[(sec_bench, D2)], bars=(), previous_close=None, open_price=None
+        )
+        bench.market_cap.intraday_calls.clear()
+        assert http.delete("market/history-cache", headers={"Idempotency-Key": uuid4().hex}).is_success
+        reopened = http.get(f"backtests/{report_id}").json()
+        assert reopened["portfolio"] == bt_detail["portfolio"]
+        assert reopened["units"] == bt_detail["units"]
+        assert not bench.market_cap.intraday_calls
+        switched = http.get(f"backtests/{report_id}", params={"benchmark": "SZ399006"}).json()
+        assert switched["portfolio"]["equity_curve"] == bt_detail["portfolio"]["equity_curve"]
 
 
-def test_canvas_replay_http_cooperative_cancellation_stops_inflight_run_and_preserves_prior_session(
-    tmp_path: Path, local_sessions: tuple[date, ...]
+@pytest.mark.parametrize("action", ["cancel", "supersede", "swap"])
+def test_canvas_replay_http_inflight_session_and_market_lease(
+    tmp_path: Path, local_sessions: tuple[date, ...], action: str
 ) -> None:
     from threading import Thread
 
@@ -2907,6 +2933,10 @@ def test_canvas_replay_http_cooperative_cancellation_stops_inflight_run_and_pres
         )
         assert initial_resp.status_code == 200, initial_resp.text
         assert initial_resp.json()["trading_days"] == [D1.isoformat()]
+        bench.clock.at = datetime(2024, 10, 10, 12, tzinfo=BEIJING)
+        recent = http.get("backtests/trading-days").json()
+        assert len(recent) == 10
+        assert recent[-5:] == ["2024-09-26", "2024-09-27", "2024-09-30", "2024-10-08", "2024-10-09"]
 
         idle_cancel = http.post(f"workflows/{wid}/replay/cancel")
         assert idle_cancel.status_code == 200, idle_cancel.text
@@ -2938,17 +2968,39 @@ def test_canvas_replay_http_cooperative_cancellation_stops_inflight_run_and_pres
         worker.start()
         assert d2_entered.wait(timeout=5.0)
 
-        cancel_resp = http.post(
-            f"workflows/{wid}/replay/cancel",
-            json={"session_id": "rep-keep"},
-        )
-        assert cancel_resp.status_code == 200, cancel_resp.text
-        assert cancel_resp.json() == {"workflow_id": wid, "session_id": "rep-keep", "cancelled": True}
+        replacement = _ReplayMarketCap(bench.clock)
+        short_request = {
+            "source_kind": "draft",
+            "graph": graph,
+            "session_id": "rep-keep",
+            "start_date": D1.isoformat(),
+            "end_date": D1.isoformat(),
+        }
+        if action == "swap":
+            router = http.app.state.admin.market_history_cache.market
+            router.swap(MarketService(bench.clock, replacement, source="second_market"))
+        elif action == "supersede":
+            newer = http.post(f"workflows/{wid}/replay", json=short_request)
+            assert newer.status_code == 200, newer.text
+        else:
+            cancel_resp = http.post(
+                f"workflows/{wid}/replay/cancel",
+                json={"session_id": "rep-keep"},
+            )
+            assert cancel_resp.status_code == 200, cancel_resp.text
+            assert cancel_resp.json() == {"workflow_id": wid, "session_id": "rep-keep", "cancelled": True}
 
         d2_release.set()
         worker.join(timeout=5.0)
         assert not worker.is_alive()
         assert len(inflight_responses) == 1
+        if action == "swap":
+            assert inflight_responses[0].is_success, inflight_responses[0].text
+            assert any(day == D3 for _, day in bench.market_cap.intraday_calls)
+            assert not replacement.intraday_calls
+            assert http.post(f"workflows/{wid}/replay", json=short_request).is_success
+            assert any(day == D1 for _, day in replacement.intraday_calls)
+            return
         aborted = inflight_responses[0]
         assert aborted.status_code == 409, aborted.text
         assert aborted.json()["code"] == "blocked"

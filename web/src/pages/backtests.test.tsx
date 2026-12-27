@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { computeBacktestDateRange } from "@/lib/backtest-trace";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -207,6 +208,12 @@ function makeReportSummary(overrides?: Partial<BacktestReportSummary>): Backtest
   };
 }
 
+it("跨休市日按交易日选区间，月末回退到目标月最后一天", () => {
+  const days = ["2024-09-26", "2024-09-27", "2024-09-30", "2024-10-08", "2024-10-09"];
+  expect(computeBacktestDateRange("5d", days)).toEqual({ startDate: days[0], endDate: days[4] });
+  expect(computeBacktestDateRange("1m", ["2025-03-31"]).startDate).toBe("2025-02-28");
+});
+
 it("新建多工作流多回测单元表单支持前置触发校验、逐单元资金与股/ETF费率覆写、基准与精细模式配置", async () => {
   const user = userEvent.setup();
   mockBaseShell();
@@ -278,6 +285,10 @@ it("新建多工作流多回测单元表单支持前置触发校验、逐单元�
   };
 
   const previewSpy = vi.spyOn(api, "previewBacktestConfig").mockResolvedValue(multiPreview);
+  vi.spyOn(api, "recentBacktestTradingDays").mockResolvedValue([
+    "2026-09-24", "2026-09-28", "2026-09-29", "2026-09-30", "2026-10-08",
+    "2026-10-09", "2026-10-12", "2026-10-13", "2026-10-14", "2026-10-15",
+  ]);
   const createSpy = vi.spyOn(api, "createBacktest").mockResolvedValue(makeReportSummary());
 
   window.history.replaceState(null, "", "#/backtests");
@@ -318,28 +329,21 @@ it("新建多工作流多回测单元表单支持前置触发校验、逐单元�
   await user.type(manualInput, "14:25");
 
   const liveCapInput = screen.getByLabelText("初始资金 主攻实盘单元");
-  await user.clear(liveCapInput);
-  await user.type(liveCapInput, "500000");
+  fireEvent.change(liveCapInput, { target: { value: "500000" } });
 
   await user.click(screen.getByRole("switch", { name: "覆写费率 主攻实盘单元" }));
   const stockCommInput = screen.getByLabelText("普通股佣金费率 主攻实盘单元");
-  await user.clear(stockCommInput);
-  await user.type(stockCommInput, "0.00015");
+  fireEvent.change(stockCommInput, { target: { value: "0.00015" } });
   const stockMinInput = screen.getByLabelText("普通股最低佣金（元） 主攻实盘单元");
-  await user.clear(stockMinInput);
-  await user.type(stockMinInput, "3");
+  fireEvent.change(stockMinInput, { target: { value: "3" } });
   const stampInput = screen.getByLabelText("普通股印花税率（仅卖出） 主攻实盘单元");
-  await user.clear(stampInput);
-  await user.type(stampInput, "0.0004");
+  fireEvent.change(stampInput, { target: { value: "0.0004" } });
   const transferInput = screen.getByLabelText("普通股过户费率 主攻实盘单元");
-  await user.clear(transferInput);
-  await user.type(transferInput, "0.00002");
+  fireEvent.change(transferInput, { target: { value: "0.00002" } });
   const etfCommInput = screen.getByLabelText("ETF 佣金费率 主攻实盘单元");
-  await user.clear(etfCommInput);
-  await user.type(etfCommInput, "0.0001");
+  fireEvent.change(etfCommInput, { target: { value: "0.0001" } });
   const etfMinInput = screen.getByLabelText("ETF 最低佣金（元） 主攻实盘单元");
-  await user.clear(etfMinInput);
-  await user.type(etfMinInput, "1");
+  fireEvent.change(etfMinInput, { target: { value: "1" } });
 
   await selectOption(screen.getByRole("combobox", { name: "对比基准选择" }), /自定义场内 ETF/);
   const customEtfInput = await screen.findByLabelText("自定义对比基准 ETF 代码");
@@ -351,8 +355,7 @@ it("新建多工作流多回测单元表单支持前置触发校验、逐单元�
   await user.click(screen.getByRole("button", { name: "严格报错" }));
 
   const volCapInput = screen.getByLabelText("成交量参与比例上限 (%)");
-  await user.clear(volCapInput);
-  await user.type(volCapInput, "30");
+  fireEvent.change(volCapInput, { target: { value: "30" } });
 
   await user.click(screen.getByRole("switch", { name: "静态板块/行业与 ETF 属性近似" }));
   await user.click(screen.getByRole("switch", { name: "非时点选股目录近似" }));
@@ -829,6 +832,7 @@ function makeReportDetailFixture(benchmarkOverride?: "SZ399006"): BacktestReport
       used_approximations: ["book_pricing", "static_facts", "non_pit_sources"],
       book_pricing_count: 14,
       static_facts_count: 5,
+      unknown_listing_count: 0,
       non_pit_sources_count: 2,
       coalesced_triggers: [
         {

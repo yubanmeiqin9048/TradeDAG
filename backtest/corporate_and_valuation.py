@@ -301,7 +301,9 @@ class BacktestValuationTracker:
             start_date = max(_MIN_HISTORY_DATE, end_date - timedelta(days=lookback_days))
             try:
                 fetched = sandbox.pit_market.cache.daily_bars_range(ident, start_date, end_date, real_dl)
-            except Rejected:
+            except Rejected as exc:
+                if exc.problem.code not in ("missing_input", "unsupported", "not_found", "history_short"):
+                    raise
                 return None
             candidates = sorted(
                 (bar for bar in fetched.bars if start_date <= bar.trading_date <= end_date and bar.close > Decimal(0)),
@@ -349,11 +351,15 @@ class BacktestValuationTracker:
             real_dl = sandbox.pit_market.real_deadline(deadline)
             try:
                 quote = sandbox.pit_market.quote(ident, deadline)
-            except Rejected:
+            except Rejected as exc:
+                if exc.problem.code not in ("missing_input", "unsupported", "not_found", "history_short"):
+                    raise
                 quote = None
             try:
                 actions = sandbox.pit_market.capital_changes(ident, deadline).actions
-            except Rejected:
+            except Rejected as exc:
+                if exc.problem.code not in ("missing_input", "unsupported", "not_found", "history_short"):
+                    raise
                 actions = ()
         finally:
             sandbox.pit_market.set_as_of(prev_as_of)
@@ -478,14 +484,10 @@ class BacktestValuationTracker:
             )
             has_trade = bars_in_window or (
                 auction_reached
-                and (
-                    (intraday.open_price is not None and intraday.open_price > Decimal(0))
-                    or (
-                        isinstance(df, HistoricalDayFacts)
-                        and df.opening_auction_price is not None
-                        and df.opening_auction_price > Decimal(0)
-                    )
-                )
+                and isinstance(df, HistoricalDayFacts)
+                and df.opening_auction_price is not None
+                and df.opening_auction_price > Decimal(0)
+                and df.opening_auction_shares != 0
             )
 
         if has_trade:

@@ -47,6 +47,7 @@ from contracts.backtest import (
 )
 from contracts.boundaries import UntrustedBoundary, UntrustedFailure
 from contracts.common import (
+    BEIJING,
     ChangeTopic,
     Clock,
     Page,
@@ -83,12 +84,14 @@ from scheduler.service import WorkflowService
 from scheduler.watchlists import WatchlistService
 from storage.backtests import (
     BacktestStore,
+    StoredBenchmark,
     StoredReportCore,
     StoredRoundBundle,
     StoredRoundPayload,
     detail_state_for_round,
 )
 
+from .clock import CLOSE_AUCTION_TIME
 from .metrics import (
     build_comparison_response,
     compute_scope_performance,
@@ -118,7 +121,6 @@ _SUMMARY_ONLY_NOTICE = "仅保留摘要与交易轮次依据"
 class _RunningTaskHandle:
     report_id: str
     cancel_event: Event
-    done_event: Event
     future: Future[None] | None = None
 
 
@@ -201,10 +203,7 @@ class BacktestService:
                 return
             self._closed = True
             self._shutdown_event.set()
-            handles = list(self._running_tasks.values())
         self._executor.shutdown(wait=True, cancel_futures=True)
-        for handle in handles:
-            handle.done_event.wait(timeout=2.0)
         if self._owns_store:
             self._store.close()
 
@@ -574,10 +573,8 @@ class BacktestService:
         handle = _RunningTaskHandle(
             report_id=report_id,
             cancel_event=Event(),
-            done_event=Event(),
         )
         with self._tasks_lock:
-            self._running_tasks[report_id] = handle
             handle.future = self._executor.submit(
                 self._run_async_backtest,
                 handle=handle,
@@ -585,7 +582,13 @@ class BacktestService:
                 locked_config=locked_config,
                 market_cache=market_cache,
             )
+            self._running_tasks[report_id] = handle
+        handle.future.add_done_callback(lambda _: self._forget_task(report_id))
         return summary
+
+    def _forget_task(self, report_id: str) -> None:
+        with self._tasks_lock:
+            self._running_tasks.pop(report_id, None)
 
     def _on_worker_failure(self, report_id: str, handle: _RunningTaskHandle, failure: UntrustedFailure) -> None:
         if isinstance(failure, BacktestStoppedError):
@@ -617,67 +620,64 @@ class BacktestService:
     ) -> None:
         report_id = handle.report_id
         sandbox: BacktestSandbox | None = None
-        try:
-            with UntrustedBoundary(
-                on_failure=lambda failure: self._on_worker_failure(report_id, handle, failure),
-                catch_system_exit=False,
-            ):
-                if self._shutdown_event.is_set():
-                    return
-                if handle.cancel_event.is_set():
-                    self._store.mark_cancelled(report_id, ended_at=self._clock.now())
-                    self._notify_change()
-                    return
-
-                started_at = self._clock.now()
-                if not self._store.mark_running(report_id, started_at=started_at):
-                    return
+        with UntrustedBoundary(
+            on_failure=lambda failure: self._on_worker_failure(report_id, handle, failure),
+            catch_system_exit=False,
+        ):
+            if self._shutdown_event.is_set():
+                return
+            if handle.cancel_event.is_set():
+                self._store.mark_cancelled(report_id, ended_at=self._clock.now())
                 self._notify_change()
+                return
 
-                pinned_sources, _pinned_market, release_pins = pin_providers(self._sources, market_cache.market)
-                try:
-                    sources_backend: PointInTimeSourceBackend = SourcesBackendAdapter(pinned_sources)
-                    matcher = self._matcher_factory(prepared.matching) if self._matcher_factory is not None else None
+            started_at = self._clock.now()
+            if not self._store.mark_running(report_id, started_at=started_at):
+                return
+            self._notify_change()
 
-                    def _should_stop() -> bool:
-                        return handle.cancel_event.is_set() or self._shutdown_event.is_set()
+            pinned_sources, pinned_market, release_pins = pin_providers(self._sources, market_cache.market)
+            try:
+                market_cache = market_cache.bound_to(pinned_market)
+                sources_backend: PointInTimeSourceBackend = SourcesBackendAdapter(pinned_sources)
+                matcher = self._matcher_factory(prepared.matching) if self._matcher_factory is not None else None
 
-                    def _on_day_completed(
-                        trading_date: date,
-                        completed_days: int,
-                        total_days: int,
-                        run_count: int,
-                        fill_count: int,
-                    ) -> None:
-                        if _should_stop():
-                            return
-                        current_orders = len(sandbox.list_orders()) if sandbox is not None else 0
-                        if self._store.update_progress(
-                            report_id,
-                            current_trading_date=trading_date,
-                            completed_days=completed_days,
-                            total_days=total_days,
-                            run_count=run_count,
-                            order_count=current_orders,
-                            fill_count=fill_count,
-                        ):
-                            self._notify_change()
+                def _should_stop() -> bool:
+                    return handle.cancel_event.is_set() or self._shutdown_event.is_set()
 
-                    sandbox = BacktestSandbox(
-                        prepared,
-                        market_cache=market_cache,
-                        sources_backend=sources_backend,
-                        formulas=self._formulas,
-                        calendar=self._calendar,
-                        matcher=matcher,
-                        retain_all_node_traces=locked_config.retain_all_node_traces,
-                        should_stop=_should_stop,
-                        on_day_completed=_on_day_completed,
-                    )
-                    sandbox.run()
-                finally:
-                    release_pins()
+                def _on_day_completed(
+                    trading_date: date,
+                    completed_days: int,
+                    total_days: int,
+                    run_count: int,
+                    fill_count: int,
+                ) -> None:
+                    if _should_stop():
+                        return
+                    current_orders = len(sandbox.list_orders()) if sandbox is not None else 0
+                    if self._store.update_progress(
+                        report_id,
+                        current_trading_date=trading_date,
+                        completed_days=completed_days,
+                        total_days=total_days,
+                        run_count=run_count,
+                        order_count=current_orders,
+                        fill_count=fill_count,
+                    ):
+                        self._notify_change()
 
+                sandbox = BacktestSandbox(
+                    prepared,
+                    market_cache=market_cache,
+                    sources_backend=sources_backend,
+                    formulas=self._formulas,
+                    calendar=self._calendar,
+                    matcher=matcher,
+                    retain_all_node_traces=locked_config.retain_all_node_traces,
+                    should_stop=_should_stop,
+                    on_day_completed=_on_day_completed,
+                )
+                sandbox.run()
                 if self._shutdown_event.is_set():
                     return
                 if handle.cancel_event.is_set():
@@ -695,10 +695,8 @@ class BacktestService:
                     promotion_receipt_key=None,
                 )
                 self._notify_change()
-        finally:
-            handle.done_event.set()
-            with self._tasks_lock:
-                self._running_tasks.pop(report_id, None)
+            finally:
+                release_pins()
 
     def _persist_completed_sandbox(
         self,
@@ -776,11 +774,14 @@ class BacktestService:
             )
             round_bundles.append(StoredRoundBundle(summary=round_summary, payload=payload, port_members=port_members))
 
+        valuation_at = sandbox.prepared.virtual_ceiling or datetime.combine(
+            sandbox.prepared.trading_days[-1], CLOSE_AUCTION_TIME, BEIJING
+        )
         bench_nav, bench_avail = load_benchmark_nav_series(
             market_cache,
             locked_config.benchmark_security,
             sandbox.prepared.trading_days,
-            ended_at,
+            valuation_at,
         )
         total_init = sum((u.initial_capital for u in locked_config.units), Decimal("0.00")).quantize(_CENT)
         fee_rules_by_unit = {u.unit_id: u.fee_rule for u in locked_config.units}
@@ -802,6 +803,7 @@ class BacktestService:
             started_at=started_at,
             ended_at=ended_at,
             assumptions=assumptions,
+            benchmark=StoredBenchmark(valuation_at, bench_nav, bench_avail),
             ending_equity=portfolio_perf.ending_equity,
             ending_nav=portfolio_perf.ending_nav,
             total_return=portfolio_perf.metrics.total_return,
@@ -961,8 +963,8 @@ class BacktestService:
             handle = self._running_tasks.get(report_id)
             if handle is not None:
                 handle.cancel_event.set()
-                if handle.future is not None:
-                    handle.future.cancel()
+        if handle is not None and handle.future is not None:
+            handle.future.cancel()
 
         updated = self._store.mark_cancelled(report_id, ended_at=self._clock.now())
         assert updated is not None
@@ -1003,6 +1005,12 @@ class BacktestService:
         self._notify_change()
         return BacktestDeleteResult(report_id=report_id, deleted=True)
 
+    @staticmethod
+    def _valuation_at(core: StoredReportCore) -> datetime:
+        if core.benchmark is not None:
+            return core.benchmark.valuation_at
+        return core.summary.started_at or core.summary.created_at
+
     def _compute_core_performances(
         self,
         core: StoredReportCore,
@@ -1010,12 +1018,12 @@ class BacktestService:
     ) -> tuple[BacktestScopePerformance, tuple[BacktestScopePerformance, ...], bool]:
         portfolio_snaps = core.daily_snapshots_by_scope.get("portfolio", ())
         trading_days = tuple(s.trading_date for s in portfolio_snaps)
-        bench_nav, bench_avail = load_benchmark_nav_series(
-            self._market_cache,
-            bench_sec,
-            trading_days,
-            self._clock.now(),
-        )
+        if core.benchmark is not None and bench_sec == core.locked_config.benchmark_security:
+            bench_nav, bench_avail = core.benchmark.nav_by_day, core.benchmark.available
+        else:
+            bench_nav, bench_avail = load_benchmark_nav_series(
+                self._market_cache, bench_sec, trading_days, self._valuation_at(core)
+            )
         fee_rules_by_unit = {u.unit_id: u.fee_rule for u in core.locked_config.units}
         total_init = sum((u.initial_capital for u in core.locked_config.units), Decimal("0.00")).quantize(_CENT)
 
@@ -1155,12 +1163,25 @@ class BacktestService:
                 all_days_set.add(pt.trading_date)
 
         aligned_days = tuple(sorted(all_days_set))
-        aligned_bench_nav, aligned_bench_avail = load_benchmark_nav_series(
-            self._market_cache,
-            bench_sec,
-            aligned_days,
-            self._clock.now(),
+        last_day = aligned_days[-1]
+        reference = min(
+            (core for core in cores if core.daily_snapshots_by_scope["portfolio"][-1].trading_date == last_day),
+            key=self._valuation_at,
         )
+        locked = reference.benchmark
+        if (
+            locked is not None
+            and reference.locked_config.benchmark_security == bench_sec
+            and reference.daily_snapshots_by_scope["portfolio"][0].trading_date == aligned_days[0]
+        ):
+            aligned_bench_nav, aligned_bench_avail = locked.nav_by_day, locked.available
+        else:
+            aligned_bench_nav, aligned_bench_avail = load_benchmark_nav_series(
+                self._market_cache,
+                bench_sec,
+                aligned_days,
+                self._valuation_at(reference),
+            )
         return build_comparison_response(
             benchmark_security=bench_sec,
             aligned_benchmark_nav=aligned_bench_nav,

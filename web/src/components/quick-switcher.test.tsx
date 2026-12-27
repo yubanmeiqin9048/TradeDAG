@@ -149,20 +149,20 @@ it("工作流列表总览页支持搜索、置顶、快捷暂停与二次确认�
   expect(screen.getByRole("button", { name: "午盘调仓" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "尾盘风控" })).toBeInTheDocument();
   expect(
-    screen.getByRole("button", { name: "入口 早盘选股 实盘：允许" }).querySelector('[data-env-dot="live"]'),
+    screen.getByLabelText("入口 早盘选股 实盘：允许", { selector: "button" }).querySelector('[data-env-dot="live"]'),
   ).not.toBeNull();
   expect(
-    screen.getByRole("button", { name: "入口 早盘选股 模拟：禁止" }).querySelector('[data-env-dot="off"]'),
+    screen.getByLabelText("入口 早盘选股 模拟：禁止", { selector: "button" }).querySelector('[data-env-dot="off"]'),
   ).not.toBeNull();
   await user.click(screen.getByRole("button", { name: "恢复入口 午盘调仓" }));
   await waitFor(() => {
     expect(entryActionSpy).toHaveBeenCalledWith("w1", "e2", "resume");
   });
-  await user.click(screen.getByRole("button", { name: "入口 早盘选股 实盘：允许" }));
+  await user.click(screen.getByLabelText("入口 早盘选股 实盘：允许", { selector: "button" }));
   await waitFor(() => {
     expect(entryAuthSpy).toHaveBeenCalledWith("w1", "e1", "live", false);
   });
-  await user.click(screen.getByRole("button", { name: "入口 午盘调仓 实盘：禁止" }));
+  await user.click(screen.getByLabelText("入口 午盘调仓 实盘：禁止", { selector: "button" }));
   await user.click(await screen.findByRole("button", { name: "确认允许入口实盘提交" }));
   await waitFor(() => {
     expect(entryAuthSpy).toHaveBeenCalledWith("w1", "e2", "live", true);
@@ -185,25 +185,25 @@ it("工作流列表总览页支持搜索、置顶、快捷暂停与二次确认�
   await user.click(archivedFilterBtn);
   expect(archivedFilterBtn).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByText("历史策略")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "查看 历史策略" })).toBeInTheDocument();
+  expect(screen.getByLabelText("查看 历史策略", { selector: "button" })).toBeInTheDocument();
   expect(screen.queryByText("尾盘低吸")).not.toBeInTheDocument();
 
   await user.click(activeFilterBtn);
   expect(activeFilterBtn).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByText("阿尔法·双因子")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "编排 阿尔法·双因子" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "查看 阿尔法·双因子 的运行记录" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "更多操作：阿尔法·双因子" })).toBeInTheDocument();
+  expect(screen.getByLabelText("编排 阿尔法·双因子", { selector: "button" })).toBeInTheDocument();
+  expect(screen.getByLabelText("查看 阿尔法·双因子 的运行记录", { selector: "button" })).toBeInTheDocument();
+  expect(screen.getByLabelText("更多操作：阿尔法·双因子", { selector: "button" })).toBeInTheDocument();
 
   const search = screen.getByLabelText("搜索工作流");
   await user.type(search, "北向");
   expect(screen.queryByText("阿尔法·双因子")).not.toBeInTheDocument();
   expect(screen.getByText("北向跟踪")).toBeInTheDocument();
 
-  await user.click(screen.getByRole("button", { name: "置顶 北向跟踪" }));
-  expect(screen.getByRole("button", { name: "取消置顶 北向跟踪" })).toHaveAttribute("aria-pressed", "true");
+  await user.click(screen.getByLabelText("置顶 北向跟踪", { selector: "button" }));
+  expect(screen.getByLabelText("取消置顶 北向跟踪", { selector: "button" })).toHaveAttribute("aria-pressed", "true");
 
-  await user.click(screen.getByRole("button", { name: "暂停调度 北向跟踪" }));
+  await user.click(screen.getByLabelText("暂停调度 北向跟踪", { selector: "button" }));
   await waitFor(() => {
     expect(actionSpy).toHaveBeenCalledWith("w5", "pause");
   });

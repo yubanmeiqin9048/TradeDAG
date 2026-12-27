@@ -256,6 +256,8 @@ class _SettlementMarketCap(MarketCapability):
             entry = self.day_facts_by_key.get((ident, trading_date))
             if entry is not None:
                 out[ident] = entry
+            elif is_ordinary_stock(ident):
+                out[ident] = HistoricalDayFacts(ident, trading_date, self._stamp(), st=False)
         return out
 
     def dragon_board(
@@ -2334,6 +2336,24 @@ def test_suspended_ex_date_valuation_order_release_and_delisted_unsettled_warnin
                 },
             ],
         }
+
+        suspended = bench.market_cap.intraday_by_key[(sec_susp, D2)]
+        bench.market_cap.intraday_by_key[(sec_susp, D2)] = Problem("timeout", "收盘行情读取超时")
+        failed = http.post(
+            f"workflows/{wid}/replay",
+            json={
+                "source_kind": "draft",
+                "graph": graph,
+                "start_date": "2024-06-03",
+                "end_date": "2024-06-05",
+                "unit_overrides": {
+                    u_val: {"initial_capital": "200000.00", "fee_rule": zero_fee},
+                    u_rel: {"initial_capital": "50000.00", "fee_rule": zero_fee},
+                },
+            },
+        )
+        assert failed.is_error and failed.json()["code"] == "timeout", failed.text
+        bench.market_cap.intraday_by_key[(sec_susp, D2)] = suspended
 
         resp = http.post(
             f"workflows/{wid}/replay",

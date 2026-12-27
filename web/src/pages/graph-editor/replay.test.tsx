@@ -185,6 +185,10 @@ const REV: Revision = {
 };
 
 function stubEditorApi() {
+  vi.spyOn(api, "recentBacktestTradingDays").mockResolvedValue([
+    "2026-09-24", "2026-09-28", "2026-09-29", "2026-09-30", "2026-10-08",
+    "2026-10-09", "2026-10-12", "2026-10-13", "2026-10-14", "2026-10-15",
+  ]);
   vi.spyOn(api, "strategies").mockResolvedValue([]);
   vi.spyOn(api, "units").mockResolvedValue({
     items: [
@@ -261,6 +265,7 @@ function makeMinimalSummary(overrides: Partial<CanvasReplaySessionSummary> = {})
       used_approximations: ["book_pricing"],
       book_pricing_count: 1,
       static_facts_count: 0,
+      unknown_listing_count: 0,
       non_pit_sources_count: 0,
       coalesced_triggers: [],
       tick_series_days: [],
@@ -385,6 +390,7 @@ describe("GraphEditor 画布回放交互", () => {
     fireEvent.click(screen.getByRole("button", { name: "近 10 个交易日" }));
     const startInput = screen.getByLabelText("回放开始日期") as HTMLInputElement;
     const endInput = screen.getByLabelText("回放结束日期") as HTMLInputElement;
+    await waitFor(() => expect(startInput.value).toBe("2026-09-24"));
     expect(startInput.value).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     fireEvent.change(startInput, { target: { value: "2026-11-16" } });
     fireEvent.change(endInput, { target: { value: "2026-11-20" } });
@@ -536,6 +542,7 @@ describe("GraphEditor 画布回放交互", () => {
         used_approximations: ["book_pricing", "static_facts"],
         book_pricing_count: 2,
         static_facts_count: 1,
+        unknown_listing_count: 0,
         non_pit_sources_count: 0,
         coalesced_triggers: [
           {

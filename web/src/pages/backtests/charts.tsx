@@ -17,6 +17,39 @@ const PAD_R = 16;
 const PAD_T = 18;
 const PAD_B = 28;
 
+function chartAxis(
+  points: readonly { raw: BacktestEquityPoint }[],
+  plotW: number,
+  selectedDate: string | null | undefined,
+  hoveredIdx: number | null,
+) {
+  const xOf = (idx: number) =>
+    points.length === 1 ? PAD_L + plotW / 2 : PAD_L + (idx / (points.length - 1)) * plotW;
+  const xLabelIndices =
+    points.length <= 5
+      ? points.map((_, i) => i)
+      : [0, Math.floor((points.length - 1) / 2), points.length - 1];
+
+  const selectedIdx = selectedDate
+    ? points.findIndex((p) => p.raw.trading_date === selectedDate)
+    : -1;
+  const activeIdx =
+    hoveredIdx !== null && hoveredIdx < points.length
+      ? hoveredIdx
+      : selectedIdx >= 0
+        ? selectedIdx
+        : points.length - 1;
+  const active = points[activeIdx]!.raw;
+
+  const hitBounds = (idx: number) => {
+    if (points.length === 1) return { x: PAD_L, width: plotW };
+    const left = idx === 0 ? PAD_L : (xOf(idx - 1) + xOf(idx)) / 2;
+    const right = idx === points.length - 1 ? PAD_L + plotW : (xOf(idx) + xOf(idx + 1)) / 2;
+    return { x: left, width: Math.max(1, right - left) };
+  };
+  return { xOf, activeIdx, active, hitBounds, xLabelIndices };
+}
+
 export function BacktestNavChart({
   data,
   benchmarkLabel,
@@ -70,8 +103,9 @@ export function BacktestNavChart({
   const ySpan = yMax - yMin || 0.04;
 
   const yOf = (val: number) => PAD_T + ((yMax - val) / ySpan) * plotH;
-  const xOf = (idx: number) =>
-    points.length === 1 ? PAD_L + plotW / 2 : PAD_L + (idx / (points.length - 1)) * plotW;
+  const { xOf, activeIdx, active, hitBounds, xLabelIndices } = chartAxis(
+    points, plotW, selectedDate, hoveredIdx,
+  );
 
   const baseY = yOf(1);
   const navPath = points
@@ -98,29 +132,6 @@ export function BacktestNavChart({
   const yTicks = [yMax, 1, yMin].filter(
     (val, idx, arr) => arr.findIndex((x) => Math.abs(x - val) < ySpan * 0.15) === idx,
   );
-  const xLabelIndices =
-    points.length <= 5
-      ? points.map((_, i) => i)
-      : [0, Math.floor((points.length - 1) / 2), points.length - 1];
-
-  const selectedIdx = selectedDate
-    ? points.findIndex((p) => p.raw.trading_date === selectedDate)
-    : -1;
-  const activeIdx =
-    hoveredIdx !== null && hoveredIdx < points.length
-      ? hoveredIdx
-      : selectedIdx >= 0
-        ? selectedIdx
-        : points.length - 1;
-  const active = points[activeIdx]!.raw;
-
-  const hitBounds = (idx: number) => {
-    if (points.length === 1) return { x: PAD_L, width: plotW };
-    const left = idx === 0 ? PAD_L : (xOf(idx - 1) + xOf(idx)) / 2;
-    const right = idx === points.length - 1 ? PAD_L + plotW : (xOf(idx) + xOf(idx + 1)) / 2;
-    return { x: left, width: Math.max(1, right - left) };
-  };
-
   return (
     <div className="flex flex-col">
       <div className="flex flex-col gap-1 border-b border-border-soft bg-inset/45 px-4 py-2 text-2xs">
@@ -353,8 +364,9 @@ export function BacktestDrawdownChart({
 
   const yOf = (val: number) => PAD_T + ((yMax - val) / ySpan) * plotH;
   const zeroY = yOf(0);
-  const xOf = (idx: number) =>
-    points.length === 1 ? PAD_L + plotW / 2 : PAD_L + (idx / (points.length - 1)) * plotW;
+  const { xOf, activeIdx, active, hitBounds, xLabelIndices } = chartAxis(
+    points, plotW, selectedDate, hoveredIdx,
+  );
 
   const ddPath = points
     .map((p, i) => `${i === 0 ? "M" : "L"} ${xOf(i).toFixed(1)} ${yOf(p.ddPct).toFixed(1)}`)
@@ -367,29 +379,7 @@ export function BacktestDrawdownChart({
   const yTicks = [0, minDd / 2, minDd].filter(
     (val, idx, arr) => arr.findIndex((x) => Math.abs(x - val) < ySpan * 0.15) === idx,
   );
-  const xLabelIndices =
-    points.length <= 5
-      ? points.map((_, i) => i)
-      : [0, Math.floor((points.length - 1) / 2), points.length - 1];
-
-  const selectedIdx = selectedDate
-    ? points.findIndex((p) => p.raw.trading_date === selectedDate)
-    : -1;
-  const activeIdx =
-    hoveredIdx !== null && hoveredIdx < points.length
-      ? hoveredIdx
-      : selectedIdx >= 0
-        ? selectedIdx
-        : points.length - 1;
-  const active = points[activeIdx]!.raw;
   const activeDdNonZero = Number(active.drawdown_pct) < 0;
-
-  const hitBounds = (idx: number) => {
-    if (points.length === 1) return { x: PAD_L, width: plotW };
-    const left = idx === 0 ? PAD_L : (xOf(idx - 1) + xOf(idx)) / 2;
-    const right = idx === points.length - 1 ? PAD_L + plotW : (xOf(idx) + xOf(idx + 1)) / 2;
-    return { x: left, width: Math.max(1, right - left) };
-  };
 
   return (
     <div className="flex flex-col">

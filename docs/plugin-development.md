@@ -192,6 +192,7 @@ market = 5
 
 - 能力标识：`SOURCES_CAPABILITY_ID = "sources"`，接口主版本：`2`（多选）。
 - 插件通过 `Plugin.capability("sources")` 返回 `app.plugin_api.sources.SourcesCapability` 子类实例，实现 `strategies()` 与 `read(strategy_id, trading_date, as_of, deadline, *, observed=(), stop=None)`。
+- 回测和画布回放（含当日）通过 `read_historical()` 调用来源，参数与 `read()` 相同。默认转发到 `read()`，仅保留合并名单的分批来源可覆写该方法，按虚拟时刻门控到发布完成。
 - `SourceStrategy` 包含 `point_in_time: bool = True` 属性，标记策略是否支持按 `trading_date` 与 `as_of` 还原历史当日候选；仅提供当前最新证券目录或板块成分的策略须显式声明 `point_in_time = False`。
 - `read()` 显式接收业务评估时点 `as_of`（带时区北京时间，与真实网络墙钟截止 `deadline` 解耦）；插件须依据 `as_of` 判断当日发布窗口、截止时刻 `cutoff` 与建议下次检查时刻 `next_check_at`。`SourceObservation.status` 明确区分 `"complete"`（允许合法空名单）、`"pending"` 与 `"failed"`。共享在途读取与快照持久化遵循 [ADR-0006](adr/0006-shared-source-publications.md) 与 [ADR-0035](adr/0035-historical-market-and-source-contracts.md)。
 
@@ -199,7 +200,7 @@ market = 5
 
 - 能力标识：`MARKET_CAPABILITY_ID = "market"`，接口主版本：`5`（单选）。
 - 插件通过 `Plugin.capability("market")` 返回 `app.plugin_api.market.MarketCapability` 子类实例，实现必需的实时与历史原语方法：`quote`、`quote_many`、`facts`、`facts_many`、`history`、`intraday_bars`、`daily_bars_range`、`capital_changes`，以及可选的 `auction`、`dragon_board`、`limit_events`、`closing_limits`、`historical_trades`、`historical_day_facts`。
-- 历史原生读取原语按 `(证券, 交易日)` 或日期区间无状态返回原生历史事实：`intraday_bars` 返回单日升序 1 分钟历史分时或 K 线序列（`HistoricalIntraday`，区分 `ohlc` 与 `tick_series` 并在停牌日返回空序列）；`daily_bars_range` 返回区间不复权历史日线（`HistoricalDailyBars`）；`capital_changes` 返回除权除息与股本变动记录（`CapitalChanges`）；可选的 `historical_trades` 返回单日历史分笔成交明细（`HistoricalTrades`，缺失或不支持时抛出标准 `Rejected(Problem("missing_input", ...))`）；可选的 `historical_day_facts` 批量返回历史逐日涨跌停边界、每日股本、`09:25` 开盘竞价与已收盘日度主力净流入（`HistoricalDayFacts`，不支持时返回空字典）。历史缓存与 `as_of` 时点合成边界见 [ADR-0035](adr/0035-historical-market-and-source-contracts.md)。
+- 历史原生读取原语按 `(证券, 交易日)` 或日期区间无状态返回原生历史事实：`intraday_bars` 返回单日升序 1 分钟历史分时或 K 线序列（`HistoricalIntraday`，区分 `ohlc` 与 `tick_series` 并在停牌日返回空序列）；`daily_bars_range` 返回区间不复权历史日线（`HistoricalDailyBars`）；`capital_changes` 返回除权除息与股本变动记录（`CapitalChanges`）；可选的 `historical_trades` 返回单日历史分笔成交明细（`HistoricalTrades`，缺失或不支持时抛出标准 `Rejected(Problem("missing_input", ...))`）；可选的 `historical_day_facts` 批量返回历史逐日涨跌停边界、可选风险警示状态 `st`、每日股本、`09:25` 开盘竞价与已收盘日度主力净流入（`HistoricalDayFacts`，不支持时返回空字典）。历史缓存与 `as_of` 时点合成边界见 [ADR-0035](adr/0035-historical-market-and-source-contracts.md)。
 - 覆盖沪深普通 A 股、场内 ETF 及参考指数；价格单位为 **元**（普通股票 `0.01` 元步长、场内 ETF `0.001` 元步长），数量单位为 **股**（场内 ETF 为 **份**），缺失字段用 `None` 或 `Problem` 表达，不补零。
 - 实时报价 `Quote` 支持按需字段 `"iopv"`（场内 ETF 每份基金实时参考净值，精确至 `0.0001` 元，非场内 ETF 或无有效正值时为 `None`）、`"auction_unmatched_shares"`（当日 09:25 开盘集合竞价未匹配净量，单位股/份，买余为正、卖余为负，指数不适用）与 `"auction_unmatched_ratio"`（同一竞价末点未匹配净量与已匹配量之比，比例口径，`-0.03` 表示 `-3%`，已匹配量为零或指数不适用时为 `None`）；辅助事实 `SecurityFacts` 包含品种身份（`ordinary_a_share`、`exchange_traded_etf`）与当日回转标志（`t_plus_zero`）。交易日历（`trading_day`、`held_days`）固定由宿主本地 `XshgCalendar` 提供。
 

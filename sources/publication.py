@@ -569,7 +569,8 @@ class SourcePublicationService:
 
         try:
             with UntrustedBoundary() as boundary:
-                observation = self._reader.read(
+                read = getattr(self._reader, "read_historical", self._reader.read)
+                observation = read(
                     strategy_id,
                     trading_date,
                     as_of_bj,

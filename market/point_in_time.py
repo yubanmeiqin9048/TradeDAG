@@ -84,6 +84,7 @@ class OpenAuctionMatchingSnapshot:
     upper_limit: Decimal | None
     lower_limit: Decimal | None
     suspended: bool
+    volume_from_first_minute: bool = False
 
 
 @dataclass(frozen=True)
@@ -145,6 +146,7 @@ class _PreparedMatchingDayFrame:
     open_auction_unmatched_shares: int | None
     bars_by_end: dict[datetime, HistoricalMinuteBar]
     close_bar: HistoricalMinuteBar | None
+    volume_from_first_minute: bool = False
 
 
 @dataclass(frozen=True)
@@ -173,6 +175,7 @@ class ApproximationUsageSnapshot:
     book_pricing_count: int
     static_facts_count: int
     non_pit_sources_count: int
+    unknown_listing_count: int
     tick_series_days: tuple[date, ...]
 
 
@@ -186,6 +189,7 @@ class ApproximationUsageTracker:
         self._book_pricing_count = 0
         self._static_facts_count = 0
         self._non_pit_sources_count = 0
+        self._unknown_listings: set[Security] = set()
         self._tick_series_days: set[date] = set()
 
     def record_book_pricing(self) -> None:
@@ -208,6 +212,13 @@ class ApproximationUsageTracker:
         """
         with self._lock:
             self._non_pit_sources_count += 1
+
+    def record_unknown_listing(self, security: Security) -> None:
+        """
+        按证券去重统计近似目录内无法确认上市日期的成员。
+        """
+        with self._lock:
+            self._unknown_listings.add(_identity(security))
 
     def record_tick_series_day(self, trading_date: date) -> None:
         """
@@ -275,6 +286,7 @@ class ApproximationUsageTracker:
                 book_pricing_count=self._book_pricing_count,
                 static_facts_count=self._static_facts_count,
                 non_pit_sources_count=self._non_pit_sources_count,
+                unknown_listing_count=len(self._unknown_listings),
                 tick_series_days=tuple(sorted(self._tick_series_days)),
             )
 
@@ -286,6 +298,7 @@ class ApproximationUsageTracker:
             self._book_pricing_count = 0
             self._static_facts_count = 0
             self._non_pit_sources_count = 0
+            self._unknown_listings.clear()
             self._tick_series_days.clear()
 
 
@@ -368,6 +381,16 @@ def _apply_ex_reference(previous_close: Decimal, action: _GroupedAction, tick: D
     if raw <= 0:
         return tick
     return raw.quantize(tick, rounding=ROUND_HALF_UP)
+
+
+def _opening_auction(facts: HistoricalDayFacts | None) -> tuple[Decimal | None, int | None]:
+    if facts is None:
+        return None, None
+    shares = facts.opening_auction_shares
+    price = facts.opening_auction_price
+    if shares == 0 or price is None or not price.is_finite() or price <= 0:
+        price = None
+    return price, shares if shares is not None and shares >= 0 else None
 
 
 def _normalize_minute_bars(
@@ -891,11 +914,13 @@ class PointInTimeMarketData:
                 ratio = Decimal("0.20") if day >= _CHINEXT_LIMIT_REFORM_DATE else Decimal("0.10")
             elif day >= _RISK_WARNING_LIMIT_REFORM_DATE:
                 ratio = Decimal("0.10")
-            elif self._approximations.static_facts and static is not None and static.st is True:
+            elif day_facts is not None and day_facts.st is not None:
+                ratio = Decimal("0.05") if day_facts.st else Decimal("0.10")
+            elif self._approximations.static_facts and static is not None and static.st is not None:
                 self._usage.record_static_facts()
-                ratio = Decimal("0.05")
+                ratio = Decimal("0.05") if static.st else Decimal("0.10")
             else:
-                ratio = Decimal("0.10")
+                return None, None
             upper = max(
                 previous_close + tick,
                 (previous_close * (Decimal(1) + ratio)).quantize(tick, rounding=ROUND_HALF_UP),
@@ -964,40 +989,7 @@ class PointInTimeMarketData:
                 problems=(),
             )
 
-        explicit_zero_auction = day_facts is not None and day_facts.opening_auction_shares == 0
-        first_bar_at_open = bool(intraday.bars) and intraday.bars[0].start.astimezone(BEIJING).time() == _MORNING_OPEN
-        auction_price: Decimal | None = None
-        if (
-            day_facts is not None
-            and day_facts.opening_auction_price is not None
-            and day_facts.opening_auction_price.is_finite()
-            and day_facts.opening_auction_price > 0
-            and not explicit_zero_auction
-        ):
-            auction_price = day_facts.opening_auction_price
-        elif (
-            not explicit_zero_auction
-            and intraday.open_price is not None
-            and intraday.open_price.is_finite()
-            and intraday.open_price > 0
-            and (not intraday.bars or first_bar_at_open)
-        ):
-            auction_price = intraday.open_price
-        elif (
-            not explicit_zero_auction
-            and intraday.series_kind == "ohlc"
-            and first_bar_at_open
-            and intraday.bars[0].open > 0
-        ):
-            auction_price = intraday.bars[0].open
-
-        auction_shares = (
-            day_facts.opening_auction_shares
-            if day_facts is not None
-            and day_facts.opening_auction_shares is not None
-            and day_facts.opening_auction_shares >= 0
-            else None
-        )
+        auction_price, auction_shares = _opening_auction(day_facts)
         auction_amount = (
             (auction_price * Decimal(auction_shares)).quantize(_CENT, rounding=ROUND_HALF_UP)
             if auction_price is not None and auction_shares is not None
@@ -1019,7 +1011,7 @@ class PointInTimeMarketData:
 
         normalized_bars = _normalize_minute_bars(
             intraday,
-            open_price=auction_price,
+            open_price=auction_price or intraday.open_price,
             previous_close=previous_close,
         )
         completed = (
@@ -1154,26 +1146,10 @@ class PointInTimeMarketData:
             raise
         day_facts = self._get_day_facts(security, day, real_dl)
         previous_close = self._effective_previous_close(security, day, intraday, real_dl)
-        explicit_zero_auction = day_facts is not None and day_facts.opening_auction_shares == 0
-        first_bar_at_open = bool(intraday.bars) and intraday.bars[0].start.astimezone(BEIJING).time() == _MORNING_OPEN
-        auction_price: Decimal | None = None
-        if (
-            day_facts is not None
-            and day_facts.opening_auction_price is not None
-            and day_facts.opening_auction_price.is_finite()
-            and day_facts.opening_auction_price > 0
-            and not explicit_zero_auction
-        ):
-            auction_price = day_facts.opening_auction_price
-        elif (
-            not explicit_zero_auction
-            and intraday.open_price is not None
-            and intraday.open_price.is_finite()
-            and intraday.open_price > 0
-            and (not intraday.bars or first_bar_at_open)
-        ):
-            auction_price = intraday.open_price
-        normalized = _normalize_minute_bars(intraday, open_price=auction_price, previous_close=previous_close)
+        auction_price, auction_shares = _opening_auction(day_facts)
+        normalized = _normalize_minute_bars(
+            intraday, open_price=auction_price or intraday.open_price, previous_close=previous_close
+        )
         completed = tuple(bar for bar in normalized if bar.end.astimezone(BEIJING) <= at)
         used_tick = False
         if completed:
@@ -1199,13 +1175,7 @@ class PointInTimeMarketData:
                 used_tick,
             )
         if auction_price is not None:
-            shares = (
-                Decimal(day_facts.opening_auction_shares)
-                if day_facts is not None
-                and day_facts.opening_auction_shares is not None
-                and day_facts.opening_auction_shares >= 0
-                else None
-            )
+            shares = Decimal(auction_shares) if auction_shares is not None else None
             amt = (auction_price * shares).quantize(_CENT, rounding=ROUND_HALF_UP) if shares is not None else None
             return (
                 Bar(
@@ -1301,14 +1271,10 @@ class PointInTimeMarketData:
             return (), False
         day_facts = self._get_day_facts(security, day, real_dl)
         previous_close = self._effective_previous_close(security, day, intraday, real_dl)
-        open_px = (
-            day_facts.opening_auction_price
-            if day_facts is not None
-            and day_facts.opening_auction_price is not None
-            and day_facts.opening_auction_price > 0
-            else intraday.open_price
+        auction_price, _ = _opening_auction(day_facts)
+        normalized = _normalize_minute_bars(
+            intraday, open_price=auction_price or intraday.open_price, previous_close=previous_close
         )
-        normalized = _normalize_minute_bars(intraday, open_price=open_px, previous_close=previous_close)
         eligible = tuple(bar for bar in normalized if bar.end.astimezone(BEIJING) <= at)
         if not eligible:
             return (), False
@@ -1700,8 +1666,10 @@ class PointInTimeMarketData:
         industry: str | None = None
         blocks: frozenset[str] | None = None
         t_plus_zero: bool | None = False if ordinary else None
-        st: bool | None = False if (ordinary or etf or is_index_security(security)) else None
+        st: bool | None = False if (etf or is_index_security(security)) else None
 
+        if ordinary and day_facts is not None:
+            st = day_facts.st
         if self._approximations.static_facts and static is not None:
             used_static = False
             if "industry" in requested_fields and static.industry is not None:
@@ -1713,10 +1681,9 @@ class PointInTimeMarketData:
             if etf and "t_plus_zero" in requested_fields and static.t_plus_zero is not None:
                 t_plus_zero = static.t_plus_zero
                 used_static = True
-            if ordinary and "st" in requested_fields and static.st is not None:
+            if ordinary and st is None and "st" in requested_fields and static.st is not None:
                 st = static.st
-                if static.st is True:
-                    used_static = True
+                used_static = True
             if used_static:
                 self._usage.record_static_facts()
 
@@ -1789,7 +1756,7 @@ class PointInTimeMarketData:
                 for sec in unique
             }
 
-        need_day_facts = bool(requested & {"circulating_shares", "total_shares", "suspended"})
+        need_day_facts = bool(requested & {"circulating_shares", "total_shares", "suspended", "st"})
         day_facts_map = self._get_day_facts_batch(unique, at.date(), real_dl) if need_day_facts else {}
 
         candidate_static_fields = (
@@ -1882,56 +1849,23 @@ class PointInTimeMarketData:
             ordered_raw[0] if ordered_raw and ordered_raw[0].start.astimezone(BEIJING).time() == _MORNING_OPEN else None
         )
 
-        explicit_zero_auction = day_facts is not None and day_facts.opening_auction_shares == 0
-        auction_price: Decimal | None = None
-        if (
-            day_facts is not None
-            and day_facts.opening_auction_price is not None
-            and day_facts.opening_auction_price.is_finite()
-            and day_facts.opening_auction_price > 0
-            and not explicit_zero_auction
-        ):
-            auction_price = day_facts.opening_auction_price
-        elif (
-            not explicit_zero_auction
-            and intraday.open_price is not None
-            and intraday.open_price.is_finite()
-            and intraday.open_price > 0
-            and (not ordered_raw or first_raw is not None)
-        ):
-            auction_price = intraday.open_price
-        elif (
-            not explicit_zero_auction
-            and intraday.series_kind == "ohlc"
-            and first_raw is not None
-            and first_raw.open.is_finite()
-            and first_raw.open > 0
-        ):
-            auction_price = first_raw.open
-
-        auction_shares: int | None
-        if explicit_zero_auction:
-            auction_shares = 0
-        elif (
-            day_facts is not None
-            and day_facts.opening_auction_shares is not None
-            and day_facts.opening_auction_shares >= 0
-        ):
-            auction_shares = day_facts.opening_auction_shares
-        elif (
-            auction_price is not None
-            and first_raw is not None
-            and first_raw.volume_shares is not None
-            and first_raw.volume_shares.is_finite()
-            and first_raw.volume_shares > 0
-        ):
-            auction_shares = int(first_raw.volume_shares)
-        else:
-            auction_shares = None
+        auction_price, auction_shares = _opening_auction(day_facts)
+        if auction_shares != 0 and auction_price is None:
+            opening = intraday.open_price
+            if opening is None and intraday.series_kind == "ohlc" and first_raw is not None:
+                opening = first_raw.open
+            if opening is not None and opening.is_finite() and opening > 0:
+                auction_price = opening
+        volume_from_first_minute = False
+        if auction_shares is None and first_raw is not None:
+            volume = first_raw.volume_shares
+            if volume is not None and volume.is_finite() and volume > 0:
+                auction_shares = int(volume)
+                volume_from_first_minute = True
 
         normalized = _normalize_minute_bars(
             intraday,
-            open_price=auction_price,
+            open_price=auction_price or intraday.open_price,
             previous_close=previous_close,
         )
         bars_by_end = {bar.end.astimezone(BEIJING): bar for bar in normalized}
@@ -1960,6 +1894,7 @@ class PointInTimeMarketData:
             ),
             bars_by_end=bars_by_end,
             close_bar=close_bar,
+            volume_from_first_minute=volume_from_first_minute,
         )
         self._matching_frame_cache.put(key, frame)
         return frame
@@ -1986,11 +1921,22 @@ class PointInTimeMarketData:
             )
         real_dl = self.real_deadline(deadline)
         frame = self._get_matching_day_frame(security, day, real_dl)
+        price = frame.open_auction_price
+        if price is None and frame.open_auction_shares:
+            try:
+                daily = self._get_daily_range(frame.security, day, day, real_dl)
+            except Rejected as exc:
+                if exc.problem.code not in ("missing_input", "history_short", "unsupported", "not_found"):
+                    raise
+            else:
+                if daily and daily[0].open.is_finite() and daily[0].open > 0:
+                    price = daily[0].open
         return OpenAuctionMatchingSnapshot(
             security=frame.security,
             trading_date=day,
-            price=frame.open_auction_price,
+            price=price,
             volume_shares=frame.open_auction_shares,
+            volume_from_first_minute=frame.volume_from_first_minute,
             unmatched_shares=frame.open_auction_unmatched_shares,
             upper_limit=frame.upper_limit,
             lower_limit=frame.lower_limit,
@@ -2176,12 +2122,11 @@ class PointInTimeSources:
         kept: list[Security] = []
         for member in members:
             entry = facts_map.get(_identity(member))
-            if (
-                isinstance(entry, SecurityFacts)
-                and entry.listing_date is not None
-                and entry.listing_date > trading_date
-            ):
-                continue
+            if isinstance(entry, SecurityFacts) and entry.listing_date is not None:
+                if entry.listing_date > trading_date:
+                    continue
+            elif not is_index_security(member):
+                self._usage.record_unknown_listing(member)
             kept.append(member)
         return tuple(kept)
 

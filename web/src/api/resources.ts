@@ -515,6 +515,8 @@ export const api = {
       key,
       body: body ? { notes: "", benchmark: "SH000300", ...body } : null,
     }),
+  recentBacktestTradingDays: (signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/backtests/trading-days", { signal }),
   previewBacktestConfig: (body: BacktestPreviewRequest, signal?: AbortSignal) =>
     openapiCall("POST", "/api/workbench/backtests/preview", {
       body: {

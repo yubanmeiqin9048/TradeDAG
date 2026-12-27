@@ -137,7 +137,7 @@ def load_benchmark_nav_series(
     intraday_live_last_day = last_day == now_bj.date() and now_bj.time() < CLOSE_AUCTION_TIME
     daily_end = last_day - timedelta(days=1) if intraday_live_last_day else last_day
     lookback_start = first_day - timedelta(days=35)
-    deadline = deadline_after(now, 30)
+    deadline = deadline_after(market_cache.market.clock.now(), 30)
     ident = Security(benchmark.market, benchmark.code)
 
     raw_bars = ()

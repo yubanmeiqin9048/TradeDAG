@@ -479,6 +479,20 @@ class ManagedSourceReader:
         """
         return self._capability.strategies()
 
+    def read_historical(
+        self,
+        strategy_id: str,
+        trading_date: date,
+        as_of: datetime,
+        deadline: datetime,
+        *,
+        observed: tuple[ObservedMember, ...] = (),
+    ) -> SourceObservation:
+        """
+        在相同的排空保护下转发历史回放请求。
+        """
+        return self.read(strategy_id, trading_date, as_of, deadline, observed=observed, historical=True)
+
     def read(
         self,
         strategy_id: str,
@@ -487,6 +501,7 @@ class ManagedSourceReader:
         deadline: datetime,
         *,
         observed: tuple[ObservedMember, ...] = (),
+        historical: bool = False,
     ) -> SourceObservation:
         """
         在受管计数保护下转发一次原始观测读取；已排空关闭时立即拒绝。
@@ -504,7 +519,10 @@ class ManagedSourceReader:
                 raise Rejected(Problem("read_failed", "选股来源插件已关闭或凭据已清空。"))
             self._in_flight += 1
         try:
-            return self._capability.read(
+            read = self._capability.read
+            if historical:
+                read = getattr(self._capability, "read_historical", read)
+            return read(
                 strategy_id,
                 trading_date,
                 as_of,

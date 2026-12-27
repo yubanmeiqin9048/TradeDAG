@@ -261,6 +261,8 @@ class _FineMarketCap(MarketCapability):
             entry = self.day_facts_by_key.get((ident, trading_date))
             if entry is not None:
                 out[ident] = entry
+            elif is_ordinary_stock(ident):
+                out[ident] = HistoricalDayFacts(ident, trading_date, self._stamp(), st=False)
         return out
 
     def dragon_board(

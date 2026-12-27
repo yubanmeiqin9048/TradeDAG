@@ -45,7 +45,7 @@ from contracts.workflows import Member, NodeResult, Run
 from ._codec import canonical_json, load_json
 
 BACKTEST_DATABASE_NAME = "backtest.sqlite3"
-_BACKTEST_SCHEMA_VERSION = 1
+_BACKTEST_SCHEMA_VERSION = 2
 _BUSY_TIMEOUT_MS = 5000
 _PCT_QUANT = Decimal("0.01")
 
@@ -97,6 +97,12 @@ _SCHEMA_DDL: tuple[str, ...] = (
     """
     CREATE INDEX IF NOT EXISTS idx_backtest_reports_status
     ON backtest_reports (status, created_at DESC)
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS backtest_benchmarks (
+        report_id TEXT PRIMARY KEY REFERENCES backtest_reports(report_id) ON DELETE CASCADE,
+        data_json TEXT NOT NULL
+    )
     """,
     """
     CREATE TABLE IF NOT EXISTS backtest_daily_snapshots (
@@ -259,6 +265,17 @@ class StoredRoundBundle:
 
 
 @dataclass(frozen=True)
+class StoredBenchmark:
+    """
+    报告完成时锁定的估值时点和基准净值，缺失结果也随报告保留。
+    """
+
+    valuation_at: datetime
+    nav_by_day: dict[date, Decimal]
+    available: bool
+
+
+@dataclass(frozen=True)
 class StoredReportCore:
     """
     读取报告详情与计算绩效所需的持久化核心载荷（不加载逐股节点成员大表）。
@@ -268,6 +285,7 @@ class StoredReportCore:
     locked_config: LockedBacktestConfig
     locked_workflows: tuple[LockedBacktestWorkflowSnapshot, ...]
     assumptions: BacktestAssumptionsSummary | None
+    benchmark: StoredBenchmark | None
     daily_snapshots_by_scope: dict[str, tuple[BacktestDailySnapshot, ...]]
     orders: tuple[BacktestOrderRecord, ...]
     fills: tuple[FillRecord, ...]
@@ -615,6 +633,7 @@ class BacktestStore:
         started_at: datetime,
         ended_at: datetime,
         assumptions: BacktestAssumptionsSummary,
+        benchmark: StoredBenchmark,
         ending_equity: Decimal,
         ending_nav: Decimal,
         total_return: Decimal,
@@ -707,6 +726,7 @@ class BacktestStore:
                     conn.execute("ROLLBACK")
                     return self.get_summary(report_id)
 
+                conn.execute("INSERT INTO backtest_benchmarks VALUES (?, ?)", (report_id, canonical_json(benchmark)))
                 snap_rows = [
                     (report_id, scope_id, snap.trading_date.isoformat(), canonical_json(snap))
                     for scope_id, snaps in daily_snapshots_by_scope.items()
@@ -1082,6 +1102,9 @@ class BacktestStore:
             ).fetchone()
             if meta_row is None:
                 return None
+            bench_row = conn.execute(
+                "SELECT data_json FROM backtest_benchmarks WHERE report_id = ?", (report_id,)
+            ).fetchone()
             cfg_json, wf_snaps_json, assump_json, holdings_json, warnings_json = meta_row
             locked_config = load_json(LockedBacktestConfig, str(cfg_json))
             locked_workflows = load_json(tuple[LockedBacktestWorkflowSnapshot, ...], str(wf_snaps_json))
@@ -1156,6 +1179,7 @@ class BacktestStore:
                 locked_config=locked_config,
                 locked_workflows=locked_workflows,
                 assumptions=assumptions,
+                benchmark=load_json(StoredBenchmark, bench_row[0]) if bench_row else None,
                 daily_snapshots_by_scope={k: tuple(v) for k, v in snaps_by_scope.items()},
                 orders=orders,
                 fills=fills,

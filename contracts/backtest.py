@@ -215,6 +215,7 @@ class BacktestAssumptionsSummary:
     book_pricing_count: Annotated[int, Field(ge=0, description="盘口档位定价近似实际触发次数")] = 0
     static_facts_count: Annotated[int, Field(ge=0, description="静态板块/行业与场内 ETF 属性近似实际触发次数")] = 0
     non_pit_sources_count: Annotated[int, Field(ge=0, description="非时点选股目录近似实际触发次数")] = 0
+    unknown_listing_count: Annotated[int, Field(ge=0, description="近似目录保留的上市日期未知证券数（去重）")] = 0
     coalesced_triggers: Annotated[
         tuple[CoalescedTriggerNotice, ...],
         Field(description="被自动合并为每分钟至多触发 1 次的亚分钟间隔入口列表"),

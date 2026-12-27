@@ -239,6 +239,8 @@ class _MatchingMarketCap(MarketCapability):
             entry = self.day_facts_by_key.get((ident, trading_date))
             if entry is not None:
                 out[ident] = entry
+            elif is_ordinary_stock(ident):
+                out[ident] = HistoricalDayFacts(ident, trading_date, self._stamp(), st=False)
         return out
 
     def dragon_board(
@@ -1282,7 +1284,7 @@ def test_open_and_close_auctions_no_cancel_window_deferral_immediate_cancel_and_
                         "unit_ids": [unit_b],
                         "sizing": {
                             "mode": "fixed_shares",
-                            "value": {"kind": "constant", "value": 400, "unit": "shares"},
+                            "value": {"kind": "constant", "value": 600, "unit": "shares"},
                         },
                         "rule": {
                             "priority": 0,
@@ -1662,8 +1664,8 @@ def test_open_and_close_auctions_no_cancel_window_deferral_immediate_cancel_and_
         ]
 
         ord_b_sz = orders_by_node["buy_b_sz_fallback"]
-        assert ord_b_sz["filled_shares"] == 400
-        assert ord_b_sz["termination"] == "filled"
+        assert ord_b_sz["filled_shares"] == 500
+        assert ord_b_sz["termination"] == "remainder_cancelled"
         sz_fill = next(f for f in summary["fills"] if f["order_id"] == ord_b_sz["order_id"])
         assert datetime.fromisoformat(sz_fill["filled_at"]) == datetime(2024, 6, 3, 9, 25, tzinfo=BEIJING)
         assert Decimal(sz_fill["price"]) == Decimal("9.95")

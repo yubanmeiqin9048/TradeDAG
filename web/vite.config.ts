@@ -44,6 +44,9 @@ function loadFieldCatalogForVitest(): Record<string, string> {
 
 syncGeneratedThemeBootstrap();
 
+const cpuWorkers = Math.max(1, Math.floor(availableParallelism() / 2));
+const memoryWorkers = Math.max(2, Math.floor(process.availableMemory() / (1024 ** 3)));
+
 export default defineConfig({
   plugins: vitestDisablesCssProcessing ? [react()] : [react(), tailwindcss()],
   base: "/",
@@ -81,7 +84,7 @@ export default defineConfig({
   },
   test: {
     minWorkers: 1,
-    maxWorkers: Math.max(1, Math.floor(availableParallelism() / 2)),
+    maxWorkers: Math.min(cpuWorkers, memoryWorkers),
     environment: "jsdom",
     globals: true,
     setupFiles: "./src/test/setup.ts",

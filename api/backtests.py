@@ -2,11 +2,12 @@
 历史回测与画布回放集中式 HTTP 路由。
 """
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Body, Depends, Query, Request
 
+from api.dependencies import AdminDep
 from api.forms import (
     BacktestPreviewRequest,
     CanvasReplayCancelRequest,
@@ -37,7 +38,7 @@ from contracts.backtest import (
     CanvasReplaySessionSummary,
     ReplayCancelRecord,
 )
-from contracts.common import Page, PositionKey, Security, Side
+from contracts.common import BEIJING, Page, PositionKey, Security, Side
 from contracts.execution import FillRecord
 from contracts.trace import RunStockTrace
 from contracts.workflows import Member, MemberTrace, PortResult
@@ -58,6 +59,15 @@ type CanvasReplayDep = Annotated[CanvasReplayManager, Depends(_canvas_replay)]
 type BacktestsDep = Annotated[BacktestService, Depends(_backtests)]
 
 router = APIRouter(prefix="/api/workbench", tags=["Backtest"])
+
+
+@router.get("/backtests/trading-days", operation_id="recent_backtest_trading_days")
+def recent_backtest_trading_days(admin: AdminDep) -> tuple[date, ...]:
+    """
+    返回北京当日之前最近十个交易日，供回测和画布回放选择日期范围。
+    """
+    yesterday = admin.clock.now().astimezone(BEIJING).date() - timedelta(days=1)
+    return admin.calendar.previous_trading_days(yesterday, 10)
 
 
 @router.post("/backtests/preview", operation_id="preview_backtest_config")

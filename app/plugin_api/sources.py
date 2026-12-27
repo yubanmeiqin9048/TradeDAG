@@ -72,6 +72,21 @@ class SourcesCapability(ABC):
         """
         ...
 
+    def read_historical(
+        self,
+        strategy_id: str,
+        trading_date: date,
+        as_of: datetime,
+        deadline: datetime,
+        *,
+        observed: tuple[ObservedMember, ...] = (),
+        stop: StopSignal | None = None,
+    ) -> SourceObservation:
+        """
+        历史回测和画布回放专用读取入口，含同日回放。默认沿用 read，分批来源可覆写发布门控。
+        """
+        return self.read(strategy_id, trading_date, as_of, deadline, observed=observed, stop=stop)
+
     @abstractmethod
     def read(
         self,

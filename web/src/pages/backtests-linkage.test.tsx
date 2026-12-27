@@ -352,6 +352,7 @@ function makePromotedDetail(summary = makePromotedSummary()): BacktestReportDeta
       used_approximations: ["book_pricing"],
       book_pricing_count: 1,
       static_facts_count: 0,
+      unknown_listing_count: 0,
       non_pit_sources_count: 0,
       coalesced_triggers: [],
       tick_series_days: [],
@@ -557,6 +558,7 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
         used_approximations: ["book_pricing"],
         book_pricing_count: 1,
         static_facts_count: 0,
+        unknown_listing_count: 0,
         non_pit_sources_count: 0,
         coalesced_triggers: [],
         tick_series_days: [],
@@ -639,6 +641,9 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
       watchlist_diffs: [],
     };
 
+    vi.spyOn(api, "recentBacktestTradingDays").mockResolvedValue([
+      "2024-06-03", "2024-06-04", "2024-06-05", "2024-06-06", "2024-06-07",
+    ]);
     vi.spyOn(api, "startCanvasReplay").mockResolvedValue(replaySummary);
     vi.spyOn(api, "getCanvasReplayRun").mockResolvedValue(replayRunDetail);
     vi.spyOn(api, "deleteCanvasReplay").mockResolvedValue({
@@ -1077,9 +1082,10 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     ];
     const portMembersSpy = vi
       .spyOn(api, "backtestRunPortMembers")
-      .mockImplementation(async (_rid, _runId, nodeId, portId, kind) => {
+      .mockImplementation(async (_rid, _runId, nodeId, portId, kind, params) => {
         if (nodeId === "n-route" && portId === "r1" && kind === "members") {
-          return { items: routeMembers, total: 1, refreshed_at: NOW };
+          if (params?.offset === 100) throw new ApiError(503, { code: "read_failed", message: "成员分页读取失败" });
+          return { items: routeMembers, total: 101, refreshed_at: NOW };
         }
         return { items: [], total: 0, refreshed_at: NOW };
       });
@@ -1272,6 +1278,13 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
       );
     });
     expect(await screen.findByTestId("replay-member-trace-pill")).toBeInTheDocument();
+
+    await user.click(within(traceRegion).getByRole("button", { name: "下一页" }));
+    await waitFor(() => expect(portMembersSpy).toHaveBeenCalledWith(
+      "bt-trace-1", "run-action-1", "n-route", "r1", "members", { offset: 100, limit: 100 }, expect.anything(),
+    ));
+    expect(await within(traceRegion).findByText(/成员分页读取失败/)).toBeInTheDocument();
+    expect(within(traceRegion).queryByText(/当前节点出口无交付成员记录/)).not.toBeInTheDocument();
 
     const searchInput = within(traceRegion).getByLabelText("按代码或简称追踪股票");
     await user.clear(searchInput);

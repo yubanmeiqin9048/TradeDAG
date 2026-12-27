@@ -577,7 +577,7 @@ it("编辑器按端口接线、即时拒绝非法方向/类型/循环，并支�
   expect(screen.getByText(/5 节点 · 2 连线/)).toBeInTheDocument();
 
   connectPorts(container, "n-src1", "out", "n-diff", "minuend");
-  expect(screen.getByText(/5 节点 · 3 连线/)).toBeInTheDocument();
+  expect(await screen.findByText(/5 节点 · 3 连线/)).toBeInTheDocument();
   expect(screen.queryByLabelText("检查器")).not.toBeInTheDocument();
   const newEdgeGroup = container.querySelector(
     "[data-source-node='n-src1'][data-source-port='out'][data-target-node='n-diff'][data-target-port='minuend']",
@@ -917,7 +917,7 @@ it("多路互斥规则：画布点击定位、双击改名、拖动调序保接�
   expect(dialog).toHaveTextContent("高收益止盈");
   expect(dialog).toHaveTextContent("取前 2 只");
   fireEvent.click(within(dialog).getByRole("button", { name: "确认删除规则" }));
-  expect(screen.getByText(/5 节点 · 3 连线/)).toBeInTheDocument();
+  expect(await screen.findByText(/5 节点 · 3 连线/)).toBeInTheDocument();
   expect(container.querySelector("[data-canvas-node='n-take-20']")).toBeTruthy();
 
   fireEvent.click(within(inspector).getByRole("button", { name: /更多设置/ }));
@@ -2052,13 +2052,13 @@ it("按触发、获取、处理、执行组织四类菜单，支持出口加号�
   await user.click(insertBtn);
   const insertMenu = await screen.findByRole("menu", { name: "在线上插入节点" });
   await user.click(within(insertMenu).getByRole("menuitem", { name: "截取" }));
-  expect(screen.getByText(/5 节点 · 3 连线/)).toBeInTheDocument();
+  expect(await screen.findByText(/5 节点 · 3 连线/)).toBeInTheDocument();
   expect(screen.getByLabelText("检查器")).toHaveTextContent("截取");
 
   fireEvent.keyDown(window, { key: "z", ctrlKey: true });
   expect(screen.getByText(/4 节点 · 2 连线/)).toBeInTheDocument();
   fireEvent.keyDown(window, { key: "y", ctrlKey: true });
-  expect(screen.getByText(/5 节点 · 3 连线/)).toBeInTheDocument();
+  expect(await screen.findByText(/5 节点 · 3 连线/)).toBeInTheDocument();
 
   // 5. 连接来源输出到差集节点排除名单端口
   connectPorts(container, "n-src", "out", "n-diff", "subtrahend");

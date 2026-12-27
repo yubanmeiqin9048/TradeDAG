@@ -189,39 +189,21 @@ export function currentBeijingYmd(): string {
   return formatYmd(currentBeijingUtcDate());
 }
 
-function rollBackToWeekday(dateUtc: Date): Date {
-  const cur = new Date(dateUtc.getTime());
-  while (cur.getUTCDay() === 0 || cur.getUTCDay() === 6) {
-    cur.setUTCDate(cur.getUTCDate() - 1);
+export function computeBacktestDateRange(preset: DatePresetKey, tradingDays: readonly string[]) {
+  const endDate = tradingDays.at(-1) ?? "";
+  if (!endDate) return { startDate: "", endDate };
+  if (preset === "5d" || preset === "10d") {
+    return { startDate: tradingDays.at(preset === "5d" ? -5 : -10) ?? "", endDate };
   }
-  return cur;
-}
-
-export function computeBacktestDateRange(
-  preset: DatePresetKey,
-  refUtc?: Date,
-): { startDate: string; endDate: string } {
-  const base = refUtc ? new Date(refUtc.getTime()) : currentBeijingUtcDate();
-  base.setUTCDate(base.getUTCDate() - 1);
-  const end = rollBackToWeekday(base);
-  const start = new Date(end.getTime());
-
+  const start = new Date(endDate);
   if (preset === "ytd") {
-    return { startDate: `${end.getUTCFullYear()}-01-01`, endDate: formatYmd(end) };
+    return { startDate: String(start.getUTCFullYear()) + "-01-01", endDate };
   }
-  if (preset === "1m" || preset === "3m" || preset === "1y") {
-    const months = preset === "1m" ? 1 : preset === "3m" ? 3 : 12;
-    start.setUTCMonth(start.getUTCMonth() - months);
-    return { startDate: formatYmd(rollBackToWeekday(start)), endDate: formatYmd(end) };
-  }
-
-  let remainingWeekdays = preset === "5d" ? 4 : 9;
-  while (remainingWeekdays > 0) {
-    start.setUTCDate(start.getUTCDate() - 1);
-    const dow = start.getUTCDay();
-    if (dow !== 0 && dow !== 6) remainingWeekdays -= 1;
-  }
-  return { startDate: formatYmd(start), endDate: formatYmd(end) };
+  const months = preset === "1m" ? 1 : preset === "3m" ? 3 : 12;
+  const day = start.getUTCDate();
+  start.setUTCMonth(start.getUTCMonth() - months + 1, 0);
+  start.setUTCDate(Math.min(day, start.getUTCDate()));
+  return { startDate: formatYmd(start), endDate };
 }
 
 export function normalizeManualTimeTokens(raw: string): string[] {

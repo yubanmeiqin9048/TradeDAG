@@ -289,7 +289,9 @@ def _time_fresh(observed_at: datetime, now: datetime) -> bool:
     return observed_at.astimezone(BEIJING).date() == now.astimezone(BEIJING).date() and 0 <= age <= 5
 
 
-def _require_market_status(security: Security, quote: Quote, facts: SecurityFacts, now: datetime) -> None:
+def _require_market_status(
+    security: Security, quote: Quote, facts: SecurityFacts, now: datetime, *, historical_limits: bool = False
+) -> None:
     if quote.security != security or facts.security != security:
         raise Rejected(Problem("missing_input", "行情或证券状态与目标证券不一致"))
     if not _stamp_current(facts.stamp, now, realtime=True):
@@ -312,7 +314,7 @@ def _require_market_status(security: Security, quote: Quote, facts: SecurityFact
         raise Rejected(Problem("blocked", "证券处于停牌状态"))
     if facts.suspended is None:
         raise Rejected(Problem("missing_input", "缺少证券停牌状态依据"))
-    if is_ordinary_stock(security) and facts.st is None:
+    if is_ordinary_stock(security) and facts.st is None and not historical_limits:
         raise Rejected(Problem("missing_input", "缺少证券风险警示（ST）状态依据"))
 
 
@@ -407,7 +409,13 @@ def price_at(
     支持对手方、同侧、买卖一至五档、最新价、固定价、有效昨收、开盘价、涨跌停价、字段及公式，并统一处理偏移与价格单位。
     当 `allow_book_approximation` 为真且行情无五档盘口时，按触发时点有效最新价结合档位步长折算限价并钳制在已知涨跌停边界内。
     """
-    _require_market_status(security, quote, facts, now)
+    _require_market_status(
+        security,
+        quote,
+        facts,
+        now,
+        historical_limits=allow_optional_limits and quote.upper_limit is not None and quote.lower_limit is not None,
+    )
     pricing = rule.pricing
     tick = price_tick(security)
     ids = [facts.stamp.input_id, quote.stamp.input_id]

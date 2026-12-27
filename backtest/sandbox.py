@@ -1686,6 +1686,7 @@ class BacktestSandbox(_SandboxStepExecutorMixin):
             book_pricing_count=snap.book_pricing_count,
             static_facts_count=snap.static_facts_count,
             non_pit_sources_count=snap.non_pit_sources_count,
+            unknown_listing_count=snap.unknown_listing_count,
             coalesced_triggers=self.prepared.schedule_plan.coalesced_triggers,
             tick_series_days=snap.tick_series_days,
             fine_degraded_order_count=degraded_order_total,

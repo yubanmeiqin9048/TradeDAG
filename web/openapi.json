@@ -10982,6 +10982,103 @@
         }
       }
     },
+    "/api/workbench/backtests/trading-days": {
+      "get": {
+        "tags": [
+          "Backtest"
+        ],
+        "summary": "Recent Backtest Trading Days",
+        "description": "返回北京当日之前最近十个交易日，供回测和画布回放选择日期范围。",
+        "operationId": "recent_backtest_trading_days",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "type": "array",
+                  "title": "Response Recent Backtest Trading Days"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "正文无法解析",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "仅允许本机同源请求",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "身份不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "请求方法不支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态或修订冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "输入或证据不合法",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "读取失败或提交结果未知",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem-Output"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workbench/backtests/preview": {
       "post": {
         "tags": [
@@ -21381,6 +21478,13 @@
             "minimum": 0.0,
             "title": "Non Pit Sources Count",
             "description": "非时点选股目录近似实际触发次数",
+            "default": 0
+          },
+          "unknown_listing_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Unknown Listing Count",
+            "description": "近似目录保留的上市日期未知证券数（去重）",
             "default": 0
           },
           "coalesced_triggers": {

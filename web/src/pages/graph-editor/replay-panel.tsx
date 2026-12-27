@@ -641,6 +641,9 @@ export function ReplaySummaryStrip({
               {assumptions.static_facts_count > 0 ? ` ×${assumptions.static_facts_count}` : ""}
             </Badge>
           )}
+          {(assumptions.unknown_listing_count ?? 0) > 0 && (
+            <span>近似目录保留了 {assumptions.unknown_listing_count} 只上市日期未知的证券</span>
+          )}
           {approx.non_pit_sources && (
             <Badge tone="warn" className="font-mono tabular-nums">
               近似：非时点选股目录

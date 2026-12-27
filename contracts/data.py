@@ -419,6 +419,7 @@ class HistoricalDayFacts:
     opening_auction_shares: int | None = None
     opening_auction_unmatched_shares: int | None = None
     daily_main_net_inflow: Decimal | None = None
+    st: bool | None = None
 
 
 class MarketData(Protocol):

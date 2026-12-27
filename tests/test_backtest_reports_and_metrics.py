@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from contextlib import contextmanager
+import sqlite3
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
@@ -328,6 +329,8 @@ class _BacktestMarketDouble(MarketCapability):
             entry = self.day_facts_by_key.get((ident, trading_date))
             if entry is not None:
                 out[ident] = entry
+            elif is_ordinary_stock(ident):
+                out[ident] = HistoricalDayFacts(ident, trading_date, self._stamp(), st=False)
         return out
 
     def dragon_board(
@@ -942,6 +945,14 @@ def test_async_backtest_cooperative_cancel_and_restart_interrupted_convergence(
         blocked_del = http.delete(f"/api/workbench/backtests/{cancel_id}")
         assert blocked_del.status_code == 409
 
+        task_config = {"workflow_ids": [wf_id], "start_date": D1.isoformat(), "end_date": D3.isoformat()}
+        second = http.post("/api/workbench/backtests", json={**task_config, "name": "占用另一执行线程"}).json()
+        for index in range(4):
+            queued = http.post("/api/workbench/backtests", json={**task_config, "name": f"排队取消{index}"}).json()
+            path = f"/api/workbench/backtests/{queued['report_id']}"
+            assert http.get(path).json()["summary"]["status"] == "queued"
+            assert http.post(f"{path}/cancel").json()["status"] == "cancelled"
+        assert http.post(f"/api/workbench/backtests/{second['report_id']}/cancel").is_success
         cancel_resp = http.post(f"/api/workbench/backtests/{cancel_id}/cancel")
         assert cancel_resp.status_code == 200, cancel_resp.text
         d2_gate.set()
@@ -1448,6 +1459,17 @@ def test_canvas_replay_one_click_save_report_promotion_idempotency_and_restart_p
         d2_run_det = http2.get(f"/api/workbench/backtests/{report_id}/runs/{r_d2['run_id']}").json()
         assert d2_run_det["source_kind"] == "draft"
         assert any(n["name"] == "草稿选股V1" for n in d2_run_det["graph"]["nodes"])
+
+    with closing(sqlite3.connect(harness.path / "backtest.sqlite3")) as legacy:
+        legacy.execute("DROP TABLE backtest_benchmarks")
+        legacy.execute("PRAGMA user_version=1")
+        legacy.commit()
+
+    with harness.open() as (http3, _):
+        migrated = http3.get(f"/api/workbench/backtests/{report_id}")
+        assert migrated.is_success, migrated.text
+        assert migrated.json()["portfolio"] == detail["portfolio"]
+        assert migrated.json()["units"] == detail["units"]
 
 
 def _daily_bar(day: date, open_px: str, close_px: str) -> HistoricalDailyBar:

@@ -85,6 +85,14 @@ class HistoricalMarketCache:
         """
         return self._market
 
+    def bound_to(self, service: MarketService) -> HistoricalMarketCache:
+        """
+        为已持有租约的运行创建共享存储视图，静态读取与历史缓存键均使用该行情实例。
+        """
+        return HistoricalMarketCache(
+            service, self._store, self._clock, plugin_id=self._plugin_id, api_version=self._api_version
+        )
+
     def _pin_service(self):
         return self._market.pin() if isinstance(self._market, MarketRouter) else nullcontext(self._market)
 

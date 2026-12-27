@@ -11,9 +11,10 @@ import type {
   FeeRule,
   Unit,
 } from "@/api/resources";
+import { useBacktestDates } from "@/hooks/use-backtest-dates";
 import { EnvironmentPill } from "@/components/environment-pill";
 import { Badge } from "@/components/ui/badge";
-import { Banner } from "@/components/ui/banner";
+import { Banner, ErrorBanner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -22,7 +23,6 @@ import { Tip } from "@/components/ui/tooltip";
 import {
   APPROXIMATION_SWITCH_ITEMS,
   buildUnitOverrideEntry,
-  computeBacktestDateRange,
   normalizeManualTimeTokens,
   percentToRatioString,
   type UnitOverrideDraftState,
@@ -33,7 +33,7 @@ import { FEE_FIELDS } from "@/pages/units/shared";
 
 import { Field, Segmented } from "./inspector-primitives";
 
-export { computeBacktestDateRange as computePresetDateRange, normalizeManualTimeTokens as normalizeManualTimes };
+export { normalizeManualTimeTokens as normalizeManualTimes };
 
 const DEFAULT_FEE_RULE: FeeRule = {
   commission_rate: "0.00025",
@@ -190,9 +190,8 @@ export function ReplayControl({
     }
   }, [hasUnsavedChanges, userPickedSource]);
 
-  const initialDates = useMemo(() => computeBacktestDateRange("5d"), []);
-  const [startDate, setStartDate] = useState(initialDates.startDate);
-  const [endDate, setEndDate] = useState(initialDates.endDate);
+  const { startDate, endDate, setStartDate, setEndDate, applyPreset, calendarError } =
+    useBacktestDates(open, "5d");
 
   const [unitDrafts, setUnitDrafts] = useState<Record<string, UnitOverrideDraftState>>({});
   const [manualTimes, setManualTimes] = useState<Record<string, string>>({});
@@ -239,12 +238,6 @@ export function ReplayControl({
     if (!slippageDirty) {
       setSlippageValue(next === "fine" ? "0" : "1");
     }
-  };
-
-  const applyPreset = (preset: "5d" | "10d" | "1m") => {
-    const range = computeBacktestDateRange(preset);
-    setStartDate(range.startDate);
-    setEndDate(range.endDate);
   };
 
   const handleStart = async () => {
@@ -372,6 +365,7 @@ export function ReplayControl({
                 ))}
               </div>
             </div>
+            {calendarError && <ErrorBanner error={calendarError} />}
             <div className="grid grid-cols-2 gap-2">
               <div className="flex flex-col gap-1">
                 <span className="text-[11px] text-faint">起始日期</span>
@@ -643,6 +637,7 @@ export function ReplayControl({
             size="sm"
             variant="primary"
             pending={pending}
+            disabled={!startDate || !endDate}
             pendingText="回放中…"
             onClick={() => void handleStart()}
           >

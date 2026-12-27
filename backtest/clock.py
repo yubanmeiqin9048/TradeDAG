@@ -26,13 +26,10 @@ from market.calendar import XshgCalendar
 PRE_OPEN_SETTLEMENT_TIME = time(9, 0)
 OPEN_AUCTION_TIME = time(9, 25)
 CLOSE_AUCTION_TIME = time(15, 0)
-_PRE_OPEN_LAST_MINUTE = time(9, 24)
-_PRE_SUBMIT_LAST_MINUTE = time(9, 29)
 _MORNING_FIRST_BAR_END = time(9, 31)
 _MORNING_CLOSE = time(11, 30)
 _AFTERNOON_FIRST_BAR_END = time(13, 1)
 _AFTERNOON_CONTINUOUS_END = time(14, 57)
-_CLOSE_AUCTION_LAST_MINUTE = time(14, 59)
 _BEIJING_TIME_RE = re.compile(r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$")
 _REFERENCE_DAY = date(2000, 1, 3)
 
@@ -120,14 +117,8 @@ def align_trigger_checkpoint_time(raw: time) -> time:
         return clean
     if OPEN_AUCTION_TIME <= clean < time(9, 26):
         return OPEN_AUCTION_TIME
-    if _PRE_OPEN_LAST_MINUTE < clean < OPEN_AUCTION_TIME:
-        return _PRE_OPEN_LAST_MINUTE
-    if _PRE_SUBMIT_LAST_MINUTE < clean < time(9, 30):
-        return _PRE_SUBMIT_LAST_MINUTE
-    if _CLOSE_AUCTION_LAST_MINUTE < clean < CLOSE_AUCTION_TIME:
-        return _CLOSE_AUCTION_LAST_MINUTE
-    if clean.hour == 23 and clean.minute == 59:
-        return time(23, 59)
+    if (clean.hour, clean.minute) in ((9, 24), (14, 59), (23, 59)):
+        return clean
     return _add_minutes(time(clean.hour, clean.minute), 1)
 
 

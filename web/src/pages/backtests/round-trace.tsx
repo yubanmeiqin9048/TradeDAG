@@ -373,6 +373,13 @@ export function BacktestRoundTracePanel({
 
   const activePortStat = activeNodeResult?.ports.find((p) => p.port_id === resolvedPortId);
 
+  const memberScope = JSON.stringify([reportId, runDetail?.run.run_id, activeNodeResult?.node_id, resolvedPortId, memberKind]);
+  const [memberPage, setMemberPage] = useState({ scope: memberScope, offset: 0 });
+  const memberOffset = memberPage.scope === memberScope ? memberPage.offset : 0;
+  useEffect(() => {
+    setMemberPage({ scope: memberScope, offset: 0 });
+  }, [memberScope]);
+  const memberLimit = 100;
   const portMembersQuery = useQuery({
     queryKey: queryKeys.backtests.portMembers(
       reportId,
@@ -380,8 +387,8 @@ export function BacktestRoundTracePanel({
       activeNodeResult?.node_id ?? "",
       resolvedPortId,
       memberKind,
-      0,
-      100,
+      memberOffset,
+      memberLimit,
     ),
     queryFn: ({ signal }) =>
       api.backtestRunPortMembers(
@@ -390,7 +397,7 @@ export function BacktestRoundTracePanel({
         activeNodeResult!.node_id,
         resolvedPortId,
         memberKind,
-        { offset: 0, limit: 100 },
+        { offset: memberOffset, limit: memberLimit },
         signal,
       ),
     enabled: Boolean(
@@ -1023,7 +1030,9 @@ export function BacktestRoundTracePanel({
                                 </Banner>
                               )}
 
-                              {portMembersQuery.isLoading ? (
+                              {portMembersQuery.isError ? (
+                                <ErrorBanner error={portMembersQuery.error} />
+                              ) : portMembersQuery.isLoading ? (
                                 <Skeleton className="h-20 w-full rounded-lg" />
                               ) : (portMembersQuery.data?.items.length ?? 0) === 0 ? (
                                 <p className="rounded-lg bg-inset/45 px-3 py-3 text-2xs text-faint">
@@ -1184,6 +1193,19 @@ export function BacktestRoundTracePanel({
                                     );
                                   })}
                                 </ul>
+                              )}
+                              {(memberOffset > 0 || (portMembersQuery.data?.total ?? 0) > memberLimit) && (
+                                <div className="flex items-center justify-between gap-2 text-2xs">
+                                  <Button size="sm" variant="secondary" disabled={memberOffset === 0}
+                                    onClick={() => setMemberPage({ scope: memberScope, offset: memberOffset - memberLimit })}>
+                                    上一页
+                                  </Button>
+                                  {portMembersQuery.data && <span>{memberOffset + 1}–{memberOffset + portMembersQuery.data.items.length} / {portMembersQuery.data.total}</span>}
+                                  <Button size="sm" variant="secondary" disabled={!portMembersQuery.data || memberOffset + memberLimit >= portMembersQuery.data.total}
+                                    onClick={() => setMemberPage({ scope: memberScope, offset: memberOffset + memberLimit })}>
+                                    下一页
+                                  </Button>
+                                </div>
                               )}
                             </>
                           )}

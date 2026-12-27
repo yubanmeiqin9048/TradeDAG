@@ -128,6 +128,8 @@ class StandardBacktestMatcher:
     """
 
     def __init__(self, config: BacktestMatchingConfig | None = None) -> None:
+        self._first_minute_consumed: Counter[tuple[str, tuple[str, str], Side]] = Counter()
+        self._first_minute_at: datetime | None = None
         self._config = config if config is not None else BacktestMatchingConfig()
 
     @property
@@ -169,6 +171,10 @@ class StandardBacktestMatcher:
         if not candidates:
             return
         deadline = at + _READ_DEADLINE_BUFFER
+        first_minute_at = at.replace(hour=9, minute=31)
+        if self._first_minute_at != first_minute_at:
+            self._first_minute_consumed.clear()
+            self._first_minute_at = first_minute_at
         snapshots: dict[tuple[str, str], OpenAuctionMatchingSnapshot] = {}
         consumed: Counter[tuple[str, tuple[str, str], Side]] = Counter()
 
@@ -239,6 +245,8 @@ class StandardBacktestMatcher:
                 )
                 continue
 
+            if snap.volume_from_first_minute:
+                self._first_minute_consumed[cap_key] += fill_shares
             consumed[cap_key] += fill_shares
             sandbox.record_order_fill(
                 order.order_id,
@@ -309,7 +317,8 @@ class StandardBacktestMatcher:
 
             cap_key = (plan.position.unit_id, sec_key, plan.side)
             step_cap = _step_capacity(market_volume, self._config.volume_participation_cap)
-            available = max(0, step_cap - consumed[cap_key])
+            prior = self._first_minute_consumed[cap_key] if at == self._first_minute_at else 0
+            available = max(0, step_cap - consumed[cap_key] - prior)
             fill_shares = _round_executable_shares(plan.shares, remaining, available, sec, plan.side)
             if fill_shares <= 0:
                 sandbox.update_order_waiting_reason(

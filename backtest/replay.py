@@ -208,10 +208,15 @@ class CanvasReplayManager:
             if key in self._cancelled_before_start:
                 self._cancelled_before_start.pop(key, None)
                 cancel_event.set()
+            if sum(map(len, self._inflight.values())) >= self._max_sessions:
+                raise Rejected(Problem("blocked", "画布回放并发数已达上限，请稍后重试", workflow_id=workflow_id))
+            for previous in self._inflight.get(key, ()):
+                previous.set()
             self._inflight.setdefault(key, []).append(cancel_event)
 
-        pinned_sources, _pinned_market, release_pins = pin_providers(self._sources, market_cache.market)
+        release_pins = None
         try:
+            pinned_sources, pinned_market, release_pins = pin_providers(self._sources, market_cache.market)
             if cancel_event.is_set():
                 raise Rejected(Problem("blocked", "画布回放已由用户取消", workflow_id=workflow_id))
             sources_backend: PointInTimeSourceBackend = SourcesBackendAdapter(pinned_sources)
@@ -242,7 +247,7 @@ class CanvasReplayManager:
             matcher = self._matcher_factory(prepared.matching) if self._matcher_factory is not None else None
             sandbox = BacktestSandbox(
                 prepared,
-                market_cache=market_cache,
+                market_cache=market_cache.bound_to(pinned_market),
                 sources_backend=sources_backend,
                 formulas=self._formulas,
                 calendar=self._calendar,
@@ -256,6 +261,75 @@ class CanvasReplayManager:
                 raise Rejected(Problem("blocked", "画布回放已由用户取消", workflow_id=workflow_id)) from exc
             if cancel_event.is_set():
                 raise Rejected(Problem("blocked", "画布回放已由用户取消", workflow_id=workflow_id))
+            created_at = self._clock.now()
+            unit_summaries = sandbox.build_unit_summaries()
+            portfolio_daily = sandbox.portfolio_daily_snapshots
+            days = sandbox.build_day_timelines()
+            assumptions = sandbox.build_assumptions_summary()
+            orders = sandbox.list_all_orders()
+            plans = sandbox.list_all_plans()
+            fills = sandbox.list_fill_records()
+            cancels = sandbox.list_cancel_records()
+            dividends = sandbox.list_dividend_records()
+
+            total_init = sum((cfg.initial_capital for cfg in prepared.units), Decimal(0)).quantize(_CENT)
+            if portfolio_daily:
+                ending_eq = portfolio_daily[-1].total_equity
+                ending_nav = portfolio_daily[-1].nav
+            else:
+                ending_eq = total_init
+                ending_nav = Decimal("1.000000")
+            total_ret_pct = (
+                ((ending_eq / total_init - Decimal(1)) * Decimal(100)).quantize(_PCT_QUANT, rounding=ROUND_HALF_UP)
+                if total_init > 0
+                else Decimal(0)
+            )
+            all_rounds = sandbox.rounds
+            summary = CanvasReplaySessionSummary(
+                session_id=resolved_session_id,
+                workflow_id=workflow_id,
+                source_kind=resolved_kind,
+                revision_id=resolved_rev_id,
+                start_date=start_date,
+                end_date=end_date,
+                trading_days=prepared.trading_days,
+                created_at=created_at,
+                initial_capital=total_init,
+                ending_equity=ending_eq,
+                starting_nav=Decimal("1.000000"),
+                ending_nav=ending_nav,
+                total_return_pct=total_ret_pct,
+                total_rounds=len(all_rounds),
+                trade_action_rounds=sum(1 for r in all_rounds if r.summary.has_trade_action),
+                order_count=len(orders),
+                fill_count=len(fills),
+                cancelled_order_count=sum(1 for o in orders if o.termination == "remainder_cancelled"),
+                matching=prepared.matching,
+                assumptions=assumptions,
+                units=unit_summaries,
+                portfolio_daily_snapshots=portfolio_daily,
+                days=days,
+                orders=orders,
+                plans=plans,
+                fills=fills,
+                cancels=cancels,
+                dividends=dividends,
+            )
+            session = CanvasReplaySession(
+                workflow_id=workflow_id,
+                session_id=resolved_session_id,
+                summary=summary,
+                sandbox=sandbox,
+                manual_schedules={f"{wid}:{eid}": times for (wid, eid), times in normalized_manual.items()},
+            )
+            with self._lock:
+                if cancel_event.is_set():
+                    raise Rejected(Problem("blocked", "画布回放已由用户取消", workflow_id=workflow_id))
+                self._sessions.pop(key, None)
+                self._sessions[key] = session
+                while len(self._sessions) > self._max_sessions:
+                    self._sessions.popitem(last=False)
+            return summary
         finally:
             with self._lock:
                 events = self._inflight.get(key)
@@ -265,76 +339,8 @@ class CanvasReplayManager:
                     if not events:
                         self._inflight.pop(key, None)
                 self._cancelled_before_start.pop(key, None)
-            release_pins()
-
-        created_at = self._clock.now()
-        unit_summaries = sandbox.build_unit_summaries()
-        portfolio_daily = sandbox.portfolio_daily_snapshots
-        days = sandbox.build_day_timelines()
-        assumptions = sandbox.build_assumptions_summary()
-        orders = sandbox.list_all_orders()
-        plans = sandbox.list_all_plans()
-        fills = sandbox.list_fill_records()
-        cancels = sandbox.list_cancel_records()
-        dividends = sandbox.list_dividend_records()
-
-        total_init = sum((cfg.initial_capital for cfg in prepared.units), Decimal(0)).quantize(_CENT)
-        if portfolio_daily:
-            ending_eq = portfolio_daily[-1].total_equity
-            ending_nav = portfolio_daily[-1].nav
-        else:
-            ending_eq = total_init
-            ending_nav = Decimal("1.000000")
-        total_ret_pct = (
-            ((ending_eq / total_init - Decimal(1)) * Decimal(100)).quantize(_PCT_QUANT, rounding=ROUND_HALF_UP)
-            if total_init > 0
-            else Decimal(0)
-        )
-        all_rounds = sandbox.rounds
-        summary = CanvasReplaySessionSummary(
-            session_id=resolved_session_id,
-            workflow_id=workflow_id,
-            source_kind=resolved_kind,
-            revision_id=resolved_rev_id,
-            start_date=start_date,
-            end_date=end_date,
-            trading_days=prepared.trading_days,
-            created_at=created_at,
-            initial_capital=total_init,
-            ending_equity=ending_eq,
-            starting_nav=Decimal("1.000000"),
-            ending_nav=ending_nav,
-            total_return_pct=total_ret_pct,
-            total_rounds=len(all_rounds),
-            trade_action_rounds=sum(1 for r in all_rounds if r.summary.has_trade_action),
-            order_count=len(orders),
-            fill_count=len(fills),
-            cancelled_order_count=sum(1 for o in orders if o.termination == "remainder_cancelled"),
-            matching=prepared.matching,
-            assumptions=assumptions,
-            units=unit_summaries,
-            portfolio_daily_snapshots=portfolio_daily,
-            days=days,
-            orders=orders,
-            plans=plans,
-            fills=fills,
-            cancels=cancels,
-            dividends=dividends,
-        )
-        session = CanvasReplaySession(
-            workflow_id=workflow_id,
-            session_id=resolved_session_id,
-            summary=summary,
-            sandbox=sandbox,
-            manual_schedules={f"{wid}:{eid}": times for (wid, eid), times in normalized_manual.items()},
-        )
-        key = (workflow_id, resolved_session_id)
-        with self._lock:
-            self._sessions.pop(key, None)
-            self._sessions[key] = session
-            while len(self._sessions) > self._max_sessions:
-                self._sessions.popitem(last=False)
-        return summary
+            if release_pins is not None:
+                release_pins()
 
     def cancel_replay(
         self,
@@ -472,5 +478,7 @@ class CanvasReplayManager:
         self._workflows.get_workflow(workflow_id)
         key = (workflow_id, session_id)
         with self._lock:
+            for event in self._inflight.get(key, ()):
+                event.set()
             existed = self._sessions.pop(key, None) is not None
         return CanvasReplayDeleteResult(workflow_id=workflow_id, session_id=session_id, cleared=existed)

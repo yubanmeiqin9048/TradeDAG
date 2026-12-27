@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -538,6 +539,7 @@ def test_cross_sectional_quote_pre_auction_auction_intraday_and_no_lookahead(
         trading_date=D3,
         stamp=cap._stamp(D3),
         opening_auction_price=Decimal("10.40"),
+        st=False,
         opening_auction_shares=5000,
         opening_auction_unmatched_shares=500,
         daily_main_net_inflow=Decimal(880000),
@@ -601,6 +603,46 @@ def test_cross_sectional_quote_pre_auction_auction_intraday_and_no_lookahead(
         assert q_1500.volume_shares == Decimal(240000)
         assert q_1500.main_net_inflow == Decimal(880000)
         assert q_1500.flow_stamp is not None and q_1500.flow_stamp.trading_date == D3
+    finally:
+        svc.close()
+        store.close()
+
+
+@pytest.mark.parametrize("kind", ["ohlc", "tick_series"])
+def test_opening_fallback_is_confined_to_matching(
+    tmp_path: Path, local_sessions: tuple[date, ...], kind: HistoricalMinuteKind
+) -> None:
+    cap = _MemoryMarketCapability(_MutableClock(datetime(2026, 12, 26, 16, tzinfo=BEIJING)))
+    ident = Security("SH", "600519")
+    prior = HistoricalDailyBar(D2, *(Decimal("10.00"),) * 4, Decimal(1000), Decimal(10000))
+    cap.daily[ident] = [prior, replace(prior, trading_date=D3, open=Decimal("10.20"), high=Decimal("10.40"))]
+    cap.intraday[(ident, D3)] = HistoricalIntraday(
+        ident,
+        D3,
+        cap._stamp(D3),
+        kind,
+        Decimal("10.00"),
+        None,
+        _minute_bars_for_day(D3, [Decimal("10.30")] * 240, kind=kind)[:1],
+    )
+    at = datetime.combine(D3, time(9, 25), BEIJING)
+    pit, store, svc = _make_pit_market(tmp_path, cap, as_of=at)
+    try:
+        deadline = at + timedelta(minutes=10)
+        match = pit.open_auction_matching_snapshot(ident, at, deadline)
+        expected = Decimal("10.20") if kind == "tick_series" else Decimal("10.30")
+        assert (match.price, match.volume_shares) == (expected, 1000)
+        assert match.volume_from_first_minute
+        for minute in (25, 29, 30):
+            checkpoint = at.replace(minute=minute)
+            pit.set_as_of(checkpoint)
+            quote = pit.quote(ident, deadline)
+            assert quote.open is None and quote.last is None and quote.auction_price is None
+            assert quote.volume_shares is None and quote.auction_amount is None
+            history = pit.history(ident, InputSpec("day", "none", True, 1), checkpoint, deadline)
+            assert [bar.start.date() for bar in history.bars] == [D2]
+        pit.set_as_of(at.replace(minute=31))
+        assert pit.quote(ident, deadline).last == cap.intraday[(ident, D3)].bars[0].close
     finally:
         svc.close()
         store.close()
@@ -735,6 +777,19 @@ def test_historical_price_limits_rules_for_boards_ipo_st_and_etf(
         assert (q_star_6.upper_limit, q_star_6.lower_limit) == (Decimal("12.00"), Decimal("8.00"))
 
         pit_off.set_as_of(datetime.combine(D3, time(10, 0), BEIJING))
+        deadline = datetime.combine(D3, time(10, 1), BEIJING)
+        assert pit_off.facts(STOCK_ST, deadline).st is None
+        unknown = pit_off.quote(STOCK_ST, deadline)
+        assert (unknown.upper_limit, unknown.lower_limit) == (None, None)
+        with pytest.raises(Rejected, match="ST"):
+            price_at(
+                STOCK_ST,
+                TradeRule(0, Pricing("last")),
+                unknown,
+                pit_off.facts(STOCK_ST, deadline),
+                pit_off.as_of,
+                allow_optional_limits=True,
+            )
         q_etf_facts = pit_off.quote(ETF_SH, datetime.combine(D3, time(10, 1), BEIJING))
         assert (q_etf_facts.upper_limit, q_etf_facts.lower_limit) == (Decimal("2.200"), Decimal("1.800"))
 
@@ -799,6 +854,7 @@ def test_ex_right_previous_close_overrides_unadjusted_1m_prev_close_and_zero_auc
         security=STOCK_SH,
         trading_date=D3,
         stamp=cap._stamp(D3),
+        st=False,
         opening_auction_price=None,
         opening_auction_shares=0,
     )
@@ -906,6 +962,9 @@ def test_dynamic_anchor_history_forward_backward_in_progress_and_multi_minute_ag
         bars=_minute_bars_for_day(D3, d3_prices, kind="ohlc", vol_per_min=Decimal(200)),
     )
 
+    cap.day_facts[(ident, D3)] = HistoricalDayFacts(
+        STOCK_SH, D3, cap._stamp(D3), opening_auction_price=Decimal("10.00"), opening_auction_shares=200
+    )
     t_1015 = datetime.combine(D3, time(10, 15), BEIJING)
     pit, store, svc = _make_pit_market(tmp_path, cap, as_of=t_1015)
     try:
@@ -1047,7 +1106,7 @@ def test_closed_day_events_flow_alignment_and_static_facts_gating_with_execution
         STOCK_SH, D2, cap._stamp(D2), daily_main_net_inflow=Decimal(1200000)
     )
     cap.day_facts[(ident_stock, D3)] = HistoricalDayFacts(
-        STOCK_SH, D3, cap._stamp(D3), daily_main_net_inflow=Decimal(-9500000)
+        STOCK_SH, D3, cap._stamp(D3), st=False, daily_main_net_inflow=Decimal(-9500000)
     )
     cap.day_facts[(ident_etf, D3)] = HistoricalDayFacts(
         ETF_SH, D3, cap._stamp(D3), upper_limit=Decimal("3.850"), lower_limit=Decimal("3.150")
@@ -1319,6 +1378,7 @@ def test_point_in_time_sources_with_real_sources_router_gates_non_pit_and_isolat
         assert r_dir.members == (ETF_SH, STOCK_SH)
         assert stock_future not in r_dir.members
         assert usage_on.non_pit_sources_used
+        assert usage_on.snapshot().unknown_listing_count == 1
     finally:
         router.close()
         mkt_svc.close()
