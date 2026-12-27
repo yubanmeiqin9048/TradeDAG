@@ -19853,6 +19853,15 @@
             "title": "Fills",
             "description": "沙箱内产生的全部已入账成交记录",
             "default": []
+          },
+          "cancels": {
+            "items": {
+              "$ref": "#/components/schemas/ReplayCancelRecord"
+            },
+            "type": "array",
+            "title": "Cancels",
+            "description": "沙箱内撤单节点产生的全部撤单执行记录",
+            "default": []
           }
         },
         "additionalProperties": false,

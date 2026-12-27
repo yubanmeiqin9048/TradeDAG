@@ -14,6 +14,7 @@ from .clock import (
     next_intraday_checkpoint,
     resolve_open_trading_days,
 )
+from .matching_standard import StandardBacktestMatcher, build_backtest_matcher
 from .replay import CanvasReplayManager, CanvasReplaySession, SourcesBackendAdapter
 from .sandbox import (
     BacktestSandbox,
@@ -39,9 +40,11 @@ __all__ = [
     "RecordedRoundTrace",
     "ScheduledTriggerDispatch",
     "SourcesBackendAdapter",
+    "StandardBacktestMatcher",
     "VirtualClock",
     "WatchlistMeta",
     "align_trigger_checkpoint_time",
+    "build_backtest_matcher",
     "compile_workflow_schedules",
     "next_intraday_checkpoint",
     "prepare_backtest_config",

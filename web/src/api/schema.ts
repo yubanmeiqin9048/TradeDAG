@@ -3803,6 +3803,12 @@ export interface components {
              * @default []
              */
             fills: components["schemas"]["FillRecord"][];
+            /**
+             * Cancels
+             * @description 沙箱内撤单节点产生的全部撤单执行记录
+             * @default []
+             */
+            cancels: components["schemas"]["ReplayCancelRecord"][];
         };
         /**
          * CapabilitySummaryView

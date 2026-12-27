@@ -32,6 +32,7 @@ from contracts.data import (
     HistoricalDayFacts,
     HistoricalIntraday,
     HistoricalMinuteBar,
+    HistoricalMinuteKind,
     History,
     InputSpec,
     LimitEvents,
@@ -66,6 +67,67 @@ class _CachedOptional[T]:
 class _CachedStaticFacts:
     facts: SecurityFacts
     covered_fields: frozenset[str]
+
+
+@dataclass(frozen=True)
+class OpenAuctionMatchingSnapshot:
+    """
+    指定历史交易日 `09:25` 开盘集合竞价的回测撮合行情快照。
+    """
+
+    security: Security
+    trading_date: date
+    price: Decimal | None
+    volume_shares: int | None
+    unmatched_shares: int | None
+    upper_limit: Decimal | None
+    lower_limit: Decimal | None
+    suspended: bool
+
+
+@dataclass(frozen=True)
+class MinuteMatchingSnapshot:
+    """
+    指定历史交易日连续竞价单根已完成 1 分钟线的回测撮合行情快照。
+    """
+
+    security: Security
+    trading_date: date
+    bar: HistoricalMinuteBar | None
+    series_kind: HistoricalMinuteKind
+    upper_limit: Decimal | None
+    lower_limit: Decimal | None
+    suspended: bool
+
+
+@dataclass(frozen=True)
+class CloseAuctionMatchingSnapshot:
+    """
+    指定历史交易日 `15:00` 收盘集合竞价的回测撮合行情快照。
+    """
+
+    security: Security
+    trading_date: date
+    price: Decimal | None
+    volume_shares: int | None
+    upper_limit: Decimal | None
+    lower_limit: Decimal | None
+    suspended: bool
+
+
+@dataclass(frozen=True)
+class _PreparedMatchingDayFrame:
+    security: Security
+    trading_date: date
+    series_kind: HistoricalMinuteKind
+    suspended: bool
+    upper_limit: Decimal | None
+    lower_limit: Decimal | None
+    open_auction_price: Decimal | None
+    open_auction_shares: int | None
+    open_auction_unmatched_shares: int | None
+    bars_by_end: dict[datetime, HistoricalMinuteBar]
+    close_bar: HistoricalMinuteBar | None
 
 
 @dataclass(frozen=True)
@@ -407,6 +469,7 @@ class PointInTimeMarketData:
         self._daily_cache: LruCache[tuple[Security, date, date], tuple[HistoricalDailyBar, ...]] = LruCache(2048)
         self._static_facts_cache: LruCache[Security, _CachedStaticFacts] = LruCache(16384)
         self._etf_ratio_cache: LruCache[Security, _CachedOptional[Decimal]] = LruCache(1024)
+        self._matching_frame_cache: LruCache[tuple[Security, date], _PreparedMatchingDayFrame] = LruCache(2048)
 
     @property
     def as_of(self) -> datetime:
@@ -1757,6 +1820,228 @@ class PointInTimeMarketData:
         返回买入日（不含）至判定日（含）之间的交易所交易日数。
         """
         return self._calendar.held_days(bought, as_of)
+
+    def _get_matching_day_frame(self, security: Security, day: date, real_dl: datetime) -> _PreparedMatchingDayFrame:
+        ident = _identity(security)
+        key = (ident, day)
+        cached = self._matching_frame_cache.get(key)
+        if cached is not None:
+            return cached
+
+        day_facts = self._get_day_facts(ident, day, real_dl)
+        try:
+            intraday = self._get_intraday(ident, day, real_dl)
+        except Rejected as exc:
+            if exc.problem.code in ("missing_input", "history_short", "unsupported"):
+                empty_frame = _PreparedMatchingDayFrame(
+                    security=ident,
+                    trading_date=day,
+                    series_kind="ohlc",
+                    suspended=True,
+                    upper_limit=None,
+                    lower_limit=None,
+                    open_auction_price=None,
+                    open_auction_shares=None,
+                    open_auction_unmatched_shares=None,
+                    bars_by_end={},
+                    close_bar=None,
+                )
+                self._matching_frame_cache.put(key, empty_frame)
+                return empty_frame
+            raise
+
+        previous_close = self._effective_previous_close(ident, day, intraday, real_dl)
+        upper_limit, lower_limit = self._resolve_price_limits(ident, day, previous_close, day_facts, real_dl)
+        ordered_raw = tuple(sorted(intraday.bars, key=lambda item: item.start))
+        first_raw = (
+            ordered_raw[0] if ordered_raw and ordered_raw[0].start.astimezone(BEIJING).time() == _MORNING_OPEN else None
+        )
+
+        explicit_zero_auction = day_facts is not None and day_facts.opening_auction_shares == 0
+        auction_price: Decimal | None = None
+        if (
+            day_facts is not None
+            and day_facts.opening_auction_price is not None
+            and day_facts.opening_auction_price.is_finite()
+            and day_facts.opening_auction_price > 0
+            and not explicit_zero_auction
+        ):
+            auction_price = day_facts.opening_auction_price
+        elif (
+            not explicit_zero_auction
+            and intraday.open_price is not None
+            and intraday.open_price.is_finite()
+            and intraday.open_price > 0
+            and (not ordered_raw or first_raw is not None)
+        ):
+            auction_price = intraday.open_price
+        elif (
+            not explicit_zero_auction
+            and intraday.series_kind == "ohlc"
+            and first_raw is not None
+            and first_raw.open.is_finite()
+            and first_raw.open > 0
+        ):
+            auction_price = first_raw.open
+
+        auction_shares: int | None
+        if explicit_zero_auction:
+            auction_shares = 0
+        elif (
+            day_facts is not None
+            and day_facts.opening_auction_shares is not None
+            and day_facts.opening_auction_shares >= 0
+        ):
+            auction_shares = day_facts.opening_auction_shares
+        elif (
+            auction_price is not None
+            and first_raw is not None
+            and first_raw.volume_shares is not None
+            and first_raw.volume_shares.is_finite()
+            and first_raw.volume_shares > 0
+        ):
+            auction_shares = int(first_raw.volume_shares)
+        else:
+            auction_shares = None
+
+        normalized = _normalize_minute_bars(
+            intraday,
+            open_price=auction_price,
+            previous_close=previous_close,
+        )
+        bars_by_end = {bar.end.astimezone(BEIJING): bar for bar in normalized}
+        close_dt = datetime.combine(day, _AFTERNOON_CLOSE, BEIJING)
+        close_bar = bars_by_end.get(close_dt)
+        has_trade = (
+            bool(normalized)
+            or (intraday.open_price is not None and intraday.open_price > 0)
+            or (
+                day_facts is not None
+                and day_facts.opening_auction_price is not None
+                and day_facts.opening_auction_price > 0
+            )
+        )
+        frame = _PreparedMatchingDayFrame(
+            security=ident,
+            trading_date=day,
+            series_kind=intraday.series_kind,
+            suspended=not has_trade,
+            upper_limit=upper_limit,
+            lower_limit=lower_limit,
+            open_auction_price=auction_price,
+            open_auction_shares=auction_shares,
+            open_auction_unmatched_shares=(
+                day_facts.opening_auction_unmatched_shares if day_facts is not None else None
+            ),
+            bars_by_end=bars_by_end,
+            close_bar=close_bar,
+        )
+        self._matching_frame_cache.put(key, frame)
+        return frame
+
+    def open_auction_matching_snapshot(
+        self, security: Security, at: datetime, deadline: datetime
+    ) -> OpenAuctionMatchingSnapshot:
+        """
+        读取 `at` 所属交易日 `09:25` 开盘集合竞价的撮合价量与涨跌停边界；严禁早于 `09:25` 或跨过 `self.as_of` 读取。
+        """
+        _validate_market_security(security)
+        effective_at = self._effective_as_of(at)
+        day = effective_at.date()
+        if effective_at.time() < _OPEN_AUCTION_TIME:
+            return OpenAuctionMatchingSnapshot(
+                security=_identity(security),
+                trading_date=day,
+                price=None,
+                volume_shares=None,
+                unmatched_shares=None,
+                upper_limit=None,
+                lower_limit=None,
+                suspended=False,
+            )
+        real_dl = self.real_deadline(deadline)
+        frame = self._get_matching_day_frame(security, day, real_dl)
+        return OpenAuctionMatchingSnapshot(
+            security=frame.security,
+            trading_date=day,
+            price=frame.open_auction_price,
+            volume_shares=frame.open_auction_shares,
+            unmatched_shares=frame.open_auction_unmatched_shares,
+            upper_limit=frame.upper_limit,
+            lower_limit=frame.lower_limit,
+            suspended=frame.suspended,
+        )
+
+    def minute_matching_snapshot(
+        self, security: Security, bar_end: datetime, deadline: datetime
+    ) -> MinuteMatchingSnapshot:
+        """
+        读取结束时刻为 `bar_end`（须 `<= self.as_of`）的已完成 1 分钟撮合行情包络与涨跌停边界。
+        """
+        _validate_market_security(security)
+        target_end = bar_end.astimezone(BEIJING)
+        if target_end > self.as_of:
+            raise Rejected(Problem("invalid", "禁止读取晚于当前虚拟时点的分钟行情。", subject=security))
+        day = target_end.date()
+        real_dl = self.real_deadline(deadline)
+        frame = self._get_matching_day_frame(security, day, real_dl)
+        bar = frame.bars_by_end.get(target_end)
+        if bar is not None and frame.series_kind == "tick_series":
+            self._usage.record_tick_series_day(day)
+        return MinuteMatchingSnapshot(
+            security=frame.security,
+            trading_date=day,
+            bar=bar,
+            series_kind=frame.series_kind,
+            upper_limit=frame.upper_limit,
+            lower_limit=frame.lower_limit,
+            suspended=frame.suspended,
+        )
+
+    def close_auction_matching_snapshot(
+        self, security: Security, at: datetime, deadline: datetime
+    ) -> CloseAuctionMatchingSnapshot:
+        """
+        读取 `at` 所属交易日 `15:00` 收盘集合竞价（终盘分钟）的撮合价量与涨跌停边界。
+        """
+        _validate_market_security(security)
+        effective_at = self._effective_as_of(at)
+        day = effective_at.date()
+        if effective_at.time() < _AFTERNOON_CLOSE:
+            return CloseAuctionMatchingSnapshot(
+                security=_identity(security),
+                trading_date=day,
+                price=None,
+                volume_shares=None,
+                upper_limit=None,
+                lower_limit=None,
+                suspended=False,
+            )
+        real_dl = self.real_deadline(deadline)
+        frame = self._get_matching_day_frame(security, day, real_dl)
+        close_bar = frame.close_bar
+        if close_bar is not None and frame.series_kind == "tick_series":
+            self._usage.record_tick_series_day(day)
+        close_price = (
+            close_bar.close if close_bar is not None and close_bar.close.is_finite() and close_bar.close > 0 else None
+        )
+        close_shares = (
+            int(close_bar.volume_shares)
+            if close_bar is not None
+            and close_bar.volume_shares is not None
+            and close_bar.volume_shares.is_finite()
+            and close_bar.volume_shares >= 0
+            else None
+        )
+        return CloseAuctionMatchingSnapshot(
+            security=frame.security,
+            trading_date=day,
+            price=close_price,
+            volume_shares=close_shares,
+            upper_limit=frame.upper_limit,
+            lower_limit=frame.lower_limit,
+            suspended=frame.suspended,
+        )
 
 
 class PointInTimeSources:
