@@ -66,12 +66,14 @@ export interface BacktestReportListViewProps {
   headerActionsExtra?: ReactNode;
   renderSelectionHead?: () => ReactNode;
   renderSelectionCell?: (report: BacktestReportSummary) => ReactNode;
+  onReportDeleted?: (reportId: string) => void;
 }
 
 export function BacktestReportListView({
   headerActionsExtra,
   renderSelectionHead,
   renderSelectionCell,
+  onReportDeleted,
 }: BacktestReportListViewProps = {}) {
   const [createOpen, setCreateOpen] = useState(false);
   const [statusFilter, setStatusFilter] = useState<StatusFilterKey>("all");
@@ -141,8 +143,10 @@ export function BacktestReportListView({
 
   const handleConfirmDelete = async () => {
     if (!deletingReport) return;
-    const res = await deleteAction.run(deletingReport.report_id);
+    const targetId = deletingReport.report_id;
+    const res = await deleteAction.run(targetId);
     if (res) {
+      onReportDeleted?.(targetId);
       toast.success("已删除历史回测报告", deletingReport.name);
       await refetchAll(listQuery, activeTasksQuery.isEnabled && activeTasksQuery);
     }
