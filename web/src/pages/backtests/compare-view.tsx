@@ -38,9 +38,10 @@ import {
   formatBenchmarkSecurity,
   getBenchmarkIndexOptions,
   maxDrawdownPercent,
-  metricToneClass,
+  pnlToneClass,
   resolveCustomEtfBenchmark,
   securityBenchmarkToken,
+  shortMonthDay,
   signedRatioPercent,
   unsignedRatioPercent,
 } from "./helpers";
@@ -52,11 +53,11 @@ interface SeriesStyle {
 }
 
 const REPORT_SERIES_PALETTE: readonly SeriesStyle[] = [
-  { stroke: "var(--sim)", dotClass: "bg-sim" },
-  { stroke: "var(--sell)", dotClass: "bg-sell" },
-  { stroke: "var(--warn)", dotClass: "bg-warn" },
-  { stroke: "var(--node-cancel-fg)", dotClass: "bg-node-cancel-fg", dash: "6 2.5" },
-  { stroke: "var(--node-fetch-fg)", dotClass: "bg-node-fetch-fg", dash: "2.5 2.5" },
+  { stroke: "var(--chart-series-1)", dotClass: "bg-chart-series-1" },
+  { stroke: "var(--chart-series-2)", dotClass: "bg-chart-series-2" },
+  { stroke: "var(--chart-series-3)", dotClass: "bg-chart-series-3" },
+  { stroke: "var(--chart-series-4)", dotClass: "bg-chart-series-4", dash: "6 2.5" },
+  { stroke: "var(--chart-series-5)", dotClass: "bg-chart-series-5", dash: "2.5 2.5" },
 ];
 
 const CHART_W = 860;
@@ -65,10 +66,6 @@ const PAD_L = 56;
 const PAD_R = 18;
 const PAD_T = 18;
 const PAD_B = 28;
-
-function shortDate(iso: string): string {
-  return iso.length >= 10 ? iso.slice(5) : iso;
-}
 
 function buildSegmentedSvgPath(
   values: readonly (number | null)[],
@@ -349,7 +346,7 @@ export function BacktestComparisonNavChart({
                   fontSize="10"
                   fontFamily="var(--font-mono)"
                 >
-                  {shortDate(pt.trading_date)}
+                  {shortMonthDay(pt.trading_date)}
                 </text>
               );
             })}
@@ -398,7 +395,7 @@ function formatMetricCell(
     const formatted = signedRatioPercent(val);
     return {
       text: formatted === UNKNOWN ? "—" : formatted,
-      toneClass: metricToneClass(val),
+      toneClass: pnlToneClass(val),
     };
   }
   if (key === "max_drawdown") {

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import date, datetime, time, timedelta
@@ -12,23 +11,7 @@ from uuid import uuid4
 from starlette.testclient import TestClient
 
 from app.host import open_workbench
-from app.plugin_api import (
-    FRAMEWORK_VERSION,
-    ConfigField,
-    ConfigValue,
-    Plugin,
-    PluginDescriptor,
-    PluginManifest,
-)
-from app.plugin_api.market import MARKET_API_VERSION, MARKET_CAPABILITY_ID, MarketCapability, StopSignal
-from app.plugin_api.sources import (
-    SOURCES_API_VERSION,
-    SOURCES_CAPABILITY_ID,
-    ObservedMember,
-    SourceObservation,
-    SourcesCapability,
-    SourceStrategy,
-)
+from app.plugin_api.market import MarketCapability, StopSignal
 from contracts.common import BEIJING, PositionKey, Problem, Security, is_etf_security, is_ordinary_stock
 from contracts.data import (
     CapitalChanges,
@@ -38,8 +21,6 @@ from contracts.data import (
     HistoricalDailyBars,
     HistoricalDayFacts,
     HistoricalIntraday,
-    HistoricalMinuteBar,
-    HistoricalMinuteKind,
     History,
     InputSpec,
     LimitEvents,
@@ -50,8 +31,16 @@ from contracts.data import (
 from contracts.execution import Batch, Order, OrderActions, Plan
 from contracts.ledger import Lot, Reservation
 from contracts.workflows import Pricing, TradeRule
-from storage.database import WorkbenchDatabase
-from storage.settings import Settings
+from tests.backtest_helpers import (
+    BenchClock as _BenchClock,
+)
+from tests.backtest_helpers import (
+    MemoryBacktestSourcesCap,
+    setup_memory_backtest_plugins,
+)
+from tests.backtest_helpers import (
+    build_minute_bars as _build_minute_bars,
+)
 
 BASE = "http://127.0.0.1:9001"
 STOCK_SH = Security("SH", "600519", "贵州茅台")
@@ -61,57 +50,6 @@ ETF_SH = Security("SH", "510300", "沪深300ETF")
 D1 = date(2024, 6, 3)
 D2 = date(2024, 6, 4)
 D3 = date(2024, 6, 5)
-
-
-class _BenchClock:
-    def __init__(self, current: datetime) -> None:
-        self.at = current
-
-    def now(self) -> datetime:
-        return self.at
-
-    def monotonic(self) -> float:
-        return self.at.timestamp()
-
-
-def _build_minute_bars(
-    day: date,
-    *,
-    default_price: Decimal = Decimal("10.00"),
-    default_volume: Decimal | None = Decimal(10000),
-    overrides: Mapping[time, tuple[Decimal, Decimal, Decimal, Decimal, Decimal | None]] | None = None,
-    series_kind: HistoricalMinuteKind = "ohlc",
-) -> tuple[HistoricalMinuteBar, ...]:
-    override_map = dict(overrides) if overrides is not None else {}
-    bars: list[HistoricalMinuteBar] = []
-    for session_start in (time(9, 30), time(13, 0)):
-        base_dt = datetime.combine(day, session_start, BEIJING)
-        for offset in range(120):
-            start = base_dt + timedelta(minutes=offset)
-            end = start + timedelta(minutes=1)
-            spec = override_map.get(end.time())
-            if spec is not None:
-                o_px, h_px, l_px, c_px, vol = spec
-            elif series_kind == "tick_series":
-                o_px = h_px = l_px = c_px = default_price
-                vol = default_volume
-            else:
-                o_px = h_px = l_px = c_px = default_price
-                vol = default_volume
-            amt = (c_px * vol).quantize(Decimal("0.01")) if vol is not None else None
-            bars.append(
-                HistoricalMinuteBar(
-                    start=start,
-                    end=end,
-                    open=o_px,
-                    high=h_px,
-                    low=l_px,
-                    close=c_px,
-                    volume_shares=vol,
-                    amount=amt,
-                )
-            )
-    return tuple(bars)
 
 
 class _MatchingMarketCap(MarketCapability):
@@ -316,108 +254,14 @@ class _MatchingMarketCap(MarketCapability):
         return LimitEvents(self._stamp(), frozenset(days), ())
 
 
-class _MatchingSourcesCap(SourcesCapability):
-    def __init__(self) -> None:
-        self.catalog: tuple[SourceStrategy, ...] = (SourceStrategy("morning_pick", "早盘候选", point_in_time=True),)
-        self.members_by_strategy: dict[str, tuple[Security, ...]] = {"morning_pick": (STOCK_SH,)}
-
-    def strategies(self) -> tuple[SourceStrategy, ...]:
-        return self.catalog
-
-    def read(
-        self,
-        strategy_id: str,
-        trading_date: date,
-        as_of: datetime,
-        deadline: datetime,
-        *,
-        observed: tuple[ObservedMember, ...] = (),
-        stop: StopSignal | None = None,
-    ) -> SourceObservation:
-        del trading_date, deadline, observed, stop
-        return SourceObservation(
-            "complete",
-            members=self.members_by_strategy.get(strategy_id, ()),
-            received_at=as_of.astimezone(BEIJING),
-            replace=True,
-        )
-
-
 class StandardMatchingBench:
     def __init__(self, path: Path, *, now: datetime | None = None) -> None:
         self.path = path
         self.clock = _BenchClock(now or datetime(2026, 11, 20, 15, 30, tzinfo=BEIJING))
         self.market_cap = _MatchingMarketCap(self.clock)
-        self.sources_cap = _MatchingSourcesCap()
+        self.sources_cap = MemoryBacktestSourcesCap(STOCK_SH)
         self.wake = Event()
-        market_cap = self.market_cap
-        sources_cap = self.sources_cap
-
-        class _MarketPlugin(Plugin):
-            @classmethod
-            def config_fields(cls) -> tuple[ConfigField, ...]:
-                return ()
-
-            @classmethod
-            def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
-                return dict(config)
-
-            def start(self) -> None:
-                return None
-
-            def capability(self, capability_id: str) -> object | None:
-                return market_cap if capability_id == MARKET_CAPABILITY_ID else None
-
-            def close(self) -> None:
-                return None
-
-        class _SourcesPlugin(Plugin):
-            @classmethod
-            def config_fields(cls) -> tuple[ConfigField, ...]:
-                return ()
-
-            @classmethod
-            def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
-                return dict(config)
-
-            def start(self) -> None:
-                return None
-
-            def capability(self, capability_id: str) -> object | None:
-                return sources_cap if capability_id == SOURCES_CAPABILITY_ID else None
-
-            def close(self) -> None:
-                return None
-
-        self.plugins: tuple[PluginDescriptor, ...] = (
-            PluginDescriptor(
-                manifest=PluginManifest(
-                    plugin_id="mem_market",
-                    name="内存历史行情",
-                    version="1.0.0",
-                    framework_version=FRAMEWORK_VERSION,
-                    requires_python=">=3.14",
-                    capabilities={MARKET_CAPABILITY_ID: MARKET_API_VERSION},
-                ),
-                plugin_class=_MarketPlugin,
-            ),
-            PluginDescriptor(
-                manifest=PluginManifest(
-                    plugin_id="mem_sources",
-                    name="内存历史选股",
-                    version="1.0.0",
-                    framework_version=FRAMEWORK_VERSION,
-                    requires_python=">=3.14",
-                    capabilities={SOURCES_CAPABILITY_ID: SOURCES_API_VERSION},
-                ),
-                plugin_class=_SourcesPlugin,
-            ),
-        )
-        settings = Settings(replace(WorkbenchDatabase.initialize(path), synchronous="OFF"))
-        settings.save_plugin_config("mem_market", {})
-        settings.set_single_selection(MARKET_CAPABILITY_ID, "mem_market")
-        settings.save_plugin_config("mem_sources", {})
-        settings.set_multiple_selection(SOURCES_CAPABILITY_ID, ("mem_sources",))
+        self.plugins = setup_memory_backtest_plugins(path, self.market_cap, self.sources_cap)
 
     @contextmanager
     def open(self):
@@ -3416,3 +3260,333 @@ def test_order_event_loop_chaining_stop_loss_pool_and_timeout_cancel_resubmit(
         assert datetime.fromisoformat(sz_fills[0]["filled_at"]) == datetime(2024, 6, 3, 9, 39, tzinfo=BEIJING)
         assert sz_fills[0]["shares"] == 200
         assert Decimal(sz_fills[0]["price"]) == Decimal("10.20")
+
+
+def test_discrete_1130_and_1457_continuous_checkpoints_allow_book_pricing_and_respect_close_auction(
+    tmp_path: Path, local_sessions: tuple[date, ...]
+) -> None:
+    import pytest
+
+    from contracts.common import Rejected
+    from execution_rules.rules import phase_end
+
+    del local_sessions
+    book_rule = TradeRule(pricing=Pricing(mode="counterparty"))
+    with pytest.raises(Rejected) as live_1130:
+        phase_end(datetime(2024, 6, 3, 11, 30, tzinfo=BEIJING), book_rule)
+    assert live_1130.value.problem.code == "blocked"
+    with pytest.raises(Rejected) as live_1457:
+        phase_end(datetime(2024, 6, 3, 14, 57, tzinfo=BEIJING), book_rule)
+    assert live_1457.value.problem.code == "blocked"
+
+    bench = StandardMatchingBench(tmp_path / "slice_discrete_1130_1457")
+    sec_sh = Security("SH", "600519")
+    sec_sz = Security("SZ", "000001")
+    sec_etf = Security("SH", "510300")
+
+    bench.market_cap.intraday_by_key[(sec_sh, D1)] = HistoricalIntraday(
+        security=sec_sh,
+        trading_date=D1,
+        stamp=bench.market_cap._stamp(D1),
+        series_kind="ohlc",
+        previous_close=Decimal("10.00"),
+        open_price=Decimal("10.00"),
+        bars=_build_minute_bars(
+            D1,
+            default_price=Decimal("10.20"),
+            default_volume=Decimal(10000),
+            overrides={
+                time(11, 30): (
+                    Decimal("10.00"),
+                    Decimal("10.10"),
+                    Decimal("10.00"),
+                    Decimal("10.10"),
+                    Decimal(10000),
+                ),
+                time(13, 1): (
+                    Decimal("10.05"),
+                    Decimal("10.10"),
+                    Decimal("10.05"),
+                    Decimal("10.08"),
+                    Decimal(10000),
+                ),
+            },
+        ),
+    )
+    bench.market_cap.intraday_by_key[(sec_sz, D1)] = HistoricalIntraday(
+        security=sec_sz,
+        trading_date=D1,
+        stamp=bench.market_cap._stamp(D1),
+        series_kind="ohlc",
+        previous_close=Decimal("10.00"),
+        open_price=Decimal("10.00"),
+        bars=_build_minute_bars(
+            D1,
+            default_price=Decimal("10.00"),
+            default_volume=Decimal(10000),
+            overrides={
+                time(14, 57): (
+                    Decimal("10.00"),
+                    Decimal("10.02"),
+                    Decimal("9.98"),
+                    Decimal("10.00"),
+                    Decimal(10000),
+                ),
+                time(15, 0): (
+                    Decimal("9.98"),
+                    Decimal("9.98"),
+                    Decimal("9.98"),
+                    Decimal("9.98"),
+                    Decimal(10000),
+                ),
+            },
+        ),
+    )
+    bench.market_cap.intraday_by_key[(sec_etf, D1)] = HistoricalIntraday(
+        security=sec_etf,
+        trading_date=D1,
+        stamp=bench.market_cap._stamp(D1),
+        series_kind="ohlc",
+        previous_close=Decimal("3.500"),
+        open_price=Decimal("3.500"),
+        bars=_build_minute_bars(
+            D1,
+            default_price=Decimal("3.500"),
+            default_volume=Decimal(10000),
+            overrides={
+                time(14, 57): (
+                    Decimal("3.500"),
+                    Decimal("3.505"),
+                    Decimal("3.495"),
+                    Decimal("3.500"),
+                    Decimal(10000),
+                ),
+                time(15, 0): (
+                    Decimal("3.490"),
+                    Decimal("3.490"),
+                    Decimal("3.490"),
+                    Decimal("3.490"),
+                    Decimal(10000),
+                ),
+            },
+        ),
+    )
+
+    with bench.open() as http:
+        uid = http.post(
+            "units",
+            headers={"Idempotency-Key": uuid4().hex},
+            json={"environment": "live", "name": "连续收盘边界测试单元", "max_holdings": 5},
+        ).json()["unit_id"]
+        wid = http.post(
+            "workflows",
+            headers={"Idempotency-Key": uuid4().hex},
+            json={"name": "11:30与14:57离散连续竞价检查点验证"},
+        ).json()["workflow_id"]
+
+        graph = {
+            "nodes": [
+                {
+                    "node_id": "trig_112930",
+                    "x": 0,
+                    "y": 0,
+                    "enabled": True,
+                    "config": {
+                        "kind": "trigger",
+                        "name": "早盘尾分触发",
+                        "schedule": {"mode": "daily", "times": ["11:29:30"]},
+                    },
+                },
+                {
+                    "node_id": "sec_sh",
+                    "x": 140,
+                    "y": 0,
+                    "enabled": True,
+                    "config": {
+                        "kind": "securities",
+                        "securities": [{"market": "SH", "code": "600519"}],
+                    },
+                },
+                {
+                    "node_id": "buy_sh_1130_book",
+                    "x": 280,
+                    "y": 0,
+                    "enabled": True,
+                    "config": {
+                        "kind": "trade",
+                        "action": "buy",
+                        "unit_scope": "fixed",
+                        "unit_ids": [uid],
+                        "sizing": {
+                            "mode": "fixed_shares",
+                            "value": {"kind": "constant", "value": 100, "unit": "shares"},
+                        },
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {"mode": "counterparty"},
+                        },
+                    },
+                },
+                {
+                    "node_id": "trig_145645",
+                    "x": 0,
+                    "y": 140,
+                    "enabled": True,
+                    "config": {
+                        "kind": "trigger",
+                        "name": "午盘连续尾分触发",
+                        "schedule": {"mode": "daily", "times": ["14:56:45"]},
+                    },
+                },
+                {
+                    "node_id": "sec_sz_close_ok",
+                    "x": 140,
+                    "y": 120,
+                    "enabled": True,
+                    "config": {
+                        "kind": "securities",
+                        "securities": [{"market": "SZ", "code": "000001"}],
+                    },
+                },
+                {
+                    "node_id": "buy_sz_1457_close_ok",
+                    "x": 280,
+                    "y": 120,
+                    "enabled": True,
+                    "config": {
+                        "kind": "trade",
+                        "action": "buy",
+                        "unit_scope": "fixed",
+                        "unit_ids": [uid],
+                        "sizing": {
+                            "mode": "fixed_shares",
+                            "value": {"kind": "constant", "value": 100, "unit": "shares"},
+                        },
+                        "rule": {
+                            "priority": 0,
+                            "closing_auction": True,
+                            "pricing": {"mode": "last"},
+                        },
+                    },
+                },
+                {
+                    "node_id": "sec_etf_no_close",
+                    "x": 140,
+                    "y": 200,
+                    "enabled": True,
+                    "config": {
+                        "kind": "securities",
+                        "securities": [{"market": "SH", "code": "510300"}],
+                    },
+                },
+                {
+                    "node_id": "buy_etf_1457_no_close",
+                    "x": 280,
+                    "y": 200,
+                    "enabled": True,
+                    "config": {
+                        "kind": "trade",
+                        "action": "buy",
+                        "unit_scope": "fixed",
+                        "unit_ids": [uid],
+                        "sizing": {
+                            "mode": "fixed_shares",
+                            "value": {"kind": "constant", "value": 100, "unit": "shares"},
+                        },
+                        "rule": {
+                            "priority": 0,
+                            "closing_auction": False,
+                            "pricing": {"mode": "counterparty"},
+                        },
+                    },
+                },
+            ],
+            "edges": [
+                {
+                    "edge_id": "e1",
+                    "source_node_id": "trig_112930",
+                    "source_port_id": "start",
+                    "target_node_id": "sec_sh",
+                    "target_port_id": "start",
+                    "kind": "start",
+                },
+                {
+                    "edge_id": "e2",
+                    "source_node_id": "sec_sh",
+                    "source_port_id": "out",
+                    "target_node_id": "buy_sh_1130_book",
+                    "target_port_id": "in",
+                    "kind": "data",
+                },
+                {
+                    "edge_id": "e3",
+                    "source_node_id": "trig_145645",
+                    "source_port_id": "start",
+                    "target_node_id": "sec_sz_close_ok",
+                    "target_port_id": "start",
+                    "kind": "start",
+                },
+                {
+                    "edge_id": "e4",
+                    "source_node_id": "sec_sz_close_ok",
+                    "source_port_id": "out",
+                    "target_node_id": "buy_sz_1457_close_ok",
+                    "target_port_id": "in",
+                    "kind": "data",
+                },
+                {
+                    "edge_id": "e5",
+                    "source_node_id": "trig_145645",
+                    "source_port_id": "start",
+                    "target_node_id": "sec_etf_no_close",
+                    "target_port_id": "start",
+                    "kind": "start",
+                },
+                {
+                    "edge_id": "e6",
+                    "source_node_id": "sec_etf_no_close",
+                    "source_port_id": "out",
+                    "target_node_id": "buy_etf_1457_no_close",
+                    "target_port_id": "in",
+                    "kind": "data",
+                },
+            ],
+        }
+
+        resp = http.post(
+            f"workflows/{wid}/replay",
+            json={
+                "source_kind": "draft",
+                "graph": graph,
+                "start_date": D1.isoformat(),
+                "end_date": D1.isoformat(),
+                "matching": {"matching_mode": "standard", "slippage_value": "0"},
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        summary = resp.json()
+        assert summary["order_count"] == 3
+        orders_by_plan = {o["plan_id"]: o for o in summary["orders"]}
+        plans_by_code = {p["position"]["security"]["code"]: p for p in summary["plans"]}
+
+        sh_order = orders_by_plan[plans_by_code["600519"]["plan_id"]]
+        assert sh_order["effective_at"] == "2024-06-03T11:30:00+08:00"
+        assert sh_order["termination"] == "filled"
+
+        sz_order = orders_by_plan[plans_by_code["000001"]["plan_id"]]
+        assert sz_order["effective_at"] == "2024-06-03T14:57:00+08:00"
+        assert sz_order["termination"] == "filled"
+
+        etf_order = orders_by_plan[plans_by_code["510300"]["plan_id"]]
+        assert etf_order["effective_at"] == "2024-06-03T14:57:00+08:00"
+        assert etf_order["termination"] == "remainder_cancelled"
+        assert etf_order["filled_shares"] == 0
+
+        fills_info = [
+            (f["position"]["security"]["code"], f["shares"], Decimal(f["price"]), f["filled_at"])
+            for f in summary["fills"]
+        ]
+        assert fills_info == [
+            ("600519", 100, Decimal("10.05"), "2024-06-03T13:01:00+08:00"),
+            ("000001", 100, Decimal("9.98"), "2024-06-03T15:00:00+08:00"),
+        ]

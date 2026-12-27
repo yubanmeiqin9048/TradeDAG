@@ -19,7 +19,8 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DataTable, DataTableBody, DataTableHead, DataTableHeader, DataTableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { isNonZeroDecimal, isPositiveDecimal, signedYuan } from "@/lib/decimal";
+import { pnlToneClass, replayOrderStatusLabel } from "@/lib/backtest-trace";
+import { signedYuan } from "@/lib/decimal";
 import {
   beijingTime,
   formatPrice,
@@ -30,7 +31,6 @@ import {
 } from "@/lib/format";
 import { isEtfSecurity } from "@/lib/graph";
 import { cn } from "@/lib/utils";
-import { replayOrderStatusLabel } from "@/pages/graph-editor/replay-panel";
 import { SidePill } from "@/pages/plans/helpers";
 
 export type CoreBacktestLedgerTab = "orders" | "fills" | "dividends" | "positions";
@@ -43,11 +43,6 @@ export interface BacktestExtraTab {
 }
 
 const PAGE_LIMIT = 50;
-
-function pnlTone(val: string): string {
-  if (!isNonZeroDecimal(val)) return "text-muted-foreground";
-  return isPositiveDecimal(val) ? "text-gain-fg" : "text-loss-fg";
-}
 
 function PaginationFooter({
   offset,
@@ -595,7 +590,7 @@ export function BacktestLedgersCard({
                           <td
                             className={cn(
                               "px-3 py-2 text-right font-mono text-xs whitespace-nowrap tabular-nums",
-                              pnlTone(pos.unrealized_pnl),
+                              pnlToneClass(pos.unrealized_pnl, "text-muted-foreground"),
                             )}
                           >
                             {signedYuan(pos.unrealized_pnl)}（{signedPercent(pos.return_pct)}）

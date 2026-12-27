@@ -1811,6 +1811,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/workflows/{workflow_id}/replay/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel Canvas Replay */
+        post: operations["cancel_canvas_replay"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/workflows/{workflow_id}/replay/{session_id}/save-report": {
         parameters: {
             query?: never;
@@ -5156,6 +5173,39 @@ export interface components {
              * @default neutral
              */
             color: components["schemas"]["AnnotationColor"];
+        };
+        /**
+         * CanvasReplayCancelRequest
+         * @description 协作取消工作流在途画布回放执行的请求参数。
+         */
+        CanvasReplayCancelRequest: {
+            /**
+             * Session Id
+             * @description 可选指定目标画布回放会话标识；省略时取消该工作流当前全部在途画布回放
+             */
+            session_id?: string | null;
+        };
+        /**
+         * CanvasReplayCancelResult
+         * @description 协作取消在途画布回放执行的确认回执。
+         */
+        CanvasReplayCancelResult: {
+            /**
+             * Workflow Id
+             * @description 所属工作流标识
+             */
+            workflow_id: string;
+            /**
+             * Session Id
+             * @description 可选指定的目标画布回放会话标识
+             */
+            session_id?: string | null;
+            /**
+             * Cancelled
+             * @description 发出取消信号时是否存在匹配的在途画布回放执行
+             * @default false
+             */
+            cancelled: boolean;
         };
         /**
          * CanvasReplayDeleteResult
@@ -25771,6 +25821,95 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CanvasReplaySessionSummary"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    cancel_canvas_replay: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workflow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CanvasReplayCancelRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CanvasReplayCancelResult"];
                 };
             };
             /** @description 正文无法解析 */

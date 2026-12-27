@@ -340,6 +340,8 @@ class BacktestValuationTracker:
             return existing.valuation_price
 
         close_at = datetime.combine(trading_date, CLOSE_AUCTION_TIME, BEIJING)
+        if sandbox.prepared.virtual_ceiling is not None and close_at > sandbox.prepared.virtual_ceiling:
+            close_at = sandbox.prepared.virtual_ceiling
         deadline = close_at + _READ_DEADLINE_BUFFER
         prev_as_of = sandbox.pit_market.as_of
         try:
@@ -449,6 +451,8 @@ class BacktestValuationTracker:
         last_day: date,
         earliest_buy_date: date,
         real_dl: datetime,
+        *,
+        mark_at: datetime | None = None,
     ) -> _TerminalSecurityStatus:
         intraday_missing = False
         has_trade = False
@@ -462,13 +466,25 @@ class BacktestValuationTracker:
         else:
             day_facts_map = sandbox.pit_market.cache.historical_day_facts((ident,), last_day, real_dl)
             df = day_facts_map.get(ident)
-            has_trade = (
-                bool(intraday.bars)
-                or (intraday.open_price is not None and intraday.open_price > Decimal(0))
-                or (
-                    isinstance(df, HistoricalDayFacts)
-                    and df.opening_auction_price is not None
-                    and df.opening_auction_price > Decimal(0)
+            bars_in_window = (
+                any(bar.end.astimezone(BEIJING) <= mark_at for bar in intraday.bars)
+                if mark_at is not None
+                else bool(intraday.bars)
+            )
+            auction_reached = (
+                mark_at is None
+                or mark_at.astimezone(BEIJING).time()
+                >= datetime.combine(last_day, PRE_OPEN_SETTLEMENT_TIME, BEIJING).replace(hour=9, minute=25).time()
+            )
+            has_trade = bars_in_window or (
+                auction_reached
+                and (
+                    (intraday.open_price is not None and intraday.open_price > Decimal(0))
+                    or (
+                        isinstance(df, HistoricalDayFacts)
+                        and df.opening_auction_price is not None
+                        and df.opening_auction_price > Decimal(0)
+                    )
                 )
             )
 
@@ -525,6 +541,8 @@ class BacktestValuationTracker:
         first_day = sandbox.prepared.trading_days[0]
         last_day = sandbox.prepared.trading_days[-1]
         close_at = datetime.combine(last_day, CLOSE_AUCTION_TIME, BEIJING)
+        if sandbox.prepared.virtual_ceiling is not None and close_at > sandbox.prepared.virtual_ceiling:
+            close_at = sandbox.prepared.virtual_ceiling
         prev_as_of = sandbox.pit_market.as_of
         try:
             sandbox.pit_market.set_as_of(close_at)
@@ -584,6 +602,7 @@ class BacktestValuationTracker:
                         last_day,
                         earliest_buy,
                         real_dl,
+                        mark_at=close_at,
                     )
                     status_cache[sec_key] = term_status
 

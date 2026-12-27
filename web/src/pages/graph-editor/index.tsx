@@ -29,7 +29,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
-import { ApiError, type Problem } from "@/api/client";
+import { ApiError, newCommandKey, type Problem } from "@/api/client";
 import {
   formulasListQueryOptions,
   queryKeys,
@@ -414,7 +414,12 @@ export function GraphEditor({
   const [replayStockQuery, setReplayStockQuery] = useState("");
   const [replayTracedSubject, setReplayTracedSubject] = useState<Subject | undefined>(undefined);
   const activeReplaySessionRef = useRef<string | null>(null);
-  const replayStartAction = useAction(api.startCanvasReplay);
+  const inflightReplaySessionRef = useRef<string | null>(null);
+  const replayAbortRef = useRef<AbortController | null>(null);
+  const replayCancelledRef = useRef(false);
+  const [replayPending, setReplayPending] = useState(false);
+  const [replayCancelling, setReplayCancelling] = useState(false);
+  const [replayError, setReplayError] = useState<ApiError | undefined>(undefined);
   const replayDeleteAction = useAction(api.deleteCanvasReplay);
   const replaySaveReportCmd = useCommand(api.saveCanvasReplayReport);
   const queryClient = useQueryClient();
@@ -1311,14 +1316,73 @@ export function GraphEditor({
     toast.success("已重置试运行状态", "临时股票池、来源进度与条件历史均已清空");
   };
 
+  useEffect(
+    () => () => {
+      replayAbortRef.current?.abort();
+    },
+    [],
+  );
+
+  const cancelCanvasReplay = async () => {
+    const sid = inflightReplaySessionRef.current;
+    const controller = replayAbortRef.current;
+    replayCancelledRef.current = true;
+    setReplayCancelling(true);
+    controller?.abort();
+    try {
+      await api.cancelCanvasReplay(wf.workflow_id, sid ? { session_id: sid } : null).catch(() => undefined);
+    } finally {
+      inflightReplaySessionRef.current = null;
+      replayAbortRef.current = null;
+      setReplayCancelling(false);
+      setReplayPending(false);
+      setReplayError(undefined);
+    }
+    toast.info("已取消画布回放");
+  };
+
   const startCanvasReplay = async (body: CanvasReplayRequest): Promise<boolean> => {
-    const res = await replayStartAction.run(wf.workflow_id, body);
-    if (!res) {
-      if (replayStartAction.error?.problem.message) {
-        toast.error("画布回放未通过", replayStartAction.error.problem.message);
+    replayAbortRef.current?.abort();
+    const controller = new AbortController();
+    const targetSessionId =
+      body.session_id && body.session_id.trim()
+        ? body.session_id.trim()
+        : (activeReplaySessionRef.current ?? `replay-${newCommandKey()}`);
+    replayAbortRef.current = controller;
+    inflightReplaySessionRef.current = targetSessionId;
+    replayCancelledRef.current = false;
+    setReplayPending(true);
+    setReplayError(undefined);
+
+    let res: CanvasReplaySessionSummary | undefined;
+    try {
+      res = await api.startCanvasReplay(
+        wf.workflow_id,
+        { ...body, session_id: targetSessionId },
+        controller.signal,
+      );
+    } catch (err) {
+      const wasAborted =
+        replayCancelledRef.current ||
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === "AbortError");
+      if (!wasAborted) {
+        const apiErr =
+          err instanceof ApiError
+            ? err
+            : new ApiError(0, { code: "read_failed", message: "请求未完成" });
+        setReplayError(apiErr);
+        toast.error("画布回放未通过", apiErr.problem.message);
       }
       return false;
+    } finally {
+      if (replayAbortRef.current === controller) {
+        replayAbortRef.current = null;
+        inflightReplaySessionRef.current = null;
+        setReplayPending(false);
+      }
     }
+
     activeReplaySessionRef.current = res.session_id;
     replaySaveReportCmd.reset();
     setReplaySummary(res);
@@ -1381,7 +1445,7 @@ export function GraphEditor({
     setReplayStockInput("");
     setReplayStockQuery("");
     setReplayTracedSubject(undefined);
-    replayStartAction.reset();
+    setReplayError(undefined);
     replaySaveReportCmd.reset();
     toast.info("已清除画布回放会话");
   };
@@ -1841,10 +1905,12 @@ export function GraphEditor({
                 hasUnsavedChanges={hasUnsavedChanges}
                 units={catalog.units}
                 sessionId={replaySummary?.session_id ?? null}
-                pending={replayStartAction.pending}
+                pending={replayPending}
+                cancelling={replayCancelling}
                 clearing={replayDeleteAction.pending}
-                errorMessage={replayStartAction.error?.problem.message ?? null}
+                errorMessage={replayError?.problem.message ?? null}
                 onStartReplay={startCanvasReplay}
+                onCancelReplay={() => void cancelCanvasReplay()}
                 onClearReplay={() => void clearCanvasReplay()}
               />
 

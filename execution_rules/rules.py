@@ -36,11 +36,13 @@ class PriceResolution:
     observed_at: datetime | None
 
 
-def phase_end(now: datetime, rule: TradeRule) -> datetime:
+def phase_end(now: datetime, rule: TradeRule, *, discrete_backtest: bool = False) -> datetime:
     """
     返回本次允许提交的北京时间阶段结束时点（不含）；竞价与预提交仅限非盘口价。
+    `discrete_backtest=True` 仅在 1 分钟离散回测沙箱中将 `11:30:00` 与 `14:57:00` 连续竞价整分钟完成检查点视为连续竞价可提单时点。
     """
     local = now.astimezone(BEIJING)
+    t = local.time()
     fixed = rule.pricing.mode not in BOOK_PRICING_MODES
     for start, end, allowed in (
         (time(9, 15), time(9, 25), fixed and rule.opening_auction),
@@ -49,8 +51,13 @@ def phase_end(now: datetime, rule: TradeRule) -> datetime:
         (time(13), time(14, 57), True),
         (time(14, 57), time(15), fixed and rule.closing_auction),
     ):
-        if allowed and start <= local.time() < end:
+        if allowed and start <= t < end:
             return datetime.combine(local.date(), end, BEIJING)
+    if discrete_backtest:
+        if t == time(11, 30):
+            return datetime.combine(local.date(), time(14, 57), BEIJING)
+        if t == time(14, 57):
+            return datetime.combine(local.date(), time(15), BEIJING)
     raise Rejected(Problem("blocked", "不在本节点允许的新单提交时段"))
 
 

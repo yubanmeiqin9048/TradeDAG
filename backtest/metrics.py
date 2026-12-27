@@ -32,6 +32,7 @@ from contracts.backtest import (
     UnsettledHoldingWarning,
 )
 from contracts.common import (
+    BEIJING,
     REFERENCE_INDICES,
     Problem,
     Rejected,
@@ -122,41 +123,86 @@ def load_benchmark_nav_series(
 ) -> tuple[dict[date, Decimal], bool]:
     """
     通过本地历史行情缓存读取对比基准日线序列，并以回测首日有效昨收（缺失时取首日开盘价或收盘价）归一为 `1.0`。
+    若末个交易日为当前自然日且真实时刻尚未达 `15:00` 收盘，当日基准点位仅按 `<= now` 已完成分时/竞价合成，不偷看当日收盘日线。
     """
     if market_cache is None or not trading_days:
         return {}, False
+    from market.point_in_time import PointInTimeMarketData
+
+    from .clock import CLOSE_AUCTION_TIME, OPEN_AUCTION_TIME
+
     first_day = trading_days[0]
     last_day = trading_days[-1]
+    now_bj = now.astimezone(BEIJING)
+    intraday_live_last_day = last_day == now_bj.date() and now_bj.time() < CLOSE_AUCTION_TIME
+    daily_end = last_day - timedelta(days=1) if intraday_live_last_day else last_day
     lookback_start = first_day - timedelta(days=35)
     deadline = deadline_after(now, 30)
     ident = Security(benchmark.market, benchmark.code)
 
-    try:
-        daily = market_cache.daily_bars_range(ident, lookback_start, last_day, deadline)
-    except Rejected:
-        return {}, False
+    raw_bars = ()
+    if lookback_start <= daily_end:
+        try:
+            daily = market_cache.daily_bars_range(ident, lookback_start, daily_end, deadline)
+            raw_bars = tuple(b for b in daily.bars if b.trading_date <= daily_end)
+        except Rejected:
+            if not intraday_live_last_day:
+                return {}, False
 
-    valid_bars = sorted((b for b in daily.bars if b.close > Decimal(0)), key=lambda b: b.trading_date)
-    in_range_bars = [b for b in valid_bars if first_day <= b.trading_date <= last_day]
-    if not in_range_bars:
+    valid_bars = sorted((b for b in raw_bars if b.close > Decimal(0)), key=lambda b: b.trading_date)
+    intraday_live_mark: Decimal | None = None
+    intraday_live_open: Decimal | None = None
+    intraday_live_prev_close: Decimal | None = None
+    if intraday_live_last_day:
+        pit = PointInTimeMarketData(market_cache, as_of=now_bj)
+        try:
+            quote = pit.quote(ident, deadline)
+            if (
+                quote.previous_close is not None
+                and quote.previous_close.is_finite()
+                and quote.previous_close > Decimal(0)
+            ):
+                intraday_live_prev_close = quote.previous_close
+            if quote.open is not None and quote.open.is_finite() and quote.open > Decimal(0):
+                intraday_live_open = quote.open
+            if quote.last is not None and quote.last.is_finite() and quote.last > Decimal(0):
+                intraday_live_mark = quote.last
+            elif now_bj.time() >= OPEN_AUCTION_TIME and intraday_live_open is not None:
+                intraday_live_mark = intraday_live_open
+            elif intraday_live_prev_close is not None:
+                intraday_live_mark = intraday_live_prev_close
+        except Rejected:
+            intraday_live_mark = None
+
+    in_range_bars = [b for b in valid_bars if first_day <= b.trading_date <= daily_end]
+    if not in_range_bars and intraday_live_mark is None:
         return {}, False
 
     prior_bars = [b for b in valid_bars if b.trading_date < first_day]
     base_price: Decimal | None = prior_bars[-1].close if prior_bars else None
+    if (base_price is None or base_price <= Decimal(0)) and first_day == last_day and intraday_live_last_day:
+        base_price = intraday_live_prev_close or intraday_live_open or intraday_live_mark
     if base_price is None or base_price <= Decimal(0):
-        first_bar = in_range_bars[0]
-        base_price = first_bar.open if first_bar.open > Decimal(0) else first_bar.close
+        if in_range_bars:
+            first_bar = in_range_bars[0]
+            base_price = first_bar.open if first_bar.open > Decimal(0) else first_bar.close
+        else:
+            base_price = intraday_live_mark
 
-    if base_price <= Decimal(0):
+    if base_price is None or base_price <= Decimal(0):
         return {}, False
 
     bars_by_day = {b.trading_date: b for b in in_range_bars}
     nav_by_day: dict[date, Decimal] = {}
     carried_close = base_price
     for day in trading_days:
-        bar = bars_by_day.get(day)
-        if bar is not None and bar.close > Decimal(0):
-            carried_close = bar.close
+        if intraday_live_last_day and day == last_day:
+            if intraday_live_mark is not None and intraday_live_mark > Decimal(0):
+                carried_close = intraday_live_mark
+        else:
+            bar = bars_by_day.get(day)
+            if bar is not None and bar.close > Decimal(0):
+                carried_close = bar.close
         nav_by_day[day] = (carried_close / base_price).quantize(_NAV_QUANT, rounding=ROUND_HALF_UP)
     return nav_by_day, True
 

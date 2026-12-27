@@ -1,4 +1,4 @@
-import { History, Play, Trash2 } from "lucide-react";
+import { History, Play, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import type {
@@ -19,11 +19,21 @@ import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
 import { Tip } from "@/components/ui/tooltip";
+import {
+  APPROXIMATION_SWITCH_ITEMS,
+  buildUnitOverrideEntry,
+  computeBacktestDateRange,
+  normalizeManualTimeTokens,
+  percentToRatioString,
+  type UnitOverrideDraftState,
+} from "@/lib/backtest-trace";
 import { yuan } from "@/lib/format";
 import type { ConditionGroup, ConditionNode, DraftNode, Graph, ValueSpec } from "@/lib/graph";
 import { FEE_FIELDS } from "@/pages/units/shared";
 
 import { Field, Segmented } from "./inspector-primitives";
+
+export { computeBacktestDateRange as computePresetDateRange, normalizeManualTimeTokens as normalizeManualTimes };
 
 const DEFAULT_FEE_RULE: FeeRule = {
   commission_rate: "0.00025",
@@ -134,90 +144,6 @@ function entryDisplayName(node: DraftNode): string {
   return node.node_id;
 }
 
-function formatYmd(d: Date): string {
-  const y = d.getUTCFullYear();
-  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
-  const day = String(d.getUTCDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
-function currentBeijingUtcDate(): Date {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Shanghai",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date());
-  const y = Number(parts.find((p) => p.type === "year")?.value ?? "2026");
-  const m = Number(parts.find((p) => p.type === "month")?.value ?? "1");
-  const d = Number(parts.find((p) => p.type === "day")?.value ?? "1");
-  return new Date(Date.UTC(y, m - 1, d));
-}
-
-function rollBackToWeekday(dateUtc: Date): Date {
-  const cur = new Date(dateUtc.getTime());
-  while (cur.getUTCDay() === 0 || cur.getUTCDay() === 6) {
-    cur.setUTCDate(cur.getUTCDate() - 1);
-  }
-  return cur;
-}
-
-export function computePresetDateRange(preset: "5d" | "10d" | "1m", refUtc?: Date): {
-  startDate: string;
-  endDate: string;
-} {
-  const base = refUtc ? new Date(refUtc.getTime()) : currentBeijingUtcDate();
-  base.setUTCDate(base.getUTCDate() - 1);
-  const end = rollBackToWeekday(base);
-  const start = new Date(end.getTime());
-
-  if (preset === "1m") {
-    start.setUTCMonth(start.getUTCMonth() - 1);
-    const aligned = rollBackToWeekday(start);
-    return { startDate: formatYmd(aligned), endDate: formatYmd(end) };
-  }
-
-  let remainingWeekdays = preset === "5d" ? 4 : 9;
-  while (remainingWeekdays > 0) {
-    start.setUTCDate(start.getUTCDate() - 1);
-    const dow = start.getUTCDay();
-    if (dow !== 0 && dow !== 6) {
-      remainingWeekdays -= 1;
-    }
-  }
-  return { startDate: formatYmd(start), endDate: formatYmd(end) };
-}
-
-export function normalizeManualTimes(raw: string): string[] {
-  const tokens = raw
-    .split(/[,，;\s]+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-  const normalized: string[] = [];
-  for (const tok of tokens) {
-    const clean = /^\d{2}:\d{2}$/.test(tok) ? `${tok}:00` : tok;
-    if (!normalized.includes(clean)) {
-      normalized.push(clean);
-    }
-  }
-  return normalized;
-}
-
-function percentToRatioString(rawPct: string): string | null {
-  const trimmed = rawPct.trim();
-  if (!trimmed) return null;
-  const parsed = Number(trimmed);
-  if (!Number.isFinite(parsed)) return trimmed;
-  const ratio = Number((parsed / 100).toFixed(6));
-  return String(ratio);
-}
-
-interface UnitOverrideDraft {
-  initialCapital: string;
-  customFeeEnabled: boolean;
-  feeRule: FeeRule;
-}
-
 export interface ReplayControlProps {
   workflowId: string;
   revisionId: string;
@@ -228,9 +154,11 @@ export interface ReplayControlProps {
   accountFeeRule?: FeeRule | null;
   sessionId: string | null;
   pending: boolean;
+  cancelling?: boolean;
   clearing: boolean;
   errorMessage?: string | null;
   onStartReplay: (body: CanvasReplayRequest) => Promise<boolean>;
+  onCancelReplay?: () => void;
   onClearReplay: () => void;
 }
 
@@ -243,9 +171,11 @@ export function ReplayControl({
   accountFeeRule,
   sessionId,
   pending,
+  cancelling = false,
   clearing,
   errorMessage,
   onStartReplay,
+  onCancelReplay,
   onClearReplay,
 }: ReplayControlProps) {
   const [open, setOpen] = useState(false);
@@ -260,11 +190,11 @@ export function ReplayControl({
     }
   }, [hasUnsavedChanges, userPickedSource]);
 
-  const initialDates = useMemo(() => computePresetDateRange("5d"), []);
+  const initialDates = useMemo(() => computeBacktestDateRange("5d"), []);
   const [startDate, setStartDate] = useState(initialDates.startDate);
   const [endDate, setEndDate] = useState(initialDates.endDate);
 
-  const [unitDrafts, setUnitDrafts] = useState<Record<string, UnitOverrideDraft>>({});
+  const [unitDrafts, setUnitDrafts] = useState<Record<string, UnitOverrideDraftState>>({});
   const [manualTimes, setManualTimes] = useState<Record<string, string>>({});
 
   const [matchingMode, setMatchingMode] = useState<BacktestMatchingMode>("standard");
@@ -285,7 +215,7 @@ export function ReplayControl({
   const manualEntries = useMemo(() => extractEnabledManualEntries(targetGraph), [targetGraph]);
   const unitById = useMemo(() => new Map(units.map((u) => [u.unit_id, u])), [units]);
 
-  const getUnitDraft = (uid: string): UnitOverrideDraft => {
+  const getUnitDraft = (uid: string): UnitOverrideDraftState => {
     const existing = unitDrafts[uid];
     if (existing) return existing;
     const u = unitById.get(uid);
@@ -297,7 +227,7 @@ export function ReplayControl({
     };
   };
 
-  const patchUnitDraft = (uid: string, patch: Partial<UnitOverrideDraft>) => {
+  const patchUnitDraft = (uid: string, patch: Partial<UnitOverrideDraftState>) => {
     setUnitDrafts((prev) => {
       const base = prev[uid] ?? getUnitDraft(uid);
       return { ...prev, [uid]: { ...base, ...patch } };
@@ -312,7 +242,7 @@ export function ReplayControl({
   };
 
   const applyPreset = (preset: "5d" | "10d" | "1m") => {
-    const range = computePresetDateRange(preset);
+    const range = computeBacktestDateRange(preset);
     setStartDate(range.startDate);
     setEndDate(range.endDate);
   };
@@ -320,22 +250,16 @@ export function ReplayControl({
   const handleStart = async () => {
     const unit_overrides: Record<string, BacktestUnitOverride> = {};
     for (const uid of referencedUnitIds) {
-      const d = unitDrafts[uid];
-      if (!d) continue;
-      const cap = d.initialCapital.trim();
-      const fee = d.customFeeEnabled ? d.feeRule : null;
-      if (cap || fee) {
-        unit_overrides[uid] = {
-          ...(cap ? { initial_capital: cap } : {}),
-          ...(fee ? { fee_rule: fee } : {}),
-        };
+      const entry = buildUnitOverrideEntry(unitDrafts[uid]);
+      if (entry) {
+        unit_overrides[uid] = entry;
       }
     }
 
     const manual_schedules: Record<string, string[]> = {};
     for (const entry of manualEntries) {
       const raw = manualTimes[entry.node_id] ?? "";
-      const times = normalizeManualTimes(raw);
+      const times = normalizeManualTimeTokens(raw);
       if (times.length > 0) {
         manual_schedules[entry.node_id] = times;
       }
@@ -660,32 +584,14 @@ export function ReplayControl({
 
           <div className="flex flex-col gap-2 border-t border-border-soft pt-3">
             <span className="text-2xs font-medium text-muted-foreground">历史近似开关</span>
-            {(
-              [
-                [
-                  "book_pricing",
-                  "盘口档位定价近似",
-                  "无历史五档盘口时按最新价结合最小报价单位折算档位限价（默认开启）",
-                ],
-                [
-                  "static_facts",
-                  "静态板块/行业与 ETF 属性近似",
-                  "缺失历史当日静态快照时借用当前行业、板块与 ETF T+0 属性",
-                ],
-                [
-                  "non_pit_sources",
-                  "非时点选股目录近似",
-                  "允许使用非历史时点选股目录并按上市日期 ≤ 交易日过滤",
-                ],
-              ] as const
-            ).map(([key, title, desc]) => (
+            {APPROXIMATION_SWITCH_ITEMS.map(({ key, title, description }) => (
               <div
                 key={key}
                 className="flex items-start justify-between gap-3 rounded-lg bg-inset/45 px-2.5 py-2"
               >
                 <div className="min-w-0 flex-1">
                   <div className="text-xs font-medium text-foreground">{title}</div>
-                  <p className="mt-0.5 text-[11px] leading-snug text-faint">{desc}</p>
+                  <p className="mt-0.5 text-[11px] leading-snug text-faint">{description}</p>
                 </div>
                 <Switch
                   size="sm"
@@ -701,7 +607,19 @@ export function ReplayControl({
         </div>
 
         <div className="flex flex-none items-center justify-between gap-2 border-t border-border-soft bg-inset/40 px-3.5 py-2.5">
-          {hasActiveSession ? (
+          {pending && onCancelReplay ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              pending={cancelling}
+              pendingText="取消中…"
+              onClick={() => onCancelReplay()}
+            >
+              {!cancelling && <X className="size-3.5" />}
+              取消
+            </Button>
+          ) : hasActiveSession ? (
             <Button
               type="button"
               size="sm"

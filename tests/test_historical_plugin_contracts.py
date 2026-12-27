@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -159,10 +160,10 @@ def test_sources_v2_contract_version_strategy_point_in_time_and_as_of_forwarding
         plugin_class=_HttpSourcePlugin,
     )
     data_dir = tmp_path / "workbench"
-    init_db = WorkbenchDatabase.initialize(data_dir)
+    init_db = replace(WorkbenchDatabase.initialize(data_dir), synchronous="OFF")
     settings = Settings(init_db)
     settings.update_multiple_selection(SOURCES_CAPABILITY_ID, lambda _: ("demo_src",))
-    with open_workbench(data_dir, port=9001, clock=clock, plugins=(descriptor,)) as wb:
+    with open_workbench(data_dir, port=9001, clock=clock, plugins=(descriptor,), synchronous="OFF") as wb:
         client = TestClient(
             wb,
             base_url="http://127.0.0.1:9001",
@@ -620,8 +621,57 @@ class Plugin(Plugin):
     )
     ok_abs_mkt, msg_abs_mkt = check_plugin(abstract_mkt_dir)
     assert ok_abs_mkt is False
-    assert "签名" in msg_abs_mkt
+    assert "抽象方法" in msg_abs_mkt
     assert not any(name.startswith("_plugin_abstract_mkt_") for name in sys.modules)
+
+    from app.plugin_api.loading import PluginLoadError, load_plugin_descriptor
+
+    with pytest.raises(PluginLoadError):
+        load_plugin_descriptor(abstract_mkt_dir)
+
+    term_only_dir = _write_pkg_plugin(
+        tmp_path,
+        "custom_term",
+        "terminal = 2",
+        """from app.plugin_api import ConfigField, ConfigValue, Plugin
+from app.plugin_api.terminal import TerminalCapability
+
+class _CustomTerminal(TerminalCapability):
+    @property
+    def account_id(self) -> str:
+        return "DEMO"
+    def account(self):
+        raise NotImplementedError
+    def activity(self):
+        raise NotImplementedError
+    def send(self):
+        raise NotImplementedError
+    def query(self):
+        raise NotImplementedError
+    def cancel(self):
+        raise NotImplementedError
+
+class Plugin(Plugin):
+    @classmethod
+    def config_fields(cls) -> tuple[ConfigField, ...]:
+        return ()
+
+    @classmethod
+    def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+        return dict(config)
+
+    def start(self) -> None:
+        return None
+
+    def capability(self, capability_id: str) -> object | None:
+        return None
+
+    def close(self) -> None:
+        return None
+""",
+    )
+    ok_term, msg_term = check_plugin(term_only_dir)
+    assert ok_term is True, msg_term
 
     bad_mkt_sig_dir = _write_pkg_plugin(
         tmp_path,
@@ -747,7 +797,7 @@ def test_plugin_manager_rejects_runtime_capability_with_mismatched_v2_signature(
         ),
         plugin_class=_LazyBadSourcesPlugin,
     )
-    db = WorkbenchDatabase.initialize(tmp_path / "wb")
+    db = replace(WorkbenchDatabase.initialize(tmp_path / "wb"), synchronous="OFF")
     settings = Settings(db)
     settings.update_multiple_selection(SOURCES_CAPABILITY_ID, lambda _: ("lazy_bad_src",))
     clock = _FixedClock(datetime(2026, 6, 10, 10, 0, tzinfo=BJ))
@@ -759,3 +809,65 @@ def test_plugin_manager_rejects_runtime_capability_with_mismatched_v2_signature(
         assert manager.multiple_capabilities(SOURCES_CAPABILITY_ID) == {}
     finally:
         manager.close()
+
+    from app.plugin_api.terminal import TERMINAL_API_VERSION, TERMINAL_CAPABILITY_ID, TerminalCapability
+
+    def _noop_term(_self: object) -> object:
+        raise NotImplementedError
+
+    custom_term_cls = type(
+        "_CustomRuntimeTerminal",
+        (TerminalCapability,),
+        {
+            "account_id": property(lambda _self: "DEMO"),
+            "account": _noop_term,
+            "activity": _noop_term,
+            "send": _noop_term,
+            "query": _noop_term,
+            "cancel": _noop_term,
+        },
+    )
+
+    class _RuntimeTerminalPlugin(Plugin):
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context)
+            self._cap: object | None = None
+
+        @classmethod
+        def config_fields(cls) -> tuple[ConfigField, ...]:
+            return ()
+
+        @classmethod
+        def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+            return dict(config)
+
+        def start(self) -> None:
+            self._cap = custom_term_cls()
+
+        def capability(self, capability_id: str) -> object | None:
+            return self._cap if capability_id == TERMINAL_CAPABILITY_ID else None
+
+        def close(self) -> None:
+            self._cap = None
+
+    term_descriptor = PluginDescriptor(
+        manifest=PluginManifest(
+            plugin_id="runtime_term",
+            name="终端运行时错误分类保持",
+            version="2.0.0",
+            framework_version=FRAMEWORK_VERSION,
+            requires_python=">=3.14",
+            capabilities={TERMINAL_CAPABILITY_ID: TERMINAL_API_VERSION},
+            package_name="tradedag-runtime-term",
+            entry_point="runtime_term:Plugin",
+        ),
+        plugin_class=_RuntimeTerminalPlugin,
+    )
+    settings.set_single_selection(TERMINAL_CAPABILITY_ID, "runtime_term")
+    term_manager = PluginManager(settings, clock, plugins=(term_descriptor,))
+    try:
+        term_record = term_manager.record("runtime_term")
+        assert term_record is not None
+        assert term_record.capabilities[TERMINAL_CAPABILITY_ID].state == "available"
+    finally:
+        term_manager.close()

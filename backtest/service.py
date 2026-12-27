@@ -12,16 +12,18 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
 from threading import Event, Lock
-from typing import Literal
 from uuid import uuid4
 
 from contracts.backtest import (
     BacktestApproximations,
+    BacktestAssumptionsSummary,
     BacktestComparisonResponse,
     BacktestConfigPreview,
     BacktestDailyPosition,
+    BacktestDailySnapshot,
     BacktestDeleteResult,
     BacktestDividendRecord,
+    BacktestHoldingSummary,
     BacktestManualEntryPreview,
     BacktestMatchingConfig,
     BacktestOrderRecord,
@@ -40,24 +42,25 @@ from contracts.backtest import (
     LockedBacktestWorkflowMeta,
     LockedBacktestWorkflowSnapshot,
     ReplayCancelRecord,
+    ReplayRoundSummary,
+    UnsettledHoldingWarning,
 )
 from contracts.boundaries import UntrustedBoundary, UntrustedFailure
 from contracts.common import (
     ChangeTopic,
     Clock,
     Page,
-    PositionKey,
     Problem,
     Rejected,
     Security,
     Side,
     Subject,
 )
-from contracts.execution import BookedFill, FillRecord, Order, Plan
+from contracts.execution import BookedFill, FillRecord
 from contracts.formulas import Formulas, FormulaSnapshot
 from contracts.ledger import FeeRule
 from contracts.sources import Sources
-from contracts.trace import RunStockTrace, StockTraceMatch, TraceNodeSummary, TracePlanningSkip, UnitTradeTrace
+from contracts.trace import RunStockTrace, TraceNodeSummary
 from contracts.workflows import (
     CancelNode,
     IntervalSchedule,
@@ -75,7 +78,7 @@ from market.historical_cache import HistoricalMarketCache
 from market.point_in_time import PointInTimeSourceBackend
 from portfolio.ledger import DEFAULT_SIMULATION_FEE, WorkbenchLedger
 from scheduler.graph import analyze, unit_ids, uses, watchlist_ids
-from scheduler.runner import pin_providers
+from scheduler.runner import PortDelivery, pin_providers
 from scheduler.service import WorkflowService
 from scheduler.watchlists import WatchlistService
 from storage.backtests import (
@@ -103,10 +106,10 @@ from .sandbox import (
     LockedWorkflowSpec,
     PreparedBacktestConfig,
     RecordedRoundTrace,
-    _MemberRowEntry,
     _node_display_name,
     prepare_backtest_config,
 )
+from .trace import member_trace_from_round, trace_run_stock_from_round
 
 _SUMMARY_ONLY_NOTICE = "仅保留摘要与交易轮次依据"
 
@@ -613,6 +616,7 @@ class BacktestService:
         market_cache: HistoricalMarketCache,
     ) -> None:
         report_id = handle.report_id
+        sandbox: BacktestSandbox | None = None
         try:
             with UntrustedBoundary(
                 on_failure=lambda failure: self._on_worker_failure(report_id, handle, failure),
@@ -647,12 +651,14 @@ class BacktestService:
                     ) -> None:
                         if _should_stop():
                             return
+                        current_orders = len(sandbox.list_orders()) if sandbox is not None else 0
                         if self._store.update_progress(
                             report_id,
                             current_trading_date=trading_date,
                             completed_days=completed_days,
                             total_days=total_days,
                             run_count=run_count,
+                            order_count=current_orders,
                             fill_count=fill_count,
                         ):
                             self._notify_change()
@@ -707,9 +713,9 @@ class BacktestService:
     ) -> BacktestReportSummary:
         assumptions = sandbox.build_assumptions_summary()
         unit_summaries = sandbox.build_unit_summaries()
-        daily_by_scope: dict[str, Sequence] = {"portfolio": sandbox.portfolio_daily_snapshots}
-        terminal_holdings_by_unit: dict[str, Sequence] = {}
-        unsettled_by_unit: dict[str, Sequence] = {}
+        daily_by_scope: dict[str, Sequence[BacktestDailySnapshot]] = {"portfolio": sandbox.portfolio_daily_snapshots}
+        terminal_holdings_by_unit: dict[str, Sequence[BacktestHoldingSummary]] = {}
+        unsettled_by_unit: dict[str, Sequence[UnsettledHoldingWarning]] = {}
         for us in unit_summaries:
             uid = us.config.unit_id
             daily_by_scope[uid] = us.daily_snapshots
@@ -1133,7 +1139,14 @@ class BacktestService:
             else cores[0].locked_config.benchmark_security
         )
 
-        bundles: list[tuple] = []
+        bundles: list[
+            tuple[
+                BacktestReportSummary,
+                LockedBacktestConfig,
+                BacktestAssumptionsSummary | None,
+                BacktestScopePerformance,
+            ]
+        ] = []
         all_days_set: set[date] = set()
         for core in cores:
             portfolio_perf, _, _ = self._compute_core_performances(core, bench_sec)
@@ -1407,47 +1420,37 @@ class BacktestService:
         normalized = query.strip()
         if not normalized:
             raise Rejected(Problem("invalid", "请输入证券代码或简称进行追溯", field="query"))
-        needle = normalized.lower()
-
-        def matches_security(sec: Security) -> bool:
-            if needle in sec.code.lower():
-                return True
-            if needle in f"{sec.market}.{sec.code}".lower() or needle in f"{sec.market}{sec.code}".lower():
-                return True
-            return bool(sec.name and needle in sec.name.lower())
 
         _, wf_snap, round_snaps, summary, payload, order_records, booked_fills = self._require_round_bundle(
             report_id, run_id
         )
-        nodes_by_id = {n.node_id: n for n in wf_snap.graph.nodes}
-        results_by_node = {r.node_id: r for r in payload.node_results}
-
-        node_counts: list[TraceNodeSummary] = []
-        for nid in payload.run.node_ids:
-            res = results_by_node.get(nid)
-            node = nodes_by_id.get(nid)
-            if res is None or node is None:
-                continue
-            node_counts.append(
-                TraceNodeSummary(
-                    node_id=nid,
-                    node_name=_node_display_name(node),
-                    node_kind=node.config.kind,
-                    result_id=res.result_id,
-                    status=res.status,
-                    input_total=res.input_total,
-                    total=res.total,
-                    skipped_total=res.skipped_total,
-                    ports=res.ports,
-                    set_stats=res.set_stats,
-                    inputs=res.inputs,
-                    snapshot_ids=res.snapshot_ids,
-                    problem=res.problem,
-                    submission_problem=res.submission_problem,
-                )
-            )
-
         if summary.trace_detail_state != "available":
+            nodes_by_id = {n.node_id: n for n in wf_snap.graph.nodes}
+            results_by_node = {r.node_id: r for r in payload.node_results}
+            node_counts: list[TraceNodeSummary] = []
+            for nid in payload.run.node_ids:
+                res = results_by_node.get(nid)
+                node = nodes_by_id.get(nid)
+                if res is None or node is None:
+                    continue
+                node_counts.append(
+                    TraceNodeSummary(
+                        node_id=nid,
+                        node_name=_node_display_name(node),
+                        node_kind=node.config.kind,
+                        result_id=res.result_id,
+                        status=res.status,
+                        input_total=res.input_total,
+                        total=res.total,
+                        skipped_total=res.skipped_total,
+                        ports=res.ports,
+                        set_stats=res.set_stats,
+                        inputs=res.inputs,
+                        snapshot_ids=res.snapshot_ids,
+                        problem=res.problem,
+                        submission_problem=res.submission_problem,
+                    )
+                )
             return RunStockTrace(
                 run_id=payload.run.run_id,
                 workflow_id=summary.workflow_id,
@@ -1467,62 +1470,22 @@ class BacktestService:
             )
 
         port_map = self._store.load_all_round_port_members(report_id, run_id)
-        securities_by_key: dict[tuple[str, str], Security] = {}
-
-        def register_sec(sec: Security) -> tuple[str, str]:
-            key = (sec.market, sec.code)
-            existing = securities_by_key.get(key)
-            if existing is None or (not existing.name and sec.name):
-                securities_by_key[key] = sec
-            return key
-
-        entries_by_key: dict[tuple[str, str], list[_MemberRowEntry]] = defaultdict(list)
-        for nr in payload.node_results:
-            port_ids = tuple(p.port_id for p in nr.ports) if nr.ports else ("",)
-            for pid in port_ids:
-                pair = port_map.get((nr.node_id, pid))
-                if pair is None:
-                    continue
-                delivered, skipped_items = pair
-                for m in delivered:
-                    k = register_sec(m.security)
-                    entries_by_key[k].append(_MemberRowEntry(nr.node_id, nr.result_id, pid, "delivered", m))
-                for m in skipped_items:
-                    k = register_sec(m.security)
-                    entries_by_key[k].append(_MemberRowEntry(nr.node_id, nr.result_id, pid, "skipped", m))
-
-        plans_by_key: dict[tuple[str, str], list[Plan]] = defaultdict(list)
-        orders_by_plan = {rec.plan_id: rec for rec in order_records}
+        orders_by_plan = {rec.plan_id: rec.order for rec in order_records}
         fills_by_order: dict[str, list[BookedFill]] = defaultdict(list)
         for bf in booked_fills:
             fills_by_order[bf.order_id].append(bf)
 
-        orders_by_key: dict[tuple[str, str], list[tuple[str, Order]]] = defaultdict(list)
-        fills_by_key: dict[tuple[str, str], list[tuple[str, BookedFill]]] = defaultdict(list)
-        skips_by_key: dict[tuple[str, str], list[tuple[str, TracePlanningSkip]]] = defaultdict(list)
-        for plan in payload.plans:
-            k = register_sec(plan.position.security)
-            plans_by_key[k].append(plan)
-            ord_rec = orders_by_plan.get(plan.plan_id)
-            if ord_rec is not None:
-                orders_by_key[k].append((plan.position.unit_id, ord_rec.order))
-                for bf in fills_by_order.get(ord_rec.order_id, ()):
-                    fills_by_key[k].append((plan.position.unit_id, bf))
-        for (uid, sec), tskip in zip(payload.skip_targets, payload.skips, strict=False):
-            k = register_sec(sec)
-            skips_by_key[k].append((uid, tskip))
-
         synthetic_trace = RecordedRoundTrace(
-            summary=replace(
-                summary_to_replay_round(summary),
-            ),
+            summary=summary_to_replay_round(summary),
             run=payload.run,
             workflow_id=summary.workflow_id,
             revision_id=summary.revision_id,
             graph=wf_snap.graph,
             formula_snapshots=round_snaps,
             node_results=payload.node_results,
-            port_deliveries={},
+            port_deliveries={
+                key: PortDelivery(key[1], delivered=pair[0], skipped=pair[1]) for key, pair in port_map.items()
+            },
             plans=payload.plans,
             skips=(),
             trace_skips=payload.skips,
@@ -1530,77 +1493,13 @@ class BacktestService:
             cancels=payload.cancels,
             watchlist_diffs=payload.watchlist_diffs,
         )
-
-        matched_keys = [k for k, sec in sorted(securities_by_key.items()) if matches_security(sec)]
-        matches: list[StockTraceMatch] = []
-        for key in matched_keys:
-            sec = securities_by_key[key]
-            sec_entries = entries_by_key.get(key, ())
-            visited_nodes, edge_ids, hops, _ = BacktestSandbox._build_member_path(
-                synthetic_trace, results_by_node, sec_entries
-            )
-            u_plans: dict[str, list[Plan]] = defaultdict(list)
-            u_skips: dict[str, list[TracePlanningSkip]] = defaultdict(list)
-            u_orders: dict[str, list[Order]] = defaultdict(list)
-            u_fills: dict[str, list[BookedFill]] = defaultdict(list)
-            seen_uids: list[str] = []
-
-            for p in plans_by_key.get(key, ()):
-                if p.position.unit_id not in seen_uids:
-                    seen_uids.append(p.position.unit_id)
-                u_plans[p.position.unit_id].append(p)
-            for uid, tskip in skips_by_key.get(key, ()):
-                if uid not in seen_uids:
-                    seen_uids.append(uid)
-                u_skips[uid].append(tskip)
-            for uid, ord_obj in orders_by_key.get(key, ()):
-                if uid not in seen_uids:
-                    seen_uids.append(uid)
-                u_orders[uid].append(ord_obj)
-            for uid, bf in fills_by_key.get(key, ()):
-                if uid not in seen_uids:
-                    seen_uids.append(uid)
-                u_fills[uid].append(bf)
-
-            unit_traces = tuple(
-                UnitTradeTrace(
-                    unit_id=uid,
-                    environment="simulated",
-                    plans=tuple(u_plans[uid]),
-                    skips=tuple(u_skips[uid]),
-                    orders=tuple(u_orders[uid]),
-                    fills=tuple(u_fills[uid]),
-                )
-                for uid in seen_uids
-            )
-            matches.append(
-                StockTraceMatch(
-                    security=sec,
-                    visited_node_ids=visited_nodes,
-                    traversed_edge_ids=edge_ids,
-                    hops=hops,
-                    units=unit_traces,
-                    protected=bool(unit_traces),
-                    has_member_details=bool(sec_entries),
-                )
-            )
-
-        return RunStockTrace(
-            run_id=payload.run.run_id,
-            workflow_id=summary.workflow_id,
-            revision_id=summary.revision_id,
-            entry_id=payload.run.entry_id,
-            entry_name=summary.entry_name,
-            run_status=payload.run.status,
-            started_at=payload.run.started_at,
-            ended_at=payload.run.ended_at,
-            query=normalized,
-            detail_state="available" if matches else "empty",
-            details_pruned=False,
-            details_pruned_at=None,
-            node_counts=tuple(node_counts),
-            formula_snapshots=round_snaps,
-            matches=tuple(matches),
+        return trace_run_stock_from_round(
+            synthetic_trace,
+            query,
+            find_order_for_plan=orders_by_plan.get,
+            fills_for_order=lambda order_id: fills_by_order.get(order_id, ()),
+            skip_targets=tuple(zip(payload.skip_targets, payload.skips, strict=False)),
+            entry_name_override=summary.entry_name,
         )
 
     def member_trace(self, report_id: str, run_id: str, subject: Subject) -> MemberTrace:
@@ -1617,35 +1516,7 @@ class BacktestService:
                 edge_ids=(),
                 hops=(),
             )
-        results_by_node = {r.node_id: r for r in payload.node_results}
-        target_sec = subject.security if isinstance(subject, PositionKey) else subject
-        target_uid = subject.unit_id if isinstance(subject, PositionKey) else None
         port_map = self._store.load_all_round_port_members(report_id, run_id)
-
-        entries: list[_MemberRowEntry] = []
-        for nr in payload.node_results:
-            port_ids = tuple(p.port_id for p in nr.ports) if nr.ports else ("",)
-            for pid in port_ids:
-                pair = port_map.get((nr.node_id, pid))
-                if pair is None:
-                    continue
-                delivered, skipped_items = pair
-                kind_groups: tuple[tuple[Literal["delivered", "skipped"], tuple[Member, ...]], ...] = (
-                    ("delivered", delivered),
-                    ("skipped", skipped_items),
-                )
-                for kind_name, group in kind_groups:
-                    for m in group:
-                        if m.security.market != target_sec.market or m.security.code != target_sec.code:
-                            continue
-                        if (
-                            target_uid is not None
-                            and isinstance(m.subject, PositionKey)
-                            and m.subject.unit_id != target_uid
-                        ):
-                            continue
-                        entries.append(_MemberRowEntry(nr.node_id, nr.result_id, pid, kind_name, m))
-
         synthetic_trace = RecordedRoundTrace(
             summary=summary_to_replay_round(summary),
             run=payload.run,
@@ -1654,7 +1525,9 @@ class BacktestService:
             graph=wf_snap.graph,
             formula_snapshots=round_snaps,
             node_results=payload.node_results,
-            port_deliveries={},
+            port_deliveries={
+                key: PortDelivery(key[1], delivered=pair[0], skipped=pair[1]) for key, pair in port_map.items()
+            },
             plans=payload.plans,
             skips=(),
             trace_skips=payload.skips,
@@ -1662,22 +1535,13 @@ class BacktestService:
             cancels=payload.cancels,
             watchlist_diffs=payload.watchlist_diffs,
         )
-        visited_nodes, edge_ids, hops, persisted_subject = BacktestSandbox._build_member_path(
-            synthetic_trace, results_by_node, entries
-        )
-        return MemberTrace(
-            run_id=run_id,
-            revision_id=summary.revision_id,
-            subject=persisted_subject or subject,
-            node_ids=visited_nodes,
-            edge_ids=edge_ids,
-            hops=hops,
-        )
+        return member_trace_from_round(synthetic_trace, run_id, subject)
 
 
-def summary_to_replay_round(summary: BacktestRoundSummary):
-    from contracts.backtest import ReplayRoundSummary
-
+def summary_to_replay_round(summary: BacktestRoundSummary) -> ReplayRoundSummary:
+    """
+    将正式回测报告的单轮摘要转换为画布回放兼容的轮次摘要视图。
+    """
     return ReplayRoundSummary(
         run_id=summary.run_id,
         sequence=summary.sequence,

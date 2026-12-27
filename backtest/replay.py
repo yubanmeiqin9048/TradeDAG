@@ -9,7 +9,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
-from threading import Lock
+from threading import Event, Lock
 from typing import Literal, cast
 from uuid import uuid4
 
@@ -17,6 +17,7 @@ from contracts.backtest import (
     BacktestApproximations,
     BacktestMatchingConfig,
     BacktestUnitOverride,
+    CanvasReplayCancelResult,
     CanvasReplayDeleteResult,
     CanvasReplayRunDetail,
     CanvasReplaySessionSummary,
@@ -36,6 +37,7 @@ from scheduler.watchlists import WatchlistService
 
 from .sandbox import (
     BacktestSandbox,
+    BacktestStoppedError,
     BacktestTickMatcher,
     LockedWorkflowSpec,
     prepare_backtest_config,
@@ -129,6 +131,8 @@ class CanvasReplayManager:
         self._pre_open_hook = pre_open_hook
         self._lock = Lock()
         self._sessions: OrderedDict[tuple[str, str], CanvasReplaySession] = OrderedDict()
+        self._inflight: dict[tuple[str, str], list[Event]] = {}
+        self._cancelled_before_start: OrderedDict[tuple[str, str], None] = OrderedDict()
 
     def _require_market_cache(self) -> HistoricalMarketCache:
         if self._market_cache is None:
@@ -197,9 +201,19 @@ class CanvasReplayManager:
         )
         normalized_manual = self._normalize_manual_schedules(workflow_id, manual_schedules)
         resolved_matching = matching if matching is not None else BacktestMatchingConfig()
+        resolved_session_id = session_id.strip() if session_id and session_id.strip() else f"replay-{uuid4().hex}"
+        key = (workflow_id, resolved_session_id)
+        cancel_event = Event()
+        with self._lock:
+            if key in self._cancelled_before_start:
+                self._cancelled_before_start.pop(key, None)
+                cancel_event.set()
+            self._inflight.setdefault(key, []).append(cancel_event)
 
         pinned_sources, _pinned_market, release_pins = pin_providers(self._sources, market_cache.market)
         try:
+            if cancel_event.is_set():
+                raise Rejected(Problem("blocked", "画布回放已由用户取消", workflow_id=workflow_id))
             sources_backend: PointInTimeSourceBackend = SourcesBackendAdapter(pinned_sources)
             prepared = prepare_backtest_config(
                 uow=self._workflows.uow,
@@ -234,12 +248,25 @@ class CanvasReplayManager:
                 calendar=self._calendar,
                 matcher=matcher,
                 pre_open_hook=self._pre_open_hook,
+                should_stop=cancel_event.is_set,
             )
-            sandbox.run()
+            try:
+                sandbox.run()
+            except BacktestStoppedError as exc:
+                raise Rejected(Problem("blocked", "画布回放已由用户取消", workflow_id=workflow_id)) from exc
+            if cancel_event.is_set():
+                raise Rejected(Problem("blocked", "画布回放已由用户取消", workflow_id=workflow_id))
         finally:
+            with self._lock:
+                events = self._inflight.get(key)
+                if events is not None:
+                    if cancel_event in events:
+                        events.remove(cancel_event)
+                    if not events:
+                        self._inflight.pop(key, None)
+                self._cancelled_before_start.pop(key, None)
             release_pins()
 
-        resolved_session_id = session_id.strip() if session_id and session_id.strip() else f"replay-{uuid4().hex}"
         created_at = self._clock.now()
         unit_summaries = sandbox.build_unit_summaries()
         portfolio_daily = sandbox.portfolio_daily_snapshots
@@ -308,6 +335,36 @@ class CanvasReplayManager:
             while len(self._sessions) > self._max_sessions:
                 self._sessions.popitem(last=False)
         return summary
+
+    def cancel_replay(
+        self,
+        workflow_id: str,
+        *,
+        session_id: str | None = None,
+    ) -> CanvasReplayCancelResult:
+        """
+        向指定工作流正在执行的在途画布回放发送协作取消信号，不污染已有已完成回放会话。
+        """
+        self._workflows.get_workflow(workflow_id)
+        target_sid = session_id.strip() if session_id and session_id.strip() else None
+        matched = False
+        with self._lock:
+            for (wid, sid), events in self._inflight.items():
+                if wid == workflow_id and (target_sid is None or sid == target_sid):
+                    for ev in events:
+                        ev.set()
+                        matched = True
+            if not matched and target_sid is not None:
+                key = (workflow_id, target_sid)
+                self._cancelled_before_start[key] = None
+                self._cancelled_before_start.move_to_end(key)
+                while len(self._cancelled_before_start) > self._max_sessions:
+                    self._cancelled_before_start.popitem(last=False)
+        return CanvasReplayCancelResult(
+            workflow_id=workflow_id,
+            session_id=target_sid,
+            cancelled=matched,
+        )
 
     def get_session(self, workflow_id: str, session_id: str) -> CanvasReplaySession:
         """

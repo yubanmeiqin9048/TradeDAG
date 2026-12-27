@@ -19,14 +19,11 @@ import {
   type CanvasReplaySessionSummary,
   type Member,
   type MemberTrace,
-  type Order,
-  type ReplayTriggerKind,
   type RunStockTrace,
   type StockTraceMatch,
   type Subject,
   type Unit,
   type UnitTradeTrace,
-  type UnsettledHoldingWarning,
 } from "@/api/resources";
 import { EnvironmentPill } from "@/components/environment-pill";
 import { SecurityLabel } from "@/components/security-label";
@@ -40,6 +37,20 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tip } from "@/components/ui/tooltip";
 import {
+  CANCEL_OUTCOME_LABEL,
+  RULE_EVAL_STATUS_LABEL,
+  TRIGGER_KIND_LABEL,
+  UNSETTLED_STATUS_LABEL,
+  WATCHLIST_OP_LABEL,
+  collectLeafMeasurements,
+  displayNodeName,
+  pnlToneClass,
+  portDisplayLabel,
+  replayOrderStatusLabel,
+  subjectKey,
+  subjectParts,
+} from "@/lib/backtest-trace";
+import {
   beijingDateTime,
   beijingTime,
   formatPrice,
@@ -48,13 +59,7 @@ import {
   signedPercent,
   yuan,
 } from "@/lib/format";
-import {
-  ROUTE_INCOMPUTABLE_PORT_ID,
-  findPort,
-  type ConditionEvaluation,
-  type DraftNode,
-  type Graph,
-} from "@/lib/graph";
+import { ROUTE_INCOMPUTABLE_PORT_ID, type Graph } from "@/lib/graph";
 import {
   RESULT_STATUS,
   ROUTE_STOP_REASON,
@@ -67,114 +72,7 @@ import { cn } from "@/lib/utils";
 import type { Overlay, PathHighlight, PortStatOverlay } from "./canvas";
 import { Select } from "./inspector-primitives";
 
-const UNSETTLED_STATUS_LABEL: Record<UnsettledHoldingWarning["status"], string> = {
-  suspended: "停牌",
-  delisted: "已退市",
-  no_subsequent_data: "无后续行情",
-};
-
-const CANCEL_OUTCOME_LABEL: Record<string, string> = {
-  confirmed: "立即撤除",
-  deferred_after_auction: "禁撤窗顺延",
-  already_requested: "已申请撤单",
-  rejected: "撤单拒绝",
-};
-
-const TRIGGER_KIND_LABEL: Record<ReplayTriggerKind, string> = {
-  daily: "定时",
-  interval: "间隔",
-  manual: "手动模拟",
-  order_event: "委托事件",
-  watchlist_event: "入池事件",
-};
-
-const RULE_EVAL_STATUS_LABEL: Record<string, string> = {
-  matched: "满足",
-  not_matched: "未满足",
-  not_computable: "不可计算",
-  not_evaluated: "未求值",
-};
-
-const WATCHLIST_OP_LABEL: Record<string, string> = {
-  add: "添加",
-  replace: "覆盖",
-  remove: "移除",
-};
-
-function returnToneClass(pctStr: string): string {
-  const n = Number(pctStr);
-  if (!Number.isFinite(n) || n === 0) return "text-foreground";
-  return n > 0 ? "text-gain-fg" : "text-loss-fg";
-}
-
-function displayNodeName(node: DraftNode | undefined, fallbackId: string): string {
-  if (!node) return fallbackId;
-  if (node.name && node.name.trim()) return node.name.trim();
-  if (node.config.kind === "trigger" && node.config.name.trim()) return node.config.name.trim();
-  if (node.config.kind === "trade") return TRADE_ACTION_LABEL[node.config.action];
-  return node.node_id;
-}
-
-function portDisplayLabel(node: DraftNode | undefined, portId: string): string {
-  if (!portId) return "输出";
-  if (node) {
-    const found = findPort(node.config, portId);
-    if (found) return found.label;
-  }
-  return portId;
-}
-
-function subjectParts(subject: Subject): { name: string; code: string; market: "SH" | "SZ"; rawCode: string } {
-  if ("security" in subject) {
-    return {
-      name: subject.security.name?.trim() ?? "",
-      code: `${subject.security.market}.${subject.security.code}`,
-      market: subject.security.market,
-      rawCode: subject.security.code,
-    };
-  }
-  return {
-    name: subject.name?.trim() ?? "",
-    code: `${subject.market}.${subject.code}`,
-    market: subject.market,
-    rawCode: subject.code,
-  };
-}
-
-function collectLeafMeasurements(cond: ConditionEvaluation | undefined): string[] {
-  if (!cond) return [];
-  if (cond.kind === "compare") {
-    const m = cond.measurement;
-    if (!m || m.left_value == null) return [];
-    const left = Number(m.left_value.toFixed(4));
-    if (m.upper_value != null && m.right_value != null) {
-      return [`实测 ${left} vs [${Number(m.right_value.toFixed(4))}, ${Number(m.upper_value.toFixed(4))}]`];
-    }
-    if (m.right_value != null) {
-      return [`实测 ${left} vs ${Number(m.right_value.toFixed(4))}`];
-    }
-    return [`实测 ${left}`];
-  }
-  return (cond.items ?? []).flatMap((child) => collectLeafMeasurements(child));
-}
-
-export function replayOrderStatusLabel(order: Order): string {
-  if (order.termination === "filled") return "全部成交";
-  if (order.termination === "remainder_cancelled") {
-    return order.filled_shares > 0 ? "已撤余量" : "已撤单";
-  }
-  if (order.termination === "rejected" || order.termination === "not_sent") return "已拒绝";
-  if (order.cancel_state === "requested") return "待撤单";
-  if (order.filled_shares > 0) return "部分成交";
-  return "在途挂单";
-}
-
-export function subjectKey(subject: Subject): string {
-  if ("security" in subject) {
-    return `${subject.unit_id}:${subject.security.market}.${subject.security.code}`;
-  }
-  return `${subject.market}.${subject.code}`;
-}
+export { replayOrderStatusLabel, subjectKey };
 
 export function buildReplayPathHighlight(
   stockTrace?: RunStockTrace,
@@ -667,7 +565,7 @@ export function ReplaySummaryStrip({
           </span>
           <span>
             <span className="font-sans text-2xs text-faint">收益 </span>
-            <b className={cn("font-semibold", returnToneClass(summary.total_return_pct))}>
+            <b className={cn("font-semibold", pnlToneClass(summary.total_return_pct))}>
               {signedPercent(summary.total_return_pct)}
             </b>
           </span>
@@ -1507,7 +1405,7 @@ export function ReplayWorkspacePanel({
                           <EnvironmentPill environment={u.config.source_environment} />
                           <span className="font-mono text-body tabular-nums">
                             净值 {roundDecimal(u.ending_nav, 4)}（
-                            <b className={cn("font-semibold", returnToneClass(u.total_return_pct))}>
+                            <b className={cn("font-semibold", pnlToneClass(u.total_return_pct))}>
                               {signedPercent(u.total_return_pct)}
                             </b>
                             ）

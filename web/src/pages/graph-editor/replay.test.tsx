@@ -1359,4 +1359,54 @@ describe("GraphEditor 画布回放交互", () => {
       "true",
     );
   }, 15_000);
+
+  it("支持在画布回放运行中点击取消，触发 AbortSignal 中止请求并调用协作取消接口", async () => {
+    stubEditorApi();
+    let capturedSignal: AbortSignal | undefined;
+    let capturedSessionId: string | null | undefined;
+
+    const startSpy = vi.spyOn(api, "startCanvasReplay").mockImplementation(
+      (_wid, body, signal) =>
+        new Promise<CanvasReplaySessionSummary>((_resolve, reject) => {
+          capturedSessionId = body.session_id;
+          capturedSignal = signal;
+          signal?.addEventListener("abort", () => {
+            reject(new DOMException("Aborted", "AbortError"));
+          });
+        }),
+    );
+    const cancelSpy = vi.spyOn(api, "cancelCanvasReplay").mockResolvedValue({
+      workflow_id: "wf-replay",
+      session_id: "rep-inflight",
+      cancelled: true,
+    });
+
+    render(
+      <TooltipProvider>
+        <GraphEditor wf={WF} revision={REV} nodeTypes={NODE_TYPES} onSaved={vi.fn()} onClose={vi.fn()} />
+      </TooltipProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "画布回放" }));
+    fireEvent.click(await screen.findByRole("button", { name: "开始回放" }));
+
+    await waitFor(() => expect(startSpy).toHaveBeenCalledTimes(1));
+    expect(capturedSignal).toBeInstanceOf(AbortSignal);
+    expect(capturedSignal?.aborted).toBe(false);
+    expect(capturedSessionId).toBeTruthy();
+
+    const cancelBtn = await screen.findByRole("button", { name: "取消" });
+    fireEvent.click(cancelBtn);
+
+    await waitFor(() =>
+      expect(cancelSpy).toHaveBeenCalledWith("wf-replay", {
+        session_id: capturedSessionId,
+      }),
+    );
+    expect(capturedSignal?.aborted).toBe(true);
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "开始回放" })).not.toBeDisabled();
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
 });

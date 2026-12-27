@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from threading import RLock
+from typing import Literal
 
 from contracts.common import Security
 from contracts.data import (
@@ -201,16 +202,23 @@ class MarketHistoryCacheStore:
     独立于主业务库的 WAL 模式本地历史行情缓存存储，按来源插件与能力版本持久化已收盘历史原生数据。
     """
 
-    def __init__(self, directory: Path, *, busy_timeout_ms: int = _BUSY_TIMEOUT_MS) -> None:
+    def __init__(
+        self,
+        directory: Path,
+        *,
+        busy_timeout_ms: int = _BUSY_TIMEOUT_MS,
+        synchronous: Literal["NORMAL", "OFF"] = "NORMAL",
+    ) -> None:
         self.directory = directory.resolve()
         self.directory.mkdir(parents=True, exist_ok=True)
         self.path = self.directory / HISTORY_CACHE_DATABASE_NAME
         self._lock = RLock()
         self._closed = False
+        sync_mode = "OFF" if synchronous == "OFF" else "NORMAL"
         conn = sqlite3.connect(self.path, isolation_level=None, check_same_thread=False)
         try:
             conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute("PRAGMA synchronous=NORMAL")
+            conn.execute(f"PRAGMA synchronous={sync_mode}")
             conn.execute(f"PRAGMA busy_timeout={int(busy_timeout_ms)}")
             conn.execute("BEGIN IMMEDIATE")
             for statement in _SCHEMA_DDL:

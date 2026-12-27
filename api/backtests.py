@@ -9,6 +9,7 @@ from fastapi import APIRouter, Body, Depends, Query, Request
 
 from api.forms import (
     BacktestPreviewRequest,
+    CanvasReplayCancelRequest,
     CanvasReplayRequest,
     CompareBacktestsRequest,
     CreateBacktestRequest,
@@ -30,6 +31,7 @@ from contracts.backtest import (
     BacktestRoundSummary,
     BacktestRunDetail,
     BacktestTaskStatus,
+    CanvasReplayCancelResult,
     CanvasReplayDeleteResult,
     CanvasReplayRunDetail,
     CanvasReplaySessionSummary,
@@ -380,6 +382,18 @@ def start_canvas_replay(
         manual_schedules=body.manual_schedules,
         matching=body.matching,
         approximations=body.approximations,
+    )
+
+
+@router.post("/workflows/{workflow_id}/replay/cancel", operation_id="cancel_canvas_replay")
+def cancel_canvas_replay(
+    manager: CanvasReplayDep,
+    workflow_id: str,
+    body: Annotated[CanvasReplayCancelRequest | None, Body()] = None,
+) -> CanvasReplayCancelResult:
+    return manager.cancel_replay(
+        workflow_id,
+        session_id=body.session_id if body is not None else None,
     )
 
 

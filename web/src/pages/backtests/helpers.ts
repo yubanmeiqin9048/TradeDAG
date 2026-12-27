@@ -1,11 +1,38 @@
 import type { BacktestTaskStatus, Security } from "@/api/resources";
-import { DEC, isNonZeroDecimal, isPositiveDecimal } from "@/lib/decimal";
+import {
+  APPROXIMATION_SWITCH_ITEMS,
+  UNSETTLED_STATUS_LABEL,
+  buildUnitOverrideEntry,
+  computeBacktestDateRange,
+  currentBeijingYmd,
+  isValidPositiveAmount,
+  percentToRatioString,
+  pnlToneClass,
+  shortMonthDay,
+  validateManualTimes,
+  type DatePresetKey,
+  type UnitOverrideDraftState,
+} from "@/lib/backtest-trace";
 import { getSecurityRules } from "@/lib/field-catalog";
 import { UNKNOWN, roundDecimal, signedPercent } from "@/lib/format";
 import { etfMarketForCode } from "@/lib/graph";
 import type { Tone } from "@/lib/labels";
 
-export type DatePresetKey = "5d" | "10d" | "1m" | "3m" | "1y" | "ytd";
+export {
+  APPROXIMATION_SWITCH_ITEMS,
+  UNSETTLED_STATUS_LABEL,
+  buildUnitOverrideEntry,
+  computeBacktestDateRange,
+  currentBeijingYmd,
+  isValidPositiveAmount,
+  percentToRatioString,
+  pnlToneClass,
+  shortMonthDay,
+  validateManualTimes as normalizeManualTimes,
+  type DatePresetKey,
+  type UnitOverrideDraftState,
+};
+export const metricToneClass = pnlToneClass;
 
 export const DATE_PRESETS: readonly { key: DatePresetKey; label: string }[] = [
   { key: "5d", label: "近 5 交易日" },
@@ -35,12 +62,6 @@ export const TASK_STATUS_META: Record<BacktestTaskStatus, { label: string; tone:
   cancelled: { label: "已取消", tone: "mute" },
   interrupted: { label: "异常中断", tone: "warn" },
   failed: { label: "运行失败", tone: "fail" },
-};
-
-export const UNSETTLED_STATUS_LABEL: Record<"suspended" | "delisted" | "no_subsequent_data", string> = {
-  suspended: "停牌",
-  delisted: "已退市",
-  no_subsequent_data: "无后续行情",
 };
 
 export function getBenchmarkIndexOptions(): { value: string; label: string }[] {
@@ -123,101 +144,4 @@ export function maxDrawdownPercent(ratio: string | null | undefined, places = 2)
   const rounded = roundDecimal(pct, places);
   if (/^0+(?:\.0+)?$/.test(rounded.replace(/,/g, ""))) return `${rounded}%`;
   return rounded.startsWith("-") ? `${rounded}%` : `-${rounded}%`;
-}
-
-export function metricToneClass(value: string | null | undefined): string {
-  if (!value || !isNonZeroDecimal(value)) return "text-foreground";
-  return isPositiveDecimal(value) ? "text-gain-fg" : "text-loss-fg";
-}
-
-function formatYmd(d: Date): string {
-  const y = d.getUTCFullYear();
-  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
-  const day = String(d.getUTCDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
-function currentBeijingUtcDate(): Date {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Shanghai",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date());
-  const y = Number(parts.find((p) => p.type === "year")?.value ?? "2026");
-  const m = Number(parts.find((p) => p.type === "month")?.value ?? "1");
-  const d = Number(parts.find((p) => p.type === "day")?.value ?? "1");
-  return new Date(Date.UTC(y, m - 1, d));
-}
-
-export function currentBeijingYmd(): string {
-  return formatYmd(currentBeijingUtcDate());
-}
-
-function rollBackToWeekday(dateUtc: Date): Date {
-  const cur = new Date(dateUtc.getTime());
-  while (cur.getUTCDay() === 0 || cur.getUTCDay() === 6) {
-    cur.setUTCDate(cur.getUTCDate() - 1);
-  }
-  return cur;
-}
-
-export function computeBacktestDateRange(
-  preset: DatePresetKey,
-  refUtc?: Date,
-): { startDate: string; endDate: string } {
-  const base = refUtc ? new Date(refUtc.getTime()) : currentBeijingUtcDate();
-  base.setUTCDate(base.getUTCDate() - 1);
-  const end = rollBackToWeekday(base);
-  const start = new Date(end.getTime());
-
-  if (preset === "ytd") {
-    return { startDate: `${end.getUTCFullYear()}-01-01`, endDate: formatYmd(end) };
-  }
-  if (preset === "1m" || preset === "3m" || preset === "1y") {
-    const months = preset === "1m" ? 1 : preset === "3m" ? 3 : 12;
-    start.setUTCMonth(start.getUTCMonth() - months);
-    return { startDate: formatYmd(rollBackToWeekday(start)), endDate: formatYmd(end) };
-  }
-
-  let remainingWeekdays = preset === "5d" ? 4 : 9;
-  while (remainingWeekdays > 0) {
-    start.setUTCDate(start.getUTCDate() - 1);
-    const dow = start.getUTCDay();
-    if (dow !== 0 && dow !== 6) remainingWeekdays -= 1;
-  }
-  return { startDate: formatYmd(start), endDate: formatYmd(end) };
-}
-
-export function normalizeManualTimes(raw: string): { times: string[]; invalidToken?: string } {
-  const tokens = raw
-    .split(/[,，;\s]+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-  const normalized: string[] = [];
-  for (const tok of tokens) {
-    const clean = /^\d{2}:\d{2}$/.test(tok) ? `${tok}:00` : tok;
-    if (!/^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(clean)) {
-      return { times: normalized, invalidToken: tok };
-    }
-    if (!normalized.includes(clean)) {
-      normalized.push(clean);
-    }
-  }
-  return { times: normalized };
-}
-
-export function percentToRatioString(rawPct: string): string | null {
-  const trimmed = rawPct.trim();
-  if (!trimmed) return null;
-  if (!DEC.test(trimmed)) return trimmed;
-  const parsed = Number(trimmed);
-  if (!Number.isFinite(parsed)) return trimmed;
-  return String(Number((parsed / 100).toFixed(6)));
-}
-
-export function isValidPositiveAmount(raw: string): boolean {
-  const trimmed = raw.trim();
-  if (!DEC.test(trimmed)) return false;
-  return Number(trimmed) > 0;
 }

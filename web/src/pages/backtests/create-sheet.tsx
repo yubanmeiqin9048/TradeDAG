@@ -13,7 +13,6 @@ import {
   type BacktestUnitConfig,
   type BacktestUnitOverride,
   type CreateBacktestRequest,
-  type FeeRule,
 } from "@/api/resources";
 import { EnvironmentPill } from "@/components/environment-pill";
 import { Badge } from "@/components/ui/badge";
@@ -39,8 +38,10 @@ import { shortId, yuan } from "@/lib/format";
 import { FEE_FIELDS, formatSinglePositionPct, parseFeeRule } from "@/pages/units/shared";
 
 import {
+  APPROXIMATION_SWITCH_ITEMS,
   CUSTOM_ETF_OPTION,
   DATE_PRESETS,
+  buildUnitOverrideEntry,
   computeBacktestDateRange,
   getBenchmarkIndexOptions,
   isValidPositiveAmount,
@@ -48,13 +49,8 @@ import {
   percentToRatioString,
   resolveCustomEtfBenchmark,
   type DatePresetKey,
+  type UnitOverrideDraftState,
 } from "./helpers";
-
-interface UnitDraftState {
-  initialCapital: string;
-  customFeeEnabled: boolean;
-  feeRule: FeeRule;
-}
 
 export interface CreateBacktestSheetProps {
   open: boolean;
@@ -81,7 +77,7 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
   const [benchmarkChoice, setBenchmarkChoice] = useState<string>("SH000300");
   const [customEtfCode, setCustomEtfCode] = useState("");
 
-  const [unitDrafts, setUnitDrafts] = useState<Record<string, UnitDraftState>>({});
+  const [unitDrafts, setUnitDrafts] = useState<Record<string, UnitOverrideDraftState>>({});
   const [manualTimes, setManualTimes] = useState<Record<string, string>>({});
 
   const [matchingMode, setMatchingMode] = useState<BacktestMatchingMode>("standard");
@@ -105,7 +101,7 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
   );
   const preview = previewQuery.data;
 
-  const getUnitDraft = (unit: BacktestUnitConfig): UnitDraftState => {
+  const getUnitDraft = (unit: BacktestUnitConfig): UnitOverrideDraftState => {
     const existing = unitDrafts[unit.unit_id];
     if (existing) return existing;
     return {
@@ -115,7 +111,7 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
     };
   };
 
-  const patchUnitDraft = (unit: BacktestUnitConfig, patch: Partial<UnitDraftState>) => {
+  const patchUnitDraft = (unit: BacktestUnitConfig, patch: Partial<UnitOverrideDraftState>) => {
     setUnitDrafts((prev) => {
       const base = prev[unit.unit_id] ?? {
         initialCapital: unit.initial_capital,
@@ -267,16 +263,12 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
 
     const unit_overrides: Record<string, BacktestUnitOverride> = {};
     for (const unit of preview?.units ?? []) {
-      const draft = unitDrafts[unit.unit_id];
-      if (!draft) continue;
-      const capTrimmed = draft.initialCapital.trim();
-      const capChanged = capTrimmed !== "" && capTrimmed !== unit.initial_capital;
-      const parsedFee = draft.customFeeEnabled ? parseFeeRule(draft.feeRule) : undefined;
-      if (capChanged || parsedFee) {
-        unit_overrides[unit.unit_id] = {
-          ...(capChanged ? { initial_capital: capTrimmed } : {}),
-          ...(parsedFee ? { fee_rule: parsedFee } : {}),
-        };
+      const entry = buildUnitOverrideEntry(unitDrafts[unit.unit_id], {
+        defaultInitialCapital: unit.initial_capital,
+        validateFee: true,
+      });
+      if (entry) {
+        unit_overrides[unit.unit_id] = entry;
       }
     }
 
@@ -770,32 +762,14 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
               历史近似与轮次追踪明细保留
             </span>
 
-            {(
-              [
-                [
-                  "book_pricing",
-                  "盘口档位定价近似",
-                  "无历史五档盘口时按触发时点最新价结合最小报价单位折算档位限价（默认开启）",
-                ],
-                [
-                  "static_facts",
-                  "静态板块/行业与 ETF 属性近似",
-                  "缺失历史当日静态快照时借用当前行业、板块与场内 ETF T+0 回转属性",
-                ],
-                [
-                  "non_pit_sources",
-                  "非时点选股目录近似",
-                  "允许使用非历史时点选股目录并按上市日期不晚于回测交易日过滤",
-                ],
-              ] as const
-            ).map(([key, title, desc]) => (
+            {APPROXIMATION_SWITCH_ITEMS.map(({ key, title, description }) => (
               <div
                 key={key}
                 className="flex items-start justify-between gap-3 rounded-lg bg-inset/45 px-3 py-2"
               >
                 <div className="min-w-0 flex-1">
                   <div className="font-medium text-foreground">{title}</div>
-                  <p className="mt-0.5 text-[11px] leading-snug text-faint">{desc}</p>
+                  <p className="mt-0.5 text-[11px] leading-snug text-faint">{description}</p>
                 </div>
                 <Switch
                   size="sm"

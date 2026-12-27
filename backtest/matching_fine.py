@@ -40,8 +40,6 @@ _READ_DEADLINE_BUFFER = timedelta(seconds=30)
 class _PreparedFineTick:
     tick: HistoricalTradeTick
     timestamp_bj: datetime
-    buy_board_open: bool
-    sell_board_open: bool
 
 
 @dataclass(frozen=True)
@@ -52,7 +50,6 @@ class _FineDayBook:
     missing_reason: str | None
     upper_limit: Decimal | None
     lower_limit: Decimal | None
-    open_auction_unmatched_shares: int | None
     opening_ticks: tuple[_PreparedFineTick, ...]
     continuous_by_checkpoint: dict[datetime, tuple[_PreparedFineTick, ...]]
     closing_ticks: tuple[_PreparedFineTick, ...]
@@ -92,7 +89,6 @@ def _resolve_tick_fill_price(
     tick_entry: _PreparedFineTick,
     upper_limit: Decimal | None,
     lower_limit: Decimal | None,
-    open_auction_unmatched_shares: int | None,
     tick_unit: Decimal,
     config: BacktestMatchingConfig,
     mode: Literal["open_auction", "continuous", "close_auction"],
@@ -102,14 +98,9 @@ def _resolve_tick_fill_price(
 
     if side == "buy":
         if upper_limit is not None and tick_price >= upper_limit:
-            if not tick_entry.buy_board_open:
-                return None, "涨停封板未开板，买单无法成交"
-            if (
-                mode == "open_auction"
-                and open_auction_unmatched_shares is not None
-                and open_auction_unmatched_shares > 0
-            ):
+            if mode == "open_auction":
                 return None, "开盘集合竞价涨停封板，买单未成交"
+            return None, "涨停封板未开板，买单无法成交"
         if tick_price > limit_price:
             return None, "分笔成交价高于买入限价，未触价成交"
         delta = _slippage_delta(tick_price, tick_unit, config) if apply_slippage else Decimal(0)
@@ -125,10 +116,9 @@ def _resolve_tick_fill_price(
         return fill_price, None
 
     if lower_limit is not None and tick_price <= lower_limit:
-        if not tick_entry.sell_board_open:
-            return None, "跌停封板未开板，卖单无法成交"
-        if mode == "open_auction" and open_auction_unmatched_shares is not None and open_auction_unmatched_shares < 0:
+        if mode == "open_auction":
             return None, "开盘集合竞价跌停封板，卖单未成交"
+        return None, "跌停封板未开板，卖单无法成交"
     if tick_price < limit_price:
         return None, "分笔成交价低于卖出限价，未触价成交"
     delta = _slippage_delta(tick_price, tick_unit, config) if apply_slippage else Decimal(0)
@@ -253,7 +243,6 @@ class FineBacktestMatcher:
                 missing_reason=None if status == "suspended" else reason,
                 upper_limit=ctx.upper_limit,
                 lower_limit=ctx.lower_limit,
-                open_auction_unmatched_shares=ctx.open_auction_unmatched_shares,
                 opening_ticks=(),
                 continuous_by_checkpoint={},
                 closing_ticks=(),
@@ -261,29 +250,12 @@ class FineBacktestMatcher:
             self._day_books[cache_key] = empty_book
             return empty_book
 
-        seen_below_upper = False
-        seen_above_lower = False
-        buy_open_flags = [True] * len(regular_raw)
-        sell_open_flags = [True] * len(regular_raw)
-        for idx in range(len(regular_raw) - 1, -1, -1):
-            px = regular_raw[idx].price
-            if ctx.upper_limit is not None:
-                if px < ctx.upper_limit:
-                    seen_below_upper = True
-                buy_open_flags[idx] = seen_below_upper
-            if ctx.lower_limit is not None:
-                if px > ctx.lower_limit:
-                    seen_above_lower = True
-                sell_open_flags[idx] = seen_above_lower
-
         prepared_ticks = [
             _PreparedFineTick(
                 tick=t,
                 timestamp_bj=t.timestamp.astimezone(BEIJING),
-                buy_board_open=buy_open_flags[idx],
-                sell_board_open=sell_open_flags[idx],
             )
-            for idx, t in enumerate(regular_raw)
+            for t in regular_raw
         ]
         opening: list[_PreparedFineTick] = []
         closing: list[_PreparedFineTick] = []
@@ -306,7 +278,6 @@ class FineBacktestMatcher:
             missing_reason=None,
             upper_limit=ctx.upper_limit,
             lower_limit=ctx.lower_limit,
-            open_auction_unmatched_shares=ctx.open_auction_unmatched_shares,
             opening_ticks=tuple(opening),
             continuous_by_checkpoint={k: tuple(v) for k, v in continuous_map.items()},
             closing_ticks=tuple(closing),
@@ -440,7 +411,6 @@ class FineBacktestMatcher:
                     tick_entry=tick_entry,
                     upper_limit=book.upper_limit,
                     lower_limit=book.lower_limit,
-                    open_auction_unmatched_shares=book.open_auction_unmatched_shares,
                     tick_unit=tick_unit,
                     config=self._config,
                     mode=mode,
