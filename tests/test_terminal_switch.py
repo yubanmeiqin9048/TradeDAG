@@ -325,8 +325,17 @@ def _make_scripted_terminal_plugin(
         def strategies(self) -> tuple[SourceStrategy, ...]:
             return (SourceStrategy("s1", f"策略-{self._mode}"),)
 
-        def read(self, strategy_id: str, trading_date: date, deadline: datetime, *, observed=(), stop=None):
-            del strategy_id, trading_date, observed, stop
+        def read(
+            self,
+            strategy_id: str,
+            trading_date: date,
+            as_of: datetime,
+            deadline: datetime,
+            *,
+            observed=(),
+            stop=None,
+        ):
+            del strategy_id, trading_date, as_of, observed, stop
             return SourceObservation("complete", members=(Security("SZ", "000001"),), received_at=deadline)
 
     class _TermCap(OfflineTerminal):
@@ -477,6 +486,15 @@ def _make_market_plugin(clock: _SwitchableClock) -> PluginDescriptor:
             return {sec: self.facts(sec, deadline, stop=stop) for sec in securities}
 
         def history(self, security, spec, as_of, deadline, *, stop=None):
+            raise NotImplementedError
+
+        def intraday_bars(self, security, trading_date, deadline, *, stop=None):
+            raise NotImplementedError
+
+        def daily_bars_range(self, security, start_date, end_date, deadline, *, stop=None):
+            raise NotImplementedError
+
+        def capital_changes(self, security, deadline, *, stop=None):
             raise NotImplementedError
 
     class _MktPlugin(Plugin):

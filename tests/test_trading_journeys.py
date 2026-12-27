@@ -21,8 +21,11 @@ from app.host import open_workbench
 from app.plugin_api import (
     FRAMEWORK_VERSION,
     Bar,
+    CapitalChanges,
     ConfigField,
     ConfigValue,
+    HistoricalDailyBars,
+    HistoricalIntraday,
     History,
     InputSpec,
     Plugin,
@@ -174,6 +177,39 @@ class OfflineMarketCapability(MarketCapability):
         )
         return History(security=security, spec=spec, stamp=self._stamp(), bars=bars)
 
+    def intraday_bars(
+        self,
+        security: Security,
+        trading_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> HistoricalIntraday:
+        del deadline, stop
+        return HistoricalIntraday(security, trading_date, self._stamp(), "ohlc", None, None, ())
+
+    def daily_bars_range(
+        self,
+        security: Security,
+        start_date: date,
+        end_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> HistoricalDailyBars:
+        del deadline, stop
+        return HistoricalDailyBars(security, start_date, end_date, self._stamp(), ())
+
+    def capital_changes(
+        self,
+        security: Security,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> CapitalChanges:
+        del deadline, stop
+        return CapitalChanges(security, self._stamp(), ())
+
 
 class Scene:
     def _create_market_capability(self) -> OfflineMarketCapability:
@@ -240,11 +276,13 @@ class Scene:
                 self,
                 strategy_id: str,
                 trading_date: date,
+                as_of: datetime,
                 deadline: datetime,
                 *,
                 observed: tuple[ObservedMember, ...] = (),
                 stop: StopSignal | None = None,
             ) -> SourceObservation:
+                del as_of, stop
                 return scene_ref.source(strategy_id, trading_date, deadline, observed)
 
         class SceneSourcesPlugin(Plugin):

@@ -463,7 +463,8 @@ type PricingSourceKind = Literal["realtime", "frozen"]
 class Pricing:
     """
     委托限价规则。支持对手方、同侧、买卖一至五档、最新价、固定价、有效昨收、开盘价、涨跌停价、字段及公式；
-    支持按金额（元）或比例（如 0.02 表示 +2%）偏移，按目标证券最小报价单位（普通股票 0.01 元、场内 ETF 0.001 元）四舍五入后再校验涨跌停边界。
+    支持按金额（元）或比例（如 0.02 表示 +2%）偏移，按目标证券最小报价单位（普通股票 0.01 元、场内 ETF 0.001 元）四舍五入后再校验涨跌停边界，
+    可选开启超涨跌停边界自动截断至涨停价或跌停价。
     """
 
     mode: Annotated[PricingMode, Field(description="定价方式")]
@@ -484,6 +485,10 @@ class Pricing:
         Decimal,
         Field(description="价格偏移量；none 时为 0，amount 单位元，pct 为比例（须大于 -1）"),
     ] = Decimal(0)
+    clamp_to_limits: Annotated[
+        bool,
+        Field(description="委托限价超出当日涨跌停边界时是否自动截断至涨停价或跌停价；关闭时超界拒绝规划"),
+    ] = False
 
 
 type TradeAction = Literal["buy", "sell", "rebalance"]

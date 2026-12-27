@@ -1,5 +1,5 @@
 """
-选股来源能力 v1 公开契约；插件仅提供策略目录与单次原始观测读取，不持有数据库或共享发布进度。
+选股来源能力 v2 公开契约；插件仅提供策略目录与单次原始观测读取，不持有数据库或共享发布进度。
 """
 
 from __future__ import annotations
@@ -15,17 +15,21 @@ from contracts.sources import ObservedMember
 from .plugin import StopSignal
 
 SOURCES_CAPABILITY_ID = "sources"
-SOURCES_API_VERSION = 1
+SOURCES_API_VERSION = 2
 
 
 @dataclass(frozen=True)
 class SourceStrategy:
     """
     单个选股来源插件声明的一条策略条目；`plugin_id` 由宿主按已校验插件身份统一附加。
+
+    `point_in_time` 表示该策略是否支持按 `trading_date` 与 `as_of` 还原历史当日候选；
+    仅反映当前最新证券目录或板块成分的策略须显式声明 `point_in_time = False`。
     """
 
     strategy_id: str
     name: str
+    point_in_time: bool = True
 
 
 @dataclass(frozen=True)
@@ -54,7 +58,7 @@ class SourceObservation:
 
 class SourcesCapability(ABC):
     """
-    由插件 `Plugin.capability("sources")` 返回的选股来源能力对象契约（v1）。
+    由插件 `Plugin.capability("sources")` 返回的选股来源能力对象契约（v2）。
 
     不负责共享在途读取、快照持久化或插件级资源关闭；资源释放由宿主排空受管包装后调用 `Plugin.close()` 完成。
     """
@@ -68,22 +72,39 @@ class SourcesCapability(ABC):
         """
         ...
 
-    @abstractmethod
-    def read(
+    def read_historical(
         self,
         strategy_id: str,
         trading_date: date,
+        as_of: datetime,
         deadline: datetime,
         *,
         observed: tuple[ObservedMember, ...] = (),
         stop: StopSignal | None = None,
     ) -> SourceObservation:
         """
-        按策略与交易日执行一次外部观测读取，返回当前观测、完整状态与建议下次检查时刻。
+        历史回测和画布回放专用读取入口，含同日回放。默认沿用 read，分批来源可覆写发布门控。
+        """
+        return self.read(strategy_id, trading_date, as_of, deadline, observed=observed, stop=stop)
+
+    @abstractmethod
+    def read(
+        self,
+        strategy_id: str,
+        trading_date: date,
+        as_of: datetime,
+        deadline: datetime,
+        *,
+        observed: tuple[ObservedMember, ...] = (),
+        stop: StopSignal | None = None,
+    ) -> SourceObservation:
+        """
+        按策略、交易日与业务评估时点执行一次外部观测读取，返回当前观测、完整状态与建议下次检查时刻。
 
         :param strategy_id: 本插件内的策略标识。
         :param trading_date: 本次交易日（北京时间自然日）。
-        :param deadline: 宿主允许本次读取的最晚截止时刻。
+        :param as_of: 业务评估时点（带时区北京时间）；用于判断当日发布窗口、截止时刻与下次检查时刻，与真实墙钟超时 `deadline` 解耦。
+        :param deadline: 宿主允许本次读取的最晚墙钟截止时刻。
         :param observed: 宿主已持久化的先前累计观测成员，供插件判断分批发布是否完整。
         :param stop: 可选协作停止信号。
         :return: 明确区分 complete、pending 与 failed 的单次观测结果。

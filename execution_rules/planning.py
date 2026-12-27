@@ -27,7 +27,7 @@ from contracts.common import (
 )
 from contracts.data import MarketData, Quote, SecurityFacts
 from contracts.dry_run import DryRunPreviewSkip
-from contracts.execution import Batch, Intent, Plan, TradingTerminal
+from contracts.execution import Batch, Intent, Plan, PlanningDecision, PlanningStore, TradingTerminal
 from contracts.formulas import ConstantValue
 from contracts.ledger import FeeRule, Ledger, Position, TradingEnvironment, Unit
 from contracts.runtime import ReadTx, UnitOfWork, WriteTx
@@ -38,7 +38,7 @@ from contracts.workflows import (
     TradeRule,
     WorkflowGate,
 )
-from storage.execution import ExecutionStore, PlanningDecision
+from storage.execution import ExecutionStore
 
 from .rules import (
     CENT,
@@ -203,6 +203,11 @@ class Planner:
         clock: Clock,
         *,
         store: ExecutionStore | None = None,
+        planning_store: PlanningStore | None = None,
+        allow_book_approximation: bool = False,
+        on_book_approximation: Callable[[], None] | None = None,
+        allow_optional_limits: bool = False,
+        discrete_backtest: bool = False,
     ) -> None:
         self.uow, self.gate, self.ledger, self.market, self.terminal, self.clock = (
             uow,
@@ -213,6 +218,11 @@ class Planner:
             clock,
         )
         self.store = store or ExecutionStore()
+        self._planning_store: PlanningStore = planning_store if planning_store is not None else self.store
+        self._allow_book_approximation = allow_book_approximation
+        self._on_book_approximation = on_book_approximation
+        self._allow_optional_limits = allow_optional_limits
+        self._discrete_backtest = discrete_backtest
         self._account_plan_lock = Lock()
 
     def _market_inputs(self, security: Security, deadline: datetime) -> tuple[Quote, SecurityFacts]:
@@ -283,7 +293,7 @@ class Planner:
         batch, deadlines, inputs, valuation_quotes = self._prepare_market_inputs(batch, now)
         with self.uow.write() as tx:
             perms = self.gate.require_planning(tx, batch.workflow_id, batch.run_id, self.clock.now())
-            self.store.save_batch(tx, batch)
+            self._planning_store.save_batch(tx, batch)
             sink = _PlanSink(write_tx=tx)
             if not deadlines:
                 self._record_decision(sink, batch, batch.intents, "交易意图已到期")
@@ -341,14 +351,14 @@ class Planner:
         order_by_pos: dict[PositionKey, tuple[str, Side]] = {}
         scope_unsent: dict[tuple[ConflictScope, Security, Side], list[Plan]] = defaultdict(list)
         scope_orders: dict[tuple[ConflictScope, Security, Side], str] = {}
-        for p in self.store.list_unsent_plans(tx):
+        for p in self._planning_store.list_unsent_plans(tx):
             if sink.write_tx is None and p.deadline <= now:
                 continue
-            old_wf = self.store.get_batch(tx, p.batch_id).workflow_id
+            old_wf = self._planning_store.get_batch(tx, p.batch_id).workflow_id
             unsent_by_pos[p.position] = (p, old_wf)
             scope_unsent[scope_of(p.position.unit_id, p.environment), p.position.security, p.side].append(p)
-        for order in self.store.list_unreconciled_orders(tx):
-            p = self.store.get_plan(tx, order.plan_id)
+        for order in self._planning_store.list_unreconciled_orders(tx):
+            p = self._planning_store.get_plan(tx, order.plan_id)
             order_by_pos[p.position] = (order.order_id, p.side)
             scope_orders.setdefault(
                 (scope_of(p.position.unit_id, p.environment), p.position.security, p.side), order.order_id
@@ -480,7 +490,7 @@ class Planner:
                     replaced_plan_ids.add(old_plan.plan_id)
                     if lead.delta_shares == 0 or lead.side is None:
                         if sink.write_tx is not None:
-                            self.store.save_plan(
+                            self._planning_store.save_plan(
                                 sink.write_tx,
                                 replace(
                                     old_plan,
@@ -602,6 +612,8 @@ class Planner:
                         resolved_input_ids=item.pricing_input_ids,
                         resolved_realtime=item.pricing_realtime,
                         resolved_observed_at=item.pricing_observed_at,
+                        allow_book_approximation=self._allow_book_approximation,
+                        allow_optional_limits=self._allow_optional_limits,
                     )
                 except Rejected:
                     continue
@@ -689,6 +701,9 @@ class Planner:
                 resolved_input_ids=intent.pricing_input_ids,
                 resolved_realtime=intent.pricing_realtime,
                 resolved_observed_at=intent.pricing_observed_at,
+                allow_book_approximation=self._allow_book_approximation,
+                on_book_approximation=self._on_book_approximation,
+                allow_optional_limits=self._allow_optional_limits,
             )
 
         val_price = _valuation_price(data[0])
@@ -1099,7 +1114,7 @@ class Planner:
     def _invalidate_replaced_plan(self, sink: _PlanSink, old_plan: Plan | None, reason: str) -> None:
         if old_plan is None or sink.write_tx is None:
             return
-        self.store.save_plan(
+        self._planning_store.save_plan(
             sink.write_tx,
             replace(old_plan, status="invalid", reason=reason, replaced_by_plan_id=None),
         )
@@ -1158,7 +1173,10 @@ class Planner:
                 (
                     (deadline_after(now, batch.plan_seconds), "计划有效期"),
                     (earliest_intent.deadline, earliest_intent.deadline_reason or "实时结果有效期"),
-                    (phase_end(now, main.rule), "当前交易时段截止"),
+                    (
+                        phase_end(now, main.rule, discrete_backtest=self._discrete_backtest),
+                        "当前交易时段截止",
+                    ),
                 ),
                 key=lambda item: item[0],
             )
@@ -1485,7 +1503,7 @@ class Planner:
                 same_day_sellable=(cand.side == "buy" and cand.same_day_sellable),
             )
             if sink.write_tx is not None:
-                self.store.save_plan(sink.write_tx, plan)
+                self._planning_store.save_plan(sink.write_tx, plan)
                 if old_plan is not None:
                     replacement_id = plan.plan_id if plan_status != "preview" else None
                     replace_reason = (
@@ -1493,7 +1511,7 @@ class Planner:
                         if replacement_id is not None
                         else "同来源新目标已生成预览，原计划已失效"
                     )
-                    self.store.save_plan(
+                    self._planning_store.save_plan(
                         sink.write_tx,
                         replace(old_plan, status="invalid", reason=replace_reason, replaced_by_plan_id=replacement_id),
                     )
@@ -1532,7 +1550,7 @@ class Planner:
     ) -> None:
         source_tuple = tuple(sources)
         if sink.write_tx is not None:
-            self.store.insert_decisions(
+            self._planning_store.insert_decisions(
                 sink.write_tx,
                 batch.batch_id,
                 tuple(
@@ -1564,9 +1582,9 @@ class Planner:
                 )
 
     def _expire(self, tx: WriteTx, now: datetime) -> None:
-        for p in self.store.list_unsent_plans(tx):
+        for p in self._planning_store.list_unsent_plans(tx):
             if p.deadline <= now:
-                self.store.save_plan(tx, replace(p, status="invalid", reason=EXPIRED_REASON))
+                self._planning_store.save_plan(tx, replace(p, status="invalid", reason=EXPIRED_REASON))
 
     def invalidate_unsent(
         self,

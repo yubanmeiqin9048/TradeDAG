@@ -1,0 +1,873 @@
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.host import open_workbench
+from app.plugin_api import (
+    FRAMEWORK_VERSION,
+    ConfigField,
+    ConfigValue,
+    Plugin,
+    PluginContext,
+    PluginDescriptor,
+    PluginManifest,
+    Security,
+)
+from app.plugin_api.sources import (
+    SOURCES_API_VERSION,
+    SOURCES_CAPABILITY_ID,
+    ObservedMember,
+    SourceObservation,
+    SourcesCapability,
+    SourceStrategy,
+    StopSignal,
+)
+from app.plugins import ManagedSourceReader, default_capability_registry
+from contracts.sources import EphemeralPublications, Strategy
+from sources.publication import SourcePublicationService
+from sources.service import MultiSourceService, SourcePluginEntry, SourcesRouter
+from storage.database import WorkbenchDatabase
+from storage.settings import Settings
+from tests.memory_uow import MemoryUnitOfWork
+
+BJ = timezone(timedelta(hours=8))
+
+
+class _FixedClock:
+    def __init__(self, now: datetime) -> None:
+        self._now = now
+        self._origin = now
+
+    def now(self) -> datetime:
+        return self._now
+
+    def monotonic(self) -> float:
+        return (self._now - self._origin).total_seconds()
+
+
+def test_sources_v2_contract_version_strategy_point_in_time_and_as_of_forwarding(tmp_path: Path) -> None:
+    assert SOURCES_API_VERSION == 2
+    spec = default_capability_registry().get(SOURCES_CAPABILITY_ID)
+    assert spec is not None
+    assert spec.api_version == 2
+
+    pit_strategy = SourceStrategy("morning_star", "早盘之星")
+    assert pit_strategy.point_in_time is True
+    non_pit_strategy = SourceStrategy("all_a_shares", "全市场目录", point_in_time=False)
+    assert non_pit_strategy.point_in_time is False
+
+    contract_default = Strategy("p1", "morning_star", "早盘之星")
+    assert contract_default.point_in_time is True
+    contract_non_pit = Strategy("p1", "all_a_shares", "全市场目录", point_in_time=False)
+    assert contract_non_pit.point_in_time is False
+
+    recorded_calls: list[tuple[str, date, datetime, datetime, tuple[ObservedMember, ...]]] = []
+
+    class _V2Sources(SourcesCapability):
+        def strategies(self) -> tuple[SourceStrategy, ...]:
+            return (pit_strategy, non_pit_strategy)
+
+        def read(
+            self,
+            strategy_id: str,
+            trading_date: date,
+            as_of: datetime,
+            deadline: datetime,
+            *,
+            observed: tuple[ObservedMember, ...] = (),
+            stop: StopSignal | None = None,
+        ) -> SourceObservation:
+            del stop
+            recorded_calls.append((strategy_id, trading_date, as_of, deadline, observed))
+            return SourceObservation(
+                status="complete",
+                members=(Security("SH", "600000", "浦发银行"),),
+                received_at=as_of,
+            )
+
+    now = datetime(2026, 6, 10, 9, 31, tzinfo=BJ)
+    deadline = now + timedelta(seconds=30)
+    clock = _FixedClock(now)
+    uow = MemoryUnitOfWork()
+    try:
+        managed = ManagedSourceReader(_V2Sources())
+        service = SourcePublicationService(clock, uow, managed, plugin_id="demo_src", context="ctx-v2")
+        multi = MultiSourceService(
+            clock,
+            uow,
+            (SourcePluginEntry("demo_src", "演示来源", managed, "ctx-v2"),),
+            existing_services={"demo_src": service},
+        )
+        router = SourcesRouter(multi)
+        try:
+            catalog = router.strategies()
+            assert [(s.strategy_id, s.point_in_time) for s in catalog] == [
+                ("morning_star", True),
+                ("all_a_shares", False),
+            ]
+            res_live = router.candidates("demo_src", "morning_star", now.date(), deadline)
+            assert res_live.status == "ready"
+            assert recorded_calls[-1][2] == now
+
+            ephemeral = EphemeralPublications()
+            res_trial = router.candidates_ephemeral("demo_src", "all_a_shares", now.date(), deadline, ephemeral)
+            assert res_trial.status == "ready"
+            assert recorded_calls[-1][2] == now
+            assert recorded_calls[-1][3] == deadline
+        finally:
+            router.close()
+    finally:
+        uow.close()
+
+    class _HttpSourcePlugin(Plugin):
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context)
+            self._cap: _V2Sources | None = None
+
+        @classmethod
+        def config_fields(cls) -> tuple[ConfigField, ...]:
+            return ()
+
+        @classmethod
+        def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+            return dict(config)
+
+        def start(self) -> None:
+            self._cap = _V2Sources()
+
+        def capability(self, capability_id: str) -> object | None:
+            return self._cap if capability_id == SOURCES_CAPABILITY_ID else None
+
+        def close(self) -> None:
+            self._cap = None
+
+    descriptor = PluginDescriptor(
+        manifest=PluginManifest(
+            plugin_id="demo_src",
+            name="演示来源",
+            version="2.0.0",
+            framework_version=FRAMEWORK_VERSION,
+            requires_python=">=3.14",
+            capabilities={SOURCES_CAPABILITY_ID: SOURCES_API_VERSION},
+            package_name="tradedag-demo-src",
+            entry_point="demo_src:Plugin",
+        ),
+        plugin_class=_HttpSourcePlugin,
+    )
+    data_dir = tmp_path / "workbench"
+    init_db = replace(WorkbenchDatabase.initialize(data_dir), synchronous="OFF")
+    settings = Settings(init_db)
+    settings.update_multiple_selection(SOURCES_CAPABILITY_ID, lambda _: ("demo_src",))
+    with open_workbench(data_dir, port=9001, clock=clock, plugins=(descriptor,), synchronous="OFF") as wb:
+        client = TestClient(
+            wb,
+            base_url="http://127.0.0.1:9001",
+            client=("127.0.0.1", 3222),
+            headers={"Origin": "http://127.0.0.1:9001"},
+        )
+        resp = client.get("/api/workbench/strategies")
+        assert resp.status_code == 200
+        groups = resp.json()
+        assert len(groups) == 1
+        assert [(s["strategy_id"], s["point_in_time"]) for s in groups[0]["strategies"]] == [
+            ("morning_star", True),
+            ("all_a_shares", False),
+        ]
+
+
+def test_market_v5_historical_models_capability_managed_reader_and_service() -> None:
+    from decimal import Decimal
+
+    from app import plugin_api
+    from app.plugin_api import Problem, Rejected, Stamp
+    from app.plugin_api import market as market_api
+    from app.plugin_api.market import (
+        MARKET_API_VERSION,
+        MARKET_CAPABILITY_ID,
+        CapitalChanges,
+        CorporateAction,
+        HistoricalDailyBar,
+        HistoricalDailyBars,
+        HistoricalDayFacts,
+        HistoricalIntraday,
+        HistoricalMinuteBar,
+        HistoricalMinuteKind,
+        HistoricalTradeKind,
+        HistoricalTrades,
+        HistoricalTradeSide,
+        HistoricalTradeTick,
+        MarketCapability,
+    )
+    from app.plugins import ManagedMarketReader
+    from contracts.data import History, InputSpec, Quote, SecurityFacts
+    from market.service import MarketRouter, MarketService
+
+    assert MARKET_API_VERSION == 5
+    spec = default_capability_registry().get(MARKET_CAPABILITY_ID)
+    assert spec is not None
+    assert spec.api_version == 5
+    assert {"intraday_bars", "daily_bars_range", "capital_changes"} <= set(MarketCapability.__abstractmethods__)
+    assert "historical_trades" not in MarketCapability.__abstractmethods__
+    assert "historical_day_facts" not in MarketCapability.__abstractmethods__
+
+    for symbol in (
+        "HistoricalMinuteKind",
+        "HistoricalMinuteBar",
+        "HistoricalIntraday",
+        "HistoricalTradeKind",
+        "HistoricalTradeSide",
+        "HistoricalTradeTick",
+        "HistoricalTrades",
+        "HistoricalDailyBar",
+        "HistoricalDailyBars",
+        "CorporateAction",
+        "CapitalChanges",
+        "HistoricalDayFacts",
+    ):
+        assert hasattr(market_api, symbol), f"market_api missing {symbol}"
+        assert hasattr(plugin_api, symbol), f"plugin_api missing {symbol}"
+
+    sec = Security("SH", "600000")
+    day = date(2026, 6, 9)
+    now = datetime(2026, 6, 10, 10, 0, tzinfo=BJ)
+    deadline = now + timedelta(seconds=30)
+    raw_stamp = Stamp("raw-id", now, None, day, "raw-src")
+
+    minute_kind: HistoricalMinuteKind = "ohlc"
+    trade_side: HistoricalTradeSide = "buy"
+    trade_kind: HistoricalTradeKind = "opening_match"
+    intraday = HistoricalIntraday(
+        security=sec,
+        trading_date=day,
+        stamp=raw_stamp,
+        series_kind=minute_kind,
+        previous_close=Decimal("10.00"),
+        open_price=Decimal("10.10"),
+        bars=(
+            HistoricalMinuteBar(
+                start=datetime(2026, 6, 9, 9, 30, tzinfo=BJ),
+                end=datetime(2026, 6, 9, 9, 31, tzinfo=BJ),
+                open=Decimal("10.10"),
+                high=Decimal("10.20"),
+                low=Decimal("10.05"),
+                close=Decimal("10.15"),
+                volume_shares=Decimal(12000),
+                amount=Decimal("121500.00"),
+            ),
+        ),
+    )
+    daily = HistoricalDailyBars(
+        security=sec,
+        start_date=date(2026, 6, 1),
+        end_date=day,
+        stamp=raw_stamp,
+        bars=(
+            HistoricalDailyBar(
+                trading_date=day,
+                open=Decimal("10.10"),
+                high=Decimal("10.30"),
+                low=Decimal("10.00"),
+                close=Decimal("10.25"),
+                volume_shares=Decimal(100000),
+                amount=Decimal("1015000.00"),
+            ),
+        ),
+        delisted=False,
+    )
+    changes = CapitalChanges(
+        security=sec,
+        stamp=raw_stamp,
+        actions=(
+            CorporateAction(
+                ex_date=date(2026, 6, 5),
+                cash_dividend_per_10=Decimal("3.00"),
+                bonus_shares_per_10=Decimal("2.00"),
+            ),
+        ),
+    )
+    trades = HistoricalTrades(
+        security=sec,
+        trading_date=day,
+        stamp=raw_stamp,
+        previous_close=Decimal("10.00"),
+        ticks=(
+            HistoricalTradeTick(
+                index=1,
+                timestamp=datetime(2026, 6, 9, 9, 25, tzinfo=BJ),
+                price=Decimal("10.10"),
+                shares=5000,
+                side=trade_side,
+                kind=trade_kind,
+            ),
+        ),
+    )
+    day_facts = HistoricalDayFacts(
+        security=sec,
+        trading_date=day,
+        stamp=raw_stamp,
+        upper_limit=Decimal("11.00"),
+        lower_limit=Decimal("9.00"),
+        total_shares=Decimal(1000000000),
+        circulating_shares=Decimal(800000000),
+        opening_auction_price=Decimal("10.10"),
+        opening_auction_shares=5000,
+        opening_auction_unmatched_shares=200,
+        daily_main_net_inflow=Decimal("500000.00"),
+    )
+
+    class _BaseV5Market(MarketCapability):
+        def quote(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Quote:
+            raise NotImplementedError
+
+        def quote_many(
+            self,
+            securities: tuple[Security, ...],
+            deadline: datetime,
+            *,
+            fields: tuple[str, ...],
+            stop: StopSignal | None = None,
+        ) -> dict[Security, Quote | Problem]:
+            raise NotImplementedError
+
+        def facts(
+            self,
+            security: Security,
+            deadline: datetime,
+            *,
+            financial: bool = False,
+            stop: StopSignal | None = None,
+        ) -> SecurityFacts:
+            raise NotImplementedError
+
+        def facts_many(
+            self,
+            securities: tuple[Security, ...],
+            deadline: datetime,
+            *,
+            fields: tuple[str, ...],
+            stop: StopSignal | None = None,
+        ) -> dict[Security, SecurityFacts | Problem]:
+            raise NotImplementedError
+
+        def history(
+            self,
+            security: Security,
+            spec: InputSpec,
+            as_of: datetime,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> History:
+            raise NotImplementedError
+
+        def intraday_bars(
+            self,
+            security: Security,
+            trading_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> HistoricalIntraday:
+            del security, trading_date, deadline, stop
+            return intraday
+
+        def daily_bars_range(
+            self,
+            security: Security,
+            start_date: date,
+            end_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> HistoricalDailyBars:
+            del security, start_date, end_date, deadline, stop
+            return daily
+
+        def capital_changes(
+            self,
+            security: Security,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> CapitalChanges:
+            del security, deadline, stop
+            return changes
+
+    base_cap = _BaseV5Market()
+    with pytest.raises(Rejected) as missing_trades:
+        base_cap.historical_trades(sec, day, deadline)
+    assert missing_trades.value.problem.code == "missing_input"
+    assert base_cap.historical_day_facts((sec,), day, deadline) == {}
+
+    class _FullV5Market(_BaseV5Market):
+        def historical_trades(
+            self,
+            security: Security,
+            trading_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> HistoricalTrades:
+            del security, trading_date, deadline, stop
+            return trades
+
+        def historical_day_facts(
+            self,
+            securities: tuple[Security, ...],
+            trading_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> dict[Security, HistoricalDayFacts | Problem]:
+            del trading_date, deadline, stop
+            return {sec: day_facts} if sec in securities else {}
+
+    clock = _FixedClock(now)
+    managed = ManagedMarketReader("demo_mkt", _FullV5Market())
+    service = MarketService(clock, managed, source="demo_mkt")
+    router = MarketRouter(service)
+    try:
+        got_intraday = router.intraday_bars(sec, day, deadline)
+        assert got_intraday.stamp.source == "demo_mkt"
+        assert got_intraday.series_kind == "ohlc"
+        assert len(got_intraday.bars) == 1
+
+        got_daily = router.daily_bars_range(sec, date(2026, 6, 1), day, deadline)
+        assert got_daily.stamp.source == "demo_mkt"
+        assert len(got_daily.bars) == 1
+
+        got_changes = router.capital_changes(sec, deadline)
+        assert got_changes.stamp.source == "demo_mkt"
+        assert got_changes.actions[0].cash_dividend_per_10 == Decimal("3.00")
+
+        got_trades = router.historical_trades(sec, day, deadline)
+        assert got_trades.stamp.source == "demo_mkt"
+        assert got_trades.ticks[0].kind == "opening_match"
+
+        got_facts = router.historical_day_facts((sec,), day, deadline)
+        assert sec in got_facts
+        fact_entry = got_facts[sec]
+        assert isinstance(fact_entry, HistoricalDayFacts)
+        assert fact_entry.stamp.source == "demo_mkt"
+        assert fact_entry.upper_limit == Decimal("11.00")
+
+        with pytest.raises(Rejected) as bad_range:
+            router.daily_bars_range(sec, date(2026, 6, 10), date(2026, 6, 1), deadline)
+        assert bad_range.value.problem.code == "invalid"
+    finally:
+        router.close()
+        managed.drain()
+
+    with pytest.raises(Rejected) as closed_err:
+        managed.intraday_bars(sec, day, deadline)
+    assert closed_err.value.problem.code == "read_failed"
+
+
+def _write_pkg_plugin(root: Path, plugin_id: str, capabilities: str, source: str) -> Path:
+    plugin_dir = root / plugin_id
+    pkg_mod = f"pkg_{plugin_id.replace('-', '_')}"
+    pkg_dir = plugin_dir / pkg_mod
+    pkg_dir.mkdir(parents=True, exist_ok=True)
+    (plugin_dir / "pyproject.toml").write_text(
+        "\n".join(
+            [
+                "[project]",
+                f'name = "tradedag-{plugin_id}"',
+                'version = "2.0.0"',
+                'requires-python = ">=3.14"',
+                "",
+                '[project.entry-points."tradedag.plugins"]',
+                f'{plugin_id} = "{pkg_mod}:Plugin"',
+                "",
+                "[tool.tradedag]",
+                f'plugin_id = "{plugin_id}"',
+                f'name = "{plugin_id}"',
+                "framework_version = 2",
+                "",
+                "[tool.tradedag.capabilities]",
+                capabilities,
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    (pkg_dir / "__init__.py").write_text(source, encoding="utf-8")
+    return plugin_dir
+
+
+def test_offline_check_rejects_old_versions_and_mismatched_capability_signatures(tmp_path: Path) -> None:
+    import sys
+
+    from app.plugin_api import check_plugin
+
+    old_src_marker = tmp_path / "old_src_imported.txt"
+    old_src_dir = _write_pkg_plugin(
+        tmp_path,
+        "old_src",
+        "sources = 1",
+        f'from pathlib import Path\nPath({str(old_src_marker)!r}).write_text("imported", encoding="utf-8")\n',
+    )
+    ok_old_src, msg_old_src = check_plugin(old_src_dir)
+    assert ok_old_src is False
+    assert "不兼容" in msg_old_src
+    assert not old_src_marker.exists()
+
+    old_mkt_marker = tmp_path / "old_mkt_imported.txt"
+    old_mkt_dir = _write_pkg_plugin(
+        tmp_path,
+        "old_mkt",
+        "market = 4",
+        f'from pathlib import Path\nPath({str(old_mkt_marker)!r}).write_text("imported", encoding="utf-8")\n',
+    )
+    ok_old_mkt, msg_old_mkt = check_plugin(old_mkt_dir)
+    assert ok_old_mkt is False
+    assert "不兼容" in msg_old_mkt
+    assert not old_mkt_marker.exists()
+
+    bad_src_sig_dir = _write_pkg_plugin(
+        tmp_path,
+        "bad_src_sig",
+        "sources = 2",
+        """from datetime import date, datetime
+from app.plugin_api import ConfigField, ConfigValue, Plugin, StopSignal
+from app.plugin_api.sources import ObservedMember, SourceObservation, SourcesCapability, SourceStrategy
+
+class _OldV1Sources(SourcesCapability):
+    def strategies(self) -> tuple[SourceStrategy, ...]:
+        return (SourceStrategy("s1", "策略一"),)
+
+    def read(
+        self,
+        strategy_id: str,
+        trading_date: date,
+        deadline: datetime,
+        *,
+        observed: tuple[ObservedMember, ...] = (),
+        stop: StopSignal | None = None,
+    ) -> SourceObservation:
+        return SourceObservation("complete")
+
+class Plugin(Plugin):
+    @classmethod
+    def config_fields(cls) -> tuple[ConfigField, ...]:
+        return ()
+
+    @classmethod
+    def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+        return dict(config)
+
+    def start(self) -> None:
+        return None
+
+    def capability(self, capability_id: str) -> object | None:
+        return None
+
+    def close(self) -> None:
+        return None
+""",
+    )
+    ok_bad_src, msg_bad_src = check_plugin(bad_src_sig_dir)
+    assert ok_bad_src is False
+    assert "签名" in msg_bad_src
+    assert not any(name.startswith("_plugin_bad_src_sig_") for name in sys.modules)
+
+    abstract_mkt_dir = _write_pkg_plugin(
+        tmp_path,
+        "abstract_mkt",
+        "market = 5",
+        """from datetime import datetime
+from app.plugin_api import ConfigField, ConfigValue, History, InputSpec, Plugin, Problem, Quote, Security, SecurityFacts, StopSignal
+from app.plugin_api.market import MarketCapability
+
+class _OldV4Market(MarketCapability):
+    def quote(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Quote:
+        raise NotImplementedError
+
+    def quote_many(self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...], stop: StopSignal | None = None) -> dict[Security, Quote | Problem]:
+        raise NotImplementedError
+
+    def facts(self, security: Security, deadline: datetime, *, financial: bool = False, stop: StopSignal | None = None) -> SecurityFacts:
+        raise NotImplementedError
+
+    def facts_many(self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...], stop: StopSignal | None = None) -> dict[Security, SecurityFacts | Problem]:
+        raise NotImplementedError
+
+    def history(self, security: Security, spec: InputSpec, as_of: datetime, deadline: datetime, *, stop: StopSignal | None = None) -> History:
+        raise NotImplementedError
+
+class Plugin(Plugin):
+    @classmethod
+    def config_fields(cls) -> tuple[ConfigField, ...]:
+        return ()
+
+    @classmethod
+    def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+        return dict(config)
+
+    def start(self) -> None:
+        return None
+
+    def capability(self, capability_id: str) -> object | None:
+        return None
+
+    def close(self) -> None:
+        return None
+""",
+    )
+    ok_abs_mkt, msg_abs_mkt = check_plugin(abstract_mkt_dir)
+    assert ok_abs_mkt is False
+    assert "抽象方法" in msg_abs_mkt
+    assert not any(name.startswith("_plugin_abstract_mkt_") for name in sys.modules)
+
+    from app.plugin_api.loading import PluginLoadError, load_plugin_descriptor
+
+    with pytest.raises(PluginLoadError):
+        load_plugin_descriptor(abstract_mkt_dir)
+
+    term_only_dir = _write_pkg_plugin(
+        tmp_path,
+        "custom_term",
+        "terminal = 2",
+        """from app.plugin_api import ConfigField, ConfigValue, Plugin
+from app.plugin_api.terminal import TerminalCapability
+
+class _CustomTerminal(TerminalCapability):
+    @property
+    def account_id(self) -> str:
+        return "DEMO"
+    def account(self):
+        raise NotImplementedError
+    def activity(self):
+        raise NotImplementedError
+    def send(self):
+        raise NotImplementedError
+    def query(self):
+        raise NotImplementedError
+    def cancel(self):
+        raise NotImplementedError
+
+class Plugin(Plugin):
+    @classmethod
+    def config_fields(cls) -> tuple[ConfigField, ...]:
+        return ()
+
+    @classmethod
+    def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+        return dict(config)
+
+    def start(self) -> None:
+        return None
+
+    def capability(self, capability_id: str) -> object | None:
+        return None
+
+    def close(self) -> None:
+        return None
+""",
+    )
+    ok_term, msg_term = check_plugin(term_only_dir)
+    assert ok_term is True, msg_term
+
+    bad_mkt_sig_dir = _write_pkg_plugin(
+        tmp_path,
+        "bad_mkt_sig",
+        "market = 5",
+        """from datetime import date, datetime
+from app.plugin_api import ConfigField, ConfigValue, History, InputSpec, Plugin, Problem, Quote, Security, SecurityFacts, StopSignal
+from app.plugin_api.market import CapitalChanges, HistoricalDailyBars, HistoricalIntraday, MarketCapability
+
+class _BadSigMarket(MarketCapability):
+    def quote(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Quote:
+        raise NotImplementedError
+
+    def quote_many(self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...], stop: StopSignal | None = None) -> dict[Security, Quote | Problem]:
+        raise NotImplementedError
+
+    def facts(self, security: Security, deadline: datetime, *, financial: bool = False, stop: StopSignal | None = None) -> SecurityFacts:
+        raise NotImplementedError
+
+    def facts_many(self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...], stop: StopSignal | None = None) -> dict[Security, SecurityFacts | Problem]:
+        raise NotImplementedError
+
+    def history(self, security: Security, spec: InputSpec, as_of: datetime, deadline: datetime, *, stop: StopSignal | None = None) -> History:
+        raise NotImplementedError
+
+    def intraday_bars(self, security: Security, trading_date: date, deadline: datetime) -> HistoricalIntraday:
+        raise NotImplementedError
+
+    def daily_bars_range(self, security: Security, start_date: date, end_date: date, deadline: datetime, *, stop: StopSignal | None = None) -> HistoricalDailyBars:
+        raise NotImplementedError
+
+    def capital_changes(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> CapitalChanges:
+        raise NotImplementedError
+
+class Plugin(Plugin):
+    @classmethod
+    def config_fields(cls) -> tuple[ConfigField, ...]:
+        return ()
+
+    @classmethod
+    def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+        return dict(config)
+
+    def start(self) -> None:
+        return None
+
+    def capability(self, capability_id: str) -> object | None:
+        return None
+
+    def close(self) -> None:
+        return None
+""",
+    )
+    ok_bad_mkt, msg_bad_mkt = check_plugin(bad_mkt_sig_dir)
+    assert ok_bad_mkt is False
+    assert "签名" in msg_bad_mkt
+
+    repo_root = Path(__file__).resolve().parent.parent
+    ok_demo_src, msg_demo_src = check_plugin(repo_root / "examples" / "source_plugins" / "demo")
+    assert ok_demo_src is True, msg_demo_src
+    assert "sources:v2" in msg_demo_src
+
+    ok_demo_mkt, msg_demo_mkt = check_plugin(repo_root / "examples" / "market_plugins" / "demo")
+    assert ok_demo_mkt is True, msg_demo_mkt
+    assert "market:v5" in msg_demo_mkt
+
+
+def test_plugin_manager_rejects_runtime_capability_with_mismatched_v2_signature(tmp_path: Path) -> None:
+    from app.plugins import PluginManager
+
+    class _LazyBadSourcesPlugin(Plugin):
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context)
+            self._cap: object | None = None
+
+        @classmethod
+        def config_fields(cls) -> tuple[ConfigField, ...]:
+            return ()
+
+        @classmethod
+        def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+            return dict(config)
+
+        def start(self) -> None:
+            def _strategies(_self: object) -> tuple[SourceStrategy, ...]:
+                return (SourceStrategy("s1", "旧策略"),)
+
+            def _legacy_read(
+                _self: object,
+                strategy_id: str,
+                trading_date: date,
+                deadline: datetime,
+                *,
+                observed: tuple[ObservedMember, ...] = (),
+                stop: StopSignal | None = None,
+            ) -> SourceObservation:
+                del strategy_id, trading_date, deadline, observed, stop
+                return SourceObservation("complete")
+
+            legacy_cls = type(
+                "_LegacyV1Sources",
+                (SourcesCapability,),
+                {"strategies": _strategies, "read": _legacy_read},
+            )
+            self._cap = legacy_cls()
+
+        def capability(self, capability_id: str) -> object | None:
+            return self._cap if capability_id == SOURCES_CAPABILITY_ID else None
+
+        def close(self) -> None:
+            self._cap = None
+
+    descriptor = PluginDescriptor(
+        manifest=PluginManifest(
+            plugin_id="lazy_bad_src",
+            name="延迟旧签名来源",
+            version="2.0.0",
+            framework_version=FRAMEWORK_VERSION,
+            requires_python=">=3.14",
+            capabilities={SOURCES_CAPABILITY_ID: SOURCES_API_VERSION},
+            package_name="tradedag-lazy-bad-src",
+            entry_point="lazy_bad_src:Plugin",
+        ),
+        plugin_class=_LazyBadSourcesPlugin,
+    )
+    db = replace(WorkbenchDatabase.initialize(tmp_path / "wb"), synchronous="OFF")
+    settings = Settings(db)
+    settings.update_multiple_selection(SOURCES_CAPABILITY_ID, lambda _: ("lazy_bad_src",))
+    clock = _FixedClock(datetime(2026, 6, 10, 10, 0, tzinfo=BJ))
+    manager = PluginManager(settings, clock, plugins=(descriptor,))
+    try:
+        record = manager.record("lazy_bad_src")
+        assert record is not None
+        assert record.capabilities[SOURCES_CAPABILITY_ID].state == "incompatible"
+        assert manager.multiple_capabilities(SOURCES_CAPABILITY_ID) == {}
+    finally:
+        manager.close()
+
+    from app.plugin_api.terminal import TERMINAL_API_VERSION, TERMINAL_CAPABILITY_ID, TerminalCapability
+
+    def _noop_term(_self: object) -> object:
+        raise NotImplementedError
+
+    custom_term_cls = type(
+        "_CustomRuntimeTerminal",
+        (TerminalCapability,),
+        {
+            "account_id": property(lambda _self: "DEMO"),
+            "account": _noop_term,
+            "activity": _noop_term,
+            "send": _noop_term,
+            "query": _noop_term,
+            "cancel": _noop_term,
+        },
+    )
+
+    class _RuntimeTerminalPlugin(Plugin):
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context)
+            self._cap: object | None = None
+
+        @classmethod
+        def config_fields(cls) -> tuple[ConfigField, ...]:
+            return ()
+
+        @classmethod
+        def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+            return dict(config)
+
+        def start(self) -> None:
+            self._cap = custom_term_cls()
+
+        def capability(self, capability_id: str) -> object | None:
+            return self._cap if capability_id == TERMINAL_CAPABILITY_ID else None
+
+        def close(self) -> None:
+            self._cap = None
+
+    term_descriptor = PluginDescriptor(
+        manifest=PluginManifest(
+            plugin_id="runtime_term",
+            name="终端运行时错误分类保持",
+            version="2.0.0",
+            framework_version=FRAMEWORK_VERSION,
+            requires_python=">=3.14",
+            capabilities={TERMINAL_CAPABILITY_ID: TERMINAL_API_VERSION},
+            package_name="tradedag-runtime-term",
+            entry_point="runtime_term:Plugin",
+        ),
+        plugin_class=_RuntimeTerminalPlugin,
+    )
+    settings.set_single_selection(TERMINAL_CAPABILITY_ID, "runtime_term")
+    term_manager = PluginManager(settings, clock, plugins=(term_descriptor,))
+    try:
+        term_record = term_manager.record("runtime_term")
+        assert term_record is not None
+        assert term_record.capabilities[TERMINAL_CAPABILITY_ID].state == "available"
+    finally:
+        term_manager.close()

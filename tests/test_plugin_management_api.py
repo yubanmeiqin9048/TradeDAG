@@ -122,7 +122,7 @@ def _test_registry() -> CapabilityRegistry:
             CapabilitySpec(
                 capability_id="sources",
                 name="选股来源",
-                api_version=1,
+                api_version=2,
                 selection="multiple",
                 interface=FakeSourcesCap,
                 wrap=lambda _pid, cap, _clock: ManagedCapability(value=cap, drain=lambda: None),
@@ -130,7 +130,7 @@ def _test_registry() -> CapabilityRegistry:
             CapabilitySpec(
                 capability_id="market",
                 name="行情来源",
-                api_version=4,
+                api_version=5,
                 selection="single",
                 interface=FakeMarketCap,
                 wrap=lambda _pid, cap, _clock: ManagedCapability(value=cap, drain=lambda: None),
@@ -179,7 +179,7 @@ class Plugin(BasePlugin):
 """,
         name="全能插件",
         version="2.0.0",
-        capabilities="terminal = 2\nsources = 1\nmarket = 4",
+        capabilities="terminal = 2\nsources = 2\nmarket = 5",
         dependencies='["demo-sdk>=1.0"]',
     )
 
@@ -190,7 +190,7 @@ class Plugin(BasePlugin):
         'raise ModuleNotFoundError("RAW_SECRET_IMPORT_ERR: missing_pkg")\n',
         name="缺依赖插件",
         version="1.0.0",
-        capabilities="market = 4",
+        capabilities="market = 5",
         dependencies='["missing-pkg>=2.0", "extra-lib"]',
     )
 
@@ -202,7 +202,7 @@ class Plugin(BasePlugin):
         name="旧框架插件",
         version="0.5.0",
         framework_version=99,
-        capabilities="sources = 1",
+        capabilities="sources = 2",
         dependencies='["legacy-pkg"]',
     )
 
@@ -239,9 +239,9 @@ class Plugin(BasePlugin):
         assert combo["dependencies"] == ["demo-sdk>=1.0"]
         assert combo["configurable"] is True
         combo_caps = {cap["capability_id"]: cap for cap in combo["capabilities"]}
-        assert combo_caps["sources"]["declared_version"] == 1
+        assert combo_caps["sources"]["declared_version"] == 2
         assert combo_caps["sources"]["state"] == "unselected"
-        assert combo_caps["market"]["declared_version"] == 4
+        assert combo_caps["market"]["declared_version"] == 5
         assert combo_caps["terminal"]["declared_version"] == 2
 
         broken = by_id["broken_dep"]
@@ -334,7 +334,7 @@ def _dual_desc(plugin_cls: type[Plugin] = _DualCapabilityPlugin) -> PluginDescri
         plugin_id="dual",
         name="双能力插件",
         version="1.1.0",
-        capabilities={"sources": 1, "market": 4},
+        capabilities={"sources": 2, "market": 5},
         dependencies=("dual-sdk>=1.0",),
     )
 
@@ -348,7 +348,7 @@ def test_plugin_config_read_validate_save_for_unselected_multi_capability_plugin
         "broken",
         'raise RuntimeError("boom")\n',
         name="损坏插件",
-        capabilities="market = 4",
+        capabilities="market = 5",
     )
 
     with (
@@ -571,7 +571,7 @@ def test_capability_selection_single_and_multiple_restart_and_single_instance(tm
         def close(self) -> None:
             events.append("close:src_only")
 
-    src_only_desc = _desc(SourceOnly, plugin_id="src_only", name="纯选股来源", capabilities={"sources": 1})
+    src_only_desc = _desc(SourceOnly, plugin_id="src_only", name="纯选股来源", capabilities={"sources": 2})
 
     data_dir = tmp_path / "data"
     with (
@@ -864,14 +864,14 @@ def test_status_aggregates_capabilities_and_distinguishes_plugin_available_from_
                     StartFailMarket,
                     plugin_id="bad_market",
                     name="启动失败行情",
-                    capabilities={"market": 4},
+                    capabilities={"market": 5},
                     dependencies=("market-dep>=3.0",),
                 ),
                 _desc(
                     StartFailSource,
                     plugin_id="bad_source",
                     name="启动失败来源",
-                    capabilities={"sources": 1},
+                    capabilities={"sources": 2},
                     dependencies=("src-dep>=1.0",),
                 ),
             ),
@@ -904,7 +904,7 @@ def test_reexported_plugin_import_failure_preserves_dependencies_and_openapi_has
         "reexport_fail",
         "from .impl import CustomPlugin as Plugin\n",
         name="子模块失败插件",
-        capabilities="market = 4",
+        capabilities="market = 5",
         dependencies='["submod-dep>=3.1"]',
         extra_files={"impl.py": 'raise ImportError("PRIVATE_SUBMODULE_TOKEN")\n'},
     )
@@ -1015,7 +1015,7 @@ def test_open_workbench_isolates_corrupt_single_plugin_config_and_allows_api_rep
             clock=FakeClock(),
             plugins=(
                 _dual_desc(),
-                _desc(HealthySource, plugin_id="healthy_src", name="健康来源", capabilities={"sources": 1}),
+                _desc(HealthySource, plugin_id="healthy_src", name="健康来源", capabilities={"sources": 2}),
             ),
             capabilities=_test_registry(),
             synchronous="OFF",
@@ -1085,7 +1085,7 @@ def test_plugins_api_reports_close_failed_when_startup_cleanup_close_fails(tmp_p
             clock=FakeClock(),
             plugins=(
                 _desc(
-                    _StartAndCloseFail, plugin_id="broken_close", name="启动清理失败插件", capabilities={"market": 4}
+                    _StartAndCloseFail, plugin_id="broken_close", name="启动清理失败插件", capabilities={"market": 5}
                 ),
             ),
             capabilities=_test_registry(),
@@ -1155,7 +1155,7 @@ def test_plugins_api_repairing_corrupt_int_bool_and_null_zero_field_config_marks
             clock=FakeClock(),
             plugins=(
                 _dual_desc(),
-                _desc(_ZeroFieldSource, plugin_id="zero_field_src", name="零字段来源插件", capabilities={"sources": 1}),
+                _desc(_ZeroFieldSource, plugin_id="zero_field_src", name="零字段来源插件", capabilities={"sources": 2}),
             ),
             capabilities=_test_registry(),
             synchronous="OFF",

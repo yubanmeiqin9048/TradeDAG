@@ -10,7 +10,7 @@ const CATALOG: SummaryCatalog = {
       plugin_id: "niulai",
       plugin_name: "Niulai",
       available: true,
-      strategies: [{ plugin_id: "niulai", strategy_id: "s1", name: "早盘强势" }],
+      strategies: [{ plugin_id: "niulai", strategy_id: "s1", name: "早盘强势", point_in_time: true }],
     },
   ],
   units: [
@@ -76,7 +76,7 @@ describe("nodeSummary", () => {
       sizing: { mode: "fixed_shares", value: constantOperand(200, "shares"), direction: "both", min_delta_unit: "amount" },
       rule: {
         priority: 0,
-        pricing: { mode: "ask", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0" },
+        pricing: { mode: "ask", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
         confirmation: "manual",
         shortage_policy: "best_effort",
         opening_auction: false,
@@ -101,7 +101,7 @@ describe("nodeSummary", () => {
       sizing: { mode: "fixed_shares", value: constantOperand(300, "shares"), direction: "both", min_delta_unit: "amount" },
       rule: {
         priority: 3,
-        pricing: { mode: "previous_close", rank: null, price: null, value: null, offset_mode: "pct", offset_value: "0.02" },
+        pricing: { mode: "previous_close", rank: null, price: null, value: null, offset_mode: "pct", offset_value: "0.02", clamp_to_limits: true },
         confirmation: "auto",
         shortage_policy: "skip",
         opening_auction: true,
@@ -111,7 +111,7 @@ describe("nodeSummary", () => {
     };
     const advText = nodeSummary(advancedBuy, CATALOG);
     expect(advText).toContain("主仓");
-    expect(advText).toContain("有效昨收 +2%");
+    expect(advText).toContain("有效昨收 +2% 截断");
     expect(advText).toContain("自动提交");
     expect(advText).toContain("优先级 3");
     expect(advText).toContain("不足跳过");
@@ -126,7 +126,7 @@ describe("nodeSummary", () => {
       sizing: { mode: "all", value: null, direction: "both", min_delta_unit: "amount" },
       rule: {
         priority: 2,
-        pricing: { mode: "fixed", rank: null, price: "12.50", value: null, offset_mode: "none", offset_value: "0" },
+        pricing: { mode: "fixed", rank: null, price: "12.50", value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
         confirmation: "auto",
         shortage_policy: "best_effort",
         opening_auction: false,
@@ -150,7 +150,7 @@ describe("nodeSummary", () => {
       sizing: { mode: "target_shares", value: constantOperand(1200, "shares"), direction: "both", min_delta_unit: "amount" },
       rule: {
         priority: 0,
-        pricing: { mode: "counterparty", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0" },
+        pricing: { mode: "counterparty", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
         confirmation: "manual",
         shortage_policy: "best_effort",
         opening_auction: false,
@@ -186,7 +186,7 @@ describe("nodeSummary", () => {
   it("交易节点摘要展示多种资金分配方式、调仓方向/阈值与折叠买入上限", () => {
     const baseRule = {
       priority: 0,
-      pricing: { mode: "ask" as const, rank: 1, price: null, value: null, offset_mode: "none" as const, offset_value: "0" },
+      pricing: { mode: "ask" as const, rank: 1, price: null, value: null, offset_mode: "none" as const, offset_value: "0", clamp_to_limits: false },
       confirmation: "auto" as const,
       shortage_policy: "best_effort" as const,
       opening_auction: false,

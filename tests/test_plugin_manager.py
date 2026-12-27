@@ -740,6 +740,15 @@ def test_default_registry_market_single_selection_and_multi_capability_drain_ord
         ) -> History:
             raise NotImplementedError
 
+        def intraday_bars(self, security, trading_date, deadline, *, stop=None):
+            raise NotImplementedError
+
+        def daily_bars_range(self, security, start_date, end_date, deadline, *, stop=None):
+            raise NotImplementedError
+
+        def capital_changes(self, security, deadline, *, stop=None):
+            raise NotImplementedError
+
     class ComboMarketTerminalPlugin(Plugin):
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context)
@@ -846,11 +855,13 @@ def test_multiple_capabilities_preserves_configured_selection_order() -> None:
             self,
             strategy_id: str,
             trading_date: date,
+            as_of: datetime,
             deadline: datetime,
             *,
             observed: tuple[ObservedMember, ...] = (),
             stop: StopSignal | None = None,
         ) -> SourceObservation:
+            del strategy_id, trading_date, as_of, deadline, observed, stop
             return SourceObservation("complete", members=())
 
     def _make_source_plugin(pid: str) -> PluginDescriptor:
@@ -872,7 +883,7 @@ def test_multiple_capabilities_preserves_configured_selection_order() -> None:
             def close(self) -> None:
                 return None
 
-        return _desc(_SourcePlugin, plugin_id=pid, name=pid, capabilities={"sources": 1})
+        return _desc(_SourcePlugin, plugin_id=pid, name=pid, capabilities={"sources": 2})
 
     plugin_a = _make_source_plugin("a_src")
     plugin_z = _make_source_plugin("z_src")

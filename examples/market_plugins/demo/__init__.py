@@ -1,12 +1,15 @@
 """
-最小离线插件示例（行情来源能力 v4）；不连接外部行情节点，可复制后替换为实际行情接入。
+最小离线插件示例（行情来源能力 v5）；不连接外部行情节点，可复制后替换为实际行情接入。
 """
 
-from datetime import datetime
+from datetime import date, datetime
 
 from app.plugin_api import (
+    CapitalChanges,
     ConfigField,
     ConfigValue,
+    HistoricalDailyBars,
+    HistoricalIntraday,
     History,
     InputSpec,
     PluginContext,
@@ -23,7 +26,7 @@ from app.plugin_api.market import MarketCapability
 
 class _DemoMarket(MarketCapability):
     """
-    只演示行情来源能力 v4 契约；未实现的读取明确抛出 Rejected，避免返回伪造或补零数据。
+    只演示行情来源能力 v5 契约；未实现的读取明确抛出 Rejected，避免返回伪造或补零数据。
     """
 
     def __init__(self, server: str, timeout_seconds: int) -> None:
@@ -137,6 +140,72 @@ class _DemoMarket(MarketCapability):
         del security, spec, as_of, deadline
         self._check_stop(stop)
         raise Rejected(Problem("unsupported", "开发示例尚未实现历史 K 线读取"))
+
+    def intraday_bars(
+        self,
+        security: Security,
+        trading_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> HistoricalIntraday:
+        """
+        读取单日 1 分钟历史分时或 K 线序列；停牌无交易日返回合法空序列。
+
+        :param security: 目标标的范围证券或参考指数身份。
+        :param trading_date: 目标历史交易日（北京时间自然日）。
+        :param deadline: 本次读取的绝对截止时点。
+        :param stop: 可选协作停止信号。
+        :return: 单日历史 1 分钟序列对象。
+        :raises Rejected: 示例尚未接入外部行情，固定抛出 Rejected。
+        """
+        del security, trading_date, deadline
+        self._check_stop(stop)
+        raise Rejected(Problem("unsupported", "开发示例尚未实现单日历史分时读取"))
+
+    def daily_bars_range(
+        self,
+        security: Security,
+        start_date: date,
+        end_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> HistoricalDailyBars:
+        """
+        读取指定日期区间内的不复权历史日线，升序返回。
+
+        :param security: 目标标的范围证券或参考指数身份。
+        :param start_date: 区间起始交易日（含）。
+        :param end_date: 区间结束交易日（含）。
+        :param deadline: 本次读取的绝对截止时点。
+        :param stop: 可选协作停止信号。
+        :return: 不复权历史日线区间对象。
+        :raises Rejected: 示例尚未接入外部行情，固定抛出 Rejected。
+        """
+        del security, start_date, end_date, deadline
+        self._check_stop(stop)
+        raise Rejected(Problem("unsupported", "开发示例尚未实现不复权历史日线区间读取"))
+
+    def capital_changes(
+        self,
+        security: Security,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> CapitalChanges:
+        """
+        读取证券的除权除息与股本变动记录，按生效除权日升序返回。
+
+        :param security: 目标标的范围证券或参考指数身份。
+        :param deadline: 本次读取的绝对截止时点。
+        :param stop: 可选协作停止信号。
+        :return: 除权除息与股本变动记录集合。
+        :raises Rejected: 示例尚未接入外部行情，固定抛出 Rejected。
+        """
+        del security, deadline
+        self._check_stop(stop)
+        raise Rejected(Problem("unsupported", "开发示例尚未实现除权除息与股本变动读取"))
 
 
 class Plugin(BasePlugin):

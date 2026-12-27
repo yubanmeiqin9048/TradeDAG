@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, cast
@@ -95,6 +95,25 @@ class _AuctionUnmatchedCapability(MarketCapability):
         *,
         stop: StopSignal | None = None,
     ):
+        raise NotImplementedError
+
+    def intraday_bars(
+        self, security: Security, trading_date: date, deadline: datetime, *, stop: StopSignal | None = None
+    ):
+        raise NotImplementedError
+
+    def daily_bars_range(
+        self,
+        security: Security,
+        start_date: date,
+        end_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ):
+        raise NotImplementedError
+
+    def capital_changes(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None):
         raise NotImplementedError
 
 

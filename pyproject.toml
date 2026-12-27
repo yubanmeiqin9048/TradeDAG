@@ -27,6 +27,7 @@ include-package-data = false
 where = ["."]
 include = [
   "account", "account.*",
+  "backtest", "backtest.*",
   "contracts", "contracts.*",
   "diagnostics", "diagnostics.*",
   "factors", "factors.*", "market", "market.*",

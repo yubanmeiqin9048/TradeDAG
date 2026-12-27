@@ -1,5 +1,5 @@
 """
-最小离线插件示例（选股来源能力 v1）；不发起网络请求，可复制后替换为实际选股来源接入。
+最小离线插件示例（选股来源能力 v2）；不发起网络请求，可复制后替换为实际选股来源接入。
 """
 
 from datetime import date, datetime
@@ -17,10 +17,12 @@ from app.plugin_api.sources import (
 
 class _DemoSources(SourcesCapability):
     """
-    只演示选股来源能力 v1 契约；未实现的读取明确返回 failed，避免把失败或等待误当成合法空名单。
+    只演示选股来源能力 v2 契约；未实现的读取明确返回 failed，避免把失败或等待误当成合法空名单。
     """
 
-    _STRATEGIES: ClassVar[tuple[SourceStrategy, ...]] = (SourceStrategy("demo_strategy", "示例策略"),)
+    _STRATEGIES: ClassVar[tuple[SourceStrategy, ...]] = (
+        SourceStrategy("demo_strategy", "示例策略", point_in_time=True),
+    )
 
     def __init__(self, endpoint: str, context: PluginContext) -> None:
         self._endpoint = endpoint
@@ -38,22 +40,25 @@ class _DemoSources(SourcesCapability):
         self,
         strategy_id: str,
         trading_date: date,
+        as_of: datetime,
         deadline: datetime,
         *,
         observed: tuple[ObservedMember, ...] = (),
         stop: StopSignal | None = None,
     ) -> SourceObservation:
         """
-        执行一次外部观测读取；真实实现须在网络等待前检查 `stop.is_set()`，并明确区分 complete、pending 与 failed。
+        执行一次外部观测读取；真实实现须依据 `as_of` 判断发布窗口、在网络等待前检查 `stop.is_set()`，
+        并明确区分 complete、pending 与 failed。
 
         :param strategy_id: 本插件内的策略标识。
         :param trading_date: 本次交易日（北京时间自然日）。
-        :param deadline: 宿主允许本次读取的最晚截止时刻。
+        :param as_of: 业务评估时点（带时区北京时间），与真实墙钟截止时间 `deadline` 解耦。
+        :param deadline: 宿主允许本次读取的最晚墙钟截止时刻。
         :param observed: 宿主已累计的先前观测成员，供分批发布判断完整性。
         :param stop: 可选协作停止信号。
         :return: 单次观测结果；示例尚未接入外部服务，固定返回 failed。
         """
-        del trading_date, deadline, observed
+        del trading_date, as_of, deadline, observed
         if stop is not None and stop.is_set():
             return SourceObservation(
                 status="failed",

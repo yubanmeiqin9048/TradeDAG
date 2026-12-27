@@ -169,7 +169,7 @@ def test_load_plugin_manifest_validates_strict_v2_schema_without_importing_code(
         name="Alpha",
         version="2.1.0rc1",
         requires_python=">=3.14,<3.16",
-        capabilities={"terminal": 2, "sources": 1},
+        capabilities={"terminal": 2, "sources": 2},
         dependencies=[
             "pywinauto>=0.6.9,<0.7; sys_platform == 'win32'",
             "numpy>=2,<3",
@@ -192,7 +192,7 @@ def test_load_plugin_manifest_validates_strict_v2_schema_without_importing_code(
     assert manifest.repository_url == "https://github.com/org/alpha.git"
     assert manifest.framework_version == 2
     assert manifest.requires_python == ">=3.14,<3.16"
-    assert dict(manifest.capabilities) == {"terminal": 2, "sources": 1}
+    assert dict(manifest.capabilities) == {"terminal": 2, "sources": 2}
     assert len(manifest.dependencies) == 3
     validate_manifest(manifest, python_version=(3, 14, 10))
     assert not import_marker.exists()
@@ -202,7 +202,7 @@ def test_load_plugin_manifest_validates_strict_v2_schema_without_importing_code(
     with pytest.raises(PluginIncompatibleError):
         validate_manifest(manifest, python_version=(3, 16, 0))
     with pytest.raises(PluginIncompatibleError):
-        validate_manifest(manifest, capability_versions={"terminal": 3, "sources": 1})
+        validate_manifest(manifest, capability_versions={"terminal": 3, "sources": 2})
 
     legacy_dir = tmp_path / "plugins" / "legacy_v1"
     legacy_dir.mkdir(parents=True)
@@ -434,11 +434,11 @@ def test_sources_capability_api_cli_and_default_registry(tmp_path: Path) -> None
     from app.plugins import ManagedSourceReader, default_capability_registry
 
     assert SOURCES_CAPABILITY_ID == "sources"
-    assert SOURCES_API_VERSION == 1
+    assert SOURCES_API_VERSION == 2
 
     spec = default_capability_registry().get("sources")
     assert spec is not None
-    assert spec.api_version == 1
+    assert spec.api_version == 2
     assert spec.selection == "multiple"
     assert spec.interface is SourcesCapability
 
@@ -454,11 +454,13 @@ def test_sources_capability_api_cli_and_default_registry(tmp_path: Path) -> None
             self,
             strategy_id: str,
             trading_date: date,
+            as_of: datetime,
             deadline: datetime,
             *,
             observed: tuple[ObservedMember, ...] = (),
             stop=None,
         ) -> SourceObservation:
+            del as_of
             started.set()
             release.wait(timeout=2.0)
             if stop is not None and stop.is_set():
@@ -469,7 +471,7 @@ def test_sources_capability_api_cli_and_default_registry(tmp_path: Path) -> None
     assert managed.strategies() == (SourceStrategy("s1", "策略一"),)
     now = datetime(2026, 11, 20, 9, 30, tzinfo=UTC)
     result_box: list[SourceObservation] = []
-    worker = Thread(target=lambda: result_box.append(managed.read("s1", now.date(), now)))
+    worker = Thread(target=lambda: result_box.append(managed.read("s1", now.date(), now, now)))
     worker.start()
     assert started.wait(timeout=2.0)
     drained = Event()
@@ -488,7 +490,7 @@ def test_sources_capability_api_cli_and_default_registry(tmp_path: Path) -> None
     assert saw_stop.is_set()
     assert len(result_box) == 1
     with pytest.raises(Rejected) as closed:
-        managed.read("s1", now.date(), now)
+        managed.read("s1", now.date(), now, now)
     assert closed.value.problem.code == "read_failed"
 
     plugin_dir = tmp_path / "plugins" / "demo_src"
@@ -535,7 +537,7 @@ def test_market_capability_exports_and_cli_check(tmp_path: Path) -> None:
     from app.plugin_api.market import StopSignal as MarketStopSignal
 
     assert MARKET_CAPABILITY_ID == "market"
-    assert MARKET_API_VERSION == 4
+    assert MARKET_API_VERSION == 5
     assert callable(MarketCapability.auction)
     assert MarketStopSignal is StopSignal
     assert {
@@ -544,6 +546,9 @@ def test_market_capability_exports_and_cli_check(tmp_path: Path) -> None:
         "facts",
         "facts_many",
         "history",
+        "intraday_bars",
+        "daily_bars_range",
+        "capital_changes",
     } <= set(MarketCapability.__abstractmethods__)
 
     good_dir = tmp_path / "plugins" / "quote_demo"
@@ -625,6 +630,7 @@ def test_host_internal_layers_do_not_depend_on_plugin_api_or_domain_services() -
     }
     domain_packages = (
         "account",
+        "backtest",
         "contracts",
         "execution_rules",
         "factors",

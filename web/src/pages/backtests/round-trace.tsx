@@ -1,0 +1,1343 @@
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import {
+  ChevronLeft,
+  ChevronRight,
+  GitBranch,
+  Lock,
+  Route,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+import { ApiError } from "@/api/client";
+import {
+  backtestRunDetailQueryOptions,
+  backtestRunsQueryOptions,
+  queryKeys,
+} from "@/api/queries";
+import {
+  api,
+  type BacktestReportDetail,
+  type BacktestRoundSummary,
+  type Member,
+  type Subject,
+  type Unit,
+} from "@/api/resources";
+import { SecurityLabel } from "@/components/security-label";
+import { Badge } from "@/components/ui/badge";
+import { Banner, ErrorBanner } from "@/components/ui/banner";
+import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  CANCEL_OUTCOME_LABEL,
+  RULE_EVAL_STATUS_LABEL,
+  TRIGGER_KIND_LABEL,
+  WATCHLIST_OP_LABEL,
+  collectLeafMeasurements,
+  displayNodeName,
+  portDisplayLabel,
+  replayOrderStatusLabel,
+  subjectKey,
+  subjectParts,
+} from "@/lib/backtest-trace";
+import { getNodeTypes } from "@/lib/field-catalog";
+import {
+  beijingDateTime,
+  beijingTime,
+  formatPrice,
+  roundDecimal,
+  shares,
+  shortId,
+  yuan,
+} from "@/lib/format";
+import { ROUTE_INCOMPUTABLE_PORT_ID, blankGraph, type Graph } from "@/lib/graph";
+import {
+  RESULT_STATUS,
+  ROUTE_STOP_REASON,
+  TRADE_ACTION_LABEL,
+  formatValueWithUnit,
+  type Tone,
+} from "@/lib/labels";
+import { nodeSummary, nodeSummaryLines, type SummaryCatalog } from "@/lib/node-summary";
+import { cn } from "@/lib/utils";
+import { Canvas, type CanvasHandle, type Selection } from "@/pages/graph-editor/canvas";
+import {
+  ReplayStockSearchForm,
+  ReplayStockTraceFloatingPanel,
+  buildReplayPathHighlight,
+  buildReplayRunOverlay,
+} from "@/pages/graph-editor/replay-panel";
+
+const ROUNDS_PAGE_LIMIT = 50;
+const ALL_FILTER = "__all__";
+const DEFAULT_SUMMARY_ONLY_NOTICE = "仅保留摘要与交易轮次依据";
+
+function normalizeLockedGraph(raw: unknown): Graph {
+  const g = (raw ?? {}) as Partial<Graph>;
+  return {
+    ...blankGraph(),
+    ...g,
+    nodes: (g.nodes ?? []).map((n) => ({ ...n, name: n.name ?? "" })),
+    edges: g.edges ?? [],
+    annotations: g.annotations ?? [],
+  };
+}
+
+interface DiscoveredEntryOption {
+  entryId: string;
+  entryName: string;
+  workflowId: string;
+  workflowName: string;
+}
+
+export interface BacktestRoundTracePanelProps {
+  detail: BacktestReportDetail;
+  selectedDate?: string | null;
+  onSelectDate?: (next: string | null) => void;
+}
+
+export function BacktestRoundTracePanel({
+  detail,
+  selectedDate,
+  onSelectDate,
+}: BacktestRoundTracePanelProps) {
+  const reportId = detail.summary.report_id;
+  const multiWorkflow = detail.locked_config.workflows.length > 1;
+  const canvasRef = useRef<CanvasHandle>(null);
+
+  const [dateFilter, setDateFilter] = useState<string>(() => selectedDate ?? ALL_FILTER);
+  const [workflowFilter, setWorkflowFilter] = useState<string>(ALL_FILTER);
+  const [entryFilter, setEntryFilter] = useState<string>(ALL_FILTER);
+  const [onlyTradeActions, setOnlyTradeActions] = useState(false);
+  const [offset, setOffset] = useState(0);
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+
+  const [inspectorTab, setInspectorTab] = useState<"nodes" | "round-actions">("nodes");
+  const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null);
+  const [focusedPortId, setFocusedPortId] = useState<string | undefined>(undefined);
+  const [activePortId, setActivePortId] = useState<string>("");
+  const [memberKind, setMemberKind] = useState<"members" | "skipped-members">("members");
+
+  const [stockInput, setStockInput] = useState("");
+  const [stockQuery, setStockQuery] = useState("");
+  const [tracedSubject, setTracedSubject] = useState<Subject | undefined>(undefined);
+
+  const [knownDates, setKnownDates] = useState<string[]>([]);
+  const [knownEntries, setKnownEntries] = useState<DiscoveredEntryOption[]>([]);
+
+  useEffect(() => {
+    setDateFilter(selectedDate ?? ALL_FILTER);
+    setOffset(0);
+  }, [selectedDate]);
+
+  useEffect(() => {
+    setWorkflowFilter(ALL_FILTER);
+    setEntryFilter(ALL_FILTER);
+    setOnlyTradeActions(false);
+    setOffset(0);
+    setSelectedRunId(null);
+    setFocusedNodeId(null);
+    setFocusedPortId(undefined);
+    setStockInput("");
+    setStockQuery("");
+    setTracedSubject(undefined);
+    setKnownDates([]);
+    setKnownEntries([]);
+  }, [reportId]);
+
+  const runsParams = useMemo(
+    () => ({
+      ...(dateFilter !== ALL_FILTER ? { trading_date: dateFilter } : {}),
+      ...(workflowFilter !== ALL_FILTER ? { workflow_id: workflowFilter } : {}),
+      ...(entryFilter !== ALL_FILTER ? { entry_id: entryFilter } : {}),
+      ...(onlyTradeActions ? { has_trade_action: true } : {}),
+      offset,
+      limit: ROUNDS_PAGE_LIMIT,
+    }),
+    [dateFilter, entryFilter, offset, onlyTradeActions, workflowFilter],
+  );
+
+  const runsQuery = useQuery({
+    ...backtestRunsQueryOptions(reportId, runsParams),
+    placeholderData: keepPreviousData,
+  });
+
+  useEffect(() => {
+    const items = runsQuery.data?.items;
+    if (!items || items.length === 0) return;
+    setKnownDates((prev) => {
+      const merged = new Set(prev);
+      for (const r of items) merged.add(r.trading_date);
+      const sorted = [...merged].sort();
+      return sorted.length === prev.length && sorted.every((d, i) => d === prev[i]) ? prev : sorted;
+    });
+    setKnownEntries((prev) => {
+      const byId = new Map(prev.map((e) => [e.entryId, e]));
+      let changed = false;
+      for (const r of items) {
+        if (!byId.has(r.entry_id)) {
+          byId.set(r.entry_id, {
+            entryId: r.entry_id,
+            entryName: r.entry_name,
+            workflowId: r.workflow_id,
+            workflowName: r.workflow_name,
+          });
+          changed = true;
+        }
+      }
+      return changed ? [...byId.values()] : prev;
+    });
+  }, [runsQuery.data?.items]);
+
+  const rounds = runsQuery.data?.items ?? [];
+
+  useEffect(() => {
+    if (rounds.length === 0) {
+      setSelectedRunId(null);
+      return;
+    }
+    if (!selectedRunId || !rounds.some((r) => r.run_id === selectedRunId)) {
+      setSelectedRunId(rounds[0]!.run_id);
+    }
+  }, [rounds, selectedRunId]);
+
+  useEffect(() => {
+    setFocusedNodeId(null);
+    setFocusedPortId(undefined);
+    setActivePortId("");
+    setMemberKind("members");
+    setStockInput("");
+    setStockQuery("");
+    setTracedSubject(undefined);
+  }, [selectedRunId]);
+
+  const runDetailQuery = useQuery(
+    backtestRunDetailQueryOptions(reportId, selectedRunId ?? "", {
+      enabled: Boolean(selectedRunId),
+    }),
+  );
+  const runDetail =
+    selectedRunId && runDetailQuery.data?.run.run_id === selectedRunId
+      ? runDetailQuery.data
+      : undefined;
+  const activeRoundSummary: BacktestRoundSummary | undefined = useMemo(
+    () => rounds.find((r) => r.run_id === selectedRunId),
+    [rounds, selectedRunId],
+  );
+
+  const isDetailAvailable = runDetail?.trace_detail_state === "available";
+
+  const lockedGraph = useMemo(
+    () => (runDetail ? normalizeLockedGraph(runDetail.graph) : blankGraph()),
+    [runDetail],
+  );
+
+  const lockedUnits: Unit[] = useMemo(
+    () =>
+      detail.locked_config.units.map((u) => ({
+        unit_id: u.unit_id,
+        config: {
+          name: u.name,
+          max_holdings: u.max_holdings,
+          max_single_position_pct: u.max_single_position_pct,
+        },
+        archived: false,
+        cash: u.initial_capital,
+        reserved_cash: "0.00",
+        occupied_holding_quota: 0,
+        blockers: [],
+        environment: u.source_environment,
+        fee_rule: u.fee_rule,
+        cycle_id: null,
+        submission_paused: false,
+      })),
+    [detail.locked_config.units],
+  );
+
+  const lockedFormulas = useMemo(() => {
+    const byFormulaId = new Map<string, (typeof detail.locked_config.formula_snapshots)[number]["definition"]>();
+    for (const snap of runDetail?.formula_snapshots ?? []) {
+      byFormulaId.set(snap.definition.formula_id, snap.definition);
+    }
+    for (const snap of detail.locked_config.formula_snapshots) {
+      if (!byFormulaId.has(snap.definition.formula_id)) {
+        byFormulaId.set(snap.definition.formula_id, snap.definition);
+      }
+    }
+    return [...byFormulaId.values()];
+  }, [detail.locked_config.formula_snapshots, runDetail?.formula_snapshots]);
+
+  const lockedCatalog: SummaryCatalog = useMemo(
+    () => ({
+      strategies: [],
+      units: lockedUnits,
+      watchlists: [],
+    }),
+    [lockedUnits],
+  );
+
+  const nodeTypeMap = useMemo(
+    () => new Map(getNodeTypes().map((t) => [t.kind, t.name])),
+    [],
+  );
+  const kindName = useCallback(
+    (kind: string) =>
+      nodeTypeMap.get(kind) ??
+      (kind === "trigger" ? "触发入口" : kind === "trade" ? "交易" : kind),
+    [nodeTypeMap],
+  );
+
+  const summaryOf = useCallback(
+    (id: string) => {
+      const node = lockedGraph.nodes.find((n) => n.node_id === id);
+      return node ? nodeSummary(node.config, lockedCatalog) : "";
+    },
+    [lockedCatalog, lockedGraph.nodes],
+  );
+
+  const summaryLinesOf = useCallback(
+    (id: string) => {
+      const node = lockedGraph.nodes.find((n) => n.node_id === id);
+      return node ? nodeSummaryLines(node.config, lockedCatalog) : { primary: "" };
+    },
+    [lockedCatalog, lockedGraph.nodes],
+  );
+
+  const canvasOverlay = useMemo(
+    () => (runDetail ? buildReplayRunOverlay(lockedGraph, runDetail) : undefined),
+    [lockedGraph, runDetail],
+  );
+
+  const stockTraceQuery = useQuery({
+    queryKey: queryKeys.backtests.stockTrace(reportId, selectedRunId ?? "", stockQuery),
+    queryFn: ({ signal }) =>
+      api.traceBacktestRunStock(reportId, selectedRunId!, stockQuery, signal),
+    enabled: Boolean(selectedRunId && isDetailAvailable && stockQuery),
+  });
+  const activeStockTrace =
+    stockQuery && stockTraceQuery.data?.run_id === selectedRunId
+      ? stockTraceQuery.data
+      : undefined;
+
+  const tracedSubjectKey = tracedSubject ? subjectKey(tracedSubject) : "";
+  const memberTraceQuery = useQuery({
+    queryKey: queryKeys.backtests.memberTrace(reportId, selectedRunId ?? "", tracedSubjectKey),
+    queryFn: ({ signal }) =>
+      api.backtestRunMemberTrace(reportId, selectedRunId!, tracedSubject!, signal),
+    enabled: Boolean(selectedRunId && isDetailAvailable && tracedSubject),
+  });
+  const activeMemberTrace =
+    tracedSubject && memberTraceQuery.data?.run_id === selectedRunId
+      ? memberTraceQuery.data
+      : undefined;
+
+  const pathHighlight = useMemo(
+    () =>
+      isDetailAvailable
+        ? buildReplayPathHighlight(activeStockTrace, activeMemberTrace)
+        : undefined,
+    [activeMemberTrace, activeStockTrace, isDetailAvailable],
+  );
+
+  const activeNodeResult = useMemo(() => {
+    const list = runDetail?.node_results ?? [];
+    if (list.length === 0) return undefined;
+    if (focusedNodeId) {
+      const matched = list.find((r) => r.node_id === focusedNodeId);
+      if (matched) return matched;
+    }
+    return list[0];
+  }, [focusedNodeId, runDetail?.node_results]);
+
+  const activeNode = activeNodeResult
+    ? lockedGraph.nodes.find((n) => n.node_id === activeNodeResult.node_id)
+    : undefined;
+
+  useEffect(() => {
+    if (focusedPortId) {
+      setActivePortId(focusedPortId);
+    } else {
+      setActivePortId("");
+    }
+    setMemberKind("members");
+  }, [activeNodeResult?.node_id, focusedPortId]);
+
+  const resolvedPortId = useMemo(() => {
+    const ports = activeNodeResult?.ports ?? [];
+    if (activePortId && ports.some((p) => p.port_id === activePortId)) return activePortId;
+    return ports[0]?.port_id ?? "out";
+  }, [activeNodeResult, activePortId]);
+
+  const activePortStat = activeNodeResult?.ports.find((p) => p.port_id === resolvedPortId);
+
+  const memberScope = JSON.stringify([reportId, runDetail?.run.run_id, activeNodeResult?.node_id, resolvedPortId, memberKind]);
+  const [memberPage, setMemberPage] = useState({ scope: memberScope, offset: 0 });
+  const memberOffset = memberPage.scope === memberScope ? memberPage.offset : 0;
+  useEffect(() => {
+    setMemberPage({ scope: memberScope, offset: 0 });
+  }, [memberScope]);
+  const memberLimit = 100;
+  const portMembersQuery = useQuery({
+    queryKey: queryKeys.backtests.portMembers(
+      reportId,
+      runDetail?.run.run_id ?? "",
+      activeNodeResult?.node_id ?? "",
+      resolvedPortId,
+      memberKind,
+      memberOffset,
+      memberLimit,
+    ),
+    queryFn: ({ signal }) =>
+      api.backtestRunPortMembers(
+        reportId,
+        runDetail!.run.run_id,
+        activeNodeResult!.node_id,
+        resolvedPortId,
+        memberKind,
+        { offset: memberOffset, limit: memberLimit },
+        signal,
+      ),
+    enabled: Boolean(
+      inspectorTab === "nodes" &&
+        isDetailAvailable &&
+        runDetail &&
+        activeNodeResult &&
+        (activeNodeResult.ports.length > 0 ||
+          activeNodeResult.total > 0 ||
+          activeNodeResult.skipped_total > 0),
+    ),
+  });
+
+  const formulaSnapById = useMemo(() => {
+    const map = new Map<string, (typeof detail.locked_config.formula_snapshots)[number]>();
+    for (const s of detail.locked_config.formula_snapshots) map.set(s.snapshot_id, s);
+    for (const s of runDetail?.formula_snapshots ?? []) map.set(s.snapshot_id, s);
+    return map;
+  }, [detail.locked_config.formula_snapshots, runDetail?.formula_snapshots]);
+
+  const planById = useMemo(
+    () => new Map((runDetail?.plans ?? []).map((p) => [p.plan_id, p])),
+    [runDetail?.plans],
+  );
+
+  const dateSelectOptions = useMemo(() => {
+    const set = new Set<string>(knownDates);
+    for (const pt of detail.portfolio?.equity_curve ?? []) {
+      set.add(pt.trading_date);
+    }
+    if (dateFilter !== ALL_FILTER) set.add(dateFilter);
+    return [...set].sort();
+  }, [dateFilter, detail.portfolio?.equity_curve, knownDates]);
+
+  const dateItemsMap = useMemo(() => {
+    const map: Record<string, string> = { [ALL_FILTER]: "全部交易日" };
+    for (const d of dateSelectOptions) map[d] = d;
+    return map;
+  }, [dateSelectOptions]);
+
+  const workflowItemsMap = useMemo(() => {
+    const map: Record<string, string> = { [ALL_FILTER]: "全部工作流" };
+    for (const wf of detail.locked_config.workflows) {
+      map[wf.workflow_id] = wf.workflow_name;
+    }
+    return map;
+  }, [detail.locked_config.workflows]);
+
+  const filteredEntryOptions = useMemo(
+    () =>
+      knownEntries.filter((e) =>
+        workflowFilter === ALL_FILTER ? true : e.workflowId === workflowFilter,
+      ),
+    [knownEntries, workflowFilter],
+  );
+
+  const entryItemsMap = useMemo(() => {
+    const map: Record<string, string> = { [ALL_FILTER]: "全部触发入口" };
+    for (const e of filteredEntryOptions) {
+      map[e.entryId] = multiWorkflow ? `${e.workflowName} · ${e.entryName}` : e.entryName;
+    }
+    return map;
+  }, [filteredEntryOptions, multiWorkflow]);
+
+  const roundActionCount =
+    (runDetail?.plans.length ?? 0) +
+    (runDetail?.skips.length ?? 0) +
+    (runDetail?.cancels.length ?? 0) +
+    (runDetail?.watchlist_diffs.length ?? 0);
+
+  const canvasSelection: Selection = useMemo(
+    () =>
+      focusedNodeId
+        ? { node: focusedNodeId, ...(focusedPortId ? { portId: focusedPortId } : {}) }
+        : undefined,
+    [focusedNodeId, focusedPortId],
+  );
+
+  const totalRounds = runsQuery.data?.total ?? 0;
+
+  return (
+    <section aria-label="运行轮次追溯视图" className="flex flex-col">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border-soft bg-inset/25 px-4 py-2.5 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="w-36">
+            <Select
+              items={dateItemsMap}
+              value={dateFilter}
+              onValueChange={(next) => {
+                if (!next) return;
+                setDateFilter(next);
+                setOffset(0);
+                onSelectDate?.(next === ALL_FILTER ? null : next);
+              }}
+            >
+              <SelectTrigger size="sm" aria-label="按交易日筛选">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ALL_FILTER}>全部交易日</SelectItem>
+                {dateSelectOptions.map((d) => (
+                  <SelectItem key={d} value={d}>
+                    {d}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="w-44">
+            <Select
+              items={workflowItemsMap}
+              value={workflowFilter}
+              onValueChange={(next) => {
+                if (!next) return;
+                setWorkflowFilter(next);
+                setEntryFilter(ALL_FILTER);
+                setOffset(0);
+              }}
+            >
+              <SelectTrigger size="sm" aria-label="按工作流筛选">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ALL_FILTER}>全部工作流</SelectItem>
+                {detail.locked_config.workflows.map((wf) => (
+                  <SelectItem key={wf.workflow_id} value={wf.workflow_id}>
+                    {wf.workflow_name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="w-48">
+            <Select
+              items={entryItemsMap}
+              value={entryFilter}
+              onValueChange={(next) => {
+                if (!next) return;
+                setEntryFilter(next);
+                setOffset(0);
+              }}
+            >
+              <SelectTrigger size="sm" aria-label="按触发入口筛选">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ALL_FILTER}>全部触发入口</SelectItem>
+                {filteredEntryOptions.map((e) => (
+                  <SelectItem key={e.entryId} value={e.entryId}>
+                    {multiWorkflow ? `${e.workflowName} · ${e.entryName}` : e.entryName}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 text-2xs">
+          <span className="text-muted-foreground">仅看交易/撤单动作轮次</span>
+          <Switch
+            size="sm"
+            aria-label="仅看交易/撤单动作轮次"
+            checked={onlyTradeActions}
+            onCheckedChange={(next) => {
+              setOnlyTradeActions(next);
+              setOffset(0);
+            }}
+          />
+        </div>
+      </div>
+
+      {runsQuery.error && (
+        <div className="p-4">
+          <ErrorBanner error={runsQuery.error} />
+        </div>
+      )}
+
+      <div className="flex min-h-[620px] flex-col lg:flex-row">
+        <div
+          role="region"
+          aria-label="运行轮次列表"
+          className="flex w-full flex-none flex-col border-b border-border-soft bg-inset/25 lg:w-[296px] lg:border-r lg:border-b-0"
+        >
+          <div className="min-h-0 flex-1 divide-y divide-border-soft/75 overflow-y-auto">
+            {runsQuery.isPending && !runsQuery.data ? (
+              <div className="space-y-2 p-3">
+                <Skeleton className="h-14 w-full rounded-lg" />
+                <Skeleton className="h-14 w-full rounded-lg" />
+                <Skeleton className="h-14 w-full rounded-lg" />
+              </div>
+            ) : rounds.length === 0 ? (
+              <EmptyState
+                compact
+                icon={GitBranch}
+                title="当前筛选下无运行轮次"
+                description={
+                  onlyTradeActions
+                    ? "可关闭「仅看交易/撤单动作轮次」或放宽交易日与触发入口筛选"
+                    : "回测任务完成后将按虚拟时间因果顺序记录每次触发轮次"
+                }
+              />
+            ) : (
+              rounds.map((round) => {
+                const active = round.run_id === selectedRunId;
+                return (
+                  <button
+                    key={round.run_id}
+                    type="button"
+                    onClick={() => setSelectedRunId(round.run_id)}
+                    className={cn(
+                      "flex w-full cursor-pointer flex-col gap-1 px-3 py-2.5 text-left text-xs transition-colors",
+                      active
+                        ? "bg-card font-medium text-foreground shadow-control"
+                        : round.has_trade_action
+                          ? "bg-sim-surface/35 hover:bg-card/75"
+                          : "hover:bg-card/65",
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-xs font-semibold text-foreground tabular-nums">
+                        {round.trading_date} {beijingTime(round.virtual_time)}
+                      </span>
+                      <span className="flex items-center gap-1">
+                        <Badge tone="mute">{TRIGGER_KIND_LABEL[round.trigger_kind]}</Badge>
+                        {round.status !== "succeeded" && (
+                          <Badge tone={round.status === "partial" ? "warn" : "fail"}>
+                            {round.status === "partial" ? "部分完成" : "失败"}
+                          </Badge>
+                        )}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1 text-2xs">
+                      {multiWorkflow && (
+                        <span className="rounded bg-inset px-1.5 py-0.5 text-[10.5px] text-body">
+                          {round.workflow_name}
+                        </span>
+                      )}
+                      <span className="truncate text-muted-foreground">{round.entry_name}</span>
+                      {round.plan_count > 0 && (
+                        <Badge tone="ok" className="font-mono tabular-nums">
+                          计划 {round.plan_count}
+                        </Badge>
+                      )}
+                      {round.submitted_order_count > 0 && (
+                        <Badge tone="ok" className="font-mono tabular-nums">
+                          委托 {round.submitted_order_count}
+                        </Badge>
+                      )}
+                      {round.cancel_request_count > 0 && (
+                        <Badge tone="warn" className="font-mono tabular-nums">
+                          撤单 {round.cancel_request_count}
+                        </Badge>
+                      )}
+                      {round.skip_count > 0 && (
+                        <Badge tone="warn" className="font-mono tabular-nums">
+                          跳过 {round.skip_count}
+                        </Badge>
+                      )}
+                      {round.watchlist_change_count > 0 && (
+                        <Badge tone="mute" className="font-mono tabular-nums">
+                          池变 {round.watchlist_change_count}
+                        </Badge>
+                      )}
+                      {round.trace_detail_state === "summary_only" && (
+                        <Badge tone="mute">仅摘要</Badge>
+                      )}
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+
+          {totalRounds > ROUNDS_PAGE_LIMIT && (
+            <div className="flex items-center justify-between gap-2 border-t border-border-soft bg-inset/40 px-3 py-2 text-2xs text-muted-foreground">
+              <span className="font-mono tabular-nums">
+                {offset + 1}–{Math.min(totalRounds, offset + ROUNDS_PAGE_LIMIT)} / {totalRounds}
+              </span>
+              <div className="flex items-center gap-1">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={offset <= 0}
+                  onClick={() => setOffset(Math.max(0, offset - ROUNDS_PAGE_LIMIT))}
+                  className="h-6 px-1.5 text-2xs"
+                >
+                  <ChevronLeft className="size-3" />
+                  上一页
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={offset + ROUNDS_PAGE_LIMIT >= totalRounds}
+                  onClick={() => setOffset(offset + ROUNDS_PAGE_LIMIT)}
+                  className="h-6 px-1.5 text-2xs"
+                >
+                  下一页
+                  <ChevronRight className="size-3" />
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {!selectedRunId ? (
+            <div className="grid flex-1 place-items-center p-6">
+              <EmptyState
+                compact
+                icon={GitBranch}
+                title="请选择左侧触发轮次"
+                description="选择任意历史轮次即可在锁定的原工作流修订只读画布上查看节点出口计数与交易决策依据"
+              />
+            </div>
+          ) : runDetailQuery.isPending && !runDetail ? (
+            <div className="space-y-3 p-4">
+              <Skeleton className="h-8 w-72" />
+              <Skeleton className="h-[360px] w-full rounded-xl" />
+              <Skeleton className="h-40 w-full rounded-xl" />
+            </div>
+          ) : runDetailQuery.error && !runDetail ? (
+            <div className="p-4">
+              <ErrorBanner error={runDetailQuery.error} />
+            </div>
+          ) : runDetail ? (
+            <>
+              <div className="flex flex-none flex-wrap items-center justify-between gap-2 border-b border-border-soft bg-inset/45 px-3.5 py-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1 font-semibold text-foreground">
+                    <Lock aria-hidden className="size-3 text-muted-foreground" />
+                    {runDetail.workflow_name}
+                  </span>
+                  <Badge tone={runDetail.source_kind === "draft" ? "draft" : "mute"} className="font-mono">
+                    {runDetail.source_kind === "draft"
+                      ? "锁定草稿快照"
+                      : `锁定修订 ${shortId(runDetail.revision_id, "r-")}`}
+                  </Badge>
+                  {activeRoundSummary && (
+                    <Badge tone="mute">
+                      {activeRoundSummary.entry_name} ·{" "}
+                      {TRIGGER_KIND_LABEL[runDetail.trigger_kind]}
+                    </Badge>
+                  )}
+                  <span className="font-mono text-2xs text-muted-foreground tabular-nums">
+                    虚拟时刻 {beijingDateTime(runDetail.run.started_at)}
+                  </span>
+                </div>
+
+                {isDetailAvailable ? (
+                  <ReplayStockSearchForm
+                    inputValue={stockInput}
+                    activeQuery={stockQuery}
+                    onInputChange={setStockInput}
+                    onSubmit={(q) => {
+                      setTracedSubject(undefined);
+                      setStockQuery(q);
+                    }}
+                    onClear={() => {
+                      setStockInput("");
+                      setStockQuery("");
+                    }}
+                  />
+                ) : (
+                  <Badge tone="warn">
+                    {runDetail.trace_detail_notice || DEFAULT_SUMMARY_ONLY_NOTICE}
+                  </Badge>
+                )}
+              </div>
+
+              {!isDetailAvailable && (
+                <Banner tone="info" variant="strip" role="status">
+                  <span className="font-medium text-foreground">
+                    {runDetail.trace_detail_notice || DEFAULT_SUMMARY_ONLY_NOTICE}
+                  </span>
+                  <span className="ml-1.5 text-muted-foreground">
+                    —— 该无交易动作轮次未持久化普通逐股中间明细，锁定只读画布与下方节点列表完整展示各节点及出口计数摘要。
+                  </span>
+                </Banner>
+              )}
+
+              <div
+                aria-label="报告锁定只读画布"
+                className="relative h-[380px] w-full flex-none overflow-hidden border-b border-border-soft bg-inset"
+              >
+                <Canvas
+                  ref={canvasRef}
+                  fitKey={`${reportId}:${runDetail.run.run_id}:${runDetail.revision_id}`}
+                  graph={lockedGraph}
+                  kindName={kindName}
+                  summary={summaryOf}
+                  summaryLines={summaryLinesOf}
+                  formulas={lockedFormulas}
+                  editable={false}
+                  autoResolveCollisions
+                  selection={canvasSelection}
+                  overlay={canvasOverlay}
+                  highlight={pathHighlight}
+                  topLeftPanel={
+                    isDetailAvailable && (stockQuery || tracedSubject) ? (
+                      <ReplayStockTraceFloatingPanel
+                        graph={lockedGraph}
+                        kindName={kindName}
+                        units={lockedUnits}
+                        stockQuery={stockQuery}
+                        stockTrace={activeStockTrace}
+                        stockLoading={stockTraceQuery.isLoading}
+                        stockError={
+                          stockTraceQuery.error instanceof ApiError
+                            ? stockTraceQuery.error.problem.message
+                            : null
+                        }
+                        tracedSubject={tracedSubject}
+                        memberTrace={activeMemberTrace}
+                        onJumpNode={(nid, pid) => {
+                          setInspectorTab("nodes");
+                          setFocusedNodeId(nid);
+                          setFocusedPortId(pid);
+                          canvasRef.current?.focusNode(nid);
+                        }}
+                        onClearStockSearch={() => {
+                          setStockInput("");
+                          setStockQuery("");
+                        }}
+                        onClearMemberTrace={() => setTracedSubject(undefined)}
+                      />
+                    ) : undefined
+                  }
+                  onSelect={(next) => {
+                    if (next && "node" in next) {
+                      setFocusedNodeId(next.node);
+                      setFocusedPortId(next.portId);
+                    }
+                  }}
+                />
+              </div>
+
+              <div className="flex min-h-[220px] flex-1 flex-col">
+                <div className="flex flex-none flex-wrap items-center justify-between gap-2 border-b border-border-soft bg-inset/40 px-3.5 py-1.5">
+                  <Tabs
+                    value={inspectorTab}
+                    onValueChange={(v) => setInspectorTab(v as "nodes" | "round-actions")}
+                  >
+                    <TabsList aria-label="轮次明细视图切换" className="h-7 p-0.5">
+                      <TabsTrigger value="nodes" className="h-6 px-2.5 py-0 text-2xs">
+                        本轮节点追溯 ({runDetail.node_results.length})
+                      </TabsTrigger>
+                      <TabsTrigger value="round-actions" className="h-6 px-2.5 py-0 text-2xs">
+                        本轮动作与跳过 ({roundActionCount})
+                      </TabsTrigger>
+                    </TabsList>
+                  </Tabs>
+                </div>
+
+                <div className="min-h-0 flex-1 overflow-y-auto px-3.5 py-2.5 text-xs">
+                  {inspectorTab === "nodes" && (
+                    runDetail.node_results.length === 0 ? (
+                      <p className="py-4 text-2xs text-faint">当前轮次暂无节点执行结果。</p>
+                    ) : (
+                      <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+                        <div className="divide-y divide-border-soft/80 overflow-hidden rounded-lg border border-border-soft bg-inset/40 lg:col-span-5">
+                          {runDetail.node_results.map((nr) => {
+                            const nodeObj = lockedGraph.nodes.find((n) => n.node_id === nr.node_id);
+                            const known = nr.status === "succeeded" || nr.status === "partial";
+                            const isSelected = nr.node_id === activeNodeResult?.node_id;
+                            return (
+                              <button
+                                key={nr.result_id}
+                                type="button"
+                                onClick={() => {
+                                  setFocusedNodeId(nr.node_id);
+                                  setFocusedPortId(undefined);
+                                  canvasRef.current?.focusNode(nr.node_id);
+                                }}
+                                className={cn(
+                                  "flex w-full cursor-pointer items-center justify-between gap-2 px-2.5 py-1.5 text-left transition-colors",
+                                  isSelected
+                                    ? "bg-card font-medium text-foreground shadow-control"
+                                    : "hover:bg-card/65",
+                                )}
+                              >
+                                <span className="truncate font-medium text-foreground">
+                                  {displayNodeName(nodeObj, nr.node_id)}
+                                </span>
+                                <span className="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
+                                  入 {nr.input_total} · 出 {known ? nr.total : "—"} · 跳{" "}
+                                  {nr.skipped_total}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <div className="flex flex-col gap-2 lg:col-span-7">
+                          {activeNodeResult && !isDetailAvailable && (
+                            <div className="space-y-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-2xs font-medium text-foreground">
+                                  {displayNodeName(activeNode, activeNodeResult.node_id)} · 出口计数摘要
+                                </span>
+                                <span className="font-mono text-2xs text-muted-foreground tabular-nums">
+                                  输入 {activeNodeResult.input_total} · 输出 {activeNodeResult.total} · 跳过{" "}
+                                  {activeNodeResult.skipped_total}
+                                </span>
+                              </div>
+
+                              {activeNodeResult.ports.length > 0 ? (
+                                <div className="divide-y divide-border-soft/80 overflow-hidden rounded-lg border border-border-soft bg-inset/30">
+                                  {activeNodeResult.ports.map((p) => {
+                                    const [statusLabel, statusTone] = RESULT_STATUS[p.status] ?? [
+                                      p.status,
+                                      "mute" as Tone,
+                                    ];
+                                    const ratioPct =
+                                      p.hit_ratio != null
+                                        ? `${Math.round(p.hit_ratio * 1000) / 10}%`
+                                        : activeNodeResult.input_total > 0
+                                          ? `${Math.round((p.total / activeNodeResult.input_total) * 1000) / 10}%`
+                                          : null;
+                                    return (
+                                      <div
+                                        key={p.port_id}
+                                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-2xs"
+                                      >
+                                        <div className="flex items-center gap-1.5">
+                                          <span className="font-medium text-foreground">
+                                            {portDisplayLabel(activeNode, p.port_id)}
+                                          </span>
+                                          <Badge
+                                            tone={
+                                              p.port_id === ROUTE_INCOMPUTABLE_PORT_ID && p.total > 0
+                                                ? "warn"
+                                                : statusTone
+                                            }
+                                          >
+                                            {statusLabel}
+                                          </Badge>
+                                        </div>
+                                        <div className="flex items-center gap-3 font-mono text-body tabular-nums">
+                                          <span>交付 {p.total}</span>
+                                          <span>跳过 {p.skipped_total}</span>
+                                          {ratioPct && (
+                                            <span className="text-muted-foreground">命中 {ratioPct}</span>
+                                          )}
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              ) : (
+                                <div className="rounded-lg border border-border-soft bg-inset/30 px-3 py-2.5 text-2xs text-muted-foreground">
+                                  本节点已完成执行（输入 {activeNodeResult.input_total} · 输出{" "}
+                                  {activeNodeResult.total} · 跳过 {activeNodeResult.skipped_total}），
+                                  {runDetail.trace_detail_notice || DEFAULT_SUMMARY_ONLY_NOTICE}。
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {activeNodeResult && isDetailAvailable && (
+                            <>
+                              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                <div className="flex flex-wrap items-center gap-1">
+                                  {activeNodeResult.ports.length > 1 ? (
+                                    activeNodeResult.ports.map((p) => (
+                                      <button
+                                        key={p.port_id}
+                                        type="button"
+                                        onClick={() => {
+                                          setActivePortId(p.port_id);
+                                          setMemberKind("members");
+                                        }}
+                                        className={cn(
+                                          "rounded-md border px-2 py-0.5 text-2xs transition-colors",
+                                          p.port_id === resolvedPortId
+                                            ? "border-border bg-card font-medium text-foreground shadow-control"
+                                            : "border-border-soft bg-inset/50 text-muted-foreground hover:text-foreground",
+                                        )}
+                                      >
+                                        {portDisplayLabel(activeNode, p.port_id)}{" "}
+                                        <span className="font-mono tabular-nums">{p.total}</span>
+                                      </button>
+                                    ))
+                                  ) : (
+                                    <span className="text-2xs font-medium text-foreground">
+                                      {displayNodeName(activeNode, activeNodeResult.node_id)} · 出口明细
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setMemberKind("members")}
+                                    className={cn(
+                                      "rounded px-2 py-0.5 text-2xs transition-colors",
+                                      memberKind === "members"
+                                        ? "bg-card font-medium text-foreground shadow-control"
+                                        : "text-muted-foreground hover:text-foreground",
+                                    )}
+                                  >
+                                    交付{" "}
+                                    {activePortStat ? activePortStat.total : activeNodeResult.total}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setMemberKind("skipped-members")}
+                                    className={cn(
+                                      "rounded px-2 py-0.5 text-2xs transition-colors",
+                                      memberKind === "skipped-members"
+                                        ? "bg-card font-medium text-foreground shadow-control"
+                                        : "text-muted-foreground hover:text-foreground",
+                                    )}
+                                  >
+                                    跳过{" "}
+                                    {activePortStat
+                                      ? activePortStat.skipped_total
+                                      : activeNodeResult.skipped_total}
+                                  </button>
+                                </div>
+                              </div>
+
+                              {activeNodeResult.problem && (
+                                <Banner tone="fail" variant="inline">
+                                  {activeNodeResult.problem.message}
+                                </Banner>
+                              )}
+
+                              {portMembersQuery.isError ? (
+                                <ErrorBanner error={portMembersQuery.error} />
+                              ) : portMembersQuery.isLoading ? (
+                                <Skeleton className="h-20 w-full rounded-lg" />
+                              ) : (portMembersQuery.data?.items.length ?? 0) === 0 ? (
+                                <p className="rounded-lg bg-inset/45 px-3 py-3 text-2xs text-faint">
+                                  当前节点出口无{memberKind === "members" ? "交付" : "跳过"}成员记录。
+                                </p>
+                              ) : (
+                                <ul className="divide-y divide-border-soft/80 overflow-hidden rounded-lg border border-border-soft bg-inset/30">
+                                  {portMembersQuery.data!.items.map((m: Member, idx: number) => {
+                                    const s = subjectParts(m.subject);
+                                    const computedFields = m.computed_fields ?? [];
+                                    const computedNames = new Set(computedFields.map((cf) => cf.name));
+                                    const extraOutputs = Object.entries(m.outputs ?? {}).flatMap(
+                                      ([snapId, dict]) => {
+                                        const snap = formulaSnapById.get(snapId);
+                                        const formulaLabel = snap?.definition.name ?? snapId;
+                                        return Object.entries(dict ?? {})
+                                          .filter(([k]) => !computedNames.has(k))
+                                          .map(([k, val]) => ({
+                                            key: `${snapId}:${k}`,
+                                            name: k ? `${formulaLabel}.${k}` : formulaLabel,
+                                            val,
+                                          }));
+                                      },
+                                    );
+
+                                    return (
+                                      <li
+                                        key={idx}
+                                        className="flex flex-col gap-1 px-2.5 py-2 text-2xs"
+                                      >
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                          <div className="flex min-w-0 items-center gap-1.5">
+                                            <span className="font-medium text-foreground">
+                                              {s.name || s.code}
+                                            </span>
+                                            {s.name && (
+                                              <span className="font-mono text-muted-foreground">
+                                                {s.code}
+                                              </span>
+                                            )}
+                                            {m.rank != null && (
+                                              <Badge tone="ok" className="font-mono tabular-nums">
+                                                第 {m.rank} 名
+                                              </Badge>
+                                            )}
+                                            {m.score != null && (
+                                              <span className="font-mono text-muted-foreground tabular-nums">
+                                                分 {roundDecimal(String(m.score), 2)}
+                                              </span>
+                                            )}
+                                          </div>
+
+                                          <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="ghost"
+                                            className="h-5 px-1.5 text-[10.5px]"
+                                            onClick={() => {
+                                              setStockInput("");
+                                              setStockQuery("");
+                                              setTracedSubject(m.subject);
+                                            }}
+                                          >
+                                            <Route className="size-3" />
+                                            路径高亮
+                                          </Button>
+                                        </div>
+
+                                        {(computedFields.length > 0 || extraOutputs.length > 0) && (
+                                          <div className="flex flex-wrap gap-1">
+                                            {computedFields.map((cf) => (
+                                              <span
+                                                key={`${cf.source_node_id}:${cf.name}`}
+                                                className={cn(
+                                                  "inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10.5px] tabular-nums",
+                                                  cf.value == null
+                                                    ? "bg-warn-surface text-warn-fg"
+                                                    : "bg-card text-body ring-1 ring-border-soft",
+                                                )}
+                                              >
+                                                <span className="font-sans text-muted-foreground">
+                                                  {cf.name}
+                                                </span>
+                                                <span>
+                                                  {cf.value == null
+                                                    ? "不可计算"
+                                                    : formatValueWithUnit(cf.value, cf.unit)}
+                                                </span>
+                                              </span>
+                                            ))}
+                                            {extraOutputs.map((out) => (
+                                              <span
+                                                key={out.key}
+                                                className="inline-flex items-center gap-1 rounded bg-card px-1.5 py-0.5 font-mono text-[10.5px] text-body ring-1 ring-border-soft tabular-nums"
+                                              >
+                                                <span className="font-sans text-muted-foreground">
+                                                  {out.name}
+                                                </span>
+                                                <span>{Number(out.val.toFixed(4))}</span>
+                                              </span>
+                                            ))}
+                                          </div>
+                                        )}
+
+                                        {m.evaluations.length > 0 && (
+                                          <div className="flex flex-wrap items-center gap-1">
+                                            {m.evaluations.map((ev) => {
+                                              const ruleTitle = portDisplayLabel(
+                                                activeNode,
+                                                ev.port_id,
+                                              );
+                                              const statusText =
+                                                ev.hold_reason ||
+                                                (RULE_EVAL_STATUS_LABEL[ev.status] ?? ev.status);
+                                              const measurements = collectLeafMeasurements(
+                                                ev.condition,
+                                              );
+                                              const isWarn =
+                                                ev.status === "not_computable" ||
+                                                (ev.status === "matched" && ev.passed === false);
+                                              return (
+                                                <span
+                                                  key={ev.port_id}
+                                                  className={cn(
+                                                    "inline-flex flex-wrap items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px]",
+                                                    isWarn
+                                                      ? "bg-warn-surface text-warn-fg"
+                                                      : ev.status === "matched"
+                                                        ? "bg-card font-medium text-foreground ring-1 ring-border-soft"
+                                                        : "bg-inset text-faint",
+                                                  )}
+                                                >
+                                                  <span>
+                                                    {ruleTitle} · {statusText}
+                                                  </span>
+                                                  {measurements.length > 0 && (
+                                                    <span className="font-mono text-muted-foreground tabular-nums">
+                                                      （{measurements.join("；")}）
+                                                    </span>
+                                                  )}
+                                                </span>
+                                              );
+                                            })}
+                                            {m.stop_reason && ROUTE_STOP_REASON[m.stop_reason] && (
+                                              <span className="text-[10.5px] text-faint">
+                                                （{ROUTE_STOP_REASON[m.stop_reason]}）
+                                              </span>
+                                            )}
+                                          </div>
+                                        )}
+
+                                        {m.problem?.message && (
+                                          <p className="text-[10.5px] text-warn-fg">
+                                            {m.problem.message}
+                                          </p>
+                                        )}
+                                      </li>
+                                    );
+                                  })}
+                                </ul>
+                              )}
+                              {(memberOffset > 0 || (portMembersQuery.data?.total ?? 0) > memberLimit) && (
+                                <div className="flex items-center justify-between gap-2 text-2xs">
+                                  <Button size="sm" variant="secondary" disabled={memberOffset === 0}
+                                    onClick={() => setMemberPage({ scope: memberScope, offset: memberOffset - memberLimit })}>
+                                    上一页
+                                  </Button>
+                                  {portMembersQuery.data && <span>{memberOffset + 1}–{memberOffset + portMembersQuery.data.items.length} / {portMembersQuery.data.total}</span>}
+                                  <Button size="sm" variant="secondary" disabled={!portMembersQuery.data || memberOffset + memberLimit >= portMembersQuery.data.total}
+                                    onClick={() => setMemberPage({ scope: memberScope, offset: memberOffset + memberLimit })}>
+                                    下一页
+                                  </Button>
+                                </div>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    )
+                  )}
+
+                  {inspectorTab === "round-actions" && (
+                    <div className="flex flex-col gap-2.5">
+                      {runDetail.plans.map((p) => {
+                        const sec = p.position.security;
+                        const linkedOrd = runDetail.orders.find((o) => o.plan_id === p.plan_id);
+                        return (
+                          <div
+                            key={p.plan_id}
+                            className="flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg border border-border-soft bg-inset/40 px-3 py-1.5 text-2xs"
+                          >
+                            <Badge tone="ok">{TRADE_ACTION_LABEL[p.action]}</Badge>
+                            <span className="font-medium text-foreground">
+                              <SecurityLabel security={sec} />
+                            </span>
+                            <span
+                              className={cn(
+                                "font-mono font-medium tabular-nums",
+                                p.side === "buy" ? "text-buy-fg" : "text-sell-fg",
+                              )}
+                            >
+                              {p.side === "buy" ? "买入" : "卖出"} {shares(p.shares)} 股 @{" "}
+                              {formatPrice(p.limit_price, sec)}
+                            </span>
+                            <span className="font-mono text-faint tabular-nums">
+                              预估费 {yuan(p.estimated_fee)} 元
+                            </span>
+                            {linkedOrd && (
+                              <span className="font-mono text-muted-foreground tabular-nums">
+                                {replayOrderStatusLabel(linkedOrd)}（已成{" "}
+                                {shares(linkedOrd.filled_shares)} 股）
+                                {linkedOrd.waiting_reason ? ` · ${linkedOrd.waiting_reason}` : ""}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
+
+                      {runDetail.fills.map((f) => {
+                        const ord = runDetail.orders.find((o) => o.order_id === f.order_id);
+                        const plan = ord ? planById.get(ord.plan_id) : undefined;
+                        const sec = plan?.position.security;
+                        const unitPrice =
+                          f.shares > 0 ? String(Number(f.amount) / f.shares) : null;
+                        return (
+                          <div
+                            key={f.fill_id}
+                            className="flex flex-wrap items-center gap-2 rounded-lg border border-border-soft bg-inset/40 px-3 py-1.5 text-2xs"
+                          >
+                            <Badge tone="ok">成交</Badge>
+                            {sec && (
+                              <span className="font-medium text-foreground">
+                                <SecurityLabel security={sec} />
+                              </span>
+                            )}
+                            <span className="font-mono text-body tabular-nums">
+                              {shares(f.shares)} 股
+                              {unitPrice != null ? ` @ ${formatPrice(unitPrice, sec)}` : ""} · 金额{" "}
+                              {yuan(f.amount)} 元
+                            </span>
+                          </div>
+                        );
+                      })}
+
+                      {runDetail.skips.map((sk) => (
+                        <div
+                          key={sk.intent_id}
+                          className="flex flex-wrap items-center gap-2 rounded-lg border border-warn-border bg-warn-surface/65 px-3 py-1.5 text-2xs"
+                        >
+                          <Badge tone="warn">规划跳过</Badge>
+                          <span className="font-medium text-foreground">
+                            {sk.node_name}（{TRADE_ACTION_LABEL[sk.action]}）
+                          </span>
+                          <span className="text-warn-fg">{sk.reason}</span>
+                        </div>
+                      ))}
+
+                      {runDetail.cancels.map((c) => (
+                        <div
+                          key={c.cancel_id}
+                          className="flex flex-wrap items-center gap-2 rounded-lg border border-border-soft bg-inset/40 px-3 py-1.5 text-2xs"
+                        >
+                          <Badge tone={c.outcome === "confirmed" ? "ok" : "warn"}>
+                            {CANCEL_OUTCOME_LABEL[c.outcome] ?? c.outcome}
+                          </Badge>
+                          <span className="font-medium text-foreground">
+                            <SecurityLabel security={c.security} />
+                          </span>
+                          <span className="font-mono text-muted-foreground tabular-nums">
+                            撤除 {shares(c.cancelled_shares)} 股
+                          </span>
+                          {c.reason && <span className="text-warn-fg">{c.reason}</span>}
+                        </div>
+                      ))}
+
+                      {runDetail.watchlist_diffs.map((d) => (
+                        <div
+                          key={`${d.watchlist_id}-${d.occurred_at}`}
+                          className="flex flex-wrap items-center gap-2 rounded-lg border border-border-soft bg-inset/40 px-3 py-1.5 text-2xs"
+                        >
+                          <span className="font-medium text-foreground">
+                            股票池：{d.watchlist_name}
+                          </span>
+                          <Badge tone="mute">
+                            {WATCHLIST_OP_LABEL[d.operation] ?? d.operation}
+                          </Badge>
+                          <span className="font-mono text-muted-foreground tabular-nums">
+                            +{d.joined.length} / -{d.removed.length} / 更新 {d.updated.length}
+                          </span>
+                        </div>
+                      ))}
+
+                      {roundActionCount === 0 && (
+                        <p className="py-3 text-2xs text-faint">
+                          本轮未产生交易计划、规划跳过、撤单或股票池变更。
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </>
+          ) : null}
+        </div>
+      </div>
+    </section>
+  );
+}

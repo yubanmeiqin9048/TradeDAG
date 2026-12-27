@@ -1,0 +1,1211 @@
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { computeBacktestDateRange } from "@/lib/backtest-trace";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, it, vi } from "vitest";
+
+import {
+  api,
+  type BacktestConfigPreview,
+  type BacktestDailyPosition,
+  type BacktestDividendRecord,
+  type BacktestOrderRecord,
+  type BacktestReportDetail,
+  type BacktestReportSummary,
+  type BacktestScopePerformance,
+  type FeeRule,
+  type FillRecord,
+  type Order,
+  type PendingOverview,
+  type ServiceStatus,
+  type Workflow,
+} from "@/api/resources";
+import { toast } from "@/components/ui/toast";
+import { FakeEventSource } from "@/test/event-source";
+import { renderApp } from "@/test/router";
+import { selectOption } from "@/test/ui";
+
+const NOW = "2026-12-24T07:05:00+00:00";
+
+const HEALTHY_STATUS: ServiceStatus[] = [
+  { service: "sources", state: "available", reason: null, checked_at: NOW, plugin_state: "available" },
+  { service: "market", state: "available", reason: null, checked_at: NOW, plugin_state: "available" },
+  { service: "terminal", state: "available", reason: null, checked_at: NOW, plugin_state: "available" },
+  { service: "calendar", state: "open", reason: null, checked_at: NOW, plugin_state: null },
+  { service: "scheduler", state: "idle", reason: null, checked_at: NOW, plugin_state: null },
+  { service: "reconciliation", state: "available", reason: null, checked_at: NOW, plugin_state: null },
+];
+
+const EMPTY_PENDING: PendingOverview = {
+  pending_plans: [],
+  authorized_plans: [],
+  invalid_plans: [],
+  unknown_orders: [],
+  evidence_orders: [],
+  failed_runs: [],
+  timed_out_runs: [],
+  units: [],
+  workflows: [],
+  environment: null,
+  counts: {
+    pending_plans: 0,
+    authorized_plans: 0,
+    invalid_plans: 0,
+    unknown_orders: 0,
+    evidence_orders: 0,
+    failed_runs: 0,
+    timed_out_runs: 0,
+    units: 0,
+    active_units: 0,
+    active_unit_cash: "0.00",
+    active_cash_units: 0,
+    active_workflows: 0,
+    running_workflows: 0,
+  },
+  refreshed_at: NOW,
+};
+
+function mockBaseShell() {
+  vi.spyOn(api, "status").mockResolvedValue(HEALTHY_STATUS);
+  vi.spyOn(api, "pending").mockResolvedValue(EMPTY_PENDING);
+}
+
+afterEach(() => {
+  cleanup();
+  toast.clear();
+  localStorage.clear();
+  FakeEventSource.instances.length = 0;
+  window.history.replaceState(null, "", "#/");
+  vi.restoreAllMocks();
+});
+
+it("主导航提供独立的「历史回测」路由入口，支持深链直达列表页并展示空状态", async () => {
+  mockBaseShell();
+  const listSpy = vi.spyOn(api, "listBacktests").mockResolvedValue({
+    items: [],
+    total: 0,
+    refreshed_at: NOW,
+  });
+
+  window.history.replaceState(null, "", "#/backtests");
+  renderApp();
+
+  const sidebar = await screen.findByRole("complementary", { name: "主导航侧栏" });
+  const navLink = within(sidebar).getByRole("link", { name: "历史回测" });
+  expect(navLink).toHaveAttribute("href", "/#/backtests");
+  expect(navLink).toHaveAttribute("aria-current", "page");
+
+  expect(await screen.findByRole("heading", { level: 1, name: "历史回测" }, { timeout: 5000 })).toBeInTheDocument();
+  expect(await screen.findByText("尚无历史回测报告", {}, { timeout: 5000 })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /新建回测/ })).toBeInTheDocument();
+  expect(listSpy).toHaveBeenCalled();
+
+  fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+  const quickInput = await screen.findByLabelText("搜索工作流或页面");
+  fireEvent.change(quickInput, { target: { value: "历史回测" } });
+  expect(await screen.findByText(/多工作流回测与绩效报告/)).toBeInTheDocument();
+  fireEvent.keyDown(quickInput, { key: "Escape" });
+});
+
+const DEFAULT_FEE: FeeRule = {
+  commission_rate: "0.00025",
+  minimum_commission: "5",
+  transfer_fee_rate: "0.00001",
+  stamp_tax_rate: "0.0005",
+  etf_commission_rate: "0.00025",
+  etf_minimum_commission: "5",
+};
+
+function makeWorkflow(id: string, name: string, revisionId = `rev-${id}`): Workflow {
+  return {
+    workflow_id: id,
+    name,
+    revision_id: revisionId,
+    paused: false,
+    live_authorized: false,
+    simulated_authorized: false,
+    archived: false,
+    entry_count: 1,
+    live_authorized_entries: 0,
+    simulated_authorized_entries: 0,
+    running_entries: 1,
+    run_state: "running",
+    has_draft: false,
+  };
+}
+
+function makeReportSummary(overrides?: Partial<BacktestReportSummary>): BacktestReportSummary {
+  return {
+    report_id: "bt-1001",
+    name: "双图协同回测 (2026-09-01 ~ 2026-10-30)",
+    notes: "验证股基双单元",
+    origin: "formal",
+    status: "running",
+    created_at: NOW,
+    started_at: NOW,
+    ended_at: null,
+    status_reason: null,
+    error: null,
+    workflows: [
+      { workflow_id: "wf-alpha", workflow_name: "早盘竞价主图", revision_id: "a1b2c3d4e5f6", source_kind: "revision" },
+      { workflow_id: "wf-beta", workflow_name: "午盘止损副图", revision_id: "f6e5d4c3b2a1", source_kind: "revision" },
+    ],
+    units: [
+      {
+        unit_id: "u-live",
+        name: "主攻实盘单元",
+        source_environment: "live",
+        max_holdings: 5,
+        max_single_position_pct: "0.3",
+        initial_capital: "500000.00",
+        fee_rule: DEFAULT_FEE,
+      },
+      {
+        unit_id: "u-sim",
+        name: "对冲虚拟单元",
+        source_environment: "simulated",
+        max_holdings: 10,
+        max_single_position_pct: null,
+        initial_capital: "1000000.00",
+        fee_rule: DEFAULT_FEE,
+      },
+    ],
+    start_date: "2026-09-01",
+    end_date: "2026-10-30",
+    trading_days_count: 38,
+    benchmark_security: { market: "SH", code: "510300", name: "沪深300ETF" },
+    matching: {
+      matching_mode: "fine",
+      fine_fallback: "strict",
+      slippage_mode: "ticks",
+      slippage_value: "0",
+      volume_participation_cap: "0.3",
+    },
+    approximations: {
+      book_pricing: true,
+      static_facts: true,
+      non_pit_sources: true,
+    },
+    retain_all_node_traces: true,
+    progress: {
+      current_trading_date: "2026-09-18",
+      completed_days: 12,
+      total_days: 38,
+      progress_pct: "31.58",
+      run_count: 46,
+      trade_action_run_count: 9,
+      order_count: 11,
+      fill_count: 8,
+    },
+    initial_capital: "1500000.00",
+    ending_equity: null,
+    ending_nav: null,
+    total_return: null,
+    cagr: null,
+    max_drawdown: null,
+    sharpe_ratio: null,
+    excess_return: null,
+    ...overrides,
+  };
+}
+
+it("跨休市日按交易日选区间，月末回退到目标月最后一天", () => {
+  const days = ["2024-09-26", "2024-09-27", "2024-09-30", "2024-10-08", "2024-10-09"];
+  expect(computeBacktestDateRange("5d", days)).toEqual({ startDate: days[0], endDate: days[4] });
+  expect(computeBacktestDateRange("1m", ["2025-03-31"]).startDate).toBe("2025-02-28");
+});
+
+it("新建多工作流多回测单元表单支持前置触发校验、逐单元资金与股/ETF费率覆写、基准与精细模式配置", async () => {
+  const user = userEvent.setup();
+  mockBaseShell();
+  vi.spyOn(api, "listBacktests").mockResolvedValue({
+    items: [],
+    total: 0,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "workflows").mockResolvedValue({
+    items: [
+      makeWorkflow("wf-alpha", "早盘竞价主图", "rev-alpha-1"),
+      makeWorkflow("wf-beta", "午盘止损副图", "rev-beta-2"),
+    ],
+    total: 2,
+    refreshed_at: NOW,
+  });
+
+  const multiPreview: BacktestConfigPreview = {
+    workflows: [
+      {
+        workflow_id: "wf-alpha",
+        workflow_name: "早盘竞价主图",
+        revision_id: "rev-alpha-1",
+        trigger_count: 1,
+        auto_trigger_count: 0,
+        coalesced_triggers: [],
+        non_pit_strategies: ["catalog_demo:all_a_shares"],
+      },
+      {
+        workflow_id: "wf-beta",
+        workflow_name: "午盘止损副图",
+        revision_id: "rev-beta-2",
+        trigger_count: 1,
+        auto_trigger_count: 0,
+        coalesced_triggers: [],
+        non_pit_strategies: [],
+      },
+    ],
+    units: [
+      {
+        unit_id: "u-live",
+        name: "主攻实盘单元",
+        source_environment: "live",
+        max_holdings: 5,
+        max_single_position_pct: "0.3",
+        initial_capital: "200000.00",
+        fee_rule: DEFAULT_FEE,
+      },
+      {
+        unit_id: "u-sim",
+        name: "对冲虚拟单元",
+        source_environment: "simulated",
+        max_holdings: 10,
+        max_single_position_pct: null,
+        initial_capital: "1000000.00",
+        fee_rule: DEFAULT_FEE,
+      },
+    ],
+    manual_entries: [
+      {
+        workflow_id: "wf-beta",
+        workflow_name: "午盘止损副图",
+        entry_id: "node-manual",
+        entry_name: "盘中手动清仓",
+      },
+    ],
+    has_auto_triggers: false,
+    issues: [],
+  };
+
+  const previewSpy = vi.spyOn(api, "previewBacktestConfig").mockResolvedValue(multiPreview);
+  vi.spyOn(api, "recentBacktestTradingDays").mockResolvedValue([
+    "2026-09-24", "2026-09-28", "2026-09-29", "2026-09-30", "2026-10-08",
+    "2026-10-09", "2026-10-12", "2026-10-13", "2026-10-14", "2026-10-15",
+  ]);
+  const createSpy = vi.spyOn(api, "createBacktest").mockResolvedValue(makeReportSummary());
+
+  window.history.replaceState(null, "", "#/backtests");
+  renderApp();
+
+  await user.click(await screen.findByRole("button", { name: /新建回测/ }));
+  expect(await screen.findByText("新建历史回测")).toBeInTheDocument();
+
+  await user.click(await screen.findByRole("checkbox", { name: /早盘竞价主图/ }));
+  await user.click(screen.getByRole("checkbox", { name: /午盘止损副图/ }));
+
+  await waitFor(() => {
+    expect(previewSpy).toHaveBeenLastCalledWith(
+      { workflow_ids: ["wf-alpha", "wf-beta"] },
+      expect.anything(),
+    );
+  });
+
+  expect(await screen.findByText("主攻实盘单元")).toBeInTheDocument();
+  expect(screen.getByText("对冲虚拟单元")).toBeInTheDocument();
+
+  expect(
+    await screen.findByText(/仅包含手动触发入口，请至少为一个手动入口填写每日模拟触发时刻/),
+  ).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "启动回测" })).toBeDisabled();
+
+  const startInput = screen.getByLabelText("回测起始日期");
+  const endInput = screen.getByLabelText("回测结束日期");
+  fireEvent.change(startInput, { target: { value: "2026-11-10" } });
+  fireEvent.change(endInput, { target: { value: "2026-10-30" } });
+  expect(await screen.findByText(/起始日期不能晚于结束日期/)).toBeInTheDocument();
+
+  fireEvent.change(startInput, { target: { value: "2026-09-01" } });
+  fireEvent.change(endInput, { target: { value: "2026-10-30" } });
+
+  const manualInput = screen.getByLabelText("模拟触发时刻 盘中手动清仓");
+  await user.clear(manualInput);
+  await user.type(manualInput, "14:25");
+
+  const liveCapInput = screen.getByLabelText("初始资金 主攻实盘单元");
+  fireEvent.change(liveCapInput, { target: { value: "500000" } });
+
+  await user.click(screen.getByRole("switch", { name: "覆写费率 主攻实盘单元" }));
+  const stockCommInput = screen.getByLabelText("普通股佣金费率 主攻实盘单元");
+  fireEvent.change(stockCommInput, { target: { value: "0.00015" } });
+  const stockMinInput = screen.getByLabelText("普通股最低佣金（元） 主攻实盘单元");
+  fireEvent.change(stockMinInput, { target: { value: "3" } });
+  const stampInput = screen.getByLabelText("普通股印花税率（仅卖出） 主攻实盘单元");
+  fireEvent.change(stampInput, { target: { value: "0.0004" } });
+  const transferInput = screen.getByLabelText("普通股过户费率 主攻实盘单元");
+  fireEvent.change(transferInput, { target: { value: "0.00002" } });
+  const etfCommInput = screen.getByLabelText("ETF 佣金费率 主攻实盘单元");
+  fireEvent.change(etfCommInput, { target: { value: "0.0001" } });
+  const etfMinInput = screen.getByLabelText("ETF 最低佣金（元） 主攻实盘单元");
+  fireEvent.change(etfMinInput, { target: { value: "1" } });
+
+  await selectOption(screen.getByRole("combobox", { name: "对比基准选择" }), /自定义场内 ETF/);
+  const customEtfInput = await screen.findByLabelText("自定义对比基准 ETF 代码");
+  await user.type(customEtfInput, "510300");
+
+  expect(screen.getByLabelText("单边滑点数值")).toHaveValue("1");
+  await user.click(screen.getByRole("button", { name: "精细模式" }));
+  expect(screen.getByLabelText("单边滑点数值")).toHaveValue("0");
+  await user.click(screen.getByRole("button", { name: "严格报错" }));
+
+  const volCapInput = screen.getByLabelText("成交量参与比例上限 (%)");
+  fireEvent.change(volCapInput, { target: { value: "30" } });
+
+  await user.click(screen.getByRole("switch", { name: "静态板块/行业与 ETF 属性近似" }));
+  await user.click(screen.getByRole("switch", { name: "非时点选股目录近似" }));
+  await user.click(screen.getByRole("switch", { name: "保留全量轮次节点追踪明细" }));
+
+  const submitBtn = screen.getByRole("button", { name: "启动回测" });
+  expect(submitBtn).toBeEnabled();
+  await user.click(submitBtn);
+
+  await waitFor(() => {
+    expect(createSpy).toHaveBeenCalledTimes(1);
+  });
+  expect(createSpy).toHaveBeenCalledWith(
+    expect.objectContaining({
+      workflow_ids: ["wf-alpha", "wf-beta"],
+      start_date: "2026-09-01",
+      end_date: "2026-10-30",
+      benchmark: "SH510300",
+      manual_schedules: {
+        "wf-beta:node-manual": ["14:25:00"],
+      },
+      unit_overrides: {
+        "u-live": {
+          initial_capital: "500000",
+          fee_rule: {
+            commission_rate: "0.00015",
+            minimum_commission: "3",
+            transfer_fee_rate: "0.00002",
+            stamp_tax_rate: "0.0004",
+            etf_commission_rate: "0.0001",
+            etf_minimum_commission: "1",
+          },
+        },
+      },
+      matching: {
+        matching_mode: "fine",
+        fine_fallback: "strict",
+        slippage_mode: "ticks",
+        slippage_value: "0",
+        volume_participation_cap: "0.3",
+      },
+      approximations: {
+        book_pricing: true,
+        static_facts: true,
+        non_pit_sources: true,
+      },
+      retain_all_node_traces: true,
+    }),
+  );
+});
+
+it("任务列表实时呈现 SSE 推进进度条与一键取消，并支持状态搜索筛选、重命名备注与二次确认删除", async () => {
+  const user = userEvent.setup();
+  vi.stubGlobal("EventSource", FakeEventSource);
+  mockBaseShell();
+
+  const runningTask = makeReportSummary({
+    report_id: "bt-run-1",
+    name: "早盘竞价动态回测",
+    status: "running",
+    progress: {
+      current_trading_date: "2026-09-18",
+      completed_days: 12,
+      total_days: 38,
+      progress_pct: "31.58",
+      run_count: 46,
+      trade_action_run_count: 9,
+      order_count: 11,
+      fill_count: 8,
+    },
+  });
+  const completedReport = makeReportSummary({
+    report_id: "bt-done-1",
+    name: "年度双因子报告",
+    notes: "基准沪深300",
+    status: "completed",
+    ended_at: NOW,
+    progress: {
+      current_trading_date: "2026-10-30",
+      completed_days: 38,
+      total_days: 38,
+      progress_pct: "100.00",
+      run_count: 152,
+      trade_action_run_count: 28,
+      order_count: 34,
+      fill_count: 31,
+    },
+    initial_capital: "1000000.00",
+    ending_equity: "1184500.00",
+    ending_nav: "1.184500",
+    total_return: "0.1845",
+    cagr: "0.2620",
+    max_drawdown: "0.0640",
+    sharpe_ratio: "1.92",
+    excess_return: "0.1025",
+  });
+  const interruptedReport = makeReportSummary({
+    report_id: "bt-int-1",
+    name: "重启中断记录",
+    status: "interrupted",
+    status_reason: "工作台上次退出时任务未完成，已自动收敛为中断",
+    ended_at: NOW,
+  });
+
+  let currentItems: BacktestReportSummary[] = [runningTask, completedReport, interruptedReport];
+  const listSpy = vi.spyOn(api, "listBacktests").mockImplementation(async (q) => {
+    let filtered = [...currentItems];
+    if (q?.status) filtered = filtered.filter((item) => item.status === q.status);
+    if (q?.query) {
+      const needle = q.query.toLowerCase();
+      filtered = filtered.filter(
+        (item) => item.name.toLowerCase().includes(needle) || item.notes.toLowerCase().includes(needle),
+      );
+    }
+    return {
+      items: filtered,
+      total: filtered.length,
+      refreshed_at: NOW,
+    };
+  });
+
+  const cancelSpy = vi.spyOn(api, "cancelBacktest").mockImplementation(async () => {
+    const cancelled = { ...currentItems[0]!, status: "cancelled" as const, status_reason: "用户手动取消" };
+    currentItems = [cancelled, completedReport, interruptedReport];
+    return cancelled;
+  });
+  const updateSpy = vi.spyOn(api, "updateBacktestReport").mockImplementation(async (_id, body) => {
+    const updated = {
+      ...completedReport,
+      name: body.name ?? completedReport.name,
+      notes: body.notes ?? completedReport.notes,
+    };
+    currentItems = currentItems.map((item) => (item.report_id === "bt-done-1" ? updated : item));
+    return updated;
+  });
+  const deleteSpy = vi.spyOn(api, "deleteBacktestReport").mockImplementation(async (id) => {
+    currentItems = currentItems.filter((item) => item.report_id !== id);
+    return { report_id: id, deleted: true };
+  });
+
+  try {
+    window.history.replaceState(null, "", "#/backtests");
+    renderApp();
+
+    const runningSection = await screen.findByRole("region", { name: "运行中回测任务" });
+    expect(within(runningSection).getByText("早盘竞价动态回测")).toBeInTheDocument();
+    expect(within(runningSection).getByRole("progressbar")).toBeInTheDocument();
+    expect(within(runningSection).getByText(/2026-09-18/)).toBeInTheDocument();
+    expect(within(runningSection).getByText(/12 \/ 38/)).toBeInTheDocument();
+    expect(within(runningSection).getByText(/31\.58%/)).toBeInTheDocument();
+    expect(within(runningSection).getByText(/成交 8 笔/)).toBeInTheDocument();
+
+    act(() => {
+      FakeEventSource.instances[0]?.emit("open");
+    });
+    currentItems = [
+      {
+        ...runningTask,
+        progress: {
+          ...runningTask.progress,
+          current_trading_date: "2026-10-12",
+          completed_days: 25,
+          progress_pct: "65.79",
+          run_count: 94,
+          fill_count: 19,
+        },
+      },
+      completedReport,
+      interruptedReport,
+    ];
+    act(() => {
+      FakeEventSource.instances[0]?.emit("change", JSON.stringify(["backtests"]));
+    });
+
+    expect(await within(runningSection).findByText(/2026-10-12/)).toBeInTheDocument();
+    expect(within(runningSection).getByText(/25 \/ 38/)).toBeInTheDocument();
+    expect(within(runningSection).getByText(/65\.79%/)).toBeInTheDocument();
+    expect(within(runningSection).getByText(/成交 19 笔/)).toBeInTheDocument();
+
+    await user.click(within(runningSection).getByRole("button", { name: "取消回测 早盘竞价动态回测" }));
+    await waitFor(() => {
+      expect(cancelSpy).toHaveBeenCalledWith("bt-run-1");
+    });
+
+    expect(await screen.findByText("+18.45%")).toBeInTheDocument();
+    expect(screen.getByText("-6.40%")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "已完成" }));
+    await waitFor(() => {
+      expect(screen.getByText("年度双因子报告")).toBeInTheDocument();
+      expect(screen.queryByText("重启中断记录")).not.toBeInTheDocument();
+    });
+    await user.click(screen.getByRole("button", { name: "全部状态" }));
+
+    const searchBox = screen.getByLabelText("搜索回测报告");
+    await user.type(searchBox, "双因子");
+    await waitFor(() => {
+      expect(listSpy).toHaveBeenCalledWith(expect.objectContaining({ query: "双因子" }), expect.anything());
+    });
+    expect(screen.getByText("年度双因子报告")).toBeInTheDocument();
+    await user.clear(searchBox);
+    await screen.findByText("重启中断记录");
+
+    await user.click(screen.getByRole("button", { name: "编辑报告 年度双因子报告" }));
+    const renameInput = await screen.findByLabelText("报告名称");
+    await user.clear(renameInput);
+    await user.type(renameInput, "年度双因子精调报告");
+    const notesInput = screen.getByLabelText("报告备注");
+    await user.clear(notesInput);
+    await user.type(notesInput, "已确认无未来函数");
+    await user.click(screen.getByRole("button", { name: "保存修改" }));
+
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledWith("bt-done-1", {
+        name: "年度双因子精调报告",
+        notes: "已确认无未来函数",
+      });
+    });
+
+    await user.click(screen.getByRole("button", { name: "删除报告 重启中断记录" }));
+    expect(await screen.findByText(/确认删除回测报告/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "确认删除" }));
+    await waitFor(() => {
+      expect(deleteSpy).toHaveBeenCalledWith("bt-int-1");
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("link", { name: "重启中断记录" })).not.toBeInTheDocument();
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+function makeReportDetailFixture(benchmarkOverride?: "SZ399006"): BacktestReportDetail {
+  const isChinext = benchmarkOverride === "SZ399006";
+  const benchSec = isChinext
+    ? { market: "SZ" as const, code: "399006", name: "创业板指" }
+    : { market: "SH" as const, code: "000300", name: "沪深300" };
+  const portfolioScope: BacktestScopePerformance = {
+    scope_id: "portfolio",
+    name: "组合汇总",
+    initial_capital: "1500000.00",
+    ending_cash: "984500.00",
+    ending_market_value: "792250.00",
+    ending_equity: "1776750.00",
+    ending_nav: "1.184500",
+    order_count: 34,
+    fill_count: 31,
+    cancelled_order_count: 3,
+    dividend_count: 2,
+    metrics: {
+      total_return: "0.1845",
+      cagr: "0.2620",
+      benchmark_total_return: isChinext ? "0.1200" : "0.0820",
+      excess_return: isChinext ? "0.0645" : "0.1025",
+      max_drawdown: "0.0640",
+      max_drawdown_peak_date: "2026-09-15",
+      max_drawdown_trough_date: "2026-09-28",
+      max_drawdown_recovery_date: "2026-10-16",
+      sharpe_ratio: "1.92",
+      calmar_ratio: "4.09",
+      daily_win_rate: "0.5789",
+      active_trading_days: 38,
+      positive_trading_days: 22,
+      trade_win_rate: "0.6250",
+      profit_loss_ratio: "2.15",
+      closed_trade_count: 16,
+      win_trade_count: 10,
+      loss_trade_count: 6,
+      annualized_turnover: "3.40",
+      total_fees: "1245.60",
+      commission_fees: "680.20",
+      stamp_tax_fees: "520.00",
+      transfer_fees: "45.40",
+      total_cash_dividend: "1800.00",
+    },
+    equity_curve: [
+      {
+        trading_date: "2026-09-01",
+        cash: "1500000.00",
+        market_value: "0.00",
+        total_equity: "1500000.00",
+        nav: "1.000000",
+        benchmark_nav: "1.000000",
+        drawdown: "0.000000",
+        drawdown_pct: "0.00",
+        daily_pnl: "0.00",
+        daily_return_pct: "0.00",
+        holding_count: 0,
+        order_count: 1,
+        fill_count: 1,
+        turnover_amount: "100000.00",
+        fee_amount: "26.00",
+      },
+      {
+        trading_date: "2026-09-28",
+        cash: "900000.00",
+        market_value: "650000.00",
+        total_equity: "1550000.00",
+        nav: "1.033333",
+        benchmark_nav: isChinext ? "1.045000" : "1.021000",
+        drawdown: "-0.064000",
+        drawdown_pct: "-6.40",
+        daily_pnl: "-32000.00",
+        daily_return_pct: "-2.02",
+        holding_count: 2,
+        order_count: 2,
+        fill_count: 2,
+        turnover_amount: "210000.00",
+        fee_amount: "125.00",
+      },
+      {
+        trading_date: "2026-10-30",
+        cash: "984500.00",
+        market_value: "792250.00",
+        total_equity: "1776750.00",
+        nav: "1.184500",
+        benchmark_nav: isChinext ? "1.120000" : "1.082000",
+        drawdown: "0.000000",
+        drawdown_pct: "0.00",
+        daily_pnl: "28500.00",
+        daily_return_pct: "1.63",
+        holding_count: 2,
+        order_count: 1,
+        fill_count: 1,
+        turnover_amount: "150000.00",
+        fee_amount: "88.00",
+      },
+    ],
+    unit_config: null,
+    holdings: [],
+    unsettled_holdings: [],
+  };
+
+  const liveUnitScope: BacktestScopePerformance = {
+    scope_id: "u-live",
+    name: "主攻实盘单元",
+    initial_capital: "500000.00",
+    ending_cash: "320500.00",
+    ending_market_value: "300000.00",
+    ending_equity: "620500.00",
+    ending_nav: "1.241000",
+    order_count: 14,
+    fill_count: 13,
+    cancelled_order_count: 1,
+    dividend_count: 1,
+    metrics: {
+      total_return: "0.2410",
+      cagr: "0.3512",
+      benchmark_total_return: isChinext ? "0.1200" : "0.0820",
+      excess_return: isChinext ? "0.1210" : "0.1590",
+      max_drawdown: "0.0415",
+      max_drawdown_peak_date: "2026-09-16",
+      max_drawdown_trough_date: "2026-09-25",
+      max_drawdown_recovery_date: null,
+      sharpe_ratio: "2.38",
+      calmar_ratio: "8.46",
+      daily_win_rate: "0.6316",
+      active_trading_days: 38,
+      positive_trading_days: 24,
+      trade_win_rate: "0.7500",
+      profit_loss_ratio: "2.80",
+      closed_trade_count: 8,
+      win_trade_count: 6,
+      loss_trade_count: 2,
+      annualized_turnover: "4.12",
+      total_fees: "410.50",
+      commission_fees: "220.50",
+      stamp_tax_fees: "175.00",
+      transfer_fees: "15.00",
+      total_cash_dividend: "800.00",
+    },
+    equity_curve: [
+      {
+        trading_date: "2026-09-01",
+        cash: "500000.00",
+        market_value: "0.00",
+        total_equity: "500000.00",
+        nav: "1.000000",
+        benchmark_nav: "1.000000",
+        drawdown: "0.000000",
+        drawdown_pct: "0.00",
+        daily_pnl: "0.00",
+        daily_return_pct: "0.00",
+        holding_count: 0,
+        order_count: 1,
+        fill_count: 1,
+        turnover_amount: "80000.00",
+        fee_amount: "20.00",
+      },
+      {
+        trading_date: "2026-10-30",
+        cash: "320500.00",
+        market_value: "300000.00",
+        total_equity: "620500.00",
+        nav: "1.241000",
+        benchmark_nav: isChinext ? "1.120000" : "1.082000",
+        drawdown: "-0.015000",
+        drawdown_pct: "-1.50",
+        daily_pnl: "12000.00",
+        daily_return_pct: "1.97",
+        holding_count: 1,
+        order_count: 1,
+        fill_count: 1,
+        turnover_amount: "90000.00",
+        fee_amount: "32.00",
+      },
+    ],
+    unit_config: {
+      unit_id: "u-live",
+      name: "主攻实盘单元",
+      source_environment: "live",
+      max_holdings: 5,
+      max_single_position_pct: "0.3",
+      initial_capital: "500000.00",
+      fee_rule: DEFAULT_FEE,
+    },
+    holdings: [],
+    unsettled_holdings: [],
+  };
+
+  const summary = makeReportSummary({
+    report_id: "bt-detail-1",
+    name: "双图精调正式报告",
+    notes: "包含近似降级与停牌警示样本",
+    status: "completed",
+    ended_at: NOW,
+    benchmark_security: { market: "SH", code: "000300", name: "沪深300" },
+    matching: {
+      matching_mode: "fine",
+      fine_fallback: "downgrade",
+      slippage_mode: "ticks",
+      slippage_value: "0",
+      volume_participation_cap: "0.25",
+    },
+    ending_equity: "1776750.00",
+    ending_nav: "1.184500",
+    total_return: "0.1845",
+    cagr: "0.2620",
+    max_drawdown: "0.0640",
+    sharpe_ratio: "1.92",
+    excess_return: "0.1025",
+  });
+
+  return {
+    summary,
+    locked_config: {
+      workflows: summary.workflows,
+      formula_snapshots: [],
+      units: summary.units,
+      manual_schedules: {},
+      matching: summary.matching,
+      approximations: summary.approximations,
+      benchmark_security: { market: "SH", code: "000300", name: "沪深300" },
+      retain_all_node_traces: true,
+    },
+    benchmark_security: benchSec,
+    benchmark_available: true,
+    ledger_totals: {
+      orders: 2,
+      fills: 2,
+      cancels: 0,
+      dividends: 1,
+      daily_positions: 2,
+      runs: 38,
+      trade_action_runs: 6,
+    },
+    assumptions: {
+      approximations: {
+        book_pricing: true,
+        static_facts: true,
+        non_pit_sources: true,
+      },
+      used_approximations: ["book_pricing", "static_facts", "non_pit_sources"],
+      book_pricing_count: 14,
+      static_facts_count: 5,
+      unknown_listing_count: 0,
+      non_pit_sources_count: 2,
+      coalesced_triggers: [
+        {
+          workflow_id: "wf-alpha",
+          node_id: "trig-fast",
+          entry_name: "高频轮询入口",
+          original_seconds: 15,
+          coalesced_seconds: 60,
+        },
+      ],
+      tick_series_days: ["2026-09-01", "2026-09-02"],
+      fine_degraded_order_count: 3,
+      fine_degradations: [
+        {
+          security: { market: "SZ", code: "000001", name: "平安银行" },
+          trading_date: "2026-09-12",
+          order_count: 3,
+          reason: "远期缺少历史分笔成交明细",
+        },
+      ],
+      unsettled_holdings: [
+        {
+          unit_id: "u-live",
+          security: { market: "SZ", code: "000506", name: "中润资源" },
+          shares: 2000,
+          status: "suspended",
+          last_valuation_price: "4.5",
+          market_value: "9000.00",
+          last_price_date: "2026-10-20",
+          reason: "期末处于停牌状态无法卖出",
+        },
+        {
+          unit_id: "u-sim",
+          security: { market: "SH", code: "510300", name: "沪深300ETF" },
+          shares: 5000,
+          status: "no_subsequent_data",
+          last_valuation_price: "3.845",
+          market_value: "19225.00",
+          last_price_date: "2026-10-25",
+          reason: "后续交易日缺少历史行情",
+        },
+      ],
+      dividend_tax_note: "现金分红按税前全额计入回测单元可用现金，不模拟持股期限差异化红利税",
+    },
+    portfolio: portfolioScope,
+    units: [liveUnitScope],
+  };
+}
+
+it("报告详情页醒目展示锁定修订、假设与降级/停牌警示横幅，并支持组合汇总/单回测单元及对比基准实时联动", async () => {
+  const user = userEvent.setup();
+  mockBaseShell();
+
+  const reportSpy = vi
+    .spyOn(api, "getBacktestReport")
+    .mockImplementation(async (_id, benchmark) =>
+      makeReportDetailFixture(benchmark === "SZ399006" ? "SZ399006" : undefined),
+    );
+  vi.spyOn(api, "listBacktestOrders").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "listBacktestFills").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "listBacktestDividends").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "listBacktestPositions").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+
+  window.history.replaceState(null, "", "#/backtests/bt-detail-1");
+  renderApp();
+
+  expect(await screen.findByText("双图精调正式报告")).toBeInTheDocument();
+  expect(screen.getByText("早盘竞价主图")).toBeInTheDocument();
+  expect(screen.getByText("午盘止损副图")).toBeInTheDocument();
+  expect(screen.getByText(/r-A1B2/)).toBeInTheDocument();
+  expect(screen.getByText(/精细模式（缺分笔自动降级）/)).toBeInTheDocument();
+
+  const warnBanner = screen.getByRole("region", { name: "假设与数据质量警示" });
+  expect(within(warnBanner).getByText(/盘口档位定价近似/)).toBeInTheDocument();
+  expect(within(warnBanner).getByText(/静态板块\/行业与 ETF 属性近似/)).toBeInTheDocument();
+  expect(within(warnBanner).getByText(/非时点选股目录近似/)).toBeInTheDocument();
+  expect(within(warnBanner).getByText(/高频轮询入口.*15s → 60s/)).toBeInTheDocument();
+  expect(within(warnBanner).getByText(/分笔降级 3 笔/)).toBeInTheDocument();
+  expect(within(warnBanner).getByText(/SZ\.000001/)).toBeInTheDocument();
+  expect(within(warnBanner).getByText(/2026-09-12/)).toBeInTheDocument();
+  expect(within(warnBanner).getByText(/240 点历史分时.*2/)).toBeInTheDocument();
+  expect(within(warnBanner).getByText(/不模拟持股期限差异化红利税/)).toBeInTheDocument();
+  expect(within(warnBanner).getByText(/SZ\.000506.*4\.50/)).toBeInTheDocument();
+  expect(within(warnBanner).getByText(/SH\.510300.*3\.845/)).toBeInTheDocument();
+
+  expect(screen.getByRole("img", { name: "策略净值与对比基准曲线" })).toBeInTheDocument();
+  expect(screen.getByRole("img", { name: "水下回撤曲线" })).toBeInTheDocument();
+
+  const kpiSection = screen.getByRole("region", { name: "核心回测绩效指标" });
+  expect(within(kpiSection).getByText("+18.45%")).toBeInTheDocument();
+  expect(within(kpiSection).getByText("+26.20%")).toBeInTheDocument();
+  expect(within(kpiSection).getByText("+10.25%")).toBeInTheDocument();
+  expect(within(kpiSection).getByText("-6.40%")).toBeInTheDocument();
+  expect(within(kpiSection).getByText(/2026-09-15/)).toBeInTheDocument();
+  expect(within(kpiSection).getByText(/2026-09-28/)).toBeInTheDocument();
+  expect(within(kpiSection).getByText(/2026-10-16/)).toBeInTheDocument();
+  expect(within(kpiSection).getByText("1.92")).toBeInTheDocument();
+  expect(within(kpiSection).getByText("4.09")).toBeInTheDocument();
+  expect(within(kpiSection).getByText("57.89%")).toBeInTheDocument();
+  expect(within(kpiSection).getByText("62.50%")).toBeInTheDocument();
+  expect(within(kpiSection).getByText("2.15")).toBeInTheDocument();
+  expect(within(kpiSection).getByText(/3\.40/)).toBeInTheDocument();
+  expect(within(kpiSection).getByText("1,245.60")).toBeInTheDocument();
+  expect(within(kpiSection).getByText(/680\.20/)).toBeInTheDocument();
+  expect(within(kpiSection).getByText(/520\.00/)).toBeInTheDocument();
+  expect(within(kpiSection).getByText(/45\.40/)).toBeInTheDocument();
+
+  const scopeNav = screen.getByRole("group", { name: "回测核算视角" });
+  await user.click(within(scopeNav).getByRole("button", { name: /主攻实盘单元/ }));
+  expect(await within(kpiSection).findByText("+24.10%")).toBeInTheDocument();
+  expect(within(kpiSection).getByText("+35.12%")).toBeInTheDocument();
+  expect(within(kpiSection).getByText("-4.15%")).toBeInTheDocument();
+  expect(within(kpiSection).getByText(/尚未修复/)).toBeInTheDocument();
+  expect(within(kpiSection).getByText("410.50")).toBeInTheDocument();
+
+  await user.click(within(scopeNav).getByRole("button", { name: /组合汇总/ }));
+  expect(await within(kpiSection).findByText("+18.45%")).toBeInTheDocument();
+
+  await selectOption(screen.getByRole("combobox", { name: "报告内切换对比基准" }), /创业板指/);
+  await waitFor(() => {
+    expect(reportSpy).toHaveBeenCalledWith("bt-detail-1", "SZ399006", expect.anything());
+  });
+  expect(await within(kpiSection).findByText("+6.45%")).toBeInTheDocument();
+  expect(within(kpiSection).getByText(/\+12\.00%/)).toBeInTheDocument();
+});
+
+function makeStubOrder(overrides: Partial<Order> & Pick<Order, "order_id">): Order {
+  return {
+    plan_id: "plan-1",
+    external_order_id: null,
+    send_state: "terminal_received",
+    acceptance: "accepted",
+    termination: "filled",
+    cancel_state: "none",
+    filled_shares: 1000,
+    filled_amount: "10000.00",
+    calculated_fee: "5.00",
+    reconciliation: "reconciled",
+    environment: "simulated",
+    effective_at: NOW,
+    remaining_shares: 0,
+    waiting_reason: null,
+    actions: {
+      can_query: false,
+      can_cancel: false,
+      can_add_evidence: false,
+      is_unknown: false,
+    },
+    ...overrides,
+  };
+}
+
+it("报告分栏账本支持委托、成交、除权派息与每日持仓切换，严格保证场内 ETF 3 位小数、普通股与金额费用 2 位小数及按单元筛选", async () => {
+  const user = userEvent.setup();
+  mockBaseShell();
+  vi.spyOn(api, "getBacktestReport").mockResolvedValue(makeReportDetailFixture());
+
+  const etfSec = { market: "SH" as const, code: "510300", name: "沪深300ETF" };
+  const stockSec = { market: "SZ" as const, code: "000001", name: "平安银行" };
+
+  const allOrders: BacktestOrderRecord[] = [
+    {
+      order_id: "ord-etf-1",
+      plan_id: "plan-etf-1",
+      batch_id: "batch-1",
+      workflow_id: "wf-alpha",
+      workflow_name: "早盘竞价主图",
+      run_id: "run-1",
+      node_id: "node-buy-etf",
+      unit_id: "u-sim",
+      unit_name: "对冲虚拟单元",
+      security: etfSec,
+      side: "buy",
+      trading_date: "2026-09-03",
+      submitted_at: "2026-09-03T01:31:00+00:00",
+      limit_price: "3.85",
+      shares: 10000,
+      estimated_fee: "3.85",
+      order: makeStubOrder({
+        order_id: "ord-etf-1",
+        filled_shares: 10000,
+        filled_amount: "38450.00",
+        calculated_fee: "3.85",
+      }),
+    },
+    {
+      order_id: "ord-stk-1",
+      plan_id: "plan-stk-1",
+      batch_id: "batch-2",
+      workflow_id: "wf-alpha",
+      workflow_name: "早盘竞价主图",
+      run_id: "run-2",
+      node_id: "node-buy-stk",
+      unit_id: "u-live",
+      unit_name: "主攻实盘单元",
+      security: stockSec,
+      side: "buy",
+      trading_date: "2026-09-03",
+      submitted_at: "2026-09-03T01:32:00+00:00",
+      limit_price: "12.4",
+      shares: 1000,
+      estimated_fee: "5.12",
+      order: makeStubOrder({
+        order_id: "ord-stk-1",
+        environment: "live",
+        filled_shares: 1000,
+        filled_amount: "12380.00",
+        calculated_fee: "5.12",
+      }),
+    },
+  ];
+
+  const allFills: FillRecord[] = [
+    {
+      fill_id: "fill-etf-1",
+      broker_fill_id: "",
+      order_id: "ord-etf-1",
+      plan_id: "plan-etf-1",
+      batch_id: "batch-1",
+      workflow_id: "wf-alpha",
+      run_id: "run-1",
+      main_node_id: "node-buy-etf",
+      cycle_id: null,
+      environment: "simulated",
+      position: { unit_id: "u-sim", security: etfSec },
+      side: "buy",
+      trading_date: "2026-09-03",
+      filled_at: "2026-09-03T01:32:00+00:00",
+      shares: 10000,
+      price: "3.845",
+      amount: "38450.00",
+      fee: "3.85",
+    },
+    {
+      fill_id: "fill-stk-1",
+      broker_fill_id: "",
+      order_id: "ord-stk-1",
+      plan_id: "plan-stk-1",
+      batch_id: "batch-2",
+      workflow_id: "wf-alpha",
+      run_id: "run-2",
+      main_node_id: "node-buy-stk",
+      cycle_id: null,
+      environment: "live",
+      position: { unit_id: "u-live", security: stockSec },
+      side: "buy",
+      trading_date: "2026-09-03",
+      filled_at: "2026-09-03T01:33:00+00:00",
+      shares: 1000,
+      price: "12.380",
+      amount: "12380.00",
+      fee: "5.12",
+    },
+  ];
+
+  const allDividends: BacktestDividendRecord[] = [
+    {
+      dividend_id: "div-1",
+      unit_id: "u-live",
+      security: stockSec,
+      ex_date: "2026-09-21",
+      base_shares: 1000,
+      cash_dividend_per_10: "3.5",
+      bonus_shares_per_10: "2",
+      cash_payout: "350.00",
+      added_shares: 200,
+    },
+  ];
+
+  const allPositions: BacktestDailyPosition[] = [
+    {
+      trading_date: "2026-10-30",
+      unit_id: "u-sim",
+      unit_name: "对冲虚拟单元",
+      security: etfSec,
+      shares: 10000,
+      sellable_shares: 10000,
+      cost_price: "3.8001",
+      valuation_price: "3.92",
+      market_value: "39200.00",
+      unrealized_pnl: "1199.00",
+      return_pct: "3.16",
+      weight_pct: "3.92",
+      earliest_buy_date: "2026-09-03",
+      held_days: 36,
+    },
+    {
+      trading_date: "2026-10-30",
+      unit_id: "u-live",
+      unit_name: "主攻实盘单元",
+      security: stockSec,
+      shares: 1200,
+      sellable_shares: 1200,
+      cost_price: "10.3209",
+      valuation_price: "11.5",
+      market_value: "13800.00",
+      unrealized_pnl: "1414.88",
+      return_pct: "11.42",
+      weight_pct: "2.22",
+      earliest_buy_date: "2026-09-03",
+      held_days: 36,
+    },
+  ];
+
+  const ordersSpy = vi.spyOn(api, "listBacktestOrders").mockImplementation(async (_id, q) => {
+    const items = q?.unit_id ? allOrders.filter((o) => o.unit_id === q.unit_id) : allOrders;
+    return { items, total: items.length, refreshed_at: NOW };
+  });
+  vi.spyOn(api, "listBacktestFills").mockImplementation(async (_id, q) => {
+    const items = q?.unit_id ? allFills.filter((f) => f.position.unit_id === q.unit_id) : allFills;
+    return { items, total: items.length, refreshed_at: NOW };
+  });
+  vi.spyOn(api, "listBacktestDividends").mockImplementation(async (_id, q) => {
+    const items = q?.unit_id ? allDividends.filter((d) => d.unit_id === q.unit_id) : allDividends;
+    return { items, total: items.length, refreshed_at: NOW };
+  });
+  const positionsSpy = vi.spyOn(api, "listBacktestPositions").mockImplementation(async (_id, q) => {
+    const items = q?.unit_id ? allPositions.filter((p) => p.unit_id === q.unit_id) : allPositions;
+    return { items, total: items.length, refreshed_at: NOW };
+  });
+
+  window.history.replaceState(null, "", "#/backtests/bt-detail-1");
+  renderApp();
+
+  const ledgersRegion = await screen.findByRole("region", { name: "回测交易账本明细" });
+
+  expect(await within(ledgersRegion).findByText("3.850")).toBeInTheDocument();
+  expect(within(ledgersRegion).getByText("12.40")).toBeInTheDocument();
+  expect(within(ledgersRegion).queryByText("12.400")).not.toBeInTheDocument();
+  expect(within(ledgersRegion).getByText("38,450.00")).toBeInTheDocument();
+  expect(within(ledgersRegion).getByText("5.12")).toBeInTheDocument();
+
+  await user.click(within(ledgersRegion).getByRole("tab", { name: /成交明细/ }));
+  expect(await within(ledgersRegion).findByText("3.845")).toBeInTheDocument();
+  expect(within(ledgersRegion).getByText("12.38")).toBeInTheDocument();
+  expect(within(ledgersRegion).queryByText("12.380")).not.toBeInTheDocument();
+  expect(within(ledgersRegion).getByText("12,380.00")).toBeInTheDocument();
+
+  await user.click(within(ledgersRegion).getByRole("tab", { name: /除权派息流水/ }));
+  expect(await within(ledgersRegion).findByText("2026-09-21")).toBeInTheDocument();
+  expect(within(ledgersRegion).getByText("3.50")).toBeInTheDocument();
+  expect(within(ledgersRegion).getByText("350.00")).toBeInTheDocument();
+  expect(within(ledgersRegion).getByText("+200")).toBeInTheDocument();
+
+  await user.click(within(ledgersRegion).getByRole("tab", { name: /每日持仓快照/ }));
+  expect(await within(ledgersRegion).findByText("3.800")).toBeInTheDocument();
+  expect(within(ledgersRegion).getByText("3.920")).toBeInTheDocument();
+  expect(within(ledgersRegion).getByText("10.32")).toBeInTheDocument();
+  expect(within(ledgersRegion).getByText("11.50")).toBeInTheDocument();
+  expect(within(ledgersRegion).getByText("39,200.00")).toBeInTheDocument();
+
+  const scopeNav = screen.getByRole("group", { name: "回测核算视角" });
+  await user.click(within(scopeNav).getByRole("button", { name: /主攻实盘单元/ }));
+  await waitFor(() => {
+    expect(positionsSpy).toHaveBeenCalledWith(
+      "bt-detail-1",
+      expect.objectContaining({ unit_id: "u-live" }),
+      expect.anything(),
+    );
+  });
+  await waitFor(() => {
+    expect(within(ledgersRegion).queryByText("3.920")).not.toBeInTheDocument();
+  });
+  expect(within(ledgersRegion).getByText("11.50")).toBeInTheDocument();
+
+  await user.click(within(ledgersRegion).getByRole("tab", { name: /委托明细/ }));
+  await waitFor(() => {
+    expect(ordersSpy).toHaveBeenCalledWith(
+      "bt-detail-1",
+      expect.objectContaining({ unit_id: "u-live" }),
+      expect.anything(),
+    );
+  });
+  expect(await within(ledgersRegion).findByText("12.40")).toBeInTheDocument();
+  expect(within(ledgersRegion).queryByText("3.850")).not.toBeInTheDocument();
+});

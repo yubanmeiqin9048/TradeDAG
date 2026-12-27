@@ -162,6 +162,15 @@ class MemoryMarketCapability(MarketCapability):
         st = self._fresh_stamp(entry.stamp)
         return replace(entry, spec=spec, stamp=st)
 
+    def intraday_bars(self, security, trading_date, deadline, *, stop=None):
+        raise NotImplementedError
+
+    def daily_bars_range(self, security, start_date, end_date, deadline, *, stop=None):
+        raise NotImplementedError
+
+    def capital_changes(self, security, deadline, *, stop=None):
+        raise NotImplementedError
+
     def limit_events(
         self, days: tuple[date, ...], as_of: datetime, deadline: datetime, *, stop: StopSignal | None = None
     ) -> LimitEvents:

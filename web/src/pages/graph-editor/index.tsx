@@ -1,7 +1,9 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowUpRight,
   BoxSelect,
   ChevronDown,
   ChevronUp,
@@ -27,20 +29,24 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
-import { ApiError, type Problem } from "@/api/client";
+import { ApiError, newCommandKey, type Problem } from "@/api/client";
 import {
   formulasListQueryOptions,
+  queryKeys,
   strategiesQueryOptions,
   unitsPageQueryOptions,
   watchlistsQueryOptions,
 } from "@/api/queries";
 import {
   api,
+  type CanvasReplayRequest,
+  type CanvasReplaySessionSummary,
   type DryRunEventSample,
   type DryRunResponse,
   type EntryImpact,
   type NodeType,
   type Revision,
+  type Subject,
   type Workflow,
 } from "@/api/resources";
 import {
@@ -52,6 +58,16 @@ import {
 import { DryRunControl } from "./dry-run-popover";
 import { NodeDebugModal } from "./node-debug-modal";
 import { QuickNodePalette } from "./quick-node-palette";
+import {
+  ReplayStockSearchForm,
+  ReplayStockTraceFloatingPanel,
+  ReplaySummaryStrip,
+  ReplayWorkspacePanel,
+  buildReplayPathHighlight,
+  buildReplayRunOverlay,
+  subjectKey,
+} from "./replay-panel";
+import { ReplayControl } from "./replay-popover";
 import { EntryImpactPopover, summarizeEntryImpact } from "@/components/entry-impact";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -68,9 +84,10 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
-import { useAction } from "@/hooks/use-command";
+import { useAction, useCommand } from "@/hooks/use-command";
 import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 import { shortId } from "@/lib/format";
+import { useOrigin } from "@/lib/return-link";
 import {
   ROUTE_INCOMPUTABLE_PORT_ID,
   autoLayoutGraph,
@@ -386,6 +403,107 @@ export function GraphEditor({
   const dryRunAction = useAction(api.dryRunWorkflow);
   const dryResetAction = useAction(api.resetDryRunSession);
 
+  const [replaySummary, setReplaySummary] = useState<CanvasReplaySessionSummary | null>(null);
+  const [replayPanelExpanded, setReplayPanelExpanded] = useState(true);
+  const [replaySelectedDate, setReplaySelectedDate] = useState<string>("");
+  const [replaySelectedRunId, setReplaySelectedRunId] = useState<string | null>(null);
+  const [replayOnlyTradeRounds, setReplayOnlyTradeRounds] = useState(false);
+  const [replayFocusedNodeId, setReplayFocusedNodeId] = useState<string | null>(null);
+  const [replayFocusedPortId, setReplayFocusedPortId] = useState<string | undefined>(undefined);
+  const [replayStockInput, setReplayStockInput] = useState("");
+  const [replayStockQuery, setReplayStockQuery] = useState("");
+  const [replayTracedSubject, setReplayTracedSubject] = useState<Subject | undefined>(undefined);
+  const activeReplaySessionRef = useRef<string | null>(null);
+  const inflightReplaySessionRef = useRef<string | null>(null);
+  const replayAbortRef = useRef<AbortController | null>(null);
+  const replayCancelledRef = useRef(false);
+  const [replayPending, setReplayPending] = useState(false);
+  const [replayCancelling, setReplayCancelling] = useState(false);
+  const [replayError, setReplayError] = useState<ApiError | undefined>(undefined);
+  const replayDeleteAction = useAction(api.deleteCanvasReplay);
+  const replaySaveReportCmd = useCommand(api.saveCanvasReplayReport);
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const origin = useOrigin();
+
+  const replayRunQuery = useQuery({
+    queryKey: queryKeys.replay.run(
+      wf.workflow_id,
+      replaySummary?.session_id ?? "",
+      replaySelectedRunId ?? "",
+    ),
+    queryFn: ({ signal }) =>
+      api.getCanvasReplayRun(
+        wf.workflow_id,
+        replaySummary!.session_id,
+        replaySelectedRunId!,
+        signal,
+      ),
+    enabled: Boolean(replaySummary && replaySelectedRunId),
+  });
+  const activeReplayRunDetail =
+    replaySummary &&
+    replaySelectedRunId &&
+    replayRunQuery.data?.session_id === replaySummary.session_id &&
+    replayRunQuery.data.run.run_id === replaySelectedRunId
+      ? replayRunQuery.data
+      : undefined;
+
+  const replayStockTraceQuery = useQuery({
+    queryKey: queryKeys.replay.stockTrace(
+      wf.workflow_id,
+      replaySummary?.session_id ?? "",
+      replaySelectedRunId ?? "",
+      replayStockQuery,
+    ),
+    queryFn: ({ signal }) =>
+      api.traceCanvasReplayRunStock(
+        wf.workflow_id,
+        replaySummary!.session_id,
+        replaySelectedRunId!,
+        replayStockQuery,
+        signal,
+      ),
+    enabled: Boolean(replaySummary && replaySelectedRunId && replayStockQuery),
+  });
+  const activeReplayStockTrace =
+    replayStockQuery &&
+    replayStockTraceQuery.data?.run_id === replaySelectedRunId
+      ? replayStockTraceQuery.data
+      : undefined;
+
+  const replayTracedKey = replayTracedSubject ? subjectKey(replayTracedSubject) : "";
+  const replayMemberTraceQuery = useQuery({
+    queryKey: queryKeys.replay.memberTrace(
+      wf.workflow_id,
+      replaySummary?.session_id ?? "",
+      replaySelectedRunId ?? "",
+      replayTracedKey,
+    ),
+    queryFn: ({ signal }) =>
+      api.canvasReplayMemberTrace(
+        wf.workflow_id,
+        replaySummary!.session_id,
+        replaySelectedRunId!,
+        replayTracedSubject!,
+        signal,
+      ),
+    enabled: Boolean(replaySummary && replaySelectedRunId && replayTracedSubject),
+  });
+  const activeReplayMemberTrace =
+    replayTracedSubject &&
+    replayMemberTraceQuery.data?.run_id === replaySelectedRunId
+      ? replayMemberTraceQuery.data
+      : undefined;
+
+  const replayPathHighlight = useMemo(
+    () =>
+      replaySummary
+        ? buildReplayPathHighlight(activeReplayStockTrace, activeReplayMemberTrace)
+        : undefined,
+    [replaySummary, activeReplayStockTrace, activeReplayMemberTrace],
+  );
+
   useEffect(() => {
     if (dryEntryId === "all") return;
     if (!triggerIds.includes(dryEntryId)) {
@@ -400,12 +518,25 @@ export function GraphEditor({
       if (drySessionActiveRef.current) {
         void api.resetDryRunSession(wid, sid).catch(() => undefined);
       }
+      if (activeReplaySessionRef.current) {
+        void api.deleteCanvasReplay(wid, activeReplaySessionRef.current).catch(() => undefined);
+      }
     };
   }, [wf.workflow_id]);
 
   const activeDryReport = dryRunResult ? (dryRunResult.reports[dryReportIdx] ?? dryRunResult.reports[0]) : undefined;
 
+  const displayGraph = useMemo(() => {
+    if (replaySummary?.source_kind === "revision" && activeReplayRunDetail) {
+      return normalizeGraphNodes(activeReplayRunDetail.graph as unknown as Graph);
+    }
+    return graph;
+  }, [replaySummary?.source_kind, activeReplayRunDetail, graph]);
+
   const overlay = useMemo(() => {
+    if (activeReplayRunDetail) {
+      return buildReplayRunOverlay(displayGraph, activeReplayRunDetail);
+    }
     if (activeDryReport) {
       return buildDryRunOverlay(graph, activeDryReport);
     }
@@ -417,7 +548,7 @@ export function GraphEditor({
       if (!reachable.has(node.node_id)) statuses.set(node.node_id, { label: "未参与运行", tone: "mute", quiet: true });
     }
     return statuses;
-  }, [activeDryReport, graph, structuralSnapshot]);
+  }, [activeReplayRunDetail, displayGraph, activeDryReport, graph, structuralSnapshot]);
 
   const check = useAction(api.inspectGraph);
   const save = useAction(api.saveRevision);
@@ -1185,6 +1316,166 @@ export function GraphEditor({
     toast.success("已重置试运行状态", "临时股票池、来源进度与条件历史均已清空");
   };
 
+  useEffect(
+    () => () => {
+      replayAbortRef.current?.abort();
+    },
+    [],
+  );
+
+  const cancelCanvasReplay = async () => {
+    const sid = inflightReplaySessionRef.current;
+    const controller = replayAbortRef.current;
+    replayCancelledRef.current = true;
+    setReplayCancelling(true);
+    controller?.abort();
+    try {
+      await api.cancelCanvasReplay(wf.workflow_id, sid ? { session_id: sid } : null).catch(() => undefined);
+    } finally {
+      inflightReplaySessionRef.current = null;
+      replayAbortRef.current = null;
+      setReplayCancelling(false);
+      setReplayPending(false);
+      setReplayError(undefined);
+    }
+    toast.info("已取消画布回放");
+  };
+
+  const startCanvasReplay = async (body: CanvasReplayRequest): Promise<boolean> => {
+    replayAbortRef.current?.abort();
+    const controller = new AbortController();
+    const targetSessionId =
+      body.session_id && body.session_id.trim()
+        ? body.session_id.trim()
+        : (activeReplaySessionRef.current ?? `replay-${newCommandKey()}`);
+    replayAbortRef.current = controller;
+    inflightReplaySessionRef.current = targetSessionId;
+    replayCancelledRef.current = false;
+    setReplayPending(true);
+    setReplayError(undefined);
+
+    let res: CanvasReplaySessionSummary | undefined;
+    try {
+      res = await api.startCanvasReplay(
+        wf.workflow_id,
+        { ...body, session_id: targetSessionId },
+        controller.signal,
+      );
+    } catch (err) {
+      const wasAborted =
+        replayCancelledRef.current ||
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === "AbortError");
+      if (!wasAborted) {
+        const apiErr =
+          err instanceof ApiError
+            ? err
+            : new ApiError(0, { code: "read_failed", message: "请求未完成" });
+        setReplayError(apiErr);
+        toast.error("画布回放未通过", apiErr.problem.message);
+      }
+      return false;
+    } finally {
+      if (replayAbortRef.current === controller) {
+        replayAbortRef.current = null;
+        inflightReplaySessionRef.current = null;
+        setReplayPending(false);
+      }
+    }
+
+    activeReplaySessionRef.current = res.session_id;
+    replaySaveReportCmd.reset();
+    setReplaySummary(res);
+    setReplayPanelExpanded(true);
+    setReplayOnlyTradeRounds(false);
+    setReplayFocusedNodeId(null);
+    setReplayFocusedPortId(undefined);
+    setReplayStockInput("");
+    setReplayStockQuery("");
+    setReplayTracedSubject(undefined);
+    const firstDay = res.days.find((d) => d.rounds.length > 0) ?? res.days[0];
+    setReplaySelectedDate(firstDay?.trading_date ?? "");
+    setReplaySelectedRunId(firstDay?.rounds[0]?.run_id ?? null);
+    setDryDrawerExpanded(false);
+    return true;
+  };
+
+  const handleSelectReplayDate = (nextDate: string) => {
+    setReplaySelectedDate(nextDate);
+    if (!replaySummary) return;
+    const day = replaySummary.days.find((d) => d.trading_date === nextDate);
+    if (!day) {
+      setReplaySelectedRunId(null);
+      return;
+    }
+    const candidates = replayOnlyTradeRounds
+      ? day.rounds.filter((r) => r.has_trade_action)
+      : day.rounds;
+    const nextRun = candidates[0] ?? day.rounds[0];
+    setReplaySelectedRunId(nextRun?.run_id ?? null);
+  };
+
+  const handleToggleReplayOnlyTradeRounds = (next: boolean) => {
+    setReplayOnlyTradeRounds(next);
+    if (!next || !replaySummary) return;
+    const day =
+      replaySummary.days.find((d) => d.trading_date === replaySelectedDate) ??
+      replaySummary.days[0];
+    if (!day) return;
+    const curRound = day.rounds.find((r) => r.run_id === replaySelectedRunId);
+    if (!curRound || !curRound.has_trade_action) {
+      const firstActionRound = day.rounds.find((r) => r.has_trade_action);
+      if (firstActionRound) {
+        setReplaySelectedRunId(firstActionRound.run_id);
+      }
+    }
+  };
+
+  const clearCanvasReplay = async () => {
+    const sid = replaySummary?.session_id ?? activeReplaySessionRef.current;
+    if (sid) {
+      await replayDeleteAction.run(wf.workflow_id, sid);
+    }
+    activeReplaySessionRef.current = null;
+    setReplaySummary(null);
+    setReplaySelectedDate("");
+    setReplaySelectedRunId(null);
+    setReplayFocusedNodeId(null);
+    setReplayFocusedPortId(undefined);
+    setReplayStockInput("");
+    setReplayStockQuery("");
+    setReplayTracedSubject(undefined);
+    setReplayError(undefined);
+    replaySaveReportCmd.reset();
+    toast.info("已清除画布回放会话");
+  };
+
+  const promoteCanvasReplay = async () => {
+    if (!replaySummary || replaySaveReportCmd.pending) return;
+    const saved = await replaySaveReportCmd.run(wf.workflow_id, replaySummary.session_id);
+    if (!saved) return;
+    if (autosaveTimerRef.current) {
+      clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+      const nextVersion = ++draftVersionRef.current;
+      void api
+        .saveWorkflowDraft(wf.workflow_id, {
+          base_revision_id: revId,
+          draft_version: nextVersion,
+          graph,
+        })
+        .catch(() => undefined);
+    }
+    void queryClient.invalidateQueries({ queryKey: queryKeys.backtests.all });
+    toast.success("已保存为正式回测报告", saved.name);
+    releaseGuard();
+    void navigate({
+      to: "/backtests/$reportId",
+      params: { reportId: saved.report_id },
+      search: origin.startsWith("/workflows") ? { from: origin } : {},
+    });
+  };
+
   const runCheck = async () => {
     const res = await check.run(wf.workflow_id, graph);
     if (!res) return;
@@ -1606,6 +1897,23 @@ export function GraphEditor({
                 onReset={() => void resetDryRun()}
               />
 
+              <ReplayControl
+                workflowId={wf.workflow_id}
+                revisionId={revId}
+                draftGraph={graph}
+                savedGraph={formalGraphRef.current}
+                hasUnsavedChanges={hasUnsavedChanges}
+                units={catalog.units}
+                sessionId={replaySummary?.session_id ?? null}
+                pending={replayPending}
+                cancelling={replayCancelling}
+                clearing={replayDeleteAction.pending}
+                errorMessage={replayError?.problem.message ?? null}
+                onStartReplay={startCanvasReplay}
+                onCancelReplay={() => void cancelCanvasReplay()}
+                onClearReplay={() => void clearCanvasReplay()}
+              />
+
               <Tip content="运行整图后端语义校验">
                 <Button
                   size="icon"
@@ -1672,12 +1980,53 @@ export function GraphEditor({
 
       {banners}
 
+      {replaySummary && (
+        <ReplaySummaryStrip
+          summary={replaySummary}
+          clearing={replayDeleteAction.pending}
+          panelExpanded={replayPanelExpanded}
+          onTogglePanel={() => setReplayPanelExpanded((prev) => !prev)}
+          onClear={() => void clearCanvasReplay()}
+          actionError={replaySaveReportCmd.error}
+          actionsExtra={
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              pending={replaySaveReportCmd.pending}
+              pendingText="转存中…"
+              onClick={() => void promoteCanvasReplay()}
+              className="h-6 gap-1 px-2 text-2xs"
+            >
+              {!replaySaveReportCmd.pending && <ArrowUpRight className="size-3" />}
+              保存为正式报告
+            </Button>
+          }
+          searchBar={
+            <ReplayStockSearchForm
+              inputValue={replayStockInput}
+              activeQuery={replayStockQuery}
+              disabled={!replaySelectedRunId}
+              onInputChange={setReplayStockInput}
+              onSubmit={(q) => {
+                setReplayTracedSubject(undefined);
+                setReplayStockQuery(q);
+              }}
+              onClear={() => {
+                setReplayStockInput("");
+                setReplayStockQuery("");
+              }}
+            />
+          }
+        />
+      )}
+
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
           <Canvas
             ref={canvasRef}
             fitKey={wf.workflow_id}
-            graph={graph}
+            graph={displayGraph}
             kindName={kindName}
             summary={summary}
             summaryLines={summaryLinesOf}
@@ -1685,17 +2034,50 @@ export function GraphEditor({
             flagged={flagged}
             overlay={overlay}
             triggerOverlay={triggerOverlay}
+            highlight={replayPathHighlight}
             formulas={catalog.formulas}
             editable={!readOnly}
             topLeftPanel={
-              !readOnly ? (
-                <QuickNodePalette
-                  open={menu === "add"}
-                  onOpenChange={(open) => setMenu(open ? "add" : null)}
-                  nodeTypes={nodeTypes}
-                  onAddNode={(kind) => addNode(kind)}
-                  onAddAnnotation={(kind) => addAnnotation(kind)}
-                />
+              !readOnly || replayStockQuery || replayTracedSubject ? (
+                <div className="flex flex-col items-start gap-2">
+                  {!readOnly && (
+                    <QuickNodePalette
+                      open={menu === "add"}
+                      onOpenChange={(open) => setMenu(open ? "add" : null)}
+                      nodeTypes={nodeTypes}
+                      onAddNode={(kind) => addNode(kind)}
+                      onAddAnnotation={(kind) => addAnnotation(kind)}
+                    />
+                  )}
+                  {replaySummary && (replayStockQuery || replayTracedSubject) && (
+                    <ReplayStockTraceFloatingPanel
+                      graph={displayGraph}
+                      kindName={kindName}
+                      units={catalog.units}
+                      stockQuery={replayStockQuery}
+                      stockTrace={activeReplayStockTrace}
+                      stockLoading={replayStockTraceQuery.isLoading}
+                      stockError={
+                        replayStockTraceQuery.error instanceof ApiError
+                          ? replayStockTraceQuery.error.problem.message
+                          : null
+                      }
+                      tracedSubject={replayTracedSubject}
+                      memberTrace={activeReplayMemberTrace}
+                      onJumpNode={(nid, pid) => {
+                        setReplayPanelExpanded(true);
+                        setReplayFocusedNodeId(nid);
+                        setReplayFocusedPortId(pid);
+                        canvasRef.current?.focusNode(nid);
+                      }}
+                      onClearStockSearch={() => {
+                        setReplayStockInput("");
+                        setReplayStockQuery("");
+                      }}
+                      onClearMemberTrace={() => setReplayTracedSubject(undefined)}
+                    />
+                  )}
+                </div>
               ) : undefined
             }
             topCenterPanel={
@@ -1793,6 +2175,10 @@ export function GraphEditor({
               setMenu(null);
               if (next && "node" in next) {
                 setDryFocusedNodeId(next.node);
+                if (replaySummary) {
+                  setReplayFocusedNodeId(next.node);
+                  setReplayFocusedPortId(next.portId);
+                }
               }
             }}
             onMoveNodes={readOnly ? undefined : moveNodes}
@@ -2210,7 +2596,41 @@ export function GraphEditor({
         </section>
       )}
 
-      {dryRunResult && dryDrawerExpanded && (
+      {replaySummary && replayPanelExpanded && (
+        <ReplayWorkspacePanel
+          workflowId={wf.workflow_id}
+          graph={displayGraph}
+          summary={replaySummary}
+          units={catalog.units}
+          selectedDate={replaySelectedDate}
+          onSelectDate={handleSelectReplayDate}
+          selectedRunId={replaySelectedRunId}
+          onSelectRunId={setReplaySelectedRunId}
+          onlyTradeRounds={replayOnlyTradeRounds}
+          onToggleOnlyTradeRounds={handleToggleReplayOnlyTradeRounds}
+          runDetail={activeReplayRunDetail}
+          runDetailLoading={replayRunQuery.isLoading}
+          runDetailError={
+            replayRunQuery.error instanceof ApiError
+              ? replayRunQuery.error.problem.message
+              : null
+          }
+          focusedNodeId={replayFocusedNodeId}
+          focusedPortId={replayFocusedPortId}
+          onFocusNode={(nid, pid) => {
+            setReplayFocusedNodeId(nid);
+            setReplayFocusedPortId(pid);
+            canvasRef.current?.focusNode(nid);
+          }}
+          onTraceMember={(subject) => {
+            setReplayStockInput("");
+            setReplayStockQuery("");
+            setReplayTracedSubject(subject);
+          }}
+        />
+      )}
+
+      {!replaySummary && dryRunResult && dryDrawerExpanded && (
         <DryRunResultDrawer
           graph={graph}
           response={dryRunResult}

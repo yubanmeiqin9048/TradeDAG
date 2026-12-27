@@ -46,10 +46,12 @@ class FakeSourceReader:
         self,
         strategy_id: str,
         trading_date: date,
+        as_of: datetime,
         deadline: datetime,
         *,
         observed: tuple[ObservedMember, ...] = (),
     ) -> SourceObservation:
+        del as_of
         return self._handler(strategy_id, trading_date, deadline, observed)
 
 

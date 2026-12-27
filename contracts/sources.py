@@ -31,6 +31,10 @@ class Strategy:
     plugin_id: Annotated[str, Field(description="选股来源插件标识")]
     strategy_id: Annotated[str, Field(description="外部策略标识")]
     name: Annotated[str, Field(description="策略显示名称")]
+    point_in_time: Annotated[
+        bool,
+        Field(description="是否支持按历史交易日与业务评估时点还原当日候选；仅提供当前最新目录或板块成分时为 False"),
+    ] = True
 
 
 @dataclass(frozen=True)

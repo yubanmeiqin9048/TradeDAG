@@ -529,7 +529,7 @@ it("编辑器按端口接线、即时拒绝非法方向/类型/循环，并支�
             sizing: { mode: "all", value: null, direction: "both", min_delta_unit: "amount" },
             rule: {
               priority: 0,
-              pricing: { mode: "previous_close", rank: null, price: null, value: null, offset_mode: "none", offset_value: "0" },
+              pricing: { mode: "previous_close", rank: null, price: null, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
               confirmation: "manual",
               shortage_policy: "best_effort",
               opening_auction: false,
@@ -577,7 +577,7 @@ it("编辑器按端口接线、即时拒绝非法方向/类型/循环，并支�
   expect(screen.getByText(/5 节点 · 2 连线/)).toBeInTheDocument();
 
   connectPorts(container, "n-src1", "out", "n-diff", "minuend");
-  expect(screen.getByText(/5 节点 · 3 连线/)).toBeInTheDocument();
+  expect(await screen.findByText(/5 节点 · 3 连线/)).toBeInTheDocument();
   expect(screen.queryByLabelText("检查器")).not.toBeInTheDocument();
   const newEdgeGroup = container.querySelector(
     "[data-source-node='n-src1'][data-source-port='out'][data-target-node='n-diff'][data-target-port='minuend']",
@@ -917,7 +917,7 @@ it("多路互斥规则：画布点击定位、双击改名、拖动调序保接�
   expect(dialog).toHaveTextContent("高收益止盈");
   expect(dialog).toHaveTextContent("取前 2 只");
   fireEvent.click(within(dialog).getByRole("button", { name: "确认删除规则" }));
-  expect(screen.getByText(/5 节点 · 3 连线/)).toBeInTheDocument();
+  expect(await screen.findByText(/5 节点 · 3 连线/)).toBeInTheDocument();
   expect(container.querySelector("[data-canvas-node='n-take-20']")).toBeTruthy();
 
   fireEvent.click(within(inspector).getByRole("button", { name: /更多设置/ }));
@@ -1130,7 +1130,7 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
             sizing: { mode: "all", value: null, direction: "both", min_delta_unit: "amount" },
             rule: {
               priority: 0,
-              pricing: { mode: "previous_close", rank: null, price: null, value: null, offset_mode: "none", offset_value: "0" },
+              pricing: { mode: "previous_close", rank: null, price: null, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
               confirmation: "manual",
               shortage_policy: "best_effort",
               opening_auction: false,
@@ -1246,7 +1246,7 @@ it("页面可将同一条件分流的两个出口连到同一并集与差集并�
       plugin_id: "niulai",
       plugin_name: "Niulai",
       available: true,
-      strategies: [{ plugin_id: "niulai", strategy_id: "s1", name: "策略一" }],
+      strategies: [{ plugin_id: "niulai", strategy_id: "s1", name: "策略一", point_in_time: true }],
     },
   ]);
   vi.spyOn(api, "units").mockResolvedValue({
@@ -1428,7 +1428,7 @@ it("页面配置排序名次与得分分流及截取，保存重开后保留；�
       plugin_id: "niulai",
       plugin_name: "Niulai",
       available: true,
-      strategies: [{ plugin_id: "niulai", strategy_id: "s1", name: "策略一" }],
+      strategies: [{ plugin_id: "niulai", strategy_id: "s1", name: "策略一", point_in_time: true }],
     },
   ]);
   vi.spyOn(api, "units").mockResolvedValue({ items: [], total: 0, refreshed_at: "2026-12-05T01:00:00Z" });
@@ -1656,7 +1656,7 @@ test("编辑器展示规则遮蔽非阻断警告且允许保存，调序后警�
       plugin_id: "niulai",
       plugin_name: "牛来",
       available: true,
-      strategies: [{ plugin_id: "niulai", strategy_id: "s1", name: "策略1" }],
+      strategies: [{ plugin_id: "niulai", strategy_id: "s1", name: "策略1", point_in_time: true }],
     },
   ]);
   vi.spyOn(api, "units").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
@@ -1889,7 +1889,7 @@ it("按触发、获取、处理、执行组织四类菜单，支持出口加号�
       plugin_id: "niulai",
       plugin_name: "Niulai",
       available: true,
-      strategies: [{ plugin_id: "niulai", strategy_id: "s1", name: "竞价长龙" }],
+      strategies: [{ plugin_id: "niulai", strategy_id: "s1", name: "竞价长龙", point_in_time: true }],
     },
   ]);
   vi.spyOn(api, "units").mockResolvedValue({
@@ -2052,13 +2052,13 @@ it("按触发、获取、处理、执行组织四类菜单，支持出口加号�
   await user.click(insertBtn);
   const insertMenu = await screen.findByRole("menu", { name: "在线上插入节点" });
   await user.click(within(insertMenu).getByRole("menuitem", { name: "截取" }));
-  expect(screen.getByText(/5 节点 · 3 连线/)).toBeInTheDocument();
+  expect(await screen.findByText(/5 节点 · 3 连线/)).toBeInTheDocument();
   expect(screen.getByLabelText("检查器")).toHaveTextContent("截取");
 
   fireEvent.keyDown(window, { key: "z", ctrlKey: true });
   expect(screen.getByText(/4 节点 · 2 连线/)).toBeInTheDocument();
   fireEvent.keyDown(window, { key: "y", ctrlKey: true });
-  expect(screen.getByText(/5 节点 · 3 连线/)).toBeInTheDocument();
+  expect(await screen.findByText(/5 节点 · 3 连线/)).toBeInTheDocument();
 
   // 5. 连接来源输出到差集节点排除名单端口
   connectPorts(container, "n-src", "out", "n-diff", "subtrahend");
@@ -2086,7 +2086,7 @@ it("未完成草稿自动暂存不产生正式修订，重开恢复未保存草�
       plugin_id: "niulai",
       plugin_name: "Niulai",
       available: true,
-      strategies: [{ plugin_id: "niulai", strategy_id: "s1", name: "竞价长龙" }],
+      strategies: [{ plugin_id: "niulai", strategy_id: "s1", name: "竞价长龙", point_in_time: true }],
     },
   ]);
   vi.spyOn(api, "units").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });

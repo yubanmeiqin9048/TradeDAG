@@ -23,6 +23,7 @@ describe("变更事件合同", () => {
       "formulas",
       "watchlists",
       "status",
+      "backtests",
     ]);
   });
 

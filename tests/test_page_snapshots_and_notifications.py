@@ -174,7 +174,7 @@ def test_pending_overview_preserves_ordering_limits_and_explicit_pre_read_expiry
 def test_pending_overview_shares_single_read_snapshot_under_concurrent_mutation(tmp_path: Path) -> None:
     scene = Scene(tmp_path / "pending_snapshot")
     scene.auction_codes = ["000001"]
-    with scene.open() as s:
+    with _open_quiet_scene(scene) as s:
         app = cast(FastAPI, s.http.app)
         unit = s.setup_unit("并发一致单元", 6000)
         wid, rev = s.graph({"source": source("auction_long"), "buy": trade(unit)}, [("source", "buy")])
@@ -270,7 +270,7 @@ def test_plan_resources_and_unassigned_share_single_read_snapshot_under_concurre
             return super().account(deadline, stop=stop)
 
     scene.plugin = CountingPlugin
-    with scene.open() as s:
+    with _open_quiet_scene(scene) as s:
         app = cast(FastAPI, s.http.app)
         unit = s.setup_unit("资源一致单元", 4000)
         refreshed = s.call("POST", "account/refresh")

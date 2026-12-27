@@ -18,8 +18,8 @@ const GROUPS: StrategyGroup[] = [
     available: true,
     reason: null,
     strategies: [
-      { plugin_id: "alpha_src", strategy_id: "top10", name: "精选十股" },
-      { plugin_id: "alpha_src", strategy_id: "nested/a", name: "分段策略" },
+      { plugin_id: "alpha_src", strategy_id: "top10", name: "精选十股", point_in_time: true },
+      { plugin_id: "alpha_src", strategy_id: "nested/a", name: "分段策略", point_in_time: true },
     ],
   },
   {
@@ -27,7 +27,7 @@ const GROUPS: StrategyGroup[] = [
     plugin_name: "来源乙",
     available: true,
     reason: null,
-    strategies: [{ plugin_id: "beta_src", strategy_id: "top10", name: "精选十股" }],
+    strategies: [{ plugin_id: "beta_src", strategy_id: "top10", name: "精选十股", point_in_time: true }],
   },
   {
     plugin_id: "broken_src",
@@ -81,7 +81,7 @@ describe("来源策略目录映射与插件缺失状态", () => {
       plugin_name: "保留空格的来源",
       available: true,
       reason: null,
-      strategies: [{ ...ref, name: "保留空格的策略" }],
+      strategies: [{ ...ref, name: "保留空格的策略", point_in_time: true }],
     }];
     const encoded = encodeSourceRef(ref.plugin_id, ref.strategy_id);
     expect(encoded).toBe(" alpha_src / nested/a ");

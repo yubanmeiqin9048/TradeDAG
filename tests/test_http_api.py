@@ -130,7 +130,9 @@ def test_create_app_isolates_state_across_instances_while_reusing_routes() -> No
                 "plugin_name": "示例来源",
                 "available": True,
                 "reason": None,
-                "strategies": [{"plugin_id": "demo_src", "strategy_id": "alpha", "name": "alpha"}],
+                "strategies": [
+                    {"plugin_id": "demo_src", "strategy_id": "alpha", "name": "alpha", "point_in_time": True}
+                ],
             }
         ]
         assert client_b.get("/api/workbench/strategies").json() == [
@@ -139,7 +141,7 @@ def test_create_app_isolates_state_across_instances_while_reusing_routes() -> No
                 "plugin_name": "示例来源",
                 "available": True,
                 "reason": None,
-                "strategies": [{"plugin_id": "demo_src", "strategy_id": "beta", "name": "beta"}],
+                "strategies": [{"plugin_id": "demo_src", "strategy_id": "beta", "name": "beta", "point_in_time": True}],
             }
         ]
 

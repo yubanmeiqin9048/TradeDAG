@@ -388,8 +388,9 @@ def test_all_seven_topics_suppress_noops_and_publish_readable_state_after_commit
             watchlists.insert_watchlist(tx, wl)
             account.record_collection_reason(tx, "init")
 
+        main_db_topics = tuple(topic for topic in TOPICS if topic != "backtests")
         assert len(observed) == 1
-        assert observed[0] == (TOPICS, 1)
+        assert observed[0] == (main_db_topics, 1)
 
         with uow.write() as tx:
             portfolio.update_unit_config(tx, "u1", unit_cfg)

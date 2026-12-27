@@ -15,6 +15,7 @@ from starlette.routing import BaseRoute
 
 from account.service import AccountService
 from api.account import router as account_router
+from api.backtests import router as backtests_router
 from api.backups import router as backups_router
 from api.dependencies import AdminState
 from api.events import router as events_router
@@ -35,6 +36,8 @@ from api.workflows import router as workflow_router
 from app.events import ChangeFeed
 from app.orchestration import WorkbenchOrchestrator
 from app.plugin_admin import PluginAdmin
+from backtest.replay import CanvasReplayManager
+from backtest.service import BacktestService
 from contracts.common import Clock
 from contracts.data import MarketData
 from contracts.ledger import AccountReconciliation
@@ -43,6 +46,7 @@ from contracts.workbench import ServiceStatus
 from execution_rules.service import WorkbenchExecution
 from factors.service import FormulaService
 from market.calendar import XshgCalendar
+from market.historical_cache import HistoricalMarketCache
 from portfolio.ledger import WorkbenchLedger
 from portfolio.valuation import OverviewSnapshotCache
 from scheduler.service import WorkflowService
@@ -77,6 +81,7 @@ def _shared_template() -> tuple[tuple[BaseRoute, ...], dict[str, Any]]:
             formula_router,
             watchlist_router,
             workflow_router,
+            backtests_router,
             ledger_router,
             account_router,
             execution_router,
@@ -108,6 +113,9 @@ def create_app(
     worker_status: Callable[[], tuple[ServiceStatus, ...]],
     reconcile: Callable[[], AccountReconciliation],
     port: int,
+    market_history_cache: HistoricalMarketCache | None = None,
+    canvas_replay: CanvasReplayManager | None = None,
+    backtests: BacktestService | None = None,
 ) -> FastAPI:
     """
     绑定当前实例依赖到 `app.state` 并挂载预热后的业务路由；依赖仅在请求到达时读取。
@@ -125,6 +133,38 @@ def create_app(
         app.state.orchestrator = orchestrator
     app.state.sources = sources
     app.state.market = market
+    resolved_replay = (
+        canvas_replay
+        if canvas_replay is not None
+        else CanvasReplayManager(
+            workflows=workflows,
+            watchlists=watchlists,
+            formulas=formulas,
+            ledger=ledger,
+            sources=sources,
+            market_history_cache=market_history_cache,
+            clock=clock,
+            calendar=calendar,
+        )
+    )
+    resolved_backtests = (
+        backtests
+        if backtests is not None
+        else BacktestService(
+            workflows=workflows,
+            watchlists=watchlists,
+            formulas=formulas,
+            ledger=ledger,
+            sources=sources,
+            market_history_cache=market_history_cache,
+            clock=clock,
+            calendar=calendar,
+            on_change=feed.publish,
+        )
+    )
+    app.state.market_history_cache = market_history_cache
+    app.state.canvas_replay = resolved_replay
+    app.state.backtests = resolved_backtests
     app.state.clock = clock
     app.state.feed = feed
     app.state.overview_snapshot_cache = OverviewSnapshotCache()
@@ -137,6 +177,9 @@ def create_app(
         plugins=plugins,
         reconcile=reconcile,
         on_status_change=lambda: feed.publish(("status",)),
+        market_history_cache=market_history_cache,
+        canvas_replay=resolved_replay,
+        backtests=resolved_backtests,
     )
     app.router.routes.extend(api_routes)
 

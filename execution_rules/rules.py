@@ -36,11 +36,13 @@ class PriceResolution:
     observed_at: datetime | None
 
 
-def phase_end(now: datetime, rule: TradeRule) -> datetime:
+def phase_end(now: datetime, rule: TradeRule, *, discrete_backtest: bool = False) -> datetime:
     """
     返回本次允许提交的北京时间阶段结束时点（不含）；竞价与预提交仅限非盘口价。
+    `discrete_backtest=True` 仅在 1 分钟离散回测沙箱中将 `11:30:00` 与 `14:57:00` 连续竞价整分钟完成检查点视为连续竞价可提单时点。
     """
     local = now.astimezone(BEIJING)
+    t = local.time()
     fixed = rule.pricing.mode not in BOOK_PRICING_MODES
     for start, end, allowed in (
         (time(9, 15), time(9, 25), fixed and rule.opening_auction),
@@ -49,8 +51,13 @@ def phase_end(now: datetime, rule: TradeRule) -> datetime:
         (time(13), time(14, 57), True),
         (time(14, 57), time(15), fixed and rule.closing_auction),
     ):
-        if allowed and start <= local.time() < end:
+        if allowed and start <= t < end:
             return datetime.combine(local.date(), end, BEIJING)
+    if discrete_backtest:
+        if t == time(11, 30):
+            return datetime.combine(local.date(), time(14, 57), BEIJING)
+        if t == time(14, 57):
+            return datetime.combine(local.date(), time(15), BEIJING)
     raise Rejected(Problem("blocked", "不在本节点允许的新单提交时段"))
 
 
@@ -282,7 +289,9 @@ def _time_fresh(observed_at: datetime, now: datetime) -> bool:
     return observed_at.astimezone(BEIJING).date() == now.astimezone(BEIJING).date() and 0 <= age <= 5
 
 
-def _require_market_status(security: Security, quote: Quote, facts: SecurityFacts, now: datetime) -> None:
+def _require_market_status(
+    security: Security, quote: Quote, facts: SecurityFacts, now: datetime, *, historical_limits: bool = False
+) -> None:
     if quote.security != security or facts.security != security:
         raise Rejected(Problem("missing_input", "行情或证券状态与目标证券不一致"))
     if not _stamp_current(facts.stamp, now, realtime=True):
@@ -305,7 +314,7 @@ def _require_market_status(security: Security, quote: Quote, facts: SecurityFact
         raise Rejected(Problem("blocked", "证券处于停牌状态"))
     if facts.suspended is None:
         raise Rejected(Problem("missing_input", "缺少证券停牌状态依据"))
-    if is_ordinary_stock(security) and facts.st is None:
+    if is_ordinary_stock(security) and facts.st is None and not historical_limits:
         raise Rejected(Problem("missing_input", "缺少证券风险警示（ST）状态依据"))
 
 
@@ -332,19 +341,51 @@ def _apply_offset(
     return (base * (Decimal(1) + offset_value)).quantize(tick, ROUND_HALF_UP)
 
 
-def _check_limit_bounds(price: Decimal | None, quote: Quote, *, tick: Decimal, message: str) -> Decimal:
+def _check_limit_bounds(
+    price: Decimal | None,
+    quote: Quote,
+    *,
+    tick: Decimal,
+    message: str,
+    clamp: bool = False,
+) -> Decimal:
     lo, hi = quote.lower_limit, quote.upper_limit
     if (
         price is None
-        or not _valid(price, tick)
+        or not price.is_finite()
+        or price % tick != 0
         or lo is None
         or hi is None
         or not _valid(lo, tick)
         or not _valid(hi, tick)
-        or not lo <= price <= hi
+        or lo > hi
     ):
         raise Rejected(Problem("invalid", message))
+    if clamp:
+        return min(hi, max(lo, price))
+    if not _valid(price, tick) or not lo <= price <= hi:
+        raise Rejected(Problem("invalid", message))
     return price
+
+
+def _clamp_known_limits(price: Decimal | None, quote: Quote, *, tick: Decimal, message: str) -> Decimal:
+    if price is None or not price.is_finite() or price % tick != 0:
+        raise Rejected(Problem("invalid", message))
+    lo, hi = quote.lower_limit, quote.upper_limit
+    if lo is not None and not _valid(lo, tick):
+        raise Rejected(Problem("invalid", message))
+    if hi is not None and not _valid(hi, tick):
+        raise Rejected(Problem("invalid", message))
+    if lo is not None and hi is not None and lo > hi:
+        raise Rejected(Problem("invalid", message))
+    clamped = price
+    if lo is not None:
+        clamped = max(lo, clamped)
+    if hi is not None:
+        clamped = min(hi, clamped)
+    if not _valid(clamped, tick):
+        raise Rejected(Problem("invalid", message))
+    return clamped
 
 
 def price_at(
@@ -359,38 +400,64 @@ def price_at(
     resolved_input_ids: tuple[str, ...] = (),
     resolved_realtime: bool | None = None,
     resolved_observed_at: datetime | None = None,
+    allow_book_approximation: bool = False,
+    on_book_approximation: Callable[[], None] | None = None,
+    allow_optional_limits: bool = False,
 ) -> PriceResolution:
     """
     定价前核验身份、时效、状态和当日适用边界；不以昨收冒充实际开盘；涨跌停边界只用行情层给出的值，本层不另行推算。
     支持对手方、同侧、买卖一至五档、最新价、固定价、有效昨收、开盘价、涨跌停价、字段及公式，并统一处理偏移与价格单位。
+    当 `allow_book_approximation` 为真且行情无五档盘口时，按触发时点有效最新价结合档位步长折算限价并钳制在已知涨跌停边界内。
     """
-    _require_market_status(security, quote, facts, now)
+    _require_market_status(
+        security,
+        quote,
+        facts,
+        now,
+        historical_limits=allow_optional_limits and quote.upper_limit is not None and quote.lower_limit is not None,
+    )
     pricing = rule.pricing
+    tick = price_tick(security)
     ids = [facts.stamp.input_id, quote.stamp.input_id]
     source_kind: PricingSourceKind = "frozen"
     observed_at: datetime | None = None
     require_exact_tick = False
+    used_book_approximation = False
 
     if pricing.mode in BOOK_PRICING_MODES:
-        if pricing.mode == "counterparty":
-            book = quote.asks if side == "buy" else quote.bids
-        elif pricing.mode == "same_side":
-            book = quote.bids if side == "buy" else quote.asks
-        else:
-            book = quote.asks if pricing.mode == "ask" else quote.bids
+        is_ask = (
+            pricing.mode == "ask"
+            or (pricing.mode == "counterparty" and side == "buy")
+            or (pricing.mode == "same_side" and side == "sell")
+        )
+        book = quote.asks if is_ask else quote.bids
         rank = pricing.rank if pricing.rank is not None else 1
         matches = [item for item in book if item.rank == rank and item.shares > 0]
         if (
-            rank not in range(1, 6)
-            or len(matches) != 1
-            or quote.book_stamp is None
-            or not _stamp_current(quote.book_stamp, now, realtime=True)
+            rank in range(1, 6)
+            and len(matches) == 1
+            and quote.book_stamp is not None
+            and _stamp_current(quote.book_stamp, now, realtime=True)
         ):
+            ids.append(quote.book_stamp.input_id)
+            base = matches[0].price
+            source_kind = "realtime"
+            observed_at = quote.book_stamp.received_at
+        elif allow_book_approximation and rank in range(1, 6) and not quote.bids and not quote.asks:
+            if (
+                now.astimezone(BEIJING).time() < time(9, 25)
+                or not _stamp_current(quote.stamp, now, realtime=True)
+                or not _valid(quote.last, tick)
+            ):
+                raise Rejected(Problem("missing_input", "触发时点缺少有效最新价，无法执行盘口档位定价近似"))
+            assert quote.last is not None
+            delta = Decimal(rank - 1) * tick
+            base = quote.last + delta if is_ask else max(tick, quote.last - delta)
+            source_kind = "realtime"
+            observed_at = quote.stamp.received_at
+            used_book_approximation = True
+        else:
             raise Rejected(Problem("missing_input", "指定盘口档位不存在或已过期"))
-        ids.append(quote.book_stamp.input_id)
-        base = matches[0].price
-        source_kind = "realtime"
-        observed_at = quote.book_stamp.received_at
     elif pricing.mode == "last":
         if not _stamp_current(quote.stamp, now, realtime=True):
             raise Rejected(Problem("expired", "最新价实时行情依据已过期"))
@@ -418,7 +485,6 @@ def price_at(
     else:
         base = getattr(quote, pricing.mode)
 
-    tick = price_tick(security)
     price = _apply_offset(
         base,
         pricing.offset_mode,
@@ -426,7 +492,23 @@ def price_at(
         tick=tick,
         require_exact_tick=require_exact_tick,
     )
-    checked = _check_limit_bounds(price, quote, tick=tick, message="无有效的当日价格依据、价格步长或涨跌停边界")
+    msg = "无有效的当日价格依据、价格步长或涨跌停边界"
+    if used_book_approximation:
+        checked = _clamp_known_limits(price, quote, tick=tick, message=msg)
+        if on_book_approximation is not None:
+            on_book_approximation()
+    elif allow_optional_limits and quote.lower_limit is None and quote.upper_limit is None:
+        if price is None or not _valid(price, tick):
+            raise Rejected(Problem("invalid", msg))
+        checked = price
+    else:
+        checked = _check_limit_bounds(
+            price,
+            quote,
+            tick=tick,
+            message=msg,
+            clamp=pricing.clamp_to_limits,
+        )
     return PriceResolution(checked, tuple(ids), source_kind, observed_at)
 
 

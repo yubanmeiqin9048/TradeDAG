@@ -18,7 +18,7 @@ def _write_plugin(
     version: str = "1.2.3",
     framework_version: int | str = 2,
     requires_python: str = ">=3.14",
-    capabilities: str = "terminal = 2\nsources = 1\nmarket = 4",
+    capabilities: str = "terminal = 2\nsources = 2\nmarket = 5",
     dependencies: str = '["demo-sdk>=1.0"]',
     extra: str = "",
     write_manifest: bool = True,
@@ -118,8 +118,8 @@ def test_check_plugin_passes_for_all_known_capabilities_without_calling_lifecycl
     assert "v2" in message
     assert ">=3.14" in message
     assert "terminal:v2" in message
-    assert "sources:v1" in message
-    assert "market:v4" in message
+    assert "sources:v2" in message
+    assert "market:v5" in message
     assert "尚未验证真实外部操作" in message
     assert not marker.exists()
 
@@ -144,8 +144,8 @@ def test_check_plugin_rejects_unknown_capability_without_leaking_name_or_importi
 def test_check_plugin_rejects_incompatible_capability_versions(tmp_path: Path) -> None:
     cases = (
         ("bad_terminal", "terminal = 7"),
-        ("bad_sources", "sources = 2"),
-        ("bad_market", "market = 1"),
+        ("bad_sources", "sources = 1"),
+        ("bad_market", "market = 4"),
     )
     for plugin_id, caps in cases:
         plugin_dir = _write_plugin(tmp_path, plugin_id, _valid_plugin_source(), capabilities=caps)
@@ -285,7 +285,7 @@ class Plugin(Plugin):
     def close(self) -> None:
         return None
 """,
-        capabilities="sources = 1",
+        capabilities="sources = 2",
     )
     ok_rf, msg_rf = check_plugin(raising_fields_dir)
     assert ok_rf is False
@@ -315,7 +315,7 @@ class Plugin(Plugin):
     def close(self) -> None:
         return None
 """,
-        capabilities="market = 4",
+        capabilities="market = 5",
     )
     ok_bf, msg_bf = check_plugin(bad_fields_dir)
     assert ok_bf is False
@@ -427,7 +427,7 @@ class Plugin(Plugin):
     def close(self) -> None:
         return None
 """,
-        capabilities="sources = 1",
+        capabilities="sources = 2",
     )
     leak_cfg = tmp_path / "leak.json"
     leak_cfg.write_text('{"token": "CANARY_VALIDATOR_EXC_SECRET"}', encoding="utf-8")
@@ -494,8 +494,8 @@ def test_cli_main_checks_all_capabilities_and_optional_config(
     assert code_no_cfg == 0
     assert "demo_multi" in out_no_cfg
     assert "综合示例插件" in out_no_cfg
-    assert "sources:v1" in out_no_cfg
-    assert "market:v4" in out_no_cfg
+    assert "sources:v2" in out_no_cfg
+    assert "market:v5" in out_no_cfg
     assert "terminal:v2" in out_no_cfg
     assert "尚未验证真实外部操作" in out_no_cfg
     assert not marker.exists()
@@ -572,7 +572,7 @@ class Plugin(Plugin):
 """,
         name="相对导入插件",
         version="0.1.0",
-        capabilities="sources = 1",
+        capabilities="sources = 2",
     )
     (helper_dir / "pkg_rel_pkg" / "helper.py").write_text('DEFAULT_LABEL = "密钥"\n', encoding="utf-8")
 
@@ -616,7 +616,7 @@ class Plugin(Plugin):
     def close(self) -> None:
         return None
 """,
-        capabilities="market = 4",
+        capabilities="market = 5",
     )
     ret_cfg = tmp_path / "ret.json"
     ret_cfg.write_text('{"host": "127.0.0.1"}', encoding="utf-8")
@@ -662,7 +662,7 @@ class Plugin(Plugin):
     def close(self) -> None:
         return None
 """,
-        capabilities="sources = 1",
+        capabilities="sources = 2",
     )
     ok_f, msg_f = check_plugin(exit_fields_dir)
     assert ok_f is False
@@ -693,7 +693,7 @@ class Plugin(Plugin):
     def close(self) -> None:
         return None
 """,
-        capabilities="sources = 1",
+        capabilities="sources = 2",
     )
     cfg = tmp_path / "exit_validate.json"
     cfg.write_text('{"token": "ok"}', encoding="utf-8")

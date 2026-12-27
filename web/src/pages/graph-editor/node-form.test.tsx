@@ -315,14 +315,14 @@ it("来源节点按插件分组选择同名策略并提示缺失插件状态", a
         plugin_name: "来源甲",
         available: true,
         reason: null,
-        strategies: [{ plugin_id: "alpha_src", strategy_id: "top10", name: "精选十股" }],
+        strategies: [{ plugin_id: "alpha_src", strategy_id: "top10", name: "精选十股", point_in_time: true }],
       },
       {
         plugin_id: "beta_src",
         plugin_name: "来源乙",
         available: true,
         reason: null,
-        strategies: [{ plugin_id: "beta_src", strategy_id: "top10", name: "精选十股" }],
+        strategies: [{ plugin_id: "beta_src", strategy_id: "top10", name: "精选十股", point_in_time: true }],
       },
     ],
   };
@@ -1248,7 +1248,7 @@ it("买入节点与持仓节点支持同时勾选实盘与模拟单元并展示�
     sizing: { mode: "fixed_shares", value: constantOperand(200, "shares"), direction: "both", min_delta_unit: "amount" },
     rule: {
       priority: 0,
-      pricing: { mode: "ask", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0" },
+      pricing: { mode: "ask", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
       confirmation: "manual",
       shortage_policy: "best_effort",
       opening_auction: false,
@@ -1317,7 +1317,7 @@ it("交易节点支持切换全部数量方式、调仓方向与最小差额，�
     max_buy_count: null,
     rule: {
       priority: 0,
-      pricing: { mode: "ask", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0" },
+      pricing: { mode: "ask", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
       confirmation: "manual",
       shortage_policy: "best_effort",
       opening_auction: false,
@@ -1561,7 +1561,7 @@ it("定价规则支持对手/同侧/最新/字段/公式与金额比例偏移，
     sizing: { mode: "fixed_shares", value: constantOperand(200, "shares"), direction: "both", min_delta_unit: "amount" },
     rule: {
       priority: 0,
-      pricing: { mode: "previous_close", rank: null, price: null, value: null, offset_mode: "none", offset_value: "0" },
+      pricing: { mode: "previous_close", rank: null, price: null, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
       confirmation: "manual",
       shortage_policy: "best_effort",
       opening_auction: false,
@@ -1607,7 +1607,7 @@ it("交易节点价格偏移说明体现按品种最小报价单位四舍五入�
     sizing: { mode: "fixed_shares", value: constantOperand(100, "shares"), direction: "both", min_delta_unit: "amount" },
     rule: {
       priority: 0,
-      pricing: { mode: "fixed", rank: null, price: "1.235", value: null, offset_mode: "none", offset_value: "0" },
+      pricing: { mode: "fixed", rank: null, price: "1.235", value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
       confirmation: "manual",
       shortage_policy: "best_effort",
       opening_auction: false,
@@ -1653,7 +1653,7 @@ it("交易节点将优先级收纳进更多设置，并根据工作流启用交�
     },
     rule: {
       priority: 0,
-      pricing: { mode: "counterparty", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0" },
+      pricing: { mode: "counterparty", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
       confirmation: "manual",
       shortage_policy: "best_effort",
       opening_auction: false,
@@ -1705,7 +1705,12 @@ it("交易节点将优先级收纳进更多设置，并根据工作流启用交�
 
   fireEvent.change(screen.getByRole("textbox", { name: "优先级" }), { target: { value: "-1" } });
   expect(latest.kind === "trade" && latest.rule.priority).toBe(-1);
+  const clampCheckbox = screen.getByRole("checkbox", { name: "超涨跌停自动截断" });
+  expect(clampCheckbox).not.toBeChecked();
+  fireEvent.click(clampCheckbox);
+  expect(latest.kind === "trade" && latest.rule.pricing.clamp_to_limits).toBe(true);
   fireEvent.click(moreBtn);
+  expect(moreBtn).toHaveTextContent("超涨跌停截断");
   expect(moreBtn).toHaveTextContent("优先级 -1");
 });
 
@@ -1719,7 +1724,7 @@ it("交易节点价格基准按动作裁剪冗余买价/卖价并标注盘口方
     sizing: { mode: "fixed_shares", value: constantOperand(100, "shares"), direction: "both", min_delta_unit: "amount" },
     rule: {
       priority: 0,
-      pricing: { mode: "previous_close", rank: null, price: null, value: null, offset_mode: "none", offset_value: "0" },
+      pricing: { mode: "previous_close", rank: null, price: null, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
       confirmation: "manual",
       shortage_policy: "best_effort",
       opening_auction: false,
@@ -1771,7 +1776,7 @@ it("交易节点价格基准按动作裁剪冗余买价/卖价并标注盘口方
     sizing: { mode: "fixed_shares", value: constantOperand(100, "shares"), direction: "both", min_delta_unit: "amount" },
     rule: {
       priority: 0,
-      pricing: { mode: "ask", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0" },
+      pricing: { mode: "ask", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
       confirmation: "manual",
       shortage_policy: "best_effort",
       opening_auction: false,

@@ -7,6 +7,7 @@ import type { components } from "./schema";
 type S = components["schemas"];
 
 export type ServiceStatus = S["ServiceStatus"];
+export type Security = S["Security-Output"];
 export type WorkbenchOverview = S["WorkbenchOverview"];
 export type OverviewRange = NonNullable<OperationQuery<"workbench_overview">["range"]>;
 export type OverviewAttributionDimension = NonNullable<OperationQuery<"overview_attributions">["dimension"]>;
@@ -83,6 +84,7 @@ export type FeeRule = S["FeeRule-Output"];
 export type Backup = S["Backup"];
 export type BackupEntry = S["BackupEntry"];
 export type Restored = S["Restored"];
+export type MarketHistoryCacheStatus = S["MarketHistoryCacheStatus"];
 export type RetentionSettings = S["RetentionSettings"];
 export type RunStockTrace = S["RunStockTrace"];
 export type StockTraceMatch = S["StockTraceMatch"];
@@ -121,6 +123,69 @@ export type DryRunPreviewCancel = S["DryRunPreviewCancel"];
 export type DryRunEntryReport = S["DryRunEntryReport"];
 export type DryRunResponse = S["DryRunResponse"];
 export type DryRunResetResult = S["DryRunResetResult"];
+export type BacktestMatchingMode = S["BacktestMatchingMode"];
+export type BacktestFineFallback = S["BacktestFineFallback"];
+export type BacktestSlippageMode = S["BacktestSlippageMode"];
+export type BacktestApproximations = S["BacktestApproximations"];
+export type BacktestMatchingConfig = S["BacktestMatchingConfig-Output"];
+export type BacktestMatchingConfigInput = S["BacktestMatchingConfig-Input"];
+export type BacktestUnitOverride = S["BacktestUnitOverride"];
+export type BacktestUnitConfig = S["BacktestUnitConfig"];
+export type BacktestUnitSummary = S["BacktestUnitSummary"];
+export type BacktestAssumptionsSummary = S["BacktestAssumptionsSummary"];
+export type BacktestDailySnapshot = S["BacktestDailySnapshot"];
+export type BacktestDividendRecord = S["BacktestDividendRecord"];
+export type BacktestHoldingSummary = S["BacktestHoldingSummary"];
+export type CoalescedTriggerNotice = S["CoalescedTriggerNotice"];
+export type FineDegradationRecord = S["FineDegradationRecord"];
+export type UnsettledHoldingWarning = S["UnsettledHoldingWarning"];
+export type ReplayCancelRecord = S["ReplayCancelRecord"];
+export type ReplayRoundSummary = S["ReplayRoundSummary"];
+export type ReplayDayTimeline = S["ReplayDayTimeline"];
+export type ReplayTriggerKind = S["ReplayTriggerKind"];
+export type ApproximationKey = S["ApproximationKey"];
+export type CanvasReplayCancelRequest = Partial<S["CanvasReplayCancelRequest"]>;
+export type CanvasReplayCancelResult = S["CanvasReplayCancelResult"];
+export type CanvasReplayDeleteResult = S["CanvasReplayDeleteResult"];
+export type CanvasReplaySessionSummary = S["CanvasReplaySessionSummary"];
+export type BacktestTaskStatus = S["BacktestTaskStatus"];
+export type BacktestReportOrigin = S["BacktestReportOrigin"];
+export type BacktestTraceDetailState = S["BacktestTraceDetailState"];
+export type BacktestWorkflowSelection = S["BacktestWorkflowSelection"];
+export type BacktestManualEntryPreview = S["BacktestManualEntryPreview"];
+export type BacktestWorkflowPreview = S["BacktestWorkflowPreview"];
+export type BacktestConfigPreview = S["BacktestConfigPreview"];
+export type BacktestPreviewRequest = Partial<S["BacktestPreviewRequest"]>;
+export type CreateBacktestRequest = Pick<S["CreateBacktestRequest"], "start_date" | "end_date"> &
+  Partial<Omit<S["CreateBacktestRequest"], "start_date" | "end_date">>;
+export type UpdateBacktestReportRequest = S["UpdateBacktestReportRequest"];
+export type SaveCanvasReplayReportRequest = Partial<S["SaveCanvasReplayReportRequest"]>;
+export type CompareBacktestsRequest = S["CompareBacktestsRequest"];
+export type LockedBacktestWorkflowMeta = S["LockedBacktestWorkflowMeta"];
+export type LockedBacktestConfig = S["LockedBacktestConfig"];
+export type BacktestTaskProgress = S["BacktestTaskProgress"];
+export type BacktestEquityPoint = S["BacktestEquityPoint"];
+export type BacktestMetrics = S["BacktestMetrics"];
+export type BacktestScopePerformance = S["BacktestScopePerformance"];
+export type BacktestDailyPosition = S["BacktestDailyPosition"];
+export type BacktestOrderRecord = S["BacktestOrderRecord"];
+export type BacktestLedgerTotals = S["BacktestLedgerTotals"];
+export type BacktestReportSummary = S["BacktestReportSummary"];
+export type BacktestReportDetail = S["BacktestReportDetail"];
+export type BacktestRoundSummary = S["BacktestRoundSummary"];
+export type BacktestDeleteResult = S["BacktestDeleteResult"];
+export type ComparedBacktestReport = S["ComparedBacktestReport"];
+export type BacktestConfigDiffRow = S["BacktestConfigDiffRow"];
+export type BacktestAlignedComparisonPoint = S["BacktestAlignedComparisonPoint"];
+export type BacktestMetricComparisonRow = S["BacktestMetricComparisonRow"];
+export type BacktestComparisonResponse = S["BacktestComparisonResponse"];
+export type ListBacktestsQuery = OperationQuery<"list_backtests">;
+export type ListBacktestOrdersQuery = OperationQuery<"list_backtest_orders">;
+export type ListBacktestFillsQuery = OperationQuery<"list_backtest_fills">;
+export type ListBacktestCancelsQuery = OperationQuery<"list_backtest_cancels">;
+export type ListBacktestDividendsQuery = OperationQuery<"list_backtest_dividends">;
+export type ListBacktestPositionsQuery = OperationQuery<"list_backtest_positions">;
+export type ListBacktestRunsQuery = OperationQuery<"list_backtest_runs">;
 type RelaxedGraph<G extends { annotations: unknown }> = Omit<G, "annotations"> & {
   annotations?: G["annotations"];
 };
@@ -129,6 +194,15 @@ function ensureApiGraph(graph: GraphInput): S["Graph-Input"] {
   return { annotations: [], ...graph };
 }
 
+export type CanvasReplayRequest = Omit<S["CanvasReplayRequest"], "graph"> & {
+  graph?: GraphInput | null;
+};
+export type CanvasReplayRunDetail = Omit<S["CanvasReplayRunDetail"], "graph"> & {
+  graph: RelaxedGraph<S["CanvasReplayRunDetail"]["graph"]>;
+};
+export type BacktestRunDetail = Omit<S["BacktestRunDetail"], "graph"> & {
+  graph: RelaxedGraph<S["BacktestRunDetail"]["graph"]>;
+};
 export type DryRunRequest = Omit<S["DryRunRequest"], "graph"> & { graph: GraphInput };
 export type SaveDraft = Omit<S["SaveDraft"], "graph"> & { graph: GraphInput };
 export type Definition = S["Definition"];
@@ -407,6 +481,310 @@ export const api = {
       path: { workflow_id: id },
       body: { session_id: sessionId },
     }),
+  startCanvasReplay: (workflowId: string, body: CanvasReplayRequest, signal?: AbortSignal) =>
+    openapiCall("POST", "/api/workbench/workflows/{workflow_id}/replay", {
+      path: { workflow_id: workflowId },
+      body: {
+        ...body,
+        graph: body.graph ? ensureApiGraph(body.graph) : body.graph,
+      },
+      signal,
+    }),
+  cancelCanvasReplay: (workflowId: string, body?: CanvasReplayCancelRequest | null) =>
+    openapiCall("POST", "/api/workbench/workflows/{workflow_id}/replay/cancel", {
+      path: { workflow_id: workflowId },
+      body: body ? { session_id: body.session_id ?? null } : null,
+    }),
+  getCanvasReplay: (workflowId: string, sessionId: string, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/workflows/{workflow_id}/replay/{session_id}", {
+      path: { workflow_id: workflowId, session_id: sessionId },
+      signal,
+    }),
+  deleteCanvasReplay: (workflowId: string, sessionId: string) =>
+    openapiCall("DELETE", "/api/workbench/workflows/{workflow_id}/replay/{session_id}", {
+      path: { workflow_id: workflowId, session_id: sessionId },
+    }),
+  saveCanvasReplayReport: (
+    key: string,
+    workflowId: string,
+    sessionId: string,
+    body?: SaveCanvasReplayReportRequest | null,
+  ) =>
+    openapiCall("POST", "/api/workbench/workflows/{workflow_id}/replay/{session_id}/save-report", {
+      path: { workflow_id: workflowId, session_id: sessionId },
+      key,
+      body: body ? { notes: "", benchmark: "SH000300", ...body } : null,
+    }),
+  recentBacktestTradingDays: (signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/backtests/trading-days", { signal }),
+  previewBacktestConfig: (body: BacktestPreviewRequest, signal?: AbortSignal) =>
+    openapiCall("POST", "/api/workbench/backtests/preview", {
+      body: {
+        workflow_ids: body.workflow_ids ?? [],
+        workflows: body.workflows ?? [],
+      },
+      signal,
+    }),
+  compareBacktests: (body: CompareBacktestsRequest, signal?: AbortSignal) =>
+    openapiCall("POST", "/api/workbench/backtests/compare", { body, signal }),
+  createBacktest: (body: CreateBacktestRequest) =>
+    openapiCall("POST", "/api/workbench/backtests", {
+      body: {
+        name: body.name ?? null,
+        notes: body.notes ?? "",
+        workflow_ids: body.workflow_ids ?? [],
+        workflows: body.workflows ?? [],
+        start_date: body.start_date,
+        end_date: body.end_date,
+        benchmark: body.benchmark ?? "SH000300",
+        unit_overrides: body.unit_overrides ?? {},
+        manual_schedules: body.manual_schedules ?? {},
+        matching: body.matching ?? {
+          matching_mode: "standard",
+          fine_fallback: "downgrade",
+          slippage_mode: "ticks",
+          volume_participation_cap: "0.25",
+        },
+        approximations: body.approximations ?? {
+          book_pricing: true,
+          static_facts: false,
+          non_pit_sources: false,
+        },
+        retain_all_node_traces: body.retain_all_node_traces ?? false,
+      },
+    }),
+  listBacktests: (query?: ListBacktestsQuery, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/backtests", { query, signal }),
+  getBacktestReport: (reportId: string, benchmark?: string | null, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/backtests/{report_id}", {
+      path: { report_id: reportId },
+      query: benchmark ? { benchmark } : undefined,
+      signal,
+    }),
+  updateBacktestReport: (reportId: string, body: UpdateBacktestReportRequest) =>
+    openapiCall("PATCH", "/api/workbench/backtests/{report_id}", {
+      path: { report_id: reportId },
+      body,
+    }),
+  cancelBacktest: (reportId: string) =>
+    openapiCall("POST", "/api/workbench/backtests/{report_id}/cancel", {
+      path: { report_id: reportId },
+    }),
+  deleteBacktestReport: (reportId: string) =>
+    openapiCall("DELETE", "/api/workbench/backtests/{report_id}", {
+      path: { report_id: reportId },
+    }),
+  listBacktestOrders: (reportId: string, query?: ListBacktestOrdersQuery, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/backtests/{report_id}/orders", {
+      path: { report_id: reportId },
+      query,
+      signal,
+    }),
+  listBacktestFills: (reportId: string, query?: ListBacktestFillsQuery, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/backtests/{report_id}/fills", {
+      path: { report_id: reportId },
+      query,
+      signal,
+    }),
+  listBacktestCancels: (reportId: string, query?: ListBacktestCancelsQuery, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/backtests/{report_id}/cancels", {
+      path: { report_id: reportId },
+      query,
+      signal,
+    }),
+  listBacktestDividends: (reportId: string, query?: ListBacktestDividendsQuery, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/backtests/{report_id}/dividends", {
+      path: { report_id: reportId },
+      query,
+      signal,
+    }),
+  listBacktestPositions: (reportId: string, query?: ListBacktestPositionsQuery, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/backtests/{report_id}/positions", {
+      path: { report_id: reportId },
+      query,
+      signal,
+    }),
+  listBacktestRuns: (reportId: string, query?: ListBacktestRunsQuery, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/backtests/{report_id}/runs", {
+      path: { report_id: reportId },
+      query,
+      signal,
+    }),
+  getBacktestRun: (reportId: string, runId: string, signal?: AbortSignal): Promise<BacktestRunDetail> =>
+    openapiCall("GET", "/api/workbench/backtests/{report_id}/runs/{run_id}", {
+      path: { report_id: reportId, run_id: runId },
+      signal,
+    }),
+  backtestRunPortResult: (
+    reportId: string,
+    runId: string,
+    nodeId: string,
+    portId: string,
+    signal?: AbortSignal,
+  ) =>
+    openapiCall(
+      "GET",
+      "/api/workbench/backtests/{report_id}/runs/{run_id}/nodes/{node_id}/ports/{port_id}",
+      {
+        path: { report_id: reportId, run_id: runId, node_id: nodeId, port_id: portId },
+        signal,
+      },
+    ),
+  backtestRunPortMembers: (
+    reportId: string,
+    runId: string,
+    nodeId: string,
+    portId: string,
+    kind: "members" | "skipped-members",
+    q: Paging,
+    signal?: AbortSignal,
+  ) =>
+    kind === "members"
+      ? openapiCall(
+          "GET",
+          "/api/workbench/backtests/{report_id}/runs/{run_id}/nodes/{node_id}/ports/{port_id}/members",
+          {
+            path: { report_id: reportId, run_id: runId, node_id: nodeId, port_id: portId },
+            query: q,
+            signal,
+          },
+        )
+      : openapiCall(
+          "GET",
+          "/api/workbench/backtests/{report_id}/runs/{run_id}/nodes/{node_id}/ports/{port_id}/skipped-members",
+          {
+            path: { report_id: reportId, run_id: runId, node_id: nodeId, port_id: portId },
+            query: q,
+            signal,
+          },
+        ),
+  traceBacktestRunStock: (reportId: string, runId: string, query: string, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/backtests/{report_id}/runs/{run_id}/trace", {
+      path: { report_id: reportId, run_id: runId },
+      query: { query },
+      signal,
+    }),
+  backtestRunMemberTrace: (reportId: string, runId: string, subject: Subject, signal?: AbortSignal) => {
+    const query =
+      "security" in subject
+        ? { market: subject.security.market, code: subject.security.code, unit_id: subject.unit_id }
+        : { market: subject.market, code: subject.code };
+    return openapiCall("GET", "/api/workbench/backtests/{report_id}/runs/{run_id}/member-trace", {
+      path: { report_id: reportId, run_id: runId },
+      query,
+      signal,
+    });
+  },
+  getCanvasReplayRun: (
+    workflowId: string,
+    sessionId: string,
+    runId: string,
+    signal?: AbortSignal,
+  ): Promise<CanvasReplayRunDetail> =>
+    openapiCall("GET", "/api/workbench/workflows/{workflow_id}/replay/{session_id}/runs/{run_id}", {
+      path: { workflow_id: workflowId, session_id: sessionId, run_id: runId },
+      signal,
+    }),
+  canvasReplayPortResult: (
+    workflowId: string,
+    sessionId: string,
+    runId: string,
+    nodeId: string,
+    portId: string,
+    signal?: AbortSignal,
+  ) =>
+    openapiCall(
+      "GET",
+      "/api/workbench/workflows/{workflow_id}/replay/{session_id}/runs/{run_id}/nodes/{node_id}/ports/{port_id}",
+      {
+        path: {
+          workflow_id: workflowId,
+          session_id: sessionId,
+          run_id: runId,
+          node_id: nodeId,
+          port_id: portId,
+        },
+        signal,
+      },
+    ),
+  canvasReplayPortMembers: (
+    workflowId: string,
+    sessionId: string,
+    runId: string,
+    nodeId: string,
+    portId: string,
+    kind: "members" | "skipped-members",
+    q: Paging,
+    signal?: AbortSignal,
+  ) =>
+    kind === "members"
+      ? openapiCall(
+          "GET",
+          "/api/workbench/workflows/{workflow_id}/replay/{session_id}/runs/{run_id}/nodes/{node_id}/ports/{port_id}/members",
+          {
+            path: {
+              workflow_id: workflowId,
+              session_id: sessionId,
+              run_id: runId,
+              node_id: nodeId,
+              port_id: portId,
+            },
+            query: q,
+            signal,
+          },
+        )
+      : openapiCall(
+          "GET",
+          "/api/workbench/workflows/{workflow_id}/replay/{session_id}/runs/{run_id}/nodes/{node_id}/ports/{port_id}/skipped-members",
+          {
+            path: {
+              workflow_id: workflowId,
+              session_id: sessionId,
+              run_id: runId,
+              node_id: nodeId,
+              port_id: portId,
+            },
+            query: q,
+            signal,
+          },
+        ),
+  traceCanvasReplayRunStock: (
+    workflowId: string,
+    sessionId: string,
+    runId: string,
+    query: string,
+    signal?: AbortSignal,
+  ) =>
+    openapiCall(
+      "GET",
+      "/api/workbench/workflows/{workflow_id}/replay/{session_id}/runs/{run_id}/trace",
+      {
+        path: { workflow_id: workflowId, session_id: sessionId, run_id: runId },
+        query: { query },
+        signal,
+      },
+    ),
+  canvasReplayMemberTrace: (
+    workflowId: string,
+    sessionId: string,
+    runId: string,
+    subject: Subject,
+    signal?: AbortSignal,
+  ) => {
+    const query =
+      "security" in subject
+        ? { market: subject.security.market, code: subject.security.code, unit_id: subject.unit_id }
+        : { market: subject.market, code: subject.code };
+    return openapiCall(
+      "GET",
+      "/api/workbench/workflows/{workflow_id}/replay/{session_id}/runs/{run_id}/member-trace",
+      {
+        path: { workflow_id: workflowId, session_id: sessionId, run_id: runId },
+        query,
+        signal,
+      },
+    );
+  },
   listEventSamples: (id: string, entryId: string, query?: EventSamplesQuery, signal?: AbortSignal) =>
     openapiCall("GET", "/api/workbench/workflows/{workflow_id}/entries/{entry_id}/event-samples", {
       path: { workflow_id: id, entry_id: entryId },
@@ -546,6 +924,10 @@ export const api = {
     openapiCall("POST", "/api/workbench/backups/{backup_id}/verify", { path: { backup_id: id } }),
   restoreBackup: (id: string, directory: string) =>
     openapiCall("POST", "/api/workbench/backups/{backup_id}/restore", { path: { backup_id: id }, body: { directory } }),
+  marketHistoryCacheStatus: (signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/market/history-cache", { signal }),
+  clearMarketHistoryCache: (key: string) =>
+    openapiCall("DELETE", "/api/workbench/market/history-cache", { key }),
 
   watchlists: (signal?: AbortSignal) => openapiCall("GET", "/api/workbench/watchlists", { signal }),
   createWatchlist: (body: S["CreateWatchlistRequest"]) => openapiCall("POST", "/api/workbench/watchlists", { body }),

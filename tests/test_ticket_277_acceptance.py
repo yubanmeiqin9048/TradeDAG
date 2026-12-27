@@ -189,6 +189,15 @@ class MemoryMarketCapability(MarketCapability):
     ) -> dict[Security, SecurityFacts | Problem]:
         return {sec: self.facts(sec, deadline, stop=stop) for sec in securities}
 
+    def intraday_bars(self, security, trading_date, deadline, *, stop=None):
+        raise NotImplementedError
+
+    def daily_bars_range(self, security, start_date, end_date, deadline, *, stop=None):
+        raise NotImplementedError
+
+    def capital_changes(self, security, deadline, *, stop=None):
+        raise NotImplementedError
+
 
 def _make_market_plugin(capability: MemoryMarketCapability) -> PluginDescriptor:
     class MemoryMarketPlugin(Plugin):
@@ -242,11 +251,13 @@ class GatedSourcesCapability(SourcesCapability):
         self,
         strategy_id: str,
         trading_date: date,
+        as_of: datetime,
         deadline: datetime,
         *,
         observed: tuple[ObservedMember, ...] = (),
         stop: StopSignal | None = None,
     ) -> SourceObservation:
+        del strategy_id, trading_date, as_of, deadline, observed, stop
         self.entered.set()
         if self.pending:
             return SourceObservation("pending", next_check_at=self._clock.now() + timedelta(seconds=30))
@@ -350,7 +361,7 @@ def _sec_dict(sec: Security) -> dict[str, Any]:
 
 
 def test_event_schema_dual_ports_and_event_fields_catalog(tmp_path) -> None:
-    assert SCHEMA_VERSION == 22
+    assert SCHEMA_VERSION == 23
     assert "wf_event_queue" in WORKFLOWS_SCHEMA.tables
     assert "wf_event_queue_status" in WORKFLOWS_SCHEMA.indexes
 

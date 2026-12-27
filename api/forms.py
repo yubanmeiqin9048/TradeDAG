@@ -8,6 +8,12 @@ from typing import Literal
 
 from pydantic import Field, StrictBool, StrictInt, StrictStr
 
+from contracts.backtest import (
+    BacktestApproximations,
+    BacktestMatchingConfig,
+    BacktestUnitOverride,
+    BacktestWorkflowSelection,
+)
 from contracts.common import ChangeTopic, PositionKey, Problem, Security, Subject
 from contracts.data import InputSpec, Stamp
 from contracts.dry_run import DryRunSourceKind
@@ -136,6 +142,151 @@ class DryRunResetRequest(Form):
     """
 
     session_id: StrictStr = Field(min_length=1, description="待重置的临时调试会话标识")
+
+
+class CanvasReplayRequest(Form):
+    """
+    启动工作流画布回放会话的请求参数：支持直接提交当前未保存画布草稿或指定已保存修订。
+    """
+
+    source_kind: Literal["draft", "revision"] = Field(
+        default="draft",
+        description="回放来源：draft 工作流草稿，revision 已保存工作流修订",
+    )
+    graph: Graph | None = Field(
+        default=None,
+        description="可选直接传入的当前画布草稿图；省略时按 revision_id 或服务端暂存草稿/当前修订加载",
+    )
+    revision_id: str | None = Field(
+        default=None,
+        description="可选指定回放的工作流修订标识或草稿依据的底稿修订标识",
+    )
+    session_id: str | None = Field(
+        default=None,
+        description="可选客户端回放会话标识；同标识重跑时原地覆盖旧临时回放会话",
+    )
+    start_date: date = Field(description="回放起始自然日（含）")
+    end_date: date = Field(description="回放结束自然日（含，不得晚于当前自然日）")
+    unit_overrides: dict[str, BacktestUnitOverride] = Field(
+        default_factory=dict,
+        description="按交易单元标识覆写回测单元初始资金与普通股票/场内 ETF 费用规则",
+    )
+    manual_schedules: dict[str, tuple[str, ...]] = Field(
+        default_factory=dict,
+        description="按手动触发入口标识可选指定的每日模拟触发北京时间列表（格式 HH:MM:SS）",
+    )
+    matching: BacktestMatchingConfig = Field(
+        default_factory=BacktestMatchingConfig,
+        description="回测撮合模式、缺分笔策略、滑点与成交量参与比例上限配置",
+    )
+    approximations: BacktestApproximations = Field(
+        default_factory=BacktestApproximations,
+        description="历史近似开关（盘口档位定价近似默认开启，静态属性与非时点选股目录近似默认关闭）",
+    )
+
+
+class CanvasReplayCancelRequest(Form):
+    """
+    协作取消工作流在途画布回放执行的请求参数。
+    """
+
+    session_id: str | None = Field(
+        default=None,
+        description="可选指定目标画布回放会话标识；省略时取消该工作流当前全部在途画布回放",
+    )
+
+
+class BacktestPreviewRequest(Form):
+    """
+    新建正式回测前提取多工作流关联回测单元与手动触发入口的预览请求。
+    """
+
+    workflow_ids: tuple[str, ...] = Field(
+        default=(),
+        description="选定的已保存交易工作流标识列表（默认取各自最新已保存修订）",
+    )
+    workflows: tuple[BacktestWorkflowSelection, ...] = Field(
+        default=(),
+        description="可选按工作流显式指定修订版本的选择列表；与 workflow_ids 合并去重",
+    )
+
+
+class CreateBacktestRequest(Form):
+    """
+    创建并启动单工作流或多工作流协同后台异步历史回测任务的请求参数。
+    """
+
+    name: str | None = Field(default=None, description="可选回测报告名称；省略时按工作流名称与日期区间自动生成")
+    notes: str = Field(default="", description="可选回测报告备注说明")
+    workflow_ids: tuple[str, ...] = Field(
+        default=(),
+        description="选定的 1..N 张已保存交易工作流标识列表",
+    )
+    workflows: tuple[BacktestWorkflowSelection, ...] = Field(
+        default=(),
+        description="可选按工作流显式指定修订版本的选择列表；与 workflow_ids 合并去重",
+    )
+    start_date: date = Field(description="回测起始自然日（含）")
+    end_date: date = Field(description="回测结束自然日（含，不得晚于当前自然日）")
+    benchmark: str = Field(
+        default="SH000300",
+        description="对比基准指数或场内 ETF 代码（默认沪深 300 SH000300）",
+    )
+    unit_overrides: dict[str, BacktestUnitOverride] = Field(
+        default_factory=dict,
+        description="按回测单元标识覆写初始资金与普通股票/场内 ETF 费用规则",
+    )
+    manual_schedules: dict[str, tuple[str, ...]] = Field(
+        default_factory=dict,
+        description="按 workflow_id:entry_id（单工作流也可仅传 entry_id）指定的手动入口每日模拟触发北京时间列表",
+    )
+    matching: BacktestMatchingConfig = Field(
+        default_factory=BacktestMatchingConfig,
+        description="回测撮合模式、缺分笔降级策略、滑点与成交量参与比例上限配置",
+    )
+    approximations: BacktestApproximations = Field(
+        default_factory=BacktestApproximations,
+        description="三项显式历史近似开关",
+    )
+    retain_all_node_traces: bool = Field(
+        default=False,
+        description="是否落盘全量无交易动作轮次的逐股中间节点明细（默认仅永久保存有交易动作轮次的逐股明细）",
+    )
+
+
+class UpdateBacktestReportRequest(Form):
+    """
+    重命名历史回测报告或修改备注说明的请求。
+    """
+
+    name: str | None = Field(default=None, description="新报告名称；省略时保持原名称")
+    notes: str | None = Field(default=None, description="新备注说明；省略时保持原备注")
+
+
+class SaveCanvasReplayReportRequest(Form):
+    """
+    将现有画布回放临时会话一键持久化转存为正式回测报告的可选元数据。
+    """
+
+    name: str | None = Field(default=None, description="可选正式报告名称；省略时自动生成")
+    notes: str = Field(default="", description="可选正式报告备注说明")
+    benchmark: str = Field(default="SH000300", description="对比基准指数或场内 ETF 代码（默认 SH000300）")
+
+
+class CompareBacktestsRequest(Form):
+    """
+    并排对比 2 至 5 份已完成回测报告的查询请求。
+    """
+
+    report_ids: tuple[str, ...] = Field(
+        min_length=2,
+        max_length=5,
+        description="待对比的 2 至 5 份已完成回测报告标识列表",
+    )
+    benchmark: str | None = Field(
+        default=None,
+        description="可选统一对比基准指数或场内 ETF 代码；省略时采用首份报告锁定的对比基准",
+    )
 
 
 class Name(Form):

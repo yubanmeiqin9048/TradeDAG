@@ -757,7 +757,7 @@ it("点击顶部脉搏胶囊可直达对应业务页并显示返回总览条，�
     deadline: "2099-01-01T00:00:00+00:00",
     rule: {
       priority: 1,
-      pricing: { mode: "fixed", price: "10.00", offset_mode: "none", offset_value: "0" },
+      pricing: { mode: "fixed", price: "10.00", offset_mode: "none", offset_value: "0", clamp_to_limits: false },
       confirmation: "manual",
       shortage_policy: "best_effort",
       opening_auction: false,

@@ -58,7 +58,7 @@ it("五步最短选股流程可在画布中按出口加号依次搭建，单路�
       plugin_name: "选股插件",
       available: true,
       reason: null,
-      strategies: [{ plugin_id: "niulai", strategy_id: "morning_star", name: "早盘动量" }],
+      strategies: [{ plugin_id: "niulai", strategy_id: "morning_star", name: "早盘动量", point_in_time: true }],
     },
   ]);
   vi.spyOn(api, "units").mockResolvedValue({

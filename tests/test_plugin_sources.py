@@ -35,7 +35,7 @@ def _manifest_text(plugin_id: str = "demo_pkg", version: str = "1.0.0") -> str:
         f'name = "示例 {plugin_id}"\n'
         "framework_version = 2\n\n"
         "[tool.tradedag.capabilities]\n"
-        "sources = 1\n"
+        "sources = 2\n"
     )
 
 

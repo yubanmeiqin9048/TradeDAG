@@ -153,6 +153,15 @@ def _make_market_capability(
             )
             return History(security=security, spec=spec, stamp=evidence, bars=bars)
 
+        def intraday_bars(self, security, trading_date, deadline, *, stop=None):
+            raise NotImplementedError
+
+        def daily_bars_range(self, security, start_date, end_date, deadline, *, stop=None):
+            raise NotImplementedError
+
+        def capital_changes(self, security, deadline, *, stop=None):
+            raise NotImplementedError
+
     return _Capability()
 
 
@@ -214,11 +223,13 @@ def _make_source_plugin(codes: list[str]) -> PluginDescriptor:
             self,
             strategy_id: str,
             trading_date: date,
+            as_of: datetime,
             deadline: datetime,
             *,
             observed: tuple[ObservedMember, ...] = (),
             stop: StopSignal | None = None,
         ) -> SourceObservation:
+            del strategy_id, trading_date, as_of, deadline, observed, stop
             return SourceObservation(
                 "complete",
                 members=members,

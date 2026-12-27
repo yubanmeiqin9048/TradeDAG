@@ -11,14 +11,19 @@ from threading import TIMEOUT_MAX, Condition, Event, Lock, RLock, Thread
 from typing import cast
 from uuid import uuid4
 
-from app.plugin_api.market import MarketCapability, StopSignal
+from app.plugin_api.market import MARKET_API_VERSION, MarketCapability, StopSignal
 from contracts.boundaries import UntrustedBoundary, UntrustedFailure
 from contracts.cache import KeyedCoalescer
 from contracts.common import BEIJING, Clock, Problem, Rejected, Security, is_market_reference, market_for
 from contracts.data import (
     AuctionResult,
     AuctionSession,
+    CapitalChanges,
     DragonBoard,
+    HistoricalDailyBars,
+    HistoricalDayFacts,
+    HistoricalIntraday,
+    HistoricalTrades,
     History,
     InputSpec,
     LimitBasis,
@@ -697,11 +702,124 @@ class MarketService(XshgCalendar):
         self._history.store(plan, result)
         return result
 
+    def intraday_bars(self, security: Security, trading_date: date, deadline: datetime) -> HistoricalIntraday:
+        """
+        通过受管行情来源读取指定证券单个历史交易日的升序 1 分钟序列并核对证券与日期。
+        """
+        _validate_market_security(security)
+
+        def read(reader: MarketCapability, stop: StopSignal) -> HistoricalIntraday:
+            raw = reader.intraday_bars(security, trading_date, deadline, stop=stop)
+            if raw.security != security or raw.trading_date != trading_date:
+                raise Rejected(Problem("invalid", "历史分时证券或交易日不匹配。", subject=security))
+            return replace(raw, stamp=_retag_stamp(raw.stamp, self._source))
+
+        return self._call(deadline, read)
+
+    def daily_bars_range(
+        self,
+        security: Security,
+        start_date: date,
+        end_date: date,
+        deadline: datetime,
+    ) -> HistoricalDailyBars:
+        """
+        通过受管行情来源读取指定证券在 `[start_date, end_date]` 区间的不复权历史日线并核对证券与日期范围。
+        """
+        _validate_market_security(security)
+        if start_date > end_date:
+            raise Rejected(Problem("invalid", "历史日线起止日期无效。", subject=security))
+
+        def read(reader: MarketCapability, stop: StopSignal) -> HistoricalDailyBars:
+            raw = reader.daily_bars_range(security, start_date, end_date, deadline, stop=stop)
+            if raw.security != security:
+                raise Rejected(Problem("invalid", "历史日线证券身份不匹配。", subject=security))
+            return replace(raw, stamp=_retag_stamp(raw.stamp, self._source))
+
+        return self._call(deadline, read)
+
+    def capital_changes(self, security: Security, deadline: datetime) -> CapitalChanges:
+        """
+        通过受管行情来源读取指定证券的除权除息与股本变动记录并核对证券身份。
+        """
+        _validate_market_security(security)
+
+        def read(reader: MarketCapability, stop: StopSignal) -> CapitalChanges:
+            raw = reader.capital_changes(security, deadline, stop=stop)
+            if raw.security != security:
+                raise Rejected(Problem("invalid", "除权除息证券身份不匹配。", subject=security))
+            return replace(raw, stamp=_retag_stamp(raw.stamp, self._source))
+
+        return self._call(deadline, read)
+
+    def historical_trades(self, security: Security, trading_date: date, deadline: datetime) -> HistoricalTrades:
+        """
+        通过受管行情来源按需读取指定证券单个历史交易日的全天历史分笔成交明细并核对证券与日期。
+        """
+        _validate_market_security(security)
+
+        def read(reader: MarketCapability, stop: StopSignal) -> HistoricalTrades:
+            raw = reader.historical_trades(security, trading_date, deadline, stop=stop)
+            if raw.security != security or raw.trading_date != trading_date:
+                raise Rejected(Problem("invalid", "历史分笔证券或交易日不匹配。", subject=security))
+            return replace(raw, stamp=_retag_stamp(raw.stamp, self._source))
+
+        return self._call(deadline, read)
+
+    def historical_day_facts(
+        self,
+        securities: tuple[Security, ...],
+        trading_date: date,
+        deadline: datetime,
+    ) -> dict[Security, HistoricalDayFacts | Problem]:
+        """
+        通过受管行情来源批量读取指定历史交易日的可选逐日增强事实并核对返回项。
+        """
+        unique = tuple(dict.fromkeys(_identity(sec) for sec in securities))
+        for security in unique:
+            _validate_market_security(security)
+        self._remaining(deadline)
+        if not unique:
+            return {}
+
+        def read(reader: MarketCapability, stop: StopSignal) -> dict[Security, HistoricalDayFacts | Problem]:
+            raw_map = reader.historical_day_facts(unique, trading_date, deadline, stop=stop)
+            normalized: dict[Security, HistoricalDayFacts | Problem] = {}
+            for security in unique:
+                if security not in raw_map:
+                    continue
+                entry = raw_map[security]
+                if isinstance(entry, Problem):
+                    normalized[security] = entry
+                elif isinstance(entry, HistoricalDayFacts):
+                    if entry.security != security or entry.trading_date != trading_date:
+                        raise Rejected(Problem("invalid", "历史逐日事实证券或交易日不匹配。", subject=security))
+                    normalized[security] = replace(entry, stamp=_retag_stamp(entry.stamp, self._source))
+                else:
+                    raise TypeError("历史逐日事实成员类型无效。")
+            return normalized
+
+        return self._call(deadline, read)
+
     def cached_name(self, security: Security) -> str | None:
         """
         只从宿主内存已缓存的当日辅助事实中读取证券名称，不发起外部读取。
         """
         return self._cache.cached_name(security)
+
+    @property
+    def source_id(self) -> str:
+        """
+        返回当前受管行情服务绑定的来源插件标识；未绑定插件时为空字符串。
+        """
+        return self._source
+
+    @property
+    def api_version(self) -> int:
+        """
+        返回当前宿主行情能力接口主版本号。
+        """
+        return MARKET_API_VERSION
 
     @property
     def observation(self) -> tuple[datetime, bool] | None:
@@ -916,9 +1034,58 @@ class MarketRouter(XshgCalendar):
         with self._current() as service:
             return service.history(security, spec, as_of, deadline, refresh=refresh)
 
+    def intraday_bars(self, security: Security, trading_date: date, deadline: datetime) -> HistoricalIntraday:
+        with self._current() as service:
+            return service.intraday_bars(security, trading_date, deadline)
+
+    def daily_bars_range(
+        self,
+        security: Security,
+        start_date: date,
+        end_date: date,
+        deadline: datetime,
+    ) -> HistoricalDailyBars:
+        with self._current() as service:
+            return service.daily_bars_range(security, start_date, end_date, deadline)
+
+    def capital_changes(self, security: Security, deadline: datetime) -> CapitalChanges:
+        with self._current() as service:
+            return service.capital_changes(security, deadline)
+
+    def historical_trades(self, security: Security, trading_date: date, deadline: datetime) -> HistoricalTrades:
+        with self._current() as service:
+            return service.historical_trades(security, trading_date, deadline)
+
+    def historical_day_facts(
+        self,
+        securities: tuple[Security, ...],
+        trading_date: date,
+        deadline: datetime,
+    ) -> dict[Security, HistoricalDayFacts | Problem]:
+        with self._current() as service:
+            return service.historical_day_facts(securities, trading_date, deadline)
+
     def cached_name(self, security: Security) -> str | None:
         with self._current() as service:
             return service.cached_name(security)
+
+    @property
+    def source_id(self) -> str:
+        """
+        返回当前活跃行情服务代次绑定的来源插件标识；未绑定插件时为空字符串。
+        """
+        with self._lock:
+            service = self._slot.service
+        return service.source_id
+
+    @property
+    def api_version(self) -> int:
+        """
+        返回当前活跃行情服务代次对应的行情能力接口主版本号。
+        """
+        with self._lock:
+            service = self._slot.service
+        return service.api_version
 
     @property
     def observation(self) -> tuple[datetime, bool] | None:

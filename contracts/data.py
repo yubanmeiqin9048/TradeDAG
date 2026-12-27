@@ -282,6 +282,146 @@ class LimitEvents:
     requested_days: tuple[date, ...] = ()
 
 
+type HistoricalMinuteKind = Literal["ohlc", "tick_series"]
+type HistoricalTradeKind = Literal["opening_match", "continuous", "closing_match", "after_hours_fixed"]
+type HistoricalTradeSide = Literal["buy", "sell", "neutral"]
+
+
+@dataclass(frozen=True)
+class HistoricalMinuteBar:
+    """
+    单日历史 1 分钟记录（不复权元价、成交量单位股或份、成交额单位元）；区间 `[start, end]` 为带时区北京时间。
+    """
+
+    start: datetime
+    end: datetime
+    open: Decimal
+    high: Decimal
+    low: Decimal
+    close: Decimal
+    volume_shares: Decimal | None
+    amount: Decimal | None
+
+
+@dataclass(frozen=True)
+class HistoricalIntraday:
+    """
+    单只证券单个历史交易日的升序 1 分钟序列；区分原生 OHLC 与 240 点历史分时包络，停牌无交易日 `bars` 为空。
+    """
+
+    security: Security
+    trading_date: date
+    stamp: Stamp
+    series_kind: HistoricalMinuteKind
+    previous_close: Decimal | None
+    open_price: Decimal | None
+    bars: tuple[HistoricalMinuteBar, ...]
+
+
+@dataclass(frozen=True)
+class HistoricalTradeTick:
+    """
+    单条历史分笔成交记录；价格为不复权元价，数量为整股（或份），`index` 保持当日原始升序。
+    """
+
+    index: int
+    timestamp: datetime
+    price: Decimal
+    shares: int
+    side: HistoricalTradeSide
+    kind: HistoricalTradeKind
+
+
+@dataclass(frozen=True)
+class HistoricalTrades:
+    """
+    单只证券单个历史交易日的全天历史分笔成交明细，按真实先后顺序排列。
+    """
+
+    security: Security
+    trading_date: date
+    stamp: Stamp
+    previous_close: Decimal | None
+    ticks: tuple[HistoricalTradeTick, ...]
+
+
+@dataclass(frozen=True)
+class HistoricalDailyBar:
+    """
+    单个交易日的不复权历史日线；价格为元，成交量单位股（或份），成交额单位元。
+    """
+
+    trading_date: date
+    open: Decimal
+    high: Decimal
+    low: Decimal
+    close: Decimal
+    volume_shares: Decimal | None
+    amount: Decimal | None
+
+
+@dataclass(frozen=True)
+class HistoricalDailyBars:
+    """
+    单只证券在 `[start_date, end_date]` 区间（含起止日）的升序不复权历史日线；`delisted` 标记是否取自退市历史数据。
+    """
+
+    security: Security
+    start_date: date
+    end_date: date
+    stamp: Stamp
+    bars: tuple[HistoricalDailyBar, ...]
+    delisted: bool = False
+
+
+@dataclass(frozen=True)
+class CorporateAction:
+    """
+    单次除权除息或股本变动记录；派现、送转与配股口径均为每 10 股，股本变动后口径单位为股。
+    """
+
+    ex_date: date
+    cash_dividend_per_10: Decimal = Decimal(0)
+    bonus_shares_per_10: Decimal = Decimal(0)
+    rights_shares_per_10: Decimal = Decimal(0)
+    rights_price: Decimal = Decimal(0)
+    circulating_shares_after: Decimal | None = None
+    total_shares_after: Decimal | None = None
+
+
+@dataclass(frozen=True)
+class CapitalChanges:
+    """
+    单只证券按生效除权日升序排列的除权除息与股本变动记录集合。
+    """
+
+    security: Security
+    stamp: Stamp
+    actions: tuple[CorporateAction, ...]
+
+
+@dataclass(frozen=True)
+class HistoricalDayFacts:
+    """
+    单个历史交易日的可选逐日增强事实；未知或上游未覆盖的字段保持 None，绝不虚构补值。
+
+    涨跌停与开盘竞价价格单位为元，股本与竞价成交/未匹配量单位为股（或份），日度主力净流入单位为元。
+    """
+
+    security: Security
+    trading_date: date
+    stamp: Stamp
+    upper_limit: Decimal | None = None
+    lower_limit: Decimal | None = None
+    total_shares: Decimal | None = None
+    circulating_shares: Decimal | None = None
+    opening_auction_price: Decimal | None = None
+    opening_auction_shares: int | None = None
+    opening_auction_unmatched_shares: int | None = None
+    daily_main_net_inflow: Decimal | None = None
+    st: bool | None = None
+
+
 class MarketData(Protocol):
     """
     提供宿主管理的行情与 XSHG 交易日历。held_days 不含买入日，含判定日。

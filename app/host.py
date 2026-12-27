@@ -27,6 +27,8 @@ from app.plugin_deps import DependencyManager
 from app.plugin_packages import PluginPackageBackend
 from app.plugin_sources import GitRunner
 from app.plugins import CapabilityRegistry, ManagedMarketReader, PluginManager, PluginSwitchPlan
+from backtest.replay import CanvasReplayManager
+from backtest.service import BacktestService
 from contracts.boundaries import UntrustedBoundary, UntrustedFailure
 from contracts.common import BEIJING, Clock, Problem, Rejected
 from contracts.workbench import ServiceStatus
@@ -35,13 +37,16 @@ from diagnostics.writer import workbench_logs
 from execution_rules.session import TerminalSession
 from execution_rules.terminal import WorkbenchTerminal
 from factors.builtin_formulas import BUILTIN_FORMULAS
+from market.historical_cache import HistoricalMarketCache
 from market.service import MarketRouter, MarketService
 from market.updates import MarketUpdates
 from sources.publication import SourcePublicationService
 from sources.service import MultiSourceService, SourcePluginEntry, SourcesRouter
+from storage.backtests import BacktestStore
 from storage.backups import Backups
 from storage.database import FormatError, WorkbenchDatabase
 from storage.execution import ExecutionStore
+from storage.market_history import MarketHistoryCacheStore
 from storage.settings import Settings
 from storage.sources import SourceStore
 
@@ -104,6 +109,13 @@ def open_workbench(
             raise FormatError("备份不是运行现场，请先隔离恢复")
         db = WorkbenchDatabase.open(directory) if any(directory.iterdir()) else WorkbenchDatabase.initialize(directory)
         db = replace(db, on_change=feed.publish, synchronous=synchronous)
+        wal_sync: Literal["NORMAL", "OFF"] = "OFF" if synchronous == "OFF" else "NORMAL"
+        history_cache_store = MarketHistoryCacheStore(directory, synchronous=wal_sync)
+        stack.callback(history_cache_store.close)
+        backtest_store = BacktestStore(directory, synchronous=wal_sync)
+        stack.callback(backtest_store.close)
+        backtests_ref: list[BacktestService | None] = [None]
+        stack.callback(lambda: backtests_ref[0].close() if backtests_ref[0] is not None else None)
         stack.enter_context(workbench_logs(directory))
         settings = Settings(db)
         plugin_manager = PluginManager(
@@ -254,6 +266,7 @@ def open_workbench(
         active_market_state[0] = initial_market_state
         market = MarketRouter(initial_market, acquire=initial_market_acquire)
         stack.callback(market.drain)
+        historical_market_cache = HistoricalMarketCache(market, history_cache_store, clock)
 
         initial_terminal, initial_terminal_state = build_terminal_session()
         active_terminal_state[0] = initial_terminal_state
@@ -537,6 +550,31 @@ def open_workbench(
             stack.callback(updater.join, 1.0)
             stack.callback(stop.set)
 
+        canvas_replay = CanvasReplayManager(
+            workflows=workflows,
+            watchlists=watchlists,
+            formulas=formulas,
+            ledger=ledger,
+            sources=sources,
+            market_history_cache=historical_market_cache,
+            clock=clock,
+            calendar=market,
+        )
+        backtests = BacktestService(
+            store=backtest_store,
+            workflows=workflows,
+            watchlists=watchlists,
+            formulas=formulas,
+            ledger=ledger,
+            sources=sources,
+            market_history_cache=historical_market_cache,
+            clock=clock,
+            calendar=market,
+            on_change=feed.publish,
+        )
+        backtests_ref[0] = backtests
+        backtests.recover_interrupted_on_startup()
+        stack.callback(backtests.request_shutdown)
         app = create_app(
             workflows=workflows,
             watchlists=watchlists,
@@ -559,6 +597,9 @@ def open_workbench(
             worker_status=worker_status,
             reconcile=collection.reconnect,
             port=port,
+            market_history_cache=historical_market_cache,
+            canvas_replay=canvas_replay,
+            backtests=backtests,
         )
         mount_web(app, Path(__file__).resolve().parents[1] / "web" / "static")
         app.state.market_updates = market_updates

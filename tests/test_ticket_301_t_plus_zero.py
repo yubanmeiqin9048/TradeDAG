@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -7,16 +8,22 @@ from typing import Any, cast
 
 import pytest
 
+from account import AccountService
 from contracts.common import BEIJING, PositionKey, Rejected, Security
 from contracts.data import BookLevel
 from contracts.execution import Fill, Plan
 from contracts.ledger import AccountHolding, AccountSnapshot, FeeRule, Lot, Reservation
 from contracts.workflows import Pricing, TradeRule
+from market.service import MarketService
 from portfolio.ledger import WorkbenchLedger
+from storage.database import WorkbenchDatabase
 from tests.terminal_fake import fill_fact, order_fact
+from tests.test_ledger import CONFIG, NOW, LedgerDesk
+from tests.test_ledger import desk as ledger_desk
 from tests.test_mixed_workflows import _save_graph, buy_node, securities_node, sell_node
 from tests.test_simulated_matching import MatchingScene, _create_sim_unit
 
+desk = ledger_desk
 T0_ETF = Security("SH", "518880")
 T1_ETF = Security("SH", "510300")
 UNKNOWN_ETF = Security("SZ", "159915")
@@ -389,7 +396,7 @@ def _create_live_plan(
     scene.call("POST", f"workflows/{wid}/resume")
     scene.call("POST", f"workflows/{wid}/entries/entry/resume")
     scene.call("PUT", f"workflows/{wid}/authorization", {"environment": "live", "authorized": True})
-    rid = scene.run(wid, rev)
+    rid = scene.run(wid, rev, advance_clock=False)
     (batch,) = scene.call("GET", f"batches?run_id={rid}")["items"]
     (plan,) = scene.call("GET", f"plans?batch_id={batch['batch_id']}")["items"]
     return plan
@@ -534,109 +541,104 @@ def test_live_t0_etf_roundtrip_and_pure_db_account_resources_projection_across_r
         assert Decimal(closed["realized_pnl"]) == Decimal("33.00")
 
     scene.market_capability.t_plus_zero.clear()
-    with scene.open(plugin_available=False) as s2:
-        calls_before = len(s2.market_capability.calls)
-        quote_before = s2.quote_calls
-        resources_after = s2.call("GET", "account/resources")
-        projected_after = {
-            (row["security"]["market"], row["security"]["code"]): row for row in resources_after["holdings"]
-        }
-        assert projected_after[("SH", "518880")]["shares"] == 600
-        assert projected_after[("SH", "518880")]["sellable_shares"] == 600
-        assert projected_after[("SH", "510300")]["shares"] == 1000
-        assert projected_after[("SH", "510300")]["sellable_shares"] == 0
-        assert projected_after[("SZ", "159915")]["shares"] == 1000
-        assert projected_after[("SZ", "159915")]["sellable_shares"] == 0
-        assert len(s2.market_capability.calls) == calls_before
-        assert s2.quote_calls == quote_before
+    calls_before = len(scene.market_capability.calls)
+    quote_before = scene.quote_calls
+    db = replace(WorkbenchDatabase.open(db_dir), synchronous="OFF")
+    market = MarketService(scene.clock, scene.market_capability, source="memory")
+    try:
+        ledger = WorkbenchLedger(db, market, scene.clock)
+        account = AccountService(db, ledger, scene.clock)
+        with db.read() as tx:
+            resources_after = account.account_resources(tx)
+            lots_after = {lot.position.security: lot for lot in ledger.store.list_active_lots(tx, (uid,))}
+        projected_after = {row.security: row for row in resources_after.holdings}
+        assert projected_after[T0_ETF].shares == 600
+        assert projected_after[T0_ETF].sellable_shares == 600
+        assert projected_after[T1_ETF].shares == 1000
+        assert projected_after[T1_ETF].sellable_shares == 0
+        assert projected_after[UNKNOWN_ETF].shares == 1000
+        assert projected_after[UNKNOWN_ETF].sellable_shares == 0
+        assert len(scene.market_capability.calls) == calls_before
+        assert scene.quote_calls == quote_before
+        assert lots_after[T0_ETF].remaining_shares == 600
+        assert lots_after[T0_ETF].same_day_sellable is True
+        assert lots_after[T1_ETF].same_day_sellable is False
+        assert lots_after[UNKNOWN_ETF].same_day_sellable is False
+    finally:
+        market.close()
 
-        lots_after = {
-            (lot["position"]["security"]["market"], lot["position"]["security"]["code"]): lot
-            for lot in s2.call("GET", f"lots?unit_id={uid}")["items"]
-        }
-        assert lots_after[("SH", "518880")]["remaining_shares"] == 600
-        assert lots_after[("SH", "518880")]["same_day_sellable"] is True
-        assert lots_after[("SH", "510300")]["same_day_sellable"] is False
-        assert lots_after[("SZ", "159915")]["same_day_sellable"] is False
 
-
-def test_establish_external_baseline_counts_same_day_sellable_unit_etf_lots(tmp_path: Path) -> None:
-    scene = MatchingScene(tmp_path / "ext_baseline_t0")
-    scene.clock.at = datetime(2026, 11, 23, 10, 0, tzinfo=BEIJING)
-    with scene.open(plugin_available=True) as s:
-        unit = s.call("POST", "units", {"environment": "live", "name": "基准测试单元", "max_holdings": 2})
-        uid = unit["unit_id"]
-        ledger = cast(WorkbenchLedger, s.http.app.state.ledger)
-        plan = Plan(
-            plan_id="baseline-buy-plan",
-            batch_id="baseline-batch",
-            intent_ids=("baseline-intent",),
-            main_node_id="buy",
-            position=PositionKey(uid, T0_ETF),
-            side="buy",
-            limit_price=Decimal("5.000"),
-            shares=500,
-            estimated_fee=Decimal("5.00"),
-            fee_rule=FeeRule(
-                Decimal("0.00025"),
-                Decimal(5),
-                Decimal("0.00001"),
-                Decimal("0.0005"),
-                Decimal("0.00025"),
-                Decimal(5),
-            ),
-            rule=TradeRule(1, Pricing("fixed", price=Decimal("5.000")), "manual"),
-            input_ids=(),
-            generated_at=s.clock.now(),
-            deadline=s.clock.now() + timedelta(minutes=5),
-            status="submitted",
-            reason=None,
-            environment="live",
-            same_day_sellable=True,
+def test_establish_external_baseline_counts_same_day_sellable_unit_etf_lots(desk: LedgerDesk) -> None:
+    ledger, _, db, _ = desk
+    uid = ledger.create_unit(CONFIG).unit_id
+    plan = Plan(
+        plan_id="baseline-buy-plan",
+        batch_id="baseline-batch",
+        intent_ids=("baseline-intent",),
+        main_node_id="buy",
+        position=PositionKey(uid, T0_ETF),
+        side="buy",
+        limit_price=Decimal("5.000"),
+        shares=500,
+        estimated_fee=Decimal("5.00"),
+        fee_rule=FeeRule(
+            Decimal("0.00025"),
+            Decimal(5),
+            Decimal("0.00001"),
+            Decimal("0.0005"),
+            Decimal("0.00025"),
+            Decimal(5),
+        ),
+        rule=TradeRule(1, Pricing("fixed", price=Decimal("5.000")), "manual"),
+        input_ids=(),
+        generated_at=NOW,
+        deadline=NOW + timedelta(minutes=5),
+        status="submitted",
+        reason=None,
+        environment="live",
+        same_day_sellable=True,
+    )
+    with db.write() as tx:
+        ledger.store.create_reservation(
+            tx,
+            Reservation("baseline-res", "baseline-order", PositionKey(uid, T0_ETF), Decimal("2505.00"), 0, "active"),
+            plan,
         )
-        with ledger.uow.write() as tx:
-            ledger.store.create_reservation(
-                tx,
-                Reservation(
-                    "baseline-res", "baseline-order", PositionKey(uid, T0_ETF), Decimal("2505.00"), 0, "active"
-                ),
-                plan,
-            )
-            ledger.store.record_fill_settlement(
-                tx,
-                unit_id=uid,
-                unit_cash=Decimal(0),
-                fill=Fill("baseline-fill", "baseline-order", "bf1", date(2026, 11, 23), 500, Decimal("2500.00")),
-                fee=Decimal("5.00"),
-                cost_removed=Decimal(0),
-                new_lot=Lot(
-                    "baseline-lot",
-                    PositionKey(uid, T0_ETF),
-                    date(2026, 11, 23),
-                    500,
-                    Decimal("2500.00"),
-                    Decimal("5.00"),
-                    "baseline-fill",
-                    same_day_sellable=True,
-                ),
-                lot_consumptions=(),
-                reserved_cash=Decimal(0),
-                reserved_shares=0,
-                reservation_status="consumed",
-            )
-            snapshot = AccountSnapshot(
-                account_snapshot_id="snap-baseline",
-                received_at=s.clock.now(),
-                available_cash=Decimal("10000.00"),
-                holdings=(AccountHolding(T0_ETF, shares=800, sellable_shares=500, frozen_sell_shares=0),),
-                frozen_cash=Decimal(0),
-                resource_revision=0,
-            )
-            ledger.establish_external_baseline(tx, snapshot)
-            mature_ext = ledger.store.list_external_lots_for_consumption(tx, T0_ETF, date(2026, 11, 23), mature=True)
-            immature_ext = ledger.store.list_external_lots_for_consumption(tx, T0_ETF, date(2026, 11, 23), mature=False)
-            assert mature_ext == ()
-            assert sum(lot.shares for lot in immature_ext) == 300
+        ledger.store.record_fill_settlement(
+            tx,
+            unit_id=uid,
+            unit_cash=Decimal(0),
+            fill=Fill("baseline-fill", "baseline-order", "bf1", date(2026, 11, 23), 500, Decimal("2500.00")),
+            fee=Decimal("5.00"),
+            cost_removed=Decimal(0),
+            new_lot=Lot(
+                "baseline-lot",
+                PositionKey(uid, T0_ETF),
+                date(2026, 11, 23),
+                500,
+                Decimal("2500.00"),
+                Decimal("5.00"),
+                "baseline-fill",
+                same_day_sellable=True,
+            ),
+            lot_consumptions=(),
+            reserved_cash=Decimal(0),
+            reserved_shares=0,
+            reservation_status="consumed",
+        )
+        snapshot = AccountSnapshot(
+            account_snapshot_id="snap-baseline",
+            received_at=NOW,
+            available_cash=Decimal("10000.00"),
+            holdings=(AccountHolding(T0_ETF, shares=800, sellable_shares=500, frozen_sell_shares=0),),
+            frozen_cash=Decimal(0),
+            resource_revision=0,
+        )
+        ledger.establish_external_baseline(tx, snapshot)
+        mature_ext = ledger.store.list_external_lots_for_consumption(tx, T0_ETF, date(2026, 11, 23), mature=True)
+        immature_ext = ledger.store.list_external_lots_for_consumption(tx, T0_ETF, date(2026, 11, 23), mature=False)
+        assert mature_ext == ()
+        assert sum(lot.shares for lot in immature_ext) == 300
 
 
 def _read_t0_position_metrics(scene: MatchingScene, uid: str) -> dict[str, float]:

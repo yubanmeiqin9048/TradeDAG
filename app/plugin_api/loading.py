@@ -39,9 +39,9 @@ from .manifest import (
     read_direct_url,
     validate_manifest,
 )
-from .market import MARKET_API_VERSION, MARKET_CAPABILITY_ID
+from .market import MARKET_API_VERSION, MARKET_CAPABILITY_ID, MarketCapability
 from .plugin import ConfigField, ConfigValue, Plugin
-from .sources import SOURCES_API_VERSION, SOURCES_CAPABILITY_ID
+from .sources import SOURCES_API_VERSION, SOURCES_CAPABILITY_ID, SourcesCapability
 from .terminal import TERMINAL_API_VERSION, TERMINAL_CAPABILITY_ID
 
 _VALID_KINDS = frozenset({"text", "path", "integer", "boolean", "choice", "secret"})
@@ -50,6 +50,12 @@ KNOWN_CAPABILITY_VERSIONS: Mapping[str, int] = MappingProxyType(
         TERMINAL_CAPABILITY_ID: TERMINAL_API_VERSION,
         SOURCES_CAPABILITY_ID: SOURCES_API_VERSION,
         MARKET_CAPABILITY_ID: MARKET_API_VERSION,
+    }
+)
+_CAPABILITY_INTERFACES: Mapping[str, type[Any]] = MappingProxyType(
+    {
+        SOURCES_CAPABILITY_ID: SourcesCapability,
+        MARKET_CAPABILITY_ID: MarketCapability,
     }
 )
 _LOAD_DIAGNOSTICS: Mapping[str, str] = MappingProxyType(
@@ -75,6 +81,7 @@ _LOAD_DIAGNOSTICS: Mapping[str, str] = MappingProxyType(
         "导入插件模块失败": "检查失败：导入插件模块失败。",
         "须导出继承自 Plugin 的类": "检查失败：入口点须导出继承自 Plugin 的类。",
         "须导出实现全部抽象方法的 Plugin 类": "检查失败：须导出实现全部抽象方法的 Plugin 类。",
+        "须导出实现全部抽象方法的能力类": "检查失败：能力接口实现未实现全部抽象方法。",
         "插件身份格式无效": "检查失败：插件 plugin_id 格式无效。",
         "插件名称不能为空": "检查失败：插件名称不能为空。",
         "插件版本须为有效的版本号": "检查失败：插件版本须为有效的版本号。",
@@ -103,6 +110,7 @@ _INCOMPATIBLE_DIAGNOSTICS: Mapping[str, str] = MappingProxyType(
         "插件要求的 Python 版本与当前运行环境不兼容": "检查失败：插件要求的 Python 版本与当前运行环境不兼容。",
         "存在宿主未注册的能力声明": "检查失败：存在宿主未注册的能力声明。",
         "存在接口主版本不兼容的能力声明": "检查失败：存在接口主版本不兼容的能力声明。",
+        "能力接口方法签名与当前版本契约不匹配": "检查失败：能力接口实现或方法签名与当前版本契约不匹配。",
     }
 )
 _CONFIG_DIAGNOSTICS: Mapping[str, str] = MappingProxyType(
@@ -372,6 +380,99 @@ def _resolve_attr(obj: Any, attr_path: str) -> Any:
     return current
 
 
+def _method_signature_compatible(subclass: type[Any], method_name: str, expected_fn: Any) -> bool:
+    actual_attr = getattr(subclass, method_name, None)
+    if not callable(actual_attr):
+        return False
+    try:
+        expected_sig = inspect.signature(expected_fn)
+        actual_sig = inspect.signature(actual_attr)
+    except ValueError, TypeError:
+        return False
+
+    static_member = inspect.getattr_static(subclass, method_name, None)
+    needs_self = not isinstance(static_member, (staticmethod, classmethod))
+
+    expected_params = list(expected_sig.parameters.values())
+    if expected_params and expected_params[0].name == "self":
+        expected_params = expected_params[1:]
+
+    sentinel = object()
+    all_pos: list[object] = [sentinel] if needs_self else []
+    required_pos: list[object] = [sentinel] if needs_self else []
+    all_kw: dict[str, object] = {}
+    required_kw: dict[str, object] = {}
+
+    for param in expected_params:
+        has_default = param.default is not inspect.Parameter.empty
+        if param.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD):
+            all_pos.append(sentinel)
+            if not has_default:
+                required_pos.append(sentinel)
+        elif param.kind == inspect.Parameter.KEYWORD_ONLY:
+            all_kw[param.name] = sentinel
+            if not has_default:
+                required_kw[param.name] = sentinel
+
+    try:
+        actual_sig.bind(*all_pos, **all_kw)
+        actual_sig.bind(*required_pos, **required_kw)
+    except TypeError:
+        return False
+    return True
+
+
+def validate_capability_signature(capability_cls: type[Any], interface: type[Any]) -> None:
+    """
+    校验能力子类非抽象且全部公开方法签名兼容指定能力接口契约。
+    """
+    if inspect.isabstract(capability_cls):
+        raise PluginLoadError("须导出实现全部抽象方法的能力类")
+    for name, member in interface.__dict__.items():
+        if name.startswith("_") or not inspect.isfunction(member):
+            continue
+        if not _method_signature_compatible(capability_cls, name, member):
+            raise PluginIncompatibleError("能力接口方法签名与当前版本契约不匹配")
+
+
+def _validate_loaded_capabilities(module_prefix: str, declared_capabilities: Mapping[str, int]) -> None:
+    if not declared_capabilities:
+        return
+    loaded_modules = [
+        mod
+        for mod_name, mod in tuple(sys.modules.items())
+        if mod is not None and (mod_name == module_prefix or mod_name.startswith(module_prefix + "."))
+    ]
+    if not loaded_modules:
+        return
+
+    for cap_id, cap_ver in declared_capabilities.items():
+        interface = _CAPABILITY_INTERFACES.get(cap_id)
+        if interface is None or KNOWN_CAPABILITY_VERSIONS.get(cap_id) != cap_ver:
+            continue
+        discovered: list[type[Any]] = []
+        seen: set[type[Any]] = set()
+        for mod in loaded_modules:
+            for obj in vars(mod).values():
+                if not isinstance(obj, type) or obj in seen or obj is interface:
+                    continue
+                obj_mod = getattr(obj, "__module__", "")
+                if not (obj_mod == module_prefix or obj_mod.startswith(module_prefix + ".")):
+                    continue
+                if issubclass(obj, interface):
+                    seen.add(obj)
+                    discovered.append(obj)
+        if not discovered:
+            continue
+        for candidate in discovered:
+            if inspect.isabstract(candidate):
+                has_subclass = any(other is not candidate and issubclass(other, candidate) for other in discovered)
+                if not has_subclass:
+                    raise PluginLoadError("须导出实现全部抽象方法的能力类")
+                continue
+            validate_capability_signature(candidate, interface)
+
+
 def _import_from_package_location(
     location: Path,
     is_package: bool,
@@ -380,6 +481,7 @@ def _import_from_package_location(
     plugin_id: str,
     *,
     fresh_source: bool = False,
+    declared_capabilities: Mapping[str, int] | None = None,
 ) -> type[Plugin]:
     prefix = f"_plugin_{plugin_id}_{uuid4().hex}"
     try:
@@ -431,8 +533,10 @@ def _import_from_package_location(
         if not isinstance(plugin, type) or not issubclass(plugin, Plugin):
             raise PluginLoadError("须导出继承自 Plugin 的类")
         validate_plugin(plugin)
+        if declared_capabilities:
+            _validate_loaded_capabilities(prefix, declared_capabilities)
         return plugin
-    except PluginLoadError:
+    except PluginLoadError, PluginIncompatibleError:
         cleanup_plugin_modules(prefix)
         raise
     except BaseException as exc:
@@ -515,6 +619,7 @@ def load_plugin_descriptor(
         attr_path,
         manifest.plugin_id,
         fresh_source=fresh_source,
+        declared_capabilities=manifest.capabilities,
     )
     return PluginDescriptor(manifest=manifest, plugin_class=plugin_cls)
 
@@ -546,6 +651,7 @@ def load_distribution_plugin(
             attr_path,
             manifest.plugin_id,
             fresh_source=fresh_source,
+            declared_capabilities=manifest.capabilities,
         )
         return PluginDescriptor(manifest=manifest, plugin_class=plugin_cls)
 
@@ -562,6 +668,7 @@ def load_distribution_plugin(
     if not isinstance(loaded_obj, type) or not issubclass(loaded_obj, Plugin):
         raise PluginLoadError("须导出继承自 Plugin 的类")
     validate_plugin(loaded_obj)
+    _validate_loaded_capabilities(top_module, manifest.capabilities)
     return PluginDescriptor(manifest=manifest, plugin_class=loaded_obj)
 
 
@@ -681,6 +788,7 @@ __all__ = [
     "parse_plugin_manifest",
     "parse_pyproject_text",
     "read_direct_url",
+    "validate_capability_signature",
     "validate_config_fields",
     "validate_manifest",
     "validate_plugin",

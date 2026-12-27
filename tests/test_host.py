@@ -103,7 +103,7 @@ def test_backup_restores_settings_and_unit_to_separate_store(tmp_path: Path) -> 
             version="1.0.0",
             framework_version=FRAMEWORK_VERSION,
             requires_python=">=3.14",
-            capabilities={"sources": 1},
+            capabilities={"sources": 2},
         ),
         plugin_class=_SecretPlugin,
     )
@@ -183,11 +183,13 @@ def test_shutdown_signals_cooperative_stop_for_inflight_source_read_before_plugi
             self,
             strategy_id: str,
             trading_date: date,
+            as_of: datetime,
             deadline: datetime,
             *,
             observed: tuple[ObservedMember, ...] = (),
             stop: StopSignal | None = None,
         ) -> SourceObservation:
+            del as_of
             nonlocal observed_stop
             read_entered.set()
             wait_until = time.monotonic() + 2.0
@@ -224,7 +226,7 @@ def test_shutdown_signals_cooperative_stop_for_inflight_source_read_before_plugi
             version="1.0.0",
             framework_version=FRAMEWORK_VERSION,
             requires_python=">=3.14",
-            capabilities={"sources": 1},
+            capabilities={"sources": 2},
         ),
         plugin_class=CoopSourcePlugin,
     )

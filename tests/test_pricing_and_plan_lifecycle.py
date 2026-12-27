@@ -1,6 +1,7 @@
 from dataclasses import replace
 from datetime import datetime, timedelta
 from decimal import Decimal as D
+from time import monotonic, sleep
 
 import pytest
 
@@ -130,6 +131,214 @@ def test_price_at_rejects_offset_breaching_limit_bounds() -> None:
     with pytest.raises(Rejected) as exc:
         price_at(sec, TradeRule(0, pricing), _quote(now), _facts(now), now, side="buy")
     assert exc.value.problem.code == "invalid"
+
+
+@pytest.mark.parametrize(
+    ("side", "pricing", "quote_patch", "resolved_base", "expected"),
+    [
+        (
+            "buy",
+            Pricing("open", offset_mode="pct", offset_value=D("0.025"), clamp_to_limits=True),
+            {"open": D("10.80")},
+            None,
+            D("11.00"),
+        ),
+        (
+            "buy",
+            Pricing("counterparty", rank=1, offset_mode="amount", offset_value=D("0.01"), clamp_to_limits=True),
+            {"asks": (BookLevel(1, D("11.00"), D(1000)),)},
+            None,
+            D("11.00"),
+        ),
+        (
+            "sell",
+            Pricing("lower_limit", offset_mode="amount", offset_value=D("-0.05"), clamp_to_limits=True),
+            {},
+            None,
+            D("9.00"),
+        ),
+        (
+            "sell",
+            Pricing("previous_close", offset_mode="amount", offset_value=D("-20.00"), clamp_to_limits=True),
+            {},
+            None,
+            D("9.00"),
+        ),
+        (
+            "buy",
+            Pricing("formula", value=FieldRefValue("market", "open"), clamp_to_limits=True),
+            {},
+            D("11.50"),
+            D("11.00"),
+        ),
+    ],
+)
+def test_price_at_clamps_to_limit_bounds_when_enabled(
+    side: Side,
+    pricing: Pricing,
+    quote_patch: dict[str, object],
+    resolved_base: D | None,
+    expected: D,
+) -> None:
+    now = datetime(2026, 11, 23, 10, 30, tzinfo=BEIJING)
+    sec = Security("SH", "600001")
+    quote = replace(_quote(now), **quote_patch)
+    res = price_at(
+        sec,
+        TradeRule(0, pricing),
+        quote,
+        _facts(now),
+        now,
+        side=side,
+        resolved_base_price=resolved_base,
+        resolved_realtime=False if resolved_base is not None else None,
+    )
+    assert res.price == expected
+
+
+def test_price_at_clamps_etf_with_milli_tick_and_rejects_missing_limits_or_bad_fixed_tick() -> None:
+    now = datetime(2026, 11, 23, 10, 30, tzinfo=BEIJING)
+    etf = Security("SH", "510300")
+    stamp = Stamp("q-etf", now, now, now.astimezone(BEIJING).date(), "mem")
+    etf_quote = Quote(
+        security=etf,
+        stamp=stamp,
+        last=D("4.360"),
+        open=D("4.350"),
+        previous_close=D("4.000"),
+        change_pct=D("9.00"),
+        upper_limit=D("4.400"),
+        lower_limit=D("3.600"),
+        bids=(),
+        asks=(),
+        book_stamp=None,
+        high=D("4.380"),
+        volume_shares=D(10000),
+        amount=D(43500),
+        low=D("4.300"),
+        problems=(),
+    )
+    etf_facts = SecurityFacts(
+        etf,
+        Stamp("f-etf", now, now, now.astimezone(BEIJING).date(), "mem"),
+        False,
+        False,
+        False,
+        exchange_traded_etf=True,
+    )
+    res = price_at(
+        etf,
+        TradeRule(0, Pricing("open", offset_mode="pct", offset_value=D("0.025"), clamp_to_limits=True)),
+        etf_quote,
+        etf_facts,
+        now,
+        side="buy",
+    )
+    assert res.price == D("4.400")
+
+    sec = Security("SH", "600001")
+    no_limit_quote = replace(_quote(now), upper_limit=None)
+    with pytest.raises(Rejected) as exc_missing:
+        price_at(
+            sec,
+            TradeRule(0, Pricing("open", offset_mode="pct", offset_value=D("0.025"), clamp_to_limits=True)),
+            no_limit_quote,
+            _facts(now),
+            now,
+            side="buy",
+        )
+    assert exc_missing.value.problem.code == "invalid"
+
+    with pytest.raises(Rejected) as exc_tick:
+        price_at(
+            sec,
+            TradeRule(0, Pricing("fixed", price=D("10.005"), clamp_to_limits=True)),
+            _quote(now),
+            _facts(now),
+            now,
+            side="buy",
+        )
+    assert exc_tick.value.problem.code == "invalid"
+
+
+def test_http_workflow_clamp_to_limits_roundtrip_and_plan_generation(tmp_path) -> None:
+    from tests.test_trading_journeys import Scene
+
+    scene = Scene(tmp_path / "clamp-http")
+    scene.window.available_cash = D(100000)
+    orig_quote = scene.market_capability.quote
+
+    def custom_quote(security: Security, deadline: datetime, *, stop=None) -> Quote:
+        base = orig_quote(security, deadline, stop=stop)
+        return replace(
+            base,
+            open=D("10.80"),
+            last=D("10.85"),
+            previous_close=D("10.00"),
+            upper_limit=D("11.00"),
+            lower_limit=D("9.00"),
+        )
+
+    scene.market_capability.quote = custom_quote
+    with scene.open() as s:
+        u_clamp = s.setup_unit("截断单元", 20000)
+        u_strict = s.setup_unit("严格单元", 20000)
+        wid, rev = s.graph(
+            {
+                "sec": {"kind": "securities", "securities": [{"market": "SZ", "code": "000001"}]},
+                "t_clamp": {
+                    "kind": "trade",
+                    "action": "buy",
+                    "unit_scope": "fixed",
+                    "unit_ids": [u_clamp],
+                    "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 100, "unit": "shares"}},
+                    "rule": {
+                        "priority": 0,
+                        "pricing": {
+                            "mode": "open",
+                            "offset_mode": "pct",
+                            "offset_value": "0.025",
+                            "clamp_to_limits": True,
+                        },
+                        "confirmation": "manual",
+                    },
+                },
+                "t_strict": {
+                    "kind": "trade",
+                    "action": "buy",
+                    "unit_scope": "fixed",
+                    "unit_ids": [u_strict],
+                    "sizing": {"mode": "fixed_shares", "value": {"kind": "constant", "value": 100, "unit": "shares"}},
+                    "rule": {
+                        "priority": 0,
+                        "pricing": {
+                            "mode": "open",
+                            "offset_mode": "pct",
+                            "offset_value": "0.025",
+                            "clamp_to_limits": False,
+                        },
+                        "confirmation": "manual",
+                    },
+                },
+            },
+            [("sec", "t_clamp"), ("sec", "t_strict")],
+            entries={"entry": ["sec"]},
+        )
+        saved = s.call("GET", f"workflows/{wid}/revisions/{rev}")
+        by_id = {n["node_id"]: n["config"] for n in saved["graph"]["nodes"]}
+        assert by_id["t_clamp"]["rule"]["pricing"]["clamp_to_limits"] is True
+        assert by_id["t_strict"]["rule"]["pricing"]["clamp_to_limits"] is False
+
+        rid = s.run(wid, rev)
+        (batch,) = s.call("GET", f"batches?run_id={rid}")["items"]
+        plans = s.call("GET", f"plans?batch_id={batch['batch_id']}")["items"]
+        skips = s.call("GET", f"batches/{batch['batch_id']}/skips")["items"]
+        assert len(plans) == 1
+        assert plans[0]["position"]["unit_id"] == u_clamp
+        assert D(plans[0]["limit_price"]) == D("11.00")
+        assert plans[0]["rule"]["pricing"]["clamp_to_limits"] is True
+        assert len(skips) == 1
+        assert "涨跌停" in skips[0]["reason"]
 
 
 def test_verify_plan_submission_price_manual_keeps_fixed_price_when_book_moves_and_auto_checks_freshness() -> None:
@@ -623,7 +832,7 @@ def test_http_pricing_modes_offsets_and_frozen_vs_realtime_freshness(tmp_path) -
         refs = s.call("GET", f"formulas/{fid}/references")["items"]
         assert any(r["workflow_id"] == wid and r["node_id"] == "t_formula" for r in refs)
 
-        rid = s.run(wid, rev)
+        rid = s.run(wid, rev, advance_clock=False)
         (batch,) = s.call("GET", f"batches?run_id={rid}")["items"]
         plans = {p["position"]["unit_id"]: p for p in s.call("GET", f"plans?batch_id={batch['batch_id']}")["items"]}
         assert D(plans[u1]["limit_price"]) == D("10.13")
@@ -635,12 +844,21 @@ def test_http_pricing_modes_offsets_and_frozen_vs_realtime_freshness(tmp_path) -
         assert D(plans[u4]["limit_price"]) == D("10.05")
         assert plans[u4]["pricing_source_kind"] == "realtime"
 
-        scene.clock.at += timedelta(seconds=12)
+        auto_ids = {plans[u1]["plan_id"], plans[u3]["plan_id"]}
+        deadline = monotonic() + 8
+        while True:
+            orders = s.call("GET", "orders")["items"]
+            if auto_ids <= {o["plan_id"] for o in orders if o["external_order_id"]}:
+                break
+            assert monotonic() < deadline, orders
+            sleep(0.01)
+
         book_prices["000001"] = (D("10.25"), D("10.30"), D("10.28"))
+        s.advance(scene.clock.at + timedelta(seconds=12))
         order_u4 = s.call("POST", f"plans/{plans[u4]['plan_id']}/confirm")
         assert order_u4["plan_id"] == plans[u4]["plan_id"]
         assert D(s.call("GET", f"plans/{plans[u4]['plan_id']}")["limit_price"]) == D("10.05")
-        assert any("10.05 100" in cmd for cmd in scene.window.commands)
+        assert "10.05 100" in scene.window.commands[-1]
 
     scene2 = Scene(tmp_path / "ticket-275-freshness")
     orig_q2 = scene2.market_capability.quote
@@ -704,13 +922,13 @@ def test_http_pricing_modes_offsets_and_frozen_vs_realtime_freshness(tmp_path) -
             [("sec", "cmp"), ("cmp", "auto_rt"), ("cmp", "auto_frz")],
             entries={"entry": ["sec"]},
         )
-        rid2 = s.run(wid2, rev2)
+        rid2 = s.run(wid2, rev2, advance_clock=False)
         (b2,) = s.call("GET", f"batches?run_id={rid2}")["items"]
         p2 = {p["position"]["unit_id"]: p for p in s.call("GET", f"plans?batch_id={b2['batch_id']}")["items"]}
         assert p2[u_rt]["status"] == "authorized" and p2[u_rt]["pricing_source_kind"] == "realtime"
         assert p2[u_frz]["status"] == "authorized" and p2[u_frz]["pricing_source_kind"] == "frozen"
 
-        scene2.clock.at += timedelta(seconds=10)
+        s.advance(scene2.clock.at + timedelta(seconds=10))
         res_rt = s.http.post(f"plans/{p2[u_rt]['plan_id']}/confirm")
         assert res_rt.is_error and "过期" in res_rt.json()["message"]
         invalid_rt = s.call("GET", f"plans/{p2[u_rt]['plan_id']}")

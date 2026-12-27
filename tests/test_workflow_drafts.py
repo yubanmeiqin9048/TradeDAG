@@ -80,7 +80,7 @@ def _snapshot_files(directory: Path) -> dict[str, bytes]:
 
 
 def test_schema_version_is_22_and_v21_database_is_refused_untouched(tmp_path: Path) -> None:
-    assert SCHEMA_VERSION == 22
+    assert SCHEMA_VERSION == 23
     db_dir = tmp_path / "wb"
     WorkbenchDatabase.initialize(db_dir)
 

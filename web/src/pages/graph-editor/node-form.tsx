@@ -1555,6 +1555,7 @@ function TradeForm({
       ...base,
       offset_mode: offsetMode,
       offset_value: p.offset_value ?? base.offset_value,
+      clamp_to_limits: p.clamp_to_limits ?? false,
     };
     if (toBook && p.rank != null) pricing.rank = p.rank;
     else if (mode === "fixed" && p.price) pricing.price = p.price;
@@ -1606,6 +1607,7 @@ function TradeForm({
     nonDefaultMore.push(`最小差额 ${operandText(sizing.min_delta, catalog.formulas)}`);
   }
   if (offsetSummary) nonDefaultMore.push(`偏移 ${offsetSummary}`);
+  if (p.clamp_to_limits) nonDefaultMore.push("超涨跌停截断");
   if (rule.shortage_policy === "skip") nonDefaultMore.push("不足跳过");
   if (rule.opening_auction) nonDefaultMore.push("开盘竞价");
   if (rule.closing_auction) nonDefaultMore.push("收盘竞价");
@@ -1644,12 +1646,14 @@ function TradeForm({
           setSizingDynamic(false);
           const isDefaultPreviousClose =
             rule.pricing?.mode === "previous_close" &&
-            (rule.pricing.offset_mode ?? "none") === "none";
+            (rule.pricing.offset_mode ?? "none") === "none" &&
+            !rule.pricing.clamp_to_limits;
           const isDefaultRebalanceCounterparty =
             c.action === "rebalance" &&
             rule.pricing?.mode === "counterparty" &&
             (rule.pricing.rank ?? 1) === 1 &&
-            (rule.pricing.offset_mode ?? "none") === "none";
+            (rule.pricing.offset_mode ?? "none") === "none" &&
+            !rule.pricing.clamp_to_limits;
           const nextRule =
             nextAction === "rebalance" && isDefaultPreviousClose
               ? {
@@ -2064,6 +2068,26 @@ function TradeForm({
                 />
               </div>
             )}
+            <div className="flex items-center gap-1 pt-0.5">
+              <Label className="flex cursor-pointer items-center gap-2 text-xs font-normal text-foreground">
+                <Checkbox
+                  aria-label="超涨跌停自动截断"
+                  className="size-3.5"
+                  checked={!!p.clamp_to_limits}
+                  onCheckedChange={(checked) =>
+                    setRule({
+                      ...rule,
+                      pricing: { ...p, clamp_to_limits: !!checked },
+                    })
+                  }
+                />
+                <span>超涨跌停自动截断</span>
+              </Label>
+              <HelpTip
+                label="超涨跌停自动截断说明"
+                content="开启后，委托限价高于涨停价时自动截断至涨停价，低于跌停价时自动截断至跌停价；关闭时超界将拒绝规划。"
+              />
+            </div>
           </div>
         </Field>
 
@@ -3352,5 +3376,7 @@ function priceSummary(p: Pricing): string {
           : "未选公式";
   } else base = name;
   const offset = pricingOffsetLabel(p);
-  return offset ? `${base} ${offset}` : base;
+  const parts = [offset ? `${base} ${offset}` : base];
+  if (p.clamp_to_limits) parts.push("超涨跌停截断");
+  return parts.join(" · ");
 }

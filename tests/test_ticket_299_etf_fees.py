@@ -50,7 +50,7 @@ def _offline_http(path: Path):
 
 
 def test_schema_version_is_22_and_refuses_v21_untouched(tmp_path: Path) -> None:
-    assert SCHEMA_VERSION == 22
+    assert SCHEMA_VERSION == 23
     db_dir = tmp_path / "wb"
     WorkbenchDatabase.initialize(db_dir)
     with sqlite3.connect(db_dir / DATABASE_NAME) as conn:
