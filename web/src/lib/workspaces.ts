@@ -6,6 +6,7 @@ export const workspaces = {
   workflows: "workflows",
   watchlists: "watchlists",
   formulas: "formulas",
+  backtests: "backtests",
   units: "ledger",
   plugins: "settings",
 } as const;

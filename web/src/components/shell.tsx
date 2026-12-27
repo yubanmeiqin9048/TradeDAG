@@ -5,6 +5,7 @@ import {
   Bookmark,
   Clock,
   FileCode2,
+  History,
   LayoutDashboard,
   Menu,
   Monitor,
@@ -90,6 +91,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { id: "workflows", route: "workflows", to: "/workflows", label: "工作流", icon: Workflow },
       { id: "watchlists", route: "watchlists", to: "/watchlists", label: "股票池", icon: Bookmark },
       { id: "formulas", route: "formulas", to: "/formulas", label: "公式库", icon: FileCode2 },
+      { id: "backtests", route: "backtests", to: "/backtests", label: "历史回测", icon: History },
     ],
   },
   {
@@ -115,6 +117,7 @@ const WORKSPACE_TITLE: Record<WorkspaceId, string> = {
   workflows: "工作流",
   watchlists: "股票池",
   formulas: "公式库",
+  backtests: "历史回测",
   ledger: "账户账本",
   settings: "设置",
 };
