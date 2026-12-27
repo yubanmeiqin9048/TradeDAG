@@ -1230,7 +1230,7 @@ class PointInTimeMarketData:
         t_time = at.time()
         in_progress_bar: Bar | None = None
         used_tick_today = False
-        if spec.include_in_progress and _MORNING_OPEN <= t_time < _AFTERNOON_CLOSE:
+        if spec.include_in_progress and _OPEN_AUCTION_TIME <= t_time < _AFTERNOON_CLOSE:
             in_progress_bar, used_tick_today = self._synthesize_daily_bar_from_intraday(
                 security, at, real_dl, complete=False
             )

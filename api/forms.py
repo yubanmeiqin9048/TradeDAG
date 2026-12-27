@@ -185,6 +185,17 @@ class CanvasReplayRequest(Form):
     )
 
 
+class CanvasReplayCancelRequest(Form):
+    """
+    协作取消工作流在途画布回放执行的请求参数。
+    """
+
+    session_id: str | None = Field(
+        default=None,
+        description="可选指定目标画布回放会话标识；省略时取消该工作流当前全部在途画布回放",
+    )
+
+
 class BacktestPreviewRequest(Form):
     """
     新建正式回测前提取多工作流关联回测单元与手动触发入口的预览请求。

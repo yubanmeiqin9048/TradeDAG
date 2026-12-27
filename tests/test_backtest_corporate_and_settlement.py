@@ -13,23 +13,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from app.host import open_workbench
-from app.plugin_api import (
-    FRAMEWORK_VERSION,
-    ConfigField,
-    ConfigValue,
-    Plugin,
-    PluginDescriptor,
-    PluginManifest,
-)
-from app.plugin_api.market import MARKET_API_VERSION, MARKET_CAPABILITY_ID, MarketCapability, StopSignal
-from app.plugin_api.sources import (
-    SOURCES_API_VERSION,
-    SOURCES_CAPABILITY_ID,
-    ObservedMember,
-    SourceObservation,
-    SourcesCapability,
-    SourceStrategy,
-)
+from app.plugin_api.market import MarketCapability, StopSignal
 from contracts.common import BEIJING, Problem, Rejected, Security, is_etf_security, is_ordinary_stock
 from contracts.data import (
     CapitalChanges,
@@ -47,8 +31,14 @@ from contracts.data import (
     SecurityFacts,
     Stamp,
 )
-from storage.database import WorkbenchDatabase
-from storage.settings import Settings
+from tests.backtest_helpers import (
+    BenchClock as _BenchClock,
+)
+from tests.backtest_helpers import (
+    MemoryBacktestSourcesCap,
+    build_minute_bars,
+    setup_memory_backtest_plugins,
+)
 
 BASE = "http://127.0.0.1:9001"
 STOCK_SH = Security("SH", "600519", "贵州茅台")
@@ -61,17 +51,6 @@ D2 = date(2024, 6, 4)
 D3 = date(2024, 6, 5)
 
 
-class _BenchClock:
-    def __init__(self, current: datetime) -> None:
-        self.at = current
-
-    def now(self) -> datetime:
-        return self.at
-
-    def monotonic(self) -> float:
-        return self.at.timestamp()
-
-
 def _build_minute_bars(
     day: date,
     *,
@@ -79,33 +58,12 @@ def _build_minute_bars(
     default_volume: Decimal | None = Decimal(20000),
     overrides: Mapping[time, tuple[Decimal, Decimal, Decimal, Decimal, Decimal | None]] | None = None,
 ) -> tuple[HistoricalMinuteBar, ...]:
-    override_map = dict(overrides) if overrides is not None else {}
-    bars: list[HistoricalMinuteBar] = []
-    for session_start in (time(9, 30), time(13, 0)):
-        base_dt = datetime.combine(day, session_start, BEIJING)
-        for offset in range(120):
-            start = base_dt + timedelta(minutes=offset)
-            end = start + timedelta(minutes=1)
-            spec = override_map.get(end.time())
-            if spec is not None:
-                o_px, h_px, l_px, c_px, vol = spec
-            else:
-                o_px = h_px = l_px = c_px = default_price
-                vol = default_volume
-            amt = (c_px * vol).quantize(Decimal("0.01")) if vol is not None else None
-            bars.append(
-                HistoricalMinuteBar(
-                    start=start,
-                    end=end,
-                    open=o_px,
-                    high=h_px,
-                    low=l_px,
-                    close=c_px,
-                    volume_shares=vol,
-                    amount=amt,
-                )
-            )
-    return tuple(bars)
+    return build_minute_bars(
+        day,
+        default_price=default_price,
+        default_volume=default_volume,
+        overrides=overrides,
+    )
 
 
 class _SettlementMarketCap(MarketCapability):
@@ -313,108 +271,14 @@ class _SettlementMarketCap(MarketCapability):
         return LimitEvents(self._stamp(), frozenset(days), ())
 
 
-class _SettlementSourcesCap(SourcesCapability):
-    def __init__(self) -> None:
-        self.catalog: tuple[SourceStrategy, ...] = (SourceStrategy("morning_pick", "早盘候选", point_in_time=True),)
-        self.members_by_strategy: dict[str, tuple[Security, ...]] = {"morning_pick": (STOCK_SH,)}
-
-    def strategies(self) -> tuple[SourceStrategy, ...]:
-        return self.catalog
-
-    def read(
-        self,
-        strategy_id: str,
-        trading_date: date,
-        as_of: datetime,
-        deadline: datetime,
-        *,
-        observed: tuple[ObservedMember, ...] = (),
-        stop: StopSignal | None = None,
-    ) -> SourceObservation:
-        del trading_date, deadline, observed, stop
-        return SourceObservation(
-            "complete",
-            members=self.members_by_strategy.get(strategy_id, ()),
-            received_at=as_of.astimezone(BEIJING),
-            replace=True,
-        )
-
-
 class SettlementBench:
     def __init__(self, path: Path, *, now: datetime | None = None) -> None:
         self.path = path
         self.clock = _BenchClock(now or datetime(2026, 11, 20, 15, 30, tzinfo=BEIJING))
         self.market_cap = _SettlementMarketCap(self.clock)
-        self.sources_cap = _SettlementSourcesCap()
+        self.sources_cap = MemoryBacktestSourcesCap(STOCK_SH)
         self.wake = Event()
-        market_cap = self.market_cap
-        sources_cap = self.sources_cap
-
-        class _MarketPlugin(Plugin):
-            @classmethod
-            def config_fields(cls) -> tuple[ConfigField, ...]:
-                return ()
-
-            @classmethod
-            def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
-                return dict(config)
-
-            def start(self) -> None:
-                return None
-
-            def capability(self, capability_id: str) -> object | None:
-                return market_cap if capability_id == MARKET_CAPABILITY_ID else None
-
-            def close(self) -> None:
-                return None
-
-        class _SourcesPlugin(Plugin):
-            @classmethod
-            def config_fields(cls) -> tuple[ConfigField, ...]:
-                return ()
-
-            @classmethod
-            def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
-                return dict(config)
-
-            def start(self) -> None:
-                return None
-
-            def capability(self, capability_id: str) -> object | None:
-                return sources_cap if capability_id == SOURCES_CAPABILITY_ID else None
-
-            def close(self) -> None:
-                return None
-
-        self.plugins: tuple[PluginDescriptor, ...] = (
-            PluginDescriptor(
-                manifest=PluginManifest(
-                    plugin_id="mem_market",
-                    name="内存历史行情",
-                    version="1.0.0",
-                    framework_version=FRAMEWORK_VERSION,
-                    requires_python=">=3.14",
-                    capabilities={MARKET_CAPABILITY_ID: MARKET_API_VERSION},
-                ),
-                plugin_class=_MarketPlugin,
-            ),
-            PluginDescriptor(
-                manifest=PluginManifest(
-                    plugin_id="mem_sources",
-                    name="内存历史选股",
-                    version="1.0.0",
-                    framework_version=FRAMEWORK_VERSION,
-                    requires_python=">=3.14",
-                    capabilities={SOURCES_CAPABILITY_ID: SOURCES_API_VERSION},
-                ),
-                plugin_class=_SourcesPlugin,
-            ),
-        )
-        settings = Settings(replace(WorkbenchDatabase.initialize(path), synchronous="OFF"))
-        settings.save_plugin_config("mem_market", {})
-        settings.set_single_selection(MARKET_CAPABILITY_ID, "mem_market")
-        settings.save_plugin_config("mem_sources", {})
-        settings.set_multiple_selection(SOURCES_CAPABILITY_ID, ("mem_sources",))
+        self.plugins = setup_memory_backtest_plugins(path, self.market_cap, self.sources_cap)
 
     @contextmanager
     def open(self):

@@ -3,7 +3,8 @@ import { useId, useMemo, useState } from "react";
 
 import type { BacktestEquityPoint } from "@/api/resources";
 import { EmptyState } from "@/components/ui/empty-state";
-import { isNonZeroDecimal, isPositiveDecimal, signedYuan } from "@/lib/decimal";
+import { pnlToneClass, shortMonthDay } from "@/lib/backtest-trace";
+import { signedYuan } from "@/lib/decimal";
 import { roundDecimal, signedPercent, yuan } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -15,15 +16,6 @@ const PAD_L = 56;
 const PAD_R = 16;
 const PAD_T = 18;
 const PAD_B = 28;
-
-function shortDate(iso: string): string {
-  return iso.length >= 10 ? iso.slice(5) : iso;
-}
-
-function deltaToneClass(value: string): string {
-  if (!isNonZeroDecimal(value)) return "text-muted-foreground";
-  return isPositiveDecimal(value) ? "text-gain-fg" : "text-loss-fg";
-}
 
 export function BacktestNavChart({
   data,
@@ -150,13 +142,13 @@ export function BacktestNavChart({
           <div className="flex flex-wrap items-center gap-3">
             <span>
               日收益{" "}
-              <b className={cn("font-semibold", deltaToneClass(active.daily_return_pct))}>
+              <b className={cn("font-semibold", pnlToneClass(active.daily_return_pct, "text-muted-foreground"))}>
                 {signedPercent(active.daily_return_pct)}
               </b>
             </span>
             <span>
               日盈亏{" "}
-              <b className={cn("font-semibold", deltaToneClass(active.daily_pnl))}>
+              <b className={cn("font-semibold", pnlToneClass(active.daily_pnl, "text-muted-foreground"))}>
                 {signedYuan(active.daily_pnl)}
               </b>{" "}
               元
@@ -285,7 +277,7 @@ export function BacktestNavChart({
                   fontSize="10"
                   fontFamily="var(--font-mono)"
                 >
-                  {shortDate(p.raw.trading_date)}
+                  {shortMonthDay(p.raw.trading_date)}
                 </text>
               );
             })}
@@ -513,7 +505,7 @@ export function BacktestDrawdownChart({
                   fontSize="10"
                   fontFamily="var(--font-mono)"
                 >
-                  {shortDate(p.raw.trading_date)}
+                  {shortMonthDay(p.raw.trading_date)}
                 </text>
               );
             })}

@@ -308,7 +308,13 @@ class BacktestStore:
     独立于主业务库的 WAL 模式历史回测 SQLite 存储实现。
     """
 
-    def __init__(self, directory: Path | None = None, *, busy_timeout_ms: int = _BUSY_TIMEOUT_MS) -> None:
+    def __init__(
+        self,
+        directory: Path | None = None,
+        *,
+        busy_timeout_ms: int = _BUSY_TIMEOUT_MS,
+        synchronous: Literal["NORMAL", "OFF"] = "NORMAL",
+    ) -> None:
         self.directory = directory.resolve() if directory is not None else None
         if self.directory is not None:
             self.directory.mkdir(parents=True, exist_ok=True)
@@ -319,12 +325,13 @@ class BacktestStore:
             target = ":memory:"
         self._lock = RLock()
         self._closed = False
+        sync_mode = "OFF" if synchronous == "OFF" else "NORMAL"
         conn = sqlite3.connect(target, isolation_level=None, check_same_thread=False)
         try:
             conn.execute("PRAGMA foreign_keys=ON")
             if self.path is not None:
                 conn.execute("PRAGMA journal_mode=WAL")
-                conn.execute("PRAGMA synchronous=NORMAL")
+                conn.execute(f"PRAGMA synchronous={sync_mode}")
             conn.execute(f"PRAGMA busy_timeout={int(busy_timeout_ms)}")
             (current_ver,) = conn.execute("PRAGMA user_version").fetchone()
             if current_ver != _BACKTEST_SCHEMA_VERSION:
@@ -500,6 +507,7 @@ class BacktestStore:
         completed_days: int,
         total_days: int,
         run_count: int,
+        order_count: int = 0,
         fill_count: int,
     ) -> bool:
         """
@@ -516,6 +524,7 @@ class BacktestStore:
                         completed_days = ?,
                         total_days = ?,
                         run_count = ?,
+                        order_count = ?,
                         fill_count = ?
                     WHERE report_id = ? AND status = 'running'
                     """,
@@ -524,6 +533,7 @@ class BacktestStore:
                         completed_days,
                         total_days,
                         run_count,
+                        order_count,
                         fill_count,
                         report_id,
                     ),

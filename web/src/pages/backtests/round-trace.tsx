@@ -19,7 +19,6 @@ import {
   type BacktestReportDetail,
   type BacktestRoundSummary,
   type Member,
-  type ReplayTriggerKind,
   type Subject,
   type Unit,
 } from "@/api/resources";
@@ -32,6 +31,18 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  CANCEL_OUTCOME_LABEL,
+  RULE_EVAL_STATUS_LABEL,
+  TRIGGER_KIND_LABEL,
+  WATCHLIST_OP_LABEL,
+  collectLeafMeasurements,
+  displayNodeName,
+  portDisplayLabel,
+  replayOrderStatusLabel,
+  subjectKey,
+  subjectParts,
+} from "@/lib/backtest-trace";
 import { getNodeTypes } from "@/lib/field-catalog";
 import {
   beijingDateTime,
@@ -42,14 +53,7 @@ import {
   shortId,
   yuan,
 } from "@/lib/format";
-import {
-  ROUTE_INCOMPUTABLE_PORT_ID,
-  blankGraph,
-  findPort,
-  type ConditionEvaluation,
-  type DraftNode,
-  type Graph,
-} from "@/lib/graph";
+import { ROUTE_INCOMPUTABLE_PORT_ID, blankGraph, type Graph } from "@/lib/graph";
 import {
   RESULT_STATUS,
   ROUTE_STOP_REASON,
@@ -65,41 +69,11 @@ import {
   ReplayStockTraceFloatingPanel,
   buildReplayPathHighlight,
   buildReplayRunOverlay,
-  replayOrderStatusLabel,
-  subjectKey,
 } from "@/pages/graph-editor/replay-panel";
 
 const ROUNDS_PAGE_LIMIT = 50;
 const ALL_FILTER = "__all__";
 const DEFAULT_SUMMARY_ONLY_NOTICE = "仅保留摘要与交易轮次依据";
-
-const TRIGGER_KIND_LABEL: Record<ReplayTriggerKind, string> = {
-  daily: "定时",
-  interval: "间隔",
-  manual: "手动模拟",
-  order_event: "委托事件",
-  watchlist_event: "入池事件",
-};
-
-const CANCEL_OUTCOME_LABEL: Record<string, string> = {
-  confirmed: "立即撤除",
-  deferred_after_auction: "禁撤窗顺延",
-  already_requested: "已申请撤单",
-  rejected: "撤单拒绝",
-};
-
-const RULE_EVAL_STATUS_LABEL: Record<string, string> = {
-  matched: "满足",
-  not_matched: "未满足",
-  not_computable: "不可计算",
-  not_evaluated: "未求值",
-};
-
-const WATCHLIST_OP_LABEL: Record<string, string> = {
-  add: "添加",
-  replace: "覆盖",
-  remove: "移除",
-};
 
 function normalizeLockedGraph(raw: unknown): Graph {
   const g = (raw ?? {}) as Partial<Graph>;
@@ -110,55 +84,6 @@ function normalizeLockedGraph(raw: unknown): Graph {
     edges: g.edges ?? [],
     annotations: g.annotations ?? [],
   };
-}
-
-function displayNodeName(node: DraftNode | undefined, fallbackId: string): string {
-  if (!node) return fallbackId;
-  if (node.name && node.name.trim()) return node.name.trim();
-  if (node.config.kind === "trigger" && node.config.name.trim()) return node.config.name.trim();
-  if (node.config.kind === "trade") return TRADE_ACTION_LABEL[node.config.action];
-  return node.node_id;
-}
-
-function portDisplayLabel(node: DraftNode | undefined, portId: string): string {
-  if (!portId) return "输出";
-  if (node) {
-    const found = findPort(node.config, portId);
-    if (found) return found.label;
-  }
-  return portId;
-}
-
-function subjectParts(subject: Subject): { name: string; code: string } {
-  if ("security" in subject) {
-    return {
-      name: subject.security.name?.trim() ?? "",
-      code: `${subject.security.market}.${subject.security.code}`,
-    };
-  }
-  return {
-    name: subject.name?.trim() ?? "",
-    code: `${subject.market}.${subject.code}`,
-  };
-}
-
-function collectLeafMeasurements(cond: ConditionEvaluation | undefined): string[] {
-  if (!cond) return [];
-  if (cond.kind === "compare") {
-    const m = cond.measurement;
-    if (!m || m.left_value == null) return [];
-    const left = Number(m.left_value.toFixed(4));
-    if (m.upper_value != null && m.right_value != null) {
-      return [
-        `实测 ${left} vs [${Number(m.right_value.toFixed(4))}, ${Number(m.upper_value.toFixed(4))}]`,
-      ];
-    }
-    if (m.right_value != null) {
-      return [`实测 ${left} vs ${Number(m.right_value.toFixed(4))}`];
-    }
-    return [`实测 ${left}`];
-  }
-  return (cond.items ?? []).flatMap((child) => collectLeafMeasurements(child));
 }
 
 interface DiscoveredEntryOption {

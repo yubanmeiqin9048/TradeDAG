@@ -497,6 +497,18 @@ class CanvasReplayDeleteResult:
 
 @with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
+class CanvasReplayCancelResult:
+    """
+    协作取消在途画布回放执行的确认回执。
+    """
+
+    workflow_id: Annotated[str, Field(description="所属工作流标识")]
+    session_id: Annotated[str | None, Field(default=None, description="可选指定的目标画布回放会话标识")] = None
+    cancelled: Annotated[bool, Field(default=False, description="发出取消信号时是否存在匹配的在途画布回放执行")] = False
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
 class BacktestWorkflowSelection:
     """
     正式历史回测或配置预览中选定的单张工作流及其可选固定修订标识。

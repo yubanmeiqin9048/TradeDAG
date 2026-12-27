@@ -136,15 +136,27 @@ def resolve_open_trading_days(
     start_date: date,
     end_date: date,
     *,
-    live_today: date,
+    live_today: date | None = None,
+    live_now: datetime | None = None,
 ) -> tuple[date, ...]:
     """
     按本地 XSHG 交易日历校验并提取 `[start_date, end_date]` 区间内的升序实际交易日。
+    若 `end_date` 等于真实当前自然日且真实时刻尚未进入 `09:15` 开市窗口，前置拒绝启动。
     """
     if start_date > end_date:
         raise Rejected(Problem("invalid", "回测起始日期不能晚于结束日期", field="start_date"))
-    if end_date > live_today:
+    live_now_bj = live_now.astimezone(BEIJING) if live_now is not None else None
+    resolved_live_today = (
+        live_today if live_today is not None else (live_now_bj.date() if live_now_bj is not None else None)
+    )
+    if resolved_live_today is None:
+        raise ValueError("须提供 live_today 或 live_now")
+    if end_date > resolved_live_today:
         raise Rejected(Problem("invalid", "回测结束日期不能晚于当前自然日", field="end_date"))
+    if end_date == resolved_live_today and live_now_bj is not None and live_now_bj.time() < time(9, 15):
+        raise Rejected(
+            Problem("invalid", "当前自然日尚未进入 09:15 交易时段，回测结束日期不能选择当日", field="end_date")
+        )
     open_days: list[date] = []
     cursor = start_date
     while cursor <= end_date:

@@ -936,6 +936,7 @@ def test_async_backtest_cooperative_cancel_and_restart_interrupted_convergence(
         assert mid_summary["progress"]["total_days"] == 3
         assert mid_summary["progress"]["current_trading_date"] == D1.isoformat()
         assert mid_summary["progress"]["run_count"] == 1
+        assert mid_summary["progress"]["order_count"] == 1
         assert mid_summary["progress"]["fill_count"] == 1
 
         blocked_del = http.delete(f"/api/workbench/backtests/{cancel_id}")
@@ -951,6 +952,7 @@ def test_async_backtest_cooperative_cancel_and_restart_interrupted_convergence(
         assert cancelled_detail["summary"]["progress"]["total_days"] == 3
         assert cancelled_detail["summary"]["progress"]["current_trading_date"] == D1.isoformat()
         assert cancelled_detail["summary"]["progress"]["run_count"] == 1
+        assert cancelled_detail["summary"]["progress"]["order_count"] == 1
         assert cancelled_detail["summary"]["progress"]["fill_count"] == 1
         assert any("backtests" in t for t in rec_feed.published)
 
@@ -998,6 +1000,7 @@ def test_async_backtest_cooperative_cancel_and_restart_interrupted_convergence(
         assert rec_summary["progress"]["total_days"] == 3
         assert rec_summary["progress"]["current_trading_date"] == D1.isoformat()
         assert rec_summary["progress"]["run_count"] == 1
+        assert rec_summary["progress"]["order_count"] == 1
         assert rec_summary["progress"]["fill_count"] == 1
 
         blocked_cancel_after = http2.post(f"/api/workbench/backtests/{crash_id}/cancel")

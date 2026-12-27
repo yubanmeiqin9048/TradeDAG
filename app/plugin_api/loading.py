@@ -42,7 +42,7 @@ from .manifest import (
 from .market import MARKET_API_VERSION, MARKET_CAPABILITY_ID, MarketCapability
 from .plugin import ConfigField, ConfigValue, Plugin
 from .sources import SOURCES_API_VERSION, SOURCES_CAPABILITY_ID, SourcesCapability
-from .terminal import TERMINAL_API_VERSION, TERMINAL_CAPABILITY_ID, TerminalCapability
+from .terminal import TERMINAL_API_VERSION, TERMINAL_CAPABILITY_ID
 
 _VALID_KINDS = frozenset({"text", "path", "integer", "boolean", "choice", "secret"})
 KNOWN_CAPABILITY_VERSIONS: Mapping[str, int] = MappingProxyType(
@@ -54,7 +54,6 @@ KNOWN_CAPABILITY_VERSIONS: Mapping[str, int] = MappingProxyType(
 )
 _CAPABILITY_INTERFACES: Mapping[str, type[Any]] = MappingProxyType(
     {
-        TERMINAL_CAPABILITY_ID: TerminalCapability,
         SOURCES_CAPABILITY_ID: SourcesCapability,
         MARKET_CAPABILITY_ID: MarketCapability,
     }
@@ -82,6 +81,7 @@ _LOAD_DIAGNOSTICS: Mapping[str, str] = MappingProxyType(
         "导入插件模块失败": "检查失败：导入插件模块失败。",
         "须导出继承自 Plugin 的类": "检查失败：入口点须导出继承自 Plugin 的类。",
         "须导出实现全部抽象方法的 Plugin 类": "检查失败：须导出实现全部抽象方法的 Plugin 类。",
+        "须导出实现全部抽象方法的能力类": "检查失败：能力接口实现未实现全部抽象方法。",
         "插件身份格式无效": "检查失败：插件 plugin_id 格式无效。",
         "插件名称不能为空": "检查失败：插件名称不能为空。",
         "插件版本须为有效的版本号": "检查失败：插件版本须为有效的版本号。",
@@ -427,7 +427,7 @@ def validate_capability_signature(capability_cls: type[Any], interface: type[Any
     校验能力子类非抽象且全部公开方法签名兼容指定能力接口契约。
     """
     if inspect.isabstract(capability_cls):
-        raise PluginIncompatibleError("能力接口方法签名与当前版本契约不匹配")
+        raise PluginLoadError("须导出实现全部抽象方法的能力类")
     for name, member in interface.__dict__.items():
         if name.startswith("_") or not inspect.isfunction(member):
             continue
@@ -468,7 +468,7 @@ def _validate_loaded_capabilities(module_prefix: str, declared_capabilities: Map
             if inspect.isabstract(candidate):
                 has_subclass = any(other is not candidate and issubclass(other, candidate) for other in discovered)
                 if not has_subclass:
-                    raise PluginIncompatibleError("能力接口方法签名与当前版本契约不匹配")
+                    raise PluginLoadError("须导出实现全部抽象方法的能力类")
                 continue
             validate_capability_signature(candidate, interface)
 

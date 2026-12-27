@@ -109,9 +109,10 @@ def open_workbench(
             raise FormatError("备份不是运行现场，请先隔离恢复")
         db = WorkbenchDatabase.open(directory) if any(directory.iterdir()) else WorkbenchDatabase.initialize(directory)
         db = replace(db, on_change=feed.publish, synchronous=synchronous)
-        history_cache_store = MarketHistoryCacheStore(directory)
+        wal_sync: Literal["NORMAL", "OFF"] = "OFF" if synchronous == "OFF" else "NORMAL"
+        history_cache_store = MarketHistoryCacheStore(directory, synchronous=wal_sync)
         stack.callback(history_cache_store.close)
-        backtest_store = BacktestStore(directory)
+        backtest_store = BacktestStore(directory, synchronous=wal_sync)
         stack.callback(backtest_store.close)
         backtests_ref: list[BacktestService | None] = [None]
         stack.callback(lambda: backtests_ref[0].close() if backtests_ref[0] is not None else None)

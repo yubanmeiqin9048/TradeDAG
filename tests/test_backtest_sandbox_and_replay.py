@@ -282,6 +282,8 @@ class _ReplayMarketCap(MarketCapability):
         self.day_facts_by_key: dict[tuple[Security, date], HistoricalDayFacts] = {}
         self.actions_by_sec: dict[Security, tuple[CorporateAction, ...]] = {}
         self.static_by_sec: dict[Security, SecurityFacts] = {}
+        self.intraday_enter_events: dict[date, Event] = {}
+        self.intraday_gate_events: dict[date, Event] = {}
 
     @staticmethod
     def _ident(sec: Security) -> Security:
@@ -389,6 +391,12 @@ class _ReplayMarketCap(MarketCapability):
         del deadline, stop
         ident = self._ident(security)
         self.intraday_calls.append((ident, trading_date))
+        enter_ev = self.intraday_enter_events.get(trading_date)
+        if enter_ev is not None:
+            enter_ev.set()
+        gate_ev = self.intraday_gate_events.get(trading_date)
+        if gate_ev is not None:
+            gate_ev.wait(timeout=5.0)
         configured = self.intraday_by_key.get((ident, trading_date))
         if configured is not None:
             return configured
@@ -2448,3 +2456,505 @@ def test_multi_workflow_sandbox_coordinates_shared_units_and_cross_workflow_watc
         unit_summary = sandbox.build_unit_summaries()[0]
         assert unit_summary.config.unit_id == shared_uid
         assert unit_summary.order_count == 1
+
+
+def test_end_date_live_today_pre_market_rejection_and_intraday_1030_ceiling_no_lookahead(
+    tmp_path: Path, local_sessions: tuple[date, ...]
+) -> None:
+    from time import monotonic, sleep
+
+    del local_sessions
+    bench = ReplayBench(
+        tmp_path / "replay_live_today_ceiling",
+        now=datetime(2024, 6, 4, 9, 10, tzinfo=BEIJING),
+    )
+    sec_sh = Security("SH", "600519")
+    sec_bench = Security("SH", "000300")
+
+    d2_bars: list[HistoricalMinuteBar] = []
+    for session_start in (time(9, 30), time(13, 0)):
+        base_dt = datetime.combine(D2, session_start, BEIJING)
+        for offset in range(120):
+            start = base_dt + timedelta(minutes=offset)
+            end = start + timedelta(minutes=1)
+            if end.time() <= time(10, 29):
+                px = Decimal("10.00")
+            elif end.time() == time(10, 30):
+                px = Decimal("10.20")
+            else:
+                px = Decimal("11.00")
+            d2_bars.append(
+                HistoricalMinuteBar(
+                    start=start,
+                    end=end,
+                    open=px,
+                    high=px,
+                    low=px,
+                    close=px,
+                    volume_shares=Decimal(10000),
+                    amount=(px * Decimal(10000)).quantize(Decimal("0.01")),
+                )
+            )
+
+    bench.market_cap.intraday_by_key[(sec_sh, D2)] = HistoricalIntraday(
+        security=sec_sh,
+        trading_date=D2,
+        stamp=bench.market_cap._stamp(),
+        series_kind="ohlc",
+        previous_close=Decimal("10.00"),
+        open_price=Decimal("10.00"),
+        bars=tuple(d2_bars),
+    )
+
+    bench_d2_bars: list[HistoricalMinuteBar] = []
+    for session_start in (time(9, 30), time(13, 0)):
+        base_dt = datetime.combine(D2, session_start, BEIJING)
+        for offset in range(120):
+            start = base_dt + timedelta(minutes=offset)
+            end = start + timedelta(minutes=1)
+            px = Decimal("3535.00") if end.time() <= time(10, 30) else Decimal("9999.00")
+            bench_d2_bars.append(
+                HistoricalMinuteBar(
+                    start=start,
+                    end=end,
+                    open=px,
+                    high=px,
+                    low=px,
+                    close=px,
+                    volume_shares=Decimal(100000),
+                    amount=(px * Decimal(100000)).quantize(Decimal("0.01")),
+                )
+            )
+    bench.market_cap.intraday_by_key[(sec_bench, D2)] = HistoricalIntraday(
+        security=sec_bench,
+        trading_date=D2,
+        stamp=bench.market_cap._stamp(),
+        series_kind="ohlc",
+        previous_close=Decimal("3500.00"),
+        open_price=Decimal("3500.00"),
+        bars=tuple(bench_d2_bars),
+    )
+    bench.market_cap.daily_by_sec[sec_bench] = [
+        HistoricalDailyBar(
+            date(2024, 5, 31),
+            Decimal("3500.00"),
+            Decimal("3500.00"),
+            Decimal("3500.00"),
+            Decimal("3500.00"),
+            Decimal(1_000_000),
+            Decimal("3500000000.00"),
+        ),
+        HistoricalDailyBar(
+            D1,
+            Decimal("3500.00"),
+            Decimal("3500.00"),
+            Decimal("3500.00"),
+            Decimal("3500.00"),
+            Decimal(1_000_000),
+            Decimal("3500000000.00"),
+        ),
+        HistoricalDailyBar(
+            D2,
+            Decimal("3500.00"),
+            Decimal("9999.00"),
+            Decimal("3500.00"),
+            Decimal("9999.00"),
+            Decimal(1_000_000),
+            Decimal("9999000000.00"),
+        ),
+    ]
+
+    with bench.open() as http:
+        uid = http.post(
+            "units",
+            headers={"Idempotency-Key": uuid4().hex},
+            json={
+                "environment": "simulated",
+                "name": "盘中边界回测单元",
+                "max_holdings": 5,
+                "initial_cash": "100000.00",
+            },
+        ).json()["unit_id"]
+        wf = http.post(
+            "workflows",
+            headers={"Idempotency-Key": uuid4().hex},
+            json={"name": "当日盘中10:30边界工作流"},
+        ).json()
+        wid = wf["workflow_id"]
+
+        graph = {
+            "nodes": [
+                {
+                    "node_id": "trig_0935",
+                    "x": 0,
+                    "y": 0,
+                    "enabled": True,
+                    "config": {
+                        "kind": "trigger",
+                        "name": "早盘0935买入",
+                        "schedule": {"mode": "daily", "times": ["09:35:00"]},
+                    },
+                },
+                {
+                    "node_id": "sec_sh_node",
+                    "x": 140,
+                    "y": 0,
+                    "enabled": True,
+                    "config": {
+                        "kind": "securities",
+                        "securities": [{"market": "SH", "code": "600519"}],
+                    },
+                },
+                {
+                    "node_id": "buy_sh",
+                    "x": 280,
+                    "y": 0,
+                    "enabled": True,
+                    "config": {
+                        "kind": "trade",
+                        "action": "buy",
+                        "unit_scope": "fixed",
+                        "unit_ids": [uid],
+                        "sizing": {
+                            "mode": "fixed_shares",
+                            "value": {"kind": "constant", "value": 100, "unit": "shares"},
+                        },
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {"mode": "fixed", "price": "10.00"},
+                        },
+                    },
+                },
+                {
+                    "node_id": "trig_1030",
+                    "x": 0,
+                    "y": 120,
+                    "enabled": True,
+                    "config": {
+                        "kind": "trigger",
+                        "name": "1030检查点",
+                        "schedule": {"mode": "daily", "times": ["10:30:00"]},
+                    },
+                },
+                {
+                    "node_id": "pos_check_1030",
+                    "x": 140,
+                    "y": 120,
+                    "enabled": True,
+                    "config": {"kind": "positions", "unit_ids": [uid]},
+                },
+                {
+                    "node_id": "trig_1400_future",
+                    "x": 0,
+                    "y": 240,
+                    "enabled": True,
+                    "config": {
+                        "kind": "trigger",
+                        "name": "1400午后轮次",
+                        "schedule": {"mode": "daily", "times": ["14:00:00"]},
+                    },
+                },
+                {
+                    "node_id": "sec_sz_future",
+                    "x": 140,
+                    "y": 240,
+                    "enabled": True,
+                    "config": {
+                        "kind": "securities",
+                        "securities": [{"market": "SZ", "code": "000001"}],
+                    },
+                },
+                {
+                    "node_id": "buy_sz_future",
+                    "x": 280,
+                    "y": 240,
+                    "enabled": True,
+                    "config": {
+                        "kind": "trade",
+                        "action": "buy",
+                        "unit_scope": "fixed",
+                        "unit_ids": [uid],
+                        "sizing": {
+                            "mode": "fixed_shares",
+                            "value": {"kind": "constant", "value": 100, "unit": "shares"},
+                        },
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {"mode": "fixed", "price": "10.00"},
+                        },
+                    },
+                },
+            ],
+            "edges": [
+                {
+                    "edge_id": "e1",
+                    "source_node_id": "trig_0935",
+                    "source_port_id": "start",
+                    "target_node_id": "sec_sh_node",
+                    "target_port_id": "start",
+                    "kind": "start",
+                },
+                {
+                    "edge_id": "e2",
+                    "source_node_id": "sec_sh_node",
+                    "source_port_id": "out",
+                    "target_node_id": "buy_sh",
+                    "target_port_id": "in",
+                    "kind": "data",
+                },
+                {
+                    "edge_id": "e3",
+                    "source_node_id": "trig_1030",
+                    "source_port_id": "start",
+                    "target_node_id": "pos_check_1030",
+                    "target_port_id": "start",
+                    "kind": "start",
+                },
+                {
+                    "edge_id": "e4",
+                    "source_node_id": "trig_1400_future",
+                    "source_port_id": "start",
+                    "target_node_id": "sec_sz_future",
+                    "target_port_id": "start",
+                    "kind": "start",
+                },
+                {
+                    "edge_id": "e5",
+                    "source_node_id": "sec_sz_future",
+                    "source_port_id": "out",
+                    "target_node_id": "buy_sz_future",
+                    "target_port_id": "in",
+                    "kind": "data",
+                },
+            ],
+        }
+        rev_resp = http.post(
+            f"workflows/{wid}/revisions",
+            headers={"Idempotency-Key": uuid4().hex},
+            json={"expected_revision_id": wf["revision_id"], "graph": graph},
+        )
+        assert rev_resp.status_code in (200, 201), rev_resp.text
+
+        pre_open_replay = http.post(
+            f"workflows/{wid}/replay",
+            json={
+                "source_kind": "revision",
+                "start_date": D1.isoformat(),
+                "end_date": D2.isoformat(),
+            },
+        )
+        assert pre_open_replay.status_code == 422, pre_open_replay.text
+        assert pre_open_replay.json()["code"] == "invalid"
+
+        pre_open_bt = http.post(
+            "backtests",
+            json={
+                "workflow_ids": [wid],
+                "start_date": D1.isoformat(),
+                "end_date": D2.isoformat(),
+            },
+        )
+        assert pre_open_bt.status_code == 422, pre_open_bt.text
+        assert pre_open_bt.json()["code"] == "invalid"
+
+        bench.clock.at = datetime(2024, 6, 4, 10, 30, tzinfo=BEIJING)
+        replay_resp = http.post(
+            f"workflows/{wid}/replay",
+            json={
+                "source_kind": "revision",
+                "start_date": D1.isoformat(),
+                "end_date": D2.isoformat(),
+                "matching": {"matching_mode": "standard", "slippage_value": "0"},
+            },
+        )
+        assert replay_resp.status_code == 200, replay_resp.text
+        replay_summary = replay_resp.json()
+        days_by_date = {d["trading_date"]: d for d in replay_summary["days"]}
+        assert [r["entry_id"] for r in days_by_date[D1.isoformat()]["rounds"]] == [
+            "trig_0935",
+            "trig_1030",
+            "trig_1400_future",
+        ]
+        assert [r["entry_id"] for r in days_by_date[D2.isoformat()]["rounds"]] == [
+            "trig_0935",
+            "trig_1030",
+        ]
+        for r in days_by_date[D2.isoformat()]["rounds"]:
+            assert datetime.fromisoformat(r["virtual_time"]).astimezone(BEIJING) <= datetime(
+                2024, 6, 4, 10, 30, tzinfo=BEIJING
+            )
+        assert [
+            f["position"]["security"]["code"] for f in replay_summary["fills"] if f["trading_date"] == D2.isoformat()
+        ] == ["600519"]
+        sh_holding = next(h for h in replay_summary["units"][0]["holdings"] if h["security"]["code"] == "600519")
+        assert sh_holding["shares"] == 200
+        assert Decimal(sh_holding["valuation_price"]) == Decimal("10.20")
+
+        bt_resp = http.post(
+            "backtests",
+            json={
+                "workflow_ids": [wid],
+                "start_date": D1.isoformat(),
+                "end_date": D2.isoformat(),
+                "benchmark": "SH000300",
+                "matching": {"matching_mode": "standard", "slippage_value": "0"},
+            },
+        )
+        assert bt_resp.status_code == 200, bt_resp.text
+        report_id = bt_resp.json()["report_id"]
+        deadline = monotonic() + 5.0
+        bt_detail = None
+        while monotonic() < deadline:
+            cur = http.get(f"backtests/{report_id}").json()
+            if cur["summary"]["status"] in ("completed", "failed", "cancelled", "interrupted"):
+                bt_detail = cur
+                break
+            sleep(0.02)
+        assert bt_detail is not None
+        assert bt_detail["summary"]["status"] == "completed", bt_detail
+        d2_curve_pt = next(pt for pt in bt_detail["portfolio"]["equity_curve"] if pt["trading_date"] == D2.isoformat())
+        assert Decimal(d2_curve_pt["benchmark_nav"]) == Decimal("1.010000")
+        d2_positions = http.get(f"backtests/{report_id}/positions", params={"trading_date": D2.isoformat()}).json()[
+            "items"
+        ]
+        sh_d2_pos = next(p for p in d2_positions if p["security"]["code"] == "600519")
+        assert Decimal(sh_d2_pos["valuation_price"]) == Decimal("10.20")
+
+
+def test_canvas_replay_http_cooperative_cancellation_stops_inflight_run_and_preserves_prior_session(
+    tmp_path: Path, local_sessions: tuple[date, ...]
+) -> None:
+    from threading import Thread
+
+    del local_sessions
+    bench = ReplayBench(tmp_path / "replay_cancel_http")
+    with bench.open() as http:
+        wf = http.post(
+            "workflows",
+            headers={"Idempotency-Key": uuid4().hex},
+            json={"name": "画布回放取消测试工作流"},
+        ).json()
+        wid = wf["workflow_id"]
+        graph = {
+            "nodes": [
+                {
+                    "node_id": "trig_0935",
+                    "x": 0,
+                    "y": 0,
+                    "enabled": True,
+                    "config": {
+                        "kind": "trigger",
+                        "name": "早盘观测",
+                        "schedule": {"mode": "daily", "times": ["09:35:00"]},
+                    },
+                },
+                {
+                    "node_id": "sec_sh",
+                    "x": 140,
+                    "y": 0,
+                    "enabled": True,
+                    "config": {
+                        "kind": "securities",
+                        "securities": [{"market": "SH", "code": "600519"}],
+                    },
+                },
+                {
+                    "node_id": "cmp_last",
+                    "x": 280,
+                    "y": 0,
+                    "enabled": True,
+                    "config": {
+                        "kind": "compute",
+                        "fields": [
+                            {
+                                "kind": "field",
+                                "name": "px",
+                                "value": {"kind": "field", "namespace": "market", "field": "last"},
+                            }
+                        ],
+                    },
+                },
+            ],
+            "edges": [
+                {
+                    "edge_id": "e1",
+                    "source_node_id": "trig_0935",
+                    "source_port_id": "start",
+                    "target_node_id": "sec_sh",
+                    "target_port_id": "start",
+                    "kind": "start",
+                },
+                {
+                    "edge_id": "e2",
+                    "source_node_id": "sec_sh",
+                    "source_port_id": "out",
+                    "target_node_id": "cmp_last",
+                    "target_port_id": "in",
+                    "kind": "data",
+                },
+            ],
+        }
+
+        initial_resp = http.post(
+            f"workflows/{wid}/replay",
+            json={
+                "source_kind": "draft",
+                "graph": graph,
+                "session_id": "rep-keep",
+                "start_date": D1.isoformat(),
+                "end_date": D1.isoformat(),
+            },
+        )
+        assert initial_resp.status_code == 200, initial_resp.text
+        assert initial_resp.json()["trading_days"] == [D1.isoformat()]
+
+        idle_cancel = http.post(f"workflows/{wid}/replay/cancel")
+        assert idle_cancel.status_code == 200, idle_cancel.text
+        assert idle_cancel.json() == {"workflow_id": wid, "session_id": None, "cancelled": False}
+
+        d2_entered = Event()
+        d2_release = Event()
+        bench.market_cap.intraday_enter_events[D2] = d2_entered
+        bench.market_cap.intraday_gate_events[D2] = d2_release
+        bench.market_cap.intraday_calls.clear()
+
+        inflight_responses: list = []
+
+        def _run_long_replay() -> None:
+            inflight_responses.append(
+                http.post(
+                    f"workflows/{wid}/replay",
+                    json={
+                        "source_kind": "draft",
+                        "graph": graph,
+                        "session_id": "rep-keep",
+                        "start_date": D1.isoformat(),
+                        "end_date": D3.isoformat(),
+                    },
+                )
+            )
+
+        worker = Thread(target=_run_long_replay, daemon=True)
+        worker.start()
+        assert d2_entered.wait(timeout=5.0)
+
+        cancel_resp = http.post(
+            f"workflows/{wid}/replay/cancel",
+            json={"session_id": "rep-keep"},
+        )
+        assert cancel_resp.status_code == 200, cancel_resp.text
+        assert cancel_resp.json() == {"workflow_id": wid, "session_id": "rep-keep", "cancelled": True}
+
+        d2_release.set()
+        worker.join(timeout=5.0)
+        assert not worker.is_alive()
+        assert len(inflight_responses) == 1
+        aborted = inflight_responses[0]
+        assert aborted.status_code == 409, aborted.text
+        assert aborted.json()["code"] == "blocked"
+        assert "取消" in aborted.json()["message"]
+
+        assert not any(day == D3 for _sec, day in bench.market_cap.intraday_calls)
+        preserved = http.get(f"workflows/{wid}/replay/rep-keep")
+        assert preserved.status_code == 200, preserved.text
+        assert preserved.json()["trading_days"] == [D1.isoformat()]

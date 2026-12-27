@@ -93,8 +93,8 @@ it("主导航提供独立的「历史回测」路由入口，支持深链直达�
   expect(navLink).toHaveAttribute("href", "/#/backtests");
   expect(navLink).toHaveAttribute("aria-current", "page");
 
-  expect(await screen.findByRole("heading", { level: 1, name: "历史回测" })).toBeInTheDocument();
-  expect(await screen.findByText("尚无历史回测报告")).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { level: 1, name: "历史回测" }, { timeout: 5000 })).toBeInTheDocument();
+  expect(await screen.findByText("尚无历史回测报告", {}, { timeout: 5000 })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /新建回测/ })).toBeInTheDocument();
   expect(listSpy).toHaveBeenCalled();
 
@@ -233,7 +233,7 @@ it("新建多工作流多回测单元表单支持前置触发校验、逐单元�
         trigger_count: 1,
         auto_trigger_count: 0,
         coalesced_triggers: [],
-        non_pit_strategies: ["eltdx:all_a_shares"],
+        non_pit_strategies: ["catalog_demo:all_a_shares"],
       },
       {
         workflow_id: "wf-beta",

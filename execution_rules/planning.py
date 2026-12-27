@@ -207,6 +207,7 @@ class Planner:
         allow_book_approximation: bool = False,
         on_book_approximation: Callable[[], None] | None = None,
         allow_optional_limits: bool = False,
+        discrete_backtest: bool = False,
     ) -> None:
         self.uow, self.gate, self.ledger, self.market, self.terminal, self.clock = (
             uow,
@@ -221,6 +222,7 @@ class Planner:
         self._allow_book_approximation = allow_book_approximation
         self._on_book_approximation = on_book_approximation
         self._allow_optional_limits = allow_optional_limits
+        self._discrete_backtest = discrete_backtest
         self._account_plan_lock = Lock()
 
     def _market_inputs(self, security: Security, deadline: datetime) -> tuple[Quote, SecurityFacts]:
@@ -1171,7 +1173,10 @@ class Planner:
                 (
                     (deadline_after(now, batch.plan_seconds), "计划有效期"),
                     (earliest_intent.deadline, earliest_intent.deadline_reason or "实时结果有效期"),
-                    (phase_end(now, main.rule), "当前交易时段截止"),
+                    (
+                        phase_end(now, main.rule, discrete_backtest=self._discrete_backtest),
+                        "当前交易时段截止",
+                    ),
                 ),
                 key=lambda item: item[0],
             )

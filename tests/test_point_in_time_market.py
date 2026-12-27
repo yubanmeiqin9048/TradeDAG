@@ -955,6 +955,53 @@ def test_dynamic_anchor_history_forward_backward_in_progress_and_multi_minute_ag
         assert [b.start.date() for b in h_eod.bars] == [D1, D2, D3]
         assert all(b.complete for b in h_eod.bars)
         assert h_eod.bars[2].close == Decimal("10.90")
+
+        t_0924 = datetime.combine(D3, time(9, 24), BEIJING)
+        pit.set_as_of(t_0924)
+        h_pre_auction = pit.history(
+            STOCK_SH, InputSpec("day", "forward", True, 2), t_0924, t_0924 + timedelta(minutes=1)
+        )
+        assert [b.start.date() for b in h_pre_auction.bars] == [D1, D2]
+
+        for auction_time in (time(9, 25), time(9, 28)):
+            t_auction = datetime.combine(D3, auction_time, BEIJING)
+            pit.set_as_of(t_auction)
+            h_auction_ip = pit.history(
+                STOCK_SH, InputSpec("day", "forward", True, 3), t_auction, t_auction + timedelta(minutes=1)
+            )
+            assert [b.start.date() for b in h_auction_ip.bars] == [D1, D2, D3]
+            assert [b.complete for b in h_auction_ip.bars] == [True, True, False]
+            assert (
+                h_auction_ip.bars[2].open,
+                h_auction_ip.bars[2].high,
+                h_auction_ip.bars[2].low,
+                h_auction_ip.bars[2].close,
+            ) == (Decimal("10.00"), Decimal("10.00"), Decimal("10.00"), Decimal("10.00"))
+
+        zero_auc_sec = Security("SZ", "000001")
+        cap.daily[zero_auc_sec] = list(cap.daily[ident])
+        cap.intraday[(zero_auc_sec, D3)] = HistoricalIntraday(
+            security=zero_auc_sec,
+            trading_date=D3,
+            stamp=cap._stamp(D3),
+            series_kind="ohlc",
+            previous_close=Decimal("20.00"),
+            open_price=Decimal("10.00"),
+            bars=_minute_bars_for_day(D3, d3_prices, kind="ohlc", vol_per_min=Decimal(200)),
+        )
+        cap.day_facts[(zero_auc_sec, D3)] = HistoricalDayFacts(
+            security=zero_auc_sec,
+            trading_date=D3,
+            stamp=cap._stamp(D3),
+            opening_auction_price=Decimal("10.00"),
+            opening_auction_shares=0,
+        )
+        t_0926 = datetime.combine(D3, time(9, 26), BEIJING)
+        pit.set_as_of(t_0926)
+        h_zero_auction = pit.history(
+            zero_auc_sec, InputSpec("day", "forward", True, 2), t_0926, t_0926 + timedelta(minutes=1)
+        )
+        assert [b.start.date() for b in h_zero_auction.bars] == [D1, D2]
     finally:
         svc.close()
         store.close()

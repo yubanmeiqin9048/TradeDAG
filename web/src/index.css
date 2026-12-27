@@ -140,6 +140,12 @@
   --syntax-string: #2f7a3e;
   --syntax-number: #0d7490;
 
+  --chart-series-1: #8b46c7;
+  --chart-series-2: #0e7490;
+  --chart-series-3: #b45309;
+  --chart-series-4: #be185d;
+  --chart-series-5: #1d4ed8;
+
   --scrollbar: #c8c8ce;
   --selection: rgb(94 106 210 / 0.16);
 }
@@ -245,6 +251,12 @@
   --syntax-string: #a8d98c;
   --syntax-number: #6bd6e0;
 
+  --chart-series-1: #b67ef0;
+  --chart-series-2: #38bdf8;
+  --chart-series-3: #f0a848;
+  --chart-series-4: #f472b6;
+  --chart-series-5: #7aa2f7;
+
   --scrollbar: #434556;
   --selection: rgb(110 121 232 / 0.28);
 }
@@ -335,6 +347,11 @@
   --color-syntax-variable: var(--syntax-variable);
   --color-syntax-string: var(--syntax-string);
   --color-syntax-number: var(--syntax-number);
+  --color-chart-series-1: var(--chart-series-1);
+  --color-chart-series-2: var(--chart-series-2);
+  --color-chart-series-3: var(--chart-series-3);
+  --color-chart-series-4: var(--chart-series-4);
+  --color-chart-series-5: var(--chart-series-5);
 
   --shadow-surface: var(--surface-shadow);
   --shadow-control: var(--control-shadow);

@@ -52,7 +52,7 @@ import {
   formatBenchmarkSecurity,
   getBenchmarkIndexOptions,
   maxDrawdownPercent,
-  metricToneClass,
+  pnlToneClass,
   ratioToPercentString,
   resolveCustomEtfBenchmark,
   securityBenchmarkToken,
@@ -257,7 +257,7 @@ export function BacktestKpiGrid({
               </span>
             }
             primary={signedRatioPercent(m.total_return)}
-            toneClass={metricToneClass(m.total_return)}
+            toneClass={pnlToneClass(m.total_return)}
             rows={[
               { label: "起始本金", value: `${yuan(scope.initial_capital)} 元` },
               { label: "期末总资产", value: `${yuan(scope.ending_equity)} 元` },
@@ -267,7 +267,7 @@ export function BacktestKpiGrid({
           <KpiCell
             title="年化收益率 (250日)"
             primary={m.cagr != null ? signedRatioPercent(m.cagr) : "—"}
-            toneClass={metricToneClass(m.cagr)}
+            toneClass={pnlToneClass(m.cagr)}
             rows={[
               { label: "期末现金", value: `${yuan(scope.ending_cash)} 元` },
               { label: "期末持仓市值", value: `${yuan(scope.ending_market_value)} 元` },
@@ -282,13 +282,13 @@ export function BacktestKpiGrid({
                 ? signedRatioPercent(m.excess_return)
                 : "未知"
             }
-            toneClass={metricToneClass(m.excess_return)}
+            toneClass={pnlToneClass(m.excess_return)}
             rows={[
               {
                 label: "基准累计收益",
                 value:
                   benchmarkAvailable && m.benchmark_total_return != null ? (
-                    <span className={metricToneClass(m.benchmark_total_return)}>
+                    <span className={pnlToneClass(m.benchmark_total_return)}>
                       {signedRatioPercent(m.benchmark_total_return)}
                     </span>
                   ) : (

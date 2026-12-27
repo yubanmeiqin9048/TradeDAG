@@ -144,6 +144,8 @@ export type ReplayRoundSummary = S["ReplayRoundSummary"];
 export type ReplayDayTimeline = S["ReplayDayTimeline"];
 export type ReplayTriggerKind = S["ReplayTriggerKind"];
 export type ApproximationKey = S["ApproximationKey"];
+export type CanvasReplayCancelRequest = Partial<S["CanvasReplayCancelRequest"]>;
+export type CanvasReplayCancelResult = S["CanvasReplayCancelResult"];
 export type CanvasReplayDeleteResult = S["CanvasReplayDeleteResult"];
 export type CanvasReplaySessionSummary = S["CanvasReplaySessionSummary"];
 export type BacktestTaskStatus = S["BacktestTaskStatus"];
@@ -479,13 +481,19 @@ export const api = {
       path: { workflow_id: id },
       body: { session_id: sessionId },
     }),
-  startCanvasReplay: (workflowId: string, body: CanvasReplayRequest) =>
+  startCanvasReplay: (workflowId: string, body: CanvasReplayRequest, signal?: AbortSignal) =>
     openapiCall("POST", "/api/workbench/workflows/{workflow_id}/replay", {
       path: { workflow_id: workflowId },
       body: {
         ...body,
         graph: body.graph ? ensureApiGraph(body.graph) : body.graph,
       },
+      signal,
+    }),
+  cancelCanvasReplay: (workflowId: string, body?: CanvasReplayCancelRequest | null) =>
+    openapiCall("POST", "/api/workbench/workflows/{workflow_id}/replay/cancel", {
+      path: { workflow_id: workflowId },
+      body: body ? { session_id: body.session_id ?? null } : null,
     }),
   getCanvasReplay: (workflowId: string, sessionId: string, signal?: AbortSignal) =>
     openapiCall("GET", "/api/workbench/workflows/{workflow_id}/replay/{session_id}", {

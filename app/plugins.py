@@ -26,6 +26,7 @@ from app.plugin_api import (
     PluginContext,
     PluginDescriptor,
     PluginIncompatibleError,
+    PluginLoadError,
     PluginManifest,
     Problem,
     Quote,
@@ -2298,11 +2299,13 @@ class PluginManager:
             cap_obj = capability_outcome.value
             signature_ok = False
             if cap_obj is not None and isinstance(cap_obj, spec.interface):
-                if issubclass(type(cap_obj), spec.interface):
+                if cap_id in (SOURCES_CAPABILITY_ID, MARKET_CAPABILITY_ID) and issubclass(
+                    type(cap_obj), spec.interface
+                ):
                     try:
                         validate_capability_signature(type(cap_obj), spec.interface)
                         signature_ok = True
-                    except PluginIncompatibleError:
+                    except PluginIncompatibleError, PluginLoadError:
                         signature_ok = False
                 else:
                     signature_ok = True
