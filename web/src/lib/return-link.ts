@@ -5,7 +5,7 @@ import { parseSearch, stringifySearch } from "@/lib/search";
 
 const labels = {
   overview: "总览", execution: "委托与成交", fills: "委托与成交", plans: "委托与成交",
-  workflows: "工作流", watchlists: "股票池", formulas: "公式库", units: "账户账本", plugins: "设置",
+  workflows: "工作流", watchlists: "股票池", formulas: "公式库", backtests: "历史回测", units: "账户账本", plugins: "设置",
 };
 
 export function useOrigin() {
@@ -22,7 +22,8 @@ export function returnTarget(router: RegisteredRouter, from: string) {
   const detail = params.planId ? shortId(params.planId, "P-")
     : params.orderId ? shortId(params.orderId, "O-")
     : params.unitId ? shortId(params.unitId, "U-")
-    : params.workflowId ? shortId(params.workflowId, "W-") : undefined;
+    : params.workflowId ? shortId(params.workflowId, "W-")
+    : params.reportId ? shortId(params.reportId, "BT-") : undefined;
   return {
     label: detail ? `${labels[page]} · ${detail}` : labels[page],
     to: url.pathname,

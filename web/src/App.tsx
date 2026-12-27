@@ -47,6 +47,10 @@ const formulas = createRoute({
   getParentRoute: () => root, path: "formulas", staticData: { page: "formulas" },
   component: lazy(() => import("@/pages/formulas").then(module => ({ default: module.FormulasPage }))),
 });
+const backtests = createRoute({
+  getParentRoute: () => root, path: "backtests", staticData: { page: "backtests" },
+  component: lazy(() => import("@/pages/backtests").then(module => ({ default: module.BacktestsPage }))),
+});
 const units = createRoute({
   getParentRoute: () => root, path: "units", staticData: { page: "units" },
   component: lazy(() => import("@/pages/units").then(module => ({ default: () => <module.UnitsPage embedded /> }))),
@@ -63,6 +67,7 @@ const workflowEdit = createRoute({ getParentRoute: () => workflow, path: "edit" 
 const workflowRuns = createRoute({ getParentRoute: () => workflow, path: "runs" });
 const workflowRun = createRoute({ getParentRoute: () => workflow, path: "runs/$runId" });
 const formula = createRoute({ getParentRoute: () => formulas, path: "$formulaId" });
+const backtestReport = createRoute({ getParentRoute: () => backtests, path: "$reportId" });
 const unit = createRoute({ getParentRoute: () => units, path: "$unitId" });
 const unassigned = createRoute({ getParentRoute: () => units, path: "unassigned", staticData: { tab: "unassigned" } });
 const fees = createRoute({ getParentRoute: () => units, path: "fee-rule", staticData: { tab: "fee-rule" } });
@@ -77,6 +82,7 @@ const routeTree = root.addChildren([
   workflows.addChildren([workflow.addChildren([workflowEdit, workflowRuns, workflowRun])]),
   watchlists,
   formulas.addChildren([formula]),
+  backtests.addChildren([backtestReport]),
   units.addChildren([unit, unassigned, fees]),
   plugins.addChildren([plugin, backups]),
 ]);

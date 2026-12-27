@@ -5,9 +5,21 @@
 import type { ChangeTopic } from "@/api/events";
 import {
   api,
+  type BacktestConfigPreview,
+  type BacktestDailyPosition,
+  type BacktestDividendRecord,
+  type BacktestOrderRecord,
+  type BacktestReportDetail,
+  type BacktestReportSummary,
   type Definition,
   type EntryOverview,
+  type FillRecord,
   type FormulaSnapshot,
+  type ListBacktestDividendsQuery,
+  type ListBacktestFillsQuery,
+  type ListBacktestOrdersQuery,
+  type ListBacktestPositionsQuery,
+  type ListBacktestsQuery,
   type NodeType,
   type Order,
   type Page,
@@ -29,6 +41,7 @@ export const STATUS_TOPICS: readonly ChangeTopic[] = ["status", "runs"];
 export const ACCOUNT_TOPICS: readonly ChangeTopic[] = ["account", "orders"];
 export const ORDER_TOPICS: readonly ChangeTopic[] = ["orders"];
 export const PLAN_TOPICS: readonly ChangeTopic[] = ["plans"];
+export const BACKTEST_TOPICS: readonly ChangeTopic[] = ["backtests"];
 export const PENDING_TOPICS: readonly ChangeTopic[] = ["plans", "orders", "runs", "workflows", "account"];
 export const OVERVIEW_TOPICS: readonly ChangeTopic[] = ["account", "orders", "plans", "workflows", "runs"];
 export const OVERVIEW_DETAIL_TOPICS: readonly ChangeTopic[] = ["account", "orders", "workflows"];
@@ -172,6 +185,24 @@ export const queryKeys = {
       ["workflows", workflowId, "replay", sessionId, "runs", runId, "trace", query] as const,
     memberTrace: (workflowId: string, sessionId: string, runId: string, key: string) =>
       ["workflows", workflowId, "replay", sessionId, "runs", runId, "member-trace", key] as const,
+  },
+  backtests: {
+    all: ["backtests"] as const,
+    list: (params: ListBacktestsQuery = {}) => ["backtests", "list", params] as const,
+    preview: (workflowIds: readonly string[]) => ["backtests", "preview", workflowIds] as const,
+    detail: (reportId: string, benchmark?: string | null) =>
+      ["backtests", "detail", reportId, benchmark ?? "default"] as const,
+    orders: (reportId: string, params: ListBacktestOrdersQuery = {}) =>
+      ["backtests", "detail", reportId, "orders", params] as const,
+    fills: (reportId: string, params: ListBacktestFillsQuery = {}) =>
+      ["backtests", "detail", reportId, "fills", params] as const,
+    dividends: (reportId: string, params: ListBacktestDividendsQuery = {}) =>
+      ["backtests", "detail", reportId, "dividends", params] as const,
+    positions: (reportId: string, params: ListBacktestPositionsQuery = {}) =>
+      ["backtests", "detail", reportId, "positions", params] as const,
+    runs: (reportId: string, params: Record<string, unknown> = {}) =>
+      ["backtests", "detail", reportId, "runs", params] as const,
+    run: (reportId: string, runId: string) => ["backtests", "detail", reportId, "runs", runId] as const,
   },
 };
 
@@ -404,5 +435,94 @@ export function snapshotBatchQueryOptions(snapshotIds: readonly string[], option
     },
     staleTime: Infinity,
     ...options,
+  });
+}
+
+export function backtestPreviewQueryOptions(
+  workflowIds: readonly string[],
+  options?: { enabled?: boolean },
+) {
+  return workbenchQueryOptions<BacktestConfigPreview>({
+    queryKey: queryKeys.backtests.preview(workflowIds),
+    queryFn: (signal) => api.previewBacktestConfig({ workflow_ids: [...workflowIds] }, signal),
+    topics: ["workflows", "account", "formulas"],
+    enabled: (options?.enabled ?? true) && workflowIds.length > 0,
+  });
+}
+
+export function backtestsListQueryOptions(
+  params: ListBacktestsQuery = { limit: 100 },
+  options?: { enabled?: boolean },
+) {
+  return workbenchQueryOptions<Page<BacktestReportSummary>>({
+    queryKey: queryKeys.backtests.list(params),
+    queryFn: (signal) => api.listBacktests(params, signal),
+    topics: BACKTEST_TOPICS,
+    enabled: options?.enabled,
+  });
+}
+
+export function backtestReportQueryOptions(
+  reportId: string,
+  benchmark?: string | null,
+  options?: { enabled?: boolean },
+) {
+  return workbenchQueryOptions<BacktestReportDetail>({
+    queryKey: queryKeys.backtests.detail(reportId, benchmark),
+    queryFn: (signal) => api.getBacktestReport(reportId, benchmark, signal),
+    topics: BACKTEST_TOPICS,
+    enabled: (options?.enabled ?? true) && Boolean(reportId),
+  });
+}
+
+export function backtestOrdersQueryOptions(
+  reportId: string,
+  params: ListBacktestOrdersQuery = { limit: 50 },
+  options?: { enabled?: boolean },
+) {
+  return workbenchQueryOptions<Page<BacktestOrderRecord>>({
+    queryKey: queryKeys.backtests.orders(reportId, params),
+    queryFn: (signal) => api.listBacktestOrders(reportId, params, signal),
+    topics: BACKTEST_TOPICS,
+    enabled: (options?.enabled ?? true) && Boolean(reportId),
+  });
+}
+
+export function backtestFillsQueryOptions(
+  reportId: string,
+  params: ListBacktestFillsQuery = { limit: 50 },
+  options?: { enabled?: boolean },
+) {
+  return workbenchQueryOptions<Page<FillRecord>>({
+    queryKey: queryKeys.backtests.fills(reportId, params),
+    queryFn: (signal) => api.listBacktestFills(reportId, params, signal),
+    topics: BACKTEST_TOPICS,
+    enabled: (options?.enabled ?? true) && Boolean(reportId),
+  });
+}
+
+export function backtestDividendsQueryOptions(
+  reportId: string,
+  params: ListBacktestDividendsQuery = { limit: 50 },
+  options?: { enabled?: boolean },
+) {
+  return workbenchQueryOptions<Page<BacktestDividendRecord>>({
+    queryKey: queryKeys.backtests.dividends(reportId, params),
+    queryFn: (signal) => api.listBacktestDividends(reportId, params, signal),
+    topics: BACKTEST_TOPICS,
+    enabled: (options?.enabled ?? true) && Boolean(reportId),
+  });
+}
+
+export function backtestPositionsQueryOptions(
+  reportId: string,
+  params: ListBacktestPositionsQuery = { limit: 50 },
+  options?: { enabled?: boolean },
+) {
+  return workbenchQueryOptions<Page<BacktestDailyPosition>>({
+    queryKey: queryKeys.backtests.positions(reportId, params),
+    queryFn: (signal) => api.listBacktestPositions(reportId, params, signal),
+    topics: BACKTEST_TOPICS,
+    enabled: (options?.enabled ?? true) && Boolean(reportId),
   });
 }

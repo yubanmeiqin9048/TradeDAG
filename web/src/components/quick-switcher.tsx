@@ -3,6 +3,7 @@ import {
   Bookmark,
   CornerDownLeft,
   FileCode2,
+  History,
   Inbox,
   LayoutDashboard,
   Pin,
@@ -46,6 +47,7 @@ const PAGE_TARGETS: PageTarget[] = [
   { id: "workflows", label: "工作流", hint: "策略 · 节点图与运行记录", to: "/workflows", keywords: "workflows gongzuoliu 策略", icon: WorkflowIcon },
   { id: "watchlists", label: "股票池", hint: "策略 · 具名证券名单", to: "/watchlists", keywords: "watchlists gupiaochi 股票池 名单", icon: Bookmark },
   { id: "formulas", label: "公式库", hint: "策略 · 通达信公式因子", to: "/formulas", keywords: "formulas gongshi 因子", icon: FileCode2 },
+  { id: "backtests", label: "历史回测", hint: "策略 · 多工作流回测与绩效报告", to: "/backtests", keywords: "backtests huice 历史回测 报告 净值 回撤", icon: History },
   { id: "units", label: "交易单元", hint: "账户账本 · 资金与持仓", to: "/units", keywords: "units ledger 账户 单元", icon: Wallet },
   { id: "plugins", label: "插件管理", hint: "设置 · 外部接入与备份", to: "/plugins", keywords: "plugins settings 设置 终端", icon: Settings2 },
 ];
