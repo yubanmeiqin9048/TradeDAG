@@ -45,7 +45,7 @@ ALLOWED_SQLITE3_EXCEPTIONS = frozenset(
 )
 ALLOWED_STORAGE_IMPORTS: dict[str, frozenset[str]] = {
     "account": frozenset({"storage.account", "storage.account_state"}),
-    "backtest": frozenset({"storage.market_history"}),
+    "backtest": frozenset({"storage.market_history", "storage.backtests"}),
     "contracts": frozenset(),
     "execution_rules": frozenset({"storage.execution", "storage.account_state"}),
     "factors": frozenset({"storage.formulas"}),

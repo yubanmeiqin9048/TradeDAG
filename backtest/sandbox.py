@@ -18,10 +18,12 @@ from contracts.backtest import (
     ApproximationKey,
     BacktestApproximations,
     BacktestAssumptionsSummary,
+    BacktestDailyPosition,
     BacktestDailySnapshot,
     BacktestDividendRecord,
     BacktestHoldingSummary,
     BacktestMatchingConfig,
+    BacktestOrderRecord,
     BacktestUnitConfig,
     BacktestUnitOverride,
     BacktestUnitSummary,
@@ -203,6 +205,12 @@ _DEFAULT_VIRTUAL_UNIT_INITIAL_CAPITAL = Decimal("1000000.00")
 _DEFAULT_MAX_CHAIN_DEPTH = 12
 
 
+class BacktestStoppedError(Exception):
+    """
+    回测任务收到用户协作取消或宿主退出信号时抛出的内部停止异常。
+    """
+
+
 @dataclass(frozen=True)
 class LockedWorkflowSpec:
     """
@@ -212,6 +220,8 @@ class LockedWorkflowSpec:
     workflow_id: str
     revision_id: str
     graph: Graph
+    workflow_name: str = ""
+    source_kind: Literal["revision", "draft"] = "revision"
 
 
 @dataclass(frozen=True)
@@ -1120,7 +1130,14 @@ def prepare_backtest_config(
     open_days = resolve_open_trading_days(calendar, start_date, end_date, live_today=live_today)
 
     locked_workflows = tuple(
-        LockedWorkflowSpec(spec.workflow_id, spec.revision_id, copy.deepcopy(spec.graph)) for spec in workflows
+        LockedWorkflowSpec(
+            spec.workflow_id,
+            spec.revision_id,
+            copy.deepcopy(spec.graph),
+            workflow_name=spec.workflow_name or spec.workflow_id,
+            source_kind=spec.source_kind,
+        )
+        for spec in workflows
     )
     schedule_plan = compile_workflow_schedules(
         tuple((spec.workflow_id, spec.graph) for spec in locked_workflows),
@@ -1337,6 +1354,9 @@ class BacktestSandbox:
         matcher: BacktestTickMatcher | None = None,
         max_chain_depth: int = _DEFAULT_MAX_CHAIN_DEPTH,
         pre_open_hook: Callable[[BacktestSandbox, date], None] | None = None,
+        retain_all_node_traces: bool = True,
+        should_stop: Callable[[], bool] | None = None,
+        on_day_completed: Callable[[date, int, int, int, int], None] | None = None,
     ) -> None:
         self.prepared = prepared
         self._calendar = calendar if calendar is not None else XshgCalendar()
@@ -1345,6 +1365,9 @@ class BacktestSandbox:
         )
         self._max_chain_depth = max_chain_depth
         self._pre_open_hook = pre_open_hook
+        self._retain_all_node_traces = retain_all_node_traces
+        self._should_stop = should_stop
+        self._on_day_completed = on_day_completed
 
         first_day = prepared.trading_days[0]
         initial_time = datetime.combine(first_day, PRE_OPEN_SETTLEMENT_TIME, BEIJING)
@@ -1418,6 +1441,7 @@ class BacktestSandbox:
         self._rounds_by_day: dict[date, list[ReplayRoundSummary]] = {d: [] for d in prepared.trading_days}
         self._unit_daily_snapshots: dict[str, list[BacktestDailySnapshot]] = {u.unit_id: [] for u in prepared.units}
         self._portfolio_daily_snapshots: list[BacktestDailySnapshot] = []
+        self._daily_positions: list[BacktestDailyPosition] = []
         self._pending_order_notifications: deque[tuple[OrderLifecycleNotification, tuple[str, ...]]] = deque()
         self._seen_entry_events: set[tuple[str, str, str]] = set()
         self._loop_blocked_events: list[EntryEvent] = []
@@ -1505,6 +1529,65 @@ class BacktestSandbox:
         if unit_id is None:
             return tuple(self._dividends)
         return tuple(rec for rec in self._dividends if rec.unit_id == unit_id)
+
+    def list_daily_positions(
+        self,
+        *,
+        unit_id: str | None = None,
+        trading_date: date | None = None,
+    ) -> tuple[BacktestDailyPosition, ...]:
+        """
+        按交易日与回测单元顺序返回逐日收盘持仓快照，可按回测单元与交易日过滤。
+        """
+        items = self._daily_positions
+        if unit_id is not None:
+            items = [p for p in items if p.unit_id == unit_id]
+        if trading_date is not None:
+            items = [p for p in items if p.trading_date == trading_date]
+        return tuple(items)
+
+    def list_order_records(self) -> tuple[BacktestOrderRecord, ...]:
+        """
+        按委托提交顺序返回包含计划归属、限价数量与原单状态的完整委托账本记录。
+        """
+        unit_names = {u.unit_id: u.name for u in self.prepared.units}
+        wf_names = {w.workflow_id: (w.workflow_name or w.workflow_id) for w in self.prepared.workflows}
+        records: list[BacktestOrderRecord] = []
+        for oid in self._planning_store.order_order:
+            order = self._planning_store.orders[oid]
+            plan = self._planning_store.plans[order.plan_id]
+            batch = self._planning_store.batches[plan.batch_id]
+            submitted_at = order.effective_at or plan.generated_at
+            uid = plan.position.unit_id
+            wid = batch.workflow_id
+            records.append(
+                BacktestOrderRecord(
+                    order_id=order.order_id,
+                    plan_id=plan.plan_id,
+                    batch_id=batch.batch_id,
+                    workflow_id=wid,
+                    workflow_name=wf_names.get(wid, wid),
+                    run_id=batch.run_id,
+                    node_id=plan.main_node_id,
+                    unit_id=uid,
+                    unit_name=unit_names.get(uid, uid),
+                    security=plan.position.security,
+                    side=plan.side,
+                    trading_date=submitted_at.astimezone(BEIJING).date(),
+                    submitted_at=submitted_at,
+                    limit_price=plan.limit_price,
+                    shares=plan.shares,
+                    estimated_fee=plan.estimated_fee,
+                    order=order,
+                )
+            )
+        return tuple(records)
+
+    def unit_daily_snapshots(self, unit_id: str) -> tuple[BacktestDailySnapshot, ...]:
+        """
+        返回指定回测单元的逐交易日收盘资产快照列表。
+        """
+        return tuple(self._unit_daily_snapshots.get(unit_id, ()))
 
     def list_unsettled_holding_warnings(self, *, unit_id: str | None = None) -> tuple[UnsettledHoldingWarning, ...]:
         """
@@ -1877,11 +1960,16 @@ class BacktestSandbox:
         """
         sched_times = self.prepared.schedule_plan.scheduled_times
         triggers_by_time = self.prepared.schedule_plan.triggers_by_time
+        total_days = len(self.prepared.trading_days)
 
-        for trading_date in self.prepared.trading_days:
+        for day_idx, trading_date in enumerate(self.prepared.trading_days, start=1):
+            if self._should_stop is not None and self._should_stop():
+                raise BacktestStoppedError
             self._on_day_pre_open(trading_date)
             current_t: time | None = None
             while True:
+                if self._should_stop is not None and self._should_stop():
+                    raise BacktestStoppedError
                 next_t = next_intraday_checkpoint(
                     current_t,
                     sched_times,
@@ -1893,6 +1981,14 @@ class BacktestSandbox:
                 virtual_now = datetime.combine(trading_date, current_t, BEIJING)
                 self._step_at(virtual_now, triggers_by_time.get(current_t, ()))
             self._record_day_eod_snapshots(trading_date)
+            if self._on_day_completed is not None:
+                self._on_day_completed(
+                    trading_date,
+                    day_idx,
+                    total_days,
+                    len(self._rounds),
+                    len(self._fill_records),
+                )
 
     def _on_day_pre_open(self, trading_date: date) -> None:
         pre_open_at = datetime.combine(trading_date, PRE_OPEN_SETTLEMENT_TIME, BEIJING)
@@ -2501,7 +2597,7 @@ class BacktestSandbox:
         )
 
         wl_change_count = sum(1 for d in round_watchlist_diffs if d.joined or d.removed)
-        has_trade_action = bool(plans or submitted_orders or round_cancels)
+        has_trade_action = bool(plans or trace_skips or submitted_orders or round_cancels)
         seq = len(self._rounds) + 1
         round_summary = ReplayRoundSummary(
             run_id=run_id,
@@ -2523,6 +2619,7 @@ class BacktestSandbox:
             problem=first_problem,
         )
         unique_snaps = tuple({snap.snapshot_id: snap for snap in used_snapshots.values()}.values())
+        retained_deliveries = port_deliveries if (has_trade_action or self._retain_all_node_traces) else {}
         trace_record = RecordedRoundTrace(
             summary=round_summary,
             run=run_obj,
@@ -2531,7 +2628,7 @@ class BacktestSandbox:
             graph=wf_spec.graph,
             formula_snapshots=unique_snaps,
             node_results=ordered_results,
-            port_deliveries=port_deliveries,
+            port_deliveries=retained_deliveries,
             plans=plans,
             skips=skips,
             trace_skips=trace_skips,
@@ -3762,12 +3859,66 @@ class BacktestSandbox:
             uid = cfg.unit_id
             u_view = unit_views[uid]
             u_positions = positions_by_unit.get(uid, ())
+            u_state = self._ledger.state(uid)
             mv = Decimal(0)
+            pending_pos_entries: list[tuple[Position, Security, Decimal, Decimal, Decimal, Decimal, date, int]] = []
             for pos in u_positions:
-                px = self._resolve_close_valuation_price(uid, pos.position.security, trading_date)
-                mv += (px * Decimal(pos.shares)).quantize(_CENT, rounding=ROUND_HALF_UP)
+                sec = pos.position.security
+                px = self._resolve_close_valuation_price(uid, sec, trading_date)
+                pos_mv = (px * Decimal(pos.shares)).quantize(_CENT, rounding=ROUND_HALF_UP)
+                mv += pos_mv
+                sec_lots = sorted(
+                    (
+                        (idx, lot)
+                        for idx, lot in enumerate(u_state.lots)
+                        if lot.remaining_shares > 0
+                        and lot.position.security.market == sec.market
+                        and lot.position.security.code == sec.code
+                    ),
+                    key=lambda pair: (pair[1].trading_date, pair[0]),
+                )
+                earliest_buy = sec_lots[0][1].trading_date if sec_lots else trading_date
+                named = next(
+                    (lot.position.security.name for _, lot in reversed(sec_lots) if lot.position.security.name), None
+                )
+                display_sec = Security(sec.market, sec.code, named or sec.name or self.pit_market.cached_name(sec))
+                total_cost = sum((lot.remaining_amount + lot.remaining_fee for _, lot in sec_lots), Decimal(0))
+                unrealized = (pos_mv - total_cost.quantize(_CENT, rounding=ROUND_HALF_UP)).quantize(
+                    _CENT, rounding=ROUND_HALF_UP
+                )
+                ret_pct = (
+                    ((px / pos.cost_price - Decimal(1)) * Decimal(100)).quantize(_PCT_QUANT, rounding=ROUND_HALF_UP)
+                    if pos.cost_price > Decimal(0)
+                    else Decimal(0)
+                )
+                held_cnt = self.pit_market.held_days(earliest_buy, trading_date)
+                pending_pos_entries.append((pos, display_sec, px, pos_mv, unrealized, ret_pct, earliest_buy, held_cnt))
 
             equity = (u_view.cash + mv).quantize(_CENT, rounding=ROUND_HALF_UP)
+            for pos, display_sec, px, pos_mv, unrealized, ret_pct, earliest_buy, held_cnt in pending_pos_entries:
+                weight_pct = (
+                    ((pos_mv / equity) * Decimal(100)).quantize(_PCT_QUANT, rounding=ROUND_HALF_UP)
+                    if equity > Decimal(0)
+                    else Decimal(0)
+                )
+                self._daily_positions.append(
+                    BacktestDailyPosition(
+                        trading_date=trading_date,
+                        unit_id=uid,
+                        unit_name=cfg.name,
+                        security=display_sec,
+                        shares=pos.shares,
+                        sellable_shares=pos.sellable_shares,
+                        cost_price=pos.cost_price.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP),
+                        valuation_price=px,
+                        market_value=pos_mv,
+                        unrealized_pnl=unrealized,
+                        return_pct=ret_pct,
+                        weight_pct=weight_pct,
+                        earliest_buy_date=earliest_buy,
+                        held_days=held_cnt,
+                    )
+                )
             nav = (
                 (equity / cfg.initial_capital).quantize(_NAV_QUANT, rounding=ROUND_HALF_UP)
                 if cfg.initial_capital > 0
