@@ -20,6 +20,7 @@ from .corporate_and_valuation import (
     resolve_buy_fill_same_day_sellable,
     settle_pre_open_corporate_actions,
 )
+from .matching_fine import FineBacktestMatcher
 from .matching_standard import StandardBacktestMatcher, build_backtest_matcher
 from .replay import CanvasReplayManager, CanvasReplaySession, SourcesBackendAdapter
 from .sandbox import (
@@ -42,6 +43,7 @@ __all__ = [
     "CanvasReplayManager",
     "CanvasReplaySession",
     "CompiledSchedulePlan",
+    "FineBacktestMatcher",
     "LockedWorkflowSpec",
     "PreparedBacktestConfig",
     "RecordedRoundTrace",
