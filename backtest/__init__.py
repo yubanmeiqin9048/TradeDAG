@@ -1,0 +1,49 @@
+"""
+历史回测与画布回放独立执行域：隔离沙箱会话、1 分钟离散虚拟事件时钟与回放管理。
+"""
+
+from .clock import (
+    CLOSE_AUCTION_TIME,
+    OPEN_AUCTION_TIME,
+    PRE_OPEN_SETTLEMENT_TIME,
+    CompiledSchedulePlan,
+    ScheduledTriggerDispatch,
+    VirtualClock,
+    align_trigger_checkpoint_time,
+    compile_workflow_schedules,
+    next_intraday_checkpoint,
+    resolve_open_trading_days,
+)
+from .replay import CanvasReplayManager, CanvasReplaySession, SourcesBackendAdapter
+from .sandbox import (
+    BacktestSandbox,
+    BacktestTickMatcher,
+    LockedWorkflowSpec,
+    PreparedBacktestConfig,
+    RecordedRoundTrace,
+    WatchlistMeta,
+    prepare_backtest_config,
+)
+
+__all__ = [
+    "CLOSE_AUCTION_TIME",
+    "OPEN_AUCTION_TIME",
+    "PRE_OPEN_SETTLEMENT_TIME",
+    "BacktestSandbox",
+    "BacktestTickMatcher",
+    "CanvasReplayManager",
+    "CanvasReplaySession",
+    "CompiledSchedulePlan",
+    "LockedWorkflowSpec",
+    "PreparedBacktestConfig",
+    "RecordedRoundTrace",
+    "ScheduledTriggerDispatch",
+    "SourcesBackendAdapter",
+    "VirtualClock",
+    "WatchlistMeta",
+    "align_trigger_checkpoint_time",
+    "compile_workflow_schedules",
+    "next_intraday_checkpoint",
+    "prepare_backtest_config",
+    "resolve_open_trading_days",
+]

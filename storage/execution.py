@@ -28,6 +28,7 @@ from contracts.execution import (
     OrderEvidence,
     OrderSummary,
     Plan,
+    PlanningDecision,
     PlanningSkip,
     SimulatedMatch,
 )
@@ -58,20 +59,6 @@ _BOUND_ACCOUNT_ROW_ID = 1
 def _bound_account_id(conn: Connection) -> str | None:
     row = conn.execute("SELECT account_id FROM ex_account WHERE id=?", (_BOUND_ACCOUNT_ROW_ID,)).fetchone()
     return None if row is None else str(row[0])
-
-
-@dataclass(frozen=True)
-class PlanningDecision:
-    """
-    同轮规划对单条交易意图的裁决记录；被阻挡或冲突时固定裁决所见的计划、原单或来源意图身份。
-    """
-
-    intent_id: str
-    reason: str
-    blocking_plan_id: str | None = None
-    blocking_order_id: str | None = None
-    conflicting_intent_ids: tuple[str, ...] = ()
-    conflicting_node_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
