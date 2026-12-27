@@ -10,6 +10,7 @@ from fastapi import Depends, Request
 
 from app.plugin_admin import PluginAdmin
 from backtest.replay import CanvasReplayManager
+from backtest.service import BacktestService
 from contracts.common import Clock
 from contracts.ledger import AccountReconciliation
 from contracts.workbench import (
@@ -35,6 +36,7 @@ class AdminState:
     on_status_change: Callable[[], None] = lambda: None
     market_history_cache: HistoricalMarketCache | None = None
     canvas_replay: CanvasReplayManager | None = None
+    backtests: BacktestService | None = None
 
 
 async def _admin(request: Request) -> AdminState:

@@ -22,9 +22,17 @@ from .corporate_and_valuation import (
 )
 from .matching_fine import FineBacktestMatcher
 from .matching_standard import StandardBacktestMatcher, build_backtest_matcher
+from .metrics import (
+    DEFAULT_BENCHMARK_SECURITY,
+    build_comparison_response,
+    compute_scope_performance,
+    load_benchmark_nav_series,
+    parse_benchmark_security,
+)
 from .replay import CanvasReplayManager, CanvasReplaySession, SourcesBackendAdapter
 from .sandbox import (
     BacktestSandbox,
+    BacktestStoppedError,
     BacktestTickMatcher,
     LockedWorkflowSpec,
     PreparedBacktestConfig,
@@ -32,12 +40,16 @@ from .sandbox import (
     WatchlistMeta,
     prepare_backtest_config,
 )
+from .service import BacktestService
 
 __all__ = [
     "CLOSE_AUCTION_TIME",
+    "DEFAULT_BENCHMARK_SECURITY",
     "OPEN_AUCTION_TIME",
     "PRE_OPEN_SETTLEMENT_TIME",
     "BacktestSandbox",
+    "BacktestService",
+    "BacktestStoppedError",
     "BacktestTickMatcher",
     "BacktestValuationTracker",
     "CanvasReplayManager",
@@ -54,9 +66,13 @@ __all__ = [
     "WatchlistMeta",
     "align_trigger_checkpoint_time",
     "build_backtest_matcher",
+    "build_comparison_response",
     "compile_workflow_schedules",
+    "compute_scope_performance",
     "consume_sellable_lots_fifo",
+    "load_benchmark_nav_series",
     "next_intraday_checkpoint",
+    "parse_benchmark_security",
     "prepare_backtest_config",
     "resolve_buy_fill_same_day_sellable",
     "resolve_open_trading_days",

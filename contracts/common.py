@@ -12,7 +12,17 @@ from pydantic import Field
 
 BEIJING = timezone(timedelta(hours=8))
 
-type ChangeTopic = Literal["plans", "orders", "runs", "account", "workflows", "formulas", "watchlists", "status"]
+type ChangeTopic = Literal[
+    "plans",
+    "orders",
+    "runs",
+    "account",
+    "workflows",
+    "formulas",
+    "watchlists",
+    "status",
+    "backtests",
+]
 
 CHANGE_TOPICS: tuple[ChangeTopic, ...] = (
     "plans",
@@ -23,6 +33,7 @@ CHANGE_TOPICS: tuple[ChangeTopic, ...] = (
     "formulas",
     "watchlists",
     "status",
+    "backtests",
 )
 
 SH_STOCK_PREFIXES: tuple[str, ...] = ("600", "601", "603", "605", "688")

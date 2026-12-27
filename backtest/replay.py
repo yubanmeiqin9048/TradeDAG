@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from threading import Lock
@@ -92,6 +92,7 @@ class CanvasReplaySession:
     session_id: str
     summary: CanvasReplaySessionSummary
     sandbox: BacktestSandbox
+    manual_schedules: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 class CanvasReplayManager:
@@ -141,19 +142,19 @@ class CanvasReplayManager:
         source_kind: Literal["draft", "revision"],
         graph: Graph | None,
         revision_id: str | None,
-    ) -> tuple[Literal["draft", "revision"], str, Graph]:
+    ) -> tuple[str, Literal["draft", "revision"], str, Graph]:
         wf = self._workflows.get_workflow(workflow_id)
         if graph is not None:
-            return source_kind, (revision_id or wf.revision_id), graph
+            return wf.name, source_kind, (revision_id or wf.revision_id), graph
         if revision_id is not None:
             rev = self._workflows.get_revision(workflow_id, revision_id)
-            return "revision", rev.revision_id, rev.graph
+            return wf.name, "revision", rev.revision_id, rev.graph
         if source_kind == "draft":
             draft_state = self._workflows.get_draft(workflow_id)
             if draft_state.draft is not None:
-                return "draft", draft_state.draft.base_revision_id, draft_state.draft.graph
+                return wf.name, "draft", draft_state.draft.base_revision_id, draft_state.draft.graph
         rev = self._workflows.get_revision(workflow_id, wf.revision_id)
-        return "revision", rev.revision_id, rev.graph
+        return wf.name, "revision", rev.revision_id, rev.graph
 
     @staticmethod
     def _normalize_manual_schedules(
@@ -188,7 +189,7 @@ class CanvasReplayManager:
         针对指定工作流草稿或修订执行区间画布回放，生成隔离回放会话并存入有界内存池。
         """
         market_cache = self._require_market_cache()
-        resolved_kind, resolved_rev_id, resolved_graph = self._resolve_graph(
+        wf_name, resolved_kind, resolved_rev_id, resolved_graph = self._resolve_graph(
             workflow_id,
             source_kind=source_kind,
             graph=graph,
@@ -202,7 +203,15 @@ class CanvasReplayManager:
             sources_backend: PointInTimeSourceBackend = SourcesBackendAdapter(pinned_sources)
             prepared = prepare_backtest_config(
                 uow=self._workflows.uow,
-                workflows=(LockedWorkflowSpec(workflow_id, resolved_rev_id, resolved_graph),),
+                workflows=(
+                    LockedWorkflowSpec(
+                        workflow_id,
+                        resolved_rev_id,
+                        resolved_graph,
+                        workflow_name=wf_name,
+                        source_kind=resolved_kind,
+                    ),
+                ),
                 formulas=self._formulas,
                 ledger=self._ledger,
                 watchlists=self._watchlists,
@@ -290,6 +299,7 @@ class CanvasReplayManager:
             session_id=resolved_session_id,
             summary=summary,
             sandbox=sandbox,
+            manual_schedules={f"{wid}:{eid}": times for (wid, eid), times in normalized_manual.items()},
         )
         key = (workflow_id, resolved_session_id)
         with self._lock:
