@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
+import type { ApiError } from "@/api/client";
 import { queryKeys } from "@/api/queries";
 import {
   api,
@@ -30,7 +31,7 @@ import {
 import { EnvironmentPill } from "@/components/environment-pill";
 import { SecurityLabel } from "@/components/security-label";
 import { Badge } from "@/components/ui/badge";
-import { Banner } from "@/components/ui/banner";
+import { Banner, ErrorBanner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -531,7 +532,7 @@ export function ReplayStockTraceFloatingPanel({
 
 export function buildReplayRunOverlay(
   graph: Graph,
-  detail: CanvasReplayRunDetail,
+  detail: Pick<CanvasReplayRunDetail, "run" | "node_results">,
 ): Map<string, Overlay> {
   const byNode = new Map(detail.node_results.map((r) => [r.node_id, r]));
   const covered = new Set([...detail.run.node_ids, ...byNode.keys()]);
@@ -618,6 +619,7 @@ export interface ReplaySummaryStripProps {
   onClear: () => void;
   searchBar?: ReactNode;
   actionsExtra?: ReactNode;
+  actionError?: ApiError;
 }
 
 export function ReplaySummaryStrip({
@@ -628,6 +630,7 @@ export function ReplaySummaryStrip({
   onClear,
   searchBar,
   actionsExtra,
+  actionError,
 }: ReplaySummaryStripProps) {
   const { assumptions } = summary;
   const approx = assumptions.approximations;
@@ -788,6 +791,7 @@ export function ReplaySummaryStrip({
           )}
         </div>
       )}
+      {actionError && <ErrorBanner error={actionError} />}
     </section>
   );
 }

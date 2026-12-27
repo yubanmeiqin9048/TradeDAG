@@ -44,6 +44,7 @@ import { cn } from "@/lib/utils";
 import { BacktestDrawdownChart, BacktestNavChart } from "./charts";
 import { EditBacktestDialog } from "./edit-dialog";
 import { BacktestLedgersCard, type BacktestExtraTab } from "./ledgers";
+import { BacktestRoundTracePanel } from "./round-trace";
 import {
   CUSTOM_ETF_OPTION,
   TASK_STATUS_META,
@@ -499,6 +500,20 @@ export function BacktestReportDetailView({
   const activeUnitId =
     activeScope && activeScope.scope_id !== "portfolio" ? activeScope.scope_id : undefined;
 
+  const roundTraceTab: BacktestExtraTab = {
+    value: "round-trace",
+    label: "运行轮次追溯",
+    count: detail.ledger_totals.runs,
+    content: (
+      <BacktestRoundTracePanel
+        detail={detail}
+        selectedDate={selectedDate}
+        onSelectDate={setSelectedDate}
+      />
+    ),
+  };
+  const mergedExtraTabs = extraLedgerTabs ? [roundTraceTab, ...extraLedgerTabs] : [roundTraceTab];
+
   const handleBenchmarkSelect = (next: string | null) => {
     if (!next) return;
     setBenchmarkChoice(next);
@@ -799,7 +814,7 @@ export function BacktestReportDetailView({
           activeUnitId={activeUnitId}
           selectedDate={selectedDate}
           onClearDateFilter={() => setSelectedDate(null)}
-          extraTabs={extraLedgerTabs}
+          extraTabs={mergedExtraTabs}
         />
       )}
 

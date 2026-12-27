@@ -1,7 +1,9 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowUpRight,
   BoxSelect,
   ChevronDown,
   ChevronUp,
@@ -82,9 +84,10 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
-import { useAction } from "@/hooks/use-command";
+import { useAction, useCommand } from "@/hooks/use-command";
 import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 import { shortId } from "@/lib/format";
+import { useOrigin } from "@/lib/return-link";
 import {
   ROUTE_INCOMPUTABLE_PORT_ID,
   autoLayoutGraph,
@@ -413,6 +416,10 @@ export function GraphEditor({
   const activeReplaySessionRef = useRef<string | null>(null);
   const replayStartAction = useAction(api.startCanvasReplay);
   const replayDeleteAction = useAction(api.deleteCanvasReplay);
+  const replaySaveReportCmd = useCommand(api.saveCanvasReplayReport);
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const origin = useOrigin();
 
   const replayRunQuery = useQuery({
     queryKey: queryKeys.replay.run(
@@ -1313,6 +1320,7 @@ export function GraphEditor({
       return false;
     }
     activeReplaySessionRef.current = res.session_id;
+    replaySaveReportCmd.reset();
     setReplaySummary(res);
     setReplayPanelExpanded(true);
     setReplayOnlyTradeRounds(false);
@@ -1374,7 +1382,34 @@ export function GraphEditor({
     setReplayStockQuery("");
     setReplayTracedSubject(undefined);
     replayStartAction.reset();
+    replaySaveReportCmd.reset();
     toast.info("已清除画布回放会话");
+  };
+
+  const promoteCanvasReplay = async () => {
+    if (!replaySummary || replaySaveReportCmd.pending) return;
+    const saved = await replaySaveReportCmd.run(wf.workflow_id, replaySummary.session_id);
+    if (!saved) return;
+    if (autosaveTimerRef.current) {
+      clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+      const nextVersion = ++draftVersionRef.current;
+      void api
+        .saveWorkflowDraft(wf.workflow_id, {
+          base_revision_id: revId,
+          draft_version: nextVersion,
+          graph,
+        })
+        .catch(() => undefined);
+    }
+    void queryClient.invalidateQueries({ queryKey: queryKeys.backtests.all });
+    toast.success("已保存为正式回测报告", saved.name);
+    releaseGuard();
+    void navigate({
+      to: "/backtests/$reportId",
+      params: { reportId: saved.report_id },
+      search: origin.startsWith("/workflows") ? { from: origin } : {},
+    });
   };
 
   const runCheck = async () => {
@@ -1886,6 +1921,21 @@ export function GraphEditor({
           panelExpanded={replayPanelExpanded}
           onTogglePanel={() => setReplayPanelExpanded((prev) => !prev)}
           onClear={() => void clearCanvasReplay()}
+          actionError={replaySaveReportCmd.error}
+          actionsExtra={
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              pending={replaySaveReportCmd.pending}
+              pendingText="转存中…"
+              onClick={() => void promoteCanvasReplay()}
+              className="h-6 gap-1 px-2 text-2xs"
+            >
+              {!replaySaveReportCmd.pending && <ArrowUpRight className="size-3" />}
+              保存为正式报告
+            </Button>
+          }
           searchBar={
             <ReplayStockSearchForm
               inputValue={replayStockInput}

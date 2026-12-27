@@ -19,7 +19,10 @@ import {
   type ListBacktestFillsQuery,
   type ListBacktestOrdersQuery,
   type ListBacktestPositionsQuery,
+  type ListBacktestRunsQuery,
   type ListBacktestsQuery,
+  type BacktestRoundSummary,
+  type BacktestRunDetail,
   type NodeType,
   type Order,
   type Page,
@@ -200,9 +203,36 @@ export const queryKeys = {
       ["backtests", "detail", reportId, "dividends", params] as const,
     positions: (reportId: string, params: ListBacktestPositionsQuery = {}) =>
       ["backtests", "detail", reportId, "positions", params] as const,
-    runs: (reportId: string, params: Record<string, unknown> = {}) =>
+    runs: (reportId: string, params: ListBacktestRunsQuery = {}) =>
       ["backtests", "detail", reportId, "runs", params] as const,
     run: (reportId: string, runId: string) => ["backtests", "detail", reportId, "runs", runId] as const,
+    portMembers: (
+      reportId: string,
+      runId: string,
+      nodeId: string,
+      portId: string,
+      kind: "members" | "skipped-members",
+      offset: number,
+      limit: number,
+    ) =>
+      [
+        "backtests",
+        "detail",
+        reportId,
+        "runs",
+        runId,
+        "nodes",
+        nodeId,
+        portId,
+        kind,
+        { offset, limit },
+      ] as const,
+    stockTrace: (reportId: string, runId: string, query: string) =>
+      ["backtests", "detail", reportId, "runs", runId, "trace", query] as const,
+    memberTrace: (reportId: string, runId: string, key: string) =>
+      ["backtests", "detail", reportId, "runs", runId, "member-trace", key] as const,
+    compare: (reportIds: readonly string[], benchmark?: string | null) =>
+      ["backtests", "compare", reportIds, benchmark ?? "default"] as const,
   },
 };
 
@@ -524,5 +554,31 @@ export function backtestPositionsQueryOptions(
     queryFn: (signal) => api.listBacktestPositions(reportId, params, signal),
     topics: BACKTEST_TOPICS,
     enabled: (options?.enabled ?? true) && Boolean(reportId),
+  });
+}
+
+export function backtestRunsQueryOptions(
+  reportId: string,
+  params: ListBacktestRunsQuery = { limit: 50 },
+  options?: { enabled?: boolean },
+) {
+  return workbenchQueryOptions<Page<BacktestRoundSummary>>({
+    queryKey: queryKeys.backtests.runs(reportId, params),
+    queryFn: (signal) => api.listBacktestRuns(reportId, params, signal),
+    topics: BACKTEST_TOPICS,
+    enabled: (options?.enabled ?? true) && Boolean(reportId),
+  });
+}
+
+export function backtestRunDetailQueryOptions(
+  reportId: string,
+  runId: string,
+  options?: { enabled?: boolean },
+) {
+  return workbenchQueryOptions<BacktestRunDetail>({
+    queryKey: queryKeys.backtests.run(reportId, runId),
+    queryFn: (signal) => api.getBacktestRun(reportId, runId, signal),
+    staleTime: Infinity,
+    enabled: (options?.enabled ?? true) && Boolean(reportId) && Boolean(runId),
   });
 }
