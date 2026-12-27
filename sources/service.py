@@ -190,6 +190,27 @@ class MultiSourceService:
             raise Rejected(Problem("read_failed", f"选股来源插件 {plugin_id} 不可用：{detail}"))
         raise Rejected(Problem("read_failed", f"未找到已启用的选股来源插件 {plugin_id}，请检查插件安装与选择"))
 
+    def candidates_at(
+        self,
+        plugin_id: str,
+        strategy_id: str,
+        trading_date: date,
+        as_of: datetime,
+        deadline: datetime,
+        ephemeral: EphemeralPublications,
+    ) -> SourceResult:
+        """
+        历史回测与画布回放专用选股路由：按虚拟评估时点 `as_of` 与真实超时 `deadline` 读取并完全隔离在 `ephemeral` 中。
+        """
+        service = self._services.get(plugin_id)
+        if service is not None:
+            return service.candidates_at(plugin_id, strategy_id, trading_date, as_of, deadline, ephemeral)
+        unavailable = self._unavailable.get(plugin_id)
+        if unavailable is not None:
+            detail = unavailable.reason or "请检查插件状态"
+            raise Rejected(Problem("read_failed", f"选股来源插件 {plugin_id} 不可用：{detail}"))
+        raise Rejected(Problem("read_failed", f"未找到已启用的选股来源插件 {plugin_id}，请检查插件安装与选择"))
+
     def stop_accepting(self) -> None:
         """
         停止全部子来源接收新的读取请求，不阻塞等待在途观测结束。
@@ -365,6 +386,21 @@ class SourcesRouter:
     ) -> SourceResult:
         with self._current() as service:
             return service.candidates_ephemeral(plugin_id, strategy_id, trading_date, deadline, ephemeral)
+
+    def candidates_at(
+        self,
+        plugin_id: str,
+        strategy_id: str,
+        trading_date: date,
+        as_of: datetime,
+        deadline: datetime,
+        ephemeral: EphemeralPublications,
+    ) -> SourceResult:
+        """
+        历史回测与画布回放专用选股路由：按指定虚拟业务时点读取选股快照并将进度隔离在临时叠层中。
+        """
+        with self._current() as service:
+            return service.candidates_at(plugin_id, strategy_id, trading_date, as_of, deadline, ephemeral)
 
     def stop_accepting(self) -> None:
         with self._lock:
