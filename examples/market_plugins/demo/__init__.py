@@ -4,7 +4,7 @@
 
 from datetime import date, datetime
 
-from app.plugin_api import (
+from tradedag_sdk import (
     CapitalChanges,
     ConfigField,
     ConfigValue,
@@ -20,8 +20,8 @@ from app.plugin_api import (
     SecurityFacts,
     StopSignal,
 )
-from app.plugin_api import Plugin as BasePlugin
-from app.plugin_api.market import MarketCapability
+from tradedag_sdk import Plugin as BasePlugin
+from tradedag_sdk.market import MarketCapability
 
 
 class _DemoMarket(MarketCapability):

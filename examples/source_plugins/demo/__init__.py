@@ -5,9 +5,9 @@
 from datetime import date, datetime
 from typing import ClassVar
 
-from app.plugin_api import ConfigField, ConfigValue, PluginContext, Problem, StopSignal
-from app.plugin_api import Plugin as BasePlugin
-from app.plugin_api.sources import (
+from tradedag_sdk import ConfigField, ConfigValue, PluginContext, Problem, StopSignal
+from tradedag_sdk import Plugin as BasePlugin
+from tradedag_sdk.sources import (
     ObservedMember,
     SourceObservation,
     SourcesCapability,

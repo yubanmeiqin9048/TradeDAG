@@ -12,7 +12,7 @@ if errorlevel 1 (
 )
 set "TRADEDAG_LAUNCHER=1"
 :run
-"%python%" -X utf8 "%~dp0main.py" %*
+"%python%" -X utf8 -m tradedag %*
 set "exit_code=%errorlevel%"
 if "%exit_code%"=="0" exit /b 0
 if "%exit_code%"=="75" goto run

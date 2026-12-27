@@ -8,11 +8,11 @@
 - **常用参数**：
   - `--data-dir <路径>`：指定本机数据目录，例如 PowerShell 中 `.\start-tradedag.cmd --data-dir (Join-Path $PWD 'config')`，Linux 中 `./start-tradedag.sh --data-dir "$PWD/config"`。
   - `--port <端口>`：指定未占用的本机回环监听端口（默认 `8765`）。
-- **静态产物与入口**：仓库已包含 `web/static` 构建产物，日常运行无需安装或启动 Node.js。`start-tradedag.cmd`（Windows）与 `start-tradedag.sh`（Linux）固定使用源码根目录的 `.venv`。如果程序目录被 Windows 标为低完整性导致虚拟环境无法写入用户数据目录，或需要调试其他虚拟环境，可直接用对应环境的 `python main.py` 按同一入口启动。
-- **数据文件与锁**：首次从空目录启动时会创建配对的 `workbench.json` 与 `workbench.sqlite3`，后续重启继续使用这一对文件。退出请使用 `Ctrl+C`（Linux 也支持 `SIGTERM`）并等待进程正常结束；请勿手动删除数据目录同级的 `.目录名.workbench.lock`，该锁会在进程退出后自动释放。
+- **静态产物与入口**：从源码仓库运行时须先按 [README](../README.md#快速开始) 执行 `npm --prefix web ci && npm --prefix web run build` 生成本地 `web/static` 构建产物（正式发布的 Wheel 安装包已内嵌 `web/static`，安装后运行无需 Node.js）。`start-tradedag.cmd`（Windows）与 `start-tradedag.sh`（Linux）固定使用源码根目录的 `.venv` 调用 `python -m tradedag`。如果程序目录被 Windows 标为低完整性导致虚拟环境无法写入用户数据目录，或需要调试其他虚拟环境，可直接用对应环境的 `python -m tradedag`（或 `tradedag` 命令）按同一入口启动。
+- **数据文件与锁**：首次从空目录启动时会创建配对的 `workbench.json` 与 `workbench.sqlite3`（使用历史回测与历史行情缓存时同目录另行维护独立的 `market_history_cache.sqlite3` 与 `backtest.sqlite3`），后续重启继续使用这组文件。退出请使用 `Ctrl+C`（Linux 也支持 `SIGTERM`）并等待进程正常结束；请勿手动删除数据目录同级的 `.目录名.workbench.lock`，该锁会在进程退出后自动释放。
 - **备份、恢复与明细保留**：在 **设置 → 数据备份** 中可统一设置 **运行明细保留天数**（默认 30 天，支持调整或切换为永久保留；摘要、出口计数、统计分母及全部实盘/模拟交易依据含已发未成交原单永久受保护），并可创建本机快照、校验备份完整性及执行隔离恢复。恢复时请指定独立的空目录，完成后使用 `--data-dir` 指向该目录启动。
 
-本版使用数据库格式 22。旧格式或损坏文件会明确报错并拒绝打开，且不改动原目录任何文件。保留原数据目录及备份，使用匹配版本查阅旧数据。如要单独试用，可用 `--data-dir` 指向新的空目录。
+本版使用数据库格式 23。旧格式或损坏文件会明确报错并拒绝打开，且不改动原目录任何文件。保留原数据目录及备份，使用匹配版本查阅旧数据。如要单独试用，可用 `--data-dir` 指向新的空目录。
 
 ## 总览默认首页
 

@@ -2,7 +2,7 @@
  * 测试用 EventSource：记录每个连接实例，由测试手动触发 open、change、error。
  * jsdom 不提供 EventSource，LiveProvider 通过 source 注入本实现。
  */
-import type { EventSourceFactory } from "@/hooks/use-live";
+import type { EventSourceFactory } from "@/shared/hooks/use-live";
 
 export class FakeEventSource {
   static instances: FakeEventSource[] = [];

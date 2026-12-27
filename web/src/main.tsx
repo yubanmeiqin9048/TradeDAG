@@ -3,9 +3,9 @@ import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
-import { createWorkbenchRouter } from "./App";
-import { fieldCatalogQueryOptions } from "./lib/field-catalog";
-import { createWorkbenchQueryClient } from "./lib/query";
+import { createWorkbenchRouter } from "@/app/App";
+import { fieldCatalogQueryOptions } from "@/shared/lib/field-catalog";
+import { createWorkbenchQueryClient } from "@/shared/lib/query";
 import "./index.css";
 
 const queryClient = createWorkbenchQueryClient();

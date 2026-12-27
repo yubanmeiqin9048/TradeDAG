@@ -24,7 +24,7 @@ fi
 TRADEDAG_LAUNCHER=1
 export TRADEDAG_LAUNCHER
 while true; do
-    "$python" -X utf8 "$root/main.py" "$@"
+    "$python" -X utf8 -m tradedag "$@"
     exit_code=$?
     if [ "$exit_code" -eq 75 ]; then
         continue

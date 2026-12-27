@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tradedag-sdk"
+version = "3.0.0"
+description = "TradeDAG 插件公开开发契约与离线检查 SDK"
+requires-python = ">=3.14"
+dependencies = [
+  "packaging>=24,<27",
+]
+
+[project.scripts]
+tradedag-plugin = "tradedag_sdk.__main__:main"
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+tradedag_sdk = ["py.typed"]
+
+[tool.ruff]
+target-version = "py314"
+line-length = 120
+
+[tool.ruff.lint]
+extend-select = ["B", "W", "PERF", "UP", "I", "SIM"]

@@ -7,7 +7,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
-import { themeBootstrapScript } from "./src/lib/theme";
+import { themeBootstrapScript } from "./src/shared/lib/theme";
 
 const backendOrigin = process.env.WORKBENCH_API ?? "http://127.0.0.1:8765";
 const vitestDisablesCssProcessing = Boolean(process.env.VITEST);
@@ -31,7 +31,7 @@ function loadFieldCatalogForVitest(): Record<string, string> {
   const python = process.env.WORKBENCH_PYTHON ?? (existsSync(venvPython) ? venvPython : process.platform === "win32" ? "python" : "python3");
   const result = spawnSync(
     python,
-    ["-c", "import json; from api.application import field_catalog_contract; print(json.dumps(field_catalog_contract(), ensure_ascii=False))"],
+    ["-c", "import json; from tradedag.http.openapi import field_catalog_contract; print(json.dumps(field_catalog_contract(), ensure_ascii=False))"],
     { cwd: root, encoding: "utf8", env: { ...process.env, PYTHONUTF8: "1" }, maxBuffer: 10 * 1024 * 1024 },
   );
   if (result.error) throw result.error;

@@ -1,6 +1,6 @@
 ## HTTP 接口归属
 
-新增 HTTP 路由放在 `api/` 对应业务文件，新路由组在 `api/application.py` 注册。业务、存储和共享契约不导入 HTTP 层。参见 [ADR-0016](docs/adr/0016-centralized-http-api.md)。
+新增 HTTP 路由放在 `src/tradedag/http/routes/` 对应业务文件，在 `src/tradedag/http/routes/__init__.py` 汇总并由 `src/tradedag/http/app.py` 挂载注册。内核、平台、业务领域、插件宿主与 `tradedag-sdk` 均不反向导入 `tradedag.http`、FastAPI 或 Starlette。参见 [ADR-0016](docs/adr/0016-centralized-http-api.md) 与 [ADR-0036](docs/adr/0036-v3-modular-architecture.md)。
 
 ## 宿主测试约定
 
@@ -15,12 +15,12 @@
 
 ## 验证
 
-- 验证前在宿主虚拟环境中运行 `ruff --version` 和 `ty --version`，与 `pyproject.toml` 的 `dev` 依赖锁定版本核对。不一致时先运行 `python -m pip install -e ".[dev]"` 同步，再执行检查。若本地 Python 与 `.github/workflows/checks.yml` 不同，对相同检查目标另跑 `ty check --python-version <CI 的 Python 主次版本>`（如 `3.14`）；这不能替代在对应解释器上运行测试。
-- 修改宿主 Python 代码后，在项目虚拟环境中运行 `ruff check account app backtest contracts diagnostics execution_rules factors api market portfolio scheduler sources storage web/__init__.py main.py tests`、相同目标的 `ruff format --check` 和 `ty check`；工作树共用虚拟环境时为 ty 显式指定 `--python`。优先修正类型和接口，必要的检查豁免须说明具体原因。
-- 修改插件加载框架或 `app.plugin_api` 时，查看[通用插件安装与开发指南](docs/plugin-development.md)，并在宿主根目录对本地插件运行 `python -m app.plugin_api check plugins/<id>`。
+- 验证前在宿主虚拟环境中运行 `ruff --version` 和 `ty --version`，与 `pyproject.toml` 的 `dev` 依赖锁定版本核对。不一致时先运行 `python -m pip install -e ./packages/tradedag-sdk -e ".[dev]"` 同步，再执行检查。若本地 Python 与 `.github/workflows/checks.yml` 不同，对相同检查目标另跑 `ty check --python-version <CI 的 Python 主次版本>`（如 `3.14`）；这不能替代在对应解释器上运行测试。
+- 修改宿主或 SDK 的 Python 代码后，在项目虚拟环境中运行 `ruff check packages/tradedag-sdk/src src tests examples`、相同目标的 `ruff format --check` 和 `ty check`；工作树共用虚拟环境时为 ty 显式指定 `--python`。优先修正类型和接口，必要的检查豁免须说明具体原因。
+- 修改插件加载框架（`src/tradedag/plugin_host/`）或公开 SDK（`packages/tradedag-sdk/`）时，查看[通用插件安装与开发指南](docs/plugin-development.md)，并在宿主根目录对本地插件运行 `python -m tradedag_sdk check plugins/<id>`（或 `tradedag-plugin check plugins/<id>`）。
 - 行为变更运行相关 `pytest` 测试；影响共享模型、成交规则、存储或任务生命周期时，运行完整测试 `pytest -q`。
-- Web 修改运行 `npm --prefix web run check`、`npm --prefix web test`、`npm --prefix web run build`，提交 `web/static` 产物；Vite 清理范围只限 static。
-- 启动或维护变更按当前需求与已确认规格核对 Windows / Linux 源码入口、Web 静态产物、新格式持久化/恢复和第三方许可证。实际检查与现场操作分别记录，阶段性交付产物不作为后续实现约束。
+- `web/static`、`web/openapi.json` 和 `web/src/shared/api/schema.ts` 为构建生成产物并已由 `.gitignore` 忽略，**切勿提交到 Git**。修改后端 HTTP 接口或前端代码后，在本地运行 `npm --prefix web run contract`、`npm --prefix web run check`、`npm --prefix web test` 与 `npm --prefix web run build`；运行涉及静态资源托管或进程启动的 `pytest` 用例前，确保已在本地构建 `web/static`。Vite 清理范围只限 `web/static`。
+- 启动或维护变更按当前需求与已确认规格核对 Windows / Linux 源码入口（`python -m tradedag`、`start-tradedag.cmd`、`start-tradedag.sh`）、Web 静态产物、新格式持久化/恢复和第三方许可证。实际检查与现场操作分别记录，阶段性交付产物不作为后续实现约束。
 - 仅文档修改检查内容、链接和命令的一致性，无须运行产品测试。
 - 交付时说明实际执行的检查及结果；未运行、失败或受环境限制的项目如实列明，不能将未执行的检查描述为通过。
 

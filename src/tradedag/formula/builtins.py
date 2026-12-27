@@ -1,0 +1,218 @@
+from __future__ import annotations
+
+from .models import Definition, Output, Parameter
+from .validation import enrich_definition
+
+
+def _period(name: str, default: int) -> Parameter:
+    return Parameter(name, "integer", default, 1, 10000)
+
+
+def _formula(
+    formula_id: str,
+    name: str,
+    text: str,
+    numbers: tuple[str, ...] = (),
+    signals: tuple[str, ...] = (),
+    parameters: tuple[Parameter, ...] = (),
+) -> Definition:
+    return enrich_definition(
+        Definition(
+            formula_id,
+            name,
+            text,
+            parameters,
+            tuple(Output(name, "number") for name in numbers) + tuple(Output(name, "signal") for name in signals),
+            builtin=True,
+        )
+    )
+
+
+LIMIT_STATUS = _formula(
+    "builtin-limit-status",
+    "行情技术 · 涨停与封单",
+    "{收盘涨停、封单额（元）与封成比取最近已收盘交易日，盘中为上一交易日，封成比使用同日成交额。"
+    "开盘涨停、当前涨停与距涨停使用当日涨停价；距涨停按昨收计算比例（0.05 表示 5%），未涨停为正、涨停为 0。}\n"
+    "收盘涨停:收盘封板;\n"
+    "开盘涨停:DYNAINFO(4)=涨停价;\n"
+    "当前涨停:DYNAINFO(7)=涨停价;\n"
+    "距涨停:(涨停价-DYNAINFO(7))/DYNAINFO(3);\n"
+    "封单额:收盘封单额;\n"
+    "封成比:收盘封单额/AMOUNT;",
+    numbers=("距涨停", "封单额", "封成比"),
+    signals=("收盘涨停", "开盘涨停", "当前涨停"),
+)
+
+
+BUILTIN_FORMULAS: tuple[Definition, ...] = (
+    LIMIT_STATUS,
+    _formula(
+        "builtin-dragon-board",
+        "行情指标 · 近期龙虎榜",
+        "{按已收盘日线统计，同日多次上榜只计一次。}\n上榜次数:COUNT(上榜,DAYS);",
+        numbers=("上榜次数",),
+        parameters=(Parameter("DAYS", "integer", 10, 1, 60),),
+    ),
+    _formula(
+        "builtin-limit-up-events",
+        "行情技术 · 涨停与炸板事件",
+        "{涨停和开板统计最近 DAYS 个已收盘交易日；连板使用输入窗口，无法确定起点时不可计算。}\n"
+        "涨停次数:COUNT(收盘封板,DAYS);\n连板数:BARSLASTCOUNT(收盘封板);\n炸板次数:SUM(开板次数,DAYS);",
+        ("涨停次数", "连板数", "炸板次数"),
+        parameters=(_period("DAYS", 5),),
+    ),
+    _formula(
+        "builtin-open-auction",
+        "行情技术 · 开盘与竞价涨幅",
+        "{竞价涨幅使用 9:25 最终撮合价，开盘涨幅使用当日实际开盘价；均为相对昨收的比例（0.05 表示 5%）。}\n"
+        "竞价涨幅:竞价最终价/DYNAINFO(3)-1;\n"
+        "开盘涨幅:DYNAINFO(4)/DYNAINFO(3)-1;",
+        ("竞价涨幅", "开盘涨幅"),
+    ),
+    _formula(
+        "builtin-exclude-board",
+        "基础筛选 · 板块排除",
+        "{仅按参数过滤普通股票的沪深主板（60/00）、创业板（30）与科创板（688），不会排除 588/589 科创板 ETF 及其他场内 ETF；参数 1 排除、0 保留，末尾条件为真时保留。}\n"
+        "主板:=FINANCE(3)=1;\n创业板:=FINANCE(3)=3;\n科创板:=FINANCE(3)=4;\n"
+        "NOT((主板 AND MAIN=1) OR (创业板 AND GEM=1) OR (科创板 AND STAR=1));",
+        parameters=tuple(Parameter(n, "integer", d, 0, 1) for n, d in (("MAIN", 0), ("GEM", 0), ("STAR", 1))),
+    ),
+    _formula(
+        "builtin-industry",
+        "基础筛选 · 板块匹配",
+        "{复制后将云服务改为行情来源提供的板块全名（行业、概念、风格、地区等）。}\nINBLOCK('云服务');",
+    ),
+    _formula(
+        "builtin-exclude-st",
+        "基础筛选 · 排除 ST 与退市",
+        "{按证券名称筛选，末尾条件为真时保留。}\n"
+        "NOT(NAMELIKE('ST') OR NAMELIKE('*ST') OR NAMELIKE('SST') OR NAMELIKE('S*ST') OR NAMEINCLUDE('退'));",
+    ),
+    _formula(
+        "builtin-range",
+        "基础筛选 · 市值估值",
+        "{总市值与流通市值单位元；股本取当前值。}\n"
+        "总市值:DYNAINFO(7)*TOTALCAPITAL*100;\n流通市值:DYNAINFO(7)*CAPITAL*100;",
+        ("总市值", "流通市值"),
+    ),
+    _formula(
+        "builtin-turnover-range",
+        "行情技术 · 换手率与放量",
+        "{换手率为比例（0.05 表示 5%）；V 和 CAPITAL 单位手，竞价换手率按 9:25 竞价成交额与竞价最终价折算，"
+        "以当前流通股本统一计算，历史均值不是当时股本口径；"
+        "放量倍数为末根对比此前 N 根均值，不含末根，同一当前流通股本口径下换手倍数等于成交量倍数。}\n"
+        "实时换手:DYNAINFO(8)/CAPITAL;\n"
+        "竞价换手率:DYNAINFO(15)/(竞价最终价*CAPITAL*100);\n"
+        "末根换手:V/CAPITAL;\n"
+        "前期均值:REF(MA(V,N),1)/CAPITAL;\n"
+        "放量倍数:V/REF(MA(V,N),1);",
+        ("实时换手", "竞价换手率", "末根换手", "前期均值", "放量倍数"),
+        parameters=(_period("N", 5),),
+    ),
+    _formula(
+        "builtin-n-day-change",
+        "行情技术 · N 周期涨幅",
+        "{末根相对 N 根前的变化比例（0.05 表示 5%）；周期、复权及进行中 K 线由使用处确定。}\n涨幅:C/REF(C,N)-1;",
+        ("涨幅",),
+        parameters=(_period("N", 5),),
+    ),
+    _formula(
+        "builtin-drawdown-from-n-high",
+        "行情技术 · 距 N 周期高点回撤",
+        "{近 N 根含末根，回撤为正比例（0.05 表示 5%）。}\n回撤:1-C/HHV(H,N);",
+        ("回撤",),
+        parameters=(_period("N", 20),),
+    ),
+    _formula(
+        "builtin-ma-bull",
+        "行情技术 · 均线多头排列",
+        "{参数按短、中、长设置；严格大于，均线相等不算多头。}\n"
+        "短线:MA(C,FAST);\n中线:MA(C,MID);\n长线:MA(C,SLOW);\n多头:短线>中线 AND 中线>长线;",
+        ("短线", "中线", "长线"),
+        ("多头",),
+        (_period("FAST", 5), _period("MID", 10), _period("SLOW", 20)),
+    ),
+    _formula(
+        "builtin-macd-cross",
+        "行情技术 · MACD 金叉与死叉",
+        "{金叉、死叉表示最近 WITHIN 根 K 线内至少发生一次交叉（含末根）；WITHIN=1 时只检查末根。}\n"
+        "{零轴上金叉要求交叉当根 DIF>0；递推使用所选历史窗口。}\n"
+        "DIF:EMA(C,SHORT)-EMA(C,LONG);\nDEA:EMA(DIF,SIGNAL);\n柱值:2*(DIF-DEA);\n"
+        "金叉:COUNT(CROSS(DIF,DEA),WITHIN)>0;\n死叉:COUNT(CROSS(DEA,DIF),WITHIN)>0;\n"
+        "零轴上金叉:COUNT(CROSS(DIF,DEA) AND DIF>0,WITHIN)>0;",
+        ("DIF", "DEA", "柱值"),
+        ("金叉", "死叉", "零轴上金叉"),
+        (_period("SHORT", 12), _period("LONG", 26), _period("SIGNAL", 9), _period("WITHIN", 1)),
+    ),
+    _formula(
+        "builtin-kdj",
+        "行情技术 · KDJ",
+        "{N 根最高最低相等时 RSV=50；K/D/J 可分别筛选或排序。}\n"
+        "{金叉、死叉表示最近 WITHIN 根 K 线内至少发生一次交叉（含末根）；WITHIN=1 时只检查末根。}\n"
+        "低点:=LLV(L,N);\n价差:=HHV(H,N)-低点;\nRSV:=IF(价差=0,50,(C-低点)/价差*100);\n"
+        "K:SMA(RSV,3,1);\nD:SMA(K,3,1);\nJ:3*K-2*D;\n"
+        "金叉:COUNT(CROSS(K,D),WITHIN)>0;\n死叉:COUNT(CROSS(D,K),WITHIN)>0;",
+        ("K", "D", "J"),
+        ("金叉", "死叉"),
+        (_period("N", 9), _period("WITHIN", 1)),
+    ),
+    _formula(
+        "builtin-rsi",
+        "行情技术 · RSI",
+        "{Wilder 平滑，周期 N；连续无涨跌时 RSI=50，范围 0 至 100。}\n"
+        "变化:=C-REF(C,1);\n分母:=SMA(ABS(变化),N,1);\nRSI:IF(分母=0,50,SMA(MAX(变化,0),N,1)/分母*100);",
+        ("RSI",),
+        parameters=(_period("N", 6),),
+    ),
+    _formula(
+        "builtin-boll-position",
+        "行情技术 · 布林带位置",
+        "{STD 为估算标准差，分母 N-1；位置 0 下轨、50 中轨、100 上轨，轨道重合时不可计算。}\n"
+        "中轨:MA(C,N);\n带宽:=MULT*STD(C,N);\n上轨:中轨+带宽;\n下轨:中轨-带宽;\n位置:(C-下轨)/(上轨-下轨)*100;",
+        ("中轨", "上轨", "下轨", "位置"),
+        parameters=(Parameter("N", "integer", 20, 2, 10000), Parameter("MULT", "number", 2, 0.01, 100)),
+    ),
+    _formula(
+        "builtin-volume-breakout",
+        "形态信号 · 放量突破",
+        "放量突破:V>REF(MA(V,N),1)*MULT AND C>REF(HHV(H,N),1);",
+        signals=("放量突破",),
+        parameters=(_period("N", 20), Parameter("MULT", "number", 2, 0, 10000)),
+    ),
+    _formula(
+        "builtin-vwap-deviation",
+        "行情技术 · 均价偏离",
+        "{当日累计成交额元除以成交股数；DYNAINFO(8) 单位手，无成交不可计算。"
+        "偏离为比例（0.05 表示 5%），高于为正、低于为负。}\n"
+        "均价:DYNAINFO(10)/(DYNAINFO(8)*100);\n偏离:DYNAINFO(7)/均价-1;",
+        ("均价", "偏离"),
+    ),
+    _formula(
+        "builtin-below-ma",
+        "行情技术 · N 周期均线",
+        "{日均线请选择日线、不复权；偏离为最新价相对窗口末根均线的比例（-0.03 表示低于均线 3%）；"
+        "突破为末根收盘高于均线且上一根小于等于均线，持续站在线上不重复触发。}\n"
+        "均线:MA(C,N);\n偏离:DYNAINFO(7)/均线-1;\n突破:CROSS(C,均线);",
+        ("均线", "偏离"),
+        ("突破",),
+        parameters=(_period("N", 5),),
+    ),
+    _formula(
+        "builtin-price-deviation",
+        "通用指标 · 相对基准偏离率",
+        "{最新价相对基准价格 BASE 的偏离比例（0.05 表示高出 5%）；BASE 可绑定固定值、持仓成本、入池价或上游计算结果。}\n"
+        "偏离率:DYNAINFO(7)/BASE-1;",
+        ("偏离率",),
+        parameters=(Parameter("BASE", "number", 10.0, 0.0001, 1000000.0),),
+    ),
+    _formula(
+        "builtin-high-drawdown",
+        "行情技术 · 高点回撤",
+        "{所有输出均为比例（0.05 表示 5%）。日内回撤相对当天最高价，候选与持仓通用；"
+        "自买入回撤（自最早剩余批次买入日起不复权最高价）与日内高点浮盈仅限持仓上下文，当天高点可能在买入之前。}\n"
+        "日内回撤:1-DYNAINFO(7)/DYNAINFO(5);\n"
+        "自买入回撤:1-DYNAINFO(7)/买入以来最高价;\n"
+        "日内高点浮盈:DYNAINFO(5)/持仓成本价-1;",
+        ("日内回撤", "自买入回撤", "日内高点浮盈"),
+    ),
+)

@@ -1,22 +1,22 @@
 # 工作台接口使用
 
-接入客户端或修改跨模块接口时，以[共享类型](../contracts/)、[HTTP 合同](../api/application.py)和[请求与响应模型](../api/forms.py)为准。字段、签名和路由直接从这些定义读取；修改接口时同步检查生产方、消费方、替身及合同测试。
+接入客户端或修改跨模块接口时，以[共享内核](../src/tradedag/kernel/)、[HTTP 合同导出](../src/tradedag/http/openapi.py)和[请求与响应模型](../src/tradedag/http/forms.py)为准。字段、签名和路由直接从这些定义读取；修改接口时同步检查生产方、消费方、替身及合同测试。
 
 ## 取得 HTTP 合同
 
 在项目根目录执行：
 
 ```powershell
-.\.venv\Scripts\python.exe -m api.application
+.\.venv\Scripts\python.exe -m tradedag.http.openapi
 ```
 
 ```bash
-./.venv/bin/python -m api.application
+./.venv/bin/python -m tradedag.http.openapi
 ```
 
 命令向标准输出提供 OpenAPI JSON，不启动服务或连接终端。客户端按 `operationId` 和请求、响应 schema 接入；联调步骤与开发检查见 [README](../README.md#本地开发)。
 
-更新 Web 合同时执行 `npm --prefix web run contract`，该命令先从同一套真实路由重新导出 `web/openapi.json`，再生成 `web/src/api/schema.ts`。默认使用项目 `.venv` 中的 Python；共用其他虚拟环境时可通过 `WORKBENCH_PYTHON` 指定解释器绝对路径。
+更新 Web 合同时执行 `npm --prefix web run contract`，该命令先从同一套真实路由重新导出 `web/openapi.json`，再生成 `web/src/shared/api/schema.ts`（两者均为本地构建产物并已由 `.gitignore` 忽略，不提交入库）。默认使用项目 `.venv` 中的 Python；共用其他虚拟环境时可通过 `WORKBENCH_PYTHON` 指定解释器绝对路径。
 
 ## 调用与恢复
 
@@ -43,7 +43,7 @@
   - `GET /fills` 按成交入账倒序分页返回工作台已入账成交 `Page[FillRecord]`（含 `environment`、`position`、`side`、`price`、`shares`、`amount`、`fee`、`filled_at` 及 `order_id` / `plan_id` / `batch_id` / `workflow_id` / `run_id` / `main_node_id` / `cycle_id` 全链路溯源；缺失成交时刻时 `filled_at` 为空不造假），严格排除实盘外部人工成交（`GET /account/external-trades` 独立展示）。
   - `GET /pending` 返回 `PendingOverview`（含 `counts: PendingCounts`），`failed_runs` / `timed_out_runs` 与对应计数统一按北京时间当日返回；其中 `active_unit_cash` 在筛选 `simulated` 时仅统计未归档虚拟单元，筛选 `live` 或全部时仅统计未归档实盘单元，不混算实盘与虚拟资金。全部原单接口（`GET /orders`、`GET /orders/{order_id}`、`GET /pending` 及确认/查询/撤单/补录回执）均附带后端统一计算的 `actions: OrderActions`（撤单、查询、补录证据、结果未知资格）与精确 `remaining_shares`。
   - 实盘专属边界：终端账户核对（`POST /account/refresh`）、外部人工成交（`GET /account/external-trades`）与原单补录证据（`POST /orders/{order_id}/evidence`）仅适用于实盘，对模拟委托提交实盘证据一律以 `blocked` 拒绝；无终端插件时仍可查询模拟记录并撤销允许撤单的模拟余单，且零终端调用。
-- 最终发送许可复查通过后，并发暂停、撤销授权或重连不保证阻止本次发送。这些操作成功不表示原单未发送或已撤销；原单及预占继续按既定流程核对，处理时沿用原单身份。发送许可与事务边界见[通用插件开发指南](plugin-development.md#发送许可时序与事务边界)与 [ADR-0012](adr/0012-generic-plugin-framework.md)。
+- 最终发送许可复查通过后，并发暂停、撤销授权或重连不保证阻止本次发送。这些操作成功不表示原单未发送或已撤销；原单及预占继续按既定流程核对，处理时沿用原单身份。终端发送闸门与热切换边界见[通用插件安装与开发指南](plugin-development.md#终端接入能力terminal-v2)与 [ADR-0012](adr/0012-generic-plugin-framework.md)。
 - 保存修订（包括调整节点目标单元）保留已有入口的暂停状态与实盘、模拟两类提交许可。新建或复制入口默认暂停且两类提交许可均为关闭。删除入口会中断其活动轮次并使未发送计划失效。暂停入口作用于该入口的全部环境；暂停、计划过期或撤销提交许可均不终结已提交的原单。手动启动时提交预期修订，遇忙可按响应中的当前轮次查看进度。同一键重发已接纳的手动触发返回该轮次的当前状态（`run_id` 不变）；被拒绝的触发不记录，换键或同键重发都会重新判断。历史结果按轮次保存的入口和原修订解释。
 - 单张计划取消与发送按同一身份裁决。收到已生成原单的响应时，按返回的原单身份查询核对状态或申请撤单。刷新或重试时沿用原计划、原单及命令身份。
 - 展示节点结果时，每个节点在单轮内至多计算一次并原子发布全部输出端口（含零命中与未连接出口）。`GET /runs/{run_id}/results` 返回包含 `input_total` 与 `ports: PortResult[]` 的节点结果；按端口查询使用 `GET /runs/{run_id}/nodes/{node_id}/ports/{port_id}`、`GET /runs/{run_id}/nodes/{node_id}/ports/{port_id}/members` 与 `GET /runs/{run_id}/nodes/{node_id}/ports/{port_id}/skipped-members`。反查单个成员在整轮中的实际经过节点、连线、各跳实测值、三值条件求值树（`matched` / `not_matched` / `not_computable` / `not_evaluated`）、命中出口与停止原因使用 `GET /runs/{run_id}/member-trace`（按原修订与冻结快照回放，不读取新行情）。不能用当前分页长度判断整节点是否成功，也不能把不可计算显示成条件不满足。买卖节点的计算结果只代表交易意图；批次交接受阻看 `submission_problem`，有批次时按意图身份关联固定计划。计划已生成原单不等于终端已受理或已成交。当前 SQLite 基线版本为 `SCHEMA_VERSION = 23`。
@@ -77,7 +77,7 @@
 - [交易数量、定价与资金分配](adr/0026-trade-sizing-and-pricing.md)
 - [交易计划裁决与生命周期](adr/0027-trade-plan-arbitration.md)
 - [工作流事件驱动与在途委托来源](adr/0028-workflow-events.md)
-- [表达式、公式库与集合统计](adr/0029-expressions-and-formulas.md)
+- [表达式、公式库与集合统计](adr/0029-workflow-expressions.md)
 - [画布交互、草稿与试运行](adr/0030-workflow-canvas.md)
 - [运行追溯与明细保留策略](adr/0031-workflow-run-history.md)
 - [不可计算成员与公式输入](adr/0005-incomplete-formula-inputs.md)
@@ -95,5 +95,10 @@
 - [隔离实盘和模拟交易环境](adr/0019-isolate-live-and-simulated-trading.md)
 - [在同一工作流轮次内按交易单元区分实盘和模拟](adr/0020-mixed-trading-units.md)
 - [由实时行情驱动模拟撮合](adr/0021-real-time-simulated-matching.md)
+- [在共享环境中管理插件安装与热重载](adr/0032-plugin-hot-reload.md)
+- [支持场内 ETF 交易与净值估值](adr/0033-exchange-traded-etfs.md)
+- [隔离历史回测环境并提供标准与精细双模回测撮合](adr/0034-historical-backtesting.md)
+- [扩展历史时点插件契约并在宿主独立缓存与合成回测行情](adr/0035-historical-market-and-source-contracts.md)
+- [TradeDAG v3 零包袱模块化架构](adr/0036-v3-modular-architecture.md)
 
 安装、更新或开发外部插件时，参见[通用插件安装与开发指南](plugin-development.md)。

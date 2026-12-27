@@ -2,7 +2,7 @@ import { notifyManager } from "@tanstack/react-query";
 import "@testing-library/jest-dom/vitest";
 import { afterEach } from "vitest";
 
-import { resetEnvironmentFilter } from "@/hooks/use-environment-filter";
+import { resetEnvironmentFilter } from "@/shared/hooks/use-environment-filter";
 
 notifyManager.setScheduler((cb) => cb());
 

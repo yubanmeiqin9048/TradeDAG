@@ -14,7 +14,7 @@ demo = "tradedag_demo_market:Plugin"
 [tool.tradedag]
 plugin_id = "demo"
 name = "行情来源开发示例（离线）"
-framework_version = 2
+framework_version = 3
 
 [tool.tradedag.capabilities]
 market = 5

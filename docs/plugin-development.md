@@ -1,14 +1,14 @@
 # 通用插件安装与开发指南
 
-工作台通过 [`app.plugin_api`](../app/plugin_api/) 与标准 Python 包机制（`pyproject.toml` + `entry_points`）发现并加载符合 **框架 v2** 的插件。框架主版本为 `2`，根目录 `pyproject.toml` 是插件包身份、版本、Python 要求、依赖、入口点与能力的唯一声明来源。宿主当前注册了以下能力：
+工作台通过独立公开 SDK 包 [`tradedag-sdk`](../packages/tradedag-sdk/src/tradedag_sdk/)（模块 `tradedag_sdk`）与标准 Python 包机制（`pyproject.toml` + `entry_points`）发现并加载符合 **框架 v3** 的插件。框架主版本为 `3`，根目录 `pyproject.toml` 是插件包身份、版本、Python 要求、依赖、入口点与能力的唯一声明来源。宿主当前注册了以下能力：
 
 | 能力 ID | 中文名称 | 接口主版本 | 选择策略 | 对应子包 |
 | --- | --- | --- | --- | --- |
-| `terminal` | 终端接入 | `2` | 单选 | `app.plugin_api.terminal` |
-| `sources` | 选股来源 | `2` | 多选 | `app.plugin_api.sources` |
-| `market` | 行情来源 | `5` | 单选 | `app.plugin_api.market` |
+| `terminal` | 终端接入 | `2` | 单选 | `tradedag_sdk.terminal` |
+| `sources` | 选股来源 | `2` | 多选 | `tradedag_sdk.sources` |
+| `market` | 行情来源 | `5` | 单选 | `tradedag_sdk.market` |
 
-外部插件均作为标准 Python 包独立维护，工作台通过 `importlib.metadata.entry_points(group="tradedag.plugins")` 自动发现当前虚拟环境中已安装的插件包，不要求固定目录名，也不读写任何 `.git` 目录。本仓库不内置也不绑定任何外部接入实现；未安装任何插件时工作台仍可启动，对应能力显示为“未选择/不可用”。架构边界见 [ADR-0012](adr/0012-generic-plugin-framework.md) 与 [ADR-0032](adr/0032-plugin-hot-reload.md)。
+外部插件均作为标准 Python 包独立维护，工作台通过 `importlib.metadata.entry_points(group="tradedag.plugins")` 自动发现当前虚拟环境中已安装的插件包，不要求固定目录名，也不读写任何 `.git` 目录。本仓库不内置也不绑定任何外部接入实现；未安装任何插件时工作台仍可启动，对应能力显示为“未选择/不可用”。架构边界见 [ADR-0012](adr/0012-generic-plugin-framework.md)、[ADR-0032](adr/0032-plugin-hot-reload.md) 与 [ADR-0036](adr/0036-v3-modular-architecture.md)。
 
 ## 静态清单 `pyproject.toml`（唯一声明来源）
 
@@ -34,10 +34,18 @@ Repository = "https://github.com/owner/tradedag-demo.git"  # 可选：用于自�
 [project.entry-points."tradedag.plugins"]
 demo = "tradedag_demo:Plugin"
 
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.11",
+    "ty>=0.0.1",
+    "tradedag-sdk @ git+https://github.com/owner/TradeDAG.git@master#subdirectory=packages/tradedag-sdk",
+]
+
 [tool.tradedag]
 plugin_id = "demo"
 name = "示例插件"
-framework_version = 2
+framework_version = 3
 
 [tool.tradedag.capabilities]
 market = 5
@@ -50,13 +58,30 @@ market = 5
 | `[project].name` | 是 | 标准 PEP 508 Python 发行版包名（如 `tradedag-demo`） |
 | `[project].version` | 是 | 有效 PEP 440 / SemVer 版本号（如 `1.0.0`） |
 | `[project].requires-python` | 是 | 有效 PEP 440 版本约束（如 `">=3.14"`），导入前与当前运行解释器核对 |
-| `[project].dependencies` | 否 | PEP 508 依赖字符串数组（默认 `[]`），允许包含 `; sys_platform == 'win32'` 等环境标记 |
+| `[project].dependencies` | 否 | PEP 508 运行依赖字符串数组（默认 `[]`），允许包含 `; sys_platform == 'win32'` 等环境标记 |
 | `[project.urls].Repository` | 否 | 可选上游 Git 仓库地址；用于自动检查新版本标签与升级预填 |
 | `[project.entry-points."tradedag.plugins"]` | 是 | 唯一入口点，键必须等于 `plugin_id`，值为 `module.path:AttrName` |
 | `[tool.tradedag].plugin_id` | 是 | 非空字符串，匹配 `^[A-Za-z0-9][A-Za-z0-9_-]*$`（不要求与目录名一致） |
 | `[tool.tradedag].name` | 是 | 非空展示名称字符串 |
-| `[tool.tradedag].framework_version` | 是 | 非布尔正整数，必须等于当前宿主框架主版本 `2` |
+| `[tool.tradedag].framework_version` | 是 | 非布尔正整数，必须等于当前宿主框架主版本 `3` |
 | `[tool.tradedag.capabilities]` | 是 | 非空表，键为能力 ID，值为非布尔正整数接口主版本 |
+
+### 独立开发、依赖声明与独立 CI
+
+`tradedag-sdk` 是完全独立于宿主内部代码的轻量化包，仅依赖 `packaging` 与 Python 标准库（不引入 `pydantic`、FastAPI 或任何宿主模块）。独立维护插件仓库时请遵守以下依赖约定：
+
+- **不要将 `tradedag-sdk` 以 Git URL 形式写入运行期 `[project].dependencies`**：正式运行环境中宿主已提供匹配版本的 `tradedag-sdk`。若多个独立插件各自在运行期 `dependencies` 中固定不同的 Git URL 或分支引用，在共享虚拟环境中安装时会触发直接 URL 冲突。
+- **将 `tradedag-sdk` 声明在 `[project.optional-dependencies].dev`**：独立仓库与 CI 环境无需检出宿主仓库，也不得在 `pyproject.toml`、测试或脚本中使用 `../..` 指向宿主目录。安装开发依赖后即可直接运行离线契约检查与单元测试：
+
+```bash
+python -m pip install -e ".[dev]"
+python -m tradedag_sdk check .
+# 或使用控制台入口：
+tradedag-plugin check .
+python -m pytest -q
+```
+
+如果启用了 Ruff 日志规则，可在插件 `pyproject.toml` 的 `[tool.ruff.lint]` 中添加 `logger-objects = ["tradedag_sdk.logger"]`。
 
 ## 安装、升级、回退、卸载与发现
 
@@ -71,14 +96,14 @@ market = 5
 3. **本地源码**（仅开发者模式，`editable`）：开启开发者模式后在安装弹窗中提供 **本地源码** 切页，支持预览检查（`POST /api/workbench/plugins/developer/preview`）与标准可编辑链接（`POST /api/workbench/plugins/developer/load`，底层执行 `pip install --no-deps -e`），只写入虚拟环境链接，不复制、不修改也不删除本地源码目录。离线检查命令如下：
 
    ```powershell
-   .\.venv\Scripts\python.exe -m app.plugin_api check C:\路径\tradedag-demo
-   # 可选配置文件为扁平 JSON 对象（字段键到值），不带 plugin_id 外层。
-   .\.venv\Scripts\python.exe -m app.plugin_api check C:\路径\tradedag-demo --config C:\本机配置\demo.json
+   .\.venv\Scripts\python.exe -m tradedag_sdk check C:\路径\tradedag-demo
+   # 或使用 tradedag-plugin 控制台命令；可选配置文件为扁平 JSON 对象（字段键到值），不带 plugin_id 外层。
+   .\.venv\Scripts\tradedag-plugin.exe check C:\路径\tradedag-demo --config C:\本机配置\demo.json
    ```
 
    ```bash
-   ./.venv/bin/python -m app.plugin_api check "/path/to/tradedag-demo"
-   ./.venv/bin/python -m app.plugin_api check "/path/to/tradedag-demo" --config "/path/to/demo.json"
+   ./.venv/bin/python -m tradedag_sdk check "/path/to/tradedag-demo"
+   ./.venv/bin/tradedag-plugin check "/path/to/tradedag-demo" --config "/path/to/demo.json"
    ```
 
 4. 打开 **设置 → 插件管理**（`#/plugins`），点击顶部 **安装插件**，选择来源并执行：
@@ -108,7 +133,7 @@ market = 5
 
 ## 热重载、隔离与生命周期
 
-- **整体切换与回滚**：同一插件的全部已选能力共享一个配置与运行实例，保存配置或切换能力时先构建、启动并接入候选实例的所有已选能力，全部通过后再原子切换运行态代理并持久化；验证、启动或能力接入失败时清理候选实例并保留原配置与旧实例，其他插件继续正常服务。并发或重复提交会串行化处理，避免重复启动或旧写入覆盖新状态。
+- **整体切换与回滚**：宿主通过 `CapabilitySlot` 与 `CapabilitySlotCoordinator` 统一编排全部能力的代次租约与原子切换。同一插件的全部已选能力共享一个配置与运行实例，保存配置或切换能力时先构建、启动并接入候选实例的所有已选能力，全部通过后再原子切换运行态代理并持久化；验证、启动或能力接入失败时清理候选实例并保留原配置与旧实例，其他插件继续正常服务。并发或重复提交会串行化处理，避免重复启动或旧写入覆盖新状态。
 - **敏感项清空优先**：显式清空敏感项（`DELETE /api/workbench/plugins/{plugin_id}/secrets/{field_key}`）立即持久化删除并撤销旧实例后续调用权限，优先于失败回退与旧轮次复用；日志与响应严格脱敏，不回显凭据值。若缺少必需凭据，已选插件保持选中并进入 `pending_config`，补全保存后自动恢复。
 - **轮次固定与独立缓存**：正式工作流轮次、试运行与试算在开始时固定行情与选股来源实例，旧轮次继续沿用原实例和缓存，新轮次立即使用新实例；新行情实例独立建立行情与历史 K 线缓存，宿主本地 `XshgCalendar` 在未选用或切换期间保持可用。
 - **来源摘要隔离**：`sources` 观测进度、共享在途读取与来源快照按 `plugin_id`、由 `"v2:"` 域分隔符 + 插件版本 + 重载代次 + 排序字段与敏感项单向 SHA-256 摘要组成的 `context`、交易日及策略隔离。同版本同配置继续共享进度与快照，改变插件版本或配置将启动独立进度，历史快照保持可追溯且不会充当新版结果。
@@ -116,25 +141,25 @@ market = 5
 
 ### 离线检查工具说明
 
-`app/plugin_api` 仅依赖 Python 标准库（不引入 `packaging` 等第三方包），以确保离线契约检查在未安装额外依赖的环境中也能独立运行。
+`tradedag-sdk` 仅依赖 `packaging` 与 Python 标准库（不引入 `pydantic`、FastAPI 或任何宿主代码），离线契约检查可在独立插件环境直接执行。
 
-`python -m app.plugin_api check <dir> [--config x.json]` 不调用 `start()`，也不连接外部系统或窗口。它会依次检查：
+`python -m tradedag_sdk check <dir> [--config x.json]`（或等价命令 `tradedag-plugin check <dir> [--config x.json]`）不调用 `start()`，也不连接外部系统或窗口。它会依次检查：
 
 1. `<dir>/pyproject.toml` 存在、为合法 TOML，包含 `[project]`、`[project.entry-points."tradedag.plugins"]` 与 `[tool.tradedag]`（无未知插件键）且必填项完整；
 2. `plugin_id` 格式合法且与 `tradedag.plugins` 入口点键名一致；
 3. `[project].version` 为有效版本号，`[project].name` 为合法 Python 包名；
-4. `framework_version == 2` 且 `[project].requires-python` 兼容当前运行 Python；
+4. `framework_version == 3` 且 `[project].requires-python` 兼容当前运行 Python；
 5. `[tool.tradedag.capabilities]` 中全部能力标识均已注册且接口主版本与宿主匹配；
 6. `[project].dependencies` 每项均为合法 PEP 508 规范（含可选环境标记）；
-7. 入口点导出的 `Plugin` 是 `app.plugin_api.Plugin` 的非抽象子类，且 `config_fields()` 返回合法字段定义；
+7. 入口点导出的 `Plugin` 是 `tradedag_sdk.Plugin` 的非抽象子类，且 `config_fields()` 返回合法字段定义；
 8. 已导入的能力子类（`TerminalCapability`、`SourcesCapability`、`MarketCapability`）须非抽象且方法签名与当前版本契约兼容；
-9. 提供 `--config` 时，调用宿主基础类型校验与插件的 `validate_config()`。
+9. 提供 `--config` 时，调用基础类型校验与插件的 `validate_config()`。
 
 检查失败时只输出固定的脱敏诊断信息，不在终端输出中回显配置值、底层异常文本或敏感凭据。
 
 ## 插件容器与生命周期
 
-插件只能从 `app.plugin_api` 及其子包（`app.plugin_api.terminal`、`app.plugin_api.sources`、`app.plugin_api.market`）导入契约与公共数据模型（含重新导出的 `Security`、`Problem`、`Rejected`、`contracts.data` 模型等），不得导入宿主内部业务、存储或管理模块。可从对应能力的最小离线示例起步：
+插件只能从 `tradedag_sdk` 及其子包（`tradedag_sdk.terminal`、`tradedag_sdk.sources`、`tradedag_sdk.market`）导入契约、日志与公共数据模型（含 `Security`、`Problem`、`Rejected`、`Quote`、`History` 等），不得导入任何宿主内部包（`tradedag.*`）。可从对应能力的最小离线示例起步：
 
 - 终端接入：[pyproject.toml](../examples/terminal_plugins/demo/pyproject.toml) / [__init__.py](../examples/terminal_plugins/demo/__init__.py)
 - 选股来源：[pyproject.toml](../examples/source_plugins/demo/pyproject.toml) / [__init__.py](../examples/source_plugins/demo/__init__.py)
@@ -148,7 +173,7 @@ market = 5
 
 ### Python `Plugin` 类接口
 
-插件包通过 `[project.entry-points."tradedag.plugins"]` 导出 `Plugin` 类（继承 `app.plugin_api.Plugin`）。静态元数据均在 `pyproject.toml` 中声明，Python 类仅实现运行期配置、生命周期与能力接口：
+插件包通过 `[project.entry-points."tradedag.plugins"]` 导出 `Plugin` 类（继承 `tradedag_sdk.Plugin`）。静态元数据均在 `pyproject.toml` 中声明，Python 类仅实现运行期配置、生命周期与能力接口：
 
 - `config_fields(cls) -> tuple[ConfigField, ...]`：声明本插件的全部配置字段。支持 `text`、`path`、`integer`、`boolean`、`choice`、`secret` 六种控件类型；其中 `secret` 字段不得设置非空 `default`；
 - `validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]`：在宿主完成类型、必填、默认值与未知字段校验后，执行插件专属校验并返回归一化后的配置字典。不得连接外部服务，也不得在异常消息中回显配置值或凭据；
@@ -161,7 +186,7 @@ market = 5
 
 ### 结构化日志
 
-`from app.plugin_api import logger` 暴露宿主管理的统一日志实例。日志线程、轮转和排空由宿主管理。
+`from tradedag_sdk import logger`（即 `tradedag_sdk.logger`）暴露统一的结构化日志实例；在独立插件测试中自动落回轻量无副作用实现，在宿主进程中由宿主统一管理日志线程、轮转和排空。
 
 使用 `logger.debug/info/warning/error` 记录固定事件名，在异常处理块中调用 `logger.exception("reader.failed", plugin_id="demo", strategy_id=strategy_id)` 记录异常类型和脱敏栈。使用 `with logger.bind(plugin_id="demo"):` 设置局部上下文，向自有线程池提交任务时传入 `logger.wrap(action)` 以继承当次调用的诊断字段。
 
@@ -174,9 +199,9 @@ market = 5
 ### 终端接入能力（`terminal` v2）
 
 - 能力标识：`TERMINAL_CAPABILITY_ID = "terminal"`，接口主版本：`2`（单选）。
-- 插件通过 `Plugin.capability("terminal")` 返回 `app.plugin_api.terminal.TerminalCapability` 子类实例。插件管理器提供受管排空包装，宿主在构造 `WorkbenchTerminal` 时由 `TerminalSession` 管理总期限、发送点闸门与跨会话共享的迟到回报缓存。
+- 插件通过 `Plugin.capability("terminal")` 返回 `tradedag_sdk.terminal.TerminalCapability` 子类实例。插件宿主提供受管排空包装，宿主在构造 `WorkbenchTerminal` 时由 `TerminalSession` 管理总期限、发送点闸门、不可变 `TerminalDispatchHooks` 许可复查与跨会话共享的迟到回报缓存。
 - 交易职责与数据保留遵循 [ADR-0001](adr/0001-extract-terminal-access.md)，按需采集策略遵循 [ADR-0010](adr/0010-demand-driven-account-collection.md)。
-- 在 `send` 和 `cancel` 中必须通过 `gate.dispatch(action, verify_identity=verify)` 同步提交原生下单或撤单命令，且禁止内部重试发送。宿主期限、发送闸门与迟到回报规则见[会话测试](../tests/test_terminal_session.py)。
+- 在 `send` 和 `cancel` 中必须通过 `gate.dispatch(action, verify_identity=verify)` 同步提交原生下单或撤单命令，且禁止内部重试发送。宿主期限、发送闸门与迟到回报规则见[会话测试](../tests/unit/test_terminal_session.py)。
 - 只读方法（`account`、`activity`、`query` 与可选 `reconciliation`）统一接收 `(..., deadline: datetime, *, stop: StopSignal | None = None)`，错误语义统一使用 `Rejected(Problem(...))`。
 
 #### 终端热切换、重连与原单核对
@@ -191,7 +216,7 @@ market = 5
 ### 选股来源能力（`sources` v2）
 
 - 能力标识：`SOURCES_CAPABILITY_ID = "sources"`，接口主版本：`2`（多选）。
-- 插件通过 `Plugin.capability("sources")` 返回 `app.plugin_api.sources.SourcesCapability` 子类实例，实现 `strategies()` 与 `read(strategy_id, trading_date, as_of, deadline, *, observed=(), stop=None)`。
+- 插件通过 `Plugin.capability("sources")` 返回 `tradedag_sdk.sources.SourcesCapability` 子类实例，实现 `strategies()` 与 `read(strategy_id, trading_date, as_of, deadline, *, observed=(), stop=None)`。
 - 回测和画布回放（含当日）通过 `read_historical()` 调用来源，参数与 `read()` 相同。默认转发到 `read()`，仅保留合并名单的分批来源可覆写该方法，按虚拟时刻门控到发布完成。
 - `SourceStrategy` 包含 `point_in_time: bool = True` 属性，标记策略是否支持按 `trading_date` 与 `as_of` 还原历史当日候选；仅提供当前最新证券目录或板块成分的策略须显式声明 `point_in_time = False`。
 - `read()` 显式接收业务评估时点 `as_of`（带时区北京时间，与真实网络墙钟截止 `deadline` 解耦）；插件须依据 `as_of` 判断当日发布窗口、截止时刻 `cutoff` 与建议下次检查时刻 `next_check_at`。`SourceObservation.status` 明确区分 `"complete"`（允许合法空名单）、`"pending"` 与 `"failed"`。共享在途读取与快照持久化遵循 [ADR-0006](adr/0006-shared-source-publications.md) 与 [ADR-0035](adr/0035-historical-market-and-source-contracts.md)。
@@ -199,20 +224,35 @@ market = 5
 ### 行情来源能力（`market` v5）
 
 - 能力标识：`MARKET_CAPABILITY_ID = "market"`，接口主版本：`5`（单选）。
-- 插件通过 `Plugin.capability("market")` 返回 `app.plugin_api.market.MarketCapability` 子类实例，实现必需的实时与历史原语方法：`quote`、`quote_many`、`facts`、`facts_many`、`history`、`intraday_bars`、`daily_bars_range`、`capital_changes`，以及可选的 `auction`、`dragon_board`、`limit_events`、`closing_limits`、`historical_trades`、`historical_day_facts`。
+- 插件通过 `Plugin.capability("market")` 返回 `tradedag_sdk.market.MarketCapability` 子类实例，实现必需的实时与历史原语方法：`quote`、`quote_many`、`facts`、`facts_many`、`history`、`intraday_bars`、`daily_bars_range`、`capital_changes`，以及可选的 `auction`、`dragon_board`、`limit_events`、`closing_limits`、`historical_trades`、`historical_day_facts`。
 - 历史原生读取原语按 `(证券, 交易日)` 或日期区间无状态返回原生历史事实：`intraday_bars` 返回单日升序 1 分钟历史分时或 K 线序列（`HistoricalIntraday`，区分 `ohlc` 与 `tick_series` 并在停牌日返回空序列）；`daily_bars_range` 返回区间不复权历史日线（`HistoricalDailyBars`）；`capital_changes` 返回除权除息与股本变动记录（`CapitalChanges`）；可选的 `historical_trades` 返回单日历史分笔成交明细（`HistoricalTrades`，缺失或不支持时抛出标准 `Rejected(Problem("missing_input", ...))`）；可选的 `historical_day_facts` 批量返回历史逐日涨跌停边界、可选风险警示状态 `st`、每日股本、`09:25` 开盘竞价与已收盘日度主力净流入（`HistoricalDayFacts`，不支持时返回空字典）。历史缓存与 `as_of` 时点合成边界见 [ADR-0035](adr/0035-historical-market-and-source-contracts.md)。
 - 覆盖沪深普通 A 股、场内 ETF 及参考指数；价格单位为 **元**（普通股票 `0.01` 元步长、场内 ETF `0.001` 元步长），数量单位为 **股**（场内 ETF 为 **份**），缺失字段用 `None` 或 `Problem` 表达，不补零。
 - 实时报价 `Quote` 支持按需字段 `"iopv"`（场内 ETF 每份基金实时参考净值，精确至 `0.0001` 元，非场内 ETF 或无有效正值时为 `None`）、`"auction_unmatched_shares"`（当日 09:25 开盘集合竞价未匹配净量，单位股/份，买余为正、卖余为负，指数不适用）与 `"auction_unmatched_ratio"`（同一竞价末点未匹配净量与已匹配量之比，比例口径，`-0.03` 表示 `-3%`，已匹配量为零或指数不适用时为 `None`）；辅助事实 `SecurityFacts` 包含品种身份（`ordinary_a_share`、`exchange_traded_etf`）与当日回转标志（`t_plus_zero`）。交易日历（`trading_day`、`held_days`）固定由宿主本地 `XshgCalendar` 提供。
 
 ## 独立插件测试与验证
 
-宿主离线测试全部使用 `PluginDescriptor(PluginManifest(...), PluginClass)` 内存替身，不依赖真实插件仓库、外部网络或交易窗口。各独立插件仓库在工作台根目录使用宿主虚拟环境运行各自的协议与驱动测试：
+宿主离线测试全部使用 `PluginDescriptor(PluginManifest(...), PluginClass)` 内存替身，不依赖真实插件仓库、外部网络或交易窗口。
+
+独立插件仓库在自身目录即可完成全套离线契约检查与单元测试（无需宿主仓库）：
+
+```bash
+python -m pip install -e ".[dev]"
+python -m tradedag_sdk check .
+ruff check .
+ruff format --check .
+ty check
+python -m pytest -q
+```
+
+在工作台本地开发环境中以 `plugins/<plugin_id>/` 联调时，也可在宿主根目录直接用宿主虚拟环境运行插件检查与测试：
 
 ```powershell
+.\.venv\Scripts\python.exe -m tradedag_sdk check plugins\<plugin_id>
 .\.venv\Scripts\python.exe -m pytest -c plugins\<plugin_id>\pyproject.toml plugins\<plugin_id>\tests -q
 ```
 
 ```bash
+./.venv/bin/python -m tradedag_sdk check "plugins/<plugin_id>"
 ./.venv/bin/python -m pytest -c "plugins/<plugin_id>/pyproject.toml" "plugins/<plugin_id>/tests" -q
 ```
 

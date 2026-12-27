@@ -4,9 +4,9 @@ import { render } from "@testing-library/react";
 import { useLayoutEffect, type ReactElement, type ReactNode } from "react";
 import { beforeEach } from "vitest";
 
-import { createWorkbenchRouter } from "@/App";
-import { createWorkbenchQueryClient } from "@/lib/query";
-import type { PagePath } from "@/lib/workspaces";
+import { createWorkbenchRouter } from "@/app/App";
+import { createWorkbenchQueryClient } from "@/shared/lib/query";
+import type { PagePath } from "@/shared/lib/workspaces";
 
 export function startAt(path: PagePath) {
   beforeEach(() => { window.history.replaceState(null, "", `#${path}`); });

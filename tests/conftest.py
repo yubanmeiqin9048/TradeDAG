@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
@@ -6,17 +8,19 @@ from unittest.mock import Mock, create_autospec
 
 import pytest
 
-from contracts.common import Clock
-from contracts.data import MarketData
-from contracts.execution import Execution
-from contracts.formulas import Formulas
-from contracts.ledger import Ledger
-from contracts.runtime import UnitOfWork
-from contracts.sources import SourceResult, Sources, Strategy
-from scheduler.service import WorkflowService
-from storage.database import WorkbenchDatabase
-from tests.market_fake import configure_batches
-from tests.memory_uow import MemoryUnitOfWork
+from tests.support.market_fake import configure_batches
+from tests.support.memory_uow import MemoryUnitOfWork
+from tests.support.xshg_snapshot import SESSIONS
+from tradedag.formula.models import Formulas
+from tradedag.kernel import calendar
+from tradedag.kernel.tx import UnitOfWork
+from tradedag.kernel.types import Clock
+from tradedag.market.models import MarketData
+from tradedag.platform.db import WorkbenchDatabase
+from tradedag.runtime.schemas import ALL_SCHEMA_COMPONENTS
+from tradedag.sources.models import SourceResult, Sources, Strategy
+from tradedag.trading.models import Execution, Ledger
+from tradedag.workflow.service import WorkflowService
 
 
 def _build_workflow_setup(
@@ -57,7 +61,7 @@ def workflow_setup() -> Iterator[tuple[WorkflowService, UnitOfWork, Mock, Mock, 
 def disk_workflow_setup(
     tmp_path: Path,
 ) -> Iterator[tuple[WorkflowService, WorkbenchDatabase, Mock, Mock, Mock, Mock, Mock, Mock]]:
-    db = replace(WorkbenchDatabase.initialize(tmp_path / "db"), synchronous="OFF")
+    db = replace(WorkbenchDatabase.initialize(tmp_path / "db", components=ALL_SCHEMA_COMPONENTS), synchronous="OFF")
     service, _, sources, market, formulas, ledger, execution, clock = _build_workflow_setup(db)
     try:
         yield service, db, sources, market, formulas, ledger, execution, clock
@@ -67,8 +71,5 @@ def disk_workflow_setup(
 
 @pytest.fixture
 def local_sessions(monkeypatch: pytest.MonkeyPatch) -> tuple[date, ...]:
-    from market import calendar
-    from tests.xshg_snapshot import SESSIONS
-
     monkeypatch.setattr(calendar, "_sessions", lambda: SESSIONS)
     return SESSIONS
