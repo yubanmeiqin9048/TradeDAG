@@ -405,6 +405,10 @@ class StandardBacktestMatcher:
 
 def build_backtest_matcher(config: BacktestMatchingConfig) -> BacktestTickMatcher:
     """
-    按回测撮合参数构造默认的回测撮合器实例。
+    按回测撮合参数构造标准模式或精细模式回测撮合器实例。
     """
+    if config.matching_mode == "fine":
+        from .matching_fine import FineBacktestMatcher
+
+        return FineBacktestMatcher(config)
     return StandardBacktestMatcher(config)

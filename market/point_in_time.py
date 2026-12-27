@@ -33,6 +33,7 @@ from contracts.data import (
     HistoricalIntraday,
     HistoricalMinuteBar,
     HistoricalMinuteKind,
+    HistoricalTrades,
     History,
     InputSpec,
     LimitEvents,
@@ -112,6 +113,22 @@ class CloseAuctionMatchingSnapshot:
     volume_shares: int | None
     upper_limit: Decimal | None
     lower_limit: Decimal | None
+    suspended: bool
+
+
+@dataclass(frozen=True)
+class FineMatchingDayContext:
+    """
+    指定历史交易日供精细模式按需撮合使用的全天历史分笔、停牌状态与涨跌停边界上下文。
+    """
+
+    security: Security
+    trading_date: date
+    trades: HistoricalTrades | None
+    missing_reason: str | None
+    upper_limit: Decimal | None
+    lower_limit: Decimal | None
+    open_auction_unmatched_shares: int | None
     suspended: bool
 
 
@@ -2049,6 +2066,62 @@ class PointInTimeMarketData:
             upper_limit=frame.upper_limit,
             lower_limit=frame.lower_limit,
             suspended=frame.suspended,
+        )
+
+    def fine_matching_day_context(
+        self, security: Security, trading_date: date, deadline: datetime
+    ) -> FineMatchingDayContext:
+        """
+        按需拉取指定 `(证券, 交易日)` 的全天历史分笔成交明细及当日停牌与涨跌停边界上下文。
+        """
+        _validate_market_security(security)
+        real_dl = self.real_deadline(deadline)
+        frame = self._get_matching_day_frame(security, trading_date, real_dl)
+        trades: HistoricalTrades | None = None
+        missing_reason: str | None = None
+        try:
+            trades = self._cache.historical_trades(frame.security, trading_date, real_dl)
+        except Rejected as exc:
+            if exc.problem.code in ("missing_input", "history_short", "unsupported"):
+                missing_reason = exc.problem.message
+            else:
+                raise
+
+        upper_limit = frame.upper_limit
+        lower_limit = frame.lower_limit
+        if (
+            upper_limit is None
+            and lower_limit is None
+            and trades is not None
+            and trades.previous_close is not None
+            and trades.previous_close.is_finite()
+            and trades.previous_close > 0
+        ):
+            day_facts = self._get_day_facts(frame.security, trading_date, real_dl)
+            upper_limit, lower_limit = self._resolve_price_limits(
+                frame.security,
+                trading_date,
+                trades.previous_close,
+                day_facts,
+                real_dl,
+            )
+
+        has_positive_bar_or_unknown_vol = any(
+            bar.volume_shares is None or (bar.volume_shares.is_finite() and bar.volume_shares > 0)
+            for bar in frame.bars_by_end.values()
+        )
+        has_positive_open_auction = frame.open_auction_shares is not None and frame.open_auction_shares > 0
+        no_market_activity = frame.suspended or (not has_positive_bar_or_unknown_vol and not has_positive_open_auction)
+
+        return FineMatchingDayContext(
+            security=frame.security,
+            trading_date=trading_date,
+            trades=trades,
+            missing_reason=missing_reason,
+            upper_limit=upper_limit,
+            lower_limit=lower_limit,
+            open_auction_unmatched_shares=frame.open_auction_unmatched_shares,
+            suspended=no_market_activity,
         )
 
 

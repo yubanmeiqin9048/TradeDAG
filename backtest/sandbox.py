@@ -25,6 +25,7 @@ from contracts.backtest import (
     BacktestUnitConfig,
     BacktestUnitOverride,
     BacktestUnitSummary,
+    FineDegradationRecord,
     ReplayCancelRecord,
     ReplayDayTimeline,
     ReplayRoundSummary,
@@ -323,6 +324,13 @@ class _LockedFormulasView:
 
     def snapshot_by_id(self, snapshot_id: str) -> FormulaSnapshot | None:
         return self._by_id.get(snapshot_id)
+
+
+@dataclass
+class _FineDowngradeState:
+    security: Security
+    order_ids: set[str] = field(default_factory=set)
+    reason: str = ""
 
 
 @dataclass
@@ -1417,6 +1425,7 @@ class BacktestSandbox:
         self._day_fills_count: dict[tuple[date, str], int] = Counter()
         self._day_turnover: defaultdict[tuple[date, str], Decimal] = defaultdict(lambda: Decimal(0))
         self._day_fees: defaultdict[tuple[date, str], Decimal] = defaultdict(lambda: Decimal(0))
+        self._fine_downgrades: dict[tuple[tuple[str, str], date], _FineDowngradeState] = {}
 
     @property
     def rounds(self) -> tuple[RecordedRoundTrace, ...]:
@@ -1788,6 +1797,79 @@ class BacktestSandbox:
         path = (*incoming_path, f"order:{order.order_id}") if incoming_path else (f"order:{order.order_id}",)
         self._pending_order_notifications.append((note, path))
         return cancelled
+
+    def record_fine_downgrade(
+        self,
+        security: Security,
+        trading_date: date,
+        order_id: str,
+        reason: str,
+    ) -> None:
+        """
+        记录精细模式在指定 `(证券, 交易日)` 因缺少历史分笔成交自动降级为标准模式撮合的委托笔数与原因。
+        同一原单跨多个分钟检查点继续撮合时仅记为 1 笔降级委托。
+        """
+        sec_key = (security.market, security.code)
+        key = (sec_key, trading_date)
+        resolved_name = security.name or self.pit_market.cached_name(security)
+        resolved_sec = Security(security.market, security.code, resolved_name)
+        existing = self._fine_downgrades.get(key)
+        if existing is None:
+            state = _FineDowngradeState(security=resolved_sec, reason=reason)
+            state.order_ids.add(order_id)
+            self._fine_downgrades[key] = state
+            return
+        if not existing.security.name and resolved_sec.name:
+            existing.security = resolved_sec
+        if not existing.reason and reason:
+            existing.reason = reason
+        existing.order_ids.add(order_id)
+
+    def fail_order_missing_trades(
+        self,
+        order_id: str,
+        reason: str,
+        *,
+        at: datetime | None = None,
+    ) -> Order:
+        """
+        在精细模式 `strict` 策略下将缺少历史分笔数据的在途原单终结为拒绝失败，立即释放资金或持仓预占并入队终结委托事件。
+        """
+        order = self._planning_store.orders.get(order_id)
+        if order is None:
+            raise Rejected(Problem("not_found", "未找到目标在途原单"))
+        if order.termination != "open":
+            return order
+
+        event_at = at if at is not None else self.clock.now()
+        self._pending_cancel_after_auction.discard(order_id)
+        next_cancel_state = "rejected" if order.cancel_state == "requested" else order.cancel_state
+        with self._uow.write() as tx:
+            self._ledger.release_remainder(tx, order_id)
+            plan = replace(self._planning_store.plans[order.plan_id], reason=reason)
+            self._planning_store.save_plan(tx, plan)
+            failed = replace(
+                order,
+                acceptance="rejected",
+                termination="rejected",
+                cancel_state=next_cancel_state,
+                reconciliation="reconciled",
+                remaining_shares=0,
+                waiting_reason=reason,
+                actions=OrderActions(can_cancel=False, cancel_blocked_reason=reason),
+            )
+            self._planning_store.save_order(tx, failed)
+
+        batch = self._planning_store.batches[plan.batch_id]
+        note = OrderTerminalNotification(
+            order=failed,
+            plan=plan,
+            workflow_id=batch.workflow_id,
+            node_ids=plan.source_node_ids or (plan.main_node_id,),
+            event_time=event_at,
+        )
+        self._pending_order_notifications.append((note, (f"order:{order_id}",)))
+        return failed
 
     def run(self) -> None:
         """
@@ -3776,6 +3858,20 @@ class BacktestSandbox:
         if snap.non_pit_sources:
             used.append("non_pit_sources")
         _, _, unsettled_warnings = self._valuation.inspect_terminal_holdings(self)
+        degradations = tuple(
+            FineDegradationRecord(
+                security=entry.security,
+                trading_date=day,
+                order_count=len(entry.order_ids),
+                reason=entry.reason or "历史分笔成交明细缺失",
+            )
+            for (_sec_key, day), entry in sorted(
+                self._fine_downgrades.items(),
+                key=lambda item: (item[0][1], item[0][0][0], item[0][0][1]),
+            )
+            if entry.order_ids
+        )
+        degraded_order_total = sum(item.order_count for item in degradations)
         return BacktestAssumptionsSummary(
             approximations=self.prepared.approximations,
             used_approximations=tuple(used),
@@ -3784,6 +3880,8 @@ class BacktestSandbox:
             non_pit_sources_count=snap.non_pit_sources_count,
             coalesced_triggers=self.prepared.schedule_plan.coalesced_triggers,
             tick_series_days=snap.tick_series_days,
+            fine_degraded_order_count=degraded_order_total,
+            fine_degradations=degradations,
             unsettled_holdings=unsettled_warnings,
         )
 

@@ -4,12 +4,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal, cast
 
-from pydantic import ConfigDict, Field, with_config
+from pydantic import ConfigDict, Field, model_validator, with_config
 
 from .common import Problem, Security, Side
 from .execution import BookedFill, FillRecord, Order, Plan
@@ -52,6 +52,10 @@ class BacktestApproximations:
     ] = False
 
 
+def _unset_slippage_value() -> Decimal:
+    return cast(Decimal, None)
+
+
 @with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
 class BacktestMatchingConfig:
@@ -73,12 +77,32 @@ class BacktestMatchingConfig:
     ] = "ticks"
     slippage_value: Annotated[
         Decimal,
-        Field(ge=0, description="单边滑点数值，非负；标准模式默认 1 跳"),
-    ] = Decimal(1)
+        Field(
+            default_factory=_unset_slippage_value,
+            ge=0,
+            description="单边滑点数值，非负；省略时标准模式默认 1 跳，精细模式默认 0 跳",
+        ),
+    ] = field(default_factory=_unset_slippage_value)
     volume_participation_cap: Annotated[
         Decimal | None,
         Field(description="单步可成交量占市场成交量的比例上限（0 < cap <= 1，如 0.25 表示 25%）；为空表示不限"),
     ] = Decimal("0.25")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _resolve_default_slippage(cls, data: Any) -> Any:
+        if isinstance(data, dict) and data.get("slippage_value") is None:
+            mode = data.get("matching_mode", "standard")
+            return {**data, "slippage_value": Decimal(0) if mode == "fine" else Decimal(1)}
+        return data
+
+    def __post_init__(self) -> None:
+        if self.slippage_value is None:
+            object.__setattr__(
+                self,
+                "slippage_value",
+                Decimal(0) if self.matching_mode == "fine" else Decimal(1),
+            )
 
 
 @with_config(ConfigDict(extra="forbid"))

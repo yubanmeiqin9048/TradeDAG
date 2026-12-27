@@ -3151,10 +3151,9 @@ export interface components {
             slippage_mode: components["schemas"]["BacktestSlippageMode"];
             /**
              * Slippage Value
-             * @description 单边滑点数值，非负；标准模式默认 1 跳
-             * @default 1
+             * @description 单边滑点数值，非负；省略时标准模式默认 1 跳，精细模式默认 0 跳
              */
-            slippage_value: number | string;
+            slippage_value?: number | string;
             /**
              * Volume Participation Cap
              * @description 单步可成交量占市场成交量的比例上限（0 < cap <= 1，如 0.25 表示 25%）；为空表示不限
@@ -3184,10 +3183,9 @@ export interface components {
             slippage_mode: components["schemas"]["BacktestSlippageMode"];
             /**
              * Slippage Value
-             * @description 单边滑点数值，非负；标准模式默认 1 跳
-             * @default 1
+             * @description 单边滑点数值，非负；省略时标准模式默认 1 跳，精细模式默认 0 跳
              */
-            slippage_value: string;
+            slippage_value?: string;
             /**
              * Volume Participation Cap
              * @description 单步可成交量占市场成交量的比例上限（0 < cap <= 1，如 0.25 表示 25%）；为空表示不限

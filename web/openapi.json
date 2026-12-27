@@ -18708,8 +18708,7 @@
               }
             ],
             "title": "Slippage Value",
-            "description": "单边滑点数值，非负；标准模式默认 1 跳",
-            "default": "1"
+            "description": "单边滑点数值，非负；省略时标准模式默认 1 跳，精细模式默认 0 跳"
           },
           "volume_participation_cap": {
             "anyOf": [
@@ -18753,8 +18752,7 @@
           "slippage_value": {
             "type": "string",
             "title": "Slippage Value",
-            "description": "单边滑点数值，非负；标准模式默认 1 跳",
-            "default": "1"
+            "description": "单边滑点数值，非负；省略时标准模式默认 1 跳，精细模式默认 0 跳"
           },
           "volume_participation_cap": {
             "anyOf": [
