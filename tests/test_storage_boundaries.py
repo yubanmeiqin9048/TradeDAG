@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PRODUCTION_DIRS = (
     "account",
     "app",
+    "backtest",
     "contracts",
     "execution_rules",
     "factors",
@@ -44,6 +45,7 @@ ALLOWED_SQLITE3_EXCEPTIONS = frozenset(
 )
 ALLOWED_STORAGE_IMPORTS: dict[str, frozenset[str]] = {
     "account": frozenset({"storage.account", "storage.account_state"}),
+    "backtest": frozenset({"storage.market_history"}),
     "contracts": frozenset(),
     "execution_rules": frozenset({"storage.execution", "storage.account_state"}),
     "factors": frozenset({"storage.formulas"}),
@@ -73,6 +75,7 @@ FORBIDDEN_LEGACY_CALLBACK_ATTRS = frozenset(
 )
 API_MODULES_WITHOUT_DIRECT_STORAGE = (
     "api/account.py",
+    "api/backtests.py",
     "api/execution.py",
     "api/factors.py",
     "api/market.py",

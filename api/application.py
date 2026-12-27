@@ -15,6 +15,7 @@ from starlette.routing import BaseRoute
 
 from account.service import AccountService
 from api.account import router as account_router
+from api.backtests import router as backtests_router
 from api.backups import router as backups_router
 from api.dependencies import AdminState
 from api.events import router as events_router
@@ -35,6 +36,7 @@ from api.workflows import router as workflow_router
 from app.events import ChangeFeed
 from app.orchestration import WorkbenchOrchestrator
 from app.plugin_admin import PluginAdmin
+from backtest.replay import CanvasReplayManager
 from contracts.common import Clock
 from contracts.data import MarketData
 from contracts.ledger import AccountReconciliation
@@ -78,6 +80,7 @@ def _shared_template() -> tuple[tuple[BaseRoute, ...], dict[str, Any]]:
             formula_router,
             watchlist_router,
             workflow_router,
+            backtests_router,
             ledger_router,
             account_router,
             execution_router,
@@ -110,6 +113,7 @@ def create_app(
     reconcile: Callable[[], AccountReconciliation],
     port: int,
     market_history_cache: HistoricalMarketCache | None = None,
+    canvas_replay: CanvasReplayManager | None = None,
 ) -> FastAPI:
     """
     绑定当前实例依赖到 `app.state` 并挂载预热后的业务路由；依赖仅在请求到达时读取。
@@ -127,7 +131,22 @@ def create_app(
         app.state.orchestrator = orchestrator
     app.state.sources = sources
     app.state.market = market
+    resolved_replay = (
+        canvas_replay
+        if canvas_replay is not None
+        else CanvasReplayManager(
+            workflows=workflows,
+            watchlists=watchlists,
+            formulas=formulas,
+            ledger=ledger,
+            sources=sources,
+            market_history_cache=market_history_cache,
+            clock=clock,
+            calendar=calendar,
+        )
+    )
     app.state.market_history_cache = market_history_cache
+    app.state.canvas_replay = resolved_replay
     app.state.clock = clock
     app.state.feed = feed
     app.state.overview_snapshot_cache = OverviewSnapshotCache()
@@ -141,6 +160,7 @@ def create_app(
         reconcile=reconcile,
         on_status_change=lambda: feed.publish(("status",)),
         market_history_cache=market_history_cache,
+        canvas_replay=resolved_replay,
     )
     app.router.routes.extend(api_routes)
 

@@ -630,6 +630,7 @@ def test_host_internal_layers_do_not_depend_on_plugin_api_or_domain_services() -
     }
     domain_packages = (
         "account",
+        "backtest",
         "contracts",
         "execution_rules",
         "factors",

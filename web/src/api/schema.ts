@@ -1502,6 +1502,143 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/workflows/{workflow_id}/replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Canvas Replay */
+        post: operations["start_canvas_replay"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/workflows/{workflow_id}/replay/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Canvas Replay */
+        get: operations["get_canvas_replay"];
+        put?: never;
+        post?: never;
+        /** Delete Canvas Replay */
+        delete: operations["delete_canvas_replay"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/workflows/{workflow_id}/replay/{session_id}/runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Canvas Replay Run */
+        get: operations["get_canvas_replay_run"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/workflows/{workflow_id}/replay/{session_id}/runs/{run_id}/nodes/{node_id}/ports/{port_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Canvas Replay Port Result */
+        get: operations["canvas_replay_port_result"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/workflows/{workflow_id}/replay/{session_id}/runs/{run_id}/nodes/{node_id}/ports/{port_id}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Canvas Replay Port Members */
+        get: operations["canvas_replay_port_members"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/workflows/{workflow_id}/replay/{session_id}/runs/{run_id}/nodes/{node_id}/ports/{port_id}/skipped-members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Canvas Replay Port Skipped Members */
+        get: operations["canvas_replay_port_skipped_members"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/workflows/{workflow_id}/replay/{session_id}/runs/{run_id}/trace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Trace Canvas Replay Run Stock */
+        get: operations["trace_canvas_replay_run_stock"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/workflows/{workflow_id}/replay/{session_id}/runs/{run_id}/member-trace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Canvas Replay Member Trace */
+        get: operations["canvas_replay_member_trace"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/units": {
         parameters: {
             query?: never;
@@ -2573,6 +2710,8 @@ export interface components {
         AnnotationColor: "neutral" | "indigo" | "amber" | "red" | "sky" | "emerald";
         /** @enum {string} */
         AnnotationKind: "group" | "note";
+        /** @enum {string} */
+        ApproximationKey: "book_pricing" | "static_facts" | "non_pit_sources";
         /**
          * AuctionResult
          * @description 指定证券、交易日和场次的最终竞价结果。价格为元，成交量为整股，零股和未知分别表达。
@@ -2698,6 +2837,355 @@ export interface components {
              * @description 可用字段列表
              */
             fields: components["schemas"]["AvailableField"][];
+        };
+        /**
+         * BacktestApproximations
+         * @description 历史回测与画布回放的三项显式历史近似开关。
+         *     `book_pricing` 默认开启；`static_facts` 与 `non_pit_sources` 默认关闭。
+         */
+        BacktestApproximations: {
+            /**
+             * Book Pricing
+             * @description 盘口档位定价近似：无历史五档盘口时按最新价结合档位最小报价单位折算限价
+             * @default true
+             */
+            book_pricing: boolean;
+            /**
+             * Static Facts
+             * @description 静态板块/行业与场内 ETF 属性近似：缺失历史当日快照时借用当前静态快照
+             * @default false
+             */
+            static_facts: boolean;
+            /**
+             * Non Pit Sources
+             * @description 非时点选股目录近似：允许使用非历史时点选股目录并按上市日期不晚于交易日过滤
+             * @default false
+             */
+            non_pit_sources: boolean;
+        };
+        /**
+         * BacktestAssumptionsSummary
+         * @description 回测与画布回放假设及数据质量汇总：披露近似开关使用计数、亚分钟合并、远期分时包络、分笔降级与停牌退市警示。
+         */
+        BacktestAssumptionsSummary: {
+            /** @description 本次运行锁定的历史近似开关配置 */
+            approximations: components["schemas"]["BacktestApproximations"];
+            /**
+             * Used Approximations
+             * @description 运行期间实际触发过的历史近似标识列表
+             * @default []
+             */
+            used_approximations: components["schemas"]["ApproximationKey"][];
+            /**
+             * Book Pricing Count
+             * @description 盘口档位定价近似实际触发次数
+             * @default 0
+             */
+            book_pricing_count: number;
+            /**
+             * Static Facts Count
+             * @description 静态板块/行业与场内 ETF 属性近似实际触发次数
+             * @default 0
+             */
+            static_facts_count: number;
+            /**
+             * Non Pit Sources Count
+             * @description 非时点选股目录近似实际触发次数
+             * @default 0
+             */
+            non_pit_sources_count: number;
+            /**
+             * Coalesced Triggers
+             * @description 被自动合并为每分钟至多触发 1 次的亚分钟间隔入口列表
+             * @default []
+             */
+            coalesced_triggers: components["schemas"]["CoalescedTriggerNotice"][];
+            /**
+             * Tick Series Days
+             * @description 使用远期 240 点历史分时包络替代原生 1 分钟 OHLC K 线的交易日列表
+             * @default []
+             */
+            tick_series_days: string[];
+            /**
+             * Fine Degraded Order Count
+             * @description 精细模式自动降级为标准模式撮合的委托总笔数
+             * @default 0
+             */
+            fine_degraded_order_count: number;
+            /**
+             * Fine Degradations
+             * @description 精细模式分笔缺失降级标的与交易日清单
+             * @default []
+             */
+            fine_degradations: components["schemas"]["FineDegradationRecord"][];
+            /**
+             * Unresolved Holdings
+             * @description 回测尾部未了结的停牌或退市持仓警示清单
+             * @default []
+             */
+            unresolved_holdings: components["schemas"]["UnresolvedHoldingWarning"][];
+        };
+        /**
+         * BacktestDailySnapshot
+         * @description 组合汇总或单回测单元在单个历史交易日收盘后的资产与净值快照。
+         */
+        BacktestDailySnapshot: {
+            /**
+             * Trading Date
+             * Format: date
+             * @description 交易日
+             */
+            trading_date: string;
+            /**
+             * Cash
+             * @description 日终现金余额（元）
+             */
+            cash: string;
+            /**
+             * Reserved Cash
+             * @description 日终冻结买入资金（元，日终余单释放后为 0）
+             */
+            reserved_cash: string;
+            /**
+             * Market Value
+             * @description 日终持仓总市值（元）
+             */
+            market_value: string;
+            /**
+             * Total Equity
+             * @description 日终总资产（现金加持仓市值，元）
+             */
+            total_equity: string;
+            /**
+             * Nav
+             * @description 以初始资金归一为 1.0 的日终单位净值
+             */
+            nav: string;
+            /**
+             * Daily Pnl
+             * @description 当日总资产变动盈亏（元）
+             */
+            daily_pnl: string;
+            /**
+             * Daily Return Pct
+             * @description 当日收益率百分比（如 1.25 表示 +1.25%）
+             */
+            daily_return_pct: string;
+            /**
+             * Holding Count
+             * @description 日终持有证券只数
+             */
+            holding_count: number;
+            /**
+             * Order Count
+             * @description 当日提交委托笔数
+             */
+            order_count: number;
+            /**
+             * Fill Count
+             * @description 当日成交笔数
+             */
+            fill_count: number;
+            /**
+             * Turnover Amount
+             * @description 当日买卖双边成交总额（元）
+             */
+            turnover_amount: string;
+            /**
+             * Fee Amount
+             * @description 当日发生交易总费用（元）
+             */
+            fee_amount: string;
+        };
+        /** @enum {string} */
+        BacktestFineFallback: "downgrade" | "strict";
+        /**
+         * BacktestMatchingConfig
+         * @description 回测撮合模式、缺分笔降级策略、滑点与成交量参与比例上限配置。
+         */
+        "BacktestMatchingConfig-Input": {
+            /**
+             * @description 回测撮合模式：standard 标准模式（分钟行情），fine 精细模式（按需历史分笔）
+             * @default standard
+             */
+            matching_mode: components["schemas"]["BacktestMatchingMode"];
+            /**
+             * @description 精细模式缺失历史分笔时的处理策略：downgrade 自动降级至标准模式，strict 标记委托失败
+             * @default downgrade
+             */
+            fine_fallback: components["schemas"]["BacktestFineFallback"];
+            /**
+             * @description 滑点单位：ticks 按最小报价单位跳数，bps 按基点（万分之一）
+             * @default ticks
+             */
+            slippage_mode: components["schemas"]["BacktestSlippageMode"];
+            /**
+             * Slippage Value
+             * @description 单边滑点数值，非负；标准模式默认 1 跳
+             * @default 1
+             */
+            slippage_value: number | string;
+            /**
+             * Volume Participation Cap
+             * @description 单步可成交量占市场成交量的比例上限（0 < cap <= 1，如 0.25 表示 25%）；为空表示不限
+             * @default 0.25
+             */
+            volume_participation_cap: number | string | null;
+        };
+        /**
+         * BacktestMatchingConfig
+         * @description 回测撮合模式、缺分笔降级策略、滑点与成交量参与比例上限配置。
+         */
+        "BacktestMatchingConfig-Output": {
+            /**
+             * @description 回测撮合模式：standard 标准模式（分钟行情），fine 精细模式（按需历史分笔）
+             * @default standard
+             */
+            matching_mode: components["schemas"]["BacktestMatchingMode"];
+            /**
+             * @description 精细模式缺失历史分笔时的处理策略：downgrade 自动降级至标准模式，strict 标记委托失败
+             * @default downgrade
+             */
+            fine_fallback: components["schemas"]["BacktestFineFallback"];
+            /**
+             * @description 滑点单位：ticks 按最小报价单位跳数，bps 按基点（万分之一）
+             * @default ticks
+             */
+            slippage_mode: components["schemas"]["BacktestSlippageMode"];
+            /**
+             * Slippage Value
+             * @description 单边滑点数值，非负；标准模式默认 1 跳
+             * @default 1
+             */
+            slippage_value: string;
+            /**
+             * Volume Participation Cap
+             * @description 单步可成交量占市场成交量的比例上限（0 < cap <= 1，如 0.25 表示 25%）；为空表示不限
+             * @default 0.25
+             */
+            volume_participation_cap: string | null;
+        };
+        /** @enum {string} */
+        BacktestMatchingMode: "standard" | "fine";
+        /** @enum {string} */
+        BacktestSlippageMode: "ticks" | "bps";
+        /**
+         * BacktestUnitConfig
+         * @description 沙箱内空仓起步的回测单元锁定配置；继承原交易单元风控上限与适用费用规则。
+         */
+        BacktestUnitConfig: {
+            /**
+             * Unit Id
+             * @description 与原交易单元一对一对应的回测单元标识
+             */
+            unit_id: string;
+            /**
+             * Name
+             * @description 回测单元展示名称
+             */
+            name: string;
+            /** @description 原交易单元所属环境（live 或 simulated），回测内统一按独立单元隔离规划 */
+            source_environment: components["schemas"]["TradingEnvironment"];
+            /**
+             * Max Holdings
+             * @description 最大持股数量上限
+             */
+            max_holdings: number;
+            /**
+             * Max Single Position Pct
+             * @description 可选单股最大仓位比例上限（0 < pct <= 1）；为空表示不限
+             */
+            max_single_position_pct: string | null;
+            /**
+             * Initial Capital
+             * @description 回测起始本金（元，精确到分）
+             */
+            initial_capital: string;
+            /** @description 锁定的普通股票与场内 ETF 费用规则 */
+            fee_rule: components["schemas"]["FeeRule-Output"];
+        };
+        /**
+         * BacktestUnitOverride
+         * @description 回测启动时按原交易单元标识覆写初始资金（元，正数且精确到分）与费用规则。
+         */
+        BacktestUnitOverride: {
+            /**
+             * Initial Capital
+             * @description 覆写回测单元初始资金（元，须大于 0 且精确到分）；为空时采用单元默认本金
+             */
+            initial_capital?: number | string | null;
+            /** @description 覆写回测单元普通股票与场内 ETF 差异化费用规则；为空时继承原单元适用规则 */
+            fee_rule?: components["schemas"]["FeeRule-Input"] | null;
+        };
+        /**
+         * BacktestUnitSummary
+         * @description 单个回测单元在回测区间结束时的资产、收益、交易计数、期末持仓与逐日快照汇总。
+         */
+        BacktestUnitSummary: {
+            /** @description 回测单元锁定配置 */
+            config: components["schemas"]["BacktestUnitConfig"];
+            /**
+             * Ending Cash
+             * @description 期末现金余额（元）
+             */
+            ending_cash: string;
+            /**
+             * Reserved Cash
+             * @description 期末预占现金（元）
+             */
+            reserved_cash: string;
+            /**
+             * Ending Market Value
+             * @description 期末持仓市值（元）
+             */
+            ending_market_value: string;
+            /**
+             * Ending Equity
+             * @description 期末总资产（元）
+             */
+            ending_equity: string;
+            /**
+             * Ending Nav
+             * @description 期末单位净值（起始为 1.0）
+             */
+            ending_nav: string;
+            /**
+             * Total Return Pct
+             * @description 区间累计收益率百分比（如 5.20 表示 +5.20%）
+             */
+            total_return_pct: string;
+            /**
+             * Order Count
+             * @description 区间累计委托笔数
+             */
+            order_count: number;
+            /**
+             * Fill Count
+             * @description 区间累计成交笔数
+             */
+            fill_count: number;
+            /**
+             * Cancelled Order Count
+             * @description 区间含已撤余量的终结委托笔数
+             */
+            cancelled_order_count: number;
+            /**
+             * Total Fee
+             * @description 区间累计交易费用（元）
+             */
+            total_fee: string;
+            /**
+             * Positions
+             * @description 期末剩余持仓列表
+             * @default []
+             */
+            positions: components["schemas"]["Position"][];
+            /**
+             * Daily Snapshots
+             * @description 逐交易日收盘资产快照
+             * @default []
+             */
+            daily_snapshots: components["schemas"]["BacktestDailySnapshot"][];
         };
         /**
          * Backup
@@ -3031,6 +3519,292 @@ export interface components {
             color: components["schemas"]["AnnotationColor"];
         };
         /**
+         * CanvasReplayDeleteResult
+         * @description 清除画布回放临时会话的确认回执。
+         */
+        CanvasReplayDeleteResult: {
+            /**
+             * Workflow Id
+             * @description 所属工作流标识
+             */
+            workflow_id: string;
+            /**
+             * Session Id
+             * @description 目标画布回放会话标识
+             */
+            session_id: string;
+            /**
+             * Cleared
+             * @description 清除前该会话是否存在于内存池中
+             */
+            cleared: boolean;
+        };
+        /**
+         * CanvasReplayRequest
+         * @description 启动工作流画布回放会话的请求参数：支持直接提交当前未保存画布草稿或指定已保存修订。
+         */
+        CanvasReplayRequest: {
+            /**
+             * Source Kind
+             * @description 回放来源：draft 工作流草稿，revision 已保存工作流修订
+             * @default draft
+             * @enum {string}
+             */
+            source_kind: "draft" | "revision";
+            /** @description 可选直接传入的当前画布草稿图；省略时按 revision_id 或服务端暂存草稿/当前修订加载 */
+            graph?: components["schemas"]["Graph-Input"] | null;
+            /**
+             * Revision Id
+             * @description 可选指定回放的工作流修订标识或草稿依据的底稿修订标识
+             */
+            revision_id?: string | null;
+            /**
+             * Session Id
+             * @description 可选客户端回放会话标识；同标识重跑时原地覆盖旧临时回放会话
+             */
+            session_id?: string | null;
+            /**
+             * Start Date
+             * Format: date
+             * @description 回放起始自然日（含）
+             */
+            start_date: string;
+            /**
+             * End Date
+             * Format: date
+             * @description 回放结束自然日（含，不得晚于当前自然日）
+             */
+            end_date: string;
+            /**
+             * Unit Overrides
+             * @description 按交易单元标识覆写回测单元初始资金与普通股票/场内 ETF 费用规则
+             */
+            unit_overrides?: {
+                [key: string]: components["schemas"]["BacktestUnitOverride"];
+            };
+            /**
+             * Manual Schedules
+             * @description 按手动触发入口标识可选指定的每日模拟触发北京时间列表（格式 HH:MM:SS）
+             */
+            manual_schedules?: {
+                [key: string]: string[];
+            };
+            /** @description 回测撮合模式、缺分笔策略、滑点与成交量参与比例上限配置 */
+            matching?: components["schemas"]["BacktestMatchingConfig-Input"];
+            /** @description 历史近似开关（盘口档位定价近似默认开启，静态属性与非时点选股目录近似默认关闭） */
+            approximations?: components["schemas"]["BacktestApproximations"];
+        };
+        /**
+         * CanvasReplayRunDetail
+         * @description 画布回放单轮完整追溯详情：返回冻结画布图、轮次公式快照、各节点计数与该轮关联的计划、跳过、原单、成交与撤单明细。
+         */
+        CanvasReplayRunDetail: {
+            /**
+             * Session Id
+             * @description 所属画布回放会话标识
+             */
+            session_id: string;
+            /**
+             * Workflow Id
+             * @description 所属工作流标识
+             */
+            workflow_id: string;
+            /**
+             * Revision Id
+             * @description 冻结修订或草稿底稿标识
+             */
+            revision_id: string;
+            /** @description 轮次基础元数据 */
+            run: components["schemas"]["Run"];
+            /** @description 本轮触发类型 */
+            trigger_kind: components["schemas"]["ReplayTriggerKind"];
+            /** @description 回放启动瞬间冻结的工作流图 */
+            graph: components["schemas"]["Graph-Output"];
+            /**
+             * Formula Snapshots
+             * @description 本轮引用的冻结公式快照列表
+             */
+            formula_snapshots: components["schemas"]["FormulaSnapshot"][];
+            /**
+             * Node Results
+             * @description 按拓扑序排列的各节点执行结果与出口计数
+             */
+            node_results: components["schemas"]["NodeResult"][];
+            /**
+             * Plans
+             * @description 本轮生成的交易计划
+             * @default []
+             */
+            plans: components["schemas"]["Plan"][];
+            /**
+             * Skips
+             * @description 本轮未生成计划的跳过裁决明细
+             * @default []
+             */
+            skips: components["schemas"]["TracePlanningSkip"][];
+            /**
+             * Orders
+             * @description 由本轮计划自动确认提交的原单列表
+             * @default []
+             */
+            orders: components["schemas"]["Order"][];
+            /**
+             * Fills
+             * @description 上述原单关联的已入账成交明细
+             * @default []
+             */
+            fills: components["schemas"]["BookedFill"][];
+            /**
+             * Cancels
+             * @description 本轮撤单节点产生的撤单执行记录
+             * @default []
+             */
+            cancels: components["schemas"]["ReplayCancelRecord"][];
+            /**
+             * Watchlist Diffs
+             * @description 本轮写入股票池产生的结构化变更差异
+             * @default []
+             */
+            watchlist_diffs: components["schemas"]["WatchlistDiff"][];
+        };
+        /**
+         * CanvasReplaySessionSummary
+         * @description 画布回放会话完整摘要：包含区间起止净值与收益率、近似与合并假设标签、各回测单元汇总、账本与按日按轮时间轴。
+         */
+        CanvasReplaySessionSummary: {
+            /**
+             * Session Id
+             * @description 画布回放内存会话标识
+             */
+            session_id: string;
+            /**
+             * Workflow Id
+             * @description 所属工作流标识
+             */
+            workflow_id: string;
+            /**
+             * Source Kind
+             * @description 回放图来源：draft 草稿或 revision 已保存修订
+             * @enum {string}
+             */
+            source_kind: "draft" | "revision";
+            /**
+             * Revision Id
+             * @description 回放依据的修订标识或草稿底稿修订标识
+             */
+            revision_id: string;
+            /**
+             * Start Date
+             * Format: date
+             * @description 请求的回放起始自然日
+             */
+            start_date: string;
+            /**
+             * End Date
+             * Format: date
+             * @description 请求的回放结束自然日
+             */
+            end_date: string;
+            /**
+             * Trading Days
+             * @description 区间内实际执行的升序交易日列表
+             */
+            trading_days: string[];
+            /**
+             * Created At
+             * Format: date-time
+             * @description 回放会话生成时刻（真实墙钟）
+             */
+            created_at: string;
+            /**
+             * Initial Capital
+             * @description 全部参与回测单元的初始资金合计（元）
+             */
+            initial_capital: string;
+            /**
+             * Ending Equity
+             * @description 区间结束时组合总资产合计（元）
+             */
+            ending_equity: string;
+            /**
+             * Starting Nav
+             * @description 起始组合单位净值（恒为 1.0）
+             */
+            starting_nav: string;
+            /**
+             * Ending Nav
+             * @description 期末组合单位净值
+             */
+            ending_nav: string;
+            /**
+             * Total Return Pct
+             * @description 组合区间累计收益率百分比
+             */
+            total_return_pct: string;
+            /**
+             * Total Rounds
+             * @description 区间累计执行轮次数
+             */
+            total_rounds: number;
+            /**
+             * Trade Action Rounds
+             * @description 产生交易或撤单动作的轮次数
+             */
+            trade_action_rounds: number;
+            /**
+             * Order Count
+             * @description 区间累计提交委托笔数
+             */
+            order_count: number;
+            /**
+             * Fill Count
+             * @description 区间累计成交笔数
+             */
+            fill_count: number;
+            /**
+             * Cancelled Order Count
+             * @description 区间含已撤余量的终结委托笔数
+             */
+            cancelled_order_count: number;
+            /** @description 本次回放使用的撮合参数配置 */
+            matching: components["schemas"]["BacktestMatchingConfig-Output"];
+            /** @description 本次回放的近似开关、触发合并与降级披露摘要 */
+            assumptions: components["schemas"]["BacktestAssumptionsSummary"];
+            /**
+             * Units
+             * @description 各回测单元独立资产与净值汇总
+             */
+            units: components["schemas"]["BacktestUnitSummary"][];
+            /**
+             * Portfolio Daily Snapshots
+             * @description 组合汇总逐交易日收盘资产与净值序列
+             */
+            portfolio_daily_snapshots: components["schemas"]["BacktestDailySnapshot"][];
+            /**
+             * Days
+             * @description 按交易日组织的触发轮次时间轴
+             */
+            days: components["schemas"]["ReplayDayTimeline"][];
+            /**
+             * Orders
+             * @description 沙箱内产生的全部原单记录
+             * @default []
+             */
+            orders: components["schemas"]["Order"][];
+            /**
+             * Plans
+             * @description 沙箱内产生的全部交易计划记录
+             * @default []
+             */
+            plans: components["schemas"]["Plan"][];
+            /**
+             * Fills
+             * @description 沙箱内产生的全部已入账成交记录
+             * @default []
+             */
+            fills: components["schemas"]["FillRecord"][];
+        };
+        /**
          * CapabilitySummaryView
          * @description 宿主已注册能力的汇总状态与选择；区分插件自身启动状态与外部读取观测状态。
          */
@@ -3152,6 +3926,38 @@ export interface components {
         };
         /** @enum {string} */
         ChangeTopic: "plans" | "orders" | "runs" | "account" | "workflows" | "formulas" | "watchlists" | "status";
+        /**
+         * CoalescedTriggerNotice
+         * @description 周期小于 60 秒的间隔触发入口在 1 分钟虚拟时钟下自动合并为 60 秒步长的披露记录。
+         */
+        CoalescedTriggerNotice: {
+            /**
+             * Workflow Id
+             * @description 所属工作流标识
+             */
+            workflow_id: string;
+            /**
+             * Node Id
+             * @description 触发入口节点标识
+             */
+            node_id: string;
+            /**
+             * Entry Name
+             * @description 触发入口展示名称
+             */
+            entry_name: string;
+            /**
+             * Original Seconds
+             * @description 原配置的间隔秒数（< 60）
+             */
+            original_seconds: number;
+            /**
+             * Coalesced Seconds
+             * @description 回测中合并后的有效步长秒数（固定 60 秒）
+             * @default 60
+             */
+            coalesced_seconds: number;
+        };
         /**
          * CompareCondition
          * @description 统一数值操作数比较条件：左侧与右侧（及 between 上限）均可独立选择常量、字段、内联表达式、公式输出或集合统计。
@@ -4841,6 +5647,30 @@ export interface components {
              * @description 本次成交分摊的累计费用增量（元）
              */
             fee: string;
+        };
+        /**
+         * FineDegradationRecord
+         * @description 精细模式因缺失历史分笔成交自动回退至标准模式分钟行情撮合的披露明细。
+         */
+        FineDegradationRecord: {
+            /** @description 发生降级的证券 */
+            security: components["schemas"]["Security-Output"];
+            /**
+             * Trading Date
+             * Format: date
+             * @description 发生降级的交易日
+             */
+            trading_date: string;
+            /**
+             * Order Count
+             * @description 该证券当日降级撮合的委托笔数
+             */
+            order_count: number;
+            /**
+             * Reason
+             * @description 历史分笔缺失原因
+             */
+            reason: string;
         };
         /**
          * FormulaFieldItem
@@ -9891,6 +10721,202 @@ export interface components {
              */
             securities: components["schemas"]["Security-Input"][];
         };
+        /** @enum {string} */
+        ReplayCancelOutcome: "confirmed" | "deferred_after_auction" | "already_requested" | "rejected";
+        /**
+         * ReplayCancelRecord
+         * @description 回测与画布回放中撤单节点针对在途委托发起的撤单执行记录（含禁撤窗口顺延记录）。
+         */
+        ReplayCancelRecord: {
+            /**
+             * Cancel Id
+             * @description 撤单动作记录标识
+             */
+            cancel_id: string;
+            /**
+             * Run Id
+             * @description 发起撤单的工作流轮次标识
+             */
+            run_id: string;
+            /**
+             * Workflow Id
+             * @description 发起撤单的工作流标识
+             */
+            workflow_id: string;
+            /**
+             * Node Id
+             * @description 撤单节点标识
+             */
+            node_id: string;
+            /**
+             * Order Id
+             * @description 目标在途原单标识
+             */
+            order_id: string;
+            /**
+             * Unit Id
+             * @description 所属回测单元标识
+             */
+            unit_id: string;
+            /** @description 委托标的证券 */
+            security: components["schemas"]["Security-Output"];
+            /** @description 委托买卖方向 */
+            side: components["schemas"]["Side"];
+            /**
+             * Requested At
+             * Format: date-time
+             * @description 提出撤单的虚拟时刻
+             */
+            requested_at: string;
+            /** @description 撤单结果：confirmed 立即撤除、deferred_after_auction 禁撤窗顺延、already_requested 或 rejected */
+            outcome: components["schemas"]["ReplayCancelOutcome"];
+            /**
+             * Cancelled Shares
+             * @description 实际撤除的未成交股数；顺延或拒绝时为 0
+             */
+            cancelled_shares: number;
+            /**
+             * Reason
+             * @description 顺延或拒绝原因说明
+             */
+            reason?: string | null;
+        };
+        /**
+         * ReplayDayTimeline
+         * @description 画布回放按交易日分组的时间轴摘要及当日全部触发轮次列表。
+         */
+        ReplayDayTimeline: {
+            /**
+             * Trading Date
+             * Format: date
+             * @description 历史交易日
+             */
+            trading_date: string;
+            /**
+             * Ending Equity
+             * @description 当日收盘组合总资产（元）
+             */
+            ending_equity: string;
+            /**
+             * Ending Nav
+             * @description 当日收盘组合单位净值
+             */
+            ending_nav: string;
+            /**
+             * Round Count
+             * @description 当日触发总轮次数
+             */
+            round_count: number;
+            /**
+             * Trade Action Round Count
+             * @description 当日含交易或撤单动作的轮次数
+             */
+            trade_action_round_count: number;
+            /**
+             * Order Count
+             * @description 当日提交委托笔数
+             */
+            order_count: number;
+            /**
+             * Fill Count
+             * @description 当日成交笔数
+             */
+            fill_count: number;
+            /**
+             * Rounds
+             * @description 按当日虚拟因果顺序排列的轮次列表
+             * @default []
+             */
+            rounds: components["schemas"]["ReplayRoundSummary"][];
+        };
+        /**
+         * ReplayRoundSummary
+         * @description 画布回放时间轴上的单次工作流触发轮次轻量摘要，携带交易/撤单/入池动作标记供前端快速筛选。
+         */
+        ReplayRoundSummary: {
+            /**
+             * Run Id
+             * @description 回放轮次稳定标识
+             */
+            run_id: string;
+            /**
+             * Sequence
+             * @description 会话内按虚拟执行顺序递增的轮次序号
+             */
+            sequence: number;
+            /**
+             * Workflow Id
+             * @description 所属工作流标识
+             */
+            workflow_id: string;
+            /**
+             * Revision Id
+             * @description 锁定的工作流修订或草稿底稿标识
+             */
+            revision_id: string;
+            /**
+             * Trading Date
+             * Format: date
+             * @description 所属虚拟交易日
+             */
+            trading_date: string;
+            /**
+             * Virtual Time
+             * Format: date-time
+             * @description 触发执行的虚拟北京时间
+             */
+            virtual_time: string;
+            /**
+             * Entry Id
+             * @description 触发入口节点标识
+             */
+            entry_id: string;
+            /**
+             * Entry Name
+             * @description 触发入口展示名称
+             */
+            entry_name: string;
+            /** @description 触发类型：daily/interval/manual/order_event/watchlist_event */
+            trigger_kind: components["schemas"]["ReplayTriggerKind"];
+            /** @description 轮次执行终态 */
+            status: components["schemas"]["ReplayRunStatus"];
+            /**
+             * Plan Count
+             * @description 本轮生成的有效交易计划笔数
+             */
+            plan_count: number;
+            /**
+             * Submitted Order Count
+             * @description 本轮自动确认提交的在途委托笔数
+             */
+            submitted_order_count: number;
+            /**
+             * Skip Count
+             * @description 本轮规划跳过的交易意图条数
+             */
+            skip_count: number;
+            /**
+             * Cancel Request Count
+             * @description 本轮撤单节点发起的撤单条数
+             */
+            cancel_request_count: number;
+            /**
+             * Watchlist Change Count
+             * @description 本轮产生真实加入或移出的股票池变更次数
+             */
+            watchlist_change_count: number;
+            /**
+             * Has Trade Action
+             * @description 本轮是否产生交易计划、委托提交或撤单动作
+             */
+            has_trade_action: boolean;
+            /** @description 轮次失败或部分受阻时的主原因 */
+            problem?: components["schemas"]["Problem-Output"] | null;
+        };
+        /** @enum {string} */
+        ReplayRunStatus: "succeeded" | "partial" | "failed" | "timed_out" | "interrupted";
+        /** @enum {string} */
+        ReplayTriggerKind: "daily" | "interval" | "manual" | "order_event" | "watchlist_event";
         /**
          * Reservation
          * @description 原单剩余占用，买入以元、卖出以股表示；申请撤单不释放。
@@ -12033,6 +13059,39 @@ export interface components {
              * @default []
              */
             fills: components["schemas"]["BookedFill"][];
+        };
+        /**
+         * UnresolvedHoldingWarning
+         * @description 回测结束时因长期停牌、退市或缺少后续行情而未了结的尾部持仓警示记录。
+         */
+        UnresolvedHoldingWarning: {
+            /**
+             * Unit Id
+             * @description 所属回测单元标识
+             */
+            unit_id: string;
+            /** @description 未了结持仓证券 */
+            security: components["schemas"]["Security-Output"];
+            /**
+             * Shares
+             * @description 期末剩余持仓股数或份数
+             */
+            shares: number;
+            /**
+             * Last Valuation Price
+             * @description 采用的最新有效估值价格（元）
+             */
+            last_valuation_price: string;
+            /**
+             * Last Price Date
+             * @description 最近一次有效收盘价所属交易日
+             */
+            last_price_date: string | null;
+            /**
+             * Reason
+             * @description 停牌、退市或无后续行情警示说明
+             */
+            reason: string;
         };
         /**
          * UpdateWatchlistRequest
@@ -20869,6 +21928,808 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page_Member_"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    start_canvas_replay: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workflow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CanvasReplayRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CanvasReplaySessionSummary"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    get_canvas_replay: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workflow_id: string;
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CanvasReplaySessionSummary"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    delete_canvas_replay: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workflow_id: string;
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CanvasReplayDeleteResult"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    get_canvas_replay_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workflow_id: string;
+                session_id: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CanvasReplayRunDetail"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    canvas_replay_port_result: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workflow_id: string;
+                session_id: string;
+                run_id: string;
+                node_id: string;
+                port_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortResult"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    canvas_replay_port_members: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                workflow_id: string;
+                session_id: string;
+                run_id: string;
+                node_id: string;
+                port_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_Member_"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    canvas_replay_port_skipped_members: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                workflow_id: string;
+                session_id: string;
+                run_id: string;
+                node_id: string;
+                port_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_Member_"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    trace_canvas_replay_run_stock: {
+        parameters: {
+            query: {
+                /** @description 按证券代码或证券简称检索 */
+                query: string;
+            };
+            header?: never;
+            path: {
+                workflow_id: string;
+                session_id: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunStockTrace"];
+                };
+            };
+            /** @description 正文无法解析 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 仅允许本机同源请求 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 身份不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 请求方法不支持 */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 状态或修订冲突 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 输入或证据不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+            /** @description 读取失败或提交结果未知 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem-Output"];
+                };
+            };
+        };
+    };
+    canvas_replay_member_trace: {
+        parameters: {
+            query: {
+                market: "SH" | "SZ";
+                code: string;
+                unit_id?: string | null;
+            };
+            header?: never;
+            path: {
+                workflow_id: string;
+                session_id: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberTrace"];
                 };
             };
             /** @description 正文无法解析 */

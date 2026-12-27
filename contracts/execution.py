@@ -2,7 +2,7 @@
 P06 同轮收拢、固定计划、可靠发送及结构化原单核对的输入输出，不定义撮合行为。
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
@@ -87,6 +87,45 @@ class Batch:
     run_id: str
     intents: tuple[Intent, ...]
     plan_seconds: int = 60
+
+
+@dataclass(frozen=True)
+class PlanningDecision:
+    """
+    同轮规划对单条交易意图的裁决记录；被阻挡或冲突时固定裁决所见的计划、原单或来源意图身份。
+    """
+
+    intent_id: str
+    reason: str
+    blocking_plan_id: str | None = None
+    blocking_order_id: str | None = None
+    conflicting_intent_ids: tuple[str, ...] = ()
+    conflicting_node_ids: tuple[str, ...] = ()
+
+
+class PlanningStore(Protocol):
+    """
+    交易规划器所需的批次、计划、未决原单与规划裁决存储协议。
+    """
+
+    def save_batch(self, tx: WriteTx, batch: Batch) -> None: ...
+    def get_batch(self, tx: ReadTx, batch_id: str) -> Batch: ...
+    def save_plan(self, tx: WriteTx, plan: Plan) -> None: ...
+    def get_plan(self, tx: ReadTx, plan_id: str) -> Plan: ...
+    def list_plans(
+        self,
+        tx: ReadTx,
+        *,
+        batch_id: str | None = None,
+        status: PlanStatus | None = None,
+        unit_id: str | None = None,
+        environment: TradingEnvironment | None = None,
+    ) -> tuple[Plan, ...]: ...
+    def list_unsent_plans(self, tx: ReadTx) -> tuple[Plan, ...]: ...
+    def list_unreconciled_orders(self, tx: ReadTx) -> tuple[Order, ...]: ...
+    def find_order_by_plan(self, tx: ReadTx, plan_id: str) -> Order | None: ...
+    def save_order(self, tx: WriteTx, order: Order) -> None: ...
+    def insert_decisions(self, tx: WriteTx, batch_id: str, decisions: Sequence[PlanningDecision]) -> None: ...
 
 
 @dataclass(frozen=True)

@@ -27,6 +27,7 @@ from app.plugin_deps import DependencyManager
 from app.plugin_packages import PluginPackageBackend
 from app.plugin_sources import GitRunner
 from app.plugins import CapabilityRegistry, ManagedMarketReader, PluginManager, PluginSwitchPlan
+from backtest.replay import CanvasReplayManager
 from contracts.boundaries import UntrustedBoundary, UntrustedFailure
 from contracts.common import BEIJING, Clock, Problem, Rejected
 from contracts.workbench import ServiceStatus
@@ -542,6 +543,16 @@ def open_workbench(
             stack.callback(updater.join, 1.0)
             stack.callback(stop.set)
 
+        canvas_replay = CanvasReplayManager(
+            workflows=workflows,
+            watchlists=watchlists,
+            formulas=formulas,
+            ledger=ledger,
+            sources=sources,
+            market_history_cache=historical_market_cache,
+            clock=clock,
+            calendar=market,
+        )
         app = create_app(
             workflows=workflows,
             watchlists=watchlists,
@@ -565,6 +576,7 @@ def open_workbench(
             reconcile=collection.reconnect,
             port=port,
             market_history_cache=historical_market_cache,
+            canvas_replay=canvas_replay,
         )
         mount_web(app, Path(__file__).resolve().parents[1] / "web" / "static")
         app.state.market_updates = market_updates
