@@ -581,6 +581,14 @@ class PointInTimeMarketData:
         self._capital_cache.put(ident, fetched)
         return fetched
 
+    def capital_changes(self, security: Security, deadline: datetime) -> CapitalChanges:
+        """
+        读取指定证券截至当前虚拟交易日 `as_of.date()` 的除权除息与股本变动记录。
+        """
+        _validate_market_security(security)
+        real_dl = self.real_deadline(deadline)
+        return self._get_capital_changes(security, self.as_of.date(), real_dl)
+
     def _get_daily_range(
         self, security: Security, start_date: date, end_date: date, real_dl: datetime
     ) -> tuple[HistoricalDailyBar, ...]:

@@ -18382,14 +18382,20 @@
             "description": "精细模式分笔缺失降级标的与交易日清单",
             "default": []
           },
-          "unresolved_holdings": {
+          "unsettled_holdings": {
             "items": {
-              "$ref": "#/components/schemas/UnresolvedHoldingWarning"
+              "$ref": "#/components/schemas/UnsettledHoldingWarning"
             },
             "type": "array",
-            "title": "Unresolved Holdings",
-            "description": "回测尾部未了结的停牌或退市持仓警示清单",
+            "title": "Unsettled Holdings",
+            "description": "回测尾部未了结的停牌、退市或无后续历史行情持仓警示清单",
             "default": []
+          },
+          "dividend_tax_note": {
+            "type": "string",
+            "title": "Dividend Tax Note",
+            "description": "除权派息红利税核算口径说明",
+            "default": "现金分红按税前全额计入回测单元可用现金，不模拟持股期限差异化红利税"
           }
         },
         "additionalProperties": false,
@@ -18492,12 +18498,187 @@
         "title": "BacktestDailySnapshot",
         "description": "组合汇总或单回测单元在单个历史交易日收盘后的资产与净值快照。"
       },
+      "BacktestDividendRecord": {
+        "properties": {
+          "dividend_id": {
+            "type": "string",
+            "title": "Dividend Id",
+            "description": "除权派息账本流水标识"
+          },
+          "unit_id": {
+            "type": "string",
+            "title": "Unit Id",
+            "description": "所属回测单元标识"
+          },
+          "security": {
+            "$ref": "#/components/schemas/Security-Output",
+            "description": "发生除权除息的持仓证券"
+          },
+          "ex_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Ex Date",
+            "description": "生效除权除息交易日"
+          },
+          "base_shares": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Base Shares",
+            "description": "除权除息登记基准持仓股数或份数（前一交易日收盘持仓）"
+          },
+          "cash_dividend_per_10": {
+            "type": "string",
+            "title": "Cash Dividend Per 10",
+            "description": "每 10 股或份派发现金红利（元，税前）"
+          },
+          "bonus_shares_per_10": {
+            "type": "string",
+            "title": "Bonus Shares Per 10",
+            "description": "每 10 股或份送股与转增股合计数量"
+          },
+          "cash_payout": {
+            "type": "string",
+            "title": "Cash Payout",
+            "description": "四舍五入到分计入回测单元可用现金的分红金额（元）"
+          },
+          "added_shares": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Added Shares",
+            "description": "送股与转增股实际增加的总股数或份数"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "dividend_id",
+          "unit_id",
+          "security",
+          "ex_date",
+          "base_shares",
+          "cash_dividend_per_10",
+          "bonus_shares_per_10",
+          "cash_payout",
+          "added_shares"
+        ],
+        "title": "BacktestDividendRecord",
+        "description": "回测交易日盘前开盘结算阶段针对隔夜持仓生成的独立除权派息与送转股账本流水；\n现金分红按税前全额计入回测单元可用现金（不模拟持股期限差异化红利税），计入总资产与投资收益。"
+      },
       "BacktestFineFallback": {
         "type": "string",
         "enum": [
           "downgrade",
           "strict"
         ]
+      },
+      "BacktestHoldingSummary": {
+        "properties": {
+          "unit_id": {
+            "type": "string",
+            "title": "Unit Id",
+            "description": "所属回测单元标识"
+          },
+          "security": {
+            "$ref": "#/components/schemas/Security-Output",
+            "description": "持仓证券"
+          },
+          "shares": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Shares",
+            "description": "期末持仓股数或份数"
+          },
+          "sellable_shares": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Sellable Shares",
+            "description": "截至期末交易日的可卖股数或份数"
+          },
+          "cost_price": {
+            "type": "string",
+            "title": "Cost Price",
+            "description": "含买入费用且经送转股摊薄后的持仓成本价（元）"
+          },
+          "valuation_price": {
+            "type": "string",
+            "title": "Valuation Price",
+            "description": "期末收盘采用的有效估值价格（元）"
+          },
+          "market_value": {
+            "type": "string",
+            "title": "Market Value",
+            "description": "期末持仓市值（元）"
+          },
+          "unrealized_pnl": {
+            "type": "string",
+            "title": "Unrealized Pnl",
+            "description": "期末持仓浮动盈亏（元，未扣尚未发生的卖出费用）"
+          },
+          "return_pct": {
+            "type": "string",
+            "title": "Return Pct",
+            "description": "期末持仓收益率百分比"
+          },
+          "earliest_buy_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Earliest Buy Date",
+            "description": "最早尚有剩余份额的买入批次成交日"
+          },
+          "held_days": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Held Days",
+            "description": "截至期末交易日的持有交易日数"
+          },
+          "valuation_status": {
+            "$ref": "#/components/schemas/HoldingValuationStatus",
+            "description": "期末估值状态：normal 正常收盘、suspended 停牌估值、delisted 退市冻结、no_subsequent_data 无后续行情冻结",
+            "default": "normal"
+          },
+          "last_price_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Price Date",
+            "description": "最近一次实际成交收盘价所属交易日"
+          },
+          "warning_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warning Reason",
+            "description": "未了结停牌、退市或无后续行情警示说明；正常交易时为空"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "unit_id",
+          "security",
+          "shares",
+          "sellable_shares",
+          "cost_price",
+          "valuation_price",
+          "market_value",
+          "unrealized_pnl",
+          "return_pct",
+          "earliest_buy_date",
+          "held_days"
+        ],
+        "title": "BacktestHoldingSummary",
+        "description": "回测单元期末单只剩余持仓的成本、最新估值、持有交易日数及停牌退市状态摘要。"
       },
       "BacktestMatchingConfig-Input": {
         "properties": {
@@ -18759,6 +18940,19 @@
             "title": "Total Fee",
             "description": "区间累计交易费用（元）"
           },
+          "dividend_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Dividend Count",
+            "description": "区间除权派息与送转股结算笔数",
+            "default": 0
+          },
+          "total_cash_dividend": {
+            "type": "string",
+            "title": "Total Cash Dividend",
+            "description": "区间累计现金分红入账总额（元）",
+            "default": "0.00"
+          },
           "positions": {
             "items": {
               "$ref": "#/components/schemas/Position"
@@ -18766,6 +18960,24 @@
             "type": "array",
             "title": "Positions",
             "description": "期末剩余持仓列表",
+            "default": []
+          },
+          "holdings": {
+            "items": {
+              "$ref": "#/components/schemas/BacktestHoldingSummary"
+            },
+            "type": "array",
+            "title": "Holdings",
+            "description": "期末剩余持仓估值、持有交易日数与停牌退市状态摘要列表",
+            "default": []
+          },
+          "unsettled_holdings": {
+            "items": {
+              "$ref": "#/components/schemas/UnsettledHoldingWarning"
+            },
+            "type": "array",
+            "title": "Unsettled Holdings",
+            "description": "本回测单元期末未了结的停牌、退市或无后续历史行情持仓警示清单",
             "default": []
           },
           "daily_snapshots": {
@@ -19861,6 +20073,15 @@
             "type": "array",
             "title": "Cancels",
             "description": "沙箱内撤单节点产生的全部撤单执行记录",
+            "default": []
+          },
+          "dividends": {
+            "items": {
+              "$ref": "#/components/schemas/BacktestDividendRecord"
+            },
+            "type": "array",
+            "title": "Dividends",
+            "description": "沙箱内产生的全部盘前除权派息与送转股账本流水",
             "default": []
           }
         },
@@ -24001,6 +24222,15 @@
         ],
         "title": "GraphWarning",
         "description": "工作流草稿的非阻断诊断警告；不阻止校验通过或保存，用于定位重复规则、简单区间矛盾与确定遮蔽。"
+      },
+      "HoldingValuationStatus": {
+        "type": "string",
+        "enum": [
+          "normal",
+          "suspended",
+          "delisted",
+          "no_subsequent_data"
+        ]
       },
       "InputSpec": {
         "properties": {
@@ -36913,7 +37143,15 @@
         "title": "UnitTradeTrace",
         "description": "单只证券在单个交易单元下与本轮关联的完整交易证据链：计划、跳过裁决、原单及成交。"
       },
-      "UnresolvedHoldingWarning": {
+      "UnsettledHoldingStatus": {
+        "type": "string",
+        "enum": [
+          "suspended",
+          "delisted",
+          "no_subsequent_data"
+        ]
+      },
+      "UnsettledHoldingWarning": {
         "properties": {
           "unit_id": {
             "type": "string",
@@ -36930,10 +37168,19 @@
             "title": "Shares",
             "description": "期末剩余持仓股数或份数"
           },
+          "status": {
+            "$ref": "#/components/schemas/UnsettledHoldingStatus",
+            "description": "未了结状态类别：suspended 期末停牌、delisted 已退市、no_subsequent_data 无后续历史行情"
+          },
           "last_valuation_price": {
             "type": "string",
             "title": "Last Valuation Price",
-            "description": "采用的最新有效估值价格（元）"
+            "description": "采用的最新有效估值价格（元，含停牌期间除权参考价修正）"
+          },
+          "market_value": {
+            "type": "string",
+            "title": "Market Value",
+            "description": "按期末冻结估值价格计算的持仓市值（元）"
           },
           "last_price_date": {
             "anyOf": [
@@ -36946,12 +37193,12 @@
               }
             ],
             "title": "Last Price Date",
-            "description": "最近一次有效收盘价所属交易日"
+            "description": "最近一次实际成交收盘价所属交易日"
           },
           "reason": {
             "type": "string",
             "title": "Reason",
-            "description": "停牌、退市或无后续行情警示说明"
+            "description": "停牌、退市或无后续历史行情警示说明"
           }
         },
         "additionalProperties": false,
@@ -36960,12 +37207,14 @@
           "unit_id",
           "security",
           "shares",
+          "status",
           "last_valuation_price",
+          "market_value",
           "last_price_date",
           "reason"
         ],
-        "title": "UnresolvedHoldingWarning",
-        "description": "回测结束时因长期停牌、退市或缺少后续行情而未了结的尾部持仓警示记录。"
+        "title": "UnsettledHoldingWarning",
+        "description": "回测或画布回放结束时因停牌、退市或缺少后续历史行情而无法在期末交易了结的尾部持仓警示记录。"
       },
       "UpdateWatchlistRequest": {
         "properties": {

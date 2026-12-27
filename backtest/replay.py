@@ -240,6 +240,7 @@ class CanvasReplayManager:
         plans = sandbox.list_all_plans()
         fills = sandbox.list_fill_records()
         cancels = sandbox.list_cancel_records()
+        dividends = sandbox.list_dividend_records()
 
         total_init = sum((cfg.initial_capital for cfg in prepared.units), Decimal(0)).quantize(_CENT)
         if portfolio_daily:
@@ -282,6 +283,7 @@ class CanvasReplayManager:
             plans=plans,
             fills=fills,
             cancels=cancels,
+            dividends=dividends,
         )
         session = CanvasReplaySession(
             workflow_id=workflow_id,
