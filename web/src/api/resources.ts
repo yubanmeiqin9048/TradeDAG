@@ -122,6 +122,29 @@ export type DryRunPreviewCancel = S["DryRunPreviewCancel"];
 export type DryRunEntryReport = S["DryRunEntryReport"];
 export type DryRunResponse = S["DryRunResponse"];
 export type DryRunResetResult = S["DryRunResetResult"];
+export type BacktestMatchingMode = S["BacktestMatchingMode"];
+export type BacktestFineFallback = S["BacktestFineFallback"];
+export type BacktestSlippageMode = S["BacktestSlippageMode"];
+export type BacktestApproximations = S["BacktestApproximations"];
+export type BacktestMatchingConfig = S["BacktestMatchingConfig-Output"];
+export type BacktestMatchingConfigInput = S["BacktestMatchingConfig-Input"];
+export type BacktestUnitOverride = S["BacktestUnitOverride"];
+export type BacktestUnitConfig = S["BacktestUnitConfig"];
+export type BacktestUnitSummary = S["BacktestUnitSummary"];
+export type BacktestAssumptionsSummary = S["BacktestAssumptionsSummary"];
+export type BacktestDailySnapshot = S["BacktestDailySnapshot"];
+export type BacktestDividendRecord = S["BacktestDividendRecord"];
+export type BacktestHoldingSummary = S["BacktestHoldingSummary"];
+export type CoalescedTriggerNotice = S["CoalescedTriggerNotice"];
+export type FineDegradationRecord = S["FineDegradationRecord"];
+export type UnsettledHoldingWarning = S["UnsettledHoldingWarning"];
+export type ReplayCancelRecord = S["ReplayCancelRecord"];
+export type ReplayRoundSummary = S["ReplayRoundSummary"];
+export type ReplayDayTimeline = S["ReplayDayTimeline"];
+export type ReplayTriggerKind = S["ReplayTriggerKind"];
+export type ApproximationKey = S["ApproximationKey"];
+export type CanvasReplayDeleteResult = S["CanvasReplayDeleteResult"];
+export type CanvasReplaySessionSummary = S["CanvasReplaySessionSummary"];
 type RelaxedGraph<G extends { annotations: unknown }> = Omit<G, "annotations"> & {
   annotations?: G["annotations"];
 };
@@ -130,6 +153,12 @@ function ensureApiGraph(graph: GraphInput): S["Graph-Input"] {
   return { annotations: [], ...graph };
 }
 
+export type CanvasReplayRequest = Omit<S["CanvasReplayRequest"], "graph"> & {
+  graph?: GraphInput | null;
+};
+export type CanvasReplayRunDetail = Omit<S["CanvasReplayRunDetail"], "graph"> & {
+  graph: RelaxedGraph<S["CanvasReplayRunDetail"]["graph"]>;
+};
 export type DryRunRequest = Omit<S["DryRunRequest"], "graph"> & { graph: GraphInput };
 export type SaveDraft = Omit<S["SaveDraft"], "graph"> & { graph: GraphInput };
 export type Definition = S["Definition"];
@@ -408,6 +437,133 @@ export const api = {
       path: { workflow_id: id },
       body: { session_id: sessionId },
     }),
+  startCanvasReplay: (workflowId: string, body: CanvasReplayRequest) =>
+    openapiCall("POST", "/api/workbench/workflows/{workflow_id}/replay", {
+      path: { workflow_id: workflowId },
+      body: {
+        ...body,
+        graph: body.graph ? ensureApiGraph(body.graph) : body.graph,
+      },
+    }),
+  getCanvasReplay: (workflowId: string, sessionId: string, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/workflows/{workflow_id}/replay/{session_id}", {
+      path: { workflow_id: workflowId, session_id: sessionId },
+      signal,
+    }),
+  deleteCanvasReplay: (workflowId: string, sessionId: string) =>
+    openapiCall("DELETE", "/api/workbench/workflows/{workflow_id}/replay/{session_id}", {
+      path: { workflow_id: workflowId, session_id: sessionId },
+    }),
+  getCanvasReplayRun: (
+    workflowId: string,
+    sessionId: string,
+    runId: string,
+    signal?: AbortSignal,
+  ): Promise<CanvasReplayRunDetail> =>
+    openapiCall("GET", "/api/workbench/workflows/{workflow_id}/replay/{session_id}/runs/{run_id}", {
+      path: { workflow_id: workflowId, session_id: sessionId, run_id: runId },
+      signal,
+    }),
+  canvasReplayPortResult: (
+    workflowId: string,
+    sessionId: string,
+    runId: string,
+    nodeId: string,
+    portId: string,
+    signal?: AbortSignal,
+  ) =>
+    openapiCall(
+      "GET",
+      "/api/workbench/workflows/{workflow_id}/replay/{session_id}/runs/{run_id}/nodes/{node_id}/ports/{port_id}",
+      {
+        path: {
+          workflow_id: workflowId,
+          session_id: sessionId,
+          run_id: runId,
+          node_id: nodeId,
+          port_id: portId,
+        },
+        signal,
+      },
+    ),
+  canvasReplayPortMembers: (
+    workflowId: string,
+    sessionId: string,
+    runId: string,
+    nodeId: string,
+    portId: string,
+    kind: "members" | "skipped-members",
+    q: Paging,
+    signal?: AbortSignal,
+  ) =>
+    kind === "members"
+      ? openapiCall(
+          "GET",
+          "/api/workbench/workflows/{workflow_id}/replay/{session_id}/runs/{run_id}/nodes/{node_id}/ports/{port_id}/members",
+          {
+            path: {
+              workflow_id: workflowId,
+              session_id: sessionId,
+              run_id: runId,
+              node_id: nodeId,
+              port_id: portId,
+            },
+            query: q,
+            signal,
+          },
+        )
+      : openapiCall(
+          "GET",
+          "/api/workbench/workflows/{workflow_id}/replay/{session_id}/runs/{run_id}/nodes/{node_id}/ports/{port_id}/skipped-members",
+          {
+            path: {
+              workflow_id: workflowId,
+              session_id: sessionId,
+              run_id: runId,
+              node_id: nodeId,
+              port_id: portId,
+            },
+            query: q,
+            signal,
+          },
+        ),
+  traceCanvasReplayRunStock: (
+    workflowId: string,
+    sessionId: string,
+    runId: string,
+    query: string,
+    signal?: AbortSignal,
+  ) =>
+    openapiCall(
+      "GET",
+      "/api/workbench/workflows/{workflow_id}/replay/{session_id}/runs/{run_id}/trace",
+      {
+        path: { workflow_id: workflowId, session_id: sessionId, run_id: runId },
+        query: { query },
+        signal,
+      },
+    ),
+  canvasReplayMemberTrace: (
+    workflowId: string,
+    sessionId: string,
+    runId: string,
+    subject: Subject,
+    signal?: AbortSignal,
+  ) => {
+    const query =
+      "security" in subject
+        ? { market: subject.security.market, code: subject.security.code, unit_id: subject.unit_id }
+        : { market: subject.market, code: subject.code };
+    return openapiCall(
+      "GET",
+      "/api/workbench/workflows/{workflow_id}/replay/{session_id}/runs/{run_id}/member-trace",
+      {
+        path: { workflow_id: workflowId, session_id: sessionId, run_id: runId },
+        query,
+        signal,
+      },
+    );
+  },
   listEventSamples: (id: string, entryId: string, query?: EventSamplesQuery, signal?: AbortSignal) =>
     openapiCall("GET", "/api/workbench/workflows/{workflow_id}/entries/{entry_id}/event-samples", {
       path: { workflow_id: id, entry_id: entryId },
