@@ -51,7 +51,7 @@ export function PopoverContent({
         alignOffset={alignOffset}
         side={side}
         sideOffset={sideOffset}
-        className="isolate z-40 outline-none"
+        className="isolate z-50 outline-none"
       >
         {popup}
       </PopoverPrimitive.Positioner>
