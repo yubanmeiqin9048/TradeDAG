@@ -3,9 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { DateRangePicker } from "./date-range-picker";
+import { DatePicker, DateRangePicker } from "./date-range-picker";
 import { Popover, PopoverContent, PopoverTrigger } from "./popover";
 import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from "./sheet";
+import { TimePicker } from "./time-picker";
 
 afterEach(cleanup);
 
@@ -180,4 +181,46 @@ it("在嵌套 Popover 内（画布回放场景）打开日期选择器并点选�
   expect(screen.getByTestId("outer-popover")).toBeInTheDocument();
   expect(screen.getByLabelText("回放起始")).toHaveValue("2026-10-06");
   expect(screen.getByLabelText("回放结束")).toHaveValue("2026-10-14");
+});
+
+it("DatePicker 支持单日日历点选、快捷今天与 YYYYMMDD 输入规范化", async () => {
+  const user = userEvent.setup();
+  function SingleHarness() {
+    const [val, setVal] = useState("2026-10-10");
+    return <DatePicker ariaLabel="交易日" value={val} onChange={setVal} maxDate="2026-10-31" />;
+  }
+
+  render(<SingleHarness />);
+  await user.click(screen.getByRole("button", { name: "打开交易日日历" }));
+  await user.click(await screen.findByRole("button", { name: "2026-10-16" }));
+  expect(screen.getByLabelText("交易日")).toHaveValue("2026-10-16");
+
+  const input = screen.getByLabelText("交易日");
+  fireEvent.change(input, { target: { value: "20261005" } });
+  fireEvent.blur(input);
+  expect(input).toHaveValue("2026-10-05");
+});
+
+it("TimePicker 支持常用交易时刻一键点选、时分秒三列选择及紧凑输入规范化", async () => {
+  const user = userEvent.setup();
+  function ClockHarness() {
+    const [val, setVal] = useState("09:26:00");
+    return <TimePicker ariaLabel="每日指定时刻 1" value={val} onChange={setVal} />;
+  }
+
+  render(<ClockHarness />);
+  await user.click(screen.getByRole("button", { name: "打开每日指定时刻 1选择器" }));
+  await user.click(await screen.findByRole("button", { name: "14:50" }));
+  expect(screen.getByLabelText("每日指定时刻 1")).toHaveValue("14:50:00");
+
+  await user.click(screen.getByRole("button", { name: "打开每日指定时刻 1选择器" }));
+  const secList = await screen.findByRole("listbox", { name: "秒" });
+  await user.click(within(secList).getByRole("option", { name: "30" }));
+  await user.click(screen.getByRole("button", { name: "确定" }));
+  expect(screen.getByLabelText("每日指定时刻 1")).toHaveValue("14:50:30");
+
+  const input = screen.getByLabelText("每日指定时刻 1");
+  fireEvent.change(input, { target: { value: "0935" } });
+  fireEvent.blur(input);
+  expect(input).toHaveValue("09:35:00");
 });

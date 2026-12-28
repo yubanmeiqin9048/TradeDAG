@@ -11,6 +11,7 @@ import { StatusDot } from "@/shared/ui/status-dot";
 import { ErrorBanner } from "@/shared/ui/banner";
 import { Button } from "@/shared/ui/button";
 import { CopyableId } from "@/shared/ui/copy-button";
+import { DatePicker } from "@/shared/ui/date-range-picker";
 import { Input } from "@/shared/ui/input";
 import { RadioGroup, RadioGroupIndicator, RadioGroupItem } from "@/shared/ui/radio-group";
 import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/shared/ui/sheet";
@@ -205,7 +206,7 @@ export function EvidenceSheet({
                   />
                 </Field>
                 <Field label="交易日">
-                  <Input aria-label="交易日" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+                  <DatePicker ariaLabel="交易日" value={date} onChange={setDate} />
                 </Field>
               </div>
               <div className="mt-3">

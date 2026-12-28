@@ -7,6 +7,7 @@ import { Badge } from "@/shared/ui/badge";
 import { Banner, ErrorBanner } from "@/shared/ui/banner";
 import { Button } from "@/shared/ui/button";
 import { CopyableId } from "@/shared/ui/copy-button";
+import { DatePicker } from "@/shared/ui/date-range-picker";
 import { Input } from "@/shared/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select";
 import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/shared/ui/sheet";
@@ -439,12 +440,10 @@ function AllocationWorkflow({
                         />
                       </Field>
                       <Field label="买入日">
-                        <Input
-                          aria-label="买入日"
-                          type="date"
-                          className="bg-card font-mono"
+                        <DatePicker
+                          ariaLabel="买入日"
                           value={l.bought}
-                          onChange={(e) => setLot(i, { bought: e.target.value })}
+                          onChange={(v) => setLot(i, { bought: v })}
                         />
                       </Field>
                       <Field label="买入金额（元）">

@@ -590,3 +590,176 @@ export function DateRangePicker<K extends string = string>({
     </div>
   );
 }
+
+export interface DatePickerProps {
+  value: string;
+  onChange: (value: string) => void;
+  ariaLabel?: string;
+  placeholder?: string;
+  maxDate?: string;
+  className?: string;
+}
+
+export function DatePicker({
+  value,
+  onChange,
+  ariaLabel = "日期",
+  placeholder = "YYYY-MM-DD",
+  maxDate,
+  className,
+}: DatePickerProps) {
+  const [open, setOpen] = useState(false);
+  const anchorRef = useRef<HTMLDivElement>(null);
+  const today = useMemo(() => currentBeijingYmd(), []);
+
+  const [viewMonth, setViewMonth] = useState<{ year: number; month: number }>(() => {
+    const parsed = parseYmd(value) ?? parseYmd(today)!;
+    return { year: parsed.year, month: parsed.month };
+  });
+
+  useEffect(() => {
+    if (!open) return;
+    const parsed = parseYmd(value) ?? parseYmd(today)!;
+    setViewMonth({ year: parsed.year, month: parsed.month });
+  }, [open, value, today]);
+
+  const validValue = parseYmd(value) ? value : "";
+  const canPickToday = !maxDate || today <= maxDate;
+
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(next, details) => {
+        if (!next && details?.reason === "outside-press") {
+          const target = details.event?.target as Node | null;
+          if (target && anchorRef.current?.contains(target)) return;
+        }
+        setOpen(next);
+      }}
+    >
+      <div
+        ref={anchorRef}
+        className={cn(
+          "flex h-8 items-center gap-1 rounded-md border border-input bg-card pr-1 pl-2.5 shadow-control transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20",
+          className,
+        )}
+      >
+        <input
+          type="text"
+          inputMode="numeric"
+          aria-label={ariaLabel}
+          value={value}
+          placeholder={placeholder}
+          maxLength={10}
+          onFocus={() => setOpen(true)}
+          onClick={() => setOpen(true)}
+          onChange={(e) => onChange(e.target.value)}
+          onBlur={(e) => {
+            const normalized = normalizeTypedDate(e.target.value);
+            if (normalized && normalized !== value) onChange(normalized);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setOpen(false);
+          }}
+          className="min-w-0 flex-1 bg-transparent font-mono text-xs text-foreground tabular-nums placeholder:text-faint focus:outline-none"
+        />
+
+        <button
+          type="button"
+          aria-label={`打开${ariaLabel}日历`}
+          aria-expanded={open}
+          onClick={() => setOpen((prev) => !prev)}
+          className="grid size-6 shrink-0 cursor-pointer place-items-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        >
+          <Calendar className="size-3.5" />
+        </button>
+      </div>
+
+      <PopoverContent
+        anchor={anchorRef}
+        align="start"
+        sideOffset={6}
+        initialFocus={false}
+        className="w-auto p-0"
+      >
+        <div className="flex flex-col">
+          <div className="flex items-center justify-between gap-2 border-b border-border-soft px-3 py-2">
+            <div className="flex items-center gap-0.5">
+              <button
+                type="button"
+                aria-label="上一年"
+                onClick={() => setViewMonth((m) => addMonths(m, -12))}
+                className="grid size-6 cursor-pointer place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <ChevronsLeft className="size-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label="上一月"
+                onClick={() => setViewMonth((m) => addMonths(m, -1))}
+                className="grid size-6 cursor-pointer place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <ChevronLeft className="size-3.5" />
+              </button>
+            </div>
+
+            <span className="font-mono text-xs font-semibold text-foreground tabular-nums">
+              {viewMonth.year}年 {viewMonth.month}月
+            </span>
+
+            <div className="flex items-center gap-0.5">
+              <button
+                type="button"
+                aria-label="下一月"
+                onClick={() => setViewMonth((m) => addMonths(m, 1))}
+                className="grid size-6 cursor-pointer place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <ChevronRight className="size-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label="下一年"
+                onClick={() => setViewMonth((m) => addMonths(m, 12))}
+                className="grid size-6 cursor-pointer place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <ChevronsRight className="size-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="p-3">
+            <MonthGrid
+              year={viewMonth.year}
+              month={viewMonth.month}
+              today={today}
+              maxDate={maxDate}
+              rangeStart={validValue}
+              rangeEnd={validValue}
+              onPickDay={(ymd) => {
+                onChange(ymd);
+                setOpen(false);
+              }}
+              onHoverDay={() => {}}
+            />
+          </div>
+
+          <div className="flex items-center justify-between border-t border-border-soft bg-inset/35 px-3 py-1.5 text-[11px] text-muted-foreground">
+            <span>直接输入 YYYY-MM-DD 或点选日期</span>
+            {canPickToday && (
+              <button
+                type="button"
+                onClick={() => {
+                  onChange(today);
+                  setOpen(false);
+                }}
+                className="cursor-pointer font-medium text-info-fg hover:underline"
+              >
+                今天
+              </button>
+            )}
+          </div>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}

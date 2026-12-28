@@ -12,9 +12,9 @@ import {
 import { cn } from "@/shared/lib/utils";
 import { Badge } from "@/shared/ui/badge";
 import { Checkbox, CheckboxGroup } from "@/shared/ui/checkbox";
-import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
 import { NumberInput } from "@/shared/ui/number-input";
+import { TimePicker } from "@/shared/ui/time-picker";
 import { Tip } from "@/shared/ui/tooltip";
 
 import {
@@ -169,13 +169,10 @@ export function ClockField({
   compact?: boolean;
 }) {
   const input = (
-    <Input
-      aria-label={label}
-      type="time"
-      step="1"
-      className="font-mono"
+    <TimePicker
+      ariaLabel={label}
       value={value}
-      onChange={(e) => change(e.target.value.length === 5 ? e.target.value + ":00" : e.target.value)}
+      onChange={change}
     />
   );
   return compact ? input : <Field label={label}>{input}</Field>;
