@@ -22,7 +22,7 @@ it("Button pending 自动禁用、标记 aria-busy 并替换执行中文案", ()
   expect(btn).toHaveAttribute("aria-busy", "true");
 });
 
-it("RefreshButton 对瞬时返回的本机查询保持最小旋转驻留并切换为完成态", async () => {
+it("RefreshButton 对瞬时返回的本机查询保持最小旋转驻留并原位切中性完成态而不替换文案", async () => {
   vi.useFakeTimers();
   const onRefresh = vi.fn().mockResolvedValue(true);
 
@@ -33,29 +33,37 @@ it("RefreshButton 对瞬时返回的本机查询保持最小旋转驻留并切�
   );
 
   const btn = screen.getByRole("button", { name: "刷新列表" });
+  expect(btn).toHaveAttribute("data-feedback", "idle");
   await act(async () => {
     fireEvent.click(btn);
     await Promise.resolve();
   });
 
   expect(onRefresh).toHaveBeenCalledTimes(1);
-  expect(screen.getByRole("button", { name: "刷新中…" })).toHaveAttribute("aria-busy", "true");
+  expect(btn).toHaveTextContent("刷新列表");
+  expect(btn).toHaveAttribute("aria-busy", "true");
+  expect(btn).toHaveAttribute("data-feedback", "spinning");
   expect(btn).toBeDisabled();
 
   await act(async () => {
     vi.advanceTimersByTime(360);
     await Promise.resolve();
   });
-  expect(screen.getByRole("button", { name: "已刷新" })).toBeInTheDocument();
+  expect(btn).toHaveTextContent("刷新列表");
+  expect(btn).toHaveAttribute("data-feedback", "done");
+  expect(btn.className).not.toContain("bg-ok");
+  expect(btn.className).not.toContain("border-ok");
+  expect(btn.className).not.toContain("text-ok-fg");
   expect(btn).not.toBeDisabled();
 
   await act(async () => {
     vi.advanceTimersByTime(700);
   });
+  expect(btn).toHaveAttribute("data-feedback", "idle");
   expect(screen.getByRole("button", { name: "刷新列表" })).toBeInTheDocument();
 });
 
-it("CopyableId 点击后原位写入剪贴板并切换为已复制高亮态", async () => {
+it("CopyableId 点击后原位写入剪贴板并切换为中性已复制高亮态", async () => {
   vi.useFakeTimers();
   const writeText = vi.fn().mockResolvedValue(undefined);
   Object.assign(navigator, { clipboard: { writeText } });
@@ -73,10 +81,12 @@ it("CopyableId 点击后原位写入剪贴板并切换为已复制高亮态", as
   });
 
   expect(writeText).toHaveBeenCalledWith("plan-1234567890");
-  expect(btn.className).toContain("text-ok-fg");
+  expect(btn).toHaveAttribute("data-copied", "true");
+  expect(btn.className).toContain("bg-muted");
+  expect(btn.className).not.toContain("text-ok-fg");
 
   act(() => vi.advanceTimersByTime(1300));
-  expect(btn.className).not.toContain("text-ok-fg");
+  expect(btn).not.toHaveAttribute("data-copied");
 });
 
 it.each([undefined, { writeText: () => Promise.reject(new Error("denied")) }])(
@@ -88,6 +98,6 @@ it.each([undefined, { writeText: () => Promise.reject(new Error("denied")) }])(
     const button = screen.getByRole("button", { name: "复制原单编号" });
     await act(async () => { fireEvent.click(button); });
     expect(warn).toHaveBeenCalledWith("无法复制原单编号");
-    expect(button.className).not.toContain("text-ok-fg");
+    expect(button).not.toHaveAttribute("data-copied");
   },
 );

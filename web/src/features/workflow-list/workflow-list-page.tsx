@@ -93,6 +93,7 @@ function workflowPulseText(
 export interface WorkflowListPageProps {
   workflows: Workflow[];
   loading: boolean;
+  refreshing?: boolean;
   error: ApiError | null | undefined;
   initialFilter?: "running";
   onRefresh: () => Promise<unknown>;
@@ -105,6 +106,7 @@ export interface WorkflowListPageProps {
 export function WorkflowListPage({
   workflows,
   loading,
+  refreshing = false,
   error,
   initialFilter,
   onRefresh,
@@ -491,8 +493,13 @@ export function WorkflowListPage({
           </div>
 
           <div className="ml-auto flex items-center gap-2">
-            <RefreshButton onRefresh={handleRefreshAll} label="刷新工作流列表" />
-            <Button size="sm" variant="primary" onClick={onCreate}>
+            <RefreshButton
+              tip="刷新工作流列表"
+              aria-label="刷新工作流列表"
+              refreshing={refreshing || entryQueries.some((q) => q.isRefetching)}
+              onRefresh={handleRefreshAll}
+            />
+            <Button size="sm" variant="secondary" onClick={onCreate}>
               <Plus />
               新建工作流
             </Button>

@@ -259,7 +259,7 @@ export function BackupsPanel() {
                   type="button"
                   aria-label="关闭恢复提示"
                   onClick={() => setRestored(undefined)}
-                  className="grid size-6 place-items-center rounded text-ok-fg/80 transition-colors hover:bg-overlay/5 hover:text-ok-fg"
+                  className="grid size-6 place-items-center rounded text-faint transition-colors hover:bg-overlay/5 hover:text-foreground"
                 >
                   <X className="size-3.5" />
                 </button>
@@ -300,7 +300,7 @@ export function BackupsPanel() {
                       className="text-xs font-medium text-foreground"
                     />
                     {v ? (
-                      <Badge tone={v.ok ? "ok" : "warn"} dot>
+                      <Badge tone={v.ok ? "ok" : "warn"}>
                         {v.ok ? "校验通过" : "校验失败"} · {beijingTime(v.at)}
                       </Badge>
                     ) : (

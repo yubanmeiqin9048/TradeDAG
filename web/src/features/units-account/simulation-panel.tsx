@@ -118,7 +118,7 @@ export function SimulationPanel({
             <span>模拟周期</span>
             {totalCycles > 0 && <CountBadge value={totalCycles} />}
             {unit.submission_paused && (
-              <Badge tone="warn" dot>
+              <Badge tone="warn">
                 已暂停提交
               </Badge>
             )}

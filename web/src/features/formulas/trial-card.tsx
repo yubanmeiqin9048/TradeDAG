@@ -558,7 +558,7 @@ export function TrialCard({
                               return outKind === "signal" ? (
                                 <span key={k} className="inline-flex items-center gap-1">
                                   <span className="text-muted-foreground">{k}</span>
-                                  <Badge tone={triggered ? "ok" : "mute"} dot={triggered}>
+                                  <Badge tone={triggered ? "ok" : "mute"}>
                                     {triggered ? "1 · 触发" : "0 · 未触发"}
                                   </Badge>
                                 </span>

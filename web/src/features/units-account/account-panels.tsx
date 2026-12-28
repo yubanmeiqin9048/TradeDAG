@@ -393,7 +393,7 @@ export function FeeCard({ rule, onSaved, unitId }: { rule: FeeRule | undefined; 
           aside={
             <div className="flex items-center gap-1.5">
               {!rule && <Badge tone="warn">未配置</Badge>}
-              {dirty && <Badge tone="warn" dot>未保存</Badge>}
+              {dirty && <Badge tone="warn">未保存</Badge>}
             </div>
           }
         />

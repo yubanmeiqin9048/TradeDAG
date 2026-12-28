@@ -364,7 +364,7 @@ export function FormulasPage() {
                         <span className="min-w-0 truncate text-xs font-semibold text-foreground">
                           {draft.name.trim() || "未命名公式"}
                         </span>
-                        <Badge tone="warn" dot className="ml-auto">
+                        <Badge tone="warn" className="ml-auto">
                           未保存
                         </Badge>
                       </div>
@@ -389,7 +389,7 @@ export function FormulasPage() {
                             <span className="min-w-0 truncate text-xs font-medium text-foreground">{d.name}</span>
                             <span className="ml-auto flex flex-none items-center gap-1">
                               {on && detailDirty && (
-                                <Badge tone="warn" dot>
+                                <Badge tone="warn">
                                   已修改
                                 </Badge>
                               )}
@@ -768,17 +768,17 @@ function FormulaDetail({
                     </Tip>
                   )}
                   {isNew && (
-                    <Badge tone="warn" dot>
+                    <Badge tone="warn">
                       未保存
                     </Badge>
                   )}
                   {!isNew && dirty && (
-                    <Badge tone="warn" dot>
+                    <Badge tone="warn">
                       已修改
                     </Badge>
                   )}
                   {validated === snapshot && !commandError && (
-                    <Badge tone="ok" dot>
+                    <Badge tone="ok">
                       校验通过
                     </Badge>
                   )}
@@ -1003,8 +1003,8 @@ function FormulaDetail({
             <div className="flex flex-wrap items-center gap-2.5 px-4 py-2.5">
               <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
                 {validated === snapshot && !commandError ? (
-                  <span className="inline-flex items-center gap-1 text-2xs font-medium text-ok-fg">
-                    <CheckCircle2 className="size-3.5" />
+                  <span className="inline-flex items-center gap-1 text-2xs font-medium text-body">
+                    <CheckCircle2 className="size-3.5 text-muted-foreground" />
                     校验通过，可保存
                   </span>
                 ) : save.error ? (

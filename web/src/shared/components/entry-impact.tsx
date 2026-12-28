@@ -50,13 +50,10 @@ export function EntryImpactSummary({ entries, saved = false }: { entries: EntryI
   return (
     <section
       aria-label={title}
-      className={cn(
-        "flex flex-none flex-wrap items-center gap-x-3.5 gap-y-1.5 border-b px-4 py-2 text-xs",
-        saved ? "border-ok/20 bg-ok/[.06]" : "border-border-soft bg-inset",
-      )}
+      className="flex flex-none flex-wrap items-center gap-x-3.5 gap-y-1.5 border-b border-border-soft bg-inset px-4 py-2 text-xs"
     >
-      <h3 className={cn("flex flex-none items-center gap-1.5 font-semibold", saved ? "text-ok-fg" : "text-foreground")}>
-        <Icon aria-hidden className="size-3.5" />
+      <h3 className="flex flex-none items-center gap-1.5 font-semibold text-foreground">
+        <Icon aria-hidden className={cn("size-3.5", saved ? "text-foreground" : "text-muted-foreground")} />
         {title}
       </h3>
       {entries.length ? (
@@ -199,7 +196,7 @@ export function EntryImpactPopover({
         className={cn(
           "inline-flex h-6 flex-none cursor-pointer items-center gap-1 rounded-md border px-2 text-2xs font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
           isSaved
-            ? "border-ok/30 bg-ok/[.08] text-ok-fg hover:bg-ok/15"
+            ? "border-border-soft bg-inset text-foreground hover:bg-accent"
             : error
               ? "border-border-soft bg-muted text-body hover:bg-accent"
               : hasDelete
@@ -218,17 +215,15 @@ export function EntryImpactPopover({
           <header
             className={cn(
               "flex items-center justify-between gap-2 border-b px-3.5 py-2.5 text-xs",
-              isSaved
-                ? "border-ok/20 bg-ok/[.06]"
-                : hasDelete
-                  ? "border-destructive/20 bg-inset"
-                  : "border-border-soft bg-inset/50",
+              hasDelete
+                ? "border-destructive/20 bg-inset"
+                : "border-border-soft bg-inset/50",
             )}
           >
             <h3
               className={cn(
                 "flex items-center gap-1.5 font-semibold",
-                isSaved ? "text-ok-fg" : hasDelete ? "text-fail-fg" : "text-foreground",
+                hasDelete ? "text-fail-fg" : "text-foreground",
               )}
             >
               <TriggerIcon aria-hidden className="size-3.5" />

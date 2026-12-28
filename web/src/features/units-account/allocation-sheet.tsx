@@ -219,7 +219,7 @@ function AllocationWorkflow({
 
           <div className="rounded-lg border bg-card">
             <div className="flex flex-wrap items-center gap-2 border-b border-border-soft px-4 py-3">
-              <Badge tone={view.status === "confirmed" ? "ok" : "warn"} dot>
+              <Badge tone={view.status === "confirmed" ? "ok" : "warn"}>
                 {view.status === "confirmed" ? "已确认" : "预览 · 待确认"}
               </Badge>
               <CopyableId value={view.allocation_id} prefix="AL-" label="归属编号" />
@@ -511,13 +511,13 @@ function StepPill({ index, label, active, done }: { index: number; label: string
     <span
       className={cn(
         "inline-flex items-center gap-1.5 font-medium",
-        active ? "text-foreground" : done ? "text-ok-fg" : "text-faint",
+        active ? "text-foreground" : done ? "text-body" : "text-faint",
       )}
     >
       <span
         className={cn(
           "grid size-4 place-items-center rounded-full font-mono text-2xs",
-          active ? "bg-primary text-primary-foreground" : done ? "bg-ok/20 text-ok-fg" : "bg-overlay/8 text-faint",
+          active ? "bg-primary text-primary-foreground" : done ? "bg-muted text-body" : "bg-overlay/8 text-faint",
         )}
       >
         {done ? <Check className="size-2.5" /> : index}

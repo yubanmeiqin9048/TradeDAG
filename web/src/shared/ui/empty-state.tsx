@@ -40,7 +40,7 @@ export function EmptyState({
             compact ? "size-8" : "size-11",
             tone === "primary" && "border-border bg-muted text-foreground",
             tone === "warn" && "border-border-soft bg-inset text-body",
-            tone === "ok" && "border-ok/20 bg-ok/8 text-ok-fg",
+            tone === "ok" && "border-border-soft bg-inset text-muted-foreground",
             tone === "mute" && "border-border-soft bg-inset text-faint",
           )}
         >

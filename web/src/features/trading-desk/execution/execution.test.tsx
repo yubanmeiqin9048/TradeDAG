@@ -517,7 +517,7 @@ it("汇总失败不会把分页结果推算成分类总数，刷新失败也不�
   fireEvent.click(screen.getByRole("button", { name: "刷新原单列表" }));
   await waitFor(() => expect(summary).toHaveBeenCalledTimes(2));
   await waitFor(() => expect(screen.getByRole("button", { name: "刷新原单列表" })).not.toBeDisabled());
-  expect(screen.getByRole("button", { name: "刷新原单列表" }).className).not.toContain("text-ok-fg");
+  expect(screen.getByRole("button", { name: "刷新原单列表" })).not.toHaveAttribute("data-feedback", "done");
   summary.mockResolvedValue({ total: 350, tracking: 250, needs_evidence: 50, reconciled: 50,
     possibly_sent: 25, refreshed_at: NOW });
   fireEvent.click(screen.getByRole("button", { name: "重试统计" }));

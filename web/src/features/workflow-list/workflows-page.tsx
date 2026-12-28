@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { allWorkflowsQueryOptions } from "@/shared/api/queries";
 import { api, type Workflow } from "@/shared/api/resources";
+import { refetchAll } from "@/shared/lib/query";
 import { useWorkflowPrefs } from "@/shared/lib/workflow-prefs";
 import { Button } from "@/shared/ui/button";
 import { EmptyState } from "@/shared/ui/empty-state";
@@ -102,9 +103,10 @@ export function WorkflowsPage() {
         <WorkflowListPage
           workflows={all}
           loading={workflows.isPending}
+          refreshing={workflows.isRefetching}
           error={workflows.error}
           initialFilter={statusFilter}
-          onRefresh={() => workflows.refetch()}
+          onRefresh={() => refetchAll(workflows)}
           onChanged={() => void workflows.refetch()}
           onCreate={() => setCreateOpen(true)}
           onRename={setListRenameTarget}

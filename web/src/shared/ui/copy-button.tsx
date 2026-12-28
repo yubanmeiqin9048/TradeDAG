@@ -1,5 +1,5 @@
 /**
- * 原位反馈复制组件：点击后直接在光标处将复制图标切换为绿色对勾并轻高亮，
+ * 原位反馈复制组件：点击后直接在光标处将复制图标切换为对勾并轻高亮，
  * 避免全站复制粘贴 `copyText` 并在右下角弹出远离视线的 Toast。
  */
 import { Check, Copy } from "lucide-react";
@@ -53,16 +53,17 @@ export function CopyableId({
       <button
         type="button"
         aria-label={`复制${label}`}
+        data-copied={copied ? "true" : undefined}
         onClick={(e) => void handleCopy(e)}
         className={cn(
           "inline-flex cursor-pointer select-none items-center gap-1 rounded px-1.5 py-0.5 font-mono text-2xs text-muted-foreground transition-[color,background-color,transform] duration-100 hover:bg-overlay/[.06] hover:text-foreground active:scale-[0.97]",
-          copied && "bg-ok/12 text-ok-fg hover:bg-ok/15 hover:text-ok-fg",
+          copied && "bg-muted text-foreground hover:bg-accent hover:text-foreground",
           className,
         )}
       >
         <span>{shown}</span>
         {copied ? (
-          <Check aria-hidden className="size-2.5 text-ok-fg animate-in zoom-in-75 duration-150" />
+          <Check aria-hidden className="size-2.5 text-foreground animate-in zoom-in-75 duration-150" />
         ) : (
           <Copy aria-hidden className="size-2.5 opacity-65" />
         )}

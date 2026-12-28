@@ -86,22 +86,22 @@ export function RefreshButton({
       disabled={disabled || isSpinning}
       aria-label={label ? ariaLabel : resolvedAriaLabel}
       aria-busy={isSpinning || undefined}
+      data-feedback={phase}
       onClick={() => void handleClick()}
       className={cn(
-        !label && "border-transparent hover:border-border",
-        phase === "done" && "border-ok/35 bg-ok/10 text-ok-fg hover:border-ok/40 hover:text-ok-fg",
+        phase === "done" && "text-foreground hover:text-foreground",
         phase === "error" && "animate-shake border-border-soft bg-muted text-body",
         className,
       )}
     >
       {phase === "done" ? (
-        <Check aria-hidden className="text-ok-fg animate-in zoom-in-75 duration-150" />
+        <Check aria-hidden className="text-foreground animate-in zoom-in-75 duration-150" />
       ) : phase === "error" ? (
         <AlertTriangle aria-hidden className="text-body" />
       ) : (
         <RefreshCw aria-hidden className={cn(isSpinning && "animate-spin text-info")} />
       )}
-      {label && <span>{phase === "done" ? "已刷新" : isSpinning ? "刷新中…" : label}</span>}
+      {label && <span>{label}</span>}
     </Button>
   );
 
