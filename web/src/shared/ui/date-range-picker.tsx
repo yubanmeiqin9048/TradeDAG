@@ -260,6 +260,18 @@ export function DateRangePicker<K extends string = string>({
   const [pendingStart, setPendingStart] = useState<string | null>(null);
   const [hoverDate, setHoverDate] = useState<string | null>(null);
   const anchorRef = useRef<HTMLDivElement>(null);
+  // 弹层关闭时 Base UI 会把焦点归还输入框；抑制这次程序化聚焦以免触发 onFocus 立即重开。
+  const suppressFocusOpenRef = useRef(false);
+  const closePopover = () => {
+    suppressFocusOpenRef.current = true;
+    setOpen(false);
+    requestAnimationFrame(() => {
+      suppressFocusOpenRef.current = false;
+    });
+  };
+  const openFromInputFocus = () => {
+    if (!suppressFocusOpenRef.current) setOpen(true);
+  };
 
   const today = useMemo(() => currentBeijingYmd(), []);
   const monthCount = compact ? 1 : 2;
@@ -315,14 +327,14 @@ export function DateRangePicker<K extends string = string>({
     onRangeChange(nextStart, nextEnd);
     setPendingStart(null);
     setHoverDate(null);
-    setOpen(false);
+    closePopover();
   };
 
   const handlePresetClick = (key: K) => {
     onSelectPreset?.(key);
     setPendingStart(null);
     setHoverDate(null);
-    setOpen(false);
+    closePopover();
   };
 
   const activePresetLabel = presets?.find((p) => p.key === activePreset)?.label;
@@ -366,7 +378,8 @@ export function DateRangePicker<K extends string = string>({
             const target = details.event?.target as Node | null;
             if (target && anchorRef.current?.contains(target)) return;
           }
-          setOpen(next);
+          if (next) setOpen(true);
+          else closePopover();
         }}
       >
         <div
@@ -394,7 +407,7 @@ export function DateRangePicker<K extends string = string>({
             value={startDate}
             placeholder="YYYY-MM-DD"
             maxLength={10}
-            onFocus={() => setOpen(true)}
+            onFocus={openFromInputFocus}
             onClick={() => setOpen(true)}
             onChange={(e) => onStartDateChange(e.target.value)}
             onBlur={(e) => {
@@ -402,7 +415,7 @@ export function DateRangePicker<K extends string = string>({
               if (normalized && normalized !== startDate) onStartDateChange(normalized);
             }}
             onKeyDown={(e) => {
-              if (e.key === "Escape") setOpen(false);
+              if (e.key === "Escape") closePopover();
             }}
             className="min-w-0 flex-1 bg-transparent text-center font-mono text-xs text-foreground tabular-nums placeholder:text-faint focus:outline-none"
           />
@@ -416,7 +429,7 @@ export function DateRangePicker<K extends string = string>({
             value={endDate}
             placeholder="YYYY-MM-DD"
             maxLength={10}
-            onFocus={() => setOpen(true)}
+            onFocus={openFromInputFocus}
             onClick={() => setOpen(true)}
             onChange={(e) => onEndDateChange(e.target.value)}
             onBlur={(e) => {
@@ -424,7 +437,7 @@ export function DateRangePicker<K extends string = string>({
               if (normalized && normalized !== endDate) onEndDateChange(normalized);
             }}
             onKeyDown={(e) => {
-              if (e.key === "Escape") setOpen(false);
+              if (e.key === "Escape") closePopover();
             }}
             className="min-w-0 flex-1 bg-transparent text-center font-mono text-xs text-foreground tabular-nums placeholder:text-faint focus:outline-none"
           />
@@ -450,6 +463,7 @@ export function DateRangePicker<K extends string = string>({
           align="start"
           sideOffset={6}
           initialFocus={false}
+          finalFocus={false}
           className="w-auto p-0"
         >
           <div className={cn("flex", compact ? "flex-col" : "flex-col sm:flex-row")}>
@@ -610,6 +624,18 @@ export function DatePicker({
 }: DatePickerProps) {
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLDivElement>(null);
+  // 弹层关闭时 Base UI 会把焦点归还输入框；抑制这次程序化聚焦以免触发 onFocus 立即重开。
+  const suppressFocusOpenRef = useRef(false);
+  const closePopover = () => {
+    suppressFocusOpenRef.current = true;
+    setOpen(false);
+    requestAnimationFrame(() => {
+      suppressFocusOpenRef.current = false;
+    });
+  };
+  const openFromInputFocus = () => {
+    if (!suppressFocusOpenRef.current) setOpen(true);
+  };
   const today = useMemo(() => currentBeijingYmd(), []);
 
   const [viewMonth, setViewMonth] = useState<{ year: number; month: number }>(() => {
@@ -634,7 +660,8 @@ export function DatePicker({
           const target = details.event?.target as Node | null;
           if (target && anchorRef.current?.contains(target)) return;
         }
-        setOpen(next);
+        if (next) setOpen(true);
+        else closePopover();
       }}
     >
       <div
@@ -651,7 +678,7 @@ export function DatePicker({
           value={value}
           placeholder={placeholder}
           maxLength={10}
-          onFocus={() => setOpen(true)}
+          onFocus={openFromInputFocus}
           onClick={() => setOpen(true)}
           onChange={(e) => onChange(e.target.value)}
           onBlur={(e) => {
@@ -659,7 +686,7 @@ export function DatePicker({
             if (normalized && normalized !== value) onChange(normalized);
           }}
           onKeyDown={(e) => {
-            if (e.key === "Escape") setOpen(false);
+            if (e.key === "Escape") closePopover();
           }}
           className="min-w-0 flex-1 bg-transparent font-mono text-xs text-foreground tabular-nums placeholder:text-faint focus:outline-none"
         />
@@ -737,7 +764,7 @@ export function DatePicker({
               rangeEnd={validValue}
               onPickDay={(ymd) => {
                 onChange(ymd);
-                setOpen(false);
+                closePopover();
               }}
               onHoverDay={() => {}}
             />
@@ -750,7 +777,7 @@ export function DatePicker({
                 type="button"
                 onClick={() => {
                   onChange(today);
-                  setOpen(false);
+                  closePopover();
                 }}
                 className="cursor-pointer font-medium text-info-fg hover:underline"
               >

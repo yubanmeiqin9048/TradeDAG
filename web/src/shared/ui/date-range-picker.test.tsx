@@ -224,3 +224,43 @@ it("TimePicker 支持常用交易时刻一键点选、时分秒三列选择及�
   fireEvent.blur(input);
   expect(input).toHaveValue("09:35:00");
 });
+
+it("输入框聚焦打开弹层后点击确定、快捷时刻、日期或外部区域均能关闭且不重新弹出", async () => {
+  const user = userEvent.setup();
+  function Harness() {
+    const [time, setTime] = useState("09:30:00");
+    const [date, setDate] = useState("2026-10-10");
+    return (
+      <div>
+        <TimePicker ariaLabel="时间" value={time} onChange={setTime} />
+        <DatePicker ariaLabel="日期" value={date} onChange={setDate} maxDate="2026-10-31" />
+        <button type="button">外部按钮</button>
+      </div>
+    );
+  }
+  render(<Harness />);
+
+  const timeInput = screen.getByLabelText("时间");
+  await user.click(timeInput);
+  await user.click(await screen.findByRole("button", { name: "确定" }));
+  expect(screen.queryByRole("button", { name: "确定" })).not.toBeInTheDocument();
+
+  await user.click(timeInput);
+  await user.click(await screen.findByRole("button", { name: "14:50" }));
+  expect(screen.queryByRole("button", { name: "确定" })).not.toBeInTheDocument();
+  expect(timeInput).toHaveValue("14:50:00");
+
+  await user.click(timeInput);
+  await user.click(screen.getByRole("button", { name: "外部按钮" }));
+  expect(screen.queryByRole("button", { name: "确定" })).not.toBeInTheDocument();
+
+  const dateInput = screen.getByLabelText("日期");
+  await user.click(dateInput);
+  await user.click(await screen.findByRole("button", { name: "2026-10-16" }));
+  expect(screen.queryByRole("button", { name: "2026-10-16" })).not.toBeInTheDocument();
+  expect(dateInput).toHaveValue("2026-10-16");
+
+  await user.click(dateInput);
+  await user.click(screen.getByRole("button", { name: "外部按钮" }));
+  expect(screen.queryByRole("button", { name: "2026-10-16" })).not.toBeInTheDocument();
+});

@@ -121,6 +121,18 @@ export function TimePicker({
 }: TimePickerProps) {
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLDivElement>(null);
+  // 弹层关闭时 Base UI 会把焦点归还输入框；抑制这次程序化聚焦以免触发 onFocus 立即重开。
+  const suppressFocusOpenRef = useRef(false);
+  const closePopover = () => {
+    suppressFocusOpenRef.current = true;
+    setOpen(false);
+    requestAnimationFrame(() => {
+      suppressFocusOpenRef.current = false;
+    });
+  };
+  const openFromInputFocus = () => {
+    if (!suppressFocusOpenRef.current) setOpen(true);
+  };
 
   const parsed = useMemo(() => parseHms(value) ?? { h: "09", m: "30", s: "00" }, [value]);
 
@@ -137,7 +149,8 @@ export function TimePicker({
           const target = details.event?.target as Node | null;
           if (target && anchorRef.current?.contains(target)) return;
         }
-        setOpen(next);
+        if (next) setOpen(true);
+        else closePopover();
       }}
     >
       <div
@@ -154,7 +167,7 @@ export function TimePicker({
           value={value}
           placeholder={placeholder}
           maxLength={8}
-          onFocus={() => setOpen(true)}
+          onFocus={openFromInputFocus}
           onClick={() => setOpen(true)}
           onChange={(e) => onChange(e.target.value)}
           onBlur={(e) => {
@@ -165,9 +178,9 @@ export function TimePicker({
             if (e.key === "Enter") {
               const normalized = normalizeTypedTime(value);
               if (normalized && normalized !== value) onChange(normalized);
-              setOpen(false);
+              closePopover();
             } else if (e.key === "Escape") {
-              setOpen(false);
+              closePopover();
             }
           }}
           className="min-w-0 flex-1 bg-transparent font-mono text-xs text-foreground tabular-nums placeholder:text-faint focus:outline-none"
@@ -189,6 +202,7 @@ export function TimePicker({
         align="start"
         sideOffset={6}
         initialFocus={false}
+        finalFocus={false}
         className="w-auto p-0"
       >
         <div className="flex flex-col">
@@ -204,7 +218,7 @@ export function TimePicker({
                     aria-pressed={active}
                     onClick={() => {
                       onChange(preset.value);
-                      setOpen(false);
+                      closePopover();
                     }}
                     className={cn(
                       "h-6 cursor-pointer rounded border px-1.5 font-mono text-[11px] tabular-nums transition-colors",
@@ -252,7 +266,7 @@ export function TimePicker({
               type="button"
               onClick={() => {
                 onChange(`${parsed.h}:${parsed.m}:${parsed.s}`);
-                setOpen(false);
+                closePopover();
               }}
               className="cursor-pointer rounded bg-primary px-2 py-0.5 font-medium text-primary-foreground transition-colors hover:bg-primary-hover"
             >
