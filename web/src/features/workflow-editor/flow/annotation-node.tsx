@@ -70,9 +70,10 @@ export const AnnotationNode = memo(function AnnotationNode({
   const latestRef = useRef({ annotation, minWidth, minHeight, onUpdate });
   latestRef.current = { annotation, minWidth, minHeight, onUpdate };
 
-  const [editingGroup, setEditingGroup] = useState(false);
+  const [editingField, setEditingField] = useState<"title" | "body" | null>(null);
+  const editing = editingField !== null;
   useEffect(() => {
-    if (!selected || !editable) setEditingGroup(false);
+    if (!selected || !editable) setEditingField(null);
   }, [selected, editable]);
 
   // Keep callback identity stable so NodeResizeControl does not tear down the active drag handler mid-resize.
@@ -118,23 +119,19 @@ export const AnnotationNode = memo(function AnnotationNode({
                 <span className={cn("size-2.5 rounded-full", swatch.dot)} />
               </button>
             ))}
-            {isGroup && (
-              <>
-                <span aria-hidden className="mx-0.5 h-3.5 w-px bg-border-soft" />
-                <button
-                  type="button"
-                  title="编辑分组标题与说明"
-                  aria-label="编辑分组标题"
-                  onClick={() => setEditingGroup((prev) => !prev)}
-                  className={cn(
-                    "grid size-5 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
-                    editingGroup && "bg-accent text-foreground ring-1 ring-info",
-                  )}
-                >
-                  <Pencil className="size-3" />
-                </button>
-              </>
-            )}
+            <span aria-hidden className="mx-0.5 h-3.5 w-px bg-border-soft" />
+            <button
+              type="button"
+              title={isGroup ? "编辑分组标题与说明" : "编辑便签内容"}
+              aria-label={isGroup ? "编辑分组标题" : "编辑便签"}
+              onClick={() => setEditingField((prev) => (prev ? null : isGroup ? "title" : "body"))}
+              className={cn(
+                "grid size-5 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
+                editing && "bg-accent text-foreground ring-1 ring-info",
+              )}
+            >
+              <Pencil className="size-3" />
+            </button>
             <span aria-hidden className="mx-0.5 h-3.5 w-px bg-border-soft" />
             <button
               type="button"
@@ -169,37 +166,37 @@ export const AnnotationNode = memo(function AnnotationNode({
 
           <div
             data-group-header={annotation.annotation_id}
-            title={editable && !editingGroup ? "拖动移动分组与框内节点（按住 Alt 仅移框），双击编辑标题" : undefined}
+            title={editable && !editing ? "拖动移动分组与框内节点（按住 Alt 仅移框），双击编辑标题" : undefined}
             onDoubleClick={(e) => {
               if (!editable) return;
               e.stopPropagation();
-              setEditingGroup(true);
+              setEditingField("title");
             }}
             onBlur={(e) => {
-              if (!editingGroup) return;
+              if (!editing) return;
               if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                setEditingGroup(false);
+                setEditingField(null);
               }
             }}
             className={cn(
               "group/grp-hdr pointer-events-auto flex flex-col gap-0.5 rounded-t-[13px] border-b border-dashed px-3 py-1.5 select-none",
-              editable && !editingGroup && "tradedag-group-drag-handle cursor-grab active:cursor-grabbing",
+              editable && !editing && "tradedag-group-drag-handle cursor-grab active:cursor-grabbing",
               palette.groupHeader,
             )}
           >
             <div className="flex items-center gap-1.5">
               <BoxSelect aria-hidden className="size-3.5 flex-none text-muted-foreground" />
-              {editable && editingGroup ? (
+              {editable && editing ? (
                 <input
                   type="text"
-                  autoFocus
+                  autoFocus={editingField === "title"}
                   aria-label="分组标题"
                   value={annotation.title ?? ""}
                   placeholder="分组名称"
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === "Escape") {
                       e.stopPropagation();
-                      setEditingGroup(false);
+                      setEditingField(null);
                     }
                   }}
                   onChange={(e) =>
@@ -226,16 +223,17 @@ export const AnnotationNode = memo(function AnnotationNode({
                 </>
               )}
             </div>
-            {editable && editingGroup ? (
+            {editable && editing ? (
               <input
                 type="text"
+                autoFocus={editingField === "body"}
                 aria-label="分组说明"
                 value={annotation.body ?? ""}
                 placeholder="添加分组说明…"
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === "Escape") {
                     e.stopPropagation();
-                    setEditingGroup(false);
+                    setEditingField(null);
                   }
                 }}
                 onChange={(e) =>
@@ -253,46 +251,94 @@ export const AnnotationNode = memo(function AnnotationNode({
       ) : (
         <div
           data-canvas-annotation={annotation.annotation_id}
+          title={editable && !editing ? "拖动移动便签，双击编辑内容" : undefined}
+          onDoubleClick={(e) => {
+            if (!editable || editing) return;
+            e.stopPropagation();
+            const hitTitle = Boolean((e.target as Element | null)?.closest("[data-note-title]"));
+            setEditingField(hitTitle ? "title" : "body");
+          }}
+          onBlur={(e) => {
+            if (!editing) return;
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setEditingField(null);
+            }
+          }}
           className={cn(
-            "flex h-full w-full flex-col rounded-xl border p-2.5 shadow-node transition-shadow",
+            "group/note flex h-full w-full flex-col rounded-xl border p-2.5 shadow-node transition-shadow",
             palette.noteSurface,
+            editable && !editing && "cursor-grab select-none active:cursor-grabbing",
             selected && "ring-2 ring-info/35 shadow-node-hover",
           )}
         >
-          <div className="flex items-center gap-1.5 border-b border-border-soft/70 pb-1.5">
+          <div
+            data-note-title
+            className="flex items-center gap-1.5 border-b border-border-soft/70 pb-1.5"
+          >
             <StickyNote aria-hidden className="size-3.5 flex-none text-muted-foreground" />
-            {editable ? (
+            {editable && editing ? (
               <input
                 type="text"
+                autoFocus={editingField === "title"}
                 aria-label="便签标题"
                 value={annotation.title ?? ""}
                 placeholder="便签标题"
+                onKeyDown={(e) => {
+                  if (e.key === "Escape" || e.key === "Enter") {
+                    e.stopPropagation();
+                    setEditingField(null);
+                  }
+                }}
                 onChange={(e) =>
                   onUpdate?.(annotation.annotation_id, { title: e.target.value })
                 }
-                className="nodrag nopan min-w-0 flex-1 rounded bg-transparent px-1 py-0.5 text-xs font-semibold text-foreground placeholder:text-faint focus:bg-card focus:ring-1 focus:ring-ring focus:outline-none"
+                className="nodrag nopan nowheel min-w-0 flex-1 rounded bg-card px-1.5 py-0.5 text-xs font-semibold text-foreground ring-1 ring-border placeholder:text-faint focus:ring-ring focus:outline-none"
               />
             ) : (
-              <span className="truncate text-xs font-semibold text-foreground">
-                {annotation.title || "便签"}
-              </span>
+              <>
+                <span
+                  className={cn(
+                    "min-w-0 flex-1 truncate text-xs font-semibold",
+                    annotation.title ? "text-foreground" : "text-faint",
+                  )}
+                >
+                  {annotation.title || "便签"}
+                </span>
+                {editable && (
+                  <GripHorizontal
+                    aria-hidden
+                    className="size-3.5 flex-none text-faint opacity-0 transition-opacity group-hover/note:opacity-80"
+                  />
+                )}
+              </>
             )}
           </div>
-          {editable ? (
+          {editable && editing ? (
             <textarea
+              autoFocus={editingField === "body"}
               aria-label="便签内容"
               value={annotation.body ?? ""}
               placeholder="记录策略意图、参数理由或风控提醒…"
+              onKeyDown={(e) => {
+                if (e.key === "Escape" || ((e.ctrlKey || e.metaKey) && e.key === "Enter")) {
+                  e.stopPropagation();
+                  setEditingField(null);
+                }
+              }}
               onChange={(e) =>
                 onUpdate?.(annotation.annotation_id, { body: e.target.value })
               }
-              className="nodrag nopan mt-1.5 min-h-0 flex-1 resize-none rounded bg-transparent px-1 py-0.5 text-[11.5px] leading-relaxed text-body placeholder:text-faint focus:bg-card focus:ring-1 focus:ring-ring focus:outline-none"
+              className="nodrag nopan nowheel mt-1.5 min-h-0 flex-1 resize-none rounded bg-card px-1.5 py-1 text-[11.5px] leading-relaxed text-body ring-1 ring-border placeholder:text-faint focus:ring-ring focus:outline-none"
             />
-          ) : (
-            <p className="mt-1.5 flex-1 overflow-auto whitespace-pre-wrap text-[11.5px] leading-relaxed text-body">
+          ) : annotation.body ? (
+            <p className="mt-1.5 min-h-0 flex-1 overflow-hidden whitespace-pre-wrap text-[11.5px] leading-relaxed text-body">
               {annotation.body}
             </p>
-          )}
+          ) : editable ? (
+            <p className="mt-1.5 flex-1 text-[11.5px] leading-relaxed text-faint">
+              双击编辑便签内容…
+            </p>
+          ) : null}
         </div>
       )}
 

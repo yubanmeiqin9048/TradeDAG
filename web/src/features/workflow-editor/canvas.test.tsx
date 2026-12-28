@@ -122,7 +122,7 @@ it("宽节点卡片渲染微凹数据井、低眩光类目语义图标、外框�
   expect(screen.getByText("强势筛选")).toBeInTheDocument();
   expect(screen.getByTestId("custom-top-left")).toBeInTheDocument();
   expect(screen.getByText("早盘竞价区")).toBeInTheDocument();
-  expect(screen.getByDisplayValue("风控备忘")).toBeInTheDocument();
+  expect(screen.getByText("风控备忘")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "添加分流规则" })).toBeInTheDocument();
 
   expect(container.querySelector('[data-canvas-node="t1"] .bg-node-trigger-bg')).not.toBeNull();
@@ -140,6 +140,12 @@ it("宽节点卡片渲染微凹数据井、低眩光类目语义图标、外框�
 
   fireEvent.doubleClick(groupHeader);
   expect(screen.getByDisplayValue("早盘竞价区")).toBeInTheDocument();
+
+  const noteCard = container.querySelector('[data-canvas-annotation="note-1"]') as HTMLElement;
+  expect(noteCard).toHaveClass("cursor-grab");
+  fireEvent.doubleClick(noteCard);
+  expect(screen.getByDisplayValue("风控备忘")).toBeInTheDocument();
+  expect(screen.getByDisplayValue("单票仓位上限 20%")).toBeInTheDocument();
 
   const routePortHandle = container.querySelector(
     '[data-port-node="r1"][data-port-id="rule-1"]',

@@ -202,7 +202,7 @@ it("节点面板支持搜索、键盘导航、/ 快捷键与分组/便签注释�
   fireEvent.change(searchInput, { target: { value: "便签" } });
   fireEvent.keyDown(searchInput, { key: "Enter" });
   expect(screen.queryByRole("dialog", { name: "节点面板" })).not.toBeInTheDocument();
-  expect(screen.getByDisplayValue("便签")).toBeInTheDocument();
+  expect(screen.getByText("便签")).toBeInTheDocument();
 
   // 再通过按钮添加分组框并保存，验证 annotations 写入修订
   const palette2 = await openNodePalette(user);
