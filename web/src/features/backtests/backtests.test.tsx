@@ -204,6 +204,8 @@ function makeReportSummary(overrides?: Partial<BacktestReportSummary>): Backtest
     max_drawdown: null,
     sharpe_ratio: null,
     excess_return: null,
+    planning_skip_count: 0,
+    incomputable_node_count: 0,
     ...overrides,
   };
 }
@@ -876,6 +878,10 @@ function makeReportDetailFixture(benchmarkOverride?: "SZ399006"): BacktestReport
         },
       ],
       dividend_tax_note: "现金分红按税前全额计入回测单元可用现金，不模拟持股期限差异化红利税",
+      planning_skip_count: 0,
+      planning_skip_reasons: [],
+      incomputable_node_count: 0,
+      data_issue_reasons: [],
     },
     portfolio: portfolioScope,
     units: [liveUnitScope],
@@ -1208,4 +1214,146 @@ it("报告分栏账本支持委托、成交、除权派息与每日持仓切换�
   });
   expect(await within(ledgersRegion).findByText("12.40")).toBeInTheDocument();
   expect(within(ledgersRegion).queryByText("3.850")).not.toBeInTheDocument();
+});
+
+it("报告详情页在存在规划跳过或不可计算节点时醒目展示汇总计数与原因列表", async () => {
+  mockBaseShell();
+  const base = makeReportDetailFixture();
+  const detail: BacktestReportDetail = {
+    ...base,
+    assumptions: {
+      ...base.assumptions!,
+      planning_skip_count: 17,
+      planning_skip_reasons: [
+        { reason: "无可卖持仓", count: 12 },
+        { reason: "涨跌停价格缺失", count: 5 },
+      ],
+      incomputable_node_count: 9,
+      data_issue_reasons: [
+        { reason: "missing_input: 成交额缺失", count: 6 },
+        { reason: "timeout: 来源等待超时", count: 3 },
+      ],
+    },
+  };
+  vi.spyOn(api, "getBacktestReport").mockResolvedValue(detail);
+  vi.spyOn(api, "listBacktestOrders").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "listBacktestFills").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "listBacktestDividends").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "listBacktestPositions").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+
+  window.history.replaceState(null, "", "#/backtests/bt-detail-diag");
+  renderApp();
+
+  const warnBanner = await screen.findByRole("region", { name: "假设与数据质量警示" });
+  expect(within(warnBanner).getByText("规划跳过 17 次")).toBeInTheDocument();
+  expect(within(warnBanner).getByText("不可计算/异常节点 9 次")).toBeInTheDocument();
+
+  const alert = within(warnBanner).getByRole("alert");
+  expect(within(alert).getByText(/规划跳过原因（共 17 次）/)).toBeInTheDocument();
+  const skipList = within(alert).getByRole("list", { name: "规划跳过原因列表" });
+  expect(within(skipList).getByText("无可卖持仓")).toBeInTheDocument();
+  expect(within(skipList).getByText("×12")).toBeInTheDocument();
+  expect(within(skipList).getByText("涨跌停价格缺失")).toBeInTheDocument();
+  expect(within(skipList).getByText("×5")).toBeInTheDocument();
+
+  expect(within(alert).getByText(/不可计算\/异常节点原因（共 9 次）/)).toBeInTheDocument();
+  const issueList = within(alert).getByRole("list", { name: "数据异常原因列表" });
+  expect(within(issueList).getByText("missing_input: 成交额缺失")).toBeInTheDocument();
+  expect(within(issueList).getByText("×6")).toBeInTheDocument();
+  expect(within(issueList).getByText("timeout: 来源等待超时")).toBeInTheDocument();
+  expect(within(issueList).getByText("×3")).toBeInTheDocument();
+});
+
+it("报告详情页在诊断计数为 0 或旧报告缺省字段时安全渲染且不误报", async () => {
+  mockBaseShell();
+  const base = makeReportDetailFixture();
+  const {
+    planning_skip_count: _psc,
+    planning_skip_reasons: _psr,
+    incomputable_node_count: _inc,
+    data_issue_reasons: _dir,
+    ...legacyAssumptions
+  } = base.assumptions!;
+  vi.spyOn(api, "getBacktestReport")
+    .mockResolvedValueOnce(base)
+    .mockResolvedValueOnce({
+      ...base,
+      summary: { ...base.summary, report_id: "bt-detail-legacy", name: "旧格式历史报告" },
+      assumptions: legacyAssumptions as unknown as NonNullable<BacktestReportDetail["assumptions"]>,
+    });
+  vi.spyOn(api, "listBacktestOrders").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "listBacktestFills").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "listBacktestDividends").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "listBacktestPositions").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+
+  window.history.replaceState(null, "", "#/backtests/bt-detail-zero");
+  renderApp();
+
+  const zeroBanner = await screen.findByRole("region", { name: "假设与数据质量警示" });
+  expect(within(zeroBanner).queryByText(/规划跳过/)).not.toBeInTheDocument();
+  expect(within(zeroBanner).queryByText(/不可计算\/异常节点/)).not.toBeInTheDocument();
+  expect(within(zeroBanner).queryByRole("alert")).not.toBeInTheDocument();
+
+  cleanup();
+  window.history.replaceState(null, "", "#/backtests/bt-detail-legacy");
+  renderApp();
+
+  expect(await screen.findByText("旧格式历史报告")).toBeInTheDocument();
+  const legacyBanner = screen.getByRole("region", { name: "假设与数据质量警示" });
+  expect(within(legacyBanner).queryByText(/规划跳过/)).not.toBeInTheDocument();
+  expect(within(legacyBanner).queryByText(/不可计算\/异常节点/)).not.toBeInTheDocument();
+  expect(within(legacyBanner).queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("报告列表页仅对存在跳过或不可计算节点的报告展示轻量警示徽标，为 0 或缺省字段时不误报", async () => {
+  mockBaseShell();
+  const flaggedReport = makeReportSummary({
+    report_id: "bt-flag-1",
+    name: "存在异常的回测",
+    status: "completed",
+    ended_at: NOW,
+    planning_skip_count: 8,
+    incomputable_node_count: 4,
+  });
+  const cleanReport = makeReportSummary({
+    report_id: "bt-clean-1",
+    name: "零异常回测",
+    status: "completed",
+    ended_at: NOW,
+    planning_skip_count: 0,
+    incomputable_node_count: 0,
+  });
+  const {
+    planning_skip_count: _psc,
+    incomputable_node_count: _inc,
+    ...legacyFields
+  } = makeReportSummary({
+    report_id: "bt-legacy-1",
+    name: "旧版无诊断字段回测",
+    status: "completed",
+    ended_at: NOW,
+  });
+  const legacyReport = legacyFields as unknown as BacktestReportSummary;
+
+  vi.spyOn(api, "listBacktests").mockResolvedValue({
+    items: [flaggedReport, cleanReport, legacyReport],
+    total: 3,
+    refreshed_at: NOW,
+  });
+
+  window.history.replaceState(null, "", "#/backtests");
+  renderApp();
+
+  const flaggedLink = await screen.findByRole("link", { name: "存在异常的回测" });
+  const flaggedRow = flaggedLink.closest("tr")!;
+  expect(within(flaggedRow).getByText("规划跳过 8")).toBeInTheDocument();
+  expect(within(flaggedRow).getByText("异常节点 4")).toBeInTheDocument();
+
+  const cleanRow = screen.getByRole("link", { name: "零异常回测" }).closest("tr")!;
+  expect(within(cleanRow).queryByText(/规划跳过/)).not.toBeInTheDocument();
+  expect(within(cleanRow).queryByText(/异常节点/)).not.toBeInTheDocument();
+
+  const legacyRow = screen.getByRole("link", { name: "旧版无诊断字段回测" }).closest("tr")!;
+  expect(within(legacyRow).queryByText(/规划跳过/)).not.toBeInTheDocument();
+  expect(within(legacyRow).queryByText(/异常节点/)).not.toBeInTheDocument();
 });

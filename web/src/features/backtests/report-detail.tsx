@@ -121,15 +121,40 @@ export function BacktestAssumptionsBanner({
   assumptions: BacktestAssumptionsSummary;
 }) {
   const { approximations: approx } = assumptions;
+  const planningSkipCount = assumptions.planning_skip_count ?? 0;
+  const planningSkipReasons = assumptions.planning_skip_reasons ?? [];
+  const incomputableNodeCount = assumptions.incomputable_node_count ?? 0;
+  const dataIssueReasons = assumptions.data_issue_reasons ?? [];
+  const hasPlanningSkips = planningSkipCount > 0 || planningSkipReasons.length > 0;
+  const hasDataIssues = incomputableNodeCount > 0 || dataIssueReasons.length > 0;
+  const hasDiagnostics = hasPlanningSkips || hasDataIssues;
 
   return (
     <section
       aria-label="假设与数据质量警示"
-      className="space-y-2.5 rounded-xl border border-warn-border bg-warn-surface/50 px-4 py-3 text-xs"
+      className={cn(
+        "space-y-2.5 rounded-xl border px-4 py-3 text-xs",
+        hasDataIssues
+          ? "border-fail-border bg-fail-surface/40"
+          : "border-warn-border bg-warn-surface/50",
+      )}
     >
       <div className="flex flex-wrap items-center gap-2">
-        <AlertTriangle aria-hidden className="size-3.5 flex-none text-warn-fg" />
+        <AlertTriangle
+          aria-hidden
+          className={cn("size-3.5 flex-none", hasDataIssues ? "text-fail-fg" : "text-warn-fg")}
+        />
         <span className="font-semibold text-foreground">回测假设与数据说明</span>
+        {planningSkipCount > 0 && (
+          <Badge tone="warn" className="font-mono tabular-nums">
+            规划跳过 {planningSkipCount} 次
+          </Badge>
+        )}
+        {incomputableNodeCount > 0 && (
+          <Badge tone="fail" className="font-mono tabular-nums">
+            不可计算/异常节点 {incomputableNodeCount} 次
+          </Badge>
+        )}
         {approx.book_pricing && (
           <Badge tone="warn" className="font-mono tabular-nums">
             盘口档位定价近似
@@ -155,6 +180,76 @@ export function BacktestAssumptionsBanner({
           <Badge tone="mute">未开启任何历史近似开关</Badge>
         )}
       </div>
+
+      {hasDiagnostics && (
+        <Banner
+          tone={hasDataIssues ? "fail" : "warn"}
+          variant="inline"
+          role="alert"
+          className={cn(
+            "items-start",
+            hasDataIssues
+              ? "border-fail-border bg-fail-surface/70"
+              : "border-warn-border bg-warn-surface/70",
+          )}
+        >
+          <div className="space-y-2">
+            <p className="font-medium text-foreground">
+              检测到执行跳过或节点数据异常，请核查以下原因后再评估回测结果。
+            </p>
+            {hasPlanningSkips && (
+              <div className="space-y-1">
+                <div className="font-medium text-warn-fg">
+                  规划跳过原因（共 {planningSkipCount} 次）
+                </div>
+                {planningSkipReasons.length > 0 && (
+                  <ul
+                    aria-label="规划跳过原因列表"
+                    className="space-y-0.5 text-2xs text-body"
+                  >
+                    {planningSkipReasons.map((item) => (
+                      <li
+                        key={item.reason}
+                        className="flex items-baseline justify-between gap-3"
+                      >
+                        <span className="min-w-0 break-words">{item.reason}</span>
+                        <span className="shrink-0 font-mono text-warn-fg tabular-nums">
+                          ×{item.count}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+            {hasDataIssues && (
+              <div className="space-y-1">
+                <div className="font-medium text-fail-fg">
+                  不可计算/异常节点原因（共 {incomputableNodeCount} 次）
+                </div>
+                {dataIssueReasons.length > 0 && (
+                  <ul
+                    aria-label="数据异常原因列表"
+                    className="space-y-0.5 text-2xs text-body"
+                  >
+                    {dataIssueReasons.map((item) => (
+                      <li
+                        key={item.reason}
+                        className="flex items-baseline justify-between gap-3"
+                      >
+                        <span className="min-w-0 break-words">{item.reason}</span>
+                        <span className="shrink-0 font-mono text-fail-fg tabular-nums">
+                          ×{item.count}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </div>
+        </Banner>
+      )}
 
       <ul className="space-y-1 text-2xs text-body">
         {assumptions.coalesced_triggers.length > 0 && (

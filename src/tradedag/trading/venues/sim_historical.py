@@ -141,8 +141,10 @@ def _resolve_continuous_fill_price(
     tick: Decimal,
     config: BacktestMatchingConfig,
 ) -> tuple[Decimal | None, str | None]:
+    effective_upper = upper_limit if (upper_limit is not None and upper_limit >= bar.low) else None
+    effective_lower = lower_limit if (lower_limit is not None and lower_limit <= bar.high) else None
     if side == "buy":
-        if upper_limit is not None and bar.low == bar.high == upper_limit:
+        if effective_upper is not None and bar.low == bar.high == effective_upper:
             return None, "一字涨停封板，买单无法成交"
         if bar.low > limit_price:
             return None, "分钟最低价高于买入限价，未触价成交"
@@ -152,15 +154,15 @@ def _resolve_continuous_fill_price(
             fill_price = min(limit_price, quantized)
         else:
             fill_price = limit_price
-        if upper_limit is not None:
-            fill_price = min(fill_price, upper_limit)
-        if lower_limit is not None:
-            fill_price = max(fill_price, lower_limit)
+        if effective_upper is not None:
+            fill_price = min(fill_price, effective_upper)
+        if effective_lower is not None:
+            fill_price = max(fill_price, effective_lower)
         if fill_price > limit_price:
             return None, "买入限价低于当日有效成交下限，未成交"
         return fill_price, None
 
-    if lower_limit is not None and bar.low == bar.high == lower_limit:
+    if effective_lower is not None and bar.low == bar.high == effective_lower:
         return None, "一字跌停封板，卖单无法成交"
     if bar.high < limit_price:
         return None, "分钟最高价低于卖出限价，未触价成交"
@@ -170,10 +172,10 @@ def _resolve_continuous_fill_price(
         fill_price = max(limit_price, quantized)
     else:
         fill_price = limit_price
-    if lower_limit is not None:
-        fill_price = max(fill_price, lower_limit)
-    if upper_limit is not None:
-        fill_price = min(fill_price, upper_limit)
+    if effective_lower is not None:
+        fill_price = max(fill_price, effective_lower)
+    if effective_upper is not None:
+        fill_price = min(fill_price, effective_upper)
     if fill_price < limit_price:
         return None, "卖出限价高于当日有效成交上限，未成交"
     return fill_price, None
@@ -527,10 +529,12 @@ def _resolve_tick_fill_price(
     mode: Literal["open_auction", "continuous", "close_auction"],
 ) -> tuple[Decimal | None, str | None]:
     tick_price = tick_entry.tick.price
+    effective_upper = upper_limit if (upper_limit is not None and upper_limit >= tick_price) else None
+    effective_lower = lower_limit if (lower_limit is not None and lower_limit <= tick_price) else None
     apply_slippage = mode == "continuous"
 
     if side == "buy":
-        if upper_limit is not None and tick_price >= upper_limit:
+        if effective_upper is not None and tick_price >= effective_upper:
             if mode == "open_auction":
                 return None, "开盘集合竞价涨停封板，买单未成交"
             return None, "涨停封板未开板，买单无法成交"
@@ -540,15 +544,15 @@ def _resolve_tick_fill_price(
         slipped = tick_price + delta
         quantized = (slipped / tick_unit).to_integral_value(rounding=ROUND_CEILING) * tick_unit
         fill_price = min(limit_price, quantized)
-        if upper_limit is not None:
-            fill_price = min(fill_price, upper_limit)
-        if lower_limit is not None:
-            fill_price = max(fill_price, lower_limit)
+        if effective_upper is not None:
+            fill_price = min(fill_price, effective_upper)
+        if effective_lower is not None:
+            fill_price = max(fill_price, effective_lower)
         if fill_price > limit_price:
             return None, "买入限价低于当日有效成交下限，未成交"
         return fill_price, None
 
-    if lower_limit is not None and tick_price <= lower_limit:
+    if effective_lower is not None and tick_price <= effective_lower:
         if mode == "open_auction":
             return None, "开盘集合竞价跌停封板，卖单未成交"
         return None, "跌停封板未开板，卖单无法成交"
@@ -558,10 +562,10 @@ def _resolve_tick_fill_price(
     slipped = tick_price - delta
     quantized = max(tick_unit, (slipped / tick_unit).to_integral_value(rounding=ROUND_FLOOR) * tick_unit)
     fill_price = max(limit_price, quantized)
-    if lower_limit is not None:
-        fill_price = max(fill_price, lower_limit)
-    if upper_limit is not None:
-        fill_price = min(fill_price, upper_limit)
+    if effective_lower is not None:
+        fill_price = max(fill_price, effective_lower)
+    if effective_upper is not None:
+        fill_price = min(fill_price, effective_upper)
     if fill_price < limit_price:
         return None, "卖出限价高于当日有效成交上限，未成交"
     return fill_price, None

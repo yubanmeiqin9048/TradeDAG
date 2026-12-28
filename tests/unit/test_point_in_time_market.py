@@ -774,17 +774,39 @@ def test_historical_price_limits_rules_for_boards_ipo_st_and_etf(
 
         pit_off.set_as_of(datetime.combine(D3, time(10, 0), BEIJING))
         deadline = datetime.combine(D3, time(10, 1), BEIJING)
-        assert pit_off.facts(STOCK_ST, deadline).st is None
+        st_facts = pit_off.facts(STOCK_ST, deadline)
+        assert st_facts.st is None
         unknown = pit_off.quote(STOCK_ST, deadline)
         assert (unknown.upper_limit, unknown.lower_limit) == (None, None)
+        assert (
+            price_at(
+                STOCK_ST,
+                TradeRule(0, Pricing("last")),
+                unknown,
+                st_facts,
+                pit_off.as_of,
+                allow_optional_limits=True,
+            ).price
+            == unknown.last
+        )
+        for limit_mode in ("upper_limit", "lower_limit"):
+            with pytest.raises(Rejected, match="无有效的当日价格依据"):
+                price_at(
+                    STOCK_ST,
+                    TradeRule(0, Pricing(limit_mode)),
+                    unknown,
+                    st_facts,
+                    pit_off.as_of,
+                    allow_optional_limits=True,
+                )
         with pytest.raises(Rejected, match="ST"):
             price_at(
                 STOCK_ST,
                 TradeRule(0, Pricing("last")),
                 unknown,
-                pit_off.facts(STOCK_ST, deadline),
+                st_facts,
                 pit_off.as_of,
-                allow_optional_limits=True,
+                allow_optional_limits=False,
             )
         q_etf_facts = pit_off.quote(ETF_SH, datetime.combine(D3, time(10, 1), BEIJING))
         assert (q_etf_facts.upper_limit, q_etf_facts.lower_limit) == (Decimal("2.200"), Decimal("1.800"))
@@ -1800,3 +1822,301 @@ def test_workflow_calculation_routing_and_formula_engine_integration_no_lookahea
     finally:
         svc_on.close()
         store_on.close()
+
+
+def test_missing_bar_amount_synthesizes_from_close_times_volume(
+    tmp_path: Path, local_sessions: tuple[date, ...]
+) -> None:
+    del local_sessions
+    real_clock = _MutableClock(datetime(2026, 12, 26, 16, 0, tzinfo=BEIJING))
+    cap = _MemoryMarketCapability(real_clock)
+    ident = Security("SH", "600519")
+    base = datetime.combine(D3, time(9, 30), BEIJING)
+    bars = (
+        HistoricalMinuteBar(
+            start=base,
+            end=base + timedelta(minutes=1),
+            open=Decimal("10.00"),
+            high=Decimal("10.00"),
+            low=Decimal("10.00"),
+            close=Decimal("10.05"),
+            volume_shares=Decimal(100),
+            amount=None,
+        ),
+        HistoricalMinuteBar(
+            start=base + timedelta(minutes=1),
+            end=base + timedelta(minutes=2),
+            open=Decimal("10.05"),
+            high=Decimal("10.05"),
+            low=Decimal("10.05"),
+            close=Decimal("10.10"),
+            volume_shares=Decimal(200),
+            amount=Decimal("2015.00"),
+        ),
+        HistoricalMinuteBar(
+            start=base + timedelta(minutes=2),
+            end=base + timedelta(minutes=3),
+            open=Decimal("10.10"),
+            high=Decimal("10.10"),
+            low=Decimal("10.10"),
+            close=Decimal("10.10"),
+            volume_shares=Decimal(0),
+            amount=None,
+        ),
+    )
+    cap.intraday[(ident, D3)] = HistoricalIntraday(
+        security=STOCK_SH,
+        trading_date=D3,
+        stamp=cap._stamp(D3),
+        series_kind="tick_series",
+        previous_close=Decimal("10.00"),
+        open_price=Decimal("10.00"),
+        bars=bars,
+    )
+    t = base + timedelta(minutes=3)
+    pit, store, svc = _make_pit_market(tmp_path, cap, as_of=t)
+    try:
+        expected_amount = Decimal("1005.00") + Decimal("2015.00") + Decimal("0.00")
+        q = pit.quote(STOCK_SH, t + timedelta(minutes=1))
+        assert q.amount == expected_amount
+
+        h_day = pit.history(STOCK_SH, InputSpec("day", "none", True, 1), t, t + timedelta(minutes=1))
+        assert h_day.bars[0].amount == expected_amount
+
+        t_5m = base + timedelta(minutes=5)
+        cap.intraday[(ident, D3)] = HistoricalIntraday(
+            security=STOCK_SH,
+            trading_date=D3,
+            stamp=cap._stamp(D3),
+            series_kind="tick_series",
+            previous_close=Decimal("10.00"),
+            open_price=Decimal("10.00"),
+            bars=bars
+            + (
+                HistoricalMinuteBar(
+                    start=base + timedelta(minutes=3),
+                    end=base + timedelta(minutes=4),
+                    open=Decimal("10.10"),
+                    high=Decimal("10.10"),
+                    low=Decimal("10.10"),
+                    close=Decimal("10.15"),
+                    volume_shares=Decimal(100),
+                    amount=None,
+                ),
+                HistoricalMinuteBar(
+                    start=base + timedelta(minutes=4),
+                    end=base + timedelta(minutes=5),
+                    open=Decimal("10.15"),
+                    high=Decimal("10.15"),
+                    low=Decimal("10.15"),
+                    close=Decimal("10.20"),
+                    volume_shares=None,
+                    amount=None,
+                ),
+            ),
+        )
+        pit2, store2, svc2 = _make_pit_market(tmp_path / "none_vol", cap, as_of=t_5m)
+        try:
+            h_5m = pit2.history(STOCK_SH, InputSpec("5m", "none", True, 1), t_5m, t_5m + timedelta(minutes=1))
+            assert h_5m.bars[0].amount is None
+        finally:
+            svc2.close()
+            store2.close()
+
+        pit3, store3, svc3 = _make_pit_market(tmp_path / "agg_5m", cap, as_of=t)
+        try:
+            h_5m_ip = pit3.history(STOCK_SH, InputSpec("5m", "none", True, 1), t, t + timedelta(minutes=1))
+            assert h_5m_ip.bars[0].amount == expected_amount
+        finally:
+            svc3.close()
+            store3.close()
+    finally:
+        svc.close()
+        store.close()
+
+
+def test_pre_open_quote_and_suspended_facts_skip_redundant_intraday_calls(
+    tmp_path: Path, local_sessions: tuple[date, ...]
+) -> None:
+    del local_sessions
+    real_clock = _MutableClock(datetime(2026, 12, 26, 16, 0, tzinfo=BEIJING))
+    intraday_calls: list[tuple[Security, date]] = []
+
+    class _TrackedIntradayCap(_MemoryMarketCapability):
+        def intraday_bars(
+            self,
+            security: Security,
+            trading_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> HistoricalIntraday:
+            intraday_calls.append((Security(security.market, security.code), trading_date))
+            return super().intraday_bars(security, trading_date, deadline, stop=stop)
+
+    cap = _TrackedIntradayCap(real_clock)
+    ident = Security("SH", "600519")
+    cap.daily[ident] = [
+        HistoricalDailyBar(
+            D2, Decimal("19.80"), Decimal("20.50"), Decimal("19.50"), Decimal("20.00"), Decimal(50000), Decimal(1000000)
+        )
+    ]
+    cap.actions[ident] = (CorporateAction(ex_date=D3, bonus_shares_per_10=Decimal(10)),)
+
+    t_pre = datetime.combine(D3, time(9, 20), BEIJING)
+    pit, store, svc = _make_pit_market(tmp_path / "daily_ok", cap, as_of=t_pre)
+    try:
+        q_pre = pit.quote(STOCK_SH, t_pre + timedelta(minutes=1))
+        assert q_pre.previous_close == Decimal("10.00")
+        assert q_pre.last is None
+        assert intraday_calls == []
+    finally:
+        svc.close()
+        store.close()
+
+    cap.day_facts[(ident, D3)] = HistoricalDayFacts(
+        security=STOCK_SH,
+        trading_date=D3,
+        stamp=cap._stamp(D3),
+        opening_auction_shares=300,
+    )
+    pit_auc, store_auc, svc_auc = _make_pit_market(tmp_path / "auction_ok", cap, as_of=t_pre)
+    try:
+        assert pit_auc.facts(STOCK_SH, t_pre + timedelta(minutes=1)).suspended is False
+        assert intraday_calls == []
+    finally:
+        svc_auc.close()
+        store_auc.close()
+
+    no_daily_sec = Security("SZ", "000001")
+    cap.intraday[(no_daily_sec, D3)] = HistoricalIntraday(
+        security=no_daily_sec,
+        trading_date=D3,
+        stamp=cap._stamp(D3),
+        series_kind="ohlc",
+        previous_close=Decimal("12.34"),
+        open_price=None,
+        bars=(),
+    )
+    pit_fb, store_fb, svc_fb = _make_pit_market(tmp_path / "fallback", cap, as_of=t_pre)
+    try:
+        q_fb = pit_fb.quote(no_daily_sec, t_pre + timedelta(minutes=1))
+        assert q_fb.previous_close == Decimal("12.34")
+        assert intraday_calls == [(no_daily_sec, D3)]
+    finally:
+        svc_fb.close()
+        store_fb.close()
+
+    cached_day_sec = Security("SH", "601318")
+    cap.daily[cached_day_sec] = [
+        HistoricalDailyBar(
+            D3, Decimal("40.00"), Decimal("41.00"), Decimal("39.50"), Decimal("40.50"), Decimal(10000), Decimal(405000)
+        )
+    ]
+    pit_daily, store_daily, svc_daily = _make_pit_market(tmp_path / "cached_daily", cap, as_of=t_pre)
+    try:
+        intraday_calls.clear()
+        pit_daily.cache.daily_bars_range(cached_day_sec, D3, D3, real_clock.now() + timedelta(minutes=1))
+        assert pit_daily.facts(cached_day_sec, t_pre + timedelta(minutes=1)).suspended is False
+        assert intraday_calls == []
+    finally:
+        svc_daily.close()
+        store_daily.close()
+
+
+def test_shared_static_facts_cache_reuses_across_instances_and_clears(
+    tmp_path: Path, local_sessions: tuple[date, ...]
+) -> None:
+    del local_sessions
+    real_clock = _MutableClock(datetime(2026, 12, 26, 16, 0, tzinfo=BEIJING))
+    facts_calls: list[tuple[Security, bool]] = []
+    facts_many_calls: list[tuple[tuple[Security, ...], tuple[str, ...]]] = []
+
+    class _TrackedFactsCap(_MemoryMarketCapability):
+        def facts(
+            self,
+            security: Security,
+            deadline: datetime,
+            *,
+            financial: bool = False,
+            stop: StopSignal | None = None,
+        ) -> SecurityFacts:
+            facts_calls.append((Security(security.market, security.code), financial))
+            return super().facts(security, deadline, financial=financial, stop=stop)
+
+        def facts_many(
+            self,
+            securities: tuple[Security, ...],
+            deadline: datetime,
+            *,
+            fields: tuple[str, ...],
+            stop: StopSignal | None = None,
+        ) -> dict[Security, SecurityFacts | Problem]:
+            facts_many_calls.append((tuple(Security(s.market, s.code) for s in securities), fields))
+            return super().facts_many(securities, deadline, fields=fields, stop=stop)
+
+    cap = _TrackedFactsCap(real_clock)
+    ident_sh = Security("SH", "600519")
+    ident_sz = Security("SZ", "000001")
+    cap.static_facts[ident_sh] = SecurityFacts(
+        STOCK_SH,
+        cap._stamp(),
+        True,
+        False,
+        False,
+        listing_date=date(2001, 8, 27),
+        industry="酿酒行业",
+        blocks=frozenset({"上证50"}),
+    )
+    cap.static_facts[ident_sz] = SecurityFacts(
+        Security("SZ", "000001", "平安银行"),
+        cap._stamp(),
+        True,
+        False,
+        False,
+        listing_date=date(1991, 4, 3),
+        industry="银行",
+        blocks=frozenset({"深证成指"}),
+    )
+    cap.day_facts[(ident_sh, D3)] = HistoricalDayFacts(
+        STOCK_SH, D3, cap._stamp(D3), st=False, opening_auction_shares=100
+    )
+    cap.day_facts[(ident_sz, D3)] = HistoricalDayFacts(
+        Security("SZ", "000001"), D3, cap._stamp(D3), st=None, opening_auction_shares=100
+    )
+
+    store = MarketHistoryCacheStore(tmp_path)
+    svc = MarketService(cap.clock, cap, source=cap.source)
+    cache1 = HistoricalMarketCache(svc, store, cap.clock)
+    t = datetime.combine(D3, time(10, 0), BEIJING)
+    dl = t + timedelta(minutes=1)
+    try:
+        pit1 = PointInTimeMarketData(cache1, as_of=t, approximations=HistoricalApproximations(static_facts=True))
+        pit1.facts_many((STOCK_SH,), dl, fields=("name", "listing_date", "industry", "blocks"))
+        assert len(facts_many_calls) == 1
+        assert len(facts_calls) == 0
+
+        f_sh = pit1.facts(STOCK_SH, dl, financial=False)
+        assert f_sh.st is False
+        assert f_sh.industry == "酿酒行业"
+        assert len(facts_calls) == 0
+
+        f_sz = pit1.facts(Security("SZ", "000001"), dl, financial=False)
+        assert f_sz.st is False
+        assert facts_calls == [(ident_sz, False)]
+
+        cache2 = HistoricalMarketCache(svc, store, cap.clock)
+        pit2 = PointInTimeMarketData(cache2, as_of=t, approximations=HistoricalApproximations(static_facts=True))
+        pit2.facts_many((STOCK_SH,), dl, fields=("name", "listing_date", "industry", "blocks"))
+        f_sz2 = pit2.facts(Security("SZ", "000001"), dl, financial=False)
+        assert f_sz2.st is False
+        assert len(facts_many_calls) == 1
+        assert len(facts_calls) == 1
+
+        cache2.clear()
+        pit3 = PointInTimeMarketData(cache2, as_of=t, approximations=HistoricalApproximations(static_facts=True))
+        pit3.facts_many((STOCK_SH,), dl, fields=("name", "listing_date", "industry", "blocks"))
+        assert len(facts_many_calls) == 2
+    finally:
+        svc.close()
+        store.close()

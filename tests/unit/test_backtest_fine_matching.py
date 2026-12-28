@@ -340,6 +340,17 @@ def test_fine_matching_lazy_pull_cache_reuse_default_zero_slippage_and_after_hou
         open_price=Decimal("10.00"),
         bars=_build_minute_bars(D1, default_price=Decimal("10.05")),
     )
+    bench.market_cap.daily_by_sec[sec_star] = [
+        HistoricalDailyBar(
+            trading_date=date(2024, 5, 31),
+            open=Decimal("20.00"),
+            high=Decimal("20.20"),
+            low=Decimal("19.80"),
+            close=Decimal("20.00"),
+            volume_shares=Decimal(100_000),
+            amount=Decimal("2000000.00"),
+        )
+    ]
     bench.market_cap.intraday_by_key[(sec_star, D1)] = HistoricalIntraday(
         security=sec_star,
         trading_date=D1,
@@ -2693,3 +2704,95 @@ def test_fine_matching_close_auction_eligibility_and_slippage_defaults_across_mo
         )
         assert fine_explicit_resp.status_code == 200, fine_explicit_resp.text
         assert Decimal(fine_explicit_resp.json()["matching"]["slippage_value"]) == Decimal(1)
+
+
+def test_resolve_tick_fill_price_ignores_contradictory_dirty_limits_and_preserves_seals() -> None:
+    from typing import Literal
+
+    from tradedag.trading.models import BacktestMatchingConfig
+    from tradedag.trading.venues.sim_historical import _PreparedFineTick, _resolve_tick_fill_price
+
+    ts = datetime(2024, 6, 3, 9, 35, tzinfo=BEIJING)
+    cfg_zero = BacktestMatchingConfig(matching_mode="fine", slippage_value=Decimal(0))
+    cfg_slip = BacktestMatchingConfig(matching_mode="fine", slippage_mode="ticks", slippage_value=Decimal(2))
+
+    def _entry(
+        px: str,
+        kind: Literal["opening_match", "continuous", "closing_match", "after_hours_fixed"] = "continuous",
+    ) -> _PreparedFineTick:
+        return _PreparedFineTick(
+            tick=HistoricalTradeTick(index=0, timestamp=ts, price=Decimal(px), shares=1000, side="neutral", kind=kind),
+            timestamp_bj=ts,
+        )
+
+    buy_dirty_lo, err1 = _resolve_tick_fill_price(
+        side="buy",
+        limit_price=Decimal("10.30"),
+        tick_entry=_entry("10.20"),
+        upper_limit=Decimal("11.00"),
+        lower_limit=Decimal("89.19"),
+        tick_unit=Decimal("0.01"),
+        config=cfg_zero,
+        mode="continuous",
+    )
+    assert err1 is None and buy_dirty_lo == Decimal("10.20")
+
+    sell_dirty_hi, err2 = _resolve_tick_fill_price(
+        side="sell",
+        limit_price=Decimal("10.10"),
+        tick_entry=_entry("10.20"),
+        upper_limit=Decimal("5.00"),
+        lower_limit=Decimal("9.00"),
+        tick_unit=Decimal("0.01"),
+        config=cfg_zero,
+        mode="continuous",
+    )
+    assert err2 is None and sell_dirty_hi == Decimal("10.20")
+
+    px_up, err_up = _resolve_tick_fill_price(
+        side="buy",
+        limit_price=Decimal("11.00"),
+        tick_entry=_entry("11.00"),
+        upper_limit=Decimal("11.00"),
+        lower_limit=Decimal("9.00"),
+        tick_unit=Decimal("0.01"),
+        config=cfg_slip,
+        mode="continuous",
+    )
+    assert px_up is None and err_up is not None and "涨停封板" in err_up
+
+    px_dn, err_dn = _resolve_tick_fill_price(
+        side="sell",
+        limit_price=Decimal("9.00"),
+        tick_entry=_entry("9.00"),
+        upper_limit=Decimal("11.00"),
+        lower_limit=Decimal("9.00"),
+        tick_unit=Decimal("0.01"),
+        config=cfg_slip,
+        mode="open_auction",
+    )
+    assert px_dn is None and err_dn is not None and "跌停封板" in err_dn
+
+    slipped_buy, err_sb = _resolve_tick_fill_price(
+        side="buy",
+        limit_price=Decimal("11.00"),
+        tick_entry=_entry("10.99"),
+        upper_limit=Decimal("11.00"),
+        lower_limit=Decimal("9.00"),
+        tick_unit=Decimal("0.01"),
+        config=cfg_slip,
+        mode="continuous",
+    )
+    assert err_sb is None and slipped_buy == Decimal("11.00")
+
+    slipped_sell, err_ss = _resolve_tick_fill_price(
+        side="sell",
+        limit_price=Decimal("9.00"),
+        tick_entry=_entry("9.01"),
+        upper_limit=Decimal("11.00"),
+        lower_limit=Decimal("9.00"),
+        tick_unit=Decimal("0.01"),
+        config=cfg_slip,
+        mode="continuous",
+    )
+    assert err_ss is None and slipped_sell == Decimal("9.00")

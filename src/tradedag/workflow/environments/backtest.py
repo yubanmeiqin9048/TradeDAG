@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Literal
 
@@ -314,8 +314,15 @@ class BacktestRoundEnv:
         wait_reason: str,
     ) -> tuple[NodeResult, bool]:
         """
-        历史点位来源在当前虚拟时刻未就绪时确定性结算为 waiting，不阻塞等待。
+        来源未就绪时若具备合法的后续检查时刻且未越过截止与当日收盘则挂起等待，否则立即结算为 waiting。
         """
+        del wait_reason
+        if outcome.problem is None and outcome.next_check_at is not None:
+            now = self.clock.now()
+            next_at = min(wait_until, outcome.next_check_at)
+            day_end = datetime.combine(self.trading_day_date, time(15, 0), BEIJING)
+            if now < next_at < wait_until and next_at <= day_end:
+                return state, True
         prob = outcome.problem or Problem(
             "timeout",
             f"来源 {outcome.plugin_id}/{outcome.strategy_id} 在当前虚拟时刻尚未发布就绪",

@@ -1994,3 +1994,292 @@ def test_dual_layer_nav_switchable_benchmark_exact_kpi_math_and_multi_report_com
         assert m_one["profit_loss_ratio"] is None
         assert Decimal(m_one["annualized_turnover"]) == Decimal(0)
         assert http.get(f"/api/workbench/backtests/{one_day_id}/cancels").json()["total"] == 0
+
+
+def test_backtest_diagnostics_aggregation_and_legacy_assumptions_json_compat(tmp_path: Path) -> None:
+    from typing import cast
+
+    from tradedag.backtest.clock import compile_workflow_schedules
+    from tradedag.backtest.models import (
+        BacktestApproximations,
+        BacktestAssumptionsSummary,
+        BacktestDiagnosticCount,
+        BacktestMatchingConfig,
+        BacktestUnitConfig,
+        ReplayRoundSummary,
+    )
+    from tradedag.backtest.runner import (
+        BacktestRunner,
+        LockedWorkflowSpec,
+        PreparedBacktestConfig,
+        RecordedRoundTrace,
+    )
+    from tradedag.kernel.calendar import XshgCalendar
+    from tradedag.market import MarketHistoryCacheStore
+    from tradedag.market.historical_cache import HistoricalMarketCache
+    from tradedag.market.service import MarketService
+    from tradedag.platform.db import load_json
+    from tradedag.trading.models import DEFAULT_SIMULATION_FEE
+    from tradedag.workflow.graph import analyze, entry_scopes
+    from tradedag.workflow.models import (
+        DailySchedule,
+        Edge,
+        Graph,
+        Member,
+        Node,
+        NodeResult,
+        PortResult,
+        Run,
+        SecuritiesNode,
+        TracePlanningSkip,
+        TriggerNode,
+    )
+    from tradedag.workflow.nodes import PortDelivery
+
+    legacy_json = (
+        '{"approximations":{"book_pricing":true,"static_facts":false,"non_pit_sources":false},'
+        '"used_approximations":["book_pricing"],"book_pricing_count":3}'
+    )
+    loaded = load_json(BacktestAssumptionsSummary, legacy_json)
+    assert loaded.book_pricing_count == 3
+    assert loaded.planning_skip_count == 0
+    assert loaded.planning_skip_reasons == ()
+    assert loaded.incomputable_node_count == 0
+    assert loaded.data_issue_reasons == ()
+
+    graph = Graph(
+        nodes=(
+            Node("trig", 0.0, 0.0, True, TriggerNode("trigger", "日内", DailySchedule("daily", ("09:35:00",)))),
+            Node("sec", 120.0, 0.0, True, SecuritiesNode("securities", (STOCK_SH,))),
+        ),
+        edges=(Edge("e1", "trig", "start", "sec", "start", "start"),),
+    )
+    steps = analyze(graph)
+    scopes = entry_scopes(graph, steps)
+    prepared = PreparedBacktestConfig(
+        workflows=(LockedWorkflowSpec("wf-diag", "rev-1", graph, workflow_name="诊断测试图"),),
+        workflow_steps={"wf-diag": steps},
+        entry_steps={("wf-diag", "trig"): scopes["trig"]},
+        formula_snapshots={},
+        units=(
+            BacktestUnitConfig(
+                unit_id="u1",
+                name="诊断单元",
+                source_environment="simulated",
+                max_holdings=5,
+                max_single_position_pct=None,
+                initial_capital=Decimal("100000.00"),
+                fee_rule=DEFAULT_SIMULATION_FEE,
+            ),
+        ),
+        watchlists=(),
+        trading_days=(D1,),
+        schedule_plan=compile_workflow_schedules([("wf-diag", graph)]),
+        matching=BacktestMatchingConfig(),
+        approximations=BacktestApproximations(),
+    )
+    real_clock = _BenchClock(datetime(2026, 11, 20, 15, 30, tzinfo=BEIJING))
+    market_cap = _BacktestMarketDouble(real_clock)
+    cache_dir = tmp_path / f"diag-{uuid4().hex}"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cache = HistoricalMarketCache(
+        MarketService(real_clock, market_cap, source="mem_market"),
+        MarketHistoryCacheStore(cache_dir),
+        real_clock,
+    )
+    runner = BacktestRunner(
+        prepared,
+        market_cache=cache,
+        sources_backend=cast(Any, _BacktestSourcesDouble()),
+        formulas=cast(Any, object()),
+        calendar=XshgCalendar(),
+    )
+    at_0935 = datetime.combine(D1, time(9, 35), BEIJING)
+    skip_reasons = [f"跳过原因-{idx:02d}" for idx in range(25)]
+    trace_skips = tuple(
+        TracePlanningSkip(
+            intent_id=f"i-{idx}",
+            node_id="buy",
+            node_name="买入节点",
+            action="buy",
+            reason=reason,
+        )
+        for idx, reason in enumerate(skip_reasons)
+    ) + (
+        TracePlanningSkip(intent_id="i-dup-1", node_id="sell", node_name="卖出节点", action="sell", reason="资金不足"),
+        TracePlanningSkip(intent_id="i-dup-2", node_id="sell", node_name="卖出节点", action="sell", reason="资金不足"),
+    )
+    node_incomp = NodeResult(
+        result_id="r-1",
+        run_id="run-diag",
+        node_id="comp_1",
+        status="not_computable",
+        total=0,
+        deadline=at_0935,
+        inputs=(),
+        snapshot_ids=(),
+        problem=Problem("missing_input", "成交额缺失", node_id="comp_1"),
+        ports=(PortResult("r-1", "run-diag", "comp_1", "out", "not_computable", 0, 1),),
+        skipped_total=1,
+    )
+    node_partial = NodeResult(
+        result_id="r-2",
+        run_id="run-diag",
+        node_id="route_1",
+        status="partial",
+        total=1,
+        deadline=at_0935,
+        inputs=(),
+        snapshot_ids=(),
+        problem=None,
+        ports=(
+            PortResult("r-2", "run-diag", "route_1", "p1", "partial", 1, 1),
+            PortResult("r-2", "run-diag", "route_1", "p2", "partial", 0, 1),
+        ),
+        skipped_total=1,
+    )
+    skipped_member = Member(
+        subject=STOCK_SZ,
+        source_ids=(),
+        outputs={},
+        evaluations=(),
+        score=None,
+        rank=None,
+        sort_node_id=None,
+        shares=None,
+        problem=Problem("missing_input", "停牌无分时数据", subject=STOCK_SZ),
+    )
+    runner._rounds.append(
+        RecordedRoundTrace(
+            summary=ReplayRoundSummary(
+                run_id="run-diag",
+                sequence=1,
+                workflow_id="wf-diag",
+                revision_id="rev-1",
+                trading_date=D1,
+                virtual_time=at_0935,
+                entry_id="trig",
+                entry_name="日内",
+                trigger_kind="daily",
+                status="partial",
+                plan_count=0,
+                submitted_order_count=0,
+                skip_count=len(trace_skips),
+                cancel_request_count=0,
+                watchlist_change_count=0,
+                has_trade_action=False,
+            ),
+            run=Run(
+                run_id="run-diag",
+                workflow_id="wf-diag",
+                revision_id="rev-1",
+                entry_id="trig",
+                node_ids=("comp_1", "route_1"),
+                run_seconds=60,
+                result_seconds=60,
+                plan_seconds=60,
+                trigger_id="daily:0935",
+                started_at=at_0935,
+                deadline=at_0935,
+                ended_at=at_0935,
+                status="partial",
+            ),
+            workflow_id="wf-diag",
+            revision_id="rev-1",
+            graph=graph,
+            formula_snapshots=(),
+            node_results=(node_incomp, node_partial),
+            port_deliveries={
+                ("route_1", "p1"): PortDelivery("p1", delivered=(), skipped=(skipped_member,)),
+                ("route_1", "p2"): PortDelivery("p2", delivered=(), skipped=(skipped_member,)),
+            },
+            plans=(),
+            skips=(),
+            trace_skips=trace_skips,
+            order_ids=(),
+            cancels=(),
+            watchlist_diffs=(),
+        )
+    )
+    artifact = runner._build_artifact()
+    assumptions = artifact.assumptions
+    assert assumptions.planning_skip_count == 27
+    assert len(assumptions.planning_skip_reasons) == 20
+    assert assumptions.planning_skip_reasons[0] == BacktestDiagnosticCount(reason="资金不足", count=2)
+    assert assumptions.planning_skip_reasons[1] == BacktestDiagnosticCount(reason="跳过原因-00", count=1)
+    assert assumptions.incomputable_node_count == 2
+    assert assumptions.data_issue_reasons == (
+        BacktestDiagnosticCount(reason="停牌无分时数据", count=1),
+        BacktestDiagnosticCount(reason="成交额缺失", count=1),
+    )
+
+    from tradedag.backtest._sql import BacktestStore
+    from tradedag.backtest.models import LockedBacktestConfig, LockedBacktestWorkflowMeta
+    from tradedag.platform.db import canonical_json
+
+    store = BacktestStore(tmp_path / f"diag-store-{uuid4().hex}", synchronous="OFF")
+    try:
+        assert store.path is not None
+        locked_cfg = LockedBacktestConfig(
+            workflows=(LockedBacktestWorkflowMeta("wf-diag", "诊断测试图", "rev-1", "revision"),),
+            formula_snapshots=(),
+            units=prepared.units,
+            manual_schedules={},
+            matching=prepared.matching,
+            approximations=prepared.approximations,
+            benchmark_security=BENCH_HS300,
+            retain_all_node_traces=False,
+        )
+        store.create_task(
+            report_id="rep-new",
+            name="含诊断计数报告",
+            notes="",
+            origin="formal",
+            status="completed",
+            created_at=at_0935,
+            start_date=D1,
+            end_date=D1,
+            total_days=1,
+            initial_capital=Decimal("100000.00"),
+            locked_config=locked_cfg,
+            locked_workflows=(),
+        )
+        store.create_task(
+            report_id="rep-legacy",
+            name="旧格式报告",
+            notes="",
+            origin="formal",
+            status="completed",
+            created_at=at_0935,
+            start_date=D1,
+            end_date=D1,
+            total_days=1,
+            initial_capital=Decimal("100000.00"),
+            locked_config=locked_cfg,
+            locked_workflows=(),
+        )
+        with closing(sqlite3.connect(store.path)) as conn:
+            conn.execute(
+                "UPDATE backtest_reports SET assumptions_json = ? WHERE report_id = ?",
+                (canonical_json(assumptions), "rep-new"),
+            )
+            conn.execute(
+                "UPDATE backtest_reports SET assumptions_json = ? WHERE report_id = ?",
+                (legacy_json, "rep-legacy"),
+            )
+            conn.commit()
+        new_summary = store.get_summary("rep-new")
+        assert new_summary is not None
+        assert new_summary.planning_skip_count == 27
+        assert new_summary.incomputable_node_count == 2
+        legacy_summary = store.get_summary("rep-legacy")
+        assert legacy_summary is not None
+        assert legacy_summary.planning_skip_count == 0
+        assert legacy_summary.incomputable_node_count == 0
+        listed = {item.report_id: item for item in store.list_summaries(refreshed_at=at_0935).items}
+        assert listed["rep-new"].planning_skip_count == 27
+        assert listed["rep-new"].incomputable_node_count == 2
+        assert listed["rep-legacy"].planning_skip_count == 0
+        assert listed["rep-legacy"].incomputable_node_count == 0
+    finally:
+        store.close()

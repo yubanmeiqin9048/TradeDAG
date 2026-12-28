@@ -156,9 +156,20 @@ UnresolvedHoldingWarning = UnsettledHoldingWarning
 
 @with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
+class BacktestDiagnosticCount:
+    """
+    回测规划跳过原因或数据异常原因的聚合计数条目。
+    """
+
+    reason: Annotated[str, Field(description="跳过或数据异常原因说明")]
+    count: Annotated[int, Field(ge=1, description="出现次数")]
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
 class BacktestAssumptionsSummary:
     """
-    回测与画布回放假设及数据质量汇总：披露近似开关使用计数、亚分钟合并、远期分时包络、分笔降级与停牌退市警示。
+    回测与画布回放假设及数据质量汇总：披露近似开关使用计数、亚分钟合并、远期分时包络、分笔降级、停牌退市警示及跳过/数据异常统计。
     """
 
     approximations: Annotated[BacktestApproximations, Field(description="本次运行锁定的历史近似开关配置")]
@@ -194,6 +205,22 @@ class BacktestAssumptionsSummary:
         str,
         Field(description="除权派息红利税核算口径说明"),
     ] = "现金分红按税前全额计入回测单元可用现金，不模拟持股期限差异化红利税"
+    planning_skip_count: Annotated[
+        int,
+        Field(ge=0, description="全部轮次中被规划器跳过的交易意图总条数"),
+    ] = 0
+    planning_skip_reasons: Annotated[
+        tuple[BacktestDiagnosticCount, ...],
+        Field(description="规划跳过原因 Top 20 聚合计数（按次数降序、原因升序）"),
+    ] = ()
+    incomputable_node_count: Annotated[
+        int,
+        Field(ge=0, description="全部轮次中处于不可计算、读取失败、超时、失败状态或存在跳过成员的节点结果数"),
+    ] = 0
+    data_issue_reasons: Annotated[
+        tuple[BacktestDiagnosticCount, ...],
+        Field(description="节点异常与端口跳过原因 Top 20 聚合计数（按次数降序、原因升序）"),
+    ] = ()
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -847,6 +874,14 @@ class BacktestReportSummary:
     max_drawdown: Annotated[Decimal | None, Field(description="完成后组合最大回撤比例")] = None
     sharpe_ratio: Annotated[Decimal | None, Field(description="完成后组合日度夏普比率")] = None
     excess_return: Annotated[Decimal | None, Field(description="完成后组合相对默认基准的累计超额收益率比例")] = None
+    planning_skip_count: Annotated[
+        int,
+        Field(ge=0, description="全部轮次中被规划器跳过的交易意图总条数"),
+    ] = 0
+    incomputable_node_count: Annotated[
+        int,
+        Field(ge=0, description="全部轮次中处于不可计算、读取失败、超时、失败状态或存在跳过成员的节点结果数"),
+    ] = 0
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -1043,6 +1078,7 @@ __all__ = [
     "BacktestDailyPosition",
     "BacktestDailySnapshot",
     "BacktestDeleteResult",
+    "BacktestDiagnosticCount",
     "BacktestDividendRecord",
     "BacktestEquityPoint",
     "BacktestFineFallback",

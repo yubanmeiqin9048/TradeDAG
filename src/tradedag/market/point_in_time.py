@@ -41,7 +41,7 @@ from tradedag.kernel.calendar import XshgCalendar, closed_session_cutoff
 from tradedag.sources.models import EphemeralPublications, SourceResult, Strategy, StrategyGroup
 
 from .cache import LruCache
-from .historical_cache import HistoricalMarketCache
+from .historical_cache import HistoricalMarketCache, _merge_security_facts
 from .models import (
     ApproximationUsageSnapshot,
     ApproximationUsageTracker,
@@ -245,6 +245,20 @@ def _sum_optional(values: list[Decimal | None]) -> Decimal | None:
         assert value is not None
         total += value
     return total
+
+
+def _effective_bar_amount(bar: HistoricalMinuteBar) -> Decimal | None:
+    if bar.amount is not None:
+        return bar.amount
+    if (
+        bar.volume_shares is not None
+        and bar.volume_shares.is_finite()
+        and bar.volume_shares >= 0
+        and bar.close.is_finite()
+        and bar.close > 0
+    ):
+        return (bar.close * bar.volume_shares).quantize(_CENT, rounding=ROUND_HALF_UP)
+    return None
 
 
 def _scale_bar(bar: Bar, factor: Decimal, tick: Decimal) -> Bar:
@@ -454,37 +468,31 @@ class PointInTimeMarketData:
                 break
         return None
 
+    def _seed_static_facts_from_shared(self, ident: Security) -> _CachedStaticFacts | None:
+        cached = self._static_facts_cache.get(ident)
+        shared = self._cache.get_static_facts(ident)
+        if shared is None:
+            return cached
+        if cached is None:
+            entry = _CachedStaticFacts(shared.facts, shared.covered_fields)
+            self._static_facts_cache.put(ident, entry)
+            return entry
+        if shared.covered_fields <= cached.covered_fields:
+            return cached
+        merged = _merge_security_facts(ident, cached.facts, shared.facts, shared.covered_fields)
+        entry = _CachedStaticFacts(merged, cached.covered_fields | shared.covered_fields)
+        self._static_facts_cache.put(ident, entry)
+        return entry
+
     def _merge_static_facts(self, security: Security, fetched: SecurityFacts, covered: frozenset[str]) -> SecurityFacts:
         ident = _identity(security)
+        shared = self._cache.merge_static_facts(ident, fetched, covered)
         existing = self._static_facts_cache.get(ident)
         if existing is None:
-            self._static_facts_cache.put(ident, _CachedStaticFacts(fetched, covered))
-            return fetched
-        prev = existing.facts
-        merged = SecurityFacts(
-            security=Security(
-                ident.market,
-                ident.code,
-                fetched.security.name if fetched.security.name is not None else prev.security.name,
-            ),
-            stamp=fetched.stamp,
-            ordinary_a_share=fetched.ordinary_a_share
-            if fetched.ordinary_a_share is not None
-            else prev.ordinary_a_share,
-            st=fetched.st if "st" in covered else prev.st,
-            suspended=prev.suspended,
-            circulating_shares=prev.circulating_shares,
-            total_shares=prev.total_shares,
-            finance_stamp=fetched.finance_stamp if fetched.finance_stamp is not None else prev.finance_stamp,
-            listing_date=fetched.listing_date if "listing_date" in covered else prev.listing_date,
-            industry=fetched.industry if "industry" in covered else prev.industry,
-            exchange_traded_etf=fetched.exchange_traded_etf
-            if fetched.exchange_traded_etf is not None
-            else prev.exchange_traded_etf,
-            t_plus_zero=fetched.t_plus_zero if "t_plus_zero" in covered else prev.t_plus_zero,
-            blocks=fetched.blocks if "blocks" in covered else prev.blocks,
-        )
-        self._static_facts_cache.put(ident, _CachedStaticFacts(merged, existing.covered_fields | covered))
+            self._static_facts_cache.put(ident, _CachedStaticFacts(shared.facts, shared.covered_fields))
+            return shared.facts
+        merged = _merge_security_facts(ident, existing.facts, shared.facts, shared.covered_fields)
+        self._static_facts_cache.put(ident, _CachedStaticFacts(merged, existing.covered_fields | shared.covered_fields))
         return merged
 
     def _try_static_facts(self, security: Security, fields: tuple[str, ...], real_dl: datetime) -> SecurityFacts | None:
@@ -493,11 +501,15 @@ class PointInTimeMarketData:
         cached = self._static_facts_cache.get(ident)
         if cached is not None and need <= cached.covered_fields:
             return cached.facts
+        cached = self._seed_static_facts_from_shared(ident)
+        if cached is not None and need <= cached.covered_fields:
+            return cached.facts
         missing = need - (cached.covered_fields if cached is not None else frozenset())
         latest = cached.facts if cached is not None else None
         if "st" in missing:
+            need_listing = "listing_date" in missing
             try:
-                live = self._cache.market.facts(ident, real_dl, financial="listing_date" in missing)
+                live = self._cache.market.facts(ident, real_dl, financial=need_listing)
             except Rejected as exc:
                 if exc.problem.code in ("missing_input", "unsupported", "read_failed"):
                     live = None
@@ -505,7 +517,7 @@ class PointInTimeMarketData:
                     raise
             if live is not None:
                 got = {"name", "st", "industry", "blocks", "t_plus_zero"}
-                if "listing_date" in missing or live.listing_date is not None:
+                if need_listing or live.listing_date is not None:
                     got.add("listing_date")
                 latest = self._merge_static_facts(ident, live, frozenset(got))
                 updated_cached = self._static_facts_cache.get(ident)
@@ -536,6 +548,10 @@ class PointInTimeMarketData:
             if cached is not None and need <= cached.covered_fields:
                 result[ident] = cached.facts
                 continue
+            cached = self._seed_static_facts_from_shared(ident)
+            if cached is not None and need <= cached.covered_fields:
+                result[ident] = cached.facts
+                continue
             covered = cached.covered_fields if cached is not None else frozenset()
             if "st" in (need - covered):
                 missing_st.append(ident)
@@ -555,15 +571,17 @@ class PointInTimeMarketData:
                     result[ident] = Problem("missing_input", "来源未返回该证券的数据。", subject=ident)
 
         for ident in dict.fromkeys(missing_st):
+            current = self._static_facts_cache.get(ident)
+            need_listing = "listing_date" in need and (current is None or "listing_date" not in current.covered_fields)
             try:
-                live = self._cache.market.facts(ident, real_dl, financial="listing_date" in need)
+                live = self._cache.market.facts(ident, real_dl, financial=need_listing)
             except Rejected as exc:
                 if exc.problem.code in ("missing_input", "unsupported"):
                     result.setdefault(ident, replace(exc.problem, subject=exc.problem.subject or ident))
                     continue
                 raise
             got = {"name", "st", "industry", "blocks", "t_plus_zero"}
-            if "listing_date" in need or live.listing_date is not None:
+            if need_listing or live.listing_date is not None:
                 got.add("listing_date")
             result[ident] = self._merge_static_facts(ident, live, frozenset(got))
 
@@ -613,6 +631,18 @@ class PointInTimeMarketData:
                 )
         self._etf_ratio_cache.put(ident, _CachedOptional(ratio))
         return ratio
+
+    def _previous_close_from_daily(self, security: Security, day: date, real_dl: datetime) -> Decimal | None:
+        prior_bar = self._latest_daily_close_before(security, day, real_dl)
+        if prior_bar is None or not prior_bar.close.is_finite() or prior_bar.close <= 0:
+            return None
+        tick = price_tick(security)
+        actions = _group_corporate_actions(self._get_capital_changes(security, day, real_dl).actions, through=day)
+        ref = prior_bar.close
+        for action in actions:
+            if prior_bar.trading_date < action.ex_date <= day:
+                ref = _apply_ex_reference(ref, action, tick)
+        return ref.quantize(tick, rounding=ROUND_HALF_UP)
 
     def _effective_previous_close(
         self, security: Security, day: date, intraday: HistoricalIntraday, real_dl: datetime
@@ -756,12 +786,15 @@ class PointInTimeMarketData:
     ) -> Quote:
         day = at.date()
         t_time = at.time()
-        intraday = self._get_intraday(security, day, real_dl)
-        previous_close = self._effective_previous_close(security, day, intraday, real_dl)
-        upper_limit, lower_limit = self._resolve_price_limits(security, day, previous_close, day_facts, real_dl)
-        stamp = self._virtual_stamp(at, source=intraday.stamp.source or self._source_id())
-
         if t_time < _OPEN_AUCTION_TIME:
+            previous_close = self._previous_close_from_daily(security, day, real_dl)
+            source = self._source_id()
+            if previous_close is None:
+                intraday = self._get_intraday(security, day, real_dl)
+                previous_close = self._effective_previous_close(security, day, intraday, real_dl)
+                source = intraday.stamp.source or source
+            upper_limit, lower_limit = self._resolve_price_limits(security, day, previous_close, day_facts, real_dl)
+            stamp = self._virtual_stamp(at, source=source)
             return Quote(
                 security=security,
                 stamp=stamp,
@@ -780,6 +813,11 @@ class PointInTimeMarketData:
                 low=None,
                 problems=(),
             )
+
+        intraday = self._get_intraday(security, day, real_dl)
+        previous_close = self._effective_previous_close(security, day, intraday, real_dl)
+        upper_limit, lower_limit = self._resolve_price_limits(security, day, previous_close, day_facts, real_dl)
+        stamp = self._virtual_stamp(at, source=intraday.stamp.source or self._source_id())
 
         auction_price, auction_shares = _opening_auction(day_facts)
         auction_amount = (
@@ -825,7 +863,7 @@ class PointInTimeMarketData:
             low_px: Decimal | None = min(lows)
             last_px: Decimal | None = completed[-1].close
             volume_shares = _sum_optional([bar.volume_shares for bar in completed])
-            amount = _sum_optional([bar.amount for bar in completed])
+            amount = _sum_optional([_effective_bar_amount(bar) for bar in completed])
         elif auction_price is not None:
             open_px = auction_price
             high_px = auction_price
@@ -962,7 +1000,7 @@ class PointInTimeMarketData:
                     low=min(lows),
                     close=completed[-1].close,
                     volume_shares=_sum_optional([bar.volume_shares for bar in completed]),
-                    amount=_sum_optional([bar.amount for bar in completed]),
+                    amount=_sum_optional([_effective_bar_amount(bar) for bar in completed]),
                 ),
                 used_tick,
             )
@@ -1093,7 +1131,7 @@ class PointInTimeMarketData:
                     low=min(item.low for item in group),
                     close=group[-1].close,
                     volume_shares=_sum_optional([item.volume_shares for item in group]),
-                    amount=_sum_optional([item.amount for item in group]),
+                    amount=_sum_optional([_effective_bar_amount(item) for item in group]),
                 )
             )
         return tuple(result), bool(result) and intraday.series_kind == "tick_series"
@@ -1414,24 +1452,31 @@ class PointInTimeMarketData:
 
         suspended: bool | None = None
         if "suspended" in requested_fields:
-            try:
-                intraday = self._get_intraday(security, day, real_dl)
-            except Rejected as exc:
-                if exc.problem.code == "missing_input":
-                    suspended = None
-                else:
-                    raise
-            else:
-                has_trade = (
-                    bool(intraday.bars)
-                    or (intraday.open_price is not None and intraday.open_price > 0)
-                    or (
-                        day_facts is not None
-                        and day_facts.opening_auction_price is not None
-                        and day_facts.opening_auction_price > 0
-                    )
+            has_open_auction = day_facts is not None and (
+                (
+                    day_facts.opening_auction_price is not None
+                    and day_facts.opening_auction_price.is_finite()
+                    and day_facts.opening_auction_price > 0
                 )
-                suspended = not has_trade
+                or (day_facts.opening_auction_shares is not None and day_facts.opening_auction_shares > 0)
+            )
+            if has_open_auction:
+                suspended = False
+            else:
+                cached_daily = self._cache.cached_daily_bar(security, day)
+                if cached_daily is not None and cached_daily.close.is_finite() and cached_daily.close > 0:
+                    suspended = False
+                else:
+                    try:
+                        intraday = self._get_intraday(security, day, real_dl)
+                    except Rejected as exc:
+                        if exc.problem.code == "missing_input":
+                            suspended = None
+                        else:
+                            raise
+                    else:
+                        has_trade = bool(intraday.bars) or (intraday.open_price is not None and intraday.open_price > 0)
+                        suspended = not has_trade
 
         circulating: Decimal | None = None
         total: Decimal | None = None
@@ -1508,7 +1553,14 @@ class PointInTimeMarketData:
         day_facts = self._get_day_facts(security, at.date(), real_dl)
         static_fields = ["name", "listing_date"]
         if self._approximations.static_facts:
-            static_fields.extend(["industry", "blocks", "t_plus_zero", "st"])
+            if financial:
+                static_fields.extend(["industry", "blocks", "t_plus_zero", "st"])
+            else:
+                static_fields = ["name"]
+                if is_ordinary_stock(security) and (day_facts is None or day_facts.st is None):
+                    static_fields.append("st")
+                if is_etf_security(security):
+                    static_fields.append("t_plus_zero")
         static = self._try_static_facts(security, tuple(static_fields), real_dl)
         return self._build_facts(
             security,

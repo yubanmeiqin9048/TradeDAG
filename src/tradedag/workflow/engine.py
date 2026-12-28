@@ -438,6 +438,14 @@ class WorkflowEngine:
         self._trade_sizing: dict[
             str, dict[tuple[Security, str], tuple[Decimal | None, Decimal | None, str | None]]
         ] = {}
+        self._rows: dict[tuple[str, str], tuple[Member, ...]] = {}
+        self._deliveries_by_node: dict[str, tuple[PortDelivery, ...]] = {}
+        self._plans = RoundPlans(self.steps) if env.use_round_plans else None
+        self._next_read: dict[str, datetime] = {}
+        self._trades = {s.node.node_id for s in steps if isinstance(s.node.config, TradeNode)}
+        self._required = trade_dependencies(steps, self._trades)
+        self._remaining = trade_first_steps(steps, self._required)
+        self._outcome: RoundOutcome | None = None
 
     def _port_status(self, node_id: str, port_id: str) -> ResultStatus:
         state = self.states[node_id]
@@ -854,23 +862,30 @@ class WorkflowEngine:
                 cur_state = self.states[node_id]
                 self.states[node_id] = env.on_submission_problem(node_id, cur_state, problem)
 
-    def run(self) -> RoundOutcome:
+    def force_timeout(self) -> RoundOutcome:
         """
-        驱动当前轮次按依赖增量步进直至全部节点结算、超时、中断或失败。
+        将尚未结算的当前轮次强制按 timed_out 终结并返回终态汇总结果。
         """
+        if self._outcome is not None:
+            return self._outcome
+        self.env.on_round_finished("timed_out")
+        self._outcome = RoundOutcome("timed_out", self.states, self._deliveries_by_node, self._rows)
+        return self._outcome
+
+    def step_until_wait(self) -> datetime | RoundOutcome:
+        """
+        从当前进度继续推进所有就绪节点；若全部剩余节点仅在等待来源重试，则返回下一次唤醒时刻而不休眠。
+        """
+        if self._outcome is not None:
+            return self._outcome
         env = self.env
-        rows: dict[tuple[str, str], tuple[Member, ...]] = {}
-        deliveries_by_node: dict[str, tuple[PortDelivery, ...]] = {}
-        self._rank_backed.clear()
-        self._trade_pricing.clear()
-        self._trade_sizing.clear()
-        self._source_snapshots.clear()
-        plans = RoundPlans(self.steps) if env.use_round_plans else None
-        next_read: dict[str, datetime] = {}
-        steps = self.steps
-        trades = {s.node.node_id for s in steps if isinstance(s.node.config, TradeNode)}
-        required = trade_dependencies(steps, trades)
-        remaining = trade_first_steps(steps, required)
+        rows = self._rows
+        deliveries_by_node = self._deliveries_by_node
+        plans = self._plans
+        next_read = self._next_read
+        trades = self._trades
+        required = self._required
+        remaining = self._remaining
         active_node: str | None = None
         phase = "节点执行"
         started = monotonic_ns()
@@ -881,7 +896,8 @@ class WorkflowEngine:
                 now = env.clock.now()
                 if now >= env.deadline:
                     env.on_round_finished("timed_out")
-                    return RoundOutcome("timed_out", self.states, deliveries_by_node, rows)
+                    self._outcome = RoundOutcome("timed_out", self.states, deliveries_by_node, rows)
+                    return self._outcome
                 progress = False
                 remaining_ids = {s.node.node_id for s in remaining}
                 for step in remaining.copy():
@@ -1135,12 +1151,12 @@ class WorkflowEngine:
                     waiting_times = [t for k, t in next_read.items() if self.states[k].status == "waiting"]
                     if not waiting_times:
                         break
-                    soon = min([env.deadline, *waiting_times])
-                    env.on_step_idle_wait(soon)
+                    return min([env.deadline, *waiting_times])
 
             if env.clock.now() >= env.deadline:
                 env.on_round_finished("timed_out")
-                return RoundOutcome("timed_out", self.states, deliveries_by_node, rows)
+                self._outcome = RoundOutcome("timed_out", self.states, deliveries_by_node, rows)
+                return self._outcome
             statuses = {s.status for s in self.states.values()}
             final_status: Literal["succeeded", "partial", "failed"] = (
                 "succeeded"
@@ -1150,10 +1166,12 @@ class WorkflowEngine:
                 else "failed"
             )
             env.on_round_finished(final_status)
-            return RoundOutcome(final_status, self.states, deliveries_by_node, rows)
+            self._outcome = RoundOutcome(final_status, self.states, deliveries_by_node, rows)
+            return self._outcome
         except RoundInterrupted:
             env.on_round_finished("interrupted")
-            return RoundOutcome("interrupted", self.states, deliveries_by_node, rows)
+            self._outcome = RoundOutcome("interrupted", self.states, deliveries_by_node, rows)
+            return self._outcome
         except Exception as exc:
             failure: Problem | None = None
             if active_node is not None:
@@ -1175,6 +1193,16 @@ class WorkflowEngine:
                 failure = Problem("busy" if busy else "blocked", message, env.workflow_id, node_id=active_node)
             env.on_round_finished("failed", failure)
             raise
+
+    def run(self) -> RoundOutcome:
+        """
+        驱动当前轮次按依赖增量步进直至全部节点结算、超时、中断或失败。
+        """
+        while True:
+            result = self.step_until_wait()
+            if isinstance(result, RoundOutcome):
+                return result
+            self.env.on_step_idle_wait(result)
 
 
 __all__ = [

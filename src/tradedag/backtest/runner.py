@@ -39,6 +39,7 @@ from tradedag.backtest.models import (
     BacktestAssumptionsSummary,
     BacktestDailyPosition,
     BacktestDailySnapshot,
+    BacktestDiagnosticCount,
     BacktestDividendRecord,
     BacktestHoldingSummary,
     BacktestMatchingConfig,
@@ -116,7 +117,7 @@ from tradedag.trading.venues.sim_historical import (
 from tradedag.watchlist.models import WatchlistDiff, WatchlistMember, WatchlistMeta, WatchlistWriteOrigin
 from tradedag.watchlist.service import WatchlistService
 from tradedag.watchlist.state import WatchlistState
-from tradedag.workflow.engine import WorkflowEngine, build_initial_states
+from tradedag.workflow.engine import RoundOutcome, WorkflowEngine, build_initial_states, sync_ports
 from tradedag.workflow.environments.backtest import BacktestConditionHistory, BacktestRoundEnv
 from tradedag.workflow.graph import Step, analyze, dump, entry_scopes, unit_ids, uses, watchlist_ids
 from tradedag.workflow.models import (
@@ -857,6 +858,61 @@ class _HistoricalMatchHostAdapter:
         self._runner.record_fine_downgrade(security, trading_date, order_id, reason)
 
 
+@dataclass
+class _ActiveBacktestRound:
+    run_id: str
+    workflow_id: str
+    revision_id: str
+    entry_id: str
+    entry_name: str
+    entry_cfg: TriggerNode
+    steps: tuple[Step, ...]
+    trigger_kind: ReplayTriggerKind
+    trading_date: date
+    started_at: datetime
+    deadline: datetime
+    next_wakeup: datetime
+    resolved_chain_id: str
+    chain_path: tuple[str, ...]
+    event_id: str | None
+    used_snapshots: dict[str, FormulaSnapshot]
+    engine: WorkflowEngine
+    env: BacktestRoundEnv
+    round_cancels: list[ReplayCancelRecord]
+    round_plans: list[Plan]
+    round_skips: list[tuple[Intent, PlanningSkip]]
+    round_trace_skips: list[TracePlanningSkip]
+    round_orders: list[Order]
+    watchlist_diffs_sink: deque[tuple[WatchlistDiff, WatchlistWriteOrigin]]
+
+
+def _collect_skipped_member_reasons(
+    nr: NodeResult,
+    port_deliveries: Mapping[tuple[str, str], PortDelivery],
+) -> Counter[str]:
+    counts: Counter[str] = Counter()
+    seen: set[tuple[Subject, str]] = set()
+    port_ids = tuple(p.port_id for p in nr.ports) if nr.ports else ("",)
+    for pid in port_ids:
+        delivery = port_deliveries.get((nr.node_id, pid))
+        if delivery is None:
+            continue
+        for member in delivery.skipped:
+            msg = (
+                member.problem.message.strip()
+                if member.problem is not None and member.problem.message.strip()
+                else (member.stop_reason.strip() if member.stop_reason else "")
+            )
+            if not msg:
+                continue
+            dedup_key = (member.subject, msg)
+            if dedup_key in seen:
+                continue
+            seen.add(dedup_key)
+            counts[msg] += 1
+    return counts
+
+
 class BacktestRunner:
     """
     隔离历史回测运行器：组合纯内存 LedgerState、WatchlistState、WorkflowEngine、BacktestRoundEnv
@@ -973,6 +1029,8 @@ class BacktestRunner:
         self._day_turnover: defaultdict[tuple[date, str], Decimal] = defaultdict(lambda: Decimal(0))
         self._day_fees: defaultdict[tuple[date, str], Decimal] = defaultdict(lambda: Decimal(0))
         self._fine_downgrades: dict[tuple[tuple[str, str], date], _FineDowngradeState] = {}
+        self._active_rounds: list[_ActiveBacktestRound] = []
+        self._evicted_skip_reasons: dict[tuple[str, str], Counter[str]] = {}
 
     def has_active_orders(self) -> bool:
         """
@@ -1227,6 +1285,7 @@ class BacktestRunner:
                     current_t,
                     sched_times,
                     has_active_orders=self.has_active_orders(),
+                    extra_checkpoints=self._active_extra_checkpoints(trading_date),
                 )
                 if next_t is None:
                     break
@@ -1235,6 +1294,8 @@ class BacktestRunner:
                     break
                 current_t = next_t
                 self._step_at(virtual_now, triggers_by_time.get(current_t, ()))
+            if self._active_rounds:
+                self._force_timeout_active_rounds(self.clock.now())
             self._record_day_eod_snapshots(trading_date)
             if self._on_day_completed is not None:
                 self._on_day_completed(
@@ -1260,6 +1321,26 @@ class BacktestRunner:
         self._condition_history = {k: v for k, v in self._condition_history.items() if k[4] == trading_date}
         self.ledger.freeze_day_start_positions(trading_date)
 
+    def _has_active_round(self, workflow_id: str, entry_id: str) -> bool:
+        return any(r.workflow_id == workflow_id and r.entry_id == entry_id for r in self._active_rounds)
+
+    def _active_extra_checkpoints(self, trading_date: date) -> tuple[time, ...]:
+        extras: list[time] = []
+        for active in self._active_rounds:
+            wake_bj = min(active.next_wakeup, active.deadline).astimezone(BEIJING)
+            if wake_bj.date() > trading_date or wake_bj.time() >= CLOSE_AUCTION_TIME:
+                extras.append(CLOSE_AUCTION_TIME)
+            else:
+                extras.append(wake_bj.time())
+        return tuple(extras)
+
+    def _force_timeout_active_rounds(self, ended_at: datetime) -> None:
+        pending = list(self._active_rounds)
+        self._active_rounds.clear()
+        for active in pending:
+            outcome = active.engine.force_timeout()
+            self._finalize_round(active, outcome, ended_at=ended_at)
+
     def _step_at(
         self,
         virtual_now: datetime,
@@ -1275,9 +1356,28 @@ class BacktestRunner:
         derived_watchlist_diffs: deque[tuple[WatchlistDiff, WatchlistWriteOrigin]] = deque()
         self._drain_order_events(virtual_now, derived_watchlist_diffs)
 
+        due_rounds = [
+            active
+            for active in self._active_rounds
+            if active.next_wakeup <= virtual_now or active.deadline <= virtual_now
+        ]
+        for active in due_rounds:
+            if self._should_stop is not None and self._should_stop():
+                raise BacktestStoppedError
+            active.watchlist_diffs_sink = derived_watchlist_diffs
+            step_res = active.engine.step_until_wait()
+            if isinstance(step_res, datetime):
+                active.next_wakeup = step_res
+            else:
+                self._active_rounds.remove(active)
+                self._finalize_round(active, step_res, ended_at=virtual_now)
+                self._drain_order_events(virtual_now, derived_watchlist_diffs)
+
         for dispatch in scheduled_dispatches:
             if self._should_stop is not None and self._should_stop():
                 raise BacktestStoppedError
+            if self._has_active_round(dispatch.workflow_id, dispatch.entry_id):
+                continue
             self._execute_trigger_round(
                 workflow_id=dispatch.workflow_id,
                 entry_id=dispatch.entry_id,
@@ -1761,7 +1861,7 @@ class BacktestRunner:
         event_id: str | None = None,
         order_event: OrderEventFacts | None = None,
         watchlist_event: WatchlistEventFacts | None = None,
-    ) -> RecordedRoundTrace:
+    ) -> RecordedRoundTrace | None:
         wf_spec = self._workflows_by_id[workflow_id]
         entry_cfg, steps = self.prepared.entry_steps[(workflow_id, entry_id)]
         entry_node = next(n for n in wf_spec.graph.nodes if n.node_id == entry_id)
@@ -1789,6 +1889,7 @@ class BacktestRunner:
         round_trace_skips: list[TracePlanningSkip] = []
         round_orders: list[Order] = []
         nodes_by_id = {n.node_id: n for n in wf_spec.graph.nodes}
+        active_ref: list[_ActiveBacktestRound] = []
 
         def on_watchlist_diff(node_id: str, diff: WatchlistDiff) -> None:
             if diff.joined or diff.removed:
@@ -1800,7 +1901,7 @@ class BacktestRunner:
                     chain_id=resolved_chain_id,
                     chain_path=chain_path,
                 )
-                derived_watchlist_diffs.append((diff, origin))
+                active_ref[0].watchlist_diffs_sink.append((diff, origin))
 
         def on_cancel_order(
             node_id: str,
@@ -1844,6 +1945,8 @@ class BacktestRunner:
         def on_trade_batch(intents: tuple[Intent, ...], plan_seconds: int) -> Problem | None:
             if not intents:
                 return None
+            trade_at = self.clock.now()
+            trade_day = trade_at.astimezone(BEIJING).date()
             batch_id = f"btbatch-{identity()}"
             batch = Batch(
                 batch_id=batch_id,
@@ -1892,7 +1995,7 @@ class BacktestRunner:
                     continue
                 order_id = f"btord-{identity()}"
                 try:
-                    self.ledger.reserve(order_id, plan, account=None, as_of=trading_date)
+                    self.ledger.reserve(order_id, plan, account=None, as_of=trade_day)
                 except Rejected as exc:
                     invalid_plan = replace(plan, status="invalid", reason=exc.problem.message)
                     with self._uow.write() as tx:
@@ -1913,9 +2016,9 @@ class BacktestRunner:
                     calculated_fee=Decimal(0),
                     reconciliation="tracking",
                     environment="simulated",
-                    effective_at=virtual_now,
+                    effective_at=trade_at,
                     remaining_shares=sub_plan.shares,
-                    waiting_reason=initial_waiting_reason(virtual_now),
+                    waiting_reason=initial_waiting_reason(trade_at),
                     actions=OrderActions(can_cancel=True),
                 )
                 with self._uow.write() as tx:
@@ -1923,7 +2026,7 @@ class BacktestRunner:
                     self._planning_store.save_order(tx, order)
                 round_plans.append(sub_plan)
                 round_orders.append(order)
-                self._day_orders_submitted[(trading_date, sub_plan.position.unit_id)] += 1
+                self._day_orders_submitted[(trade_day, sub_plan.position.unit_id)] += 1
             return None
 
         env = BacktestRoundEnv(
@@ -1952,90 +2055,163 @@ class BacktestRunner:
             on_watchlist_diff=on_watchlist_diff,
             held_days_fn=self.pit_market.held_days,
         )
-        outcome = WorkflowEngine(env, steps, used_snapshots, initial_states).run()
+        engine = WorkflowEngine(env, steps, used_snapshots, initial_states)
+        active = _ActiveBacktestRound(
+            run_id=run_id,
+            workflow_id=workflow_id,
+            revision_id=wf_spec.revision_id,
+            entry_id=entry_id,
+            entry_name=entry_name,
+            entry_cfg=entry_cfg,
+            steps=steps,
+            trigger_kind=trigger_kind,
+            trading_date=trading_date,
+            started_at=virtual_now,
+            deadline=deadline,
+            next_wakeup=deadline,
+            resolved_chain_id=resolved_chain_id,
+            chain_path=chain_path,
+            event_id=event_id,
+            used_snapshots=used_snapshots,
+            engine=engine,
+            env=env,
+            round_cancels=round_cancels,
+            round_plans=round_plans,
+            round_skips=round_skips,
+            round_trace_skips=round_trace_skips,
+            round_orders=round_orders,
+            watchlist_diffs_sink=derived_watchlist_diffs,
+        )
+        active_ref.append(active)
+        step_res = engine.step_until_wait()
+        if isinstance(step_res, datetime):
+            active.next_wakeup = step_res
+            self._active_rounds.append(active)
+            return None
+        return self._finalize_round(active, step_res, ended_at=virtual_now)
 
-        ordered_results = tuple(outcome.states[s.node.node_id] for s in steps)
+    def _finalize_round(
+        self,
+        active: _ActiveBacktestRound,
+        outcome: RoundOutcome,
+        *,
+        ended_at: datetime,
+    ) -> RecordedRoundTrace:
+        wf_spec = self._workflows_by_id[active.workflow_id]
+        raw_results = tuple(outcome.states[s.node.node_id] for s in active.steps)
+        if outcome.status == "timed_out":
+            ordered_results = tuple(
+                replace(
+                    nr,
+                    status="timed_out",
+                    problem=Problem("timeout", "已到本轮最长运行期限", active.workflow_id, node_id=nr.node_id),
+                    ports=sync_ports(nr, "timed_out"),
+                    deadline_reason="本轮最长运行期限",
+                )
+                if nr.status in ("waiting", "running")
+                else nr
+                for nr in raw_results
+            )
+        else:
+            ordered_results = raw_results
+
         port_deliveries: dict[tuple[str, str], PortDelivery] = {}
         for nid, deliveries in outcome.deliveries_by_node.items():
             for delivery in deliveries:
                 port_deliveries[(nid, delivery.port_id)] = delivery
 
-        any_failed = any(nr.status in ("failed", "read_failed", "timed_out", "expired") for nr in ordered_results)
-        any_partial = any(nr.status in ("partial", "blocked", "not_computable", "waiting") for nr in ordered_results)
-        all_failed = bool(ordered_results) and all(
-            nr.status in ("failed", "read_failed", "timed_out", "expired", "blocked", "not_computable", "waiting")
-            for nr in ordered_results
-        )
-        run_status: ReplayRunStatus = (
-            "failed" if all_failed else ("partial" if (any_failed or any_partial) else "succeeded")
-        )
+        if outcome.status == "timed_out":
+            run_status: ReplayRunStatus = "timed_out"
+        elif outcome.status == "interrupted":
+            run_status = "interrupted"
+        else:
+            any_failed = any(nr.status in ("failed", "read_failed", "timed_out", "expired") for nr in ordered_results)
+            any_partial = any(
+                nr.status in ("partial", "blocked", "not_computable", "waiting") for nr in ordered_results
+            )
+            all_failed = bool(ordered_results) and all(
+                nr.status in ("failed", "read_failed", "timed_out", "expired", "blocked", "not_computable", "waiting")
+                for nr in ordered_results
+            )
+            run_status = "failed" if all_failed else ("partial" if (any_failed or any_partial) else "succeeded")
+
         first_problem = next((nr.problem for nr in ordered_results if nr.problem is not None), None)
+        if first_problem is None and run_status == "timed_out":
+            first_problem = Problem("timeout", "已到本轮最长运行期限", active.workflow_id)
 
         run_obj = Run(
-            run_id=run_id,
-            workflow_id=workflow_id,
+            run_id=active.run_id,
+            workflow_id=active.workflow_id,
             revision_id=wf_spec.revision_id,
-            entry_id=entry_id,
-            node_ids=tuple(s.node.node_id for s in steps),
-            run_seconds=entry_cfg.run_seconds,
-            result_seconds=entry_cfg.result_seconds,
-            plan_seconds=entry_cfg.plan_seconds,
-            trigger_id=f"{trigger_kind}:{virtual_now.isoformat()}",
-            started_at=virtual_now,
-            deadline=deadline,
-            ended_at=virtual_now,
+            entry_id=active.entry_id,
+            node_ids=tuple(s.node.node_id for s in active.steps),
+            run_seconds=active.entry_cfg.run_seconds,
+            result_seconds=active.entry_cfg.result_seconds,
+            plan_seconds=active.entry_cfg.plan_seconds,
+            trigger_id=f"{active.trigger_kind}:{active.started_at.isoformat()}",
+            started_at=active.started_at,
+            deadline=active.deadline,
+            ended_at=ended_at,
             status=run_status,
-            scheduled_at=virtual_now if trigger_kind in ("daily", "interval", "manual") else None,
-            event_id=event_id,
-            event_time=virtual_now if event_id is not None else None,
-            chain_id=resolved_chain_id,
-            chain_path=chain_path,
+            scheduled_at=active.started_at if active.trigger_kind in ("daily", "interval", "manual") else None,
+            event_id=active.event_id,
+            event_time=active.started_at if active.event_id is not None else None,
+            chain_id=active.resolved_chain_id,
+            chain_path=active.chain_path,
         )
 
-        round_diffs = tuple(env.watchlist_diffs)
+        round_diffs = tuple(active.env.watchlist_diffs)
         wl_change_count = sum(1 for d in round_diffs if d.joined or d.removed)
-        has_trade_action = bool(round_plans or round_orders or round_cancels)
-        has_trace_evidence = has_trade_action or bool(round_trace_skips)
+        has_trade_action = bool(active.round_plans or active.round_orders or active.round_cancels)
+        has_trace_evidence = has_trade_action or bool(active.round_trace_skips)
+        retain_deliveries = has_trace_evidence or self._retain_all_node_traces
+        if not retain_deliveries:
+            for nr in ordered_results:
+                if nr.skipped_total > 0:
+                    extracted = _collect_skipped_member_reasons(nr, port_deliveries)
+                    if extracted:
+                        self._evicted_skip_reasons[(active.run_id, nr.node_id)] = extracted
+
         seq = len(self._rounds) + 1
         round_summary = ReplayRoundSummary(
-            run_id=run_id,
+            run_id=active.run_id,
             sequence=seq,
-            workflow_id=workflow_id,
+            workflow_id=active.workflow_id,
             revision_id=wf_spec.revision_id,
-            trading_date=trading_date,
-            virtual_time=virtual_now,
-            entry_id=entry_id,
-            entry_name=entry_name,
-            trigger_kind=trigger_kind,
+            trading_date=active.trading_date,
+            virtual_time=ended_at,
+            entry_id=active.entry_id,
+            entry_name=active.entry_name,
+            trigger_kind=active.trigger_kind,
             status=run_status,
-            plan_count=len(round_plans),
-            submitted_order_count=len(round_orders),
-            skip_count=len(round_trace_skips),
-            cancel_request_count=len(round_cancels),
+            plan_count=len(active.round_plans),
+            submitted_order_count=len(active.round_orders),
+            skip_count=len(active.round_trace_skips),
+            cancel_request_count=len(active.round_cancels),
             watchlist_change_count=wl_change_count,
             has_trade_action=has_trade_action,
             problem=first_problem,
         )
-        unique_snaps = tuple({snap.snapshot_id: snap for snap in used_snapshots.values()}.values())
-        retained_deliveries = port_deliveries if (has_trace_evidence or self._retain_all_node_traces) else {}
+        unique_snaps = tuple({snap.snapshot_id: snap for snap in active.used_snapshots.values()}.values())
+        retained_deliveries = port_deliveries if retain_deliveries else {}
         trace_record = RecordedRoundTrace(
             summary=round_summary,
             run=run_obj,
-            workflow_id=workflow_id,
+            workflow_id=active.workflow_id,
             revision_id=wf_spec.revision_id,
             graph=wf_spec.graph,
             formula_snapshots=unique_snaps,
             node_results=ordered_results,
             port_deliveries=retained_deliveries,
-            plans=tuple(round_plans),
-            skips=tuple(round_skips),
-            trace_skips=tuple(round_trace_skips),
-            order_ids=tuple(o.order_id for o in round_orders),
-            cancels=tuple(round_cancels),
+            plans=tuple(active.round_plans),
+            skips=tuple(active.round_skips),
+            trace_skips=tuple(active.round_trace_skips),
+            order_ids=tuple(o.order_id for o in active.round_orders),
+            cancels=tuple(active.round_cancels),
             watchlist_diffs=round_diffs,
         )
         self._rounds.append(trace_record)
-        self._rounds_by_day.setdefault(trading_date, []).append(round_summary)
+        self._rounds_by_day.setdefault(active.trading_date, []).append(round_summary)
         return trace_record
 
     def _record_day_eod_snapshots(self, trading_date: date) -> None:
@@ -2264,6 +2440,41 @@ class BacktestRunner:
             )
             if entry.order_ids
         )
+        planning_skip_counter: Counter[str] = Counter()
+        planning_skip_count = 0
+        incomputable_node_count = 0
+        data_issue_counter: Counter[str] = Counter()
+        for trace in self._rounds:
+            for tskip in trace.trace_skips:
+                planning_skip_count += 1
+                planning_skip_counter[tskip.reason.strip() or "未知跳过原因"] += 1
+            for nr in trace.node_results:
+                is_abnormal = nr.status in ("not_computable", "read_failed", "timed_out", "failed")
+                if not is_abnormal and nr.skipped_total <= 0:
+                    continue
+                incomputable_node_count += 1
+                member_reasons: Counter[str] = Counter()
+                if nr.skipped_total > 0:
+                    member_reasons = _collect_skipped_member_reasons(nr, trace.port_deliveries)
+                    if not member_reasons:
+                        member_reasons = self._evicted_skip_reasons.get((trace.run.run_id, nr.node_id), Counter())
+                if member_reasons:
+                    data_issue_counter.update(member_reasons)
+                elif nr.problem is not None and nr.problem.message.strip():
+                    data_issue_counter[nr.problem.message.strip()] += 1
+                elif is_abnormal:
+                    data_issue_counter[f"节点状态：{nr.status}"] += 1
+                else:
+                    data_issue_counter[f"节点存在跳过成员（{nr.node_id}）"] += nr.skipped_total
+
+        planning_skip_reasons = tuple(
+            BacktestDiagnosticCount(reason=reason, count=count)
+            for reason, count in sorted(planning_skip_counter.items(), key=lambda item: (-item[1], item[0]))[:20]
+        )
+        data_issue_reasons = tuple(
+            BacktestDiagnosticCount(reason=reason, count=count)
+            for reason, count in sorted(data_issue_counter.items(), key=lambda item: (-item[1], item[0]))[:20]
+        )
         assumptions = BacktestAssumptionsSummary(
             approximations=self.prepared.approximations,
             used_approximations=tuple(used),
@@ -2276,6 +2487,10 @@ class BacktestRunner:
             fine_degraded_order_count=sum(item.order_count for item in degradations),
             fine_degradations=degradations,
             unsettled_holdings=all_warnings,
+            planning_skip_count=planning_skip_count,
+            planning_skip_reasons=planning_skip_reasons,
+            incomputable_node_count=incomputable_node_count,
+            data_issue_reasons=data_issue_reasons,
         )
 
         last_day = self.prepared.trading_days[-1]

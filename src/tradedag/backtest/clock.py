@@ -27,8 +27,10 @@ from tradedag.workflow.models import (
 PRE_OPEN_SETTLEMENT_TIME = time(9, 0)
 OPEN_AUCTION_TIME = time(9, 25)
 CLOSE_AUCTION_TIME = time(15, 0)
+_MORNING_CONTINUOUS_START = time(9, 30)
 _MORNING_FIRST_BAR_END = time(9, 31)
 _MORNING_CLOSE = time(11, 30)
+_AFTERNOON_CONTINUOUS_START = time(13, 0)
 _AFTERNOON_FIRST_BAR_END = time(13, 1)
 _AFTERNOON_CONTINUOUS_END = time(14, 57)
 _BEIJING_TIME_RE = re.compile(r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$")
@@ -110,17 +112,17 @@ def _entry_display_name(node: Node, config: TriggerNode) -> str:
 
 def align_trigger_checkpoint_time(raw: time) -> time:
     """
-    将原始触发时刻对齐至所需历史行情已完整就绪的 1 分钟离散事件检查点。
-    `09:25:00–09:25:59` 对齐至 `09:25:00` 开盘竞价后检查点；连续竞价内带非零秒数的时刻向上对齐至下一整分钟。
+    将原始触发时刻按交易时段分层对齐至离散事件检查点。
+    仅连续竞价内部（09:30:00–11:30:00 与 13:00:00–14:57:00，不含端点）带非零秒数的时刻向上对齐至下一整分钟；
+    其余非连续竞价时段均原样保留秒数。
     """
     clean = raw.replace(microsecond=0)
-    if clean.second == 0:
-        return clean
-    if OPEN_AUCTION_TIME <= clean < time(9, 26):
-        return OPEN_AUCTION_TIME
-    if (clean.hour, clean.minute) in ((9, 24), (14, 59), (23, 59)):
-        return clean
-    return _add_minutes(time(clean.hour, clean.minute), 1)
+    in_continuous = (_MORNING_CONTINUOUS_START < clean < _MORNING_CLOSE) or (
+        _AFTERNOON_CONTINUOUS_START < clean < _AFTERNOON_CONTINUOUS_END
+    )
+    if in_continuous and clean.second != 0:
+        return _add_minutes(time(clean.hour, clean.minute), 1)
+    return clean
 
 
 def resolve_open_trading_days(
@@ -286,9 +288,10 @@ def next_intraday_checkpoint(
     scheduled_times: tuple[time, ...],
     *,
     has_active_orders: bool,
+    extra_checkpoints: Sequence[time] = (),
 ) -> time | None:
     """
-    计算交易日内严格晚于 `current_time` 的下一个离散事件检查点；无在途委托且无触发事件的空分钟自动跳步。
+    计算交易日内严格晚于 `current_time` 的下一个离散事件检查点；无在途委托、无挂起唤醒且无触发事件的空分钟自动跳步。
     """
     candidates: list[time] = []
 
@@ -305,6 +308,10 @@ def next_intraday_checkpoint(
             candidates.append(OPEN_AUCTION_TIME)
         if current_time < CLOSE_AUCTION_TIME:
             candidates.append(CLOSE_AUCTION_TIME)
+
+    candidates.extend(
+        checkpoint for checkpoint in extra_checkpoints if current_time is None or checkpoint > current_time
+    )
 
     if has_active_orders:
         if current_time is None or current_time < _MORNING_FIRST_BAR_END:

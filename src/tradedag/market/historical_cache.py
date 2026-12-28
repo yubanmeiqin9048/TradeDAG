@@ -1,20 +1,23 @@
 from __future__ import annotations
 
 from contextlib import AbstractContextManager, nullcontext
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from threading import Lock
 from uuid import uuid4
+from weakref import WeakKeyDictionary
 
 from tradedag_sdk.data import (
     CapitalChanges,
     DragonBoard,
+    HistoricalDailyBar,
     HistoricalDailyBars,
     HistoricalDayFacts,
     HistoricalIntraday,
     HistoricalTrades,
     LimitEvent,
     LimitEvents,
+    SecurityFacts,
     Stamp,
 )
 from tradedag_sdk.types import BEIJING, Clock, Problem, Rejected, Security
@@ -25,6 +28,71 @@ from .models import MarketHistoryCacheStatus
 from .service import MarketRouter, MarketService
 
 _CLOSED_DAY_CUTOFF = time(15, 5)
+_STATIC_FACTS_CAPACITY = 16384
+
+type _StaticFactsKey = tuple[str, int, date, Security]
+
+
+@dataclass(frozen=True)
+class CachedStaticFacts:
+    """
+    进程级内存缓存中的单只证券静态事实及其已覆盖字段集合。
+    """
+
+    facts: SecurityFacts
+    covered_fields: frozenset[str]
+
+
+class _StaticFactsBucket:
+    def __init__(self, capacity: int = _STATIC_FACTS_CAPACITY) -> None:
+        self.lock = Lock()
+        self.entries: LruCache[_StaticFactsKey, CachedStaticFacts] = LruCache(capacity)
+
+    def clear(self) -> None:
+        with self.lock:
+            self.entries.clear()
+
+
+_STATIC_FACTS_BUCKETS_LOCK = Lock()
+_STATIC_FACTS_BUCKETS: WeakKeyDictionary[MarketHistoryCacheStore, _StaticFactsBucket] = WeakKeyDictionary()
+
+
+def _static_facts_bucket(store: MarketHistoryCacheStore) -> _StaticFactsBucket:
+    with _STATIC_FACTS_BUCKETS_LOCK:
+        bucket = _STATIC_FACTS_BUCKETS.get(store)
+        if bucket is None:
+            bucket = _StaticFactsBucket()
+            _STATIC_FACTS_BUCKETS[store] = bucket
+        return bucket
+
+
+def _merge_security_facts(
+    ident: Security,
+    prev: SecurityFacts,
+    fetched: SecurityFacts,
+    covered: frozenset[str],
+) -> SecurityFacts:
+    return SecurityFacts(
+        security=Security(
+            ident.market,
+            ident.code,
+            fetched.security.name if fetched.security.name is not None else prev.security.name,
+        ),
+        stamp=fetched.stamp,
+        ordinary_a_share=fetched.ordinary_a_share if fetched.ordinary_a_share is not None else prev.ordinary_a_share,
+        st=fetched.st if "st" in covered else prev.st,
+        suspended=prev.suspended,
+        circulating_shares=prev.circulating_shares,
+        total_shares=prev.total_shares,
+        finance_stamp=fetched.finance_stamp if fetched.finance_stamp is not None else prev.finance_stamp,
+        listing_date=fetched.listing_date if "listing_date" in covered else prev.listing_date,
+        industry=fetched.industry if "industry" in covered else prev.industry,
+        exchange_traded_etf=fetched.exchange_traded_etf
+        if fetched.exchange_traded_etf is not None
+        else prev.exchange_traded_etf,
+        t_plus_zero=fetched.t_plus_zero if "t_plus_zero" in covered else prev.t_plus_zero,
+        blocks=fetched.blocks if "blocks" in covered else prev.blocks,
+    )
 
 
 def _identity(security: Security) -> Security:
@@ -62,6 +130,7 @@ class HistoricalMarketCache:
         *,
         plugin_id: str | None = None,
         api_version: int | None = None,
+        static_facts_bucket: _StaticFactsBucket | None = None,
     ) -> None:
         self._market = market
         self._store = store
@@ -70,6 +139,7 @@ class HistoricalMarketCache:
         self._api_version = api_version
         self._clear_lock = Lock()
         self._clear_receipts: LruCache[str, MarketHistoryCacheStatus] = LruCache(64)
+        self._static_facts = static_facts_bucket if static_facts_bucket is not None else _static_facts_bucket(store)
 
     @property
     def market(self) -> MarketService | MarketRouter:
@@ -83,7 +153,12 @@ class HistoricalMarketCache:
         为已持有租约的运行创建共享存储视图，静态读取与历史缓存键均使用该行情实例。
         """
         return HistoricalMarketCache(
-            service, self._store, self._clock, plugin_id=self._plugin_id, api_version=self._api_version
+            service,
+            self._store,
+            self._clock,
+            plugin_id=self._plugin_id,
+            api_version=self._api_version,
+            static_facts_bucket=self._static_facts,
         )
 
     def _pin_service(self) -> AbstractContextManager[MarketService]:
@@ -114,9 +189,68 @@ class HistoricalMarketCache:
                 if existing is not None:
                     return existing
             cleared = self._store.clear()
+            self._static_facts.clear()
             if idempotency_key is not None:
                 self._clear_receipts.put(idempotency_key, cleared)
             return cleared
+
+    def cached_daily_bar(self, security: Security, trading_date: date) -> HistoricalDailyBar | None:
+        """
+        仅从本地已收盘历史缓存读取单只证券指定交易日的日线记录，未命中时返回 None，不触发插件调用。
+        """
+        with self._pin_service() as svc:
+            plugin_id, api_version = self._cache_scope(svc)
+            if not (plugin_id and is_closed_trading_day(trading_date, self._clock.now())):
+                return None
+            cached = self._store.get_daily_bars_range(
+                plugin_id, api_version, _identity(security), trading_date, trading_date
+            )
+        if cached is None:
+            return None
+        for bar in cached.bars:
+            if bar.trading_date == trading_date:
+                return bar
+        return None
+
+    def get_static_facts(self, security: Security) -> CachedStaticFacts | None:
+        """
+        从进程级内存缓存读取当日有效的单只证券静态事实与覆盖字段集合，未命中返回 None。
+        """
+        with self._pin_service() as svc:
+            plugin_id, api_version = self._cache_scope(svc)
+            if not plugin_id:
+                return None
+            live_today = self._clock.now().astimezone(BEIJING).date()
+            key = (plugin_id, api_version, live_today, _identity(security))
+        with self._static_facts.lock:
+            return self._static_facts.entries.get(key)
+
+    def merge_static_facts(
+        self,
+        security: Security,
+        fetched: SecurityFacts,
+        covered: frozenset[str],
+    ) -> CachedStaticFacts:
+        """
+        将新获取的证券静态事实字段并入进程级内存缓存，并返回合并后的缓存条目。
+        """
+        ident = _identity(security)
+        with self._pin_service() as svc:
+            plugin_id, api_version = self._cache_scope(svc)
+            if not plugin_id:
+                return CachedStaticFacts(fetched, covered)
+            live_today = self._clock.now().astimezone(BEIJING).date()
+            key = (plugin_id, api_version, live_today, ident)
+        with self._static_facts.lock:
+            existing = self._static_facts.entries.get(key)
+            if existing is None:
+                entry = CachedStaticFacts(fetched, covered)
+                self._static_facts.entries.put(key, entry)
+                return entry
+            merged = _merge_security_facts(ident, existing.facts, fetched, covered)
+            entry = CachedStaticFacts(merged, existing.covered_fields | covered)
+            self._static_facts.entries.put(key, entry)
+            return entry
 
     def intraday_bars(self, security: Security, trading_date: date, deadline: datetime) -> HistoricalIntraday:
         """

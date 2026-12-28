@@ -888,8 +888,12 @@ class BacktestStore:
             sharpe_ratio,
             excess_return,
             locked_config_json,
+            assumptions_json,
         ) = row
         cfg = load_json(LockedBacktestConfig, str(locked_config_json))
+        assumptions = (
+            load_json(BacktestAssumptionsSummary, str(assumptions_json)) if assumptions_json is not None else None
+        )
         comp_days = int(str(completed_days))
         tot_days = int(str(total_days))
         progress = BacktestTaskProgress(
@@ -938,6 +942,8 @@ class BacktestStore:
             max_drawdown=_opt_dec(str(max_drawdown) if max_drawdown is not None else None),
             sharpe_ratio=_opt_dec(str(sharpe_ratio) if sharpe_ratio is not None else None),
             excess_return=_opt_dec(str(excess_return) if excess_return is not None else None),
+            planning_skip_count=assumptions.planning_skip_count if assumptions is not None else 0,
+            incomputable_node_count=assumptions.incomputable_node_count if assumptions is not None else 0,
         )
 
     _SUMMARY_COLS = """
@@ -947,7 +953,7 @@ class BacktestStore:
         run_count, trade_action_run_count, order_count, fill_count,
         retain_all_node_traces, initial_capital,
         ending_equity, ending_nav, total_return, cagr, max_drawdown, sharpe_ratio, excess_return,
-        locked_config_json
+        locked_config_json, assumptions_json
     """
 
     def get_summary(self, report_id: str) -> BacktestReportSummary | None:

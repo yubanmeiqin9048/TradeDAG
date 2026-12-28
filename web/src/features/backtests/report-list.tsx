@@ -1,6 +1,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
+  AlertTriangle,
   ArrowUpRight,
   History,
   Pencil,
@@ -359,6 +360,8 @@ export function BacktestReportListView({
                   const statusMeta = TASK_STATUS_META[report.status];
                   const isRunning = report.status === "running" || report.status === "queued";
                   const reasonText = report.error?.message ?? report.status_reason;
+                  const planningSkipCount = report.planning_skip_count ?? 0;
+                  const incomputableNodeCount = report.incomputable_node_count ?? 0;
                   return (
                     <DataTableRow key={report.report_id}>
                       {renderSelectionCell && (
@@ -376,6 +379,26 @@ export function BacktestReportListView({
                             </Link>
                             {report.origin === "canvas_replay" && (
                               <Badge tone="mute">画布回放转存</Badge>
+                            )}
+                            {planningSkipCount > 0 && (
+                              <Badge
+                                tone="warn"
+                                title={`规划跳过 ${planningSkipCount} 次`}
+                                className="font-mono tabular-nums"
+                              >
+                                <AlertTriangle aria-hidden className="size-3 flex-none" />
+                                规划跳过 {planningSkipCount}
+                              </Badge>
+                            )}
+                            {incomputableNodeCount > 0 && (
+                              <Badge
+                                tone="fail"
+                                title={`不可计算/异常节点 ${incomputableNodeCount} 次`}
+                                className="font-mono tabular-nums"
+                              >
+                                <AlertTriangle aria-hidden className="size-3 flex-none" />
+                                异常节点 {incomputableNodeCount}
+                              </Badge>
                             )}
                           </div>
                           <div className="flex flex-wrap items-center gap-1.5 text-2xs text-muted-foreground">

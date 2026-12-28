@@ -3586,3 +3586,104 @@ def test_discrete_1130_and_1457_continuous_checkpoints_allow_book_pricing_and_re
             ("600519", 100, Decimal("10.05"), "2024-06-03T13:01:00+08:00"),
             ("000001", 100, Decimal("9.98"), "2024-06-03T15:00:00+08:00"),
         ]
+
+
+def test_resolve_continuous_fill_price_ignores_contradictory_dirty_limits_and_preserves_seals() -> None:
+    from tradedag_sdk.data import HistoricalMinuteBar
+
+    from tradedag.trading.models import BacktestMatchingConfig
+    from tradedag.trading.venues.sim_historical import _resolve_continuous_fill_price
+
+    cfg_zero = BacktestMatchingConfig(slippage_value=Decimal(0))
+    cfg_slip = BacktestMatchingConfig(slippage_mode="ticks", slippage_value=Decimal(2))
+    start = datetime(2024, 6, 3, 9, 30, tzinfo=BEIJING)
+    bar = HistoricalMinuteBar(
+        start=start,
+        end=start + timedelta(minutes=1),
+        open=Decimal("10.20"),
+        high=Decimal("10.50"),
+        low=Decimal("10.00"),
+        close=Decimal("10.30"),
+        volume_shares=Decimal(10000),
+        amount=Decimal(103000),
+    )
+
+    buy_dirty_lo, err1 = _resolve_continuous_fill_price(
+        side="buy",
+        limit_price=Decimal("10.30"),
+        bar=bar,
+        upper_limit=Decimal("11.00"),
+        lower_limit=Decimal("89.19"),
+        tick=Decimal("0.01"),
+        config=cfg_zero,
+    )
+    assert err1 is None and buy_dirty_lo == Decimal("10.20")
+
+    sell_dirty_lo, err2 = _resolve_continuous_fill_price(
+        side="sell",
+        limit_price=Decimal("10.10"),
+        bar=bar,
+        upper_limit=Decimal("11.00"),
+        lower_limit=Decimal("89.19"),
+        tick=Decimal("0.01"),
+        config=cfg_zero,
+    )
+    assert err2 is None and sell_dirty_lo == Decimal("10.20")
+
+    sell_dirty_hi, err3 = _resolve_continuous_fill_price(
+        side="sell",
+        limit_price=Decimal("10.10"),
+        bar=bar,
+        upper_limit=Decimal("5.00"),
+        lower_limit=Decimal("9.00"),
+        tick=Decimal("0.01"),
+        config=cfg_zero,
+    )
+    assert err3 is None and sell_dirty_hi == Decimal("10.20")
+
+    buy_dirty_hi, err4 = _resolve_continuous_fill_price(
+        side="buy",
+        limit_price=Decimal("10.30"),
+        bar=bar,
+        upper_limit=Decimal("5.00"),
+        lower_limit=Decimal("9.00"),
+        tick=Decimal("0.01"),
+        config=cfg_zero,
+    )
+    assert err4 is None and buy_dirty_hi == Decimal("10.20")
+
+    seal_up = replace(bar, open=Decimal("11.00"), high=Decimal("11.00"), low=Decimal("11.00"), close=Decimal("11.00"))
+    px_up, err_up = _resolve_continuous_fill_price(
+        side="buy",
+        limit_price=Decimal("11.00"),
+        bar=seal_up,
+        upper_limit=Decimal("11.00"),
+        lower_limit=Decimal("9.00"),
+        tick=Decimal("0.01"),
+        config=cfg_slip,
+    )
+    assert px_up is None and err_up is not None and "涨停封板" in err_up
+
+    seal_dn = replace(bar, open=Decimal("9.00"), high=Decimal("9.00"), low=Decimal("9.00"), close=Decimal("9.00"))
+    px_dn, err_dn = _resolve_continuous_fill_price(
+        side="sell",
+        limit_price=Decimal("9.00"),
+        bar=seal_dn,
+        upper_limit=Decimal("11.00"),
+        lower_limit=Decimal("9.00"),
+        tick=Decimal("0.01"),
+        config=cfg_slip,
+    )
+    assert px_dn is None and err_dn is not None and "跌停封板" in err_dn
+
+    near_hi = replace(bar, open=Decimal("10.99"), high=Decimal("11.00"), low=Decimal("10.95"), close=Decimal("11.00"))
+    clamped_hi, err_hi = _resolve_continuous_fill_price(
+        side="buy",
+        limit_price=Decimal("11.00"),
+        bar=near_hi,
+        upper_limit=Decimal("11.00"),
+        lower_limit=Decimal("9.00"),
+        tick=Decimal("0.01"),
+        config=cfg_slip,
+    )
+    assert err_hi is None and clamped_hi == Decimal("11.00")

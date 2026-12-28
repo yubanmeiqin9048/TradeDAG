@@ -1302,8 +1302,8 @@ def test_replay_trigger_alignment_subminute_coalescing_condition_history_and_man
             ]
             assert schedule_pairs == [
                 ("trig_manual", "09:24:59"),
-                ("trig_auction", "09:25:00"),
-                ("trig_manual", "09:30:00"),
+                ("trig_auction", "09:25:20"),
+                ("trig_manual", "09:29:59"),
                 ("trig_submin", "09:30:00"),
                 ("trig_submin", "09:31:00"),
                 ("trig_submin", "09:32:00"),
@@ -2930,3 +2930,295 @@ def test_canvas_replay_http_inflight_session_and_market_lease(
         preserved = http.get(f"workflows/{wid}/replay/rep-keep")
         assert preserved.status_code == 200, preserved.text
         assert preserved.json()["trading_days"] == [D1.isoformat()]
+
+
+def test_align_trigger_checkpoint_time_is_session_tiered() -> None:
+    from tradedag.backtest.clock import align_trigger_checkpoint_time
+
+    cases = [
+        (time(9, 15, 30), time(9, 15, 30)),
+        (time(9, 24, 59), time(9, 24, 59)),
+        (time(9, 25, 0), time(9, 25, 0)),
+        (time(9, 25, 20), time(9, 25, 20)),
+        (time(9, 29, 10), time(9, 29, 10)),
+        (time(9, 29, 59), time(9, 29, 59)),
+        (time(9, 30, 0), time(9, 30, 0)),
+        (time(9, 30, 1), time(9, 31, 0)),
+        (time(11, 29, 59), time(11, 30, 0)),
+        (time(11, 30, 0), time(11, 30, 0)),
+        (time(11, 30, 10), time(11, 30, 10)),
+        (time(12, 59, 59), time(12, 59, 59)),
+        (time(13, 0, 0), time(13, 0, 0)),
+        (time(13, 0, 1), time(13, 1, 0)),
+        (time(14, 56, 59), time(14, 57, 0)),
+        (time(14, 57, 0), time(14, 57, 0)),
+        (time(14, 57, 10), time(14, 57, 10)),
+        (time(14, 59, 59), time(14, 59, 59)),
+        (time(23, 59, 59), time(23, 59, 59)),
+    ]
+    for raw, expected in cases:
+        assert align_trigger_checkpoint_time(raw) == expected, f"{raw} -> expected {expected}"
+
+
+def test_backtest_source_suspends_across_virtual_time_with_entry_mutex_and_timeout(tmp_path: Path) -> None:
+    from tradedag.backtest.clock import compile_workflow_schedules
+    from tradedag.backtest.models import BacktestApproximations, BacktestUnitConfig
+    from tradedag.backtest.runner import PreparedBacktestConfig
+    from tradedag.formula.models import Formulas
+    from tradedag.market.historical_cache import HistoricalMarketCache
+    from tradedag.trading.models import DEFAULT_SIMULATION_FEE
+    from tradedag.workflow.graph import analyze, entry_scopes
+    from tradedag.workflow.models import (
+        Edge,
+        Graph,
+        IntervalSchedule,
+        Node,
+        ScheduleWindow,
+        SourceNode,
+        TriggerNode,
+    )
+
+    class _FakeClock:
+        def __init__(self, current: datetime) -> None:
+            self._now = current
+
+        def now(self) -> datetime:
+            return self._now
+
+        def monotonic(self) -> float:
+            return self._now.timestamp()
+
+    class _SteppedSources(SourcesCapability):
+        def __init__(
+            self,
+            *,
+            ready_time: time,
+            cutoff_time: time,
+            poll_step_seconds: int | None = None,
+        ) -> None:
+            self._ready_time = ready_time
+            self._cutoff_time = cutoff_time
+            self._poll_step_seconds = poll_step_seconds
+            self.reads: list[tuple[date, time]] = []
+
+        def strategies(self) -> tuple[SourceStrategy, ...]:
+            return (SourceStrategy("pre_open_pick", "盘前选股", point_in_time=True),)
+
+        def read(
+            self,
+            strategy_id: str,
+            trading_date: date,
+            as_of: datetime,
+            deadline: datetime,
+            *,
+            observed: tuple[ObservedMember, ...] = (),
+            mode: SourceReadMode = "live",
+            stop: StopSignal | None = None,
+        ) -> SourceObservation:
+            del strategy_id, deadline, observed, mode, stop
+            local_as_of = as_of.astimezone(BEIJING)
+            self.reads.append((trading_date, local_as_of.time()))
+            ready_at = datetime.combine(trading_date, self._ready_time, BEIJING)
+            cutoff_at = datetime.combine(trading_date, self._cutoff_time, BEIJING)
+            if local_as_of < ready_at:
+                next_at = (
+                    min(ready_at, local_as_of + timedelta(seconds=self._poll_step_seconds))
+                    if self._poll_step_seconds is not None
+                    else ready_at
+                )
+                return SourceObservation(
+                    "pending",
+                    members=(),
+                    received_at=local_as_of,
+                    next_check_at=next_at,
+                    cutoff=cutoff_at,
+                    replace=False,
+                )
+            return SourceObservation(
+                "complete",
+                members=(STOCK_SH,),
+                received_at=local_as_of,
+                available_at=ready_at,
+                replace=True,
+            )
+
+    class _NoopSourcesAdapter:
+        def __init__(self, cap: _SteppedSources) -> None:
+            self._cap = cap
+
+        def strategies(self) -> tuple[Any, ...]:
+            from tradedag.sources.models import Strategy
+
+            return tuple(
+                Strategy("mem_sources", s.strategy_id, s.name, s.point_in_time) for s in self._cap.strategies()
+            )
+
+        def strategy_groups(self) -> tuple[Any, ...]:
+            return ()
+
+        def candidates_at(
+            self,
+            plugin_id: str,
+            strategy_id: str,
+            trading_date: date,
+            as_of: datetime,
+            deadline: datetime,
+            ephemeral: Any,
+        ) -> Any:
+            from tradedag.sources.models import SourceResult
+
+            obs = self._cap.read(strategy_id, trading_date, as_of, deadline)
+            received_at = obs.received_at or as_of
+            if obs.status == "pending":
+                return SourceResult(
+                    plugin_id,
+                    strategy_id,
+                    trading_date,
+                    "pending",
+                    (),
+                    received_at,
+                    obs.cutoff,
+                    next_check_at=obs.next_check_at,
+                )
+            return SourceResult(
+                plugin_id,
+                strategy_id,
+                trading_date,
+                "ready",
+                obs.members,
+                received_at,
+                None,
+                snapshot_id=f"snap-{trading_date.isoformat()}",
+            )
+
+    def _run_case(
+        *,
+        run_seconds: int,
+        ready_time: time,
+        cutoff_time: time,
+        poll_step_seconds: int | None = None,
+        trading_days: tuple[date, ...] = (D1,),
+        virtual_ceiling: datetime | None = None,
+    ) -> tuple[Any, _SteppedSources]:
+        graph = Graph(
+            nodes=(
+                Node(
+                    "trig",
+                    0.0,
+                    0.0,
+                    True,
+                    TriggerNode(
+                        "trigger",
+                        "盘前10秒轮询",
+                        IntervalSchedule(
+                            "interval",
+                            10,
+                            (ScheduleWindow("09:28:00", "09:30:00"),),
+                        ),
+                        run_seconds=run_seconds,
+                    ),
+                ),
+                Node("src", 120.0, 0.0, True, SourceNode("source", "mem_sources", "pre_open_pick")),
+            ),
+            edges=(Edge("e1", "trig", "start", "src", "start", "start"),),
+        )
+        steps = analyze(graph)
+        scopes = entry_scopes(graph, steps)
+        prepared = PreparedBacktestConfig(
+            workflows=(LockedWorkflowSpec("wf-susp", "rev-1", graph, workflow_name="盘前挂起图"),),
+            workflow_steps={"wf-susp": steps},
+            entry_steps={("wf-susp", "trig"): scopes["trig"]},
+            formula_snapshots={},
+            units=(
+                BacktestUnitConfig(
+                    unit_id="u1",
+                    name="测试单元",
+                    source_environment="simulated",
+                    max_holdings=5,
+                    max_single_position_pct=None,
+                    initial_capital=Decimal("100000.00"),
+                    fee_rule=DEFAULT_SIMULATION_FEE,
+                ),
+            ),
+            watchlists=(),
+            trading_days=trading_days,
+            schedule_plan=compile_workflow_schedules([("wf-susp", graph)]),
+            matching=BacktestMatchingConfig(),
+            approximations=BacktestApproximations(),
+            virtual_ceiling=virtual_ceiling,
+        )
+        from tradedag.market import MarketHistoryCacheStore
+
+        real_clock = _FakeClock(datetime(2026, 11, 20, 15, 30, tzinfo=BEIJING))
+        market_cap = _ReplayMarketCap(BenchClock(real_clock.now()))
+        cache_dir = tmp_path / f"cache-{uuid4().hex}"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        store = MarketHistoryCacheStore(cache_dir)
+        cache = HistoricalMarketCache(
+            MarketService(real_clock, market_cap, source="mem_market"),
+            store,
+            real_clock,
+        )
+        sources_cap = _SteppedSources(
+            ready_time=ready_time,
+            cutoff_time=cutoff_time,
+            poll_step_seconds=poll_step_seconds,
+        )
+        runner = BacktestRunner(
+            prepared,
+            market_cache=cache,
+            sources_backend=cast(Any, _NoopSourcesAdapter(sources_cap)),
+            formulas=cast(Formulas, object()),
+            calendar=XshgCalendar(),
+        )
+        return runner.run(), sources_cap
+
+    artifact_ok, cap_ok = _run_case(
+        run_seconds=180,
+        ready_time=time(9, 29, 10),
+        cutoff_time=time(9, 30, 0),
+    )
+    assert cap_ok.reads == [(D1, time(9, 28, 0)), (D1, time(9, 29, 10))]
+    assert len(artifact_ok.rounds) == 1
+    round_ok = artifact_ok.rounds[0]
+    assert round_ok.summary.status == "succeeded"
+    assert round_ok.run.started_at == datetime.combine(D1, time(9, 28, 0), BEIJING)
+    assert round_ok.run.ended_at == datetime.combine(D1, time(9, 29, 10), BEIJING)
+    assert round_ok.summary.virtual_time == datetime.combine(D1, time(9, 29, 10), BEIJING)
+    assert round_ok.port_deliveries[("src", "out")].delivered[0].security == STOCK_SH
+
+    artifact_timeout, cap_timeout = _run_case(
+        run_seconds=30,
+        ready_time=time(9, 29, 10),
+        cutoff_time=time(9, 30, 0),
+        poll_step_seconds=10,
+    )
+    assert cap_timeout.reads == [
+        (D1, time(9, 28, 0)),
+        (D1, time(9, 28, 10)),
+        (D1, time(9, 28, 20)),
+        (D1, time(9, 29, 0)),
+        (D1, time(9, 29, 10)),
+    ]
+    assert len(artifact_timeout.rounds) == 2
+    timed_round = artifact_timeout.rounds[0]
+    assert timed_round.summary.status == "failed"
+    assert timed_round.summary.problem is not None
+    assert timed_round.summary.problem.code == "timeout"
+    assert timed_round.run.started_at == datetime.combine(D1, time(9, 28, 0), BEIJING)
+    assert timed_round.run.ended_at == datetime.combine(D1, time(9, 28, 20), BEIJING)
+    assert artifact_timeout.rounds[1].summary.status == "succeeded"
+
+    artifact_ceiling, _ = _run_case(
+        run_seconds=180,
+        ready_time=time(9, 29, 10),
+        cutoff_time=time(9, 30, 0),
+        trading_days=(D1, D2),
+        virtual_ceiling=datetime.combine(D1, time(9, 29, 0), BEIJING),
+    )
+    d1_rounds = [r for r in artifact_ceiling.rounds if r.summary.trading_date == D1]
+    assert len(d1_rounds) == 1
+    assert d1_rounds[0].summary.status == "timed_out"
+    assert d1_rounds[0].summary.problem is not None
+    assert d1_rounds[0].summary.problem.code == "timeout"
+    assert all(r.summary.trading_date != D2 for r in artifact_ceiling.rounds)

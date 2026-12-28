@@ -201,7 +201,7 @@ def price_at(
         quote,
         facts,
         now,
-        historical_limits=allow_optional_limits and quote.upper_limit is not None and quote.lower_limit is not None,
+        historical_limits=allow_optional_limits,
     )
     pricing = rule.pricing
     tick = price_tick(security)

@@ -294,6 +294,8 @@ function makePromotedSummary(overrides?: Partial<BacktestReportSummary>): Backte
     max_drawdown: "0.0120",
     sharpe_ratio: "2.05",
     excess_return: "0.0530",
+    planning_skip_count: 0,
+    incomputable_node_count: 0,
     ...overrides,
   };
 }
@@ -360,6 +362,10 @@ function makePromotedDetail(summary = makePromotedSummary()): BacktestReportDeta
       fine_degradations: [],
       unsettled_holdings: [],
       dividend_tax_note: "现金分红按税前全额计入回测单元可用现金，不模拟持股期限差异化红利税",
+      planning_skip_count: 0,
+      planning_skip_reasons: [],
+      incomputable_node_count: 0,
+      data_issue_reasons: [],
     },
     portfolio: {
       scope_id: "portfolio",
@@ -566,6 +572,10 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
         fine_degradations: [],
         unsettled_holdings: [],
         dividend_tax_note: "现金分红按税前全额计入回测单元可用现金，不模拟持股期限差异化红利税",
+        planning_skip_count: 0,
+        planning_skip_reasons: [],
+        incomputable_node_count: 0,
+        data_issue_reasons: [],
       },
       units: [],
       portfolio_daily_snapshots: [],
