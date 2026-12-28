@@ -731,7 +731,11 @@ class BacktestService:
         round_bundles: list[StoredRoundBundle] = []
         for trace in artifact.rounds:
             s = trace.summary
-            detail_state = detail_state_for_round(s.has_trade_action, locked_config.retain_all_node_traces)
+            detail_state = detail_state_for_round(
+                s.has_trade_action,
+                locked_config.retain_all_node_traces,
+                has_planning_skip=s.skip_count > 0,
+            )
             round_summary = BacktestRoundSummary(
                 run_id=s.run_id,
                 sequence=s.sequence,

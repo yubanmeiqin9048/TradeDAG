@@ -1994,7 +1994,8 @@ class BacktestRunner:
 
         round_diffs = tuple(env.watchlist_diffs)
         wl_change_count = sum(1 for d in round_diffs if d.joined or d.removed)
-        has_trade_action = bool(round_plans or round_trace_skips or round_orders or round_cancels)
+        has_trade_action = bool(round_plans or round_orders or round_cancels)
+        has_trace_evidence = has_trade_action or bool(round_trace_skips)
         seq = len(self._rounds) + 1
         round_summary = ReplayRoundSummary(
             run_id=run_id,
@@ -2016,7 +2017,7 @@ class BacktestRunner:
             problem=first_problem,
         )
         unique_snaps = tuple({snap.snapshot_id: snap for snap in used_snapshots.values()}.values())
-        retained_deliveries = port_deliveries if (has_trade_action or self._retain_all_node_traces) else {}
+        retained_deliveries = port_deliveries if (has_trace_evidence or self._retain_all_node_traces) else {}
         trace_record = RecordedRoundTrace(
             summary=round_summary,
             run=run_obj,

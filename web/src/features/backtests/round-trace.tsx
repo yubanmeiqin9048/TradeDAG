@@ -557,7 +557,7 @@ export function BacktestRoundTracePanel({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 text-2xs">
+        <label className="flex cursor-pointer items-center gap-2 text-2xs select-none">
           <span className="text-muted-foreground">仅看交易/撤单动作轮次</span>
           <Switch
             size="sm"
@@ -568,7 +568,7 @@ export function BacktestRoundTracePanel({
               setOffset(0);
             }}
           />
-        </div>
+        </label>
       </div>
 
       {runsQuery.error && (
@@ -577,11 +577,11 @@ export function BacktestRoundTracePanel({
         </div>
       )}
 
-      <div className="flex min-h-[620px] flex-col lg:flex-row">
+      <div className="flex flex-col lg:h-[clamp(660px,76vh,800px)] lg:flex-row lg:overflow-hidden">
         <div
           role="region"
           aria-label="运行轮次列表"
-          className="flex w-full flex-none flex-col border-b border-border-soft bg-inset/25 lg:w-[296px] lg:border-r lg:border-b-0"
+          className="flex max-h-[320px] min-h-0 w-full flex-none flex-col border-b border-border-soft bg-inset/25 lg:h-full lg:max-h-none lg:w-[296px] lg:border-r lg:border-b-0"
         >
           <div className="min-h-0 flex-1 divide-y divide-border-soft/75 overflow-y-auto">
             {runsQuery.isPending && !runsQuery.data ? (
@@ -674,40 +674,44 @@ export function BacktestRoundTracePanel({
             )}
           </div>
 
-          {totalRounds > ROUNDS_PAGE_LIMIT && (
-            <div className="flex items-center justify-between gap-2 border-t border-border-soft bg-inset/40 px-3 py-2 text-2xs text-muted-foreground">
+          {totalRounds > 0 && (
+            <div className="flex flex-none items-center justify-between gap-2 border-t border-border-soft bg-inset/40 px-3 py-2 text-2xs text-muted-foreground">
               <span className="font-mono tabular-nums">
-                {offset + 1}–{Math.min(totalRounds, offset + ROUNDS_PAGE_LIMIT)} / {totalRounds}
+                {totalRounds > ROUNDS_PAGE_LIMIT
+                  ? `${offset + 1}–${Math.min(totalRounds, offset + ROUNDS_PAGE_LIMIT)} / ${totalRounds}`
+                  : `共 ${totalRounds} 轮`}
               </span>
-              <div className="flex items-center gap-1">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  disabled={offset <= 0}
-                  onClick={() => setOffset(Math.max(0, offset - ROUNDS_PAGE_LIMIT))}
-                  className="h-6 px-1.5 text-2xs"
-                >
-                  <ChevronLeft className="size-3" />
-                  上一页
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  disabled={offset + ROUNDS_PAGE_LIMIT >= totalRounds}
-                  onClick={() => setOffset(offset + ROUNDS_PAGE_LIMIT)}
-                  className="h-6 px-1.5 text-2xs"
-                >
-                  下一页
-                  <ChevronRight className="size-3" />
-                </Button>
-              </div>
+              {totalRounds > ROUNDS_PAGE_LIMIT && (
+                <div className="flex items-center gap-1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={offset <= 0}
+                    onClick={() => setOffset(Math.max(0, offset - ROUNDS_PAGE_LIMIT))}
+                    className="h-6 px-1.5 text-2xs"
+                  >
+                    <ChevronLeft className="size-3" />
+                    上一页
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={offset + ROUNDS_PAGE_LIMIT >= totalRounds}
+                    onClick={() => setOffset(offset + ROUNDS_PAGE_LIMIT)}
+                    className="h-6 px-1.5 text-2xs"
+                  >
+                    下一页
+                    <ChevronRight className="size-3" />
+                  </Button>
+                </div>
+              )}
             </div>
           )}
         </div>
 
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col lg:h-full">
           {!selectedRunId ? (
             <div className="grid flex-1 place-items-center p-6">
               <EmptyState
@@ -785,7 +789,7 @@ export function BacktestRoundTracePanel({
 
               <div
                 aria-label="报告锁定只读画布"
-                className="relative h-[380px] w-full flex-none overflow-hidden border-b border-border-soft bg-inset"
+                className="relative h-[360px] w-full flex-none overflow-hidden border-b border-border-soft bg-inset xl:h-[380px]"
               >
                 <Canvas
                   ref={canvasRef}
@@ -839,7 +843,7 @@ export function BacktestRoundTracePanel({
                 />
               </div>
 
-              <div className="flex min-h-[220px] flex-1 flex-col">
+              <div className="flex h-[320px] min-h-0 flex-1 flex-col lg:h-auto">
                 <div className="flex flex-none flex-wrap items-center justify-between gap-2 border-b border-border-soft bg-inset/40 px-3.5 py-1.5">
                   <Tabs
                     value={inspectorTab}

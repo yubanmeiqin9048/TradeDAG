@@ -349,7 +349,7 @@ class ReplayRoundSummary:
     skip_count: Annotated[int, Field(ge=0, description="本轮规划跳过的交易意图条数")]
     cancel_request_count: Annotated[int, Field(ge=0, description="本轮撤单节点发起的撤单条数")]
     watchlist_change_count: Annotated[int, Field(ge=0, description="本轮产生真实加入或移出的股票池变更次数")]
-    has_trade_action: Annotated[bool, Field(description="本轮是否产生交易计划、规划跳过、委托提交或撤单动作")]
+    has_trade_action: Annotated[bool, Field(description="本轮是否产生交易计划、委托提交或撤单动作")]
     problem: Annotated[Problem | None, Field(description="轮次失败或部分受阻时的主原因")] = None
 
 
@@ -598,7 +598,7 @@ class BacktestTaskProgress:
         "0.00"
     )
     run_count: Annotated[int, Field(ge=0, description="已执行的工作流触发轮次总数")] = 0
-    trade_action_run_count: Annotated[int, Field(ge=0, description="已产生计划、跳过、委托或撤单动作的轮次数")] = 0
+    trade_action_run_count: Annotated[int, Field(ge=0, description="已产生交易计划、委托或撤单动作的轮次数")] = 0
     order_count: Annotated[int, Field(ge=0, description="已提交的回测委托总笔数")] = 0
     fill_count: Annotated[int, Field(ge=0, description="已撮合入账的回测成交总笔数")] = 0
 
@@ -804,7 +804,7 @@ class BacktestLedgerTotals:
     dividends: Annotated[int, Field(ge=0, description="盘前除权派息与送转股流水总数")] = 0
     daily_positions: Annotated[int, Field(ge=0, description="每日收盘持仓快照总行数")] = 0
     runs: Annotated[int, Field(ge=0, description="触发执行轮次总数")] = 0
-    trade_action_runs: Annotated[int, Field(ge=0, description="含交易计划、跳过、委托或撤单动作的轮次数")] = 0
+    trade_action_runs: Annotated[int, Field(ge=0, description="含交易计划、委托或撤单动作的轮次数")] = 0
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -898,7 +898,7 @@ class BacktestRoundSummary:
     skip_count: Annotated[int, Field(ge=0, description="本轮规划跳过的交易意图条数")]
     cancel_request_count: Annotated[int, Field(ge=0, description="本轮撤单节点发起的撤单条数")]
     watchlist_change_count: Annotated[int, Field(ge=0, description="本轮产生真实加入或移出的股票池变更次数")]
-    has_trade_action: Annotated[bool, Field(description="本轮是否产生交易计划、规划跳过、委托或撤单动作")]
+    has_trade_action: Annotated[bool, Field(description="本轮是否产生交易计划、委托或撤单动作")]
     trace_detail_state: Annotated[
         BacktestTraceDetailState,
         Field(description="逐股明细保留状态：available 已保留逐股节点明细，summary_only 仅保留摘要与各出口计数"),

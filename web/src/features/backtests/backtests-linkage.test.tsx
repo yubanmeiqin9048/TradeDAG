@@ -798,8 +798,29 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
         problem: null,
       },
       {
-        run_id: "run-idle-2",
+        run_id: "run-skip-only",
         sequence: 2,
+        workflow_id: "wf-alpha",
+        workflow_name: "早盘竞价主图",
+        revision_id: "rev-locked-1",
+        trading_date: "2026-11-18",
+        virtual_time: "2026-11-18T09:35:00+08:00",
+        entry_id: "t-daily",
+        entry_name: "早盘定时入口",
+        trigger_kind: "daily",
+        status: "succeeded",
+        plan_count: 0,
+        submitted_order_count: 0,
+        skip_count: 2,
+        cancel_request_count: 0,
+        watchlist_change_count: 0,
+        has_trade_action: false,
+        trace_detail_state: "available",
+        problem: null,
+      },
+      {
+        run_id: "run-idle-2",
+        sequence: 3,
         workflow_id: "wf-beta",
         workflow_name: "午盘风控副图",
         revision_id: "rev-locked-2",
@@ -1197,10 +1218,13 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
 
     const traceRegion = await screen.findByRole("region", { name: "运行轮次追溯视图" });
     const roundListRegion = within(traceRegion).getByRole("region", { name: "运行轮次列表" });
+    expect(roundListRegion.parentElement).toHaveClass("lg:h-[clamp(660px,76vh,800px)]", "lg:overflow-hidden");
     expect(within(roundListRegion).getByText("计划 1")).toBeInTheDocument();
     expect(within(roundListRegion).getByText("委托 1")).toBeInTheDocument();
     expect(within(roundListRegion).getByText("跳过 1")).toBeInTheDocument();
+    expect(within(roundListRegion).getByText("跳过 2")).toBeInTheDocument();
     expect(within(roundListRegion).getByText("撤单 1")).toBeInTheDocument();
+    expect(within(roundListRegion).getByText("共 3 轮")).toBeInTheDocument();
 
     const lockedCanvas = await within(traceRegion).findByLabelText("报告锁定只读画布");
     expect(await within(lockedCanvas).findByText("历史锁定候选池")).toBeInTheDocument();
@@ -1246,6 +1270,8 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
         expect.anything(),
       );
     });
+    expect(await within(roundListRegion).findByText("共 1 轮")).toBeInTheDocument();
+    expect(within(roundListRegion).queryByText("跳过 2")).not.toBeInTheDocument();
 
     const routeCanvasNode = container.querySelector("[data-canvas-node='n-route']") as HTMLElement | null;
     expect(routeCanvasNode).toBeTruthy();
