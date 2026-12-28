@@ -28,17 +28,17 @@ export const APPROXIMATION_SWITCH_ITEMS: readonly {
   {
     key: "book_pricing",
     title: "盘口档位定价近似",
-    description: "无历史五档盘口时按触发时点最新价结合最小报价单位折算档位限价（默认开启）",
+    description: "无历史五档盘口时，按触发时最新价与最小报价单位估算档位限价。",
   },
   {
     key: "static_facts",
     title: "静态板块/行业与 ETF 属性近似",
-    description: "缺失历史当日静态快照时借用当前行业、板块与场内 ETF T+0 回转属性",
+    description: "缺少历史当日快照时，沿用当前行业、板块与场内 ETF 的 T+0 属性。",
   },
   {
     key: "non_pit_sources",
     title: "非时点选股目录近似",
-    description: "允许使用非历史时点选股目录并按上市日期 ≤ 交易日过滤",
+    description: "允许使用非历史时点选股目录，按上市日期不晚于回测当日过滤。",
   },
 ];
 

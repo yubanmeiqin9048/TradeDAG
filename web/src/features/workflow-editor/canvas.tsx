@@ -285,6 +285,7 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
     onRunToNode,
     onMove,
     onMoveNodes,
+    onMoveGroup,
     onConnect,
     onReconnectEdge,
     onDeleteEdge,
@@ -508,20 +509,22 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
       const width = liveSize?.width ?? ann.width;
       const height = liveSize?.height ?? ann.height;
       const measured = liveSize ?? nodeMeasured[rfId] ?? nodeMeasuredRef.current[rfId];
+      const isGroup = ann.kind === "group";
       return {
         id: rfId,
         type: "annotationNode",
-        className: ann.kind === "group" ? "tradedag-group-node" : "tradedag-note-node",
+        className: isGroup ? "tradedag-group-node" : "tradedag-note-node",
         position: dragPositions[rfId] ?? { x: ann.x, y: ann.y },
         width,
         height,
-        style: { width, height },
+        style: isGroup ? { width, height, pointerEvents: "none" } : { width, height },
+        ...(isGroup ? { dragHandle: ".tradedag-group-drag-handle" } : {}),
         ...(measured ? { measured } : {}),
         ...(liveSize ? { resizing: true } : {}),
-        zIndex: ann.kind === "group" ? -10 : isSelectedAnn ? 15 : 5,
+        zIndex: isGroup ? -10 : isSelectedAnn ? 15 : 5,
         selected: isSelectedAnn,
         draggable: editable,
-        selectable: true,
+        selectable: !isGroup,
         data: {
           annotation: ann,
           editable,
@@ -860,10 +863,133 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
     [editable],
   );
 
+  const groupDragRef = useRef<{
+    annId: string;
+    rfId: string;
+    startX: number;
+    startY: number;
+    nodes: Array<{ id: string; x: number; y: number }>;
+    notes: Array<{ id: string; rfId: string; x: number; y: number }>;
+  } | null>(null);
+
+  const handleNodeDragStart: OnNodeDrag = useCallback(
+    (ev, node) => {
+      groupDragRef.current = null;
+      if (!editable) return;
+      const annId = fromRfAnnotationId(node.id);
+      if (!annId) return;
+      const ann = (graph.annotations ?? []).find((a) => a.annotation_id === annId);
+      if (!ann || ann.kind !== "group") return;
+      onSelect?.({ annotation: annId });
+      if (ev.altKey) return;
+
+      const x0 = ann.x;
+      const y0 = ann.y;
+      const x1 = ann.x + ann.width;
+      const y1 = ann.y + ann.height;
+
+      const enclosedNodes: Array<{ id: string; x: number; y: number }> = [];
+      for (const n of graph.nodes) {
+        const measured = nodeMeasuredRef.current[n.node_id];
+        const w = measured?.width ?? nodeWidth(n);
+        const h = measured?.height ?? nodeHeight(n, graph.edges, { editable, routeActivity: routeActivityByNode.get(n.node_id) });
+        const cx = n.x + w / 2;
+        const cy = n.y + h / 2;
+        if (cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1) {
+          enclosedNodes.push({ id: n.node_id, x: n.x, y: n.y });
+        }
+      }
+
+      const enclosedNotes: Array<{ id: string; rfId: string; x: number; y: number }> = [];
+      for (const other of graph.annotations ?? []) {
+        if (other.annotation_id === annId || other.kind === "group") continue;
+        const cx = other.x + other.width / 2;
+        const cy = other.y + other.height / 2;
+        if (cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1) {
+          enclosedNotes.push({
+            id: other.annotation_id,
+            rfId: toRfAnnotationId(other.annotation_id),
+            x: other.x,
+            y: other.y,
+          });
+        }
+      }
+
+      groupDragRef.current = {
+        annId,
+        rfId: node.id,
+        startX: ann.x,
+        startY: ann.y,
+        nodes: enclosedNodes,
+        notes: enclosedNotes,
+      };
+    },
+    [editable, graph.annotations, graph.edges, graph.nodes, onSelect, routeActivityByNode],
+  );
+
+  const handleNodeDrag: OnNodeDrag = useCallback(
+    (_ev, node) => {
+      const active = groupDragRef.current;
+      if (!active || active.rfId !== node.id) return;
+      const dx = node.position.x - active.startX;
+      const dy = node.position.y - active.startY;
+      setDragPositions((prev) => {
+        const next: Record<string, { x: number; y: number }> = {
+          ...prev,
+          [active.rfId]: node.position,
+        };
+        for (const child of active.nodes) {
+          next[child.id] = { x: child.x + dx, y: child.y + dy };
+        }
+        for (const note of active.notes) {
+          next[note.rfId] = { x: note.x + dx, y: note.y + dy };
+        }
+        return next;
+      });
+    },
+    [],
+  );
+
   const handleNodeDragStop: OnNodeDrag = useCallback(
-    (_ev, _node, draggedNodes) => {
+    (_ev, node, draggedNodes) => {
+      const activeGroup = groupDragRef.current;
+      groupDragRef.current = null;
       setDragPositions({});
       if (!editable) return;
+
+      if (activeGroup && activeGroup.rfId === node.id) {
+        const nextX = snapTo8(node.position.x);
+        const nextY = snapTo8(node.position.y);
+        const dx = nextX - activeGroup.startX;
+        const dy = nextY - activeGroup.startY;
+        if (dx === 0 && dy === 0) return;
+        const movedNodes = activeGroup.nodes.map((c) => ({
+          id: c.id,
+          x: snapTo8(c.x + dx),
+          y: snapTo8(c.y + dy),
+        }));
+        const movedNotes = activeGroup.notes.map((n) => ({
+          id: n.id,
+          x: snapTo8(n.x + dx),
+          y: snapTo8(n.y + dy),
+        }));
+        if (onMoveGroup) {
+          onMoveGroup(activeGroup.annId, { x: nextX, y: nextY }, movedNodes, movedNotes);
+          return;
+        }
+        onUpdateAnnotation?.(activeGroup.annId, { x: nextX, y: nextY });
+        for (const note of movedNotes) {
+          onUpdateAnnotation?.(note.id, { x: note.x, y: note.y });
+        }
+        if (movedNodes.length > 0) {
+          if (onMoveNodes) onMoveNodes(movedNodes);
+          else if (onMove) {
+            for (const m of movedNodes) onMove(m.id, m.x, m.y);
+          }
+        }
+        return;
+      }
+
       const wfMoves: Array<{ id: string; x: number; y: number }> = [];
       for (const item of draggedNodes) {
         const x = snapTo8(item.position.x);
@@ -884,7 +1010,7 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
         }
       }
     },
-    [editable, onMove, onMoveNodes, onUpdateAnnotation],
+    [editable, onMove, onMoveGroup, onMoveNodes, onUpdateAnnotation],
   );
 
   const isValidConnection = useCallback(
@@ -1096,6 +1222,8 @@ const CanvasInner = forwardRef<CanvasHandle, CanvasProps>(function CanvasInner(
         edgeTypes={EDGE_TYPES}
         connectionLineType={ConnectionLineType.Bezier}
         onNodesChange={handleNodesChange}
+        onNodeDragStart={handleNodeDragStart}
+        onNodeDrag={handleNodeDrag}
         onNodeDragStop={handleNodeDragStop}
         onConnect={editable ? handleConnect : undefined}
         onConnectStart={editable ? handleConnectStart : undefined}

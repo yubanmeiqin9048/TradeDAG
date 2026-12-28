@@ -207,7 +207,7 @@ it("节点面板支持搜索、键盘导航、/ 快捷键与分组/便签注释�
   // 再通过按钮添加分组框并保存，验证 annotations 写入修订
   const palette2 = await openNodePalette(user);
   await user.click(within(palette2).getByRole("button", { name: /^分组框/ }));
-  expect(screen.getByDisplayValue("新建分组")).toBeInTheDocument();
+  expect(screen.getByText("新建分组")).toBeInTheDocument();
 
   fireEvent.keyDown(window, { key: "s", ctrlKey: true });
   await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
@@ -2028,7 +2028,7 @@ it("按触发、获取、处理、执行组织四类菜单，支持出口加号�
   expect(inspectorScroll).not.toHaveClass("flex-col");
   await user.click(moreBtn);
   await user.click(screen.getByRole("checkbox", { name: "开盘集合竞价" }));
-  expect(screen.getByText("当前工作流仅 1 个启用交易节点，保持默认 0 即可。")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "优先级说明" })).toBeInTheDocument();
   fireEvent.change(screen.getByRole("textbox", { name: "优先级" }), { target: { value: "3" } });
   await user.click(screen.getByRole("button", { name: /更多设置/ }));
   const inspector = within(screen.getByLabelText("检查器"));

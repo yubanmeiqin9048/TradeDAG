@@ -250,7 +250,7 @@ export function BacktestReportListView({
                       params={{ reportId: task.report_id }}
                       className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
                     >
-                      查看进度详情
+                      查看详情
                       <ArrowUpRight className="size-3.5" />
                     </Link>
                     <Button
@@ -279,23 +279,23 @@ export function BacktestReportListView({
                 <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-2xs text-muted-foreground tabular-nums">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <span>
-                      当前虚拟交易日{" "}
+                      当前日期{" "}
                       <b className="font-semibold text-foreground">
                         {task.progress.current_trading_date ?? "准备中"}
                       </b>
                     </span>
                     <span>
-                      完成进度{" "}
+                      进度{" "}
                       <b className="font-semibold text-foreground">
                         {task.progress.completed_days} / {task.progress.total_days}
                       </b>{" "}
-                      交易日（{roundDecimal(task.progress.progress_pct, 2)}%）
+                      日（{roundDecimal(task.progress.progress_pct, 2)}%）
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    <span>已执行 {task.progress.run_count} 轮次</span>
-                    <span>委托 {task.progress.order_count} 笔</span>
-                    <span>成交 {task.progress.fill_count} 笔</span>
+                    <span>轮次 {task.progress.run_count}</span>
+                    <span>委托 {task.progress.order_count}</span>
+                    <span>成交 {task.progress.fill_count}</span>
                   </div>
                 </div>
               </Card>
@@ -314,11 +314,11 @@ export function BacktestReportListView({
         <Card>
           <EmptyState
             icon={History}
-            title={hasFilters ? "没有匹配筛选条件的回测报告" : "尚无历史回测报告"}
+            title={hasFilters ? "没有匹配的回测报告" : "尚无历史回测报告"}
             description={
               hasFilters
-                ? "可尝试清除搜索关键词或切换至「全部状态」查看全部回测记录"
-                : "选择一张或多张已保存交易工作流，在隔离沙箱内按历史交易日检验净值表现、水下回撤与完整交易账本"
+                ? "清除搜索词或切换至「全部状态」查看全部记录。"
+                : "选择已保存的工作流，按历史行情验证收益、回撤与交易明细。"
             }
           />
         </Card>
@@ -331,14 +331,14 @@ export function BacktestReportListView({
                   {renderSelectionHead && (
                     <DataTableHead className="w-10 px-3">{renderSelectionHead()}</DataTableHead>
                   )}
-                  <DataTableHead className="px-4">回测报告与锁定工作流</DataTableHead>
+                  <DataTableHead className="px-4">报告</DataTableHead>
                   <DataTableHead className="px-3">状态</DataTableHead>
-                  <DataTableHead className="px-3">回测区间与模式</DataTableHead>
+                  <DataTableHead className="px-3">区间与模式</DataTableHead>
                   <DataTableHead numeric className="px-3">
                     累计收益
                   </DataTableHead>
                   <DataTableHead numeric className="px-3">
-                    年化 (CAGR)
+                    年化收益
                   </DataTableHead>
                   <DataTableHead numeric className="px-3">
                     最大回撤
@@ -347,7 +347,7 @@ export function BacktestReportListView({
                     夏普比率
                   </DataTableHead>
                   <DataTableHead numeric className="px-3">
-                    期末总资产
+                    期末资产
                   </DataTableHead>
                   <DataTableHead numeric className="px-4">
                     操作
@@ -548,7 +548,7 @@ export function BacktestReportListView({
         title="确认删除回测报告"
         description={
           <>
-            即将从独立回测存储库中永久移除报告「{deletingReport?.name}」及其关联的逐日资产快照、交易账本与轮次追溯记录。该操作不可撤销。
+            永久删除报告「{deletingReport?.name}」及对应的资产快照、交易明细与轮次记录。删除后无法恢复。
           </>
         }
         confirmLabel="确认删除"

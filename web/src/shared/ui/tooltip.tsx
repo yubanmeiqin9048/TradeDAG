@@ -1,5 +1,6 @@
 /** 气泡提示与相邻触发器的共享延时由 Base UI Tooltip 管理。 */
 import { Tooltip } from "@base-ui/react/tooltip";
+import { CircleHelp } from "lucide-react";
 import type { ReactElement, ReactNode } from "react";
 
 import { cn } from "@/shared/lib/utils";
@@ -40,5 +41,28 @@ export function Tip({ content, side = "top", align, children, className }: TipPr
         </Tooltip.Positioner>
       </Tooltip.Portal>
     </Tooltip.Root>
+  );
+}
+
+export function HelpTip({
+  content,
+  label = "说明",
+  side = "top",
+}: {
+  content?: ReactNode;
+  label?: string;
+  side?: Tooltip.Positioner.Props["side"];
+}) {
+  if (!content) return null;
+  return (
+    <Tip content={content} side={side}>
+      <button
+        type="button"
+        aria-label={label}
+        className="inline-flex size-4 shrink-0 cursor-help items-center justify-center rounded-full text-faint transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+      >
+        <CircleHelp aria-hidden className="size-3" />
+      </button>
+    </Tip>
   );
 }

@@ -610,6 +610,9 @@ it("展示一/二阶段绩效 KPI、五模式图表、服务端分页明细、�
 
   const detailSection = screen.getByRole("region", { name: "交易收益明细分析" });
   expect(await within(detailSection).findByText("SZ000002")).toBeInTheDocument();
+  const buyWorkflowLink = within(detailSection).getAllByRole("link", { name: "开盘选股" })[0]!;
+  expect(buyWorkflowLink.getAttribute("href")).toContain("/workflows/wf-1");
+
   fireEvent.click(within(detailSection).getByRole("button", { name: "已清仓" }));
   await waitFor(() =>
     expect(buysSpy).toHaveBeenCalledWith(
@@ -620,10 +623,12 @@ it("展示一/二阶段绩效 KPI、五模式图表、服务端分页明细、�
 
   fireEvent.click(within(detailSection).getByRole("tab", { name: /当前持仓/ }));
   expect(await within(detailSection).findByText("万科A")).toBeInTheDocument();
+  expect(within(detailSection).getByRole("link", { name: "开盘选股" }).getAttribute("href")).toContain("/workflows/wf-1");
 
   fireEvent.click(within(detailSection).getByRole("tab", { name: /每笔平仓收益/ }));
   expect(await within(detailSection).findByText("SH600001")).toBeInTheDocument();
   expect(within(detailSection).getByText("-250.00")).toBeInTheDocument();
+  expect(within(detailSection).getByRole("link", { name: "止损卖出" }).getAttribute("href")).toContain("/workflows/wf-2");
 
   fireEvent.click(within(detailSection).getByRole("tab", { name: /多维归因/ }));
   expect(await within(detailSection).findByText("+1,135.50")).toBeInTheDocument();

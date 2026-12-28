@@ -684,41 +684,115 @@ function TradeForm({
         title="更多设置"
         summary={nonDefaultMore.length ? nonDefaultMore.join(" · ") : "默认"}
       >
-        {c.action === "buy" && (
+        <div className="flex flex-col gap-2.5">
           <Field
-            label="本次最多买入（只）"
-            tip="留空表示不限。按本轮、本节点与各单元分别计数，停牌或无法合法申报时按序递补。"
+            label="价格偏移"
+            tip="偏移后按品种最小报价单位（普通股 0.01 元、场内 ETF 0.001 元）四舍五入并复核涨跌停。比例输入百分数，例如 2 表示 +2%。"
           >
-            <div className="w-36">
-              <Input
-                aria-label="本次最多买入（只）"
-                className="font-mono"
-                inputMode="numeric"
-                placeholder="不限"
-                value={c.max_buy_count == null ? "" : String(c.max_buy_count)}
-                onChange={(e) => {
-                  const raw = e.target.value.trim();
-                  if (!raw) {
-                    onChange({ ...c, max_buy_count: null });
-                    return;
-                  }
-                  const parsed = Number(raw);
-                  if (Number.isInteger(parsed) && parsed > 0) {
-                    onChange({ ...c, max_buy_count: parsed });
-                  }
-                }}
+            <div className="flex flex-col gap-2">
+              <Segmented
+                label="价格偏移方式"
+                value={offsetMode}
+                options={[
+                  ["none", "不偏移"],
+                  ["amount", "按金额"],
+                  ["pct", "按比例"],
+                ]}
+                onChange={(nextMode) =>
+                  setRule({
+                    ...rule,
+                    pricing: {
+                      ...p,
+                      offset_mode: nextMode,
+                      offset_value: nextMode === "none" ? "0" : (p.offset_value ?? "0"),
+                    },
+                  })
+                }
               />
+              {offsetMode !== "none" && (
+                <div className="relative">
+                  <Input
+                    aria-label={offsetMode === "amount" ? "金额偏移（元）" : "比例偏移（%）"}
+                    className="pr-8 font-mono"
+                    inputMode="decimal"
+                    placeholder={offsetMode === "amount" ? "如 0.05" : "如 2"}
+                    value={pctDisplayValue}
+                    onChange={(e) => {
+                      const raw = e.target.value.trim();
+                      if (offsetMode === "pct") {
+                        const parsed = Number(raw);
+                        const ratio =
+                          raw !== "" && Number.isFinite(parsed)
+                            ? String(fromUnitDisplayValue(parsed, "percent"))
+                            : raw;
+                        setRule({
+                          ...rule,
+                          pricing: { ...p, offset_mode: "pct", offset_value: ratio },
+                        });
+                      } else {
+                        setRule({
+                          ...rule,
+                          pricing: { ...p, offset_mode: "amount", offset_value: raw },
+                        });
+                      }
+                    }}
+                  />
+                  <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 font-mono text-2xs text-faint">
+                    {offsetMode === "amount" ? "元" : "%"}
+                  </span>
+                </div>
+              )}
             </div>
           </Field>
-        )}
 
-        {c.action === "rebalance" && (
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center gap-1">
-              <Label className="flex cursor-pointer items-center gap-2 text-xs font-normal text-foreground">
+          <Label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-border-soft bg-inset/45 px-2.5 py-2 text-xs font-normal text-foreground transition-colors hover:bg-inset/70">
+            <span className="inline-flex min-w-0 items-center gap-1">
+              <span className="truncate font-medium">超涨跌停自动截断</span>
+              <HelpTip
+                label="超涨跌停自动截断说明"
+                content="开启后，委托限价高于涨停价时截断至涨停价，低于跌停价时截断至跌停价；关闭时超界将拒绝规划。"
+              />
+            </span>
+            <Checkbox
+              aria-label="超涨跌停自动截断"
+              className="size-3.5 shrink-0"
+              checked={!!p.clamp_to_limits}
+              onCheckedChange={(checked) =>
+                setRule({
+                  ...rule,
+                  pricing: { ...p, clamp_to_limits: !!checked },
+                })
+              }
+            />
+          </Label>
+        </div>
+
+        <div className="flex flex-col gap-2.5 border-t border-border-soft pt-3">
+          <Field label="数量不足处理" tip="资金、单股上限或可卖量不足时的处理方式。">
+            <Segmented
+              label="数量不足处理"
+              value={rule.shortage_policy ?? "best_effort"}
+              options={[
+                ["best_effort", "尽量执行"],
+                ["skip", "整笔跳过"],
+              ]}
+              onChange={(shortage_policy) => setRule({ ...rule, shortage_policy })}
+            />
+          </Field>
+
+          {c.action === "rebalance" && (
+            <div className="flex flex-col gap-2">
+              <Label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-border-soft bg-inset/45 px-2.5 py-2 text-xs font-normal text-foreground transition-colors hover:bg-inset/70">
+                <span className="inline-flex min-w-0 items-center gap-1">
+                  <span className="truncate font-medium">最小调整差额</span>
+                  <HelpTip
+                    label="最小调整差额说明"
+                    content="达到阈值时按完整差额调整，未达到则跳过本次调仓。"
+                  />
+                </span>
                 <Checkbox
                   aria-label="启用最小调整差额"
-                  className="size-3.5"
+                  className="size-3.5 shrink-0"
                   checked={sizing.min_delta != null}
                   onCheckedChange={(checked) =>
                     onChange({
@@ -732,208 +806,167 @@ function TradeForm({
                     })
                   }
                 />
-                <span>最小调整差额</span>
               </Label>
-              <HelpTip
-                label="最小调整差额说明"
-                content="达到阈值时按完整差额调整，未达到则跳过本次调仓。"
-              />
-            </div>
-            {sizing.min_delta != null && (
-              <div className="flex flex-col gap-2 rounded-lg bg-inset/60 p-2.5">
-                <Field label="阈值单位">
-                  <Segmented
-                    label="阈值单位"
-                    value={minDeltaUnit}
-                    options={[
-                      ["shares", "股"],
-                      ["amount", "元"],
-                      ["weight_pct", "仓位比例"],
-                    ]}
-                    onChange={(nextUnit) => {
-                      const unitKind: ValueUnit =
-                        nextUnit === "shares" ? "shares" : nextUnit === "weight_pct" ? "percent" : "yuan";
-                      const nextVal =
-                        sizing.min_delta?.kind === "constant"
-                          ? constantOperand(nextUnit === "weight_pct" ? 0.01 : 100, unitKind)
-                          : sizing.min_delta;
+              {sizing.min_delta != null && (
+                <div className="flex flex-col gap-2 rounded-lg bg-inset/60 p-2.5">
+                  <Field label="阈值单位">
+                    <Segmented
+                      label="阈值单位"
+                      value={minDeltaUnit}
+                      options={[
+                        ["shares", "股"],
+                        ["amount", "元"],
+                        ["weight_pct", "仓位比例"],
+                      ]}
+                      onChange={(nextUnit) => {
+                        const unitKind: ValueUnit =
+                          nextUnit === "shares" ? "shares" : nextUnit === "weight_pct" ? "percent" : "yuan";
+                        const nextVal =
+                          sizing.min_delta?.kind === "constant"
+                            ? constantOperand(nextUnit === "weight_pct" ? 0.01 : 100, unitKind)
+                            : sizing.min_delta;
+                        onChange({
+                          ...c,
+                          sizing: {
+                            ...sizing,
+                            min_delta_unit: nextUnit,
+                            min_delta: nextVal,
+                          },
+                        });
+                      }}
+                    />
+                  </Field>
+                  <CompactSizingValue
+                    key={`min-delta:${minDeltaUnit}`}
+                    label="最小调整阈值"
+                    value={sizing.min_delta}
+                    unit={minDeltaDefaultUnit}
+                    formulas={catalog.formulas}
+                    fields={fields}
+                    ariaPrefix="最小调整阈值"
+                    onChange={(nextMin) =>
                       onChange({
                         ...c,
-                        sizing: {
-                          ...sizing,
-                          min_delta_unit: nextUnit,
-                          min_delta: nextVal,
-                        },
-                      });
-                    }}
-                  />
-                </Field>
-                <CompactSizingValue
-                  key={`min-delta:${minDeltaUnit}`}
-                  label="最小调整阈值"
-                  value={sizing.min_delta}
-                  unit={minDeltaDefaultUnit}
-                  formulas={catalog.formulas}
-                  fields={fields}
-                  ariaPrefix="最小调整阈值"
-                  onChange={(nextMin) =>
-                    onChange({
-                      ...c,
-                      sizing: { ...sizing, min_delta: nextMin },
-                    })
-                  }
-                />
-              </div>
-            )}
-          </div>
-        )}
-
-        <Field
-          label="价格偏移"
-          tip="偏移后按品种最小报价单位（普通股 0.01 元、场内 ETF 0.001 元）四舍五入并复核涨跌停。比例输入百分数，例如 2 表示 +2%。"
-        >
-          <div className="flex flex-col gap-2">
-            <Segmented
-              label="价格偏移方式"
-              value={offsetMode}
-              options={[
-                ["none", "不偏移"],
-                ["amount", "按金额（元）"],
-                ["pct", "按比例（%）"],
-              ]}
-              onChange={(nextMode) =>
-                setRule({
-                  ...rule,
-                  pricing: {
-                    ...p,
-                    offset_mode: nextMode,
-                    offset_value: nextMode === "none" ? "0" : (p.offset_value ?? "0"),
-                  },
-                })
-              }
-            />
-            {offsetMode !== "none" && (
-              <div className="w-36">
-                <Input
-                  aria-label={offsetMode === "amount" ? "金额偏移（元）" : "比例偏移（%）"}
-                  className="font-mono"
-                  inputMode="decimal"
-                  placeholder={offsetMode === "amount" ? "如 0.05" : "如 2"}
-                  value={pctDisplayValue}
-                  onChange={(e) => {
-                    const raw = e.target.value.trim();
-                    if (offsetMode === "pct") {
-                      const parsed = Number(raw);
-                      const ratio =
-                        raw !== "" && Number.isFinite(parsed)
-                          ? String(fromUnitDisplayValue(parsed, "percent"))
-                          : raw;
-                      setRule({
-                        ...rule,
-                        pricing: { ...p, offset_mode: "pct", offset_value: ratio },
-                      });
-                    } else {
-                      setRule({
-                        ...rule,
-                        pricing: { ...p, offset_mode: "amount", offset_value: raw },
-                      });
+                        sizing: { ...sizing, min_delta: nextMin },
+                      })
                     }
-                  }}
-                />
-              </div>
-            )}
-            <div className="flex items-center gap-1 pt-0.5">
-              <Label className="flex cursor-pointer items-center gap-2 text-xs font-normal text-foreground">
-                <Checkbox
-                  aria-label="超涨跌停自动截断"
-                  className="size-3.5"
-                  checked={!!p.clamp_to_limits}
-                  onCheckedChange={(checked) =>
-                    setRule({
-                      ...rule,
-                      pricing: { ...p, clamp_to_limits: !!checked },
-                    })
-                  }
-                />
-                <span>超涨跌停自动截断</span>
-              </Label>
-              <HelpTip
-                label="超涨跌停自动截断说明"
-                content="开启后，委托限价高于涨停价时自动截断至涨停价，低于跌停价时自动截断至跌停价；关闭时超界将拒绝规划。"
-              />
+                  />
+                </div>
+              )}
             </div>
-          </div>
-        </Field>
+          )}
 
-        <Field label="数量不足处理" tip="资金、单股上限或可卖量不足时的处理方式。">
-          <Segmented
-            label="数量不足处理"
-            value={rule.shortage_policy ?? "best_effort"}
-            options={[
-              ["best_effort", "尽量执行"],
-              ["skip", "整笔跳过"],
-            ]}
-            onChange={(shortage_policy) => setRule({ ...rule, shortage_policy })}
-          />
-        </Field>
-
-        <Field
-          label="下单时段"
-          aside={sessionsText(rule)}
-          tip={book ? "盘口档位只在连续竞价时段有效，不能用于集合竞价或预埋。" : undefined}
-        >
-          <div className="divide-y divide-border-soft/80 overflow-hidden rounded-lg border border-border-soft bg-card">
-            {TRADING_SESSIONS.map((item) => {
-              const checked = item.id === "continuous" || !!rule[item.id];
-              const disabled = item.id === "continuous" || book;
-              return (
-                <Label
-                  key={item.id}
-                  className={cn(
-                    "flex cursor-pointer items-center gap-2 px-2.5 py-2 text-xs font-normal transition-colors",
-                    checked ? "bg-primary/[.05]" : "hover:bg-inset/60",
-                    disabled && "cursor-default opacity-75",
-                  )}
-                >
-                  <Checkbox
-                    aria-label={item.label}
-                    className="size-3.5"
-                    checked={checked}
-                    disabled={disabled}
-                    onCheckedChange={(v) => {
-                      if (item.id !== "continuous") {
-                        setRule({ ...rule, [item.id]: v });
+          {c.action === "buy" ? (
+            <div className="grid grid-cols-2 items-start gap-2.5">
+              <Field
+                label="本次最多买入"
+                tip="留空表示不限。按本轮、本节点与各单元分别计数，停牌或无法合法申报时按序递补。"
+              >
+                <div className="relative">
+                  <Input
+                    aria-label="本次最多买入（只）"
+                    className="pr-7 font-mono"
+                    inputMode="numeric"
+                    placeholder="不限"
+                    value={c.max_buy_count == null ? "" : String(c.max_buy_count)}
+                    onChange={(e) => {
+                      const raw = e.target.value.trim();
+                      if (!raw) {
+                        onChange({ ...c, max_buy_count: null });
+                        return;
+                      }
+                      const parsed = Number(raw);
+                      if (Number.isInteger(parsed) && parsed > 0) {
+                        onChange({ ...c, max_buy_count: parsed });
                       }
                     }}
                   />
-                  <span className="inline-flex min-w-0 flex-1 items-center gap-1">
-                    <span className="truncate font-medium text-foreground">{item.label}</span>
-                    <HelpTip content={item.note} label={`${item.label}说明`} />
+                  <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 font-mono text-2xs text-faint">
+                    只
                   </span>
-                  <span className="shrink-0 font-mono text-2xs text-faint tabular-nums">{item.window}</span>
-                </Label>
-              );
-            })}
-          </div>
-        </Field>
-        <Field
-          label="优先级"
-          tip="仅在同轮多个交易节点命中同一股票目标冲突、跨实盘单元同股反向，或共用同一单元争抢可用资金与持股名额时生效。数字越小优先级越高，默认 0（同级冲突跳过）。"
-          hint={
-            activeTradeNodeCount !== undefined && activeTradeNodeCount <= 1 && priorityValue === 0
-              ? "当前工作流仅 1 个启用交易节点，保持默认 0 即可。"
-              : "同轮多交易节点冲突或共用单元分配资金时，数字越小越优先；同级冲突跳过。"
-          }
-        >
-          <div className="w-28">
-            <NumberInput
-              aria-label="优先级"
-              integer
-              value={priorityValue}
-              onChange={(priority) => setRule({ ...rule, priority })}
-            />
-          </div>
-        </Field>
+                </div>
+              </Field>
+              <Field
+                label="优先级"
+                tip={
+                  activeTradeNodeCount !== undefined && activeTradeNodeCount <= 1 && priorityValue === 0
+                    ? "当前工作流仅 1 个启用交易节点，保持默认 0 即可。同轮多交易节点冲突或共用单元争抢资金时，数字越小越优先。"
+                    : "同轮多交易节点冲突、跨实盘单元同股反向或共用单元分配资金时，数字越小越优先；同级冲突跳过。"
+                }
+              >
+                <NumberInput
+                  aria-label="优先级"
+                  integer
+                  value={priorityValue}
+                  onChange={(priority) => setRule({ ...rule, priority })}
+                />
+              </Field>
+            </div>
+          ) : (
+            <div className="grid grid-cols-[minmax(0,1fr)_96px] items-center gap-2">
+              <span className="inline-flex min-w-0 items-center gap-1 text-2xs font-medium text-muted-foreground">
+                <span className="truncate">优先级</span>
+                <HelpTip
+                  label="优先级说明"
+                  content={
+                    activeTradeNodeCount !== undefined && activeTradeNodeCount <= 1 && priorityValue === 0
+                      ? "当前工作流仅 1 个启用交易节点，保持默认 0 即可。同轮多交易节点冲突或共用单元争抢资金时，数字越小越优先。"
+                      : "同轮多交易节点冲突、跨实盘单元同股反向或共用单元分配资金时，数字越小越优先；同级冲突跳过。"
+                  }
+                />
+              </span>
+              <NumberInput
+                aria-label="优先级"
+                integer
+                className="text-right"
+                value={priorityValue}
+                onChange={(priority) => setRule({ ...rule, priority })}
+              />
+            </div>
+          )}
+        </div>
+
+        <div className="border-t border-border-soft pt-3">
+          <Field
+            label="下单时段"
+            aside={sessionsText(rule)}
+            tip={book ? "盘口档位只在连续竞价时段有效，不能用于集合竞价或预埋。" : undefined}
+          >
+            <div className="divide-y divide-border-soft/80 overflow-hidden rounded-lg border border-border-soft bg-card">
+              {TRADING_SESSIONS.map((item) => {
+                const checked = item.id === "continuous" || !!rule[item.id];
+                const disabled = item.id === "continuous" || book;
+                return (
+                  <Label
+                    key={item.id}
+                    className={cn(
+                      "flex cursor-pointer items-center gap-2 px-2.5 py-2 text-xs font-normal transition-colors",
+                      checked ? "bg-primary/[.05]" : "hover:bg-inset/60",
+                      disabled && "cursor-default opacity-75",
+                    )}
+                  >
+                    <Checkbox
+                      aria-label={item.label}
+                      className="size-3.5"
+                      checked={checked}
+                      disabled={disabled}
+                      onCheckedChange={(v) => {
+                        if (item.id !== "continuous") {
+                          setRule({ ...rule, [item.id]: v });
+                        }
+                      }}
+                    />
+                    <span className="inline-flex min-w-0 flex-1 items-center gap-1">
+                      <span className="truncate font-medium text-foreground">{item.label}</span>
+                      <HelpTip content={item.note} label={`${item.label}说明`} />
+                    </span>
+                    <span className="shrink-0 font-mono text-2xs text-faint tabular-nums">{item.window}</span>
+                  </Label>
+                );
+              })}
+            </div>
+          </Field>
+        </div>
       </CollapsibleSection>
     </>
   );

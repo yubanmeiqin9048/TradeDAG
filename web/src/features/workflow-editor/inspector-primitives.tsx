@@ -2,7 +2,7 @@
  * 节点属性检查器共享表单原语：统一所有节点表单与子编辑器的视觉层级、控件体系与交互节奏。
  * 独立于 node-form.tsx，供 node-form / compute-form / value-spec-editor / dry-run-panel 共用，避免循环依赖。
  */
-import { ArrowDown, ArrowUp, ChevronRight, CircleHelp, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronRight, Plus, Trash2 } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 
 import type { Definition } from "@/shared/api/resources";
@@ -29,23 +29,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/shared/ui/select";
-import { Tip } from "@/shared/ui/tooltip";
+import { HelpTip, Tip } from "@/shared/ui/tooltip";
 import { cn } from "@/shared/lib/utils";
 
-export function HelpTip({ content, label = "说明" }: { content?: ReactNode; label?: string }) {
-  if (!content) return null;
-  return (
-    <Tip content={content} side="top">
-      <button
-        type="button"
-        aria-label={label}
-        className="inline-flex size-4 shrink-0 cursor-help items-center justify-center rounded-full text-faint transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
-      >
-        <CircleHelp aria-hidden className="size-3" />
-      </button>
-    </Tip>
-  );
-}
+export { HelpTip };
 
 export function Field({
   label,

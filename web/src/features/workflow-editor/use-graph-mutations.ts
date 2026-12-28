@@ -385,6 +385,36 @@ export function useGraphMutations({
     setGraph({ ...current, nodes: nextNodes });
   };
 
+  const moveGroup = (
+    annotationId: string,
+    pos: { x: number; y: number },
+    nodeMoves: Array<{ id: string; x: number; y: number }>,
+    annotationMoves: Array<{ id: string; x: number; y: number }>,
+  ) => {
+    const current = graphRef.current;
+    const nodePatch = new Map(nodeMoves.map((m) => [m.id, m]));
+    const annPatch = new Map<string, { x: number; y: number }>([
+      [annotationId, pos],
+      ...annotationMoves.map((m): [string, { x: number; y: number }] => [m.id, { x: m.x, y: m.y }]),
+    ]);
+    let changed = false;
+    const nextNodes = current.nodes.map((n) => {
+      const m = nodePatch.get(n.node_id);
+      if (!m || (n.x === m.x && n.y === m.y)) return n;
+      changed = true;
+      return { ...n, x: m.x, y: m.y };
+    });
+    const nextAnnotations = (current.annotations ?? []).map((a) => {
+      const m = annPatch.get(a.annotation_id);
+      if (!m || (a.x === m.x && a.y === m.y)) return a;
+      changed = true;
+      return { ...a, x: m.x, y: m.y };
+    });
+    if (!changed) return;
+    pushHistory(current);
+    setGraph({ ...current, nodes: nextNodes, annotations: nextAnnotations });
+  };
+
   const connect = (
     sourceNodeId: string,
     sourcePortId: string,
@@ -668,6 +698,7 @@ export function useGraphMutations({
     selectDownstreamBranch,
     cloneDownstreamBranch,
     moveNodes,
+    moveGroup,
     connect,
     putNode,
     handleAddRouteRule,

@@ -1582,14 +1582,14 @@ it("定价规则支持对手/同侧/最新/字段/公式与金额比例偏移，
   expect(screen.getByText("对手盘口 第 1 档")).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: /更多设置/ }));
-  fireEvent.click(screen.getByRole("radio", { name: "按比例（%）" }));
+  fireEvent.click(screen.getByRole("radio", { name: "按比例" }));
   const pctInput = screen.getByLabelText("比例偏移（%）");
   fireEvent.change(pctInput, { target: { value: "2" } });
   expect(latest.kind === "trade" && latest.rule.pricing.offset_mode).toBe("pct");
   expect(latest.kind === "trade" && latest.rule.pricing.offset_value).toBe("0.02");
   expect(screen.getByText("偏移 +2%")).toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("radio", { name: "按金额（元）" }));
+  fireEvent.click(screen.getByRole("radio", { name: "按金额" }));
   const amtInput = screen.getByLabelText("金额偏移（元）");
   fireEvent.change(amtInput, { target: { value: "0.05" } });
   expect(latest.kind === "trade" && latest.rule.pricing.offset_mode).toBe("amount");
@@ -1633,13 +1633,14 @@ it("交易节点价格偏移说明体现按品种最小报价单位四舍五入�
   expect(tooltip).toHaveTextContent(/普通股 0\.01 元/);
   expect(tooltip).toHaveTextContent(/场内 ETF 0\.001 元/);
 
-  fireEvent.click(screen.getByRole("radio", { name: "按金额（元）" }));
+  fireEvent.click(screen.getByRole("radio", { name: "按金额" }));
   fireEvent.change(screen.getByLabelText("金额偏移（元）"), { target: { value: "0.005" } });
   expect(latest.kind === "trade" && latest.rule.pricing.offset_value).toBe("0.005");
   expect(screen.getByText("偏移 +0.005 元")).toBeInTheDocument();
 });
 
-it("交易节点将优先级收纳进更多设置，并根据工作流启用交易节点数给出情境提示", () => {
+it("交易节点将优先级收纳进更多设置，并根据工作流启用交易节点数给出情境提示", async () => {
+  const user = userEvent.setup();
   const baseTrade: Extract<NodeConfig, { kind: "trade" }> = {
     kind: "trade",
     action: "rebalance",
@@ -1692,16 +1693,22 @@ it("交易节点将优先级收纳进更多设置，并根据工作流启用交�
   expect(moreBtn).toHaveTextContent("默认");
   expect(screen.queryByRole("button", { name: /高级设置/ })).not.toBeInTheDocument();
 
-  // 单交易节点图展开「更多设置」时，优先级直接位于其中并给出保持默认 0 的提示
+  // 单交易节点图展开「更多设置」时，优先级直接位于其中并通过气泡提示给出保持默认 0 的说明
   fireEvent.click(moreBtn);
   expect(screen.getByRole("textbox", { name: "优先级" })).toBeInTheDocument();
-  expect(screen.getByText("当前工作流仅 1 个启用交易节点，保持默认 0 即可。")).toBeInTheDocument();
+  const priorityTipBtn = screen.getByRole("button", { name: "优先级说明" });
+  await user.hover(priorityTipBtn);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent(
+    "当前工作流仅 1 个启用交易节点，保持默认 0 即可。",
+  );
+  await user.unhover(priorityTipBtn);
 
   // 多交易节点图切换为冲突与资金分配优先级说明
   rerender(<Harness graph={multiTradeGraph} />);
-  expect(
-    screen.getByText("同轮多交易节点冲突或共用单元分配资金时，数字越小越优先；同级冲突跳过。"),
-  ).toBeInTheDocument();
+  await user.hover(screen.getByRole("button", { name: "优先级说明" }));
+  expect(await screen.findByRole("tooltip")).toHaveTextContent(
+    /同轮多交易节点冲突.*数字越小越优先；同级冲突跳过。/,
+  );
 
   fireEvent.change(screen.getByRole("textbox", { name: "优先级" }), { target: { value: "-1" } });
   expect(latest.kind === "trade" && latest.rule.priority).toBe(-1);

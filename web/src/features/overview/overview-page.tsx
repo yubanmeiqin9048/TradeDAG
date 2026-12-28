@@ -1393,6 +1393,38 @@ function RiskRow({
   );
 }
 
+function WorkflowLink({
+  workflowId,
+  name,
+  nodeId,
+  fallback = "—",
+  className,
+}: {
+  workflowId?: string | null;
+  name?: string | null;
+  nodeId?: string | null;
+  fallback?: string;
+  className?: string;
+}) {
+  const from = useOrigin();
+  if (!workflowId || !name) {
+    return <span className={className}>{name ?? fallback}</span>;
+  }
+  return (
+    <Link
+      to="/workflows/$workflowId"
+      params={{ workflowId }}
+      search={{ from, ...(nodeId ? { node: nodeId } : {}) }}
+      className={cn(
+        "text-foreground underline-offset-2 transition-colors hover:text-primary hover:underline",
+        className,
+      )}
+    >
+      {name}
+    </Link>
+  );
+}
+
 function OpenPositionsTable({ items }: { items: readonly OverviewOpenPosition[] }) {
   if (!items.length) {
     return (
@@ -1461,7 +1493,11 @@ function OpenPositionsTable({ items }: { items: readonly OverviewOpenPosition[] 
                   </div>
                 </td>
                 <td className="max-w-[140px] truncate text-2xs text-muted-foreground">
-                  {pos.workflow_name ?? "外部归属"}
+                  <WorkflowLink
+                    workflowId={pos.workflow_id}
+                    name={pos.workflow_name}
+                    fallback="外部归属"
+                  />
                 </td>
                 <td className="text-right font-mono whitespace-nowrap tabular-nums">
                   <span className="text-foreground">{shares(pos.shares)}</span>
@@ -1593,7 +1629,12 @@ function BuyPerformanceTable({ items }: { items: readonly OverviewBuyPerformance
                   </div>
                 </td>
                 <td className="max-w-[140px] truncate text-2xs text-muted-foreground">
-                  {item.workflow_name ?? "—"}
+                  <WorkflowLink
+                    workflowId={item.workflow_id}
+                    name={item.workflow_name}
+                    nodeId={item.main_node_id}
+                    fallback="—"
+                  />
                 </td>
                 <td className="whitespace-nowrap">
                   <Badge tone={st.tone}>{st.label}</Badge>
@@ -1721,12 +1762,25 @@ function ClosedTradesTable({ items }: { items: readonly OverviewClosedTrade[] })
                   <EnvironmentPill environment={trade.environment} />
                 </div>
               </td>
-              <td className="max-w-[180px] truncate text-2xs text-muted-foreground">
+              <td className="max-w-[200px] truncate text-2xs text-muted-foreground">
                 <Tip
                   content={`买：${trade.buy_workflow_name ?? "外部归属"} · 卖：${trade.sell_workflow_name ?? "—"} (${trade.sell_node_name ?? "—"})`}
                 >
-                  <span>
-                    {trade.buy_workflow_name ?? "外部"} → {trade.sell_workflow_name ?? "—"}
+                  <span className="inline-flex max-w-full items-center gap-1">
+                    <WorkflowLink
+                      workflowId={trade.buy_workflow_id}
+                      name={trade.buy_workflow_name}
+                      fallback="外部"
+                      className="truncate"
+                    />
+                    <span className="shrink-0 text-faint">→</span>
+                    <WorkflowLink
+                      workflowId={trade.sell_workflow_id}
+                      name={trade.sell_workflow_name}
+                      nodeId={trade.sell_node_id}
+                      fallback="—"
+                      className="truncate"
+                    />
                   </span>
                 </Tip>
               </td>
@@ -1858,7 +1912,11 @@ function AttributionTable({
                       </>
                     ) : row.dimension === "workflow" && row.workflow_id ? (
                       <>
-                        <span className="font-medium text-foreground">{row.label}</span>
+                        <WorkflowLink
+                          workflowId={row.workflow_id}
+                          name={row.label}
+                          className="font-medium"
+                        />
                         <button
                           type="button"
                           onClick={() => onDrillWorkflow(row.workflow_id!)}
@@ -1867,6 +1925,13 @@ function AttributionTable({
                           {isDrilled ? "取消筛选" : "筛选"}
                         </button>
                       </>
+                    ) : row.dimension === "node" && row.workflow_id ? (
+                      <WorkflowLink
+                        workflowId={row.workflow_id}
+                        name={row.label}
+                        nodeId={row.node_id}
+                        className="font-medium"
+                      />
                     ) : (
                       <span className="font-medium text-foreground">{row.label}</span>
                     )}

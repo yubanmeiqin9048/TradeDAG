@@ -29,6 +29,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/shared/ui/skeleton";
 import { toast } from "@/shared/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "@/shared/ui/toggle-group";
+import { HelpTip } from "@/shared/ui/tooltip";
 import { useAction } from "@/shared/hooks/use-command";
 import {
   UNKNOWN,
@@ -62,6 +63,7 @@ import {
 
 function KpiCell({
   title,
+  tip,
   aside,
   primary,
   unit,
@@ -70,6 +72,7 @@ function KpiCell({
   rows,
 }: {
   title: string;
+  tip?: ReactNode;
   aside?: ReactNode;
   primary: string;
   unit?: string;
@@ -80,7 +83,10 @@ function KpiCell({
   return (
     <div className="flex min-w-0 flex-col px-4 py-3.5 2xl:px-5">
       <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
-        <span className="truncate">{title}</span>
+        <span className="inline-flex min-w-0 items-center gap-1">
+          <span className="truncate">{title}</span>
+          {tip && <HelpTip content={tip} label={`${title}说明`} />}
+        </span>
         {aside}
       </div>
       <div className="mt-1.5 flex items-baseline gap-1.5">
@@ -123,7 +129,7 @@ export function BacktestAssumptionsBanner({
     >
       <div className="flex flex-wrap items-center gap-2">
         <AlertTriangle aria-hidden className="size-3.5 flex-none text-warn-fg" />
-        <span className="font-semibold text-foreground">回测假设与数据质量披露</span>
+        <span className="font-semibold text-foreground">回测假设与数据说明</span>
         {approx.book_pricing && (
           <Badge tone="warn" className="font-mono tabular-nums">
             盘口档位定价近似
@@ -268,7 +274,8 @@ export function BacktestKpiGrid({
           />
 
           <KpiCell
-            title="年化收益率 (250日)"
+            title="年化收益率"
+            tip="按每年 250 个交易日折算的复合年化收益率。"
             primary={m.cagr != null ? signedRatioPercent(m.cagr) : "—"}
             toneClass={pnlToneClass(m.cagr)}
             rows={[
@@ -279,6 +286,7 @@ export function BacktestKpiGrid({
 
           <KpiCell
             title="累计超额收益"
+            tip="策略累计收益率减去同期基准累计收益率。"
             aside={!benchmarkAvailable ? <Badge tone="warn">基准缺失</Badge> : undefined}
             primary={
               benchmarkAvailable && m.excess_return != null
@@ -304,6 +312,7 @@ export function BacktestKpiGrid({
 
           <KpiCell
             title="最大回撤"
+            tip="区间内净值从历史峰值回落到谷底的最大跌幅。"
             primary={maxDrawdownPercent(m.max_drawdown)}
             toneClass={hasDrawdown ? "text-loss-fg" : "text-foreground"}
             rows={[
@@ -314,18 +323,20 @@ export function BacktestKpiGrid({
 
           <KpiCell
             title="夏普比率"
+            tip="按日收益率计算的年化风险调整收益，无风险利率按 0% 折算（×√250）。"
             primary={m.sharpe_ratio != null ? roundDecimal(m.sharpe_ratio, 2) : "—"}
             rows={[
               {
                 label: "卡玛比率",
                 value: m.calmar_ratio != null ? roundDecimal(m.calmar_ratio, 2) : "—",
               },
-              { label: "无风险利率口径", value: "0.00% · √250" },
+              { label: "折算口径", value: "0.00% · √250" },
             ]}
           />
 
           <KpiCell
             title="日胜率"
+            tip="有持仓或成交的活动交易日中，当日收益为正的天数占比。"
             primary={m.daily_win_rate != null ? unsignedRatioPercent(m.daily_win_rate) : "—"}
             rows={[
               {
@@ -338,6 +349,7 @@ export function BacktestKpiGrid({
 
           <KpiCell
             title="FIFO 平仓胜率"
+            tip="按先进先出（FIFO）配对平仓后，扣费盈利笔数占总平仓笔数的比例。"
             aside={
               closedCount > 0 ? (
                 <span className="font-mono text-2xs text-faint tabular-nums">
@@ -367,6 +379,7 @@ export function BacktestKpiGrid({
 
           <KpiCell
             title="累计交易费用"
+            tip="含普通股与场内 ETF 佣金、卖出印花税及过户费。"
             aside={
               <span className="font-mono text-2xs text-faint tabular-nums">
                 年化换手 {roundDecimal(m.annualized_turnover, 2)} 倍
@@ -658,7 +671,7 @@ export function BacktestReportDetailView({
             />
             <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-2xs text-muted-foreground tabular-nums">
               <span>
-                当前虚拟交易日{" "}
+                当前日期{" "}
                 <b className="font-semibold text-foreground">
                   {summary.progress.current_trading_date ?? "准备中"}
                 </b>{" "}
@@ -770,8 +783,8 @@ export function BacktestReportDetailView({
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
             <Card className="overflow-hidden xl:col-span-7">
               <CardHeader
-                title={`净值与基准对比曲线（${activeScope.name}）`}
-                aside={<span className="font-mono tabular-nums">1.0000 起始归一</span>}
+                title={`净值曲线（${activeScope.name}）`}
+                aside={<span className="font-mono tabular-nums">起始净值 1.0000</span>}
               />
               <BacktestNavChart
                 data={activeScope.equity_curve}

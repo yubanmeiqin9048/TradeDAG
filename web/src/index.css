@@ -472,7 +472,7 @@
 }
 
 .tradedag-flow .react-flow__node.tradedag-group-node {
-  pointer-events: none;
+  pointer-events: none !important;
 }
 
 .tradedag-flow .react-flow__handle {

@@ -870,6 +870,7 @@ export function GraphEditor({
               }
             }}
             onMoveNodes={readOnly ? undefined : mutations.moveNodes}
+            onMoveGroup={readOnly ? undefined : mutations.moveGroup}
             onConnect={readOnly ? undefined : mutations.connect}
             onReconnectEdge={readOnly ? undefined : mutations.handleReconnectEdge}
             onDeleteEdge={readOnly ? undefined : mutations.handleDeleteEdge}

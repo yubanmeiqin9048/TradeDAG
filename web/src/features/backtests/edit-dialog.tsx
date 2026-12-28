@@ -63,9 +63,9 @@ export function EditBacktestDialog({ report, onClose, onSaved }: EditBacktestDia
     >
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>编辑回测报告信息</DialogTitle>
+          <DialogTitle>编辑报告信息</DialogTitle>
           <DialogDescription>
-            修改展示名称与实验备注说明，不影响已锁定的历史回测配置与账本结果。
+            只修改名称与备注，不改变已锁定的回测配置和结果。
           </DialogDescription>
         </DialogHeader>
 

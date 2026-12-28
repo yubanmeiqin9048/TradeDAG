@@ -20,6 +20,7 @@ import { Badge } from "@/shared/ui/badge";
 import { Banner, ErrorBanner } from "@/shared/ui/banner";
 import { Button } from "@/shared/ui/button";
 import { Checkbox } from "@/shared/ui/checkbox";
+import { DateRangePicker } from "@/shared/ui/date-range-picker";
 import { Input } from "@/shared/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select";
 import {
@@ -34,6 +35,7 @@ import { Skeleton } from "@/shared/ui/skeleton";
 import { Switch } from "@/shared/ui/switch";
 import { toast } from "@/shared/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "@/shared/ui/toggle-group";
+import { HelpTip } from "@/shared/ui/tooltip";
 import { useAction } from "@/shared/hooks/use-command";
 import { shortId, yuan } from "@/shared/lib/format";
 import { FEE_FIELDS, formatSinglePositionPct, parseFeeRule } from "@/features/units-account/shared";
@@ -68,8 +70,17 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
   const [notes, setNotes] = useState("");
   const [selectedWorkflowIds, setSelectedWorkflowIds] = useState<string[]>([]);
 
-  const { startDate, endDate, setStartDate, setEndDate, applyPreset, calendarError } =
-    useBacktestDates(open, "1m");
+  const {
+    startDate,
+    endDate,
+    activePreset,
+    maxDate,
+    setStartDate,
+    setEndDate,
+    setRange,
+    applyPreset,
+    calendarError,
+  } = useBacktestDates(open, "1m");
 
   const benchmarkIndexOptions = useMemo(() => getBenchmarkIndexOptions(), []);
   const [benchmarkChoice, setBenchmarkChoice] = useState<string>("SH000300");
@@ -311,7 +322,7 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
             <SheetTitle>新建历史回测</SheetTitle>
           </div>
           <SheetDescription>
-            选择一张或多张已保存交易工作流，启动瞬间深拷贝锁定工作流修订、轮次公式快照与回测单元参数，完全隔离于实盘与实时模拟账本。
+            按所选工作流的已保存修订运行历史回测，不改动实盘与模拟账本。
           </SheetDescription>
         </SheetHeader>
 
@@ -353,21 +364,21 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
           <section className="space-y-3 px-5 py-4">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="flex flex-col gap-1">
-                <span className="text-2xs font-medium text-muted-foreground">报告名称（可选）</span>
+                <span className="text-2xs font-medium text-muted-foreground">报告名称</span>
                 <Input
                   aria-label="回测报告名称"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="留空按工作流名称与日期区间自动生成"
+                  placeholder="留空自动命名"
                 />
               </div>
               <div className="flex flex-col gap-1">
-                <span className="text-2xs font-medium text-muted-foreground">备注说明（可选）</span>
+                <span className="text-2xs font-medium text-muted-foreground">备注</span>
                 <Input
                   aria-label="回测报告备注"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
-                  placeholder="记录参数变更或实验假设…"
+                  placeholder="可选，记录参数变更或对比说明"
                 />
               </div>
             </div>
@@ -375,8 +386,15 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
 
           <section className="space-y-2.5 px-5 py-4">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-2xs font-semibold text-foreground">
-                选择协同交易工作流（已选 {selectedWorkflowIds.length} 张）
+              <span className="inline-flex items-center gap-1 text-2xs font-semibold text-foreground">
+                <span>选择工作流</span>
+                <span className="font-mono font-normal text-faint tabular-nums">
+                  ({selectedWorkflowIds.length})
+                </span>
+                <HelpTip
+                  label="选择工作流说明"
+                  content="可同时选择多张工作流协同回测，启动时锁定各自的已保存修订。"
+                />
               </span>
               {savedWorkflows.length > 1 && (
                 <div className="flex items-center gap-1">
@@ -411,7 +429,7 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
               </div>
             ) : savedWorkflows.length === 0 ? (
               <p className="rounded-lg bg-inset/60 px-3 py-2.5 text-2xs text-faint">
-                当前尚无已保存修订的活跃交易工作流，请先在「工作流」工作区创建并保存。
+                尚无已保存的工作流，请先在工作流页面创建并发布修订。
               </p>
             ) : (
               <div className="max-h-48 divide-y divide-border-soft overflow-y-auto rounded-lg border border-border-soft bg-inset/35">
@@ -430,7 +448,7 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
                           onCheckedChange={(next) => toggleWorkflow(wf.workflow_id, Boolean(next))}
                         />
                         <span className="truncate font-medium text-foreground">{wf.name}</span>
-                        {wf.has_draft && <Badge tone="draft">含未发布草稿（回测取已保存修订）</Badge>}
+                        {wf.has_draft && <Badge tone="draft">含未发布草稿</Badge>}
                       </span>
                       <span className="flex shrink-0 items-center gap-1.5 font-mono text-2xs text-faint tabular-nums">
                         {previewItem && (
@@ -447,52 +465,37 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
             )}
           </section>
 
-          <section className="space-y-2.5 px-5 py-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-2xs font-semibold text-foreground">回测日期区间与对比基准</span>
-              <div className="flex flex-wrap items-center gap-1">
-                {DATE_PRESETS.map((preset) => (
-                  <Button
-                    key={preset.key}
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    className="h-6 px-2 text-[11px]"
-                    onClick={() => applyPreset(preset.key)}
-                  >
-                    {preset.label}
-                  </Button>
-                ))}
-              </div>
-            </div>
+          <section className="space-y-3 px-5 py-4">
+            <span className="block text-2xs font-semibold text-foreground">日期区间与对比基准</span>
 
             {calendarError && <ErrorBanner error={calendarError} />}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="flex flex-col gap-1">
-                <span className="text-[11px] text-faint">起始日期</span>
-                <Input
-                  type="date"
-                  aria-label="回测起始日期"
-                  value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
-                  className="font-mono tabular-nums"
+
+            <div className="flex flex-col gap-1.5">
+              <span className="inline-flex items-center gap-1 text-2xs font-medium text-muted-foreground">
+                <span>回测区间</span>
+                <HelpTip
+                  label="回测区间说明"
+                  content="点击日期栏选择快捷区间或起止日期，也可直接输入 YYYY-MM-DD。"
                 />
-              </div>
-              <div className="flex flex-col gap-1">
-                <span className="text-[11px] text-faint">结束日期</span>
-                <Input
-                  type="date"
-                  aria-label="回测结束日期"
-                  value={endDate}
-                  onChange={(e) => setEndDate(e.target.value)}
-                  className="font-mono tabular-nums"
-                />
-              </div>
+              </span>
+              <DateRangePicker
+                startDate={startDate}
+                endDate={endDate}
+                maxDate={maxDate}
+                presets={DATE_PRESETS}
+                activePreset={activePreset}
+                onSelectPreset={applyPreset}
+                onStartDateChange={setStartDate}
+                onEndDateChange={setEndDate}
+                onRangeChange={setRange}
+                startAriaLabel="回测起始日期"
+                endAriaLabel="回测结束日期"
+              />
             </div>
 
-            <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">
-              <div className="flex flex-col gap-1">
-                <span className="text-[11px] text-faint">对比基准（默认沪深 300）</span>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="flex flex-col gap-1.5">
+                <span className="text-2xs font-medium text-muted-foreground">对比基准</span>
                 <Select
                   items={benchmarkSelectItems}
                   value={benchmarkChoice}
@@ -515,8 +518,8 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
               </div>
 
               {benchmarkChoice === CUSTOM_ETF_OPTION && (
-                <div className="flex flex-col gap-1">
-                  <span className="text-[11px] text-faint">在围场内 ETF 代码</span>
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-2xs font-medium text-muted-foreground">场内 ETF 代码</span>
                   <Input
                     aria-label="自定义对比基准 ETF 代码"
                     value={customEtfCode}
@@ -531,15 +534,21 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
 
           <section className="space-y-2.5 px-5 py-4">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-2xs font-semibold text-foreground">
-                关联回测单元配置（{preview?.units.length ?? 0}）
+              <span className="inline-flex items-center gap-1 text-2xs font-semibold text-foreground">
+                <span>回测单元</span>
+                <span className="font-mono font-normal text-faint tabular-nums">
+                  ({preview?.units.length ?? 0})
+                </span>
+                <HelpTip
+                  label="回测单元说明"
+                  content="从所选工作流自动提取。各单元空仓起步，可分别覆盖初始资金和交易费率。"
+                />
               </span>
-              <span className="text-[11px] text-faint">空仓起步 · 独立本金与费率核算</span>
             </div>
 
             {selectedWorkflowIds.length === 0 ? (
               <p className="rounded-lg bg-inset/60 px-3 py-2 text-2xs text-faint">
-                勾选上方交易工作流后将自动提取并去重全部关联回测单元。
+                选择工作流后自动加载关联单元。
               </p>
             ) : previewQuery.isPending && !preview ? (
               <Skeleton className="h-20 w-full rounded-lg" />
@@ -547,7 +556,7 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
               <ErrorBanner error={previewQuery.error} />
             ) : (preview?.units.length ?? 0) === 0 ? (
               <p className="rounded-lg bg-inset/60 px-3 py-2 text-2xs text-faint">
-                所选工作流未引用任何交易单元。
+                所选工作流未绑定交易单元。
               </p>
             ) : (
               <div className="space-y-2.5">
@@ -580,8 +589,12 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
                           className="h-7 max-w-56 flex-1 font-mono tabular-nums"
                         />
                         <div className="ml-auto flex items-center gap-2">
-                          <span className="text-[11px] text-muted-foreground">
-                            覆写普通股与场内 ETF 费率
+                          <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                            <span>自定义费率</span>
+                            <HelpTip
+                              label={`自定义费率说明 ${unit.name}`}
+                              content="覆盖该单元的普通股与场内 ETF 佣金、印花税和过户费。"
+                            />
                           </span>
                           <Switch
                             size="sm"
@@ -625,14 +638,13 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
 
           {(preview?.manual_entries.length ?? 0) > 0 && (
             <section className="space-y-2.5 px-5 py-4">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-2xs font-semibold text-foreground">
-                  手动触发入口每日模拟时刻
-                </span>
-                <span className="text-[11px] text-faint">
-                  北京时间 HH:MM 或 HH:MM:SS，多个时刻用逗号分隔
-                </span>
-              </div>
+              <span className="inline-flex items-center gap-1 text-2xs font-semibold text-foreground">
+                <span>手动入口模拟时刻</span>
+                <HelpTip
+                  label="手动入口模拟时刻说明"
+                  content="为仅手动触发的入口指定每日回测时刻（北京时间 HH:MM 或 HH:MM:SS），多个时刻用逗号分隔，留空不触发。"
+                />
+              </span>
               <div className="space-y-2">
                 {preview!.manual_entries.map((entry) => {
                   const key = `${entry.workflow_id}:${entry.entry_id}`;
@@ -649,7 +661,7 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
                         onChange={(e) =>
                           setManualTimes((prev) => ({ ...prev, [key]: e.target.value }))
                         }
-                        placeholder="如 09:30:00, 14:30:00（留空则不自动触发）"
+                        placeholder="如 09:30:00, 14:30:00"
                         className="h-7 flex-1 font-mono tabular-nums"
                       />
                     </div>
@@ -660,11 +672,17 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
           )}
 
           <section className="space-y-3 px-5 py-4">
-            <span className="block text-2xs font-semibold text-foreground">双模回测撮合参数</span>
+            <span className="block text-2xs font-semibold text-foreground">撮合与滑点</span>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="flex flex-col gap-1">
-                <span className="text-[11px] text-faint">回测撮合模式</span>
+              <div className="flex flex-col gap-1.5">
+                <span className="inline-flex items-center gap-1 text-2xs font-medium text-muted-foreground">
+                  <span>撮合模式</span>
+                  <HelpTip
+                    label="撮合模式说明"
+                    content="标准模式按历史分钟 K 线撮合；精细模式优先按历史分笔成交撮合。"
+                  />
+                </span>
                 <ToggleGroup
                   value={[matchingMode]}
                   onValueChange={(vals) => {
@@ -683,8 +701,14 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
               </div>
 
               {matchingMode === "fine" && (
-                <div className="flex flex-col gap-1">
-                  <span className="text-[11px] text-faint">缺失历史分笔处理策略</span>
+                <div className="flex flex-col gap-1.5">
+                  <span className="inline-flex items-center gap-1 text-2xs font-medium text-muted-foreground">
+                    <span>缺少分笔时</span>
+                    <HelpTip
+                      label="缺少分笔时说明"
+                      content="历史分笔缺失时，自动降级为标准模式或直接中止并报错。"
+                    />
+                  </span>
                   <ToggleGroup
                     value={[fineFallback]}
                     onValueChange={(vals) => {
@@ -705,8 +729,14 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div className="flex flex-col gap-1">
-                <span className="text-[11px] text-faint">滑点口径</span>
+              <div className="flex flex-col gap-1.5">
+                <span className="inline-flex items-center gap-1 text-2xs font-medium text-muted-foreground">
+                  <span>滑点口径</span>
+                  <HelpTip
+                    label="滑点口径说明"
+                    content="按最小报价跳数或万分比（bps）计算单边不利滑点。"
+                  />
+                </span>
                 <ToggleGroup
                   value={[slippageMode]}
                   onValueChange={(vals) => {
@@ -724,8 +754,8 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
                 </ToggleGroup>
               </div>
 
-              <div className="flex flex-col gap-1">
-                <span className="text-[11px] text-faint">单边滑点数值</span>
+              <div className="flex flex-col gap-1.5">
+                <span className="text-2xs font-medium text-muted-foreground">单边滑点</span>
                 <Input
                   aria-label="单边滑点数值"
                   value={slippageValue}
@@ -737,8 +767,14 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
                 />
               </div>
 
-              <div className="flex flex-col gap-1">
-                <span className="text-[11px] text-faint">成交量参与比例上限 (%)</span>
+              <div className="flex flex-col gap-1.5">
+                <span className="inline-flex items-center gap-1 text-2xs font-medium text-muted-foreground">
+                  <span>成交量占比上限 (%)</span>
+                  <HelpTip
+                    label="成交量占比上限说明"
+                    content="单笔成交不超过该时段成交量的此比例，默认 25%，留空不限。"
+                  />
+                </span>
                 <Input
                   aria-label="成交量参与比例上限 (%)"
                   value={volCapPct}
@@ -751,51 +787,50 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
           </section>
 
           <section className="space-y-2.5 px-5 py-4">
-            <span className="block text-2xs font-semibold text-foreground">
-              历史近似与轮次追踪明细保留
-            </span>
+            <span className="block text-2xs font-semibold text-foreground">数据近似与追踪</span>
 
-            {APPROXIMATION_SWITCH_ITEMS.map(({ key, title, description }) => (
-              <div
-                key={key}
-                className="flex items-start justify-between gap-3 rounded-lg bg-inset/45 px-3 py-2"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="font-medium text-foreground">{title}</div>
-                  <p className="mt-0.5 text-[11px] leading-snug text-faint">{description}</p>
+            <div className="divide-y divide-border-soft/80 overflow-hidden rounded-lg border border-border-soft bg-card">
+              {APPROXIMATION_SWITCH_ITEMS.map(({ key, title, description }) => (
+                <div
+                  key={key}
+                  className="flex items-center justify-between gap-3 px-3 py-2.5"
+                >
+                  <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-medium text-foreground">
+                    <span className="truncate">{title}</span>
+                    <HelpTip content={description} label={`${title}说明`} />
+                  </span>
+                  <Switch
+                    size="sm"
+                    aria-label={title}
+                    checked={approximations[key]}
+                    onCheckedChange={(checked) =>
+                      setApproximations((prev) => ({ ...prev, [key]: checked }))
+                    }
+                  />
                 </div>
+              ))}
+
+              <div className="flex items-center justify-between gap-3 px-3 py-2.5">
+                <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-medium text-foreground">
+                  <span className="truncate">保留全量轮次节点追踪明细</span>
+                  <HelpTip
+                    label="保留全量轮次节点追踪明细说明"
+                    content="默认保存产生计划、委托或撤单的轮次明细；开启后同时保存无交易轮次的逐股中间记录。"
+                  />
+                </span>
                 <Switch
                   size="sm"
-                  aria-label={title}
-                  checked={approximations[key]}
-                  onCheckedChange={(checked) =>
-                    setApproximations((prev) => ({ ...prev, [key]: checked }))
-                  }
+                  aria-label="保留全量轮次节点追踪明细"
+                  checked={retainAllNodeTraces}
+                  onCheckedChange={setRetainAllNodeTraces}
                 />
               </div>
-            ))}
-
-            <div className="flex items-start justify-between gap-3 rounded-lg bg-inset/45 px-3 py-2">
-              <div className="min-w-0 flex-1">
-                <div className="font-medium text-foreground">保留全量轮次节点追踪明细</div>
-                <p className="mt-0.5 text-[11px] leading-snug text-faint">
-                  默认永久保存所有产生计划、委托或撤单动作轮次的决策依据；开启后额外落盘无交易动作轮次的逐股中间节点明细。
-                </p>
-              </div>
-              <Switch
-                size="sm"
-                aria-label="保留全量轮次节点追踪明细"
-                checked={retainAllNodeTraces}
-                onCheckedChange={setRetainAllNodeTraces}
-              />
             </div>
           </section>
         </SheetBody>
 
         <div className="flex flex-none items-center justify-between gap-3 border-t border-border-soft bg-inset/40 px-5 py-3">
-          <span className="text-[11px] text-faint">
-            后台异步推进 · 支持随时协作取消
-          </span>
+          <span className="text-[11px] text-faint">后台运行，可随时取消</span>
           <div className="flex items-center gap-2">
             <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
               取消

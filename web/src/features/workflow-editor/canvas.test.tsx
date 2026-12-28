@@ -121,7 +121,7 @@ it("宽节点卡片渲染微凹数据井、低眩光类目语义图标、外框�
   expect(screen.getByText("副摘要-s1")).toBeInTheDocument();
   expect(screen.getByText("强势筛选")).toBeInTheDocument();
   expect(screen.getByTestId("custom-top-left")).toBeInTheDocument();
-  expect(screen.getByDisplayValue("早盘竞价区")).toBeInTheDocument();
+  expect(screen.getByText("早盘竞价区")).toBeInTheDocument();
   expect(screen.getByDisplayValue("风控备忘")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "添加分流规则" })).toBeInTheDocument();
 
@@ -129,10 +129,17 @@ it("宽节点卡片渲染微凹数据井、低眩光类目语义图标、外框�
   expect(container.querySelector('[data-canvas-node="s1"] .bg-node-fetch-bg')).not.toBeNull();
   expect(container.querySelector('[data-canvas-node="r1"] .bg-node-route-bg')).not.toBeNull();
 
-  const groupRfNode = container.querySelector(".react-flow__node.tradedag-group-node");
+  const groupRfNode = container.querySelector(".react-flow__node.tradedag-group-node") as HTMLElement;
   expect(groupRfNode).not.toBeNull();
+  expect(groupRfNode.style.pointerEvents).toBe("none");
   const groupBody = container.querySelector('[data-canvas-annotation="grp-1"]');
   expect(groupBody).toHaveClass("pointer-events-none");
+  const groupHeader = container.querySelector('[data-group-header="grp-1"]') as HTMLElement;
+  expect(groupHeader).toHaveClass("tradedag-group-drag-handle");
+  expect(groupHeader).toHaveClass("pointer-events-auto");
+
+  fireEvent.doubleClick(groupHeader);
+  expect(screen.getByDisplayValue("早盘竞价区")).toBeInTheDocument();
 
   const routePortHandle = container.querySelector(
     '[data-port-node="r1"][data-port-id="rule-1"]',

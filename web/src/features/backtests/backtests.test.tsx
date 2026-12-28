@@ -506,7 +506,7 @@ it("任务列表实时呈现 SSE 推进进度条与一键取消，并支持状�
     expect(within(runningSection).getByText(/2026-09-18/)).toBeInTheDocument();
     expect(within(runningSection).getByText(/12 \/ 38/)).toBeInTheDocument();
     expect(within(runningSection).getByText(/31\.58%/)).toBeInTheDocument();
-    expect(within(runningSection).getByText(/成交 8 笔/)).toBeInTheDocument();
+    expect(within(runningSection).getByText(/成交 8/)).toBeInTheDocument();
 
     act(() => {
       FakeEventSource.instances[0]?.emit("open");
@@ -533,7 +533,7 @@ it("任务列表实时呈现 SSE 推进进度条与一键取消，并支持状�
     expect(await within(runningSection).findByText(/2026-10-12/)).toBeInTheDocument();
     expect(within(runningSection).getByText(/25 \/ 38/)).toBeInTheDocument();
     expect(within(runningSection).getByText(/65\.79%/)).toBeInTheDocument();
-    expect(within(runningSection).getByText(/成交 19 笔/)).toBeInTheDocument();
+    expect(within(runningSection).getByText(/成交 19/)).toBeInTheDocument();
 
     await user.click(within(runningSection).getByRole("button", { name: "取消回测 早盘竞价动态回测" }));
     await waitFor(() => {

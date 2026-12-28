@@ -16,6 +16,7 @@ import { EnvironmentPill } from "@/shared/components/environment-pill";
 import { Badge } from "@/shared/ui/badge";
 import { Banner, ErrorBanner } from "@/shared/ui/banner";
 import { Button } from "@/shared/ui/button";
+import { DateRangePicker } from "@/shared/ui/date-range-picker";
 import { Input } from "@/shared/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/shared/ui/popover";
 import { Switch } from "@/shared/ui/switch";
@@ -31,7 +32,7 @@ import { yuan } from "@/shared/lib/format";
 import type { ConditionGroup, ConditionNode, DraftNode, Graph, ValueSpec } from "@/features/workflow-editor/lib/graph";
 import { FEE_FIELDS } from "@/features/units-account/shared";
 
-import { Field, Segmented } from "./inspector-primitives";
+import { Field, HelpTip, Segmented } from "./inspector-primitives";
 
 export { normalizeManualTimeTokens as normalizeManualTimes };
 
@@ -190,8 +191,17 @@ export function ReplayControl({
     }
   }, [hasUnsavedChanges, userPickedSource]);
 
-  const { startDate, endDate, setStartDate, setEndDate, applyPreset, calendarError } =
-    useBacktestDates(open, "5d");
+  const {
+    startDate,
+    endDate,
+    activePreset,
+    maxDate,
+    setStartDate,
+    setEndDate,
+    setRange,
+    applyPreset,
+    calendarError,
+  } = useBacktestDates(open, "5d");
 
   const [unitDrafts, setUnitDrafts] = useState<Record<string, UnitOverrideDraftState>>({});
   const [manualTimes, setManualTimes] = useState<Record<string, string>>({});
@@ -342,52 +352,27 @@ export function ReplayControl({
           </Field>
 
           <div className="flex flex-col gap-1.5 border-t border-border-soft pt-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-2xs font-medium text-muted-foreground">回放日期区间</span>
-              <div className="flex items-center gap-1">
-                {(
-                  [
-                    ["5d", "近 5 个交易日"],
-                    ["10d", "近 10 个交易日"],
-                    ["1m", "近 1 个月"],
-                  ] as const
-                ).map(([key, label]) => (
-                  <Button
-                    key={key}
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    className="h-5 px-1.5 text-[10.5px]"
-                    onClick={() => applyPreset(key)}
-                  >
-                    {label}
-                  </Button>
-                ))}
-              </div>
-            </div>
+            <span className="text-2xs font-medium text-muted-foreground">回放日期区间</span>
             {calendarError && <ErrorBanner error={calendarError} />}
-            <div className="grid grid-cols-2 gap-2">
-              <div className="flex flex-col gap-1">
-                <span className="text-[11px] text-faint">起始日期</span>
-                <Input
-                  type="date"
-                  aria-label="回放开始日期"
-                  value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
-                  className="h-7 font-mono text-xs tabular-nums"
-                />
-              </div>
-              <div className="flex flex-col gap-1">
-                <span className="text-[11px] text-faint">结束日期</span>
-                <Input
-                  type="date"
-                  aria-label="回放结束日期"
-                  value={endDate}
-                  onChange={(e) => setEndDate(e.target.value)}
-                  className="h-7 font-mono text-xs tabular-nums"
-                />
-              </div>
-            </div>
+            <DateRangePicker
+              compact
+              showInlinePresets
+              startDate={startDate}
+              endDate={endDate}
+              maxDate={maxDate}
+              activePreset={activePreset}
+              presets={[
+                { key: "5d", label: "近 5 个交易日" },
+                { key: "10d", label: "近 10 个交易日" },
+                { key: "1m", label: "近 1 个月" },
+              ]}
+              onSelectPreset={applyPreset}
+              onStartDateChange={setStartDate}
+              onEndDateChange={setEndDate}
+              onRangeChange={setRange}
+              startAriaLabel="回放开始日期"
+              endAriaLabel="回放结束日期"
+            />
           </div>
 
           <div className="flex flex-col gap-2 border-t border-border-soft pt-3">
@@ -576,27 +561,29 @@ export function ReplayControl({
             </Field>
           </div>
 
-          <div className="flex flex-col gap-2 border-t border-border-soft pt-3">
-            <span className="text-2xs font-medium text-muted-foreground">历史近似开关</span>
-            {APPROXIMATION_SWITCH_ITEMS.map(({ key, title, description }) => (
-              <div
-                key={key}
-                className="flex items-start justify-between gap-3 rounded-lg bg-inset/45 px-2.5 py-2"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="text-xs font-medium text-foreground">{title}</div>
-                  <p className="mt-0.5 text-[11px] leading-snug text-faint">{description}</p>
+          <div className="flex flex-col gap-1.5 border-t border-border-soft pt-3">
+            <span className="text-2xs font-medium text-muted-foreground">历史数据近似</span>
+            <div className="divide-y divide-border-soft/80 overflow-hidden rounded-lg border border-border-soft bg-card">
+              {APPROXIMATION_SWITCH_ITEMS.map(({ key, title, description }) => (
+                <div
+                  key={key}
+                  className="flex items-center justify-between gap-3 px-2.5 py-2"
+                >
+                  <span className="inline-flex min-w-0 items-center gap-1 text-xs font-medium text-foreground">
+                    <span className="truncate">{title}</span>
+                    <HelpTip content={description} label={`${title}说明`} />
+                  </span>
+                  <Switch
+                    size="sm"
+                    aria-label={title}
+                    checked={approximations[key]}
+                    onCheckedChange={(checked) =>
+                      setApproximations((prev) => ({ ...prev, [key]: checked }))
+                    }
+                  />
                 </div>
-                <Switch
-                  size="sm"
-                  aria-label={title}
-                  checked={approximations[key]}
-                  onCheckedChange={(checked) =>
-                    setApproximations((prev) => ({ ...prev, [key]: checked }))
-                  }
-                />
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
         </div>
 

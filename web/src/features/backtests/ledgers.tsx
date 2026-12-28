@@ -239,23 +239,23 @@ export function BacktestLedgersCard({
                   <DataTable>
                     <DataTableHeader>
                       <tr>
-                        <DataTableHead className="px-4">虚拟提交时刻</DataTableHead>
-                        <DataTableHead className="px-3">工作流 / 回测单元</DataTableHead>
-                        <DataTableHead className="px-3">证券标的</DataTableHead>
+                        <DataTableHead className="px-4">提交时间</DataTableHead>
+                        <DataTableHead className="px-3">工作流 / 单元</DataTableHead>
+                        <DataTableHead className="px-3">标的</DataTableHead>
                         <DataTableHead className="px-3">方向</DataTableHead>
                         <DataTableHead numeric className="px-3">
-                          委托限价
+                          限价
                         </DataTableHead>
                         <DataTableHead numeric className="px-3">
-                          已成 / 委托数量
+                          已成 / 委托
                         </DataTableHead>
                         <DataTableHead numeric className="px-3">
                           已成金额（元）
                         </DataTableHead>
                         <DataTableHead numeric className="px-3">
-                          实计费用（元）
+                          费用（元）
                         </DataTableHead>
-                        <DataTableHead className="px-4">终结状态</DataTableHead>
+                        <DataTableHead className="px-4">状态</DataTableHead>
                       </tr>
                     </DataTableHeader>
                     <DataTableBody>
@@ -345,21 +345,21 @@ export function BacktestLedgersCard({
                   <DataTable>
                     <DataTableHeader>
                       <tr>
-                        <DataTableHead className="px-4">虚拟成交时刻</DataTableHead>
-                        <DataTableHead className="px-3">工作流 / 回测单元</DataTableHead>
-                        <DataTableHead className="px-3">证券标的</DataTableHead>
+                        <DataTableHead className="px-4">成交时间</DataTableHead>
+                        <DataTableHead className="px-3">工作流 / 单元</DataTableHead>
+                        <DataTableHead className="px-3">标的</DataTableHead>
                         <DataTableHead className="px-3">方向</DataTableHead>
                         <DataTableHead numeric className="px-3">
                           成交价
                         </DataTableHead>
                         <DataTableHead numeric className="px-3">
-                          成交数量
+                          数量
                         </DataTableHead>
                         <DataTableHead numeric className="px-3">
-                          成交金额（元）
+                          金额（元）
                         </DataTableHead>
                         <DataTableHead numeric className="px-4">
-                          费用增量（元）
+                          费用（元）
                         </DataTableHead>
                       </tr>
                     </DataTableHeader>
@@ -438,28 +438,28 @@ export function BacktestLedgersCard({
               <>
                 <div className="overflow-x-auto">
                   <DataTable>
-                    <DataTableHeader>
-                      <tr>
-                        <DataTableHead className="px-4">除权除息日</DataTableHead>
-                        <DataTableHead className="px-3">回测单元</DataTableHead>
-                        <DataTableHead className="px-3">证券标的</DataTableHead>
-                        <DataTableHead numeric className="px-3">
-                          登记基准持仓
-                        </DataTableHead>
-                        <DataTableHead numeric className="px-3">
-                          每 10 股/份派现（元）
-                        </DataTableHead>
-                        <DataTableHead numeric className="px-3">
-                          每 10 股/份送转
-                        </DataTableHead>
-                        <DataTableHead numeric className="px-3">
-                          现金分红入账（元）
-                        </DataTableHead>
-                        <DataTableHead numeric className="px-4">
-                          送转新增股数/份数
-                        </DataTableHead>
-                      </tr>
-                    </DataTableHeader>
+                  <DataTableHeader>
+                    <tr>
+                      <DataTableHead className="px-4">除权除息日</DataTableHead>
+                      <DataTableHead className="px-3">单元</DataTableHead>
+                      <DataTableHead className="px-3">标的</DataTableHead>
+                      <DataTableHead numeric className="px-3">
+                        登记持仓
+                      </DataTableHead>
+                      <DataTableHead numeric className="px-3">
+                        每 10 股派现（元）
+                      </DataTableHead>
+                      <DataTableHead numeric className="px-3">
+                        每 10 股送转
+                      </DataTableHead>
+                      <DataTableHead numeric className="px-3">
+                        现金入账（元）
+                      </DataTableHead>
+                      <DataTableHead numeric className="px-4">
+                        新增股数
+                      </DataTableHead>
+                    </tr>
+                  </DataTableHeader>
                     <DataTableBody>
                       {dividendsQuery.data!.items.map((div) => {
                         const unitName = unitNameById.get(div.unit_id) ?? div.unit_id;
@@ -533,28 +533,28 @@ export function BacktestLedgersCard({
                     <DataTableHeader>
                       <tr>
                         <DataTableHead className="px-4">交易日</DataTableHead>
-                        <DataTableHead className="px-3">回测单元</DataTableHead>
-                        <DataTableHead className="px-3">证券标的</DataTableHead>
+                        <DataTableHead className="px-3">单元</DataTableHead>
+                        <DataTableHead className="px-3">标的</DataTableHead>
                         <DataTableHead numeric className="px-3">
                           持仓 / 可卖
                         </DataTableHead>
                         <DataTableHead numeric className="px-3">
-                          持仓成本价
+                          成本价
                         </DataTableHead>
                         <DataTableHead numeric className="px-3">
-                          收盘估值价
+                          收盘价
                         </DataTableHead>
                         <DataTableHead numeric className="px-3">
-                          收盘市值（元）
+                          市值（元）
                         </DataTableHead>
                         <DataTableHead numeric className="px-3">
-                          浮动盈亏（收益率）
+                          浮盈（收益率）
                         </DataTableHead>
                         <DataTableHead numeric className="px-3">
-                          单元仓位
+                          仓位
                         </DataTableHead>
                         <DataTableHead numeric className="px-4">
-                          持有交易日
+                          持有天数
                         </DataTableHead>
                       </tr>
                     </DataTableHeader>

@@ -153,7 +153,7 @@ export function EditorToolbar({
       )}
     >
       {studioNav?.left ? (
-        <div className="flex min-w-0 shrink items-center gap-1.5 overflow-hidden">
+        <div className="flex min-w-0 shrink items-center gap-1.5">
           {studioNav.left}
           {!readOnly && hasUnsavedChanges && (
             <>
@@ -183,7 +183,7 @@ export function EditorToolbar({
         </div>
       ) : (
         <>
-          <Button size="sm" variant="ghost" onClick={onClose} className="-ml-1.5 shrink-0 text-foreground">
+          <Button size="sm" variant="ghost" onClick={onClose} className="shrink-0 text-foreground">
             <ArrowLeft />
             返回运行
           </Button>

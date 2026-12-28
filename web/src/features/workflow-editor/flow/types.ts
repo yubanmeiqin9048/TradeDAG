@@ -152,6 +152,12 @@ export interface CanvasProps {
   onRunToNode?: (nodeId: string) => void;
   onMove?: (id: string, x: number, y: number) => void;
   onMoveNodes?: (moves: Array<{ id: string; x: number; y: number }>) => void;
+  onMoveGroup?: (
+    annotationId: string,
+    pos: { x: number; y: number },
+    nodeMoves: Array<{ id: string; x: number; y: number }>,
+    annotationMoves: Array<{ id: string; x: number; y: number }>,
+  ) => void;
   onConnect?: (
     from: string,
     fromPort: string,

@@ -746,10 +746,10 @@ export function BacktestCompareView({ reportIds, onBack }: BacktestCompareViewPr
 
       <Card className="overflow-hidden">
         <CardHeader
-          title="叠加净值与基准对比曲线"
+          title="净值对比曲线"
           aside={
             <span className="font-mono text-2xs text-muted-foreground tabular-nums">
-              基准 {benchmarkLabel} · 1.0000 起始归一
+              基准 {benchmarkLabel} · 起始净值 1.0000
             </span>
           }
         />

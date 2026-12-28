@@ -310,7 +310,7 @@ export function WorkflowStudio({
           size="sm"
           variant="ghost"
           onClick={onBackToList}
-          className="-ml-1.5 h-8 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+          className="h-8 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
         >
           <ArrowLeft className="size-3.5" />
           <span className="hidden sm:inline">列表</span>
