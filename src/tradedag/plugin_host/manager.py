@@ -59,6 +59,7 @@ from tradedag_sdk.sources import (
     SOURCES_CAPABILITY_ID,
     ObservedMember,
     SourceObservation,
+    SourceReadMode,
     SourcesCapability,
     SourceStrategy,
 )
@@ -477,20 +478,6 @@ class ManagedSourceReader:
         """
         return self._capability.strategies()
 
-    def read_historical(
-        self,
-        strategy_id: str,
-        trading_date: date,
-        as_of: datetime,
-        deadline: datetime,
-        *,
-        observed: tuple[ObservedMember, ...] = (),
-    ) -> SourceObservation:
-        """
-        在相同的排空保护下转发历史回放请求。
-        """
-        return self.read(strategy_id, trading_date, as_of, deadline, observed=observed, historical=True)
-
     def read(
         self,
         strategy_id: str,
@@ -499,7 +486,7 @@ class ManagedSourceReader:
         deadline: datetime,
         *,
         observed: tuple[ObservedMember, ...] = (),
-        historical: bool = False,
+        mode: SourceReadMode = "live",
     ) -> SourceObservation:
         """
         在受管计数保护下转发一次原始观测读取；已排空关闭时立即拒绝。
@@ -509,6 +496,7 @@ class ManagedSourceReader:
         :param as_of: 业务评估时点（带时区北京时间）。
         :param deadline: 宿主允许本次读取的最晚墙钟截止时刻。
         :param observed: 先前累计观测成员。
+        :param mode: 读取模式，`"live"` 为实时/试运行，`"replay"` 为回测/画布回放。
         :return: 单次原始观测结果。
         :raises Rejected: 受管包装已关闭或凭据已清空时抛出。
         """
@@ -517,15 +505,13 @@ class ManagedSourceReader:
                 raise Rejected(Problem("read_failed", "选股来源插件已关闭或凭据已清空。"))
             self._in_flight += 1
         try:
-            read = self._capability.read
-            if historical:
-                read = getattr(self._capability, "read_historical", read)
-            return read(
+            return self._capability.read(
                 strategy_id,
                 trading_date,
                 as_of,
                 deadline,
                 observed=observed,
+                mode=mode,
                 stop=self._stop,
             )
         finally:

@@ -38,6 +38,7 @@ from tradedag_sdk.sources import (
     SOURCES_CAPABILITY_ID,
     ObservedMember,
     SourceObservation,
+    SourceReadMode,
     SourcesCapability,
     SourceStrategy,
 )
@@ -240,13 +241,16 @@ def _make_source_plugin(codes: list[str]) -> PluginDescriptor:
             deadline: datetime,
             *,
             observed: tuple[ObservedMember, ...] = (),
+            mode: SourceReadMode = "live",
             stop: StopSignal | None = None,
         ) -> SourceObservation:
-            del strategy_id, trading_date, as_of, deadline, observed, stop
+            del strategy_id, trading_date, as_of, deadline, observed, mode, stop
+            now = self._clock.now()
             return SourceObservation(
                 "complete",
                 members=members,
-                received_at=self._clock.now(),
+                received_at=now,
+                available_at=now,
             )
 
     class _SourcePlugin(Plugin):

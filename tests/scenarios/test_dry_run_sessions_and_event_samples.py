@@ -39,6 +39,7 @@ from tradedag_sdk.sources import (
     SOURCES_CAPABILITY_ID,
     ObservedMember,
     SourceObservation,
+    SourceReadMode,
     SourcesCapability,
     SourceStrategy,
 )
@@ -243,13 +244,15 @@ class BatchSourcesCapability(SourcesCapability):
         deadline: datetime,
         *,
         observed: tuple[ObservedMember, ...] = (),
+        mode: SourceReadMode = "live",
         stop: StopSignal | None = None,
     ) -> SourceObservation:
-        del trading_date, as_of, deadline, stop
+        del trading_date, as_of, deadline, mode, stop
         self.calls.append((strategy_id, tuple(m.security.code for m in observed)))
         queue = self.batches[strategy_id]
         obs = queue.pop(0) if len(queue) > 1 else queue[0]
-        return replace(obs, received_at=self._clock.now())
+        now = self._clock.now()
+        return replace(obs, received_at=now, available_at=now if obs.status == "complete" else None)
 
 
 def _make_sources_plugin(capability: BatchSourcesCapability) -> PluginDescriptor:
@@ -751,8 +754,8 @@ def test_continuous_session_ephemeral_watchlist_condition_history_source_progres
             json={"graph": graph, "source_kind": "draft", "session_id": "sess-fresh", "entry_id": "t_write"},
         )
         assert r_fresh.status_code == 200, r_fresh.text
-        assert len(sources_cap.calls) == calls_before + 1
-        assert sources_cap.calls[-1] == ("s1", ())
+        assert r_fresh.json()["reports"][0]["status"] == "succeeded"
+        assert len(sources_cap.calls) == calls_before
 
 
 def test_all_entries_preview_runs_from_same_formal_snapshot_and_does_not_pollute_session(tmp_path) -> None:

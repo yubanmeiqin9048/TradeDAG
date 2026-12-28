@@ -13,7 +13,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import TypeAdapter
 from tradedag_sdk import Bar, History, InputSpec, Quote, Security, Stamp
-from tradedag_sdk.sources import ObservedMember, SourceObservation, SourceStrategy
+from tradedag_sdk.sources import ObservedMember, SourceObservation, SourceReadMode, SourceStrategy
 from tradedag_sdk.types import Clock, PositionKey, Problem, Rejected
 
 from tests.support.market_fake import configure_batches
@@ -114,8 +114,9 @@ class _FakeSourceReader:
         deadline: datetime,
         *,
         observed: tuple[ObservedMember, ...] = (),
+        mode: SourceReadMode = "live",
     ) -> SourceObservation:
-        del as_of
+        del as_of, mode
         return self._handler(strategy_id, trading_date, deadline, observed)
 
 
@@ -477,7 +478,7 @@ def draft_trial(
     ledger = Mock(spec_set=Ledger)
     observations: list[SourceObservation] = []
     reader = _FakeSourceReader(lambda *_args: observations.pop(0))
-    sources = MultiSourceService(clock, uow, [SourcePluginEntry("sample", "测试来源", reader, "ctx")])
+    sources = MultiSourceService(clock, [SourcePluginEntry("sample", "测试来源", reader)])
     workflows = WorkflowService(
         uow,
         sources,
@@ -538,7 +539,7 @@ def test_draft_trial_rejects_pending_source_without_publishing_partial_members(
     observations.extend(
         [
             SourceObservation("pending", _securities("600001"), START),
-            SourceObservation("complete", (), START),
+            SourceObservation("complete", (), START, available_at=START),
         ]
     )
     with pytest.raises(Rejected, match="尚未完成"):
@@ -547,18 +548,19 @@ def test_draft_trial_rejects_pending_source_without_publishing_partial_members(
     assert (formal.status, formal.members) == ("ready", ())
 
 
-def test_draft_trial_shares_snapshot_only_within_one_trial(
+def test_draft_trial_shares_confirmed_pit_response_across_channel(
     draft_trial: tuple[Callable[..., BatchTrialOutcome], list[SourceObservation], MultiSourceService],
 ) -> None:
     trial, observations, sources = draft_trial
     observations.extend(
-        SourceObservation("complete", _securities(code), START) for code in ("600001", "600002", "600003")
+        SourceObservation("complete", _securities(code), START, available_at=START)
+        for code in ("600001", "600002", "600003")
     )
     src = SourceNode("source", "sample", "alpha")
-    for code in ("600001", "600002"):
+    for _ in range(2):
         (item,) = trial(src, src).items
-        assert (item.subject, item.status, item.outputs) == (_securities(code)[0], "ok", {"结果": 1.0})
-    assert sources.candidates("sample", "alpha", START.date(), END).members == _securities("600003")
+        assert (item.subject, item.status, item.outputs) == (_securities("600001")[0], "ok", {"结果": 1.0})
+    assert sources.candidates("sample", "alpha", START.date(), END).members == _securities("600001")
 
 
 def test_trial_returns_named_outputs_with_one_dependency_collection(

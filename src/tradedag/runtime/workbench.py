@@ -156,7 +156,13 @@ def open_workbench(
         stack.callback(plugin_manager.close)
         reconciliation_wake = Event()
         bound = bind_capability_slots(
-            stack, plugin_manager, storage.cluster.workbench, resolved_clock, feed, reconciliation_wake
+            stack,
+            plugin_manager,
+            storage.cluster.workbench,
+            resolved_clock,
+            feed,
+            reconciliation_wake,
+            source_store=storage.source_history_store,
         )
         history_cache = HistoricalMarketCache(bound.market, storage.history_store, resolved_clock)
         services = assemble_workbench(

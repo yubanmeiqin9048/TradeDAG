@@ -39,11 +39,11 @@ from tradedag_sdk.sources import (
     SOURCES_CAPABILITY_ID,
     ObservedMember,
     SourceObservation,
+    SourceReadMode,
     SourcesCapability,
     SourceStrategy,
 )
 
-from tests.support.memory_uow import MemoryUnitOfWork
 from tradedag.market import MarketRouter, MarketService
 from tradedag.platform.db import Settings, WorkbenchDatabase
 from tradedag.plugin_host import (
@@ -55,8 +55,7 @@ from tradedag.plugin_host import (
 )
 from tradedag.runtime import open_workbench
 from tradedag.runtime.schemas import ALL_SCHEMA_COMPONENTS
-from tradedag.sources import MultiSourceService, PublicationKey, SourcePluginEntry, SourcesRouter
-from tradedag.sources._sql import SourceStore
+from tradedag.sources import MemorySourceResponseStore, MultiSourceService, SourcePluginEntry, SourcesRouter
 
 
 class _AlphaCap(ABC):
@@ -620,25 +619,22 @@ class _ControlledSourceReader:
         deadline: datetime,
         *,
         observed: tuple[ObservedMember, ...] = (),
+        mode: SourceReadMode = "live",
     ) -> SourceObservation:
-        del strategy_id, trading_date, as_of, observed
+        del strategy_id, trading_date, as_of, observed, mode
         self._seen.append(self._label)
+        at = deadline - timedelta(seconds=10)
         if self._label == "gen1":
             self._first_entered.set()
             assert self._release.wait(timeout=5.0)
-            return SourceObservation(
-                "complete", members=(Security("SZ", "000001"),), received_at=deadline - timedelta(seconds=10)
-            )
-        return SourceObservation(
-            "complete", members=(Security("SH", "600000"),), received_at=deadline - timedelta(seconds=10)
-        )
+            return SourceObservation("complete", members=(Security("SZ", "000001"),), received_at=at, available_at=at)
+        return SourceObservation("complete", members=(Security("SH", "600000"),), received_at=at, available_at=at)
 
 
 def test_sources_router_isolates_in_flight_reads_late_results_and_keeps_unrelated_plugin() -> None:
     now = datetime(2026, 11, 20, 10, 0, tzinfo=BEIJING)
     clock = _FixedClock(now)
-    uow = MemoryUnitOfWork()
-    store = SourceStore()
+    store = MemorySourceResponseStore()
     day = date(2026, 11, 20)
     deadline = now + timedelta(seconds=30)
 
@@ -651,11 +647,11 @@ def test_sources_router_isolates_in_flight_reads_late_results_and_keeps_unrelate
 
     initial_multi = MultiSourceService(
         clock,
-        uow,
         (
-            SourcePluginEntry("alpha", "甲", reader=gen1_reader, config_digest="digest-v1"),
-            SourcePluginEntry("beta", "乙", reader=other_reader, config_digest="digest-beta"),
+            SourcePluginEntry("alpha", "甲", reader=gen1_reader),
+            SourcePluginEntry("beta", "乙", reader=other_reader),
         ),
+        store=store,
     )
     router = SourcesRouter(initial_multi)
     beta_service_before = initial_multi.publication_service("beta")
@@ -667,11 +663,11 @@ def test_sources_router_isolates_in_flight_reads_late_results_and_keeps_unrelate
 
         next_multi = MultiSourceService(
             clock,
-            uow,
             (
-                SourcePluginEntry("alpha", "甲", reader=gen2_reader, config_digest="digest-v2"),
-                SourcePluginEntry("beta", "乙", reader=other_reader, config_digest="digest-beta"),
+                SourcePluginEntry("alpha", "甲", reader=gen2_reader),
+                SourcePluginEntry("beta", "乙", reader=other_reader),
             ),
+            store=store,
             existing_services={"beta": beta_service_before},
         )
         router.swap(next_multi)
@@ -686,12 +682,9 @@ def test_sources_router_isolates_in_flight_reads_late_results_and_keeps_unrelate
         assert res_old.status == "ready"
         assert res_old.members == (Security("SZ", "000001"),)
 
-    with uow.read() as tx:
-        pubs: dict[PublicationKey, tuple[Security, ...]] = {
-            key: tuple(m.security for m in pub.members) for key, pub in store.list_publications(tx)
-        }
-    assert pubs[("alpha", "digest-v1", day.isoformat(), "s1")] == (Security("SZ", "000001"),)
-    assert pubs[("alpha", "digest-v2", day.isoformat(), "s1")] == (Security("SH", "600000"),)
+    archived = store.get_snapshot("alpha", "s1", day)
+    assert archived is not None
+    assert archived.members == (Security("SZ", "000001"),)
     router.close()
 
 
@@ -845,15 +838,20 @@ def _make_hot_source(
             deadline: datetime,
             *,
             observed: tuple[ObservedMember, ...] = (),
+            mode: SourceReadMode = "live",
             stop: Any = None,
         ) -> SourceObservation:
-            del trading_date, as_of, deadline, observed, stop
+            del trading_date, as_of, deadline, observed, mode, stop
             calls.append((self._mode, strategy_id))
             if self._mode == "v1":
                 v1_entered.set()
                 assert v1_release.wait(timeout=5.0)
-                return SourceObservation("complete", members=(Security("SZ", "000001"),), received_at=clock.now())
-            return SourceObservation("complete", members=(Security("SH", "600000"),), received_at=clock.now())
+                now = clock.now()
+                return SourceObservation(
+                    "complete", members=(Security("SZ", "000001"),), received_at=now, available_at=now
+                )
+            now = clock.now()
+            return SourceObservation("complete", members=(Security("SH", "600000"),), received_at=now, available_at=now)
 
     class _SrcPlugin(Plugin):
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:

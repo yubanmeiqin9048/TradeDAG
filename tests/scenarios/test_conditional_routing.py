@@ -681,7 +681,8 @@ def test_incomputable_rejudge_four_outcomes_mixed_union_difference_fanout_and_no
         strategy_id: str, trading_date: Any, deadline: datetime, observed: Any = ()
     ) -> SourceObservation:
         if strategy_id == "morning_star":
-            return SourceObservation("complete", ())
+            now = scene.clock.now()
+            return SourceObservation("complete", (), received_at=now, available_at=now)
         return orig_source(strategy_id, trading_date, deadline, observed)
 
     def selective_history(
@@ -976,7 +977,10 @@ def test_http_consecutive_first_match_late_old_formula_and_reopen_persistence(
             pending_once["flag"] = False
             entered_slow.set()
             release_slow.wait(10)
-        return SourceObservation("complete", members=(sec_a,), received_at=scene.clock.now(), cutoff=None, replace=True)
+        now = scene.clock.now()
+        return SourceObservation(
+            "complete", members=(sec_a,), received_at=now, available_at=now, cutoff=None, replace=True
+        )
 
     monkeypatch.setattr(scene, "source", observe)
 

@@ -25,15 +25,16 @@ from tradedag_sdk.sources import (
     SOURCES_CAPABILITY_ID,
     ObservedMember,
     SourceObservation,
+    SourceReadMode,
     SourcesCapability,
     SourceStrategy,
     StopSignal,
 )
 
-from tradedag.platform.db import DATABASE_NAME, Settings, WorkbenchDatabase
+from tradedag.platform.db import DATABASE_NAME, SOURCE_HISTORY_DATABASE_NAME, Settings, WorkbenchDatabase
 from tradedag.runtime import open_workbench
 from tradedag.runtime.schemas import ALL_SCHEMA_COMPONENTS
-from tradedag.sources._sql import SourceStore
+from tradedag.sources import SourceHistoryCacheStore
 
 BASE = "http://127.0.0.1:9001"
 BJ = timezone(timedelta(hours=8))
@@ -81,9 +82,10 @@ def _make_source_plugin(
             deadline: datetime,
             *,
             observed: tuple[ObservedMember, ...] = (),
+            mode: SourceReadMode = "live",
             stop: StopSignal | None = None,
         ) -> SourceObservation:
-            del as_of, stop
+            del as_of, mode, stop
             return read_handler(strategy_id, trading_date, deadline, observed, self._cfg)
 
     class _Plugin(Plugin):
@@ -229,6 +231,7 @@ def test_multiple_source_plugins_distinguish_same_strategy_and_record_plugin_id(
             "complete",
             members=(Security("SZ", "000001", "平安银行"), Security("SZ", "000002", "万科A")),
             received_at=clock.now(),
+            available_at=clock.now(),
         ),
     )
     beta = _make_source_plugin(
@@ -239,6 +242,7 @@ def test_multiple_source_plugins_distinguish_same_strategy_and_record_plugin_id(
             "complete",
             members=(Security("SZ", "000002", "万科A"), Security("SZ", "000003", "国农科技")),
             received_at=clock.now(),
+            available_at=clock.now(),
         ),
     )
 
@@ -326,6 +330,7 @@ def test_two_workflows_share_inflight_read_and_completed_snapshot_across_host(tm
             "complete",
             members=(Security("SZ", "000001", "平安银行"),),
             received_at=clock.now(),
+            available_at=clock.now(),
         )
 
     alpha = _make_source_plugin("alpha_src", "来源甲", (SourceStrategy("top10", "精选十股"),), blocking_read)
@@ -371,7 +376,7 @@ def test_two_workflows_share_inflight_read_and_completed_snapshot_across_host(tm
         assert res1["inputs"][0]["source"] == "alpha_src"
 
 
-def test_version_bump_isolates_same_day_progress_while_same_version_and_config_reuse_without_storing_secret(
+def test_archived_pit_snapshot_reuses_across_restart_version_upgrade_and_token_rotation_without_storing_secret(
     tmp_path: Path,
 ) -> None:
     data_dir = tmp_path / "live"
@@ -388,7 +393,9 @@ def test_version_bump_isolates_same_day_progress_while_same_version_and_config_r
         (SourceStrategy("top10", "精选十股"),),
         lambda sid, day, deadline, observed, cfg: (
             v1_calls.append(sid),
-            SourceObservation("complete", members=(Security("SZ", "000001"),), received_at=clock.now()),
+            SourceObservation(
+                "complete", members=(Security("SZ", "000001"),), received_at=clock.now(), available_at=clock.now()
+            ),
         )[1],
         version_str="1.0.0",
     )
@@ -406,7 +413,7 @@ def test_version_bump_isolates_same_day_progress_while_same_version_and_config_r
     ):
         wid, rev = _create_ready_workflow(
             http,
-            "版本与配置摘要测试",
+            "统一响应归档复用测试",
             {"src": {"kind": "source", "plugin_id": "alpha_src", "strategy_id": "top10"}},
             [],
         )
@@ -415,53 +422,31 @@ def test_version_bump_isolates_same_day_progress_while_same_version_and_config_r
         snap1 = _call(http, "GET", f"runs/{r1}/results")["items"][0]["inputs"][0]["input_id"]
         assert len(v1_calls) == 1
 
-    with replace(WorkbenchDatabase.open(data_dir, components=ALL_SCHEMA_COMPONENTS), synchronous="OFF").read() as tx:
-        publications = SourceStore().list_publications(tx)
-    assert len(publications) == 1
-    assert publications[0][0][0] == "alpha_src"
-    assert "TOP_SECRET_ALPHA_V1" not in str(publications)
+    cache = SourceHistoryCacheStore(data_dir, synchronous="OFF")
+    try:
+        archived = cache.get_snapshot("alpha_src", "top10", clock.now().date())
+    finally:
+        cache.close()
+    assert archived is not None and archived.snapshot_id == snap1
     assert b"TOP_SECRET_ALPHA_V1" not in (data_dir / DATABASE_NAME).read_bytes()
+    assert b"TOP_SECRET_ALPHA_V1" not in (data_dir / SOURCE_HISTORY_DATABASE_NAME).read_bytes()
 
-    v1_same_cfg_calls: list[str] = []
-    alpha_v1_again = _make_source_plugin(
-        "alpha_src",
-        "来源甲",
-        (SourceStrategy("top10", "精选十股"),),
-        lambda sid, day, deadline, observed, cfg: (
-            v1_same_cfg_calls.append(sid),
-            SourceObservation("complete", members=(Security("SZ", "000003"),), received_at=clock.now()),
-        )[1],
-        version_str="1.0.0",
-    )
-
-    with (
-        open_workbench(
-            data_dir,
-            port=9001,
-            clock=clock,
-            scheduler_wake=clock.scheduler_wake,
-            plugins=(alpha_v1_again,),
-            synchronous="OFF",
-        ) as app,
-        _http_client(app) as http,
-    ):
-        r1_again = _call(http, "POST", f"workflows/{wid}/entries/entry/runs", {"revision_id": rev})["run_id"]
-        _wait_run(http, clock, r1_again, "succeeded")
-        snap1_again = _call(http, "GET", f"runs/{r1_again}/results")["items"][0]["inputs"][0]["input_id"]
-        assert v1_same_cfg_calls == []
-        assert snap1_again == snap1
-
-    v2_same_cfg_calls: list[str] = []
+    v2_calls: list[str] = []
     alpha_v2 = _make_source_plugin(
         "alpha_src",
         "来源甲",
         (SourceStrategy("top10", "精选十股"),),
         lambda sid, day, deadline, observed, cfg: (
-            v2_same_cfg_calls.append(sid),
-            SourceObservation("complete", members=(Security("SZ", "000002"),), received_at=clock.now()),
+            v2_calls.append(sid),
+            SourceObservation(
+                "complete", members=(Security("SZ", "000002"),), received_at=clock.now(), available_at=clock.now()
+            ),
         )[1],
         version_str="2.0.0",
     )
+    Settings(
+        replace(WorkbenchDatabase.open(data_dir, components=ALL_SCHEMA_COMPONENTS), synchronous="OFF")
+    ).save_plugin_config("alpha_src", {"mode": "standard", "token": "TOP_SECRET_ALPHA_V2"})
 
     with (
         open_workbench(
@@ -477,47 +462,8 @@ def test_version_bump_isolates_same_day_progress_while_same_version_and_config_r
         r2 = _call(http, "POST", f"workflows/{wid}/entries/entry/runs", {"revision_id": rev})["run_id"]
         _wait_run(http, clock, r2, "succeeded")
         snap2 = _call(http, "GET", f"runs/{r2}/results")["items"][0]["inputs"][0]["input_id"]
-        assert len(v2_same_cfg_calls) == 1
-        assert snap2 != snap1
-        r1_history = _call(http, "GET", f"runs/{r1}/results")["items"][0]["inputs"][0]["input_id"]
-        assert r1_history == snap1
-
-    with replace(WorkbenchDatabase.open(data_dir, components=ALL_SCHEMA_COMPONENTS), synchronous="OFF").read() as tx:
-        pubs_after_v2 = SourceStore().list_publications(tx)
-    assert len(pubs_after_v2) == 2
-
-    Settings(
-        replace(WorkbenchDatabase.open(data_dir, components=ALL_SCHEMA_COMPONENTS), synchronous="OFF")
-    ).save_plugin_config("alpha_src", {"mode": "standard", "token": "TOP_SECRET_ALPHA_V2"})
-    v2_new_cfg_calls: list[str] = []
-    alpha_v2_new = _make_source_plugin(
-        "alpha_src",
-        "来源甲",
-        (SourceStrategy("top10", "精选十股"),),
-        lambda sid, day, deadline, observed, cfg: (
-            v2_new_cfg_calls.append(sid),
-            SourceObservation("complete", members=(Security("SZ", "000002"),), received_at=clock.now()),
-        )[1],
-        version_str="2.0.0",
-    )
-
-    with (
-        open_workbench(
-            data_dir,
-            port=9001,
-            clock=clock,
-            scheduler_wake=clock.scheduler_wake,
-            plugins=(alpha_v2_new,),
-            synchronous="OFF",
-        ) as app,
-        _http_client(app) as http,
-    ):
-        r3 = _call(http, "POST", f"workflows/{wid}/entries/entry/runs", {"revision_id": rev})["run_id"]
-        _wait_run(http, clock, r3, "succeeded")
-        snap3 = _call(http, "GET", f"runs/{r3}/results")["items"][0]["inputs"][0]["input_id"]
-        assert len(v2_new_cfg_calls) == 1
-        assert snap3 != snap1
-        assert snap3 != snap2
+        assert v2_calls == []
+        assert snap2 == snap1
 
 
 def test_missing_or_failed_source_plugin_fails_node_explicitly_never_empty_list(tmp_path: Path) -> None:
@@ -533,7 +479,7 @@ def test_missing_or_failed_source_plugin_fails_node_explicitly_never_empty_list(
         "来源甲",
         (SourceStrategy("top10", "精选十股"),),
         lambda sid, day, deadline, observed, cfg: SourceObservation(
-            "complete", members=(Security("SZ", "000001"),), received_at=clock.now()
+            "complete", members=(Security("SZ", "000001"),), received_at=clock.now(), available_at=clock.now()
         ),
     )
 
@@ -566,7 +512,7 @@ def test_missing_or_failed_source_plugin_fails_node_explicitly_never_empty_list(
         "alpha_src",
         "来源甲",
         (SourceStrategy("top10", "精选十股"),),
-        lambda *_: SourceObservation("complete", members=(), received_at=clock.now()),
+        lambda *_: SourceObservation("complete", members=(), received_at=clock.now(), available_at=clock.now()),
         fail_start_message="RAW_DRIVER_SECRET_XYZ",
     )
     with (

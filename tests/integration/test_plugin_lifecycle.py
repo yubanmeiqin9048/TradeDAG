@@ -57,12 +57,13 @@ class _Sources(SourcesCapability):
         suffix = RES_FILE.read_text(encoding="utf-8").strip() if RES_FILE.is_file() else ""
         return (SourceStrategy("s1", f"{{TAG}}{{suffix}}"),)
 
-    def read(self, strategy_id, trading_date, as_of, deadline, *, observed=(), stop=None):
-        del as_of, stop
+    def read(self, strategy_id, trading_date, as_of, deadline, *, observed=(), mode="live", stop=None):
+        del mode, stop
         return SourceObservation(
             status="complete",
-            members=(ObservedMember(Security("SZ", "000001"), deadline),),
-            received_at=deadline,
+            members=(Security("SZ", "000001"),),
+            received_at=as_of,
+            available_at=as_of,
         )
 
 

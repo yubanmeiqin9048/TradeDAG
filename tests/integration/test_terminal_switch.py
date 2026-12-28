@@ -37,6 +37,7 @@ from tradedag_sdk.sources import (
     SOURCES_API_VERSION,
     SOURCES_CAPABILITY_ID,
     SourceObservation,
+    SourceReadMode,
     SourcesCapability,
     SourceStrategy,
 )
@@ -360,10 +361,13 @@ def _make_scripted_terminal_plugin(
             deadline: datetime,
             *,
             observed: tuple[Any, ...] = (),
+            mode: SourceReadMode = "live",
             stop: StopSignal | None = None,
         ) -> SourceObservation:
-            del strategy_id, trading_date, as_of, observed, stop
-            return SourceObservation("complete", members=(Security("SZ", "000001"),), received_at=deadline)
+            del strategy_id, trading_date, observed, mode, stop
+            return SourceObservation(
+                "complete", members=(Security("SZ", "000001"),), received_at=as_of, available_at=as_of
+            )
 
     class _TermCap(OfflineTerminal):
         def __init__(self, config: dict[str, ConfigValue], clock: Clock) -> None:

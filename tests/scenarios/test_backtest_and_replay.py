@@ -35,7 +35,7 @@ from tradedag_sdk import (
     is_ordinary_stock,
 )
 from tradedag_sdk.market import DragonBoard, MarketCapability, StopSignal
-from tradedag_sdk.sources import ObservedMember, SourceObservation, SourcesCapability, SourceStrategy
+from tradedag_sdk.sources import ObservedMember, SourceObservation, SourceReadMode, SourcesCapability, SourceStrategy
 from tradedag_sdk.types import Side
 
 from tests.support.backtest_helpers import BenchClock, setup_memory_backtest_plugins
@@ -500,27 +500,28 @@ class _ReplaySourcesCap(SourcesCapability):
         deadline: datetime,
         *,
         observed: tuple[ObservedMember, ...] = (),
+        mode: SourceReadMode = "live",
         stop: StopSignal | None = None,
     ) -> SourceObservation:
-        del deadline, observed, stop
+        del deadline, observed, mode, stop
         local_as_of = as_of.astimezone(BEIJING)
         self.reads.append((strategy_id, trading_date, local_as_of))
         pub_t = self.publish_times.get(strategy_id)
-        if pub_t is not None:
-            ready_at = datetime.combine(trading_date, pub_t, BEIJING)
-            if local_as_of < ready_at:
-                return SourceObservation(
-                    "pending",
-                    members=(),
-                    received_at=local_as_of,
-                    next_check_at=ready_at,
-                    cutoff=ready_at,
-                    replace=False,
-                )
+        ready_at = datetime.combine(trading_date, pub_t, BEIJING) if pub_t is not None else local_as_of
+        if pub_t is not None and local_as_of < ready_at:
+            return SourceObservation(
+                "pending",
+                members=(),
+                received_at=local_as_of,
+                next_check_at=ready_at,
+                cutoff=ready_at,
+                replace=False,
+            )
         return SourceObservation(
             "complete",
             members=self.members_by_strategy.get(strategy_id, ()),
             received_at=local_as_of,
+            available_at=ready_at,
             replace=True,
         )
 

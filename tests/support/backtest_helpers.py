@@ -24,6 +24,7 @@ from tradedag_sdk.sources import (
     SOURCES_CAPABILITY_ID,
     ObservedMember,
     SourceObservation,
+    SourceReadMode,
     SourcesCapability,
     SourceStrategy,
 )
@@ -97,13 +98,16 @@ class MemoryBacktestSourcesCap(SourcesCapability):
         deadline: datetime,
         *,
         observed: tuple[ObservedMember, ...] = (),
+        mode: SourceReadMode = "live",
         stop: StopSignal | None = None,
     ) -> SourceObservation:
-        del trading_date, deadline, observed, stop
+        del trading_date, deadline, observed, mode, stop
+        as_of_bj = as_of.astimezone(BEIJING)
         return SourceObservation(
             "complete",
             members=self.members_by_strategy.get(strategy_id, ()),
-            received_at=as_of.astimezone(BEIJING),
+            received_at=as_of_bj,
+            available_at=as_of_bj,
             replace=True,
         )
 

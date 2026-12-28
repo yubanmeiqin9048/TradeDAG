@@ -38,6 +38,7 @@ from tradedag_sdk.sources import (
     SOURCES_CAPABILITY_ID,
     ObservedMember,
     SourceObservation,
+    SourceReadMode,
     SourcesCapability,
     SourceStrategy,
 )
@@ -255,9 +256,10 @@ class GatedSourcesCapability(SourcesCapability):
         deadline: datetime,
         *,
         observed: tuple[ObservedMember, ...] = (),
+        mode: SourceReadMode = "live",
         stop: StopSignal | None = None,
     ) -> SourceObservation:
-        del strategy_id, trading_date, as_of, deadline, observed, stop
+        del strategy_id, trading_date, as_of, deadline, observed, mode, stop
         self.entered.set()
         if self.pending:
             return SourceObservation("pending", next_check_at=self._clock.now() + timedelta(seconds=30))
@@ -267,6 +269,7 @@ class GatedSourcesCapability(SourcesCapability):
             status="complete",
             members=self.members,
             received_at=now,
+            available_at=now,
         )
 
 
@@ -363,7 +366,7 @@ def _sec_dict(sec: Security) -> dict[str, Any]:
 
 
 def test_event_schema_dual_ports_and_event_fields_catalog(tmp_path) -> None:
-    assert SCHEMA_VERSION == 23
+    assert SCHEMA_VERSION == 24
     assert "wf_event_queue" in WORKFLOWS_SCHEMA.tables
     assert "wf_event_queue_status" in WORKFLOWS_SCHEMA.indexes
 

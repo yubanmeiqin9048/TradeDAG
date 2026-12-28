@@ -26,9 +26,10 @@ BACKUP_FORMAT = "trading.workbench.backup/1"
 DATABASE_NAME = "workbench.sqlite3"
 CONFIG_NAME = "workbench.json"
 MARKET_HISTORY_DATABASE_NAME = "market_history_cache.sqlite3"
+SOURCE_HISTORY_DATABASE_NAME = "source_history_cache.sqlite3"
 BACKTEST_DATABASE_NAME = "backtest.sqlite3"
 APPLICATION_ID = 0x54574231
-SCHEMA_VERSION = 23
+SCHEMA_VERSION = 24
 SQLiteError = sqlite3.Error
 
 
@@ -424,13 +425,14 @@ class Settings:
 
 class StorageCluster:
     """
-    工作台数据目录下三座独立物理 SQLite 数据库（主业务库、历史行情缓存库、历史回测库）与本机配置的统一生命周期入口。
+    工作台数据目录下独立物理 SQLite 数据库（主业务库、历史行情缓存库、历史选股缓存库、历史回测库）与本机配置的统一生命周期入口。
     """
 
     def __init__(self, workbench: WorkbenchDatabase, settings: Settings) -> None:
         self.workbench = workbench
         self.settings = settings
         self.market_history_path = workbench.directory / MARKET_HISTORY_DATABASE_NAME
+        self.source_history_path = workbench.directory / SOURCE_HISTORY_DATABASE_NAME
         self.backtests_path = workbench.directory / BACKTEST_DATABASE_NAME
         self._stack = ExitStack()
         self._closed = False
@@ -508,6 +510,7 @@ __all__ = [
     "DATABASE_NAME",
     "MARKET_HISTORY_DATABASE_NAME",
     "SCHEMA_VERSION",
+    "SOURCE_HISTORY_DATABASE_NAME",
     "ConfigValue",
     "SQLiteError",
     "Settings",

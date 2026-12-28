@@ -43,6 +43,7 @@ from tradedag_sdk.sources import (
     SOURCES_CAPABILITY_ID,
     ObservedMember,
     SourceObservation,
+    SourceReadMode,
     SourcesCapability,
     SourceStrategy,
 )
@@ -283,9 +284,10 @@ class MemorySourcesCapability(SourcesCapability):
         deadline: datetime,
         *,
         observed: tuple[ObservedMember, ...] = (),
+        mode: SourceReadMode = "live",
         stop: StopSignal | None = None,
     ) -> SourceObservation:
-        del trading_date, as_of, deadline, observed, stop
+        del trading_date, as_of, deadline, observed, mode, stop
         if strategy_id in self.fail_strategies:
             return SourceObservation(
                 status="failed",
@@ -297,6 +299,7 @@ class MemorySourcesCapability(SourcesCapability):
             status="complete",
             members=self.members.get(strategy_id, ()),
             received_at=now,
+            available_at=now,
         )
 
 

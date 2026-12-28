@@ -98,7 +98,8 @@ def test_e2e_five_step_shortest_selection_flow(tmp_path: Path, monkeypatch: pyte
 
     def read_source(strategy_id: str, trading_date: date, deadline: datetime, observed: Any = ()) -> SourceObservation:
         del strategy_id, trading_date, deadline, observed
-        return SourceObservation("complete", securities, received_at=scene.clock.now())
+        now = scene.clock.now()
+        return SourceObservation("complete", securities, received_at=now, available_at=now)
 
     monkeypatch.setattr(OfflineMarketCapability, "quote", custom_quote)
     monkeypatch.setattr(scene, "source", read_source)
@@ -254,13 +255,15 @@ def test_e2e_morning_watchlist_and_intraday_tiered_buy_only_rebalance(
 
     def read_source(strategy_id: str, trading_date: date, deadline: datetime, observed: Any = ()) -> SourceObservation:
         del strategy_id, trading_date, deadline, observed
+        now = scene.clock.now()
         return SourceObservation(
             "complete",
             (
                 Security("SZ", "000001", "平安银行"),
                 Security("SZ", "000002", "万科A"),
             ),
-            received_at=scene.clock.now(),
+            received_at=now,
+            available_at=now,
         )
 
     monkeypatch.setattr(OfflineMarketCapability, "quote", custom_quote)

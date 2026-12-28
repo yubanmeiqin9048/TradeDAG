@@ -2,11 +2,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime
-from threading import Lock
+from threading import Lock, RLock
 from typing import Annotated, Literal, Protocol
 
 from pydantic import Field
-from tradedag_sdk.sources import ObservedMember, SourceObservation, SourceStrategy
+from tradedag_sdk.sources import ObservedMember, SourceObservation, SourceReadMode, SourceStrategy
 from tradedag_sdk.types import Problem, Security
 
 
@@ -42,7 +42,7 @@ class StrategyGroup:
 class SourceResult:
     """
     ready 才交付完整快照，零成员是成功空；pending 提供下一检查时刻及截止，不交付部分名单。
-    received_at 保留来源实际观测时点；可重试错误在 problem 中说明，终止失败抛 Rejected。
+    received_at 保留来源实际观测或生效时点；可重试错误在 problem 中说明，终止失败抛 Rejected。
     """
 
     plugin_id: str
@@ -57,13 +57,13 @@ class SourceResult:
     problem: Problem | None = None
 
 
-type PublicationKey = tuple[str, str, str, str]
+type PublicationKey = tuple[str, str, str]
 
 
 @dataclass(frozen=True)
 class Publication:
     """
-    选股来源在单个 `(plugin_id, 配置摘要, 交易日, 策略)` 上的累计观测进度或完成快照。
+    选股来源在单个 `(plugin_id, 交易日, 策略)` 上的累计观测进度或完成快照。
 
     完成时分配 `snapshot_id` 并记录提供数据的 `plugin_id`；失败保留已有成员，
     `next_read_at` 限制重试频率，`cutoff` 记录尚未结束的来源发布截止时刻。
@@ -78,9 +78,85 @@ class Publication:
     plugin_id: str = ""
 
 
+@dataclass(frozen=True)
+class CachedSourceSnapshot:
+    """
+    已确认归档的单日时点选股完整响应；按 `(plugin_id, strategy_id, trading_date)` 索引，
+    保留稳定 `snapshot_id`、当日可见起始时刻 `available_at` 与完整候选名单。
+    """
+
+    plugin_id: str
+    strategy_id: str
+    trading_date: date
+    snapshot_id: str
+    available_at: datetime
+    members: tuple[Security, ...]
+
+
+class SourceResponseStore(Protocol):
+    """
+    选股来源统一响应存储协议：分别维护已确认的时点终态响应与当日运行态进度，不触碰正式交易主库。
+    """
+
+    def get_snapshot(self, plugin_id: str, strategy_id: str, trading_date: date) -> CachedSourceSnapshot | None: ...
+
+    def put_snapshot(self, snapshot: CachedSourceSnapshot) -> None: ...
+
+    def get_progress(self, plugin_id: str, strategy_id: str, trading_date: date) -> Publication | None: ...
+
+    def save_progress(self, plugin_id: str, strategy_id: str, trading_date: date, value: Publication) -> None: ...
+
+
+class MemorySourceResponseStore:
+    """
+    线程安全的内存选股响应存储，供离线单元测试使用。
+    """
+
+    def __init__(self) -> None:
+        self._lock = RLock()
+        self._snapshots: dict[tuple[str, str, date], CachedSourceSnapshot] = {}
+        self._progress: dict[tuple[str, str, date], Publication] = {}
+
+    def get_snapshot(self, plugin_id: str, strategy_id: str, trading_date: date) -> CachedSourceSnapshot | None:
+        """
+        查询已归档的时点终态响应。
+        """
+        with self._lock:
+            return self._snapshots.get((plugin_id, strategy_id, trading_date))
+
+    def put_snapshot(self, snapshot: CachedSourceSnapshot) -> None:
+        """
+        写入或覆盖一条已确认的时点终态响应。
+        """
+        with self._lock:
+            self._snapshots[(snapshot.plugin_id, snapshot.strategy_id, snapshot.trading_date)] = snapshot
+
+    def get_progress(self, plugin_id: str, strategy_id: str, trading_date: date) -> Publication | None:
+        """
+        查询当日运行态观测进度或非时点快照。
+        """
+        with self._lock:
+            return self._progress.get((plugin_id, strategy_id, trading_date))
+
+    def save_progress(self, plugin_id: str, strategy_id: str, trading_date: date, value: Publication) -> None:
+        """
+        保存或更新当日运行态观测进度或非时点快照。
+        """
+        with self._lock:
+            self._progress[(plugin_id, strategy_id, trading_date)] = value
+
+    def clear(self) -> None:
+        """
+        清空全部内存响应记录。
+        """
+        with self._lock:
+            self._snapshots.clear()
+            self._progress.clear()
+
+
 class EphemeralPublications:
     """
-    试运行专用的类型化来源发布进度叠层；隔离未完成观测进度，绝不写入正式持久化表。
+    试运行与回测专用的类型化临时进度叠层；隔离未完成观测进度，不写入持久化进度表。
     """
 
     def __init__(self, initial: dict[PublicationKey, Publication] | None = None) -> None:
@@ -89,14 +165,14 @@ class EphemeralPublications:
 
     def get(self, key: PublicationKey) -> Publication | None:
         """
-        读取指定发布键在当前试运行会话中的临时进度，不存在时返回 None。
+        读取指定发布键在当前临时会话中的进度，不存在时返回 None。
         """
         with self._lock:
             return self._entries.get(key)
 
     def put(self, key: PublicationKey, state: Publication) -> None:
         """
-        写入或更新指定发布键的试运行临时进度。
+        写入或更新指定发布键的临时进度。
         """
         with self._lock:
             self._entries[key] = state
@@ -139,11 +215,15 @@ class Sources(Protocol):
 
 
 __all__ = [
+    "CachedSourceSnapshot",
     "EphemeralPublications",
+    "MemorySourceResponseStore",
     "ObservedMember",
     "Publication",
     "PublicationKey",
     "SourceObservation",
+    "SourceReadMode",
+    "SourceResponseStore",
     "SourceResult",
     "SourceStrategy",
     "Sources",

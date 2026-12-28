@@ -78,8 +78,8 @@ class _Sources(SourcesCapability):
     def strategies(self) -> tuple[SourceStrategy, ...]:
         return (SourceStrategy("s1", "策略一"),)
 
-    def read(self, strategy_id, trading_date, as_of, deadline, *, observed=(), stop=None):
-        del as_of, stop
+    def read(self, strategy_id, trading_date, as_of, deadline, *, observed=(), mode="live", stop=None):
+        del as_of, mode, stop
         return SourceObservation(status="failed", received_at=deadline, problem=Problem("unsupported", "offline"))
 
 

@@ -22,6 +22,7 @@ from tradedag_sdk.sources import (
     SOURCES_API_VERSION,
     ObservedMember,
     SourceObservation,
+    SourceReadMode,
     SourcesCapability,
     SourceStrategy,
     StopSignal,
@@ -190,9 +191,10 @@ def test_shutdown_signals_cooperative_stop_for_inflight_source_read_before_plugi
             deadline: datetime,
             *,
             observed: tuple[ObservedMember, ...] = (),
+            mode: SourceReadMode = "live",
             stop: StopSignal | None = None,
         ) -> SourceObservation:
-            del as_of
+            del as_of, mode
             nonlocal observed_stop
             read_entered.set()
             wait_until = time.monotonic() + 2.0

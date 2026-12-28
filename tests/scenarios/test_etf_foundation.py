@@ -23,10 +23,9 @@ from tradedag_sdk import (
 )
 from tradedag_sdk.__main__ import main as cli_main
 from tradedag_sdk.market import MARKET_API_VERSION, AuctionResult, AuctionSession, MarketCapability, StopSignal
-from tradedag_sdk.sources import ObservedMember, SourceObservation, SourceStrategy
+from tradedag_sdk.sources import ObservedMember, SourceObservation, SourceReadMode, SourceStrategy
 from tradedag_sdk.terminal import TerminalSecurity
 
-from tests.support.memory_uow import MemoryUnitOfWork
 from tests.support.scenes import Scene
 from tradedag.kernel import types as kernel_types
 from tradedag.market.service import MarketService
@@ -593,12 +592,15 @@ def test_source_publication_accepts_etf_and_mixed_lists_and_rejects_out_of_scope
             deadline: datetime,
             *,
             observed: tuple[ObservedMember, ...] = (),
+            mode: SourceReadMode = "live",
         ) -> SourceObservation:
-            del strategy_id, trading_date, as_of, deadline, observed
+            del strategy_id, trading_date, as_of, deadline, observed, mode
+            now = clock.now()
             return SourceObservation(
                 "complete",
                 members=self._members,
-                received_at=clock.now(),
+                received_at=now,
+                available_at=now,
                 cutoff=None,
                 replace=True,
             )
@@ -614,21 +616,16 @@ def test_source_publication_accepts_etf_and_mixed_lists_and_rejects_out_of_scope
         Security("SZ", "158001", "深市158ETF"),
         Security("SZ", "159915", "创业板ETF"),
     )
-    uow = MemoryUnitOfWork()
-    svc = SourcePublicationService(clock, uow, _Reader(mixed_members), plugin_id="demo_src", context="ctx-mixed")
+    svc = SourcePublicationService(clock, _Reader(mixed_members), plugin_id="demo_src")
     try:
         result = svc.candidates("demo_src", "mixed", now.date(), deadline)
         assert result.status == "ready"
         assert set(result.members) == set(mixed_members)
     finally:
         svc.close()
-        uow.close()
 
     for bad_member in (Security("SH", "510301", "申赎代码"), Security("SH", "508000", "公募REIT")):
-        bad_uow = MemoryUnitOfWork()
-        bad_svc = SourcePublicationService(
-            clock, bad_uow, _Reader((bad_member,)), plugin_id="demo_src", context=f"ctx-bad-{bad_member.code}"
-        )
+        bad_svc = SourcePublicationService(clock, _Reader((bad_member,)), plugin_id="demo_src")
         try:
             bad_res = bad_svc.candidates("demo_src", "mixed", now.date(), deadline)
             assert bad_res.status == "pending"
@@ -636,7 +633,6 @@ def test_source_publication_accepts_etf_and_mixed_lists_and_rejects_out_of_scope
             assert bad_res.problem.code == "invalid"
         finally:
             bad_svc.close()
-            bad_uow.close()
 
 
 def test_http_watchlists_securities_node_reference_security_and_formula_trial_for_etfs(tmp_path: Path) -> None:

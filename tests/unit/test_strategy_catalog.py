@@ -3,9 +3,8 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from tradedag_sdk.sources import ObservedMember, SourceObservation, SourceStrategy
+from tradedag_sdk.sources import ObservedMember, SourceObservation, SourceReadMode, SourceStrategy
 
-from tests.support.memory_uow import MemoryUnitOfWork
 from tradedag.http.routes.sources import router
 from tradedag.kernel.types import Security
 from tradedag.sources.publication import SourcePublicationService
@@ -42,20 +41,18 @@ class _CatalogOnlyReader:
         deadline: datetime,
         *,
         observed: tuple[ObservedMember, ...] = (),
+        mode: SourceReadMode = "live",
     ) -> SourceObservation:
-        del strategy_id, trading_date, as_of, deadline, observed
+        del strategy_id, trading_date, as_of, deadline, observed, mode
         pytest.fail("目录查询不应触发来源读取")
 
 
 def test_strategy_route_lists_catalog_without_triggering_reads() -> None:
-    db = MemoryUnitOfWork()
     sources = SourcePublicationService(
         Clock(),
-        db,
         _CatalogOnlyReader(),
         plugin_id="fake_source",
         plugin_name="替身来源",
-        context="ctx-catalog",
     )
     app = FastAPI()
     app.state.sources = sources
@@ -77,4 +74,3 @@ def test_strategy_route_lists_catalog_without_triggering_reads() -> None:
             ]
     finally:
         sources.close()
-        db.close()

@@ -17,7 +17,7 @@ name = "选股来源开发示例（离线）"
 framework_version = 3
 
 [tool.tradedag.capabilities]
-sources = 2
+sources = 3
 
 [tool.setuptools]
 packages = ["tradedag_demo_sources"]

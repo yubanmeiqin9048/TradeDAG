@@ -20,7 +20,7 @@ from tradedag.http.routes.events import event_stream
 from tradedag.platform.db import DATABASE_NAME, WorkbenchDatabase
 from tradedag.platform.events import ChangeFeed
 from tradedag.runtime.schemas import ALL_SCHEMA_COMPONENTS
-from tradedag.sources._sql import SourceStore
+from tradedag.sources import SourceHistoryCacheStore
 from tradedag.trading.execution._sql import ExecutionStore
 
 __all__ = [
@@ -948,17 +948,19 @@ def test_waiting_entry_does_not_block_competing_plans_and_restart_only_queries_o
         assert len(s.window.commands) == 1
         original = s.call("GET", f"reservations?order_id={oid}")["items"]
         assert Decimal(original[0]["cash"]) == 5005
-        source_store = SourceStore()
-        database = WorkbenchDatabase.open(scene.path, components=ALL_SCHEMA_COMPONENTS)
+        source_store = SourceHistoryCacheStore(scene.path, synchronous="OFF")
+        today = s.clock.now().date()
         s.wake_scheduler()
         deadline = monotonic() + 15
-        while True:
-            with database.read() as tx:
-                publications = source_store.list_publications(tx)
-            if any(key[3] == "half_past_ten" for key, _ in publications):
-                break
-            assert monotonic() < deadline, (publications, s.call("GET", f"runs/{wrun}"))
-            sleep(0.005)
+        try:
+            while True:
+                progress = source_store.get_progress("niulai", "half_past_ten", today)
+                if progress is not None:
+                    break
+                assert monotonic() < deadline, s.call("GET", f"runs/{wrun}")
+                sleep(0.005)
+        finally:
+            source_store.close()
         saved = s.call("POST", "backups")["backup_id"]
         copy = tmp_path / "restored"
         s.call("POST", f"backups/{saved}/restore", {"directory": str(copy)})
@@ -968,8 +970,12 @@ def test_waiting_entry_does_not_block_competing_plans_and_restart_only_queries_o
         assert s.call("GET", f"reservations?order_id={oid}")["items"] == original
     for directory in [copy, scene.path]:
         with scene.open(directory) as s:
-            with WorkbenchDatabase.open(directory, components=ALL_SCHEMA_COMPONENTS).read() as tx:
-                assert source_store.list_publications(tx) == publications
+            if directory == scene.path:
+                check_store = SourceHistoryCacheStore(directory, synchronous="OFF")
+                try:
+                    assert check_store.get_progress("niulai", "half_past_ten", today) == progress
+                finally:
+                    check_store.close()
             assert s.call("GET", f"runs/{wrun}")["status"] == "interrupted"
             runs = s.call("GET", f"workflows/{graph[0]}/runs")["items"]
             assert {r["run_id"] for r in runs if r["entry_id"] == "ready"} == {first}

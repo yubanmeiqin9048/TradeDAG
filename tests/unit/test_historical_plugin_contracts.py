@@ -21,12 +21,12 @@ from tradedag_sdk.sources import (
     SOURCES_CAPABILITY_ID,
     ObservedMember,
     SourceObservation,
+    SourceReadMode,
     SourcesCapability,
     SourceStrategy,
     StopSignal,
 )
 
-from tests.support.memory_uow import MemoryUnitOfWork
 from tradedag.platform.db.cluster import Settings, WorkbenchDatabase
 from tradedag.plugin_host import ManagedSourceReader, default_capability_registry
 from tradedag.runtime.schemas import ALL_SCHEMA_COMPONENTS
@@ -50,11 +50,11 @@ class _FixedClock:
         return (self._now - self._origin).total_seconds()
 
 
-def test_sources_v2_contract_version_strategy_point_in_time_and_as_of_forwarding(tmp_path: Path) -> None:
-    assert SOURCES_API_VERSION == 2
+def test_sources_v3_contract_version_strategy_point_in_time_and_as_of_forwarding(tmp_path: Path) -> None:
+    assert SOURCES_API_VERSION == 3
     spec = default_capability_registry().get(SOURCES_CAPABILITY_ID)
     assert spec is not None
-    assert spec.api_version == 2
+    assert spec.api_version == 3
 
     pit_strategy = SourceStrategy("morning_star", "早盘之星")
     assert pit_strategy.point_in_time is True
@@ -66,9 +66,9 @@ def test_sources_v2_contract_version_strategy_point_in_time_and_as_of_forwarding
     contract_non_pit = Strategy("p1", "all_a_shares", "全市场目录", point_in_time=False)
     assert contract_non_pit.point_in_time is False
 
-    recorded_calls: list[tuple[str, date, datetime, datetime, tuple[ObservedMember, ...]]] = []
+    recorded_calls: list[tuple[str, date, datetime, datetime, tuple[ObservedMember, ...], SourceReadMode]] = []
 
-    class _V2Sources(SourcesCapability):
+    class _V3Sources(SourcesCapability):
         def strategies(self) -> tuple[SourceStrategy, ...]:
             return (pit_strategy, non_pit_strategy)
 
@@ -80,54 +80,59 @@ def test_sources_v2_contract_version_strategy_point_in_time_and_as_of_forwarding
             deadline: datetime,
             *,
             observed: tuple[ObservedMember, ...] = (),
+            mode: SourceReadMode = "live",
             stop: StopSignal | None = None,
         ) -> SourceObservation:
             del stop
-            recorded_calls.append((strategy_id, trading_date, as_of, deadline, observed))
+            recorded_calls.append((strategy_id, trading_date, as_of, deadline, observed, mode))
             return SourceObservation(
                 status="complete",
                 members=(Security("SH", "600000", "浦发银行"),),
                 received_at=as_of,
+                available_at=as_of,
             )
 
     now = datetime(2026, 6, 10, 9, 31, tzinfo=BJ)
     deadline = now + timedelta(seconds=30)
     clock = _FixedClock(now)
-    uow = MemoryUnitOfWork()
+    managed = ManagedSourceReader(_V3Sources())
+    service = SourcePublicationService(clock, managed, plugin_id="demo_src")
+    multi = MultiSourceService(
+        clock,
+        (SourcePluginEntry("demo_src", "演示来源", managed),),
+        existing_services={"demo_src": service},
+    )
+    router = SourcesRouter(multi)
     try:
-        managed = ManagedSourceReader(_V2Sources())
-        service = SourcePublicationService(clock, uow, managed, plugin_id="demo_src", context="ctx-v2")
-        multi = MultiSourceService(
-            clock,
-            uow,
-            (SourcePluginEntry("demo_src", "演示来源", managed, "ctx-v2"),),
-            existing_services={"demo_src": service},
-        )
-        router = SourcesRouter(multi)
-        try:
-            catalog = router.strategies()
-            assert [(s.strategy_id, s.point_in_time) for s in catalog] == [
-                ("morning_star", True),
-                ("all_a_shares", False),
-            ]
-            res_live = router.candidates("demo_src", "morning_star", now.date(), deadline)
-            assert res_live.status == "ready"
-            assert recorded_calls[-1][2] == now
+        catalog = router.strategies()
+        assert [(s.strategy_id, s.point_in_time) for s in catalog] == [
+            ("morning_star", True),
+            ("all_a_shares", False),
+        ]
+        res_live = router.candidates("demo_src", "morning_star", now.date(), deadline)
+        assert res_live.status == "ready"
+        assert recorded_calls[-1][2] == now
+        assert recorded_calls[-1][5] == "live"
 
-            ephemeral = EphemeralPublications()
-            res_trial = router.candidates_ephemeral("demo_src", "all_a_shares", now.date(), deadline, ephemeral)
-            assert res_trial.status == "ready"
-            assert recorded_calls[-1][2] == now
-            assert recorded_calls[-1][3] == deadline
-        finally:
-            router.close()
+        ephemeral = EphemeralPublications()
+        res_trial = router.candidates_ephemeral("demo_src", "all_a_shares", now.date(), deadline, ephemeral)
+        assert res_trial.status == "ready"
+        assert recorded_calls[-1][2] == now
+        assert recorded_calls[-1][3] == deadline
+        assert recorded_calls[-1][5] == "live"
+
+        res_replay = router.candidates_at(
+            "demo_src", "all_a_shares", date(2026, 6, 9), datetime(2026, 6, 9, 10, 0, tzinfo=BJ), deadline, ephemeral
+        )
+        assert res_replay.status == "ready"
+        assert recorded_calls[-1][5] == "replay"
     finally:
-        uow.close()
+        router.close()
 
     class _HttpSourcePlugin(Plugin):
         def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
             super().__init__(config, context)
-            self._cap: _V2Sources | None = None
+            self._cap: _V3Sources | None = None
 
         @classmethod
         def config_fields(cls) -> tuple[ConfigField, ...]:
@@ -138,7 +143,7 @@ def test_sources_v2_contract_version_strategy_point_in_time_and_as_of_forwarding
             return dict(config)
 
         def start(self) -> None:
-            self._cap = _V2Sources()
+            self._cap = _V3Sources()
 
         def capability(self, capability_id: str) -> object | None:
             return self._cap if capability_id == SOURCES_CAPABILITY_ID else None
@@ -533,12 +538,12 @@ def test_offline_check_rejects_old_versions_and_mismatched_capability_signatures
     bad_src_sig_dir = _write_pkg_plugin(
         tmp_path,
         "bad_src_sig",
-        "sources = 2",
+        "sources = 3",
         """from datetime import date, datetime
 from tradedag_sdk import ConfigField, ConfigValue, Plugin, StopSignal
 from tradedag_sdk.sources import ObservedMember, SourceObservation, SourcesCapability, SourceStrategy
 
-class _OldV1Sources(SourcesCapability):
+class _OldV2Sources(SourcesCapability):
     def strategies(self) -> tuple[SourceStrategy, ...]:
         return (SourceStrategy("s1", "策略一"),)
 
@@ -546,12 +551,13 @@ class _OldV1Sources(SourcesCapability):
         self,
         strategy_id: str,
         trading_date: date,
+        as_of: datetime,
         deadline: datetime,
         *,
         observed: tuple[ObservedMember, ...] = (),
         stop: StopSignal | None = None,
     ) -> SourceObservation:
-        return SourceObservation("complete")
+        return SourceObservation("complete", available_at=as_of)
 
 class Plugin(Plugin):
     @classmethod
@@ -733,7 +739,7 @@ class Plugin(Plugin):
     repo_root = Path(__file__).resolve().parents[2]
     ok_demo_src, msg_demo_src = check_plugin(repo_root / "examples" / "source_plugins" / "demo")
     assert ok_demo_src is True, msg_demo_src
-    assert "sources:v2" in msg_demo_src
+    assert "sources:v3" in msg_demo_src
 
     ok_demo_mkt, msg_demo_mkt = check_plugin(repo_root / "examples" / "market_plugins" / "demo")
     assert ok_demo_mkt is True, msg_demo_mkt
@@ -872,3 +878,109 @@ def test_plugin_manager_rejects_runtime_capability_with_mismatched_v2_signature(
         assert term_record.capabilities[TERMINAL_CAPABILITY_ID].state == "available"
     finally:
         term_manager.close()
+
+
+def test_open_workbench_wires_source_history_cache_across_reopen(tmp_path: Path) -> None:
+    from tradedag.platform.db.cluster import SOURCE_HISTORY_DATABASE_NAME
+
+    trading_day = date(2026, 6, 10)
+    release_at = datetime(2026, 6, 10, 14, 30, tzinfo=BJ)
+    live_now = datetime(2026, 6, 10, 14, 31, tzinfo=BJ)
+    calls = 0
+    allow_fetch = True
+
+    class _CachedSources(SourcesCapability):
+        def strategies(self) -> tuple[SourceStrategy, ...]:
+            return (SourceStrategy("gold_230", "黄金两点半", point_in_time=True),)
+
+        def read(
+            self,
+            strategy_id: str,
+            trading_date: date,
+            as_of: datetime,
+            deadline: datetime,
+            *,
+            observed: tuple[ObservedMember, ...] = (),
+            mode: SourceReadMode = "live",
+            stop: StopSignal | None = None,
+        ) -> SourceObservation:
+            del strategy_id, trading_date, deadline, observed, mode, stop
+            nonlocal calls
+            assert allow_fetch, "重开后命中选股历史缓存时不得调用插件"
+            calls += 1
+            return SourceObservation(
+                status="complete",
+                members=(Security("SH", "600519", "贵州茅台"),),
+                received_at=as_of,
+                available_at=release_at,
+            )
+
+    class _CachedSourcePlugin(Plugin):
+        def __init__(self, config: dict[str, ConfigValue], context: PluginContext) -> None:
+            super().__init__(config, context)
+            self._cap: _CachedSources | None = None
+
+        @classmethod
+        def config_fields(cls) -> tuple[ConfigField, ...]:
+            return ()
+
+        @classmethod
+        def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+            return dict(config)
+
+        def start(self) -> None:
+            self._cap = _CachedSources()
+
+        def capability(self, capability_id: str) -> object | None:
+            return self._cap if capability_id == SOURCES_CAPABILITY_ID else None
+
+        def close(self) -> None:
+            self._cap = None
+
+    descriptor = PluginDescriptor(
+        manifest=PluginManifest(
+            plugin_id="cached_src",
+            name="时点缓存来源",
+            version="2.0.0",
+            framework_version=FRAMEWORK_VERSION,
+            requires_python=">=3.14",
+            capabilities={SOURCES_CAPABILITY_ID: SOURCES_API_VERSION},
+            package_name="tradedag-cached-src",
+            entry_point="cached_src:Plugin",
+        ),
+        plugin_class=_CachedSourcePlugin,
+    )
+    data_dir = tmp_path / "workbench_source_cache"
+    init_db = replace(WorkbenchDatabase.initialize(data_dir, components=ALL_SCHEMA_COMPONENTS), synchronous="OFF")
+    Settings(init_db).update_multiple_selection(SOURCES_CAPABILITY_ID, lambda _: ("cached_src",))
+
+    with open_workbench(
+        data_dir, port=9002, clock=_FixedClock(live_now), plugins=(descriptor,), synchronous="OFF"
+    ) as wb:
+        live = wb.state.sources.candidates("cached_src", "gold_230", trading_day, live_now + timedelta(minutes=1))
+        assert live.status == "ready"
+        assert live.members == (Security("SH", "600519", "贵州茅台"),)
+        assert calls == 1
+        backup = wb.state.admin.backups.create()
+        backup_dir = data_dir / "backups" / backup.backup_id
+        assert not (backup_dir / SOURCE_HISTORY_DATABASE_NAME).exists()
+
+    assert (data_dir / SOURCE_HISTORY_DATABASE_NAME).is_file()
+    allow_fetch = False
+    later_now = datetime(2026, 6, 20, 16, 0, tzinfo=BJ)
+    with open_workbench(
+        data_dir, port=9003, clock=_FixedClock(later_now), plugins=(descriptor,), synchronous="OFF"
+    ) as wb:
+        ephemeral = EphemeralPublications()
+        deadline = later_now + timedelta(seconds=30)
+        pending = wb.state.sources.candidates_at(
+            "cached_src", "gold_230", trading_day, datetime(2026, 6, 10, 9, 30, tzinfo=BJ), deadline, ephemeral
+        )
+        assert pending.status == "pending"
+        assert pending.next_check_at == release_at
+
+        ready = wb.state.sources.candidates_at("cached_src", "gold_230", trading_day, release_at, deadline, ephemeral)
+        assert ready.status == "ready"
+        assert ready.members == (Security("SH", "600519", "贵州茅台"),)
+        assert ready.received_at == release_at
+        assert calls == 1

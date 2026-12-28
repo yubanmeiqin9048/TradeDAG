@@ -42,6 +42,7 @@ from tradedag_sdk.sources import (
     SOURCES_CAPABILITY_ID,
     ObservedMember,
     SourceObservation,
+    SourceReadMode,
     SourcesCapability,
     SourceStrategy,
 )
@@ -291,9 +292,10 @@ class Scene:
                 deadline: datetime,
                 *,
                 observed: tuple[ObservedMember, ...] = (),
+                mode: SourceReadMode = "live",
                 stop: StopSignal | None = None,
             ) -> SourceObservation:
-                del as_of, stop
+                del as_of, mode, stop
                 return scene_ref.source(strategy_id, trading_date, deadline, observed)
 
         class SceneSourcesPlugin(Plugin):
@@ -383,6 +385,7 @@ class Scene:
                 "complete" if complete else "pending",
                 members=ordered,
                 received_at=now,
+                available_at=now if complete else None,
                 next_check_at=None if complete else now + timedelta(seconds=10),
                 cutoff=cutoff,
                 replace=False,
@@ -391,6 +394,7 @@ class Scene:
             "complete",
             members=ordered,
             received_at=now,
+            available_at=now,
             cutoff=None,
             replace=True,
         )

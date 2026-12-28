@@ -5,7 +5,7 @@
 | 能力 ID | 中文名称 | 接口主版本 | 选择策略 | 对应子包 |
 | --- | --- | --- | --- | --- |
 | `terminal` | 终端接入 | `2` | 单选 | `tradedag_sdk.terminal` |
-| `sources` | 选股来源 | `2` | 多选 | `tradedag_sdk.sources` |
+| `sources` | 选股来源 | `3` | 多选 | `tradedag_sdk.sources` |
 | `market` | 行情来源 | `5` | 单选 | `tradedag_sdk.market` |
 
 外部插件均作为标准 Python 包独立维护，工作台通过 `importlib.metadata.entry_points(group="tradedag.plugins")` 自动发现当前虚拟环境中已安装的插件包，不要求固定目录名，也不读写任何 `.git` 目录。本仓库不内置也不绑定任何外部接入实现；未安装任何插件时工作台仍可启动，对应能力显示为“未选择/不可用”。架构边界见 [ADR-0012](adr/0012-generic-plugin-framework.md)、[ADR-0032](adr/0032-plugin-hot-reload.md) 与 [ADR-0036](adr/0036-v3-modular-architecture.md)。
@@ -136,7 +136,7 @@ python -m pytest -q
 - **整体切换与回滚**：宿主通过 `CapabilitySlot` 与 `CapabilitySlotCoordinator` 统一编排全部能力的代次租约与原子切换。同一插件的全部已选能力共享一个配置与运行实例，保存配置或切换能力时先构建、启动并接入候选实例的所有已选能力，全部通过后再原子切换运行态代理并持久化；验证、启动或能力接入失败时清理候选实例并保留原配置与旧实例，其他插件继续正常服务。并发或重复提交会串行化处理，避免重复启动或旧写入覆盖新状态。
 - **敏感项清空优先**：显式清空敏感项（`DELETE /api/workbench/plugins/{plugin_id}/secrets/{field_key}`）立即持久化删除并撤销旧实例后续调用权限，优先于失败回退与旧轮次复用；日志与响应严格脱敏，不回显凭据值。若缺少必需凭据，已选插件保持选中并进入 `pending_config`，补全保存后自动恢复。
 - **轮次固定与独立缓存**：正式工作流轮次、试运行与试算在开始时固定行情与选股来源实例，旧轮次继续沿用原实例和缓存，新轮次立即使用新实例；新行情实例独立建立行情与历史 K 线缓存，宿主本地 `XshgCalendar` 在未选用或切换期间保持可用。
-- **来源摘要隔离**：`sources` 观测进度、共享在途读取与来源快照按 `plugin_id`、由 `"v2:"` 域分隔符 + 插件版本 + 重载代次 + 排序字段与敏感项单向 SHA-256 摘要组成的 `context`、交易日及策略隔离。同版本同配置继续共享进度与快照，改变插件版本或配置将启动独立进度，历史快照保持可追溯且不会充当新版结果。
+- **来源响应归档**：`point_in_time=True` 策略的已确认完整响应按 `(plugin_id, strategy_id, trading_date)` 统一归档在独立库 `source_history_cache.sqlite3`（不随工作台备份导出、不绑定插件版本或配置摘要），正式运行、试运行与历史回测/画布回放共用同一请求-响应通道按 `as_of` 与 `available_at` 回答；当日未完成观测进度与 `point_in_time=False` 当日快照亦存放在该独立库中，不占用交易主库。
 - **排空与延迟释放**：旧实例在全部固定轮次与在途读取结束后才执行排空并调用一次 `close()`；迟到读取或旧实例关闭失败不会污染新实例或阻塞其他业务。临时模块前缀仅在关联实例全部退役关闭且不再被引用时清理。
 
 ### 离线检查工具说明
@@ -213,13 +213,13 @@ python -m pytest -q
   - 账户身份不符：`POST /api/workbench/terminal/connect` 返回 `409`，拒绝连接、停止自动重试并阻止新委托，提示核验登录账户后重连。
   - 身份已通过但完整核对失败：返回 `200` 且 `service_state` 为 `"limited"`、`orders_blocked` 为 `true`，阻止新委托并提供重新核对操作；同账户恢复后继续跟踪已有未决原单。
 
-### 选股来源能力（`sources` v2）
+### 选股来源能力（`sources` v3）
 
-- 能力标识：`SOURCES_CAPABILITY_ID = "sources"`，接口主版本：`2`（多选）。
-- 插件通过 `Plugin.capability("sources")` 返回 `tradedag_sdk.sources.SourcesCapability` 子类实例，实现 `strategies()` 与 `read(strategy_id, trading_date, as_of, deadline, *, observed=(), stop=None)`。
-- 回测和画布回放（含当日）通过 `read_historical()` 调用来源，参数与 `read()` 相同。默认转发到 `read()`，仅保留合并名单的分批来源可覆写该方法，按虚拟时刻门控到发布完成。
+- 能力标识：`SOURCES_CAPABILITY_ID = "sources"`，接口主版本：`3`（多选）。
+- 插件通过 `Plugin.capability("sources")` 返回 `tradedag_sdk.sources.SourcesCapability` 子类实例，实现 `strategies()` 与 `read(strategy_id, trading_date, as_of, deadline, *, observed=(), mode="live", stop=None)`。
+- `mode: SourceReadMode` 统一区分 `"live"`（实时与试运行）与 `"replay"`（历史回测与画布回放，含同日回放，分批来源在 `"replay"` 下按发布完成时刻门控）；插件保持无状态、不访问本地存储或数据库。
 - `SourceStrategy` 包含 `point_in_time: bool = True` 属性，标记策略是否支持按 `trading_date` 与 `as_of` 还原历史当日候选；仅提供当前最新证券目录或板块成分的策略须显式声明 `point_in_time = False`。
-- `read()` 显式接收业务评估时点 `as_of`（带时区北京时间，与真实网络墙钟截止 `deadline` 解耦）；插件须依据 `as_of` 判断当日发布窗口、截止时刻 `cutoff` 与建议下次检查时刻 `next_check_at`。`SourceObservation.status` 明确区分 `"complete"`（允许合法空名单）、`"pending"` 与 `"failed"`。共享在途读取与快照持久化遵循 [ADR-0006](adr/0006-shared-source-publications.md) 与 [ADR-0035](adr/0035-historical-market-and-source-contracts.md)。
+- `read()` 显式接收业务评估时点 `as_of`（带时区北京时间，与真实网络墙钟截止 `deadline` 解耦）；插件须依据 `as_of` 判断当日发布窗口、截止时刻 `cutoff` 与建议下次检查时刻 `next_check_at`。`SourceObservation.status` 明确区分 `"complete"`（允许合法空名单，并须通过 `available_at` 显式声明当日可见起始时刻）、`"pending"` 与 `"failed"`（含上游缺少该历史交易日数据的情形）。宿主在独立响应库 `source_history_cache.sqlite3` 中统一归档已确认的 `point_in_time=True` 完整响应，正式运行、试运行与回测共用同一 `as_of` 请求-响应通道。参见 [ADR-0006](adr/0006-shared-source-publications.md)、[ADR-0032](adr/0032-plugin-hot-reload.md) 与 [ADR-0035](adr/0035-historical-market-and-source-contracts.md)。
 
 ### 行情来源能力（`market` v5）
 

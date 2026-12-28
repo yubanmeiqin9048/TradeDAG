@@ -43,7 +43,7 @@ def _edge(edge_id: str, src: str, src_port: str, dst: str, dst_port: str, kind: 
 
 
 def test_retention_settings_default_validation_and_persistence_across_reopen(tmp_path: Path) -> None:
-    assert SCHEMA_VERSION == 23
+    assert SCHEMA_VERSION == 24
     assert "wb_settings" in expected_tables(ALL_SCHEMA_COMPONENTS)
 
     scene = Scene(tmp_path / "retention_settings")
@@ -76,13 +76,15 @@ def test_trace_run_stock_search_by_code_and_name_frozen_after_edits_and_reopen(t
     scene = Scene(tmp_path / "trace_frozen")
 
     def read_source(strategy_id: str, trading_date: date, deadline: datetime, observed=()) -> SourceObservation:
+        now = scene.clock.now()
         return SourceObservation(
             "complete",
             (
                 Security("SZ", "000001", "平安银行"),
                 Security("SZ", "000002", "万科A"),
             ),
-            received_at=scene.clock.now(),
+            received_at=now,
+            available_at=now,
         )
 
     monkeypatch.setattr(scene, "source", read_source)
@@ -316,15 +318,17 @@ def test_retention_pruning_protects_trade_evidence_unfilled_orders_and_distingui
     source_mode = {"empty": False}
 
     def read_source(strategy_id: str, trading_date: date, deadline: datetime, observed=()) -> SourceObservation:
+        now = scene.clock.now()
         if source_mode["empty"]:
-            return SourceObservation("complete", (), received_at=scene.clock.now())
+            return SourceObservation("complete", (), received_at=now, available_at=now)
         return SourceObservation(
             "complete",
             (
                 Security("SZ", "000001", "平安银行"),
                 Security("SZ", "000002", "万科A"),
             ),
-            received_at=scene.clock.now(),
+            received_at=now,
+            available_at=now,
         )
 
     monkeypatch.setattr(scene, "source", read_source)

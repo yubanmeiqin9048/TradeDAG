@@ -8,22 +8,26 @@ from threading import Lock, RLock
 
 from tradedag_sdk.types import Clock, Problem, Rejected
 
-from tradedag.kernel.tx import UnitOfWork
-
-from .models import EphemeralPublications, SourceResult, Strategy, StrategyGroup
+from .models import (
+    EphemeralPublications,
+    MemorySourceResponseStore,
+    SourceResponseStore,
+    SourceResult,
+    Strategy,
+    StrategyGroup,
+)
 from .publication import DEFAULT_RETRY_SECONDS, DEFAULT_WAIT_SECONDS, SourcePublicationService, SourceReader
 
 
 @dataclass(frozen=True)
 class SourcePluginEntry:
     """
-    单个已选用选股来源插件的宿主装配条目；可用时附带受管读取器与配置摘要，不可用时附带脱敏原因。
+    单个已选用选股来源插件的宿主装配条目；可用时附带受管读取器，不可用时附带脱敏原因。
     """
 
     plugin_id: str
     plugin_name: str
     reader: SourceReader | None = None
-    config_digest: str | None = None
     reason: str | None = None
 
 
@@ -31,35 +35,35 @@ class MultiSourceService:
     """
     把多个已选用的选股来源插件汇总为一个 `Sources` 业务协议实例。
 
-    按 `plugin_id` 隔离各来源的策略目录、共享进度与在途槽位；
+    按 `plugin_id` 隔离各来源的策略目录、已知响应与在途槽位；
     缺失或不可用插件调用 `candidates()` 时明确抛出脱敏后的 `Rejected`，绝不返回空名单。
     """
 
     def __init__(
         self,
         clock: Clock,
-        uow: UnitOfWork,
         entries: Sequence[SourcePluginEntry],
         *,
+        store: SourceResponseStore | None = None,
         wait_seconds: float = DEFAULT_WAIT_SECONDS,
         default_retry_seconds: float = DEFAULT_RETRY_SECONDS,
         existing_services: Mapping[str, SourcePublicationService] | None = None,
     ) -> None:
         reused = existing_services or {}
+        shared_store: SourceResponseStore = store if store is not None else MemorySourceResponseStore()
         self._entries: tuple[SourcePluginEntry, ...] = tuple(entries)
         self._services: dict[str, SourcePublicationService] = {}
         self._unavailable: dict[str, SourcePluginEntry] = {}
         for entry in self._entries:
-            if entry.plugin_id in reused and entry.reader is not None and entry.config_digest is not None:
+            if entry.plugin_id in reused and entry.reader is not None:
                 self._services[entry.plugin_id] = reused[entry.plugin_id]
-            elif entry.reader is not None and entry.config_digest is not None:
+            elif entry.reader is not None:
                 self._services[entry.plugin_id] = SourcePublicationService(
                     clock,
-                    uow,
                     entry.reader,
                     plugin_id=entry.plugin_id,
                     plugin_name=entry.plugin_name,
-                    context=entry.config_digest,
+                    store=shared_store,
                     wait_seconds=wait_seconds,
                     default_retry_seconds=default_retry_seconds,
                 )

@@ -28,7 +28,7 @@ from tradedag_sdk.data import (
     Stamp,
 )
 from tradedag_sdk.market import MarketCapability, StopSignal
-from tradedag_sdk.sources import ObservedMember, SourceObservation, SourcesCapability, SourceStrategy
+from tradedag_sdk.sources import ObservedMember, SourceObservation, SourceReadMode, SourcesCapability, SourceStrategy
 
 from tests.support.memory_uow import MemoryUnitOfWork
 from tradedag.formula.builtins import BUILTIN_FORMULAS
@@ -58,8 +58,7 @@ from tradedag.market.point_in_time import (
     PointInTimeSources,
 )
 from tradedag.market.service import MarketService
-from tradedag.sources._sql import SourceStore
-from tradedag.sources.service import MultiSourceService, SourcePluginEntry, SourcesRouter
+from tradedag.sources import MemorySourceResponseStore, MultiSourceService, SourcePluginEntry, SourcesRouter
 from tradedag.trading.models import Position, Unit, UnitConfig
 from tradedag.trading.rules import allows_same_day_sale, price_at
 from tradedag.workflow.graph import dump
@@ -1243,8 +1242,10 @@ class _MemorySourcesCapability(SourcesCapability):
         deadline: datetime,
         *,
         observed: tuple[ObservedMember, ...] = (),
+        mode: SourceReadMode = "live",
         stop: StopSignal | None = None,
     ) -> SourceObservation:
+        del mode, stop
         self.calls.append((strategy_id, trading_date, as_of, deadline))
         return self._handler(strategy_id, trading_date, as_of, deadline, observed)
 
@@ -1281,9 +1282,9 @@ def test_point_in_time_sources_with_real_sources_router_gates_non_pit_and_isolat
             publish_at = datetime.combine(trading_date, time(10, 30), BEIJING)
             if as_of < publish_at:
                 return SourceObservation("pending", (), next_check_at=publish_at)
-            return SourceObservation("complete", (STOCK_SH,), received_at=publish_at)
+            return SourceObservation("complete", (STOCK_SH,), received_at=publish_at, available_at=publish_at)
         if strategy_id == "empty_closed":
-            return SourceObservation("complete", (), received_at=as_of)
+            return SourceObservation("complete", (), received_at=as_of, available_at=as_of)
         raise AssertionError(strategy_id)
 
     def dir_handler(
@@ -1294,7 +1295,7 @@ def test_point_in_time_sources_with_real_sources_router_gates_non_pit_and_isolat
         observed: tuple[ObservedMember, ...],
     ) -> SourceObservation:
         assert deadline > real_clock.now()
-        return SourceObservation("complete", (STOCK_SH, stock_future, ETF_SH), received_at=as_of)
+        return SourceObservation("complete", (STOCK_SH, stock_future, ETF_SH), received_at=as_of, available_at=as_of)
 
     pit_reader = _MemorySourcesCapability(
         (
@@ -1308,15 +1309,14 @@ def test_point_in_time_sources_with_real_sources_router_gates_non_pit_and_isolat
         dir_handler,
     )
 
-    uow = MemoryUnitOfWork()
-    source_store = SourceStore()
+    source_store = MemorySourceResponseStore()
     multi = MultiSourceService(
         real_clock,
-        uow,
         (
-            SourcePluginEntry("src_pit", "时点选股插件", reader=pit_reader, config_digest="cfg1"),
-            SourcePluginEntry("src_dir", "目录选股插件", reader=dir_reader, config_digest="cfg2"),
+            SourcePluginEntry("src_pit", "时点选股插件", reader=pit_reader),
+            SourcePluginEntry("src_dir", "目录选股插件", reader=dir_reader),
         ),
+        store=source_store,
     )
     router = SourcesRouter(multi)
 
@@ -1352,8 +1352,8 @@ def test_point_in_time_sources_with_real_sources_router_gates_non_pit_and_isolat
         r_empty = pit_sources_off.candidates("src_pit", "empty_closed", D3, t_1030 + timedelta(minutes=1))
         assert r_empty.status == "ready" and r_empty.members == () and r_empty.snapshot_id is not None
 
-        with uow.read() as tx:
-            assert source_store.get_publication(tx, ("src_pit", "cfg1", D3.isoformat(), "half_past_ten")) is None
+        assert source_store.get_snapshot("src_pit", "half_past_ten", D3) is not None
+        assert source_store.get_progress("src_pit", "half_past_ten", D3) is None
 
         with pytest.raises(Rejected) as rej:
             pit_sources_off.candidates("src_dir", "all_a_shares", D3, t_1030 + timedelta(minutes=1))

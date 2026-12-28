@@ -1314,7 +1314,8 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(
         strategy_id: str, trading_date: Any, deadline: datetime, observed: Any = ()
     ) -> SourceObservation:
         if strategy_id == "morning_star":
-            return SourceObservation("complete", ())
+            now = scene.clock.now()
+            return SourceObservation("complete", (), received_at=now, available_at=now)
         return orig_source(strategy_id, trading_date, deadline, observed)
 
     monkeypatch.setattr(scene, "source", source_with_empty)

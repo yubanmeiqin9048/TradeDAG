@@ -41,6 +41,7 @@ from tradedag_sdk.sources import (
     SOURCES_CAPABILITY_ID,
     ObservedMember,
     SourceObservation,
+    SourceReadMode,
     SourcesCapability,
     SourceStrategy,
 )
@@ -881,10 +882,11 @@ def test_multiple_capabilities_preserves_configured_selection_order() -> None:
             deadline: datetime,
             *,
             observed: tuple[ObservedMember, ...] = (),
+            mode: SourceReadMode = "live",
             stop: StopSignal | None = None,
         ) -> SourceObservation:
-            del strategy_id, trading_date, as_of, deadline, observed, stop
-            return SourceObservation("complete", members=())
+            del strategy_id, trading_date, deadline, observed, mode, stop
+            return SourceObservation("complete", members=(), received_at=as_of, available_at=as_of)
 
     def _make_source_plugin(pid: str) -> PluginDescriptor:
         class _SourcePlugin(Plugin):

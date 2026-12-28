@@ -35,6 +35,7 @@ from tradedag_sdk.sources import (
     SOURCES_CAPABILITY_ID,
     ObservedMember,
     SourceObservation,
+    SourceReadMode,
     SourcesCapability,
     SourceStrategy,
 )
@@ -362,9 +363,10 @@ class _BacktestSourcesDouble(SourcesCapability):
         deadline: datetime,
         *,
         observed: tuple[ObservedMember, ...] = (),
+        mode: SourceReadMode = "live",
         stop: StopSignal | None = None,
     ) -> SourceObservation:
-        del deadline, observed, stop
+        del deadline, observed, mode, stop
         local_as_of = as_of.astimezone(BEIJING)
         members = self.members_by_strategy_and_day.get(
             (strategy_id, trading_date),
@@ -374,6 +376,7 @@ class _BacktestSourcesDouble(SourcesCapability):
             "complete",
             members=members,
             received_at=local_as_of,
+            available_at=local_as_of,
             replace=True,
         )
 
@@ -533,7 +536,7 @@ def _edge(
 def test_multi_workflow_async_backtest_preview_immutability_sse_backup_exclusion_and_crud(
     tmp_path: Path,
 ) -> None:
-    assert SCHEMA_VERSION == 23
+    assert SCHEMA_VERSION == 24
     harness = BacktestHarness(tmp_path / "wb_multi")
 
     harness.sources_cap.members_by_strategy_and_day[("morning_pick", D1)] = (STOCK_SH,)

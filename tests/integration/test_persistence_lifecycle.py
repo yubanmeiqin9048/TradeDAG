@@ -18,7 +18,6 @@ from tradedag.kernel.errors import FormatError
 from tradedag.platform.db import CONFIG_NAME, DATABASE_NAME, SCHEMA_VERSION, WorkbenchDatabase
 from tradedag.runtime import open_workbench
 from tradedag.runtime.schemas import ALL_SCHEMA_COMPONENTS
-from tradedag.sources._sql import SourceStore
 from tradedag.trading.account._sql import AccountStore
 
 
@@ -62,7 +61,7 @@ def _mutate_corrupted_unused_table_page(directory: Path) -> None:
     path = directory / DATABASE_NAME
     with closing(sqlite3.connect(path)) as conn:
         (page_size,) = conn.execute("PRAGMA page_size").fetchone()
-        (root_page,) = conn.execute("SELECT rootpage FROM sqlite_schema WHERE name='source_publications'").fetchone()
+        (root_page,) = conn.execute("SELECT rootpage FROM sqlite_schema WHERE name='market_cursors'").fetchone()
     assert root_page > 1
     with path.open("r+b") as file:
         file.seek((root_page - 1) * page_size)
@@ -79,8 +78,8 @@ def _mutate_missing_database(directory: Path) -> None:
 
 def _mutate_tampered_table_definition(directory: Path) -> None:
     with sqlite3.connect(directory / DATABASE_NAME) as conn:
-        conn.execute("DROP TABLE source_publications")
-        conn.execute("CREATE TABLE source_publications(id TEXT PRIMARY KEY, data TEXT)")
+        conn.execute("DROP TABLE market_cursors")
+        conn.execute("CREATE TABLE market_cursors(id TEXT PRIMARY KEY, data TEXT)")
 
 
 def _mutate_tampered_index_definition(directory: Path) -> None:
@@ -151,7 +150,6 @@ def _capture_disk_account_and_source_state(directory: Path) -> dict[str, object]
             "coverage": account_store.get_coverage(tx),
             "reconciliation": account_store.latest_reconciliation(tx),
             "blockers": account_store.list_blockers(tx),
-            "publications": SourceStore().list_publications(tx),
         }
 
 
@@ -359,7 +357,6 @@ def test_full_domain_persistence_lifecycle_empty_init_reopen_backup_and_restore(
     live_disk_state = _capture_disk_account_and_source_state(live_dir)
     assert live_disk_state["baseline"] is not None
     assert live_disk_state["reconciliation"] is not None
-    assert live_disk_state["publications"]
     assert live_disk_state["blockers"]
 
     restored_disk_state = _capture_disk_account_and_source_state(restored_dir)

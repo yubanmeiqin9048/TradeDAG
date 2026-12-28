@@ -81,7 +81,8 @@ def test_merge_three_sources_exclude_holdings_and_reuse_snapshot_across_reopen(t
 
     def read_source(strategy_id: str, trading_date: date, deadline: datetime, observed=()) -> SourceObservation:
         calls[strategy_id] += 1
-        return SourceObservation("complete", catalog_members[strategy_id], received_at=scene.clock.now())
+        now = scene.clock.now()
+        return SourceObservation("complete", catalog_members[strategy_id], received_at=now, available_at=now)
 
     monkeypatch.setattr(scene, "source", read_source)
 
@@ -303,7 +304,8 @@ def test_securities_multi_branch_holdings_dedup_and_upstream_public_failure_isol
     def read_source(strategy_id: str, trading_date: date, deadline: datetime, observed=()) -> SourceObservation:
         if strategy_id == "auction_long":
             raise RuntimeError("上游选股接口异常")
-        return SourceObservation("complete", (), received_at=scene.clock.now())
+        now = scene.clock.now()
+        return SourceObservation("complete", (), received_at=now, available_at=now)
 
     monkeypatch.setattr(scene, "source", read_source)
 
@@ -474,6 +476,7 @@ def test_batched_source_timeout_and_independent_consumer_continuation(tmp_path: 
                 "complete",
                 members=(Security("SH", "600000", "浦发银行"),),
                 received_at=now,
+                available_at=now,
                 cutoff=start_time + timedelta(minutes=2),
             )
         finally:

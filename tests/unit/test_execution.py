@@ -12,10 +12,10 @@ from tradedag.formula.models import ConstantValue
 from tradedag.kernel.tx import ReadTx, UnitOfWork, WriteTx
 from tradedag.kernel.types import PositionKey, Problem, Rejected, Security, Side
 from tradedag.market.models import MarketData
+from tradedag.platform.db import get_workbench_setting, set_workbench_setting
 from tradedag.platform.db.cluster import WorkbenchDatabase
 from tradedag.platform.db.schema import resource_revision
 from tradedag.runtime.schemas import ALL_SCHEMA_COMPONENTS
-from tradedag.sources._sql import Publication, SourceStore
 from tradedag.trading.execution.service import WorkbenchExecution
 from tradedag.trading.models import (
     AccountResources,
@@ -125,28 +125,23 @@ class Books(Ledger):
 
     def __init__(self, *, record_events: bool = True) -> None:
         self.record_events = record_events
-        self._event_store = SourceStore()
-        self._event_seq = 0
+        self._event_keys: list[str] = []
 
     def _record_event(self, tx: WriteTx, target_id: str, kind: str) -> None:
-        key = ("test_books_event", target_id, kind, "")
-        if self._event_store.get_publication(tx, key) is not None:
+        key = f"test_books_event:{target_id}:{kind}"
+        if get_workbench_setting(tx, key) is not None:
             raise AssertionError(f"重复写入账本事件：{(target_id, kind)}")
-        self._event_seq += 1
-        self._event_store.save_publication(
-            tx,
-            key,
-            Publication((), None, Clock.at, plugin_id=str(self._event_seq)),
-        )
+        set_workbench_setting(tx, key, kind)
+        if key not in self._event_keys:
+            self._event_keys.append(key)
 
     def events(self, tx: ReadTx) -> list[str]:
-        rows = [
-            (int(pub.plugin_id), key[2])
-            for key, pub in self._event_store.list_publications(tx)
-            if key[0] == "test_books_event"
-        ]
-        rows.sort(key=lambda item: item[0])
-        return [kind for _, kind in rows]
+        result: list[str] = []
+        for key in self._event_keys:
+            value = get_workbench_setting(tx, key)
+            if value is not None:
+                result.append(value)
+        return result
 
     def units(self, tx: ReadTx, unit_ids: tuple[str, ...]) -> tuple[Unit, ...]:
         return (Unit("u", self.config, False, self.cash, D(0), len(self.holdings), ()),)

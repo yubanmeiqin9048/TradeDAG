@@ -16,9 +16,8 @@ from tradedag.http.routes.execution import router
 from tradedag.kernel.tx import ReadTx, UnitOfWork, WriteTx
 from tradedag.kernel.types import PositionKey, Side
 from tradedag.market.models import DragonBoard, MarketData
-from tradedag.platform.db import WorkbenchDatabase
+from tradedag.platform.db import WorkbenchDatabase, get_workbench_setting, set_workbench_setting
 from tradedag.runtime.schemas import ALL_SCHEMA_COMPONENTS
-from tradedag.sources._sql import Publication, SourceStore
 from tradedag.trading.account._sql import resource_revision
 from tradedag.trading.execution._sql import ExecutionStore
 from tradedag.trading.execution.service import WorkbenchExecution
@@ -141,19 +140,14 @@ class _Books(Ledger):
     def __init__(self, clock: _Clock, *, record_events: bool = True) -> None:
         self._clock = clock
         self.record_events = record_events
-        self._event_store = SourceStore()
         self._event_seq = 0
 
     def _record_event(self, tx: WriteTx, target_id: str, kind: str) -> None:
-        key = ("test_books_event", target_id, kind, "")
-        if self._event_store.get_publication(tx, key) is not None:
+        key = f"test_books_event:{target_id}:{kind}"
+        if get_workbench_setting(tx, key) is not None:
             raise AssertionError(f"重复写入账本事件：{(target_id, kind)}")
         self._event_seq += 1
-        self._event_store.save_publication(
-            tx,
-            key,
-            Publication((), None, self._clock.at, plugin_id=str(self._event_seq)),
-        )
+        set_workbench_setting(tx, key, str(self._event_seq))
 
     def units(self, tx: ReadTx, unit_ids: tuple[str, ...]) -> tuple[Unit, ...]:
         del tx, unit_ids

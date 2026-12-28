@@ -251,8 +251,8 @@ def _batched_source_service(clock, db, calls, members_per_call):
         def strategies(self):
             return (SourceStrategy("auction_long", "竞价长龙"),)
 
-        def read(self, strategy_id, trading_date, as_of, deadline, *, observed=()):
-            del strategy_id, trading_date, as_of, deadline
+        def read(self, strategy_id, trading_date, as_of, deadline, *, observed=(), mode="live"):
+            del strategy_id, trading_date, as_of, deadline, mode
             now = clock.now()
             calls.append(now)
             codes = members_per_call(len(calls))
@@ -268,6 +268,7 @@ def _batched_source_service(clock, db, calls, members_per_call):
                     "complete" if complete else "pending",
                     members=ordered,
                     received_at=now,
+                    available_at=now if complete else None,
                     next_check_at=None if complete else now + timedelta(seconds=10),
                     cutoff=window_end,
                     replace=False,
@@ -276,17 +277,17 @@ def _batched_source_service(clock, db, calls, members_per_call):
                 "complete",
                 members=ordered,
                 received_at=now,
+                available_at=now,
                 cutoff=None,
                 replace=True,
             )
 
+    del db
     return SourcePublicationService(
         clock,
-        db,
         _FakeBatchedReader(),
         plugin_id="niulai",
         plugin_name="替身来源",
-        context="ctx-lifecycle",
     )
 
 

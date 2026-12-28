@@ -435,11 +435,11 @@ def test_sources_capability_api_cli_and_default_registry(tmp_path: Path) -> None
     from tradedag.plugin_host import ManagedSourceReader, default_capability_registry
 
     assert SOURCES_CAPABILITY_ID == "sources"
-    assert SOURCES_API_VERSION == 2
+    assert SOURCES_API_VERSION == 3
 
     spec = default_capability_registry().get("sources")
     assert spec is not None
-    assert spec.api_version == 2
+    assert spec.api_version == 3
     assert spec.selection == "multiple"
     assert spec.interface is SourcesCapability
 
@@ -459,14 +459,17 @@ def test_sources_capability_api_cli_and_default_registry(tmp_path: Path) -> None
             deadline: datetime,
             *,
             observed: tuple[ObservedMember, ...] = (),
+            mode="live",
             stop=None,
         ) -> SourceObservation:
-            del as_of
+            del as_of, mode
             started.set()
             release.wait(timeout=2.0)
             if stop is not None and stop.is_set():
                 saw_stop.set()
-            return SourceObservation("complete", members=(Security("SZ", "000001"),), received_at=deadline)
+            return SourceObservation(
+                "complete", members=(Security("SZ", "000001"),), received_at=deadline, available_at=deadline
+            )
 
     managed = ManagedSourceReader(BlockingSources())
     assert managed.strategies() == (SourceStrategy("s1", "策略一"),)

@@ -38,8 +38,14 @@ from tradedag.plugin_host.slots import (
 )
 from tradedag.runtime.schemas import ALL_SCHEMA_COMPONENTS
 from tradedag.runtime.supervisor import WorkerSupervisor
-from tradedag.sources.publication import SourcePublicationService
-from tradedag.sources.service import MultiSourceService, SourcePluginEntry, SourcesRouter
+from tradedag.sources import (
+    MultiSourceService,
+    SourceHistoryCacheStore,
+    SourcePluginEntry,
+    SourcePublicationService,
+    SourceResponseStore,
+    SourcesRouter,
+)
 from tradedag.trading.account.reconciliation import AccountCollection
 from tradedag.trading.execution.service import create_execution_origin_store
 from tradedag.trading.venues.terminal import TerminalSession, WorkbenchTerminal
@@ -61,12 +67,13 @@ class BoundCapabilities:
 @dataclass(frozen=True)
 class RuntimeStorage:
     """
-    已独占锁定并初始化完成的工作台存储集群与历史行情缓存存储句柄。
+    已独占锁定并初始化完成的工作台存储集群与本地历史缓存存储句柄。
     """
 
     directory: Path
     cluster: StorageCluster
     history_store: MarketHistoryCacheStore
+    source_history_store: SourceHistoryCacheStore
     wal_sync: Literal["NORMAL", "OFF"]
 
 
@@ -94,8 +101,10 @@ def open_runtime_storage(
     wal_sync: Literal["NORMAL", "OFF"] = "OFF" if synchronous == "OFF" else "NORMAL"
     history_store = MarketHistoryCacheStore(locked_dir, synchronous=wal_sync)
     cluster.register_closer(history_store.close)
+    source_history_store = SourceHistoryCacheStore(locked_dir, synchronous=wal_sync)
+    cluster.register_closer(source_history_store.close)
     stack.enter_context(workbench_logs(locked_dir))
-    return RuntimeStorage(locked_dir, cluster, history_store, wal_sync)
+    return RuntimeStorage(locked_dir, cluster, history_store, source_history_store, wal_sync)
 
 
 def bind_capability_slots(
@@ -105,6 +114,8 @@ def bind_capability_slots(
     clock: Clock,
     feed: ChangeFeed,
     reconciliation_wake: Event,
+    *,
+    source_store: SourceResponseStore | None = None,
 ) -> BoundCapabilities:
     """
     基于通用单选/多选能力槽位构造选股来源、行情与实盘终端路由，并登记释放顺序到 ExitStack。
@@ -114,17 +125,26 @@ def bind_capability_slots(
     terminal_ref: list[WorkbenchTerminal] = []
     collection_ref: list[AccountCollection] = []
 
-    def _build_source_entry(pid: str, name: str, cap: Any, gen: PluginGenerationHandle) -> SourcePublicationService:
-        return SourcePublicationService(clock, uow, cap, plugin_id=pid, plugin_name=name, context=gen.config_digest)
+    def _build_source_entry(pid: str, name: str, cap: Any, _gen: PluginGenerationHandle) -> SourcePublicationService:
+        return SourcePublicationService(
+            clock,
+            cap,
+            plugin_id=pid,
+            plugin_name=name,
+            store=source_store,
+        )
 
     def _build_sources_snapshot(
         entries: tuple[MultiSlotEntry[SourcePublicationService], ...],
         reused: Mapping[str, SourcePublicationService],
     ) -> MultiSourceService:
-        plugin_entries = tuple(
-            SourcePluginEntry(e.plugin_id, e.plugin_name, e.capability, e.config_digest, e.reason) for e in entries
+        plugin_entries = tuple(SourcePluginEntry(e.plugin_id, e.plugin_name, e.capability, e.reason) for e in entries)
+        return MultiSourceService(
+            clock,
+            plugin_entries,
+            store=source_store,
+            existing_services=reused,
         )
-        return MultiSourceService(clock, uow, plugin_entries, existing_services=reused)
 
     def _on_sources_swap(res: MultiSwapResult[SourcePublicationService, MultiSourceService]) -> None:
         if sources_ref:
