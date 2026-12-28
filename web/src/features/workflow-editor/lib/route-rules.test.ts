@@ -334,7 +334,7 @@ describe("route-rules 多路互斥规则编排与安全操作", () => {
     const limitStatus: Definition = {
       formula_id: "limit-status",
       name: "行情技术 · 涨停状态",
-      text: "收盘涨停:收盘封板;开盘涨停:DYNAINFO(4)=DYNAINFO(26);",
+      text: "收盘涨停:收盘封板;开盘涨停:DYNAINFO(4)=涨停价;",
       parameters: [],
       outputs: [
         { name: "收盘涨停", kind: "signal", input_requirement: KLINE_REQ },

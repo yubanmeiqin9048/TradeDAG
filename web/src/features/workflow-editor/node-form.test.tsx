@@ -1133,7 +1133,7 @@ it("信号类输出统一使用「是 / 否」判断并默认「是」，切回�
   const limitStatus: Definition = {
     formula_id: "builtin-limit-status",
     name: "行情技术 · 涨停状态",
-    text: "收盘涨停:收盘封板;\n开盘涨停:DYNAINFO(4)=DYNAINFO(26);\n当前涨停:DYNAINFO(7)=DYNAINFO(26);",
+    text: "收盘涨停:收盘封板;\n开盘涨停:DYNAINFO(4)=涨停价;\n当前涨停:DYNAINFO(7)=涨停价;",
     parameters: [],
     outputs: [
       { name: "收盘涨停", kind: "signal" },
