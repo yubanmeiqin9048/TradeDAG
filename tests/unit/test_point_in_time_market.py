@@ -2090,19 +2090,19 @@ def test_shared_static_facts_cache_reuses_across_instances_and_clears(
         assert isinstance(f_sz, SecurityFacts)
         assert f_sz.st is False
         assert f_sz.industry == "银行"
-        assert facts_calls[1:] == [((ident_sh,), ("st",)), ((ident_sz,), ("industry", "st"))]
+        assert facts_calls[1:] == [((ident_sz,), ("industry", "st"))]
 
         cache2 = HistoricalMarketCache(svc, store, cap.clock)
         pit2 = PointInTimeMarketData(cache2, as_of=t, approximations=HistoricalApproximations(static_facts=True))
         pit2.facts_many((STOCK_SH,), dl, fields=("name", "listing_date", "industry", "blocks"))
         f_sz2 = pit2.facts(Security("SZ", "000001"), dl, financial=False)
         assert f_sz2.st is False
-        assert facts_calls[3:] == [((ident_sz,), ("name",))]
+        assert facts_calls[2:] == [((ident_sz,), ("name",))]
 
         cache2.clear()
         pit3 = PointInTimeMarketData(cache2, as_of=t, approximations=HistoricalApproximations(static_facts=True))
         pit3.facts_many((STOCK_SH,), dl, fields=("name", "listing_date", "industry", "blocks"))
-        assert len(facts_calls) == 5
+        assert len(facts_calls) == 4
     finally:
         svc.close()
         store.close()

@@ -2041,13 +2041,29 @@ class PointInTimeMarketData:
         static_fetch_fields = tuple(field_name for field_name in candidate_static_fields if field_name in requested)
 
         static_map: dict[Security, SecurityFacts | Problem] = {}
+        static_fields_by_sec: dict[Security, frozenset[str]] = {}
         if static_fetch_fields:
-            static_map = self._fetch_static_facts_batch(unique, static_fetch_fields, real_dl)
+            grouped_static: dict[tuple[str, ...], list[Security]] = {}
+            for sec in unique:
+                df = day_facts_map.get(sec)
+                sec_fields = tuple(
+                    field_name
+                    for field_name in static_fetch_fields
+                    if (field_name != "st" or (is_ordinary_stock(sec) and (df is None or df.st is None)))
+                    and (field_name != "t_plus_zero" or is_etf_security(sec))
+                )
+                if not sec_fields:
+                    continue
+                static_fields_by_sec[sec] = frozenset(sec_fields)
+                grouped_static.setdefault(sec_fields, []).append(sec)
+            for group_fields, group_secs in grouped_static.items():
+                static_map.update(self._fetch_static_facts_batch(tuple(group_secs), group_fields, real_dl))
 
         out: dict[Security, SecurityFacts | Problem] = {}
         for sec in unique:
             static_entry = static_map.get(sec)
-            if isinstance(static_entry, Problem) and not (requested - frozenset(static_fetch_fields)):
+            sec_static_fields = static_fields_by_sec.get(sec, frozenset())
+            if isinstance(static_entry, Problem) and not (requested - sec_static_fields):
                 out[sec] = static_entry
                 continue
             out[sec] = self._build_facts(

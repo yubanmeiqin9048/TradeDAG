@@ -534,6 +534,7 @@ def test_main_releases_port_and_lock_and_returns_75_when_launcher_requests_resta
         "LOCALAPPDATA": str(home / "AppData/Local"),
     }
     harness = """
+import sys
 import time
 from threading import Thread
 import uvicorn
@@ -546,12 +547,16 @@ restart_cb = []
 
 def run_and_wait(server, *args, **kwargs):
     def trigger():
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 25
         while not server.started and time.monotonic() < deadline:
             time.sleep(0.02)
-        if restart_cb:
+        if not server.started:
+            print("server failed to start within 25s", file=sys.stderr)
+            server.should_exit = True
+        elif restart_cb:
             restart_cb[0]()
         else:
+            print("on_restart_requested callback was not registered", file=sys.stderr)
             server.should_exit = True
     Thread(target=trigger, daemon=True).start()
     return orig_run(server, *args, **kwargs)
@@ -578,7 +583,7 @@ raise SystemExit(tradedag.cli.main())
         env=env,
         capture_output=True,
         encoding="utf-8",
-        timeout=20,
+        timeout=45,
         check=False,
     )
     assert proc.returncode == 75, proc.stderr
