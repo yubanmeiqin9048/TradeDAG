@@ -232,7 +232,7 @@ python -m pytest -q
   - `intraday_bars(securities, trading_date, deadline, *, stop=None)`：批量读取单日升序 1 分钟历史分时或 K 线序列（`HistoricalIntraday`，区分 `ohlc` 与 `tick_series` 并在停牌日返回空序列）。
   - `daily_bars_range(securities, start_date, end_date, deadline, *, stop=None)`：批量读取 `[start_date, end_date]` 区间不复权历史日线（`HistoricalDailyBars`）。
   - `capital_changes(securities, deadline, *, stop=None)`：批量读取除权除息与股本变动记录（`CapitalChanges`）。
-- 可选的 `historical_trades` 返回单日历史分笔成交明细（`HistoricalTrades`，缺失或不支持时抛出标准 `Rejected(Problem("missing_input", ...))`）；可选的 `historical_day_facts` 批量返回历史逐日涨跌停边界、可选风险警示状态 `st`、每日股本、`09:25` 开盘竞价与已收盘日度主力净流入（`HistoricalDayFacts`，不支持时返回空字典）。历史缓存与 `as_of` 时点合成边界见 [ADR-0035](adr/0035-historical-market-and-source-contracts.md)。
+- 可选的 `historical_trades` 返回单日历史分笔成交明细（`HistoricalTrades`，通过 `timestamp_precision` 区分秒级精确时间 `"second"` 与分钟桶起点加升序 `index` 的 `"minute"`，缺失或不支持时抛出标准 `Rejected(Problem("missing_input", ...))`）；可选的 `historical_day_facts` 批量返回历史逐日涨跌停边界、可选风险警示状态 `st`、每日股本、`09:25` 开盘竞价与已收盘日度主力净流入（`HistoricalDayFacts`，不支持时返回空字典）。历史缓存与 `as_of` 时点合成边界见 [ADR-0035](adr/0035-historical-market-and-source-contracts.md)。
 - 覆盖沪深普通 A 股、场内 ETF 及参考指数；价格单位为 **元**（普通股票 `0.01` 元步长、场内 ETF `0.001` 元步长），数量单位为 **股**（场内 ETF 为 **份**），缺失字段用 `None` 或 `Problem` 表达，不补零。交易日历（`trading_day`、`held_days`）固定由宿主本地 `XshgCalendar` 提供。
 
 ## 独立插件测试与验证

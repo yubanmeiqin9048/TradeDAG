@@ -169,7 +169,7 @@ class BacktestDiagnosticCount:
 @dataclass(frozen=True)
 class BacktestAssumptionsSummary:
     """
-    回测与画布回放假设及数据质量汇总：披露近似开关使用计数、亚分钟合并、远期分时包络、分笔降级、停牌退市警示及跳过/数据异常统计。
+    回测与画布回放假设及数据质量汇总：披露近似开关使用计数、亚分钟合并、远期分时包络、分钟级分笔插值日、分笔降级、停牌退市警示及跳过/数据异常统计。
     """
 
     approximations: Annotated[BacktestApproximations, Field(description="本次运行锁定的历史近似开关配置")]
@@ -188,6 +188,10 @@ class BacktestAssumptionsSummary:
     tick_series_days: Annotated[
         tuple[date, ...],
         Field(description="使用远期 240 点历史分时包络替代原生 1 分钟 OHLC K 线的交易日列表"),
+    ] = ()
+    minute_precision_trade_days: Annotated[
+        tuple[date, ...],
+        Field(description="精细模式将分钟级历史分笔按桶内成交序号插值秒级时点的交易日列表"),
     ] = ()
     fine_degraded_order_count: Annotated[
         int,

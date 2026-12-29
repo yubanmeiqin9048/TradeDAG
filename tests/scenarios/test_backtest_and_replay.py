@@ -1312,8 +1312,8 @@ def test_replay_trigger_alignment_subminute_coalescing_condition_history_and_man
                 ("trig_submin", "09:31:00"),
                 ("trig_submin", "09:32:00"),
                 ("trig_submin", "09:33:00"),
-                ("trig_ceil", "10:31:00"),
-                ("trig_manual", "14:01:00"),
+                ("trig_ceil", "10:30:20"),
+                ("trig_manual", "14:00:15"),
                 ("trig_manual", "14:59:59"),
             ], f"Unexpected schedule on {day_str}: {schedule_pairs}"
 
@@ -1330,7 +1330,7 @@ def test_replay_trigger_alignment_subminute_coalescing_condition_history_and_man
         ceil_members = http.get(
             f"workflows/{wid}/replay/{sid}/runs/{d1_rounds['trig_ceil']['run_id']}/nodes/cmp_ceil/ports/out/members"
         ).json()["items"]
-        assert Decimal(str(ceil_members[0]["computed_fields"][0]["value"])) == Decimal("10.77")
+        assert Decimal(str(ceil_members[0]["computed_fields"][0]["value"])) == Decimal("10.25")
 
 
 def test_replay_watchlists_causal_ordering_loop_protection_book_pricing_toggle_and_live_unit_conflict_isolation(
@@ -2936,32 +2936,188 @@ def test_canvas_replay_http_inflight_session_and_market_lease(
         assert preserved.json()["trading_days"] == [D1.isoformat()]
 
 
-def test_align_trigger_checkpoint_time_is_session_tiered() -> None:
-    from tradedag.backtest.clock import align_trigger_checkpoint_time
+def test_compile_workflow_schedules_preserves_subminute_timestamps_and_coalesces_fast_interval() -> None:
+    from tradedag.backtest.clock import compile_workflow_schedules
+    from tradedag.workflow.models import (
+        DailySchedule,
+        Graph,
+        IntervalSchedule,
+        ManualSchedule,
+        Node,
+        ScheduleWindow,
+        TriggerNode,
+    )
 
-    cases = [
-        (time(9, 15, 30), time(9, 15, 30)),
-        (time(9, 24, 59), time(9, 24, 59)),
-        (time(9, 25, 0), time(9, 25, 0)),
-        (time(9, 25, 20), time(9, 25, 20)),
-        (time(9, 29, 10), time(9, 29, 10)),
-        (time(9, 29, 59), time(9, 29, 59)),
-        (time(9, 30, 0), time(9, 30, 0)),
-        (time(9, 30, 1), time(9, 31, 0)),
-        (time(11, 29, 59), time(11, 30, 0)),
-        (time(11, 30, 0), time(11, 30, 0)),
-        (time(11, 30, 10), time(11, 30, 10)),
-        (time(12, 59, 59), time(12, 59, 59)),
-        (time(13, 0, 0), time(13, 0, 0)),
-        (time(13, 0, 1), time(13, 1, 0)),
-        (time(14, 56, 59), time(14, 57, 0)),
-        (time(14, 57, 0), time(14, 57, 0)),
-        (time(14, 57, 10), time(14, 57, 10)),
-        (time(14, 59, 59), time(14, 59, 59)),
-        (time(23, 59, 59), time(23, 59, 59)),
+    graph = Graph(
+        nodes=(
+            Node(
+                "trig_daily",
+                0.0,
+                0.0,
+                True,
+                TriggerNode(
+                    "trigger",
+                    "全时段秒级定时",
+                    DailySchedule(
+                        "daily",
+                        (
+                            "09:15:30",
+                            "09:25:20",
+                            "09:30:01",
+                            "10:30:20",
+                            "11:29:59",
+                            "13:00:01",
+                            "14:56:59",
+                            "14:57:10",
+                            "14:59:59",
+                        ),
+                    ),
+                ),
+            ),
+            Node(
+                "trig_fast",
+                0.0,
+                100.0,
+                True,
+                TriggerNode(
+                    "trigger",
+                    "15秒轮询",
+                    IntervalSchedule(
+                        "interval",
+                        15,
+                        (ScheduleWindow("09:30:02", "09:33:00"),),
+                    ),
+                ),
+            ),
+            Node(
+                "trig_slow",
+                0.0,
+                200.0,
+                True,
+                TriggerNode(
+                    "trigger",
+                    "90秒轮询",
+                    IntervalSchedule(
+                        "interval",
+                        90,
+                        (ScheduleWindow("13:00:05", "13:03:00"),),
+                    ),
+                ),
+            ),
+            Node(
+                "trig_manual",
+                0.0,
+                300.0,
+                True,
+                TriggerNode("trigger", "手动入口", ManualSchedule("manual")),
+            ),
+        ),
+        edges=(),
+    )
+
+    plan = compile_workflow_schedules(
+        [("wf-sub", graph)],
+        manual_schedules={
+            ("wf-sub", "trig_manual"): ("09:24:59", "09:30:05", "14:00:15", "14:59:59"),
+        },
+    )
+
+    assert len(plan.coalesced_triggers) == 1
+    assert plan.coalesced_triggers[0].node_id == "trig_fast"
+    assert plan.coalesced_triggers[0].original_seconds == 15
+    assert plan.coalesced_triggers[0].coalesced_seconds == 60
+
+    times_by_entry: dict[str, list[time]] = {}
+    for trigger_t, dispatches in plan.triggers_by_time.items():
+        for dispatch in dispatches:
+            times_by_entry.setdefault(dispatch.entry_id, []).append(trigger_t)
+
+    assert times_by_entry["trig_daily"] == [
+        time(9, 15, 30),
+        time(9, 25, 20),
+        time(9, 30, 1),
+        time(10, 30, 20),
+        time(11, 29, 59),
+        time(13, 0, 1),
+        time(14, 56, 59),
+        time(14, 57, 10),
+        time(14, 59, 59),
     ]
-    for raw, expected in cases:
-        assert align_trigger_checkpoint_time(raw) == expected, f"{raw} -> expected {expected}"
+    assert times_by_entry["trig_fast"] == [
+        time(9, 30, 2),
+        time(9, 31, 2),
+        time(9, 32, 2),
+    ]
+    assert times_by_entry["trig_slow"] == [
+        time(13, 0, 5),
+        time(13, 1, 35),
+    ]
+    assert times_by_entry["trig_manual"] == [
+        time(9, 24, 59),
+        time(9, 30, 5),
+        time(14, 0, 15),
+        time(14, 59, 59),
+    ]
+
+
+def test_next_intraday_checkpoint_advances_subminute_active_orders_to_whole_minute_boundary() -> None:
+    from tradedag.backtest.clock import next_intraday_checkpoint
+
+    direct_cases = [
+        (time(9, 30, 5), time(9, 31, 0)),
+        (time(9, 31, 2), time(9, 32, 0)),
+        (time(11, 29, 45), time(11, 30, 0)),
+        (time(13, 0, 10), time(13, 1, 0)),
+        (time(13, 1, 5), time(13, 2, 0)),
+        (time(14, 56, 40), time(14, 57, 0)),
+    ]
+    for current, expected in direct_cases:
+        assert next_intraday_checkpoint(current, (), has_active_orders=True) == expected
+
+    assert next_intraday_checkpoint(
+        time(9, 30, 5),
+        (),
+        has_active_orders=True,
+        extra_checkpoints=(time(9, 30, 20),),
+    ) == time(9, 30, 20)
+    assert next_intraday_checkpoint(
+        time(9, 30, 20),
+        (),
+        has_active_orders=True,
+    ) == time(9, 31, 0)
+    assert next_intraday_checkpoint(
+        time(9, 31, 0),
+        (),
+        has_active_orders=True,
+        extra_checkpoints=(time(9, 31, 15),),
+    ) == time(9, 31, 15)
+    assert next_intraday_checkpoint(
+        time(9, 31, 15),
+        (),
+        has_active_orders=True,
+    ) == time(9, 32, 0)
+    assert next_intraday_checkpoint(
+        time(13, 0, 10),
+        (),
+        has_active_orders=True,
+        extra_checkpoints=(time(13, 0, 30),),
+    ) == time(13, 0, 30)
+    assert next_intraday_checkpoint(
+        time(13, 0, 30),
+        (),
+        has_active_orders=True,
+    ) == time(13, 1, 0)
+    assert next_intraday_checkpoint(
+        time(13, 1, 0),
+        (),
+        has_active_orders=True,
+        extra_checkpoints=(time(13, 1, 25),),
+    ) == time(13, 1, 25)
+    assert next_intraday_checkpoint(
+        time(13, 1, 25),
+        (),
+        has_active_orders=True,
+    ) == time(13, 2, 0)
 
 
 def test_backtest_source_suspends_across_virtual_time_with_entry_mutex_and_timeout(tmp_path: Path) -> None:

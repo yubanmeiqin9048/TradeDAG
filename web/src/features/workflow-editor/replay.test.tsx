@@ -269,6 +269,7 @@ function makeMinimalSummary(overrides: Partial<CanvasReplaySessionSummary> = {})
       non_pit_sources_count: 0,
       coalesced_triggers: [],
       tick_series_days: [],
+      minute_precision_trade_days: [],
       fine_degraded_order_count: 0,
       fine_degradations: [],
       unsettled_holdings: [],
@@ -558,6 +559,7 @@ describe("GraphEditor 画布回放交互", () => {
           },
         ],
         tick_series_days: ["2024-03-04", "2024-03-05"],
+        minute_precision_trade_days: ["2026-11-18", "2026-11-19"],
         fine_degraded_order_count: 2,
         fine_degradations: [
           {
@@ -689,6 +691,7 @@ describe("GraphEditor 画布回放交互", () => {
     expect(summaryRegion).toHaveTextContent("亚分钟合并：极速轮询 (15s→60s)");
     expect(summaryRegion).toHaveTextContent("分笔降级 2 笔（SH.600519）");
     expect(summaryRegion).toHaveTextContent("240 点分时包络 2 日");
+    expect(summaryRegion).toHaveTextContent("分钟分笔插值 2 日");
     expect(summaryRegion).toHaveTextContent(/尾部未了结持仓 2 只.*SH\.510300\(停牌 @ 1\.230\).*SZ\.000005\(已退市 @ 0\.85\)/);
 
     fireEvent.click(await screen.findByRole("tab", { name: /区间委托与成交/ }));

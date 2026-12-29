@@ -2364,3 +2364,95 @@ def test_list_backtests_multi_status_filter_and_pagination(tmp_path: Path) -> No
         assert [item["report_id"] for item in p1["items"]] == ["bt-r2", "bt-c2"]
         assert [item["report_id"] for item in p2["items"]] == ["bt-q1", "bt-r1"]
         assert [item["report_id"] for item in p3["items"]] == ["bt-c1"]
+
+
+def test_backtest_store_persists_and_reloads_minute_precision_trade_days(tmp_path: Path) -> None:
+    from tradedag.backtest._sql import BacktestStore, StoredBenchmark
+    from tradedag.backtest.models import (
+        BacktestApproximations,
+        BacktestAssumptionsSummary,
+        BacktestMatchingConfig,
+        LockedBacktestConfig,
+        LockedBacktestWorkflowMeta,
+    )
+
+    store_dir = tmp_path / f"min-prec-store-{uuid4().hex}"
+    at_0935 = datetime.combine(D1, time(9, 35), BEIJING)
+    locked_cfg = LockedBacktestConfig(
+        workflows=(LockedBacktestWorkflowMeta("wf-min-prec", "分钟精度分笔图", "rev-1", "revision"),),
+        formula_snapshots=(),
+        units=(),
+        manual_schedules={},
+        matching=BacktestMatchingConfig(matching_mode="fine"),
+        approximations=BacktestApproximations(),
+        benchmark_security=BENCH_HS300,
+        retain_all_node_traces=False,
+    )
+    assumptions = BacktestAssumptionsSummary(
+        approximations=BacktestApproximations(),
+        minute_precision_trade_days=(D1, D2),
+    )
+
+    store = BacktestStore(store_dir, synchronous="OFF")
+    try:
+        assert store.path is not None
+        store.create_task(
+            report_id="rep-min-prec",
+            name="分钟级分笔插值持久化报告",
+            notes="",
+            origin="formal",
+            status="running",
+            created_at=at_0935,
+            start_date=D1,
+            end_date=D2,
+            total_days=2,
+            initial_capital=Decimal("100000.00"),
+            locked_config=locked_cfg,
+            locked_workflows=(),
+        )
+        completed = store.complete_report(
+            "rep-min-prec",
+            started_at=at_0935,
+            ended_at=at_0935,
+            assumptions=assumptions,
+            benchmark=StoredBenchmark(valuation_at=at_0935, nav_by_day={}, available=False),
+            ending_equity=Decimal("100000.00"),
+            ending_nav=Decimal("1.000000"),
+            total_return=Decimal(0),
+            cagr=None,
+            max_drawdown=Decimal(0),
+            sharpe_ratio=None,
+            excess_return=None,
+            daily_snapshots_by_scope={},
+            daily_positions=(),
+            orders=(),
+            booked_fills_by_order={},
+            fills=(),
+            cancels=(),
+            dividends=(),
+            rounds=(),
+            terminal_holdings_by_unit={},
+            unsettled_holdings_by_unit={},
+        )
+        assert completed is not None
+        assert completed.status == "completed"
+        with closing(sqlite3.connect(store.path)) as conn:
+            (user_ver,) = conn.execute("PRAGMA user_version").fetchone()
+            assert user_ver == 3
+            conn.execute("PRAGMA user_version = 2")
+            conn.commit()
+    finally:
+        store.close()
+
+    reopened = BacktestStore(store_dir, synchronous="OFF")
+    try:
+        assert reopened.path is not None
+        with closing(sqlite3.connect(reopened.path)) as conn:
+            (upgraded_ver,) = conn.execute("PRAGMA user_version").fetchone()
+            assert upgraded_ver == 3
+        core = reopened.load_report_core("rep-min-prec")
+        assert core is not None
+        assert core.assumptions is not None
+        assert core.assumptions.minute_precision_trade_days == (D1, D2)
+    finally:
+        reopened.close()

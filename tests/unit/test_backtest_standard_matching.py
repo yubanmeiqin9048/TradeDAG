@@ -3387,14 +3387,14 @@ def test_discrete_1130_and_1457_continuous_checkpoints_allow_book_pricing_and_re
         graph = {
             "nodes": [
                 {
-                    "node_id": "trig_112930",
+                    "node_id": "trig_113000",
                     "x": 0,
                     "y": 0,
                     "enabled": True,
                     "config": {
                         "kind": "trigger",
-                        "name": "早盘尾分触发",
-                        "schedule": {"mode": "daily", "times": ["11:29:30"]},
+                        "name": "早盘收盘检查点触发",
+                        "schedule": {"mode": "daily", "times": ["11:30:00"]},
                     },
                 },
                 {
@@ -3428,14 +3428,14 @@ def test_discrete_1130_and_1457_continuous_checkpoints_allow_book_pricing_and_re
                     },
                 },
                 {
-                    "node_id": "trig_145645",
+                    "node_id": "trig_145700",
                     "x": 0,
                     "y": 140,
                     "enabled": True,
                     "config": {
                         "kind": "trigger",
-                        "name": "午盘连续尾分触发",
-                        "schedule": {"mode": "daily", "times": ["14:56:45"]},
+                        "name": "午盘连续收盘检查点触发",
+                        "schedule": {"mode": "daily", "times": ["14:57:00"]},
                     },
                 },
                 {
@@ -3504,7 +3504,7 @@ def test_discrete_1130_and_1457_continuous_checkpoints_allow_book_pricing_and_re
             "edges": [
                 {
                     "edge_id": "e1",
-                    "source_node_id": "trig_112930",
+                    "source_node_id": "trig_113000",
                     "source_port_id": "start",
                     "target_node_id": "sec_sh",
                     "target_port_id": "start",
@@ -3520,7 +3520,7 @@ def test_discrete_1130_and_1457_continuous_checkpoints_allow_book_pricing_and_re
                 },
                 {
                     "edge_id": "e3",
-                    "source_node_id": "trig_145645",
+                    "source_node_id": "trig_145700",
                     "source_port_id": "start",
                     "target_node_id": "sec_sz_close_ok",
                     "target_port_id": "start",
@@ -3536,7 +3536,7 @@ def test_discrete_1130_and_1457_continuous_checkpoints_allow_book_pricing_and_re
                 },
                 {
                     "edge_id": "e5",
-                    "source_node_id": "trig_145645",
+                    "source_node_id": "trig_145700",
                     "source_port_id": "start",
                     "target_node_id": "sec_etf_no_close",
                     "target_port_id": "start",
@@ -3691,3 +3691,407 @@ def test_resolve_continuous_fill_price_ignores_contradictory_dirty_limits_and_pr
         config=cfg_slip,
     )
     assert err_hi is None and clamped_hi == Decimal("11.00")
+
+
+def test_standard_mode_subminute_continuous_triggers_preserve_seconds_and_defer_current_minute_bar(
+    tmp_path: Path, local_sessions: tuple[date, ...]
+) -> None:
+    from tradedag.backtest.clock import compile_workflow_schedules, next_intraday_checkpoint
+    from tradedag.workflow.models import (
+        DailySchedule,
+        Graph,
+        IntervalSchedule,
+        ManualSchedule,
+        Node,
+        ScheduleWindow,
+        TriggerNode,
+    )
+
+    del local_sessions
+
+    assert next_intraday_checkpoint(time(9, 31, 0), (), has_active_orders=True) == time(9, 32, 0)
+    assert next_intraday_checkpoint(time(9, 31, 2), (), has_active_orders=True) == time(9, 32, 0)
+    assert next_intraday_checkpoint(time(11, 29, 30), (), has_active_orders=True) == time(11, 30, 0)
+    assert next_intraday_checkpoint(time(13, 1, 5), (), has_active_orders=True) == time(13, 2, 0)
+    assert next_intraday_checkpoint(time(14, 56, 45), (), has_active_orders=True) == time(14, 57, 0)
+
+    sample_graph = Graph(
+        nodes=(
+            Node(
+                node_id="t_daily",
+                x=0,
+                y=0,
+                enabled=True,
+                name="秒级定时",
+                config=TriggerNode(
+                    kind="trigger",
+                    name="秒级定时",
+                    schedule=DailySchedule(mode="daily", times=("09:31:02", "09:31:45")),
+                ),
+            ),
+            Node(
+                node_id="t_interval",
+                x=0,
+                y=80,
+                enabled=True,
+                name="亚分钟间隔",
+                config=TriggerNode(
+                    kind="trigger",
+                    name="亚分钟间隔",
+                    schedule=IntervalSchedule(
+                        mode="interval",
+                        seconds=15,
+                        windows=(ScheduleWindow(start="09:30:02", end="09:32:00"),),
+                    ),
+                ),
+            ),
+            Node(
+                node_id="t_manual",
+                x=0,
+                y=160,
+                enabled=True,
+                name="模拟手动",
+                config=TriggerNode(
+                    kind="trigger",
+                    name="模拟手动",
+                    schedule=ManualSchedule(mode="manual"),
+                ),
+            ),
+        ),
+        edges=(),
+    )
+    compiled = compile_workflow_schedules(
+        [("wf_sub", sample_graph)],
+        manual_schedules={("wf_sub", "t_manual"): ("11:29:30",)},
+    )
+    assert compiled.scheduled_times == (
+        time(9, 30, 2),
+        time(9, 31, 2),
+        time(9, 31, 45),
+        time(11, 29, 30),
+    )
+    assert len(compiled.coalesced_triggers) == 1
+    assert compiled.coalesced_triggers[0].original_seconds == 15
+    assert compiled.coalesced_triggers[0].coalesced_seconds == 60
+
+    bench = StandardMatchingBench(tmp_path / "slice_standard_subminute_triggers")
+    sec_sh = Security("SH", "600519")
+    sec_sz = Security("SZ", "000001")
+    sec_etf = Security("SH", "510300")
+
+    bench.market_cap.intraday_by_key[(sec_sh, D1)] = HistoricalIntraday(
+        security=sec_sh,
+        trading_date=D1,
+        stamp=bench.market_cap._stamp(D1),
+        series_kind="ohlc",
+        previous_close=Decimal("10.00"),
+        open_price=Decimal("10.00"),
+        bars=_build_minute_bars(
+            D1,
+            default_price=Decimal("10.40"),
+            default_volume=Decimal(10000),
+            overrides={
+                time(9, 32): (
+                    Decimal("9.50"),
+                    Decimal("9.60"),
+                    Decimal("9.40"),
+                    Decimal("9.55"),
+                    Decimal(10000),
+                ),
+                time(9, 33): (
+                    Decimal("10.12"),
+                    Decimal("10.20"),
+                    Decimal("10.10"),
+                    Decimal("10.15"),
+                    Decimal(10000),
+                ),
+            },
+        ),
+    )
+    bench.market_cap.intraday_by_key[(sec_sz, D1)] = HistoricalIntraday(
+        security=sec_sz,
+        trading_date=D1,
+        stamp=bench.market_cap._stamp(D1),
+        series_kind="ohlc",
+        previous_close=Decimal("10.00"),
+        open_price=Decimal("10.00"),
+        bars=_build_minute_bars(
+            D1,
+            default_price=Decimal("10.40"),
+            default_volume=Decimal(10000),
+            overrides={
+                time(11, 30): (
+                    Decimal("9.60"),
+                    Decimal("9.70"),
+                    Decimal("9.55"),
+                    Decimal("9.65"),
+                    Decimal(10000),
+                ),
+                time(13, 1): (
+                    Decimal("10.25"),
+                    Decimal("10.30"),
+                    Decimal("10.20"),
+                    Decimal("10.28"),
+                    Decimal(10000),
+                ),
+            },
+        ),
+    )
+    bench.market_cap.intraday_by_key[(sec_etf, D1)] = HistoricalIntraday(
+        security=sec_etf,
+        trading_date=D1,
+        stamp=bench.market_cap._stamp(D1),
+        series_kind="ohlc",
+        previous_close=Decimal("3.500"),
+        open_price=Decimal("3.500"),
+        bars=_build_minute_bars(
+            D1,
+            default_price=Decimal("3.500"),
+            default_volume=Decimal(10000),
+            overrides={
+                time(14, 57): (
+                    Decimal("3.400"),
+                    Decimal("3.410"),
+                    Decimal("3.390"),
+                    Decimal("3.405"),
+                    Decimal(10000),
+                ),
+                time(15, 0): (
+                    Decimal("3.520"),
+                    Decimal("3.520"),
+                    Decimal("3.520"),
+                    Decimal("3.520"),
+                    Decimal(10000),
+                ),
+            },
+        ),
+    )
+
+    with bench.open() as http:
+        uid = http.post(
+            "units",
+            headers={"Idempotency-Key": uuid4().hex},
+            json={"environment": "live", "name": "标准模式秒级触发测试单元", "max_holdings": 5},
+        ).json()["unit_id"]
+        wid = http.post(
+            "workflows",
+            headers={"Idempotency-Key": uuid4().hex},
+            json={"name": "标准模式亚分钟连续触发防回看验证"},
+        ).json()["workflow_id"]
+
+        graph = {
+            "nodes": [
+                {
+                    "node_id": "trig_093102",
+                    "x": 0,
+                    "y": 0,
+                    "enabled": True,
+                    "config": {
+                        "kind": "trigger",
+                        "name": "早盘秒级触发",
+                        "schedule": {"mode": "daily", "times": ["09:31:02"]},
+                    },
+                },
+                {
+                    "node_id": "sec_sh",
+                    "x": 140,
+                    "y": 0,
+                    "enabled": True,
+                    "config": {
+                        "kind": "securities",
+                        "securities": [{"market": "SH", "code": "600519"}],
+                    },
+                },
+                {
+                    "node_id": "buy_sh_093102",
+                    "x": 280,
+                    "y": 0,
+                    "enabled": True,
+                    "config": {
+                        "kind": "trade",
+                        "action": "buy",
+                        "unit_scope": "fixed",
+                        "unit_ids": [uid],
+                        "sizing": {
+                            "mode": "fixed_shares",
+                            "value": {"kind": "constant", "value": 100, "unit": "shares"},
+                        },
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {"mode": "fixed", "price": "10.50"},
+                        },
+                    },
+                },
+                {
+                    "node_id": "trig_112930",
+                    "x": 0,
+                    "y": 100,
+                    "enabled": True,
+                    "config": {
+                        "kind": "trigger",
+                        "name": "早盘尾分秒级触发",
+                        "schedule": {"mode": "daily", "times": ["11:29:30"]},
+                    },
+                },
+                {
+                    "node_id": "sec_sz",
+                    "x": 140,
+                    "y": 100,
+                    "enabled": True,
+                    "config": {
+                        "kind": "securities",
+                        "securities": [{"market": "SZ", "code": "000001"}],
+                    },
+                },
+                {
+                    "node_id": "buy_sz_112930",
+                    "x": 280,
+                    "y": 100,
+                    "enabled": True,
+                    "config": {
+                        "kind": "trade",
+                        "action": "buy",
+                        "unit_scope": "fixed",
+                        "unit_ids": [uid],
+                        "sizing": {
+                            "mode": "fixed_shares",
+                            "value": {"kind": "constant", "value": 100, "unit": "shares"},
+                        },
+                        "rule": {
+                            "priority": 0,
+                            "pricing": {"mode": "fixed", "price": "10.50"},
+                        },
+                    },
+                },
+                {
+                    "node_id": "trig_145645",
+                    "x": 0,
+                    "y": 200,
+                    "enabled": True,
+                    "config": {
+                        "kind": "trigger",
+                        "name": "午盘尾分秒级触发",
+                        "schedule": {"mode": "daily", "times": ["14:56:45"]},
+                    },
+                },
+                {
+                    "node_id": "sec_etf",
+                    "x": 140,
+                    "y": 200,
+                    "enabled": True,
+                    "config": {
+                        "kind": "securities",
+                        "securities": [{"market": "SH", "code": "510300"}],
+                    },
+                },
+                {
+                    "node_id": "buy_etf_145645",
+                    "x": 280,
+                    "y": 200,
+                    "enabled": True,
+                    "config": {
+                        "kind": "trade",
+                        "action": "buy",
+                        "unit_scope": "fixed",
+                        "unit_ids": [uid],
+                        "sizing": {
+                            "mode": "fixed_shares",
+                            "value": {"kind": "constant", "value": 100, "unit": "shares"},
+                        },
+                        "rule": {
+                            "priority": 0,
+                            "closing_auction": False,
+                            "pricing": {"mode": "fixed", "price": "3.600"},
+                        },
+                    },
+                },
+            ],
+            "edges": [
+                {
+                    "edge_id": "e1",
+                    "source_node_id": "trig_093102",
+                    "source_port_id": "start",
+                    "target_node_id": "sec_sh",
+                    "target_port_id": "start",
+                    "kind": "start",
+                },
+                {
+                    "edge_id": "e2",
+                    "source_node_id": "sec_sh",
+                    "source_port_id": "out",
+                    "target_node_id": "buy_sh_093102",
+                    "target_port_id": "in",
+                    "kind": "data",
+                },
+                {
+                    "edge_id": "e3",
+                    "source_node_id": "trig_112930",
+                    "source_port_id": "start",
+                    "target_node_id": "sec_sz",
+                    "target_port_id": "start",
+                    "kind": "start",
+                },
+                {
+                    "edge_id": "e4",
+                    "source_node_id": "sec_sz",
+                    "source_port_id": "out",
+                    "target_node_id": "buy_sz_112930",
+                    "target_port_id": "in",
+                    "kind": "data",
+                },
+                {
+                    "edge_id": "e5",
+                    "source_node_id": "trig_145645",
+                    "source_port_id": "start",
+                    "target_node_id": "sec_etf",
+                    "target_port_id": "start",
+                    "kind": "start",
+                },
+                {
+                    "edge_id": "e6",
+                    "source_node_id": "sec_etf",
+                    "source_port_id": "out",
+                    "target_node_id": "buy_etf_145645",
+                    "target_port_id": "in",
+                    "kind": "data",
+                },
+            ],
+        }
+
+        resp = http.post(
+            f"workflows/{wid}/replay",
+            json={
+                "source_kind": "draft",
+                "graph": graph,
+                "start_date": D1.isoformat(),
+                "end_date": D1.isoformat(),
+                "matching": {"matching_mode": "standard", "slippage_value": "0"},
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        summary = resp.json()
+
+        orders_by_plan = {o["plan_id"]: o for o in summary["orders"]}
+        plans_by_code = {p["position"]["security"]["code"]: p for p in summary["plans"]}
+
+        sh_order = orders_by_plan[plans_by_code["600519"]["plan_id"]]
+        assert sh_order["effective_at"] == "2024-06-03T09:31:02+08:00"
+        assert sh_order["termination"] == "filled"
+
+        sz_order = orders_by_plan[plans_by_code["000001"]["plan_id"]]
+        assert sz_order["effective_at"] == "2024-06-03T11:29:30+08:00"
+        assert sz_order["termination"] == "filled"
+
+        etf_order = orders_by_plan[plans_by_code["510300"]["plan_id"]]
+        assert etf_order["effective_at"] == "2024-06-03T14:56:45+08:00"
+        assert etf_order["termination"] == "filled"
+
+        fills_info = [
+            (f["position"]["security"]["code"], f["shares"], Decimal(f["price"]), f["filled_at"])
+            for f in summary["fills"]
+        ]
+        assert fills_info == [
+            ("600519", 100, Decimal("10.12"), "2024-06-03T09:33:00+08:00"),
+            ("000001", 100, Decimal("10.25"), "2024-06-03T13:01:00+08:00"),
+            ("510300", 100, Decimal("3.520"), "2024-06-03T15:00:00+08:00"),
+        ]

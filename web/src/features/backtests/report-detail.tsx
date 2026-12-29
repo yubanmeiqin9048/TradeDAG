@@ -125,6 +125,7 @@ export function BacktestAssumptionsBanner({
   const planningSkipReasons = assumptions.planning_skip_reasons ?? [];
   const incomputableNodeCount = assumptions.incomputable_node_count ?? 0;
   const dataIssueReasons = assumptions.data_issue_reasons ?? [];
+  const minutePrecisionTradeDays = assumptions.minute_precision_trade_days ?? [];
   const hasPlanningSkips = planningSkipCount > 0 || planningSkipReasons.length > 0;
   const hasDataIssues = incomputableNodeCount > 0 || dataIssueReasons.length > 0;
   const hasDiagnostics = hasPlanningSkips || hasDataIssues;
@@ -290,6 +291,20 @@ export function BacktestAssumptionsBanner({
               {assumptions.tick_series_days.slice(0, 8).join("、")}
               {assumptions.tick_series_days.length > 8
                 ? ` 等共 ${assumptions.tick_series_days.length} 日`
+                : ""}
+            </span>
+          </li>
+        )}
+
+        {minutePrecisionTradeDays.length > 0 && (
+          <li>
+            <span className="font-medium text-warn-fg">
+              分钟级分笔序号插值（{minutePrecisionTradeDays.length} 个交易日）：
+            </span>
+            <span className="font-mono tabular-nums">
+              {minutePrecisionTradeDays.slice(0, 8).join("、")}
+              {minutePrecisionTradeDays.length > 8
+                ? ` 等共 ${minutePrecisionTradeDays.length} 日`
                 : ""}
             </span>
           </li>

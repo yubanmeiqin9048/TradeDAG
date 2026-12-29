@@ -207,6 +207,7 @@ def test_market_v5_historical_models_capability_managed_reader_and_service() -> 
         HistoricalTrades,
         HistoricalTradeSide,
         HistoricalTradeTick,
+        HistoricalTradeTimePrecision,
         MarketCapability,
     )
 
@@ -235,6 +236,7 @@ def test_market_v5_historical_models_capability_managed_reader_and_service() -> 
         "HistoricalTradeKind",
         "HistoricalTradeSide",
         "HistoricalTradeTick",
+        "HistoricalTradeTimePrecision",
         "HistoricalTrades",
         "HistoricalDailyBar",
         "HistoricalDailyBars",
@@ -254,6 +256,7 @@ def test_market_v5_historical_models_capability_managed_reader_and_service() -> 
     minute_kind: HistoricalMinuteKind = "ohlc"
     trade_side: HistoricalTradeSide = "buy"
     trade_kind: HistoricalTradeKind = "opening_match"
+    minute_precision: HistoricalTradeTimePrecision = "minute"
     intraday = HistoricalIntraday(
         security=sec,
         trading_date=day,
@@ -319,6 +322,16 @@ def test_market_v5_historical_models_capability_managed_reader_and_service() -> 
             ),
         ),
     )
+    assert trades.timestamp_precision == "second"
+    minute_trades = HistoricalTrades(
+        security=sec,
+        trading_date=day,
+        stamp=raw_stamp,
+        previous_close=Decimal("10.00"),
+        ticks=trades.ticks,
+        timestamp_precision=minute_precision,
+    )
+    assert minute_trades.timestamp_precision == "minute"
     day_facts = HistoricalDayFacts(
         security=sec,
         trading_date=day,

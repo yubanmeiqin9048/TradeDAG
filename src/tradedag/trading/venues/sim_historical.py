@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -12,7 +13,7 @@ from datetime import date, datetime, time, timedelta
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from typing import Literal, Protocol
 
-from tradedag_sdk.data import HistoricalMinuteBar, HistoricalTradeTick
+from tradedag_sdk.data import HistoricalMinuteBar, HistoricalTradeTick, HistoricalTradeTimePrecision
 from tradedag_sdk.types import BEIJING, Security, Side, price_tick
 
 from tradedag.kernel.rules import quantity_rule
@@ -25,10 +26,8 @@ from tradedag.market.models import (
 from tradedag.trading.models import BacktestMatchingConfig, Order, Plan
 
 _MORNING_OPEN = time(9, 30)
-_MORNING_FIRST_CHECKPOINT = time(9, 31)
 _MORNING_CLOSE = time(11, 30)
 _AFTERNOON_OPEN = time(13, 0)
-_AFTERNOON_FIRST_CHECKPOINT = time(13, 1)
 _CLOSE_AUCTION_WINDOW_START = time(14, 57)
 _CLOSE_AUCTION_TIME = time(15, 0)
 _READ_DEADLINE_BUFFER = timedelta(seconds=30)
@@ -74,10 +73,12 @@ class HistoricalMatchHost(Protocol):
 
     def record_fine_downgrade(self, security: Security, trading_date: date, order_id: str, reason: str) -> None: ...
 
+    def record_minute_precision_trade_day(self, trading_date: date) -> None: ...
+
 
 class HistoricalTickMatcher(Protocol):
     """
-    历史回测检查点撮合器协议：供回测沙箱在开盘竞价、连续竞价整分钟与收盘竞价触发撮合。
+    历史回测检查点撮合器协议：供回测沙箱在开盘竞价、连续竞价与收盘竞价检查点触发撮合。
     """
 
     @property
@@ -206,7 +207,7 @@ class StandardBacktestMatcher:
 
     def on_continuous_tick(self, sandbox: HistoricalMatchHost, at: datetime) -> None:
         """
-        在连续竞价整分钟检查点撮合生效时刻严格早于 `at` 的在途委托。
+        在连续竞价整分钟检查点撮合生效时刻不晚于该分钟起点的在途委托；亚分钟检查点不执行标准模式撮合。
         """
         self.match_continuous_tick(sandbox, at)
 
@@ -322,12 +323,16 @@ class StandardBacktestMatcher:
         orders: Sequence[tuple[Plan, Order]] | None = None,
     ) -> None:
         """
-        按 `at` 结束的已完成 1 分钟行情撮合指定或当前全部 `effective_at < at` 的在途委托。
+        按 `at` 结束的已完成 1 分钟行情撮合指定或当前全部 `effective_at <= at - 1m` 的在途委托；`at` 非整分钟时直接返回。
         """
-        candidates = orders if orders is not None else sandbox.active_orders_before(at)
+        at_bj = at.astimezone(BEIJING)
+        if at_bj.second != 0 or at_bj.microsecond != 0:
+            return
+        candidates = orders if orders is not None else sandbox.active_orders_before(at_bj)
         if not candidates:
             return
-        deadline = at + _READ_DEADLINE_BUFFER
+        expected_bar_start = at_bj - timedelta(minutes=1)
+        deadline = at_bj + _READ_DEADLINE_BUFFER
         snapshots: dict[tuple[str, str], MinuteMatchingSnapshot] = {}
         consumed: Counter[tuple[str, tuple[str, str], Side]] = Counter()
 
@@ -339,11 +344,16 @@ class StandardBacktestMatcher:
             )
             if remaining <= 0:
                 continue
+            if order.effective_at is not None and order.effective_at.astimezone(BEIJING) > expected_bar_start:
+                sandbox.update_order_waiting_reason(
+                    order.order_id, "委托于当前分钟内生效，标准模式顺延至下一完整分钟撮合"
+                )
+                continue
             sec = plan.position.security
             sec_key = _security_key(sec)
             snap = snapshots.get(sec_key)
             if snap is None:
-                snap = sandbox.pit_market.minute_matching_snapshot(sec, at, deadline)
+                snap = sandbox.pit_market.minute_matching_snapshot(sec, at_bj, deadline)
                 snapshots[sec_key] = snap
 
             if snap.suspended or snap.bar is None:
@@ -351,6 +361,13 @@ class StandardBacktestMatcher:
                 continue
 
             bar = snap.bar
+            if order.effective_at is not None and order.effective_at.astimezone(BEIJING) > bar.start.astimezone(
+                BEIJING
+            ):
+                sandbox.update_order_waiting_reason(
+                    order.order_id, "委托于当前分钟内生效，标准模式顺延至下一完整分钟撮合"
+                )
+                continue
             if bar.volume_shares is None or not bar.volume_shares.is_finite() or bar.volume_shares <= Decimal(0):
                 sandbox.update_order_waiting_reason(order.order_id, "当前分钟成交量为零，未成交")
                 continue
@@ -376,7 +393,7 @@ class StandardBacktestMatcher:
 
             cap_key = (plan.position.unit_id, sec_key, plan.side)
             step_cap = _step_capacity(market_volume, self._config.volume_participation_cap)
-            prior = self._first_minute_consumed[cap_key] if at == self._first_minute_at else 0
+            prior = self._first_minute_consumed[cap_key] if at_bj == self._first_minute_at else 0
             available = max(0, step_cap - consumed[cap_key] - prior)
             fill_shares = _round_executable_shares(plan.shares, remaining, available, sec, plan.side)
             if fill_shares <= 0:
@@ -390,7 +407,7 @@ class StandardBacktestMatcher:
                 order.order_id,
                 shares=fill_shares,
                 price=fill_price,
-                filled_at=at,
+                filled_at=at_bj,
             )
 
     def match_close_auction(
@@ -474,7 +491,7 @@ class StandardBacktestMatcher:
 @dataclass(frozen=True)
 class _PreparedFineTick:
     tick: HistoricalTradeTick
-    timestamp_bj: datetime
+    effective_timestamp_bj: datetime
 
 
 @dataclass(frozen=True)
@@ -483,27 +500,46 @@ class _FineDayBook:
     trading_date: date
     status: Literal["ready", "suspended", "missing_trades"]
     missing_reason: str | None
+    timestamp_precision: HistoricalTradeTimePrecision
     upper_limit: Decimal | None
     lower_limit: Decimal | None
     opening_ticks: tuple[_PreparedFineTick, ...]
-    continuous_by_checkpoint: dict[datetime, tuple[_PreparedFineTick, ...]]
+    continuous_ticks: tuple[_PreparedFineTick, ...]
+    continuous_timestamps: tuple[datetime, ...]
     closing_ticks: tuple[_PreparedFineTick, ...]
 
 
-def _continuous_checkpoint_for_tick(ts_bj: datetime) -> datetime | None:
-    day = ts_bj.date()
+def _is_continuous_trade_time(ts_bj: datetime) -> bool:
     t = ts_bj.time()
-    if _MORNING_OPEN <= t <= _MORNING_CLOSE:
-        if t <= _MORNING_FIRST_CHECKPOINT:
-            return datetime.combine(day, _MORNING_FIRST_CHECKPOINT, BEIJING)
-        base = datetime(day.year, day.month, day.day, t.hour, t.minute, tzinfo=BEIJING)
-        return base if (t.second == 0 and t.microsecond == 0) else base + timedelta(minutes=1)
-    if _AFTERNOON_OPEN <= t <= _CLOSE_AUCTION_WINDOW_START:
-        if t <= _AFTERNOON_FIRST_CHECKPOINT:
-            return datetime.combine(day, _AFTERNOON_FIRST_CHECKPOINT, BEIJING)
-        base = datetime(day.year, day.month, day.day, t.hour, t.minute, tzinfo=BEIJING)
-        return base if (t.second == 0 and t.microsecond == 0) else base + timedelta(minutes=1)
-    return None
+    return (_MORNING_OPEN <= t <= _MORNING_CLOSE) or (_AFTERNOON_OPEN <= t <= _CLOSE_AUCTION_WINDOW_START)
+
+
+def _prepare_continuous_ticks(
+    raw_continuous: Sequence[tuple[HistoricalTradeTick, datetime]],
+    precision: HistoricalTradeTimePrecision,
+) -> tuple[tuple[_PreparedFineTick, ...], tuple[datetime, ...]]:
+    if precision == "second":
+        prepared = [_PreparedFineTick(tick=t, effective_timestamp_bj=ts_bj) for t, ts_bj in raw_continuous]
+    else:
+        grouped: dict[datetime, list[HistoricalTradeTick]] = {}
+        for t, ts_bj in raw_continuous:
+            minute_floor = ts_bj.replace(second=0, microsecond=0)
+            grouped.setdefault(minute_floor, []).append(t)
+        prepared = []
+        for minute_floor, bucket in grouped.items():
+            if minute_floor.time() in (_MORNING_CLOSE, _CLOSE_AUCTION_WINDOW_START):
+                for t in bucket:
+                    prepared.append(_PreparedFineTick(tick=t, effective_timestamp_bj=minute_floor))
+            else:
+                bucket_len = len(bucket)
+                for idx, t in enumerate(bucket):
+                    offset_us = ((idx + 1) * 60_000_000) // bucket_len
+                    effective_ts = minute_floor + timedelta(microseconds=offset_us)
+                    prepared.append(_PreparedFineTick(tick=t, effective_timestamp_bj=effective_ts))
+    prepared.sort(key=lambda entry: entry.effective_timestamp_bj)
+    continuous_tuple = tuple(prepared)
+    timestamps_tuple = tuple(entry.effective_timestamp_bj for entry in continuous_tuple)
+    return continuous_tuple, timestamps_tuple
 
 
 def _is_close_auction_tick(tick: HistoricalTradeTick, ts_bj: datetime) -> bool:
@@ -580,6 +616,7 @@ class FineBacktestMatcher:
         self._config = config if config is not None else BacktestMatchingConfig(matching_mode="fine")
         self._standard_fallback = StandardBacktestMatcher(self._config)
         self._day_books: dict[tuple[tuple[str, str], date], _FineDayBook] = {}
+        self._continuous_cursors: dict[tuple[tuple[str, str], date], int] = {}
 
     @property
     def config(self) -> BacktestMatchingConfig:
@@ -606,7 +643,7 @@ class FineBacktestMatcher:
 
     def on_continuous_tick(self, sandbox: HistoricalMatchHost, at: datetime) -> None:
         """
-        在连续竞价整分钟检查点按需扫描 `(at - 1m, at]` 内且严格晚于委托生效时刻的连续竞价分笔。
+        在连续竞价检查点按需增量扫描截至 `at`（含）且严格晚于委托生效时刻的连续竞价分笔。
         """
         at_bj = at.astimezone(BEIJING)
         eligible: list[tuple[Plan, Order]] = []
@@ -657,6 +694,7 @@ class FineBacktestMatcher:
             return cached
 
         ctx = sandbox.pit_market.fine_matching_day_context(security, trading_date, deadline)
+        precision: HistoricalTradeTimePrecision = ctx.trades.timestamp_precision if ctx.trades is not None else "second"
         raw_ticks = ctx.trades.ticks if ctx.trades is not None else ()
         regular_raw = sorted(
             (
@@ -675,45 +713,42 @@ class FineBacktestMatcher:
                 trading_date=trading_date,
                 status=status,
                 missing_reason=None if status == "suspended" else reason,
+                timestamp_precision=precision,
                 upper_limit=ctx.upper_limit,
                 lower_limit=ctx.lower_limit,
                 opening_ticks=(),
-                continuous_by_checkpoint={},
+                continuous_ticks=(),
+                continuous_timestamps=(),
                 closing_ticks=(),
             )
             self._day_books[cache_key] = empty_book
             return empty_book
 
-        prepared_ticks = [
-            _PreparedFineTick(
-                tick=t,
-                timestamp_bj=t.timestamp.astimezone(BEIJING),
-            )
-            for t in regular_raw
-        ]
         opening: list[_PreparedFineTick] = []
         closing: list[_PreparedFineTick] = []
-        continuous_map: dict[datetime, list[_PreparedFineTick]] = defaultdict(list)
+        raw_continuous: list[tuple[HistoricalTradeTick, datetime]] = []
 
-        for entry in prepared_ticks:
-            if entry.tick.kind == "opening_match":
-                opening.append(entry)
-            elif _is_close_auction_tick(entry.tick, entry.timestamp_bj):
-                closing.append(entry)
-            elif entry.tick.kind == "continuous":
-                checkpoint = _continuous_checkpoint_for_tick(entry.timestamp_bj)
-                if checkpoint is not None:
-                    continuous_map[checkpoint].append(entry)
+        for t in regular_raw:
+            ts_bj = t.timestamp.astimezone(BEIJING)
+            if t.kind == "opening_match":
+                opening.append(_PreparedFineTick(tick=t, effective_timestamp_bj=ts_bj))
+            elif _is_close_auction_tick(t, ts_bj):
+                closing.append(_PreparedFineTick(tick=t, effective_timestamp_bj=ts_bj))
+            elif t.kind == "continuous" and _is_continuous_trade_time(ts_bj):
+                raw_continuous.append((t, ts_bj))
 
+        continuous_ticks, continuous_timestamps = _prepare_continuous_ticks(raw_continuous, precision)
         ready_book = _FineDayBook(
             security=ctx.security,
             trading_date=trading_date,
             status="ready",
             missing_reason=None,
+            timestamp_precision=precision,
             upper_limit=ctx.upper_limit,
             lower_limit=ctx.lower_limit,
             opening_ticks=tuple(opening),
-            continuous_by_checkpoint={k: tuple(v) for k, v in continuous_map.items()},
+            continuous_ticks=continuous_ticks,
+            continuous_timestamps=continuous_timestamps,
             closing_ticks=tuple(closing),
         )
         self._day_books[cache_key] = ready_book
@@ -781,7 +816,22 @@ class FineBacktestMatcher:
             if mode == "open_auction":
                 ticks = book.opening_ticks
             elif mode == "continuous":
-                ticks = book.continuous_by_checkpoint.get(at_bj, ())
+                if book.timestamp_precision == "minute" and book.continuous_ticks:
+                    sandbox.record_minute_precision_trade_day(trading_date)
+                cursor_key = (sec_key, trading_date)
+                start_idx = self._continuous_cursors.get(cursor_key, 0)
+                end_idx = bisect_right(book.continuous_timestamps, at_bj, lo=start_idx)
+                self._continuous_cursors[cursor_key] = end_idx
+                effective_times = [
+                    order.effective_at.astimezone(BEIJING)
+                    for _plan, order in sec_orders
+                    if order.effective_at is not None
+                ]
+                if len(effective_times) == len(sec_orders):
+                    scan_lo = bisect_right(book.continuous_timestamps, min(effective_times), lo=start_idx, hi=end_idx)
+                else:
+                    scan_lo = start_idx
+                ticks = book.continuous_ticks[scan_lo:end_idx]
             else:
                 ticks = book.closing_ticks
 
@@ -817,6 +867,7 @@ class FineBacktestMatcher:
     ) -> None:
         remaining_by_order: dict[str, int] = {}
         filled_in_step: set[str] = set()
+        saw_causal_tick: set[str] = set()
         last_reason_by_order: dict[str, str] = {}
 
         for plan, order in sec_orders:
@@ -834,8 +885,12 @@ class FineBacktestMatcher:
                 rem = remaining_by_order[oid]
                 if rem <= 0:
                     continue
-                if order.effective_at is not None and tick_entry.timestamp_bj <= order.effective_at.astimezone(BEIJING):
+                if (
+                    order.effective_at is not None
+                    and tick_entry.effective_timestamp_bj <= order.effective_at.astimezone(BEIJING)
+                ):
                     continue
+                saw_causal_tick.add(oid)
 
                 sec = plan.position.security
                 tick_unit = price_tick(sec)
@@ -864,7 +919,7 @@ class FineBacktestMatcher:
                 consumed_on_tick[cap_key] += fill_shares
                 remaining_by_order[oid] = rem - fill_shares
                 filled_in_step.add(oid)
-                filled_at = tick_entry.timestamp_bj if mode == "continuous" else at_bj
+                filled_at = tick_entry.effective_timestamp_bj if mode == "continuous" else at_bj
                 sandbox.record_order_fill(
                     oid,
                     shares=fill_shares,
@@ -882,6 +937,8 @@ class FineBacktestMatcher:
                     if mode == "open_auction":
                         reason = f"{reason}，余量转入连续竞价"
                     sandbox.update_order_waiting_reason(oid, reason)
+                elif mode == "continuous" and oid not in saw_causal_tick:
+                    sandbox.update_order_waiting_reason(oid, "当前分钟无历史分笔成交，未成交")
 
 
 def build_backtest_matcher(config: BacktestMatchingConfig) -> HistoricalTickMatcher:

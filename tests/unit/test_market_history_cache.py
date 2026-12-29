@@ -1008,3 +1008,82 @@ def test_historical_cache_daily_bars_range_many_and_capital_changes_many(tmp_pat
     finally:
         svc.close()
         store.close()
+
+
+def test_history_cache_store_roundtrips_trade_precision_and_migrates_user_version_zero(tmp_path: Path) -> None:
+    d1 = date(2026, 5, 18)
+    d2 = date(2026, 5, 19)
+    intraday = HistoricalIntraday(
+        security=SH600519,
+        trading_date=d1,
+        stamp=_stamp(d1),
+        series_kind="ohlc",
+        previous_close=Decimal("1500.00"),
+        open_price=Decimal("1505.00"),
+        bars=(
+            HistoricalMinuteBar(
+                start=datetime(2026, 5, 18, 9, 30, tzinfo=BEIJING),
+                end=datetime(2026, 5, 18, 9, 31, tzinfo=BEIJING),
+                open=Decimal("1505.00"),
+                high=Decimal("1510.00"),
+                low=Decimal("1504.00"),
+                close=Decimal("1508.50"),
+                volume_shares=Decimal(12000),
+                amount=Decimal("18090000.00"),
+            ),
+        ),
+    )
+    minute_trades = HistoricalTrades(
+        security=SZ000001,
+        trading_date=d2,
+        stamp=_stamp(d2),
+        previous_close=Decimal("10.50"),
+        ticks=(
+            HistoricalTradeTick(
+                index=0,
+                timestamp=datetime(2026, 5, 19, 9, 30, tzinfo=BEIJING),
+                price=Decimal("10.55"),
+                shares=5000,
+                side="buy",
+                kind="continuous",
+            ),
+        ),
+        timestamp_precision="minute",
+    )
+
+    store = MarketHistoryCacheStore(tmp_path)
+    try:
+        store.put_intraday_bars("demo_market", MARKET_API_VERSION, intraday)
+        store.put_historical_trades("demo_market", MARKET_API_VERSION, minute_trades)
+        loaded = store.get_historical_trades("demo_market", MARKET_API_VERSION, Security("SZ", "000001"), d2)
+        assert loaded == minute_trades
+        assert loaded is not None
+        assert loaded.timestamp_precision == "minute"
+    finally:
+        store.close()
+
+    db_path = tmp_path / HISTORY_CACHE_DATABASE_NAME
+    with closing(sqlite3.connect(db_path)) as raw_conn:
+        assert raw_conn.execute("PRAGMA user_version").fetchone() == (1,)
+        raw_conn.execute("PRAGMA user_version=0")
+        raw_conn.commit()
+
+    migrated = MarketHistoryCacheStore(tmp_path)
+    try:
+        assert migrated.get_historical_trades("demo_market", MARKET_API_VERSION, SZ000001, d2) is None
+        assert migrated.get_intraday_bars("demo_market", MARKET_API_VERSION, SH600519, d1) == intraday
+        migrated.put_historical_trades("demo_market", MARKET_API_VERSION, minute_trades)
+    finally:
+        migrated.close()
+
+    with closing(sqlite3.connect(db_path)) as check_conn:
+        assert check_conn.execute("PRAGMA user_version").fetchone() == (1,)
+
+    reopened = MarketHistoryCacheStore(tmp_path)
+    try:
+        persisted = reopened.get_historical_trades("demo_market", MARKET_API_VERSION, SZ000001, d2)
+        assert persisted == minute_trades
+        assert persisted is not None
+        assert persisted.timestamp_precision == "minute"
+    finally:
+        reopened.close()

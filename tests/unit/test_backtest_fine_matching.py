@@ -2727,7 +2727,7 @@ def test_resolve_tick_fill_price_ignores_contradictory_dirty_limits_and_preserve
     ) -> _PreparedFineTick:
         return _PreparedFineTick(
             tick=HistoricalTradeTick(index=0, timestamp=ts, price=Decimal(px), shares=1000, side="neutral", kind=kind),
-            timestamp_bj=ts,
+            effective_timestamp_bj=ts,
         )
 
     buy_dirty_lo, err1 = _resolve_tick_fill_price(
@@ -2801,3 +2801,849 @@ def test_resolve_tick_fill_price_ignores_contradictory_dirty_limits_and_preserve
         mode="continuous",
     )
     assert err_ss is None and slipped_sell == Decimal("9.00")
+
+
+def test_fine_matching_minute_precision_interpolation_no_peek_and_tail_ticks(
+    tmp_path: Path, local_sessions: tuple[date, ...]
+) -> None:
+    del local_sessions
+    bench = FineMatchingBench(tmp_path / "slice_minute_precision_interpolation")
+    sec_sh = Security("SH", "600519")
+    sec_sz = Security("SZ", "000001")
+    sec_star = Security("SH", "688001")
+
+    bench.market_cap.day_facts_by_key[(sec_sh, D1)] = HistoricalDayFacts(
+        security=sec_sh,
+        trading_date=D1,
+        stamp=bench.market_cap._stamp(D1),
+        upper_limit=Decimal("11.00"),
+        lower_limit=Decimal("9.00"),
+    )
+
+    sh_ticks: list[HistoricalTradeTick] = [
+        HistoricalTradeTick(
+            index=0,
+            timestamp=datetime(2024, 6, 3, 9, 30, tzinfo=BEIJING),
+            price=Decimal("10.50"),
+            shares=4000,
+            side="buy",
+            kind="continuous",
+        )
+    ]
+    for k in range(20):
+        if k < 10:
+            px = Decimal("10.10")
+        elif k < 19:
+            px = Decimal("10.30")
+        else:
+            px = Decimal("11.00")
+        sh_ticks.append(
+            HistoricalTradeTick(
+                index=k + 1,
+                timestamp=datetime(2024, 6, 3, 9, 31, tzinfo=BEIJING),
+                price=px,
+                shares=4000,
+                side="buy",
+                kind="continuous",
+            )
+        )
+
+    bench.market_cap.trades_by_key[(sec_sh, D1)] = HistoricalTrades(
+        security=sec_sh,
+        trading_date=D1,
+        stamp=bench.market_cap._stamp(D1),
+        previous_close=Decimal("10.00"),
+        ticks=tuple(sh_ticks),
+        timestamp_precision="minute",
+    )
+    bench.market_cap.trades_by_key[(sec_sz, D1)] = HistoricalTrades(
+        security=sec_sz,
+        trading_date=D1,
+        stamp=bench.market_cap._stamp(D1),
+        previous_close=Decimal("10.00"),
+        ticks=(
+            HistoricalTradeTick(
+                index=0,
+                timestamp=datetime(2024, 6, 3, 11, 30, tzinfo=BEIJING),
+                price=Decimal("10.34"),
+                shares=4000,
+                side="buy",
+                kind="continuous",
+            ),
+        ),
+        timestamp_precision="minute",
+    )
+    bench.market_cap.daily_by_sec[sec_star] = [
+        HistoricalDailyBar(
+            trading_date=date(2024, 5, 31),
+            open=Decimal("20.00"),
+            high=Decimal("20.20"),
+            low=Decimal("19.80"),
+            close=Decimal("20.00"),
+            volume_shares=Decimal(100_000),
+            amount=Decimal("2000000.00"),
+        )
+    ]
+    bench.market_cap.intraday_by_key[(sec_star, D1)] = HistoricalIntraday(
+        security=sec_star,
+        trading_date=D1,
+        stamp=bench.market_cap._stamp(D1),
+        series_kind="ohlc",
+        previous_close=Decimal("20.00"),
+        open_price=Decimal("20.00"),
+        bars=_build_minute_bars(D1, default_price=Decimal("20.50")),
+    )
+    bench.market_cap.trades_by_key[(sec_star, D1)] = HistoricalTrades(
+        security=sec_star,
+        trading_date=D1,
+        stamp=bench.market_cap._stamp(D1),
+        previous_close=Decimal("20.00"),
+        ticks=(
+            HistoricalTradeTick(
+                index=0,
+                timestamp=datetime(2024, 6, 3, 14, 57, tzinfo=BEIJING),
+                price=Decimal("20.45"),
+                shares=4000,
+                side="buy",
+                kind="continuous",
+            ),
+        ),
+        timestamp_precision="minute",
+    )
+
+    with bench.open() as http:
+        uid_early = http.post(
+            "units",
+            headers={"Idempotency-Key": uuid4().hex},
+            json={"environment": "live", "name": "早挂防偷看单元", "max_holdings": 5},
+        ).json()["unit_id"]
+        uid_093102 = http.post(
+            "units",
+            headers={"Idempotency-Key": uuid4().hex},
+            json={"environment": "live", "name": "093102下单单元", "max_holdings": 5},
+        ).json()["unit_id"]
+        uid_093130 = http.post(
+            "units",
+            headers={"Idempotency-Key": uuid4().hex},
+            json={"environment": "live", "name": "093130下单单元", "max_holdings": 5},
+        ).json()["unit_id"]
+        wid = http.post(
+            "workflows",
+            headers={"Idempotency-Key": uuid4().hex},
+            json={"name": "分钟精度插值与尾分保护验证"},
+        ).json()["workflow_id"]
+
+        graph = {
+            "nodes": [
+                {
+                    "node_id": "trig_0920_rest",
+                    "x": 0,
+                    "y": 0,
+                    "enabled": True,
+                    "config": {
+                        "kind": "trigger",
+                        "name": "盘前挂单",
+                        "schedule": {"mode": "daily", "times": ["09:20:00"]},
+                    },
+                },
+                {
+                    "node_id": "sec_sh_early",
+                    "x": 140,
+                    "y": 0,
+                    "enabled": True,
+                    "config": {"kind": "securities", "securities": [{"market": "SH", "code": "600519"}]},
+                },
+                {
+                    "node_id": "buy_sh_early",
+                    "x": 280,
+                    "y": 0,
+                    "enabled": True,
+                    "config": {
+                        "kind": "trade",
+                        "action": "buy",
+                        "unit_scope": "fixed",
+                        "unit_ids": [uid_early],
+                        "sizing": {
+                            "mode": "fixed_shares",
+                            "value": {"kind": "constant", "value": 100, "unit": "shares"},
+                        },
+                        "rule": {
+                            "priority": 0,
+                            "opening_auction": True,
+                            "pricing": {"mode": "fixed", "price": "10.20"},
+                        },
+                    },
+                },
+                {
+                    "node_id": "trig_093100_cancel",
+                    "x": 0,
+                    "y": 80,
+                    "enabled": True,
+                    "config": {
+                        "kind": "trigger",
+                        "name": "0931整分撤单",
+                        "schedule": {"mode": "daily", "times": ["09:31:00"]},
+                    },
+                },
+                {
+                    "node_id": "open_early",
+                    "x": 140,
+                    "y": 80,
+                    "enabled": True,
+                    "config": {"kind": "open_orders", "unit_ids": [uid_early]},
+                },
+                {
+                    "node_id": "cancel_early",
+                    "x": 280,
+                    "y": 80,
+                    "enabled": True,
+                    "config": {
+                        "kind": "cancel",
+                        "unit_scope": "fixed",
+                        "unit_ids": [uid_early],
+                        "scope": "current_workflow",
+                        "side": "buy",
+                    },
+                },
+                {
+                    "node_id": "trig_093102",
+                    "x": 0,
+                    "y": 160,
+                    "enabled": True,
+                    "config": {
+                        "kind": "trigger",
+                        "name": "093102买单",
+                        "schedule": {"mode": "daily", "times": ["09:31:02"]},
+                    },
+                },
+                {
+                    "node_id": "sec_sh_093102",
+                    "x": 140,
+                    "y": 160,
+                    "enabled": True,
+                    "config": {"kind": "securities", "securities": [{"market": "SH", "code": "600519"}]},
+                },
+                {
+                    "node_id": "buy_sh_093102",
+                    "x": 280,
+                    "y": 160,
+                    "enabled": True,
+                    "config": {
+                        "kind": "trade",
+                        "action": "buy",
+                        "unit_scope": "fixed",
+                        "unit_ids": [uid_093102],
+                        "sizing": {
+                            "mode": "fixed_shares",
+                            "value": {"kind": "constant", "value": 100, "unit": "shares"},
+                        },
+                        "rule": {"priority": 0, "pricing": {"mode": "fixed", "price": "11.00"}},
+                    },
+                },
+                {
+                    "node_id": "trig_093130",
+                    "x": 0,
+                    "y": 240,
+                    "enabled": True,
+                    "config": {
+                        "kind": "trigger",
+                        "name": "093130买单",
+                        "schedule": {"mode": "daily", "times": ["09:31:30"]},
+                    },
+                },
+                {
+                    "node_id": "sec_sh_093130",
+                    "x": 140,
+                    "y": 240,
+                    "enabled": True,
+                    "config": {"kind": "securities", "securities": [{"market": "SH", "code": "600519"}]},
+                },
+                {
+                    "node_id": "buy_sh_093130",
+                    "x": 280,
+                    "y": 240,
+                    "enabled": True,
+                    "config": {
+                        "kind": "trade",
+                        "action": "buy",
+                        "unit_scope": "fixed",
+                        "unit_ids": [uid_093130],
+                        "sizing": {
+                            "mode": "fixed_shares",
+                            "value": {"kind": "constant", "value": 100, "unit": "shares"},
+                        },
+                        "rule": {"priority": 0, "pricing": {"mode": "fixed", "price": "11.00"}},
+                    },
+                },
+                {
+                    "node_id": "trig_112900",
+                    "x": 0,
+                    "y": 320,
+                    "enabled": True,
+                    "config": {
+                        "kind": "trigger",
+                        "name": "1129尾分买单",
+                        "schedule": {"mode": "daily", "times": ["11:29:00"]},
+                    },
+                },
+                {
+                    "node_id": "sec_sz_1129",
+                    "x": 140,
+                    "y": 320,
+                    "enabled": True,
+                    "config": {"kind": "securities", "securities": [{"market": "SZ", "code": "000001"}]},
+                },
+                {
+                    "node_id": "buy_sz_1129",
+                    "x": 280,
+                    "y": 320,
+                    "enabled": True,
+                    "config": {
+                        "kind": "trade",
+                        "action": "buy",
+                        "unit_scope": "fixed",
+                        "unit_ids": [uid_093102],
+                        "sizing": {
+                            "mode": "fixed_shares",
+                            "value": {"kind": "constant", "value": 100, "unit": "shares"},
+                        },
+                        "rule": {"priority": 0, "pricing": {"mode": "fixed", "price": "10.50"}},
+                    },
+                },
+                {
+                    "node_id": "trig_145600",
+                    "x": 0,
+                    "y": 400,
+                    "enabled": True,
+                    "config": {
+                        "kind": "trigger",
+                        "name": "1456尾分买单",
+                        "schedule": {"mode": "daily", "times": ["14:56:00"]},
+                    },
+                },
+                {
+                    "node_id": "sec_star_1456",
+                    "x": 140,
+                    "y": 400,
+                    "enabled": True,
+                    "config": {"kind": "securities", "securities": [{"market": "SH", "code": "688001"}]},
+                },
+                {
+                    "node_id": "buy_star_1456",
+                    "x": 280,
+                    "y": 400,
+                    "enabled": True,
+                    "config": {
+                        "kind": "trade",
+                        "action": "buy",
+                        "unit_scope": "fixed",
+                        "unit_ids": [uid_093130],
+                        "sizing": {
+                            "mode": "fixed_shares",
+                            "value": {"kind": "constant", "value": 200, "unit": "shares"},
+                        },
+                        "rule": {
+                            "priority": 0,
+                            "closing_auction": False,
+                            "pricing": {"mode": "fixed", "price": "21.00"},
+                        },
+                    },
+                },
+            ],
+            "edges": [
+                {
+                    "edge_id": "e1",
+                    "source_node_id": "trig_0920_rest",
+                    "source_port_id": "start",
+                    "target_node_id": "sec_sh_early",
+                    "target_port_id": "start",
+                    "kind": "start",
+                },
+                {
+                    "edge_id": "e2",
+                    "source_node_id": "sec_sh_early",
+                    "source_port_id": "out",
+                    "target_node_id": "buy_sh_early",
+                    "target_port_id": "in",
+                    "kind": "data",
+                },
+                {
+                    "edge_id": "e3",
+                    "source_node_id": "trig_093100_cancel",
+                    "source_port_id": "start",
+                    "target_node_id": "open_early",
+                    "target_port_id": "start",
+                    "kind": "start",
+                },
+                {
+                    "edge_id": "e4",
+                    "source_node_id": "open_early",
+                    "source_port_id": "out",
+                    "target_node_id": "cancel_early",
+                    "target_port_id": "in",
+                    "kind": "data",
+                },
+                {
+                    "edge_id": "e5",
+                    "source_node_id": "trig_093102",
+                    "source_port_id": "start",
+                    "target_node_id": "sec_sh_093102",
+                    "target_port_id": "start",
+                    "kind": "start",
+                },
+                {
+                    "edge_id": "e6",
+                    "source_node_id": "sec_sh_093102",
+                    "source_port_id": "out",
+                    "target_node_id": "buy_sh_093102",
+                    "target_port_id": "in",
+                    "kind": "data",
+                },
+                {
+                    "edge_id": "e7",
+                    "source_node_id": "trig_093130",
+                    "source_port_id": "start",
+                    "target_node_id": "sec_sh_093130",
+                    "target_port_id": "start",
+                    "kind": "start",
+                },
+                {
+                    "edge_id": "e8",
+                    "source_node_id": "sec_sh_093130",
+                    "source_port_id": "out",
+                    "target_node_id": "buy_sh_093130",
+                    "target_port_id": "in",
+                    "kind": "data",
+                },
+                {
+                    "edge_id": "e9",
+                    "source_node_id": "trig_112900",
+                    "source_port_id": "start",
+                    "target_node_id": "sec_sz_1129",
+                    "target_port_id": "start",
+                    "kind": "start",
+                },
+                {
+                    "edge_id": "e10",
+                    "source_node_id": "sec_sz_1129",
+                    "source_port_id": "out",
+                    "target_node_id": "buy_sz_1129",
+                    "target_port_id": "in",
+                    "kind": "data",
+                },
+                {
+                    "edge_id": "e11",
+                    "source_node_id": "trig_145600",
+                    "source_port_id": "start",
+                    "target_node_id": "sec_star_1456",
+                    "target_port_id": "start",
+                    "kind": "start",
+                },
+                {
+                    "edge_id": "e12",
+                    "source_node_id": "sec_star_1456",
+                    "source_port_id": "out",
+                    "target_node_id": "buy_star_1456",
+                    "target_port_id": "in",
+                    "kind": "data",
+                },
+            ],
+        }
+
+        resp = http.post(
+            f"workflows/{wid}/replay",
+            json={
+                "source_kind": "draft",
+                "graph": graph,
+                "start_date": D1.isoformat(),
+                "end_date": D1.isoformat(),
+                "matching": {"matching_mode": "fine"},
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        summary = resp.json()
+
+        assert summary["assumptions"]["minute_precision_trade_days"] == [D1.isoformat()]
+
+        plans_by_key = {(p["position"]["unit_id"], p["position"]["security"]["code"]): p for p in summary["plans"]}
+        orders_by_plan = {o["plan_id"]: o for o in summary["orders"]}
+
+        early_order = orders_by_plan[plans_by_key[(uid_early, "600519")]["plan_id"]]
+        assert early_order["filled_shares"] == 0
+        assert early_order["termination"] == "remainder_cancelled"
+
+        fills_info = [
+            (
+                f["position"]["unit_id"],
+                f["position"]["security"]["code"],
+                f["shares"],
+                Decimal(f["price"]),
+                f["filled_at"],
+            )
+            for f in summary["fills"]
+        ]
+        assert fills_info == [
+            (uid_093102, "600519", 100, Decimal("10.10"), "2024-06-03T09:31:03+08:00"),
+            (uid_093130, "600519", 100, Decimal("10.30"), "2024-06-03T09:31:33+08:00"),
+            (uid_093102, "000001", 100, Decimal("10.34"), "2024-06-03T11:30:00+08:00"),
+            (uid_093130, "688001", 200, Decimal("20.45"), "2024-06-03T14:57:00+08:00"),
+        ]
+
+
+def test_fine_matching_second_precision_subminute_trigger_advances_cursor_before_cancel(
+    tmp_path: Path, local_sessions: tuple[date, ...]
+) -> None:
+    del local_sessions
+    bench = FineMatchingBench(tmp_path / "slice_second_precision_subminute_advance")
+    sec_sh = Security("SH", "600519")
+    sec_sz = Security("SZ", "000001")
+
+    bench.market_cap.trades_by_key[(sec_sh, D1)] = HistoricalTrades(
+        security=sec_sh,
+        trading_date=D1,
+        stamp=bench.market_cap._stamp(D1),
+        previous_close=Decimal("10.00"),
+        ticks=(
+            HistoricalTradeTick(
+                index=0,
+                timestamp=datetime(2024, 6, 3, 9, 31, 1, tzinfo=BEIJING),
+                price=Decimal("10.05"),
+                shares=4000,
+                side="buy",
+                kind="continuous",
+            ),
+            HistoricalTradeTick(
+                index=1,
+                timestamp=datetime(2024, 6, 3, 9, 31, 5, tzinfo=BEIJING),
+                price=Decimal("10.20"),
+                shares=4000,
+                side="buy",
+                kind="continuous",
+            ),
+        ),
+        timestamp_precision="second",
+    )
+    bench.market_cap.trades_by_key[(sec_sz, D1)] = HistoricalTrades(
+        security=sec_sz,
+        trading_date=D1,
+        stamp=bench.market_cap._stamp(D1),
+        previous_close=Decimal("10.00"),
+        ticks=(
+            HistoricalTradeTick(
+                index=0,
+                timestamp=datetime(2024, 6, 3, 9, 31, 5, tzinfo=BEIJING),
+                price=Decimal("10.05"),
+                shares=4000,
+                side="buy",
+                kind="continuous",
+            ),
+        ),
+        timestamp_precision="second",
+    )
+
+    with bench.open() as http:
+        uid = http.post(
+            "units",
+            headers={"Idempotency-Key": uuid4().hex},
+            json={"environment": "live", "name": "秒级分笔游标单元", "max_holdings": 5},
+        ).json()["unit_id"]
+        wid = http.post(
+            "workflows",
+            headers={"Idempotency-Key": uuid4().hex},
+            json={"name": "秒级分笔亚分钟触发先行撮合再撤单验证"},
+        ).json()["workflow_id"]
+
+        graph = {
+            "nodes": [
+                {
+                    "node_id": "trig_093000",
+                    "x": 0,
+                    "y": 0,
+                    "enabled": True,
+                    "config": {
+                        "kind": "trigger",
+                        "name": "开盘挂单",
+                        "schedule": {"mode": "daily", "times": ["09:30:00"]},
+                    },
+                },
+                {
+                    "node_id": "sec_both",
+                    "x": 140,
+                    "y": 0,
+                    "enabled": True,
+                    "config": {
+                        "kind": "securities",
+                        "securities": [
+                            {"market": "SH", "code": "600519"},
+                            {"market": "SZ", "code": "000001"},
+                        ],
+                    },
+                },
+                {
+                    "node_id": "buy_both",
+                    "x": 280,
+                    "y": 0,
+                    "enabled": True,
+                    "config": {
+                        "kind": "trade",
+                        "action": "buy",
+                        "unit_scope": "fixed",
+                        "unit_ids": [uid],
+                        "sizing": {
+                            "mode": "fixed_shares",
+                            "value": {"kind": "constant", "value": 100, "unit": "shares"},
+                        },
+                        "rule": {"priority": 0, "pricing": {"mode": "fixed", "price": "10.10"}},
+                    },
+                },
+                {
+                    "node_id": "trig_093102_cancel",
+                    "x": 0,
+                    "y": 140,
+                    "enabled": True,
+                    "config": {
+                        "kind": "trigger",
+                        "name": "093102撤单",
+                        "schedule": {"mode": "daily", "times": ["09:31:02"]},
+                    },
+                },
+                {
+                    "node_id": "open_orders_node",
+                    "x": 140,
+                    "y": 140,
+                    "enabled": True,
+                    "config": {"kind": "open_orders", "unit_ids": [uid]},
+                },
+                {
+                    "node_id": "cancel_node",
+                    "x": 280,
+                    "y": 140,
+                    "enabled": True,
+                    "config": {
+                        "kind": "cancel",
+                        "unit_scope": "fixed",
+                        "unit_ids": [uid],
+                        "scope": "current_workflow",
+                        "side": "buy",
+                    },
+                },
+            ],
+            "edges": [
+                {
+                    "edge_id": "e1",
+                    "source_node_id": "trig_093000",
+                    "source_port_id": "start",
+                    "target_node_id": "sec_both",
+                    "target_port_id": "start",
+                    "kind": "start",
+                },
+                {
+                    "edge_id": "e2",
+                    "source_node_id": "sec_both",
+                    "source_port_id": "out",
+                    "target_node_id": "buy_both",
+                    "target_port_id": "in",
+                    "kind": "data",
+                },
+                {
+                    "edge_id": "e3",
+                    "source_node_id": "trig_093102_cancel",
+                    "source_port_id": "start",
+                    "target_node_id": "open_orders_node",
+                    "target_port_id": "start",
+                    "kind": "start",
+                },
+                {
+                    "edge_id": "e4",
+                    "source_node_id": "open_orders_node",
+                    "source_port_id": "out",
+                    "target_node_id": "cancel_node",
+                    "target_port_id": "in",
+                    "kind": "data",
+                },
+            ],
+        }
+
+        resp = http.post(
+            f"workflows/{wid}/replay",
+            json={
+                "source_kind": "draft",
+                "graph": graph,
+                "start_date": D1.isoformat(),
+                "end_date": D1.isoformat(),
+                "matching": {"matching_mode": "fine"},
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        summary = resp.json()
+
+        assert summary["assumptions"]["minute_precision_trade_days"] == []
+
+        plans_by_code = {p["position"]["security"]["code"]: p for p in summary["plans"]}
+        orders_by_plan = {o["plan_id"]: o for o in summary["orders"]}
+
+        sh_order = orders_by_plan[plans_by_code["600519"]["plan_id"]]
+        assert sh_order["termination"] == "filled"
+        assert sh_order["filled_shares"] == 100
+
+        sz_order = orders_by_plan[plans_by_code["000001"]["plan_id"]]
+        assert sz_order["termination"] == "remainder_cancelled"
+        assert sz_order["filled_shares"] == 0
+
+        fills_info = [
+            (f["position"]["security"]["code"], f["shares"], Decimal(f["price"]), f["filled_at"])
+            for f in summary["fills"]
+        ]
+        assert fills_info == [
+            ("600519", 100, Decimal("10.05"), "2024-06-03T09:31:01+08:00"),
+        ]
+
+
+def test_fine_matching_missing_trades_standard_fallback_subminute_order_defers_to_next_full_minute(
+    tmp_path: Path, local_sessions: tuple[date, ...]
+) -> None:
+    del local_sessions
+    bench = FineMatchingBench(tmp_path / "slice_fine_fallback_subminute_defer")
+    sec_sh = Security("SH", "600519")
+
+    bench.market_cap.intraday_by_key[(sec_sh, D1)] = HistoricalIntraday(
+        security=sec_sh,
+        trading_date=D1,
+        stamp=bench.market_cap._stamp(D1),
+        series_kind="ohlc",
+        previous_close=Decimal("10.00"),
+        open_price=Decimal("10.00"),
+        bars=_build_minute_bars(
+            D1,
+            default_price=Decimal("10.40"),
+            default_volume=Decimal(10000),
+            overrides={
+                time(9, 31): (
+                    Decimal("9.40"),
+                    Decimal("9.50"),
+                    Decimal("9.35"),
+                    Decimal("9.45"),
+                    Decimal(10000),
+                ),
+                time(9, 32): (
+                    Decimal("9.50"),
+                    Decimal("9.60"),
+                    Decimal("9.45"),
+                    Decimal("9.55"),
+                    Decimal(10000),
+                ),
+                time(9, 33): (
+                    Decimal("10.18"),
+                    Decimal("10.25"),
+                    Decimal("10.15"),
+                    Decimal("10.20"),
+                    Decimal(10000),
+                ),
+            },
+        ),
+    )
+
+    with bench.open() as http:
+        uid = http.post(
+            "units",
+            headers={"Idempotency-Key": uuid4().hex},
+            json={"environment": "live", "name": "精细降级防偷看单元", "max_holdings": 5},
+        ).json()["unit_id"]
+        wid = http.post(
+            "workflows",
+            headers={"Idempotency-Key": uuid4().hex},
+            json={"name": "精细缺分笔降级标准模式亚分钟顺延验证"},
+        ).json()["workflow_id"]
+
+        graph = {
+            "nodes": [
+                {
+                    "node_id": "trig_093102",
+                    "x": 0,
+                    "y": 0,
+                    "enabled": True,
+                    "config": {
+                        "kind": "trigger",
+                        "name": "093102触发",
+                        "schedule": {"mode": "daily", "times": ["09:31:02"]},
+                    },
+                },
+                {
+                    "node_id": "sec_sh",
+                    "x": 140,
+                    "y": 0,
+                    "enabled": True,
+                    "config": {"kind": "securities", "securities": [{"market": "SH", "code": "600519"}]},
+                },
+                {
+                    "node_id": "buy_sh",
+                    "x": 280,
+                    "y": 0,
+                    "enabled": True,
+                    "config": {
+                        "kind": "trade",
+                        "action": "buy",
+                        "unit_scope": "fixed",
+                        "unit_ids": [uid],
+                        "sizing": {
+                            "mode": "fixed_shares",
+                            "value": {"kind": "constant", "value": 100, "unit": "shares"},
+                        },
+                        "rule": {"priority": 0, "pricing": {"mode": "fixed", "price": "10.50"}},
+                    },
+                },
+            ],
+            "edges": [
+                {
+                    "edge_id": "e1",
+                    "source_node_id": "trig_093102",
+                    "source_port_id": "start",
+                    "target_node_id": "sec_sh",
+                    "target_port_id": "start",
+                    "kind": "start",
+                },
+                {
+                    "edge_id": "e2",
+                    "source_node_id": "sec_sh",
+                    "source_port_id": "out",
+                    "target_node_id": "buy_sh",
+                    "target_port_id": "in",
+                    "kind": "data",
+                },
+            ],
+        }
+
+        resp = http.post(
+            f"workflows/{wid}/replay",
+            json={
+                "source_kind": "draft",
+                "graph": graph,
+                "start_date": D1.isoformat(),
+                "end_date": D1.isoformat(),
+                "matching": {
+                    "matching_mode": "fine",
+                    "fine_fallback": "downgrade",
+                    "slippage_value": "0",
+                },
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        summary = resp.json()
+
+        assert summary["assumptions"]["fine_degraded_order_count"] == 1
+        assert summary["assumptions"]["minute_precision_trade_days"] == []
+
+        orders_by_plan = {o["plan_id"]: o for o in summary["orders"]}
+        plans_by_code = {p["position"]["security"]["code"]: p for p in summary["plans"]}
+
+        sh_order = orders_by_plan[plans_by_code["600519"]["plan_id"]]
+        assert sh_order["effective_at"] == "2024-06-03T09:31:02+08:00"
+        assert sh_order["termination"] == "filled"
+
+        fills_info = [
+            (f["position"]["security"]["code"], f["shares"], Decimal(f["price"]), f["filled_at"])
+            for f in summary["fills"]
+        ]
+        assert fills_info == [
+            ("600519", 100, Decimal("10.18"), "2024-06-03T09:33:00+08:00"),
+        ]

@@ -15,6 +15,7 @@ type AuctionSession = Literal["open", "close"]
 type HistoricalMinuteKind = Literal["ohlc", "tick_series"]
 type HistoricalTradeKind = Literal["opening_match", "continuous", "closing_match", "after_hours_fixed"]
 type HistoricalTradeSide = Literal["buy", "sell", "neutral"]
+type HistoricalTradeTimePrecision = Literal["second", "minute"]
 
 
 @dataclass(frozen=True)
@@ -264,6 +265,10 @@ class HistoricalTradeTick:
 class HistoricalTrades:
     """
     单只证券单个历史交易日的全天历史分笔成交明细，按真实先后顺序排列。
+
+    `timestamp_precision` 声明分笔时间戳精度：`"second"` 表示每笔 `timestamp` 为秒级或更细的精确成交时刻；
+    `"minute"` 表示上游仅提供分钟桶起点 `HH:MM:00` 及当日升序 `index`（其中 `11:30:00`、`14:57:00`
+    等时段末尾边界分笔保持精确边界时刻）。
     """
 
     security: Security
@@ -271,6 +276,7 @@ class HistoricalTrades:
     stamp: Stamp
     previous_close: Decimal | None
     ticks: tuple[HistoricalTradeTick, ...]
+    timestamp_precision: HistoricalTradeTimePrecision = "second"
 
 
 @dataclass(frozen=True)
@@ -367,6 +373,7 @@ __all__ = [
     "HistoricalTradeKind",
     "HistoricalTradeSide",
     "HistoricalTradeTick",
+    "HistoricalTradeTimePrecision",
     "HistoricalTrades",
     "History",
     "InputSpec",

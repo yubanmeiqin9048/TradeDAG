@@ -33,6 +33,7 @@ from tradedag.platform.db.tx_runtime import read_conn, write_conn
 from .models import MarketHistoryCacheStatus, MarketUpdate
 
 HISTORY_CACHE_DATABASE_NAME = "market_history_cache.sqlite3"
+_CACHE_SCHEMA_VERSION = 1
 _BUSY_TIMEOUT_MS = 5000
 _SECURITY_BATCH_SIZE = 400
 
@@ -331,6 +332,10 @@ class MarketHistoryCacheStore:
             conn.execute(f"PRAGMA synchronous={sync_mode}")
             conn.execute(f"PRAGMA busy_timeout={int(busy_timeout_ms)}")
             conn.execute("BEGIN IMMEDIATE")
+            (version,) = conn.execute("PRAGMA user_version").fetchone()
+            if version != _CACHE_SCHEMA_VERSION:
+                conn.execute("DROP TABLE IF EXISTS historical_trades")
+                conn.execute(f"PRAGMA user_version={_CACHE_SCHEMA_VERSION}")
             for statement in _SCHEMA_DDL:
                 conn.execute(statement)
             conn.execute("COMMIT")

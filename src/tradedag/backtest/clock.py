@@ -1,5 +1,5 @@
 """
-回测 1 分钟离散虚拟事件时钟、交易日历过滤与触发入口时刻对齐。
+回测离散虚拟事件时钟、交易日历过滤与日内触发调度编译。
 """
 
 from __future__ import annotations
@@ -27,10 +27,8 @@ from tradedag.workflow.models import (
 PRE_OPEN_SETTLEMENT_TIME = time(9, 0)
 OPEN_AUCTION_TIME = time(9, 25)
 CLOSE_AUCTION_TIME = time(15, 0)
-_MORNING_CONTINUOUS_START = time(9, 30)
 _MORNING_FIRST_BAR_END = time(9, 31)
 _MORNING_CLOSE = time(11, 30)
-_AFTERNOON_CONTINUOUS_START = time(13, 0)
 _AFTERNOON_FIRST_BAR_END = time(13, 1)
 _AFTERNOON_CONTINUOUS_END = time(14, 57)
 _BEIJING_TIME_RE = re.compile(r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$")
@@ -69,7 +67,7 @@ class VirtualClock:
 @dataclass(frozen=True)
 class ScheduledTriggerDispatch:
     """
-    对齐到日内整分钟检查点后的单个定时、间隔或模拟手动触发派发项。
+    日内离散事件检查点上的单个定时、间隔或模拟手动触发派发项。
     """
 
     workflow_index: int
@@ -82,7 +80,7 @@ class ScheduledTriggerDispatch:
 @dataclass(frozen=True)
 class CompiledSchedulePlan:
     """
-    多工作流对齐后的日内触发计划与亚分钟间隔合并披露列表。
+    多工作流编译后的日内精确秒级触发计划与亚分钟间隔合并披露列表。
     """
 
     triggers_by_time: dict[time, tuple[ScheduledTriggerDispatch, ...]]
@@ -93,6 +91,10 @@ class CompiledSchedulePlan:
 def _add_minutes(base: time, minutes: int) -> time:
     combined = datetime.combine(_REFERENCE_DAY, base) + timedelta(minutes=minutes)
     return combined.time()
+
+
+def _next_minute_boundary(base: time) -> time:
+    return _add_minutes(time(base.hour, base.minute), 1)
 
 
 def _parse_beijing_time(value: str, *, field: str) -> time:
@@ -108,21 +110,6 @@ def _entry_display_name(node: Node, config: TriggerNode) -> str:
     if config.name.strip():
         return config.name.strip()
     return node.node_id
-
-
-def align_trigger_checkpoint_time(raw: time) -> time:
-    """
-    将原始触发时刻按交易时段分层对齐至离散事件检查点。
-    仅连续竞价内部（09:30:00–11:30:00 与 13:00:00–14:57:00，不含端点）带非零秒数的时刻向上对齐至下一整分钟；
-    其余非连续竞价时段均原样保留秒数。
-    """
-    clean = raw.replace(microsecond=0)
-    in_continuous = (_MORNING_CONTINUOUS_START < clean < _MORNING_CLOSE) or (
-        _AFTERNOON_CONTINUOUS_START < clean < _AFTERNOON_CONTINUOUS_END
-    )
-    if in_continuous and clean.second != 0:
-        return _add_minutes(time(clean.hour, clean.minute), 1)
-    return clean
 
 
 def resolve_open_trading_days(
@@ -172,7 +159,7 @@ def compile_workflow_schedules(
     manual_schedules: Mapping[tuple[str, str], Sequence[str]] | None = None,
 ) -> CompiledSchedulePlan:
     """
-    编译并对齐所选全部工作流中已启用触发入口的日内调度表，自动合并 `< 60` 秒间隔触发并拦截零可运行入口配置。
+    编译所选全部工作流中已启用触发入口的日内调度表；保留定时、手动与窗口起点的精确秒数，自动将 `< 60` 秒的间隔触发合并至 60 秒并拦截零可运行入口配置。
     """
     manual_map = dict(manual_schedules) if manual_schedules is not None else {}
     known_manual_entries: set[tuple[str, str]] = set()
@@ -219,7 +206,7 @@ def compile_workflow_schedules(
                 kind = "daily"
                 for raw_str in dict.fromkeys(sched.times):
                     parsed = _parse_beijing_time(raw_str, field="times")
-                    entry_times.add(align_trigger_checkpoint_time(parsed))
+                    entry_times.add(parsed.replace(microsecond=0))
             elif isinstance(sched, IntervalSchedule):
                 kind = "interval"
                 if sched.seconds < 60:
@@ -242,7 +229,7 @@ def compile_workflow_schedules(
                     end_dt = datetime.combine(_REFERENCE_DAY, _parse_beijing_time(window.end, field="windows"), BEIJING)
                     cur = start_dt
                     while cur < end_dt:
-                        entry_times.add(align_trigger_checkpoint_time(cur.time()))
+                        entry_times.add(cur.time().replace(microsecond=0))
                         cur += timedelta(seconds=step_seconds)
             elif isinstance(sched, ManualSchedule):
                 raw_manual = manual_map.get((wf_id, node.node_id), ())
@@ -250,7 +237,7 @@ def compile_workflow_schedules(
                     kind = "manual"
                     for raw_str in dict.fromkeys(raw_manual):
                         parsed = _parse_beijing_time(raw_str, field="manual_schedules")
-                        entry_times.add(align_trigger_checkpoint_time(parsed))
+                        entry_times.add(parsed.replace(microsecond=0))
 
             if kind is not None and entry_times:
                 dispatch = ScheduledTriggerDispatch(
@@ -260,8 +247,8 @@ def compile_workflow_schedules(
                     entry_name=entry_name,
                     trigger_kind=kind,
                 )
-                for aligned_t in sorted(entry_times):
-                    by_time.setdefault(aligned_t, []).append(dispatch)
+                for trigger_t in sorted(entry_times):
+                    by_time.setdefault(trigger_t, []).append(dispatch)
 
     if not by_time:
         raise Rejected(
@@ -291,7 +278,7 @@ def next_intraday_checkpoint(
     extra_checkpoints: Sequence[time] = (),
 ) -> time | None:
     """
-    计算交易日内严格晚于 `current_time` 的下一个离散事件检查点；无在途委托、无挂起唤醒且无触发事件的空分钟自动跳步。
+    计算交易日内严格晚于 `current_time` 的下一个离散事件检查点；存在在途委托时按连续竞价整分钟边界推进，无在途委托、无挂起唤醒且无触发事件的空时段自动跳步。
     """
     candidates: list[time] = []
 
@@ -317,11 +304,11 @@ def next_intraday_checkpoint(
         if current_time is None or current_time < _MORNING_FIRST_BAR_END:
             candidates.append(_MORNING_FIRST_BAR_END)
         elif _MORNING_FIRST_BAR_END <= current_time < _MORNING_CLOSE:
-            candidates.append(_add_minutes(current_time, 1))
+            candidates.append(_next_minute_boundary(current_time))
         elif _MORNING_CLOSE <= current_time < _AFTERNOON_FIRST_BAR_END:
             candidates.append(_AFTERNOON_FIRST_BAR_END)
         elif _AFTERNOON_FIRST_BAR_END <= current_time < _AFTERNOON_CONTINUOUS_END:
-            candidates.append(_add_minutes(current_time, 1))
+            candidates.append(_next_minute_boundary(current_time))
 
     return min(candidates) if candidates else None
 
@@ -334,7 +321,6 @@ __all__ = [
     "ScheduledTriggerDispatch",
     "ScheduledTriggerKind",
     "VirtualClock",
-    "align_trigger_checkpoint_time",
     "compile_workflow_schedules",
     "next_intraday_checkpoint",
     "resolve_open_trading_days",

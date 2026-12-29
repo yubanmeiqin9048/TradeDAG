@@ -859,6 +859,9 @@ class _HistoricalMatchHostAdapter:
     def record_fine_downgrade(self, security: Security, trading_date: date, order_id: str, reason: str) -> None:
         self._runner.record_fine_downgrade(security, trading_date, order_id, reason)
 
+    def record_minute_precision_trade_day(self, trading_date: date) -> None:
+        self._runner.record_minute_precision_trade_day(trading_date)
+
 
 @dataclass
 class _ActiveBacktestRound:
@@ -1031,6 +1034,7 @@ class BacktestRunner:
         self._day_turnover: defaultdict[tuple[date, str], Decimal] = defaultdict(lambda: Decimal(0))
         self._day_fees: defaultdict[tuple[date, str], Decimal] = defaultdict(lambda: Decimal(0))
         self._fine_downgrades: dict[tuple[tuple[str, str], date], _FineDowngradeState] = {}
+        self._minute_precision_trade_days: set[date] = set()
         self._active_rounds: list[_ActiveBacktestRound] = []
         self._evicted_skip_reasons: dict[tuple[str, str], Counter[str]] = {}
 
@@ -1267,6 +1271,12 @@ class BacktestRunner:
             existing.reason = reason
         existing.order_ids.add(order_id)
 
+    def record_minute_precision_trade_day(self, trading_date: date) -> None:
+        """
+        记录精细模式中将分钟级历史分笔按桶内成交序号插值秒级时点的交易日。
+        """
+        self._minute_precision_trade_days.add(trading_date)
+
     def run(self) -> BacktestRunArtifact:
         """
         按离散虚拟事件时钟推进全部交易日与同刻度因果事件链，最终合成不可变 BacktestRunArtifact。
@@ -1399,7 +1409,7 @@ class BacktestRunner:
             if self._matcher is not None:
                 self._matcher.on_open_auction(self._match_host, virtual_now)
             self._flush_deferred_auction_cancels(virtual_now)
-        elif (time(9, 31) <= t <= time(11, 30)) or (time(13, 1) <= t <= time(14, 57)):
+        elif (time(9, 30) < t <= time(11, 30)) or (time(13, 0) < t <= time(14, 57)):
             if self._matcher is not None and self.active_orders_before(virtual_now):
                 self._matcher.on_continuous_tick(self._match_host, virtual_now)
         elif t == CLOSE_AUCTION_TIME:
@@ -2486,6 +2496,7 @@ class BacktestRunner:
             unknown_listing_count=snap.unknown_listing_count,
             coalesced_triggers=self.prepared.schedule_plan.coalesced_triggers,
             tick_series_days=snap.tick_series_days,
+            minute_precision_trade_days=tuple(sorted(self._minute_precision_trade_days)),
             fine_degraded_order_count=sum(item.order_count for item in degradations),
             fine_degradations=degradations,
             unsettled_holdings=all_warnings,

@@ -853,6 +853,7 @@ function makeReportDetailFixture(benchmarkOverride?: "SZ399006"): BacktestReport
         },
       ],
       tick_series_days: ["2026-09-01", "2026-09-02"],
+      minute_precision_trade_days: ["2026-09-03", "2026-09-04"],
       fine_degraded_order_count: 3,
       fine_degradations: [
         {
@@ -927,6 +928,8 @@ it("报告详情页醒目展示锁定修订、假设与降级/停牌警示横幅
   expect(within(warnBanner).getByText(/SZ\.000001/)).toBeInTheDocument();
   expect(within(warnBanner).getByText(/2026-09-12/)).toBeInTheDocument();
   expect(within(warnBanner).getByText(/240 点历史分时.*2/)).toBeInTheDocument();
+  expect(within(warnBanner).getByText(/分钟级分笔序号插值（2 个交易日）：/)).toBeInTheDocument();
+  expect(within(warnBanner).getByText("2026-09-03、2026-09-04")).toBeInTheDocument();
   expect(within(warnBanner).getByText(/不模拟持股期限差异化红利税/)).toBeInTheDocument();
   expect(within(warnBanner).getByText(/SZ\.000506.*4\.50/)).toBeInTheDocument();
   expect(within(warnBanner).getByText(/SH\.510300.*3\.845/)).toBeInTheDocument();
@@ -1275,6 +1278,7 @@ it("报告详情页在诊断计数为 0 或旧报告缺省字段时安全渲染�
   mockBaseShell();
   const base = makeReportDetailFixture();
   const {
+    minute_precision_trade_days: _mptd,
     planning_skip_count: _psc,
     planning_skip_reasons: _psr,
     incomputable_node_count: _inc,
@@ -1309,6 +1313,7 @@ it("报告详情页在诊断计数为 0 或旧报告缺省字段时安全渲染�
   const legacyBanner = screen.getByRole("region", { name: "假设与数据质量警示" });
   expect(within(legacyBanner).queryByText(/规划跳过/)).not.toBeInTheDocument();
   expect(within(legacyBanner).queryByText(/不可计算\/异常节点/)).not.toBeInTheDocument();
+  expect(within(legacyBanner).queryByText(/分钟级分笔序号插值/)).not.toBeInTheDocument();
   expect(within(legacyBanner).queryByRole("alert")).not.toBeInTheDocument();
 });
 

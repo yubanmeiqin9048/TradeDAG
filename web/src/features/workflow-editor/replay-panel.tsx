@@ -534,6 +534,7 @@ export function ReplaySummaryStrip({
 }: ReplaySummaryStripProps) {
   const { assumptions } = summary;
   const approx = assumptions.approximations;
+  const minutePrecisionTradeDays = assumptions.minute_precision_trade_days ?? [];
 
   const degradedCodes = Array.from(
     new Set(assumptions.fine_degradations.map((d) => `${d.security.market}.${d.security.code}`)),
@@ -629,6 +630,7 @@ export function ReplaySummaryStrip({
         assumptions.fine_degraded_order_count > 0 ||
         assumptions.fine_degradations.length > 0 ||
         assumptions.tick_series_days.length > 0 ||
+        minutePrecisionTradeDays.length > 0 ||
         assumptions.unsettled_holdings.length > 0) && (
         <div className="flex flex-wrap items-center gap-1.5">
           {approx.book_pricing && (
@@ -676,6 +678,15 @@ export function ReplaySummaryStrip({
             <Tip content={`远期 240 点历史分时交易日：${assumptions.tick_series_days.join("、")}`}>
               <Badge tone="warn" className="font-mono tabular-nums">
                 240 点分时包络 {assumptions.tick_series_days.length} 日
+              </Badge>
+            </Tip>
+          )}
+          {minutePrecisionTradeDays.length > 0 && (
+            <Tip
+              content={`分钟级历史分笔按桶内成交序号插值秒级时点的交易日：${minutePrecisionTradeDays.join("、")}`}
+            >
+              <Badge tone="warn" className="font-mono tabular-nums">
+                分钟分笔插值 {minutePrecisionTradeDays.length} 日
               </Badge>
             </Tip>
           )}
