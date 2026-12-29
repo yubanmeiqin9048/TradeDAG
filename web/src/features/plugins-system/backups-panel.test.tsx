@@ -284,7 +284,7 @@ it("展示历史行情缓存占用与交易日范围，清理前走危险 Confir
 
 it("备份列表支持切换每页条数、页码直跳并在非首页创建备份后回到第 1 页", async () => {
   const user = userEvent.setup();
-  const queries: Array<{ offset: string | null; limit: string | null }> = [];
+  const queries: Array<{ offset: string | null; limit: string | null; order: string | null }> = [];
   const total = 35;
 
   vi.stubGlobal(
@@ -304,6 +304,7 @@ it("备份列表支持切换每页条数、页码直跳并在非首页创建备�
         queries.push({
           offset: url.searchParams.get("offset"),
           limit: url.searchParams.get("limit"),
+          order: url.searchParams.get("order"),
         });
         const count = Math.max(0, Math.min(limit, total - offset));
         return Response.json({
@@ -331,17 +332,20 @@ it("备份列表支持切换每页条数、页码直跳并在非首页创建备�
   );
 
   expect((await screen.findAllByText("BK-0000")).length).toBeGreaterThan(0);
-  expect(queries[0]).toEqual({ offset: "0", limit: "20" });
+  expect(queries[0]).toEqual({ offset: "0", limit: "20", order: "asc" });
 
   await user.click(screen.getByRole("combobox", { name: "每页条数" }));
   await user.click(await screen.findByRole("option", { name: "10 条/页" }));
-  await waitFor(() => expect(queries.at(-1)).toEqual({ offset: "0", limit: "10" }));
+  await waitFor(() => expect(queries.at(-1)).toEqual({ offset: "0", limit: "10", order: "asc" }));
 
   const jump = screen.getByLabelText("跳转页码");
   fireEvent.change(jump, { target: { value: "3" } });
   fireEvent.keyDown(jump, { key: "Enter" });
-  await waitFor(() => expect(queries.at(-1)).toEqual({ offset: "20", limit: "10" }));
+  await waitFor(() => expect(queries.at(-1)).toEqual({ offset: "20", limit: "10", order: "asc" }));
+
+  await user.click(screen.getByRole("button", { name: "当前编号升序，点击切换为编号降序" }));
+  await waitFor(() => expect(queries.at(-1)).toEqual({ offset: "0", limit: "10", order: "desc" }));
 
   await user.click(screen.getByRole("button", { name: "创建备份" }));
-  await waitFor(() => expect(queries.at(-1)).toEqual({ offset: "0", limit: "10" }));
+  await waitFor(() => expect(queries.at(-1)).toEqual({ offset: "0", limit: "10", order: "desc" }));
 });

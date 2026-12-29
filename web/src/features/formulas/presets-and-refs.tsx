@@ -29,6 +29,7 @@ import { Label as FormLabel } from "@/shared/ui/label";
 import { NumberInput } from "@/shared/ui/number-input";
 import { PaginationBar, usePagination } from "@/shared/ui/pagination";
 import { Skeleton } from "@/shared/ui/skeleton";
+import { SortOrderToggle, type SortOrder } from "@/shared/ui/table";
 import { toast } from "@/shared/ui/toast";
 import { Tip } from "@/shared/ui/tooltip";
 import { useAction } from "@/shared/hooks/use-command";
@@ -385,15 +386,16 @@ function AddPresetDialog({
 }
 
 export function ReferencesCard({ formulaId, definition }: { formulaId: string; definition?: Definition }) {
+  const [order, setOrder] = useState<SortOrder>("asc");
   const { page, pageSize, offset, setPage, setPageSize } = usePagination({
     initialPageSize: 20,
-    scopeKey: formulaId,
+    scopeKey: `${formulaId}:${order}`,
   });
   const { ref, visible } = useVisibleOnce<HTMLElement>();
   const refs = useQuery({
     ...workbenchQueryOptions({
-      queryKey: queryKeys.formulas.references(formulaId, { offset, limit: pageSize }),
-      queryFn: (s) => api.references(formulaId, { offset, limit: pageSize }, s),
+      queryKey: queryKeys.formulas.references(formulaId, { offset, limit: pageSize, order }),
+      queryFn: (s) => api.references(formulaId, { offset, limit: pageSize, order }, s),
       enabled: visible,
       topics: ["formulas", "workflows"],
     }),
@@ -414,6 +416,15 @@ export function ReferencesCard({ formulaId, definition }: { formulaId: string; d
           </>
         }
         hint="哪些工作流修订的节点正在使用此公式"
+        aside={
+          <SortOrderToggle
+            size="xs"
+            order={order}
+            onChange={setOrder}
+            ascLabel="顺序"
+            descLabel="倒序"
+          />
+        }
       />
       <div className="flex-1">
         {refs.isPending && !refs.data ? (

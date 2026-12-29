@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Bookmark, Pencil, Plus, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { queryKeys, strategiesQueryOptions, watchlistsQueryOptions } from "@/shared/api/queries";
 import {
@@ -22,15 +22,35 @@ import { Label } from "@/shared/ui/label";
 import { PaginationBar, paginateItems, usePagination } from "@/shared/ui/pagination";
 import { RefreshButton } from "@/shared/ui/refresh-button";
 import { Skeleton } from "@/shared/ui/skeleton";
+import {
+  DataTable,
+  DataTableBody,
+  DataTableHead,
+  DataTableHeader,
+  DataTableRow,
+  SortableHead,
+  compareNullable,
+  nextSortState,
+  type SortOrder,
+} from "@/shared/ui/table";
 import { toast } from "@/shared/ui/toast";
 import { SecurityLabel } from "@/shared/components/security-label";
 import { useAction } from "@/shared/hooks/use-command";
+import { compareDecimal } from "@/shared/lib/decimal";
 import { beijingDateTime, formatPrice } from "@/shared/lib/format";
 import { marketForCode } from "@/features/workflow-editor/lib/graph";
 import { WATCHLIST_LIFETIME_LABEL } from "@/shared/lib/labels";
 import { refetchAll, workbenchQueryOptions } from "@/shared/lib/query";
 import { formatSourceIdLabel } from "@/shared/lib/source-catalog";
 import { cn } from "@/shared/lib/utils";
+
+type WatchlistSortKey = "security" | "entered_at" | "entry_price" | "rank";
+
+function parseTimestamp(value: string | null | undefined): number | null {
+  if (!value) return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : null;
+}
 
 function parseSecurityTokens(raw: string): { securities: { market: "SH" | "SZ"; code: string }[]; error?: string } {
   const tokens = raw
@@ -191,13 +211,59 @@ export function WatchlistsPage() {
   };
 
   const active = detail.data;
+  const [memberSort, setMemberSort] = useState<{ sort: WatchlistSortKey; order: SortOrder }>({
+    sort: "security",
+    order: "asc",
+  });
   const membersPaging = usePagination({
     initialPageSize: 50,
-    scopeKey: active?.watchlist_id ?? "",
+    scopeKey: `${active?.watchlist_id ?? ""}:${memberSort.sort}:${memberSort.order}`,
   });
-  const pagedMembers = active
-    ? paginateItems(active.members, membersPaging.page, membersPaging.pageSize)
-    : [];
+  const sortedMembers = useMemo(() => {
+    const raw = active?.members ?? [];
+    if (!raw.length) return raw;
+    const compareSecurity = (a: WatchlistMember, b: WatchlistMember) =>
+      `${a.security.market}.${a.security.code}`.localeCompare(`${b.security.market}.${b.security.code}`);
+    return [...raw].sort((a, b) => {
+      let cmp = 0;
+      switch (memberSort.sort) {
+        case "security":
+          cmp = compareNullable(
+            `${a.security.market}.${a.security.code}`,
+            `${b.security.market}.${b.security.code}`,
+            (x, y) => x.localeCompare(y),
+            memberSort.order,
+          );
+          break;
+        case "entered_at":
+          cmp = compareNullable(
+            parseTimestamp(a.entered_at),
+            parseTimestamp(b.entered_at),
+            (x, y) => x - y,
+            memberSort.order,
+          );
+          break;
+        case "entry_price":
+          cmp = compareNullable(
+            a.entry_price != null && a.entry_price !== "" ? a.entry_price : null,
+            b.entry_price != null && b.entry_price !== "" ? b.entry_price : null,
+            compareDecimal,
+            memberSort.order,
+          );
+          break;
+        case "rank":
+          cmp = compareNullable(
+            a.entry_rank,
+            b.entry_rank,
+            (x, y) => x - y,
+            memberSort.order,
+          );
+          break;
+      }
+      return cmp !== 0 ? cmp : compareSecurity(a, b);
+    });
+  }, [active?.members, memberSort]);
+  const pagedMembers = paginateItems(sortedMembers, membersPaging.page, membersPaging.pageSize);
   const missingQuoteCount = active?.members.filter((m) => m.entry_price == null).length ?? 0;
 
   return (
@@ -343,20 +409,52 @@ export function WatchlistsPage() {
                 ) : (
                   <div className="overflow-hidden rounded-lg border border-border-soft">
                     <div className="overflow-x-auto">
-                      <table className="w-full border-collapse text-xs">
-                        <thead>
-                          <tr className="border-b border-border-soft bg-inset/60 text-left whitespace-nowrap text-muted-foreground">
-                            <th className="px-3 py-2 font-medium">证券</th>
-                            <th className="px-3 py-2 font-medium">入池时间</th>
-                            <th className="px-3 py-2 font-medium">入池价格 / 行情时点</th>
-                            <th className="px-3 py-2 font-medium">来源 / 名次 / 评分</th>
-                            <th className="px-3 py-2 font-medium">命名快照字段</th>
-                            <th className="px-3 py-2 text-right font-medium">操作</th>
+                      <DataTable>
+                        <DataTableHeader sticky={false} className="bg-inset/60">
+                          <tr>
+                            <SortableHead
+                              active={memberSort.sort === "security"}
+                              order={memberSort.order}
+                              onSort={() => setMemberSort((prev) => nextSortState(prev, "security", "asc"))}
+                              className="px-3 first:pl-3 last:pr-3"
+                            >
+                              证券
+                            </SortableHead>
+                            <SortableHead
+                              active={memberSort.sort === "entered_at"}
+                              order={memberSort.order}
+                              onSort={() => setMemberSort((prev) => nextSortState(prev, "entered_at", "desc"))}
+                              className="px-3 first:pl-3 last:pr-3"
+                            >
+                              入池时间
+                            </SortableHead>
+                            <SortableHead
+                              active={memberSort.sort === "entry_price"}
+                              order={memberSort.order}
+                              onSort={() => setMemberSort((prev) => nextSortState(prev, "entry_price", "desc"))}
+                              className="px-3 first:pl-3 last:pr-3"
+                            >
+                              入池价格 / 行情时点
+                            </SortableHead>
+                            <SortableHead
+                              active={memberSort.sort === "rank"}
+                              order={memberSort.order}
+                              onSort={() => setMemberSort((prev) => nextSortState(prev, "rank", "asc"))}
+                              className="px-3 first:pl-3 last:pr-3"
+                            >
+                              来源 / 名次 / 评分
+                            </SortableHead>
+                            <DataTableHead className="px-3 first:pl-3 last:pr-3">
+                              命名快照字段
+                            </DataTableHead>
+                            <DataTableHead numeric className="px-3 first:pl-3 last:pr-3">
+                              操作
+                            </DataTableHead>
                           </tr>
-                        </thead>
-                        <tbody className="divide-y divide-border-soft">
+                        </DataTableHeader>
+                        <DataTableBody>
                           {pagedMembers.map((m) => (
-                          <tr key={`${m.security.market}.${m.security.code}`} className="hover:bg-inset/30">
+                          <DataTableRow key={`${m.security.market}.${m.security.code}`}>
                             <td className="px-3 py-2">
                               <SecurityLabel security={m.security} />
                             </td>
@@ -425,10 +523,10 @@ export function WatchlistsPage() {
                                 移除
                               </Button>
                             </td>
-                          </tr>
+                          </DataTableRow>
                           ))}
-                        </tbody>
-                      </table>
+                        </DataTableBody>
+                      </DataTable>
                     </div>
                     <PaginationBar
                       page={membersPaging.page}

@@ -246,7 +246,10 @@ it("单元明细可见后独立读取，刷新不触发未查看明细，切换�
 
   reveal(screen.getByRole("heading", { name: "持仓" }));
   expect(await screen.findByText("该单元暂无持仓")).toBeInTheDocument();
-  expect(positions).toHaveBeenCalledWith({ unit_id: UNIT_A.unit_id, offset: 0, limit: 50 }, expect.any(AbortSignal));
+  expect(positions).toHaveBeenCalledWith(
+    { unit_id: UNIT_A.unit_id, offset: 0, limit: 50, sort: "default", order: "asc" },
+    expect.any(AbortSignal),
+  );
   fireEvent.click(screen.getByRole("button", { name: "刷新单元持仓" }));
   await waitFor(() => expect(positions).toHaveBeenCalledTimes(2));
   expect(lots).not.toHaveBeenCalled();
@@ -268,7 +271,10 @@ it("单元明细可见后独立读取，刷新不触发未查看明细，切换�
   expect(screen.queryByText("暂无预占记录")).not.toBeInTheDocument();
   reveal(screen.getByRole("heading", { name: "在途预占" }));
   expect(await screen.findByText("暂无预占记录")).toBeInTheDocument();
-  expect(reservations).toHaveBeenLastCalledWith({ unit_id: next.unit_id, offset: 0, limit: 50 }, expect.any(AbortSignal));
+  expect(reservations).toHaveBeenLastCalledWith(
+    { unit_id: next.unit_id, offset: 0, limit: 50, sort: "default", order: "asc" },
+    expect.any(AbortSignal),
+  );
 });
 
 it("在途预占筛选可切换仅看占用中与全部记录", async () => {
@@ -916,21 +922,26 @@ it("人工成交归属支持切换每页条数与页码直跳", async () => {
   renderWithRouter(<ExternalTrades units={[UNIT_A]} />);
   reveal(screen.getByRole("heading", { name: "人工成交归属" }));
   expect(await screen.findByText("fill-1")).toBeInTheDocument();
-  expect(trades).toHaveBeenLastCalledWith({ offset: 0, limit: 50 }, expect.any(AbortSignal));
+  expect(trades).toHaveBeenLastCalledWith({ offset: 0, limit: 50, order: "desc" }, expect.any(AbortSignal));
 
   await user.click(screen.getByRole("combobox", { name: "每页条数" }));
   await user.click(await screen.findByRole("option", { name: "20 条/页" }));
   await waitFor(() =>
-    expect(trades).toHaveBeenLastCalledWith({ offset: 0, limit: 20 }, expect.any(AbortSignal)),
+    expect(trades).toHaveBeenLastCalledWith({ offset: 0, limit: 20, order: "desc" }, expect.any(AbortSignal)),
   );
 
   const jump = screen.getByLabelText("跳转页码");
   fireEvent.change(jump, { target: { value: "3" } });
   fireEvent.keyDown(jump, { key: "Enter" });
   await waitFor(() =>
-    expect(trades).toHaveBeenLastCalledWith({ offset: 40, limit: 20 }, expect.any(AbortSignal)),
+    expect(trades).toHaveBeenLastCalledWith({ offset: 40, limit: 20, order: "desc" }, expect.any(AbortSignal)),
   );
   expect(await screen.findByText("fill-41")).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "当前最新在前，点击切换为最早在前" }));
+  await waitFor(() =>
+    expect(trades).toHaveBeenLastCalledWith({ offset: 0, limit: 20, order: "asc" }, expect.any(AbortSignal)),
+  );
 });
 
 it("模拟周期分页支持每页期数切换、页码直跳并在收起历史后回到第 1 页", async () => {
@@ -962,26 +973,52 @@ it("模拟周期分页支持每页期数切换、页码直跳并在收起历史�
     <SimulationPanel unit={VIRTUAL} cycleId="first" available="1000000" onChanged={vi.fn()} />,
   );
   const historyToggle = await screen.findByRole("button", { name: /历史周期/ });
-  expect(cycles).toHaveBeenLastCalledWith(VIRTUAL.unit_id, { offset: 0, limit: 20 }, expect.any(AbortSignal));
+  expect(cycles).toHaveBeenLastCalledWith(
+    VIRTUAL.unit_id,
+    { offset: 0, limit: 20, order: "desc" },
+    expect.any(AbortSignal),
+  );
   fireEvent.click(historyToggle);
 
   await user.click(await screen.findByRole("combobox", { name: "每页条数" }));
   await user.click(await screen.findByRole("option", { name: "10 期/页" }));
   await waitFor(() =>
-    expect(cycles).toHaveBeenLastCalledWith(VIRTUAL.unit_id, { offset: 0, limit: 10 }, expect.any(AbortSignal)),
+    expect(cycles).toHaveBeenLastCalledWith(
+      VIRTUAL.unit_id,
+      { offset: 0, limit: 10, order: "desc" },
+      expect.any(AbortSignal),
+    ),
   );
 
   const jump = screen.getByLabelText("跳转页码");
   fireEvent.change(jump, { target: { value: "3" } });
   fireEvent.keyDown(jump, { key: "Enter" });
   await waitFor(() =>
-    expect(cycles).toHaveBeenLastCalledWith(VIRTUAL.unit_id, { offset: 20, limit: 10 }, expect.any(AbortSignal)),
+    expect(cycles).toHaveBeenLastCalledWith(
+      VIRTUAL.unit_id,
+      { offset: 20, limit: 10, order: "desc" },
+      expect.any(AbortSignal),
+    ),
   );
   expect(await screen.findByRole("button", { name: /\+200\.00 元/ })).toBeInTheDocument();
 
+  await user.click(screen.getByRole("button", { name: "当前最新在前，点击切换为最早在前" }));
+  await waitFor(() =>
+    expect(cycles).toHaveBeenLastCalledWith(
+      VIRTUAL.unit_id,
+      { offset: 0, limit: 10, order: "asc" },
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(historyToggle).toHaveTextContent("收起");
+
   fireEvent.click(historyToggle);
   await waitFor(() =>
-    expect(cycles).toHaveBeenLastCalledWith(VIRTUAL.unit_id, { offset: 0, limit: 10 }, expect.any(AbortSignal)),
+    expect(cycles).toHaveBeenLastCalledWith(
+      VIRTUAL.unit_id,
+      { offset: 0, limit: 10, order: "asc" },
+      expect.any(AbortSignal),
+    ),
   );
 });
 
@@ -1052,16 +1089,66 @@ it("单元明细持仓、批次、预占各自独立分页并展示服务端总�
   await user.click(within(posCard).getByRole("combobox", { name: "每页条数" }));
   await user.click(await screen.findByRole("option", { name: "20 条/页" }));
   await waitFor(() =>
-    expect(positions).toHaveBeenLastCalledWith({ unit_id: UNIT_A.unit_id, offset: 0, limit: 20 }, expect.any(AbortSignal)),
+    expect(positions).toHaveBeenLastCalledWith(
+      { unit_id: UNIT_A.unit_id, offset: 0, limit: 20, sort: "default", order: "asc" },
+      expect.any(AbortSignal),
+    ),
   );
   const jump = within(posCard).getByLabelText("跳转页码");
   fireEvent.change(jump, { target: { value: "2" } });
   fireEvent.keyDown(jump, { key: "Enter" });
   await waitFor(() =>
-    expect(positions).toHaveBeenLastCalledWith({ unit_id: UNIT_A.unit_id, offset: 20, limit: 20 }, expect.any(AbortSignal)),
+    expect(positions).toHaveBeenLastCalledWith(
+      { unit_id: UNIT_A.unit_id, offset: 20, limit: 20, sort: "default", order: "asc" },
+      expect.any(AbortSignal),
+    ),
   );
   expect(lots).toHaveBeenCalledTimes(1);
-  expect(lots).toHaveBeenCalledWith({ unit_id: UNIT_A.unit_id, offset: 0, limit: 50 }, expect.any(AbortSignal));
+  expect(lots).toHaveBeenCalledWith(
+    { unit_id: UNIT_A.unit_id, offset: 0, limit: 50, sort: "trading_date", order: "asc" },
+    expect.any(AbortSignal),
+  );
   expect(reservations).toHaveBeenCalledTimes(1);
-  expect(reservations).toHaveBeenCalledWith({ unit_id: UNIT_A.unit_id, offset: 0, limit: 50 }, expect.any(AbortSignal));
+  expect(reservations).toHaveBeenCalledWith(
+    { unit_id: UNIT_A.unit_id, offset: 0, limit: 50, sort: "default", order: "asc" },
+    expect.any(AbortSignal),
+  );
+
+  const posSharesHeader = within(posCard).getByRole("columnheader", { name: "持仓（股）" });
+  await user.click(within(posSharesHeader).getByRole("button", { name: "持仓（股）" }));
+  await waitFor(() =>
+    expect(positions).toHaveBeenLastCalledWith(
+      { unit_id: UNIT_A.unit_id, offset: 0, limit: 20, sort: "shares", order: "desc" },
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(posSharesHeader).toHaveAttribute("aria-sort", "descending");
+  await user.click(within(posSharesHeader).getByRole("button", { name: "持仓（股）" }));
+  await waitFor(() =>
+    expect(positions).toHaveBeenLastCalledWith(
+      { unit_id: UNIT_A.unit_id, offset: 0, limit: 20, sort: "shares", order: "asc" },
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(posSharesHeader).toHaveAttribute("aria-sort", "ascending");
+
+  const lotAmountHeader = within(lotCard).getByRole("columnheader", { name: "剩余金额" });
+  await user.click(within(lotAmountHeader).getByRole("button", { name: "剩余金额" }));
+  await waitFor(() =>
+    expect(lots).toHaveBeenLastCalledWith(
+      { unit_id: UNIT_A.unit_id, offset: 0, limit: 50, sort: "remaining_amount", order: "desc" },
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(lotAmountHeader).toHaveAttribute("aria-sort", "descending");
+
+  const resCashHeader = within(resCard).getByRole("columnheader", { name: "现金" });
+  await user.click(within(resCashHeader).getByRole("button", { name: "现金" }));
+  await waitFor(() =>
+    expect(reservations).toHaveBeenLastCalledWith(
+      { unit_id: UNIT_A.unit_id, offset: 0, limit: 50, sort: "cash", order: "desc" },
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(resCashHeader).toHaveAttribute("aria-sort", "descending");
 });

@@ -35,6 +35,7 @@ import { PaginationBar, usePagination } from "@/shared/ui/pagination";
 import { Skeleton } from "@/shared/ui/skeleton";
 import { StatusDot } from "@/shared/ui/status-dot";
 import { Switch } from "@/shared/ui/switch";
+import { SortOrderToggle, type SortOrder } from "@/shared/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/shared/ui/tabs";
 import { Tip } from "@/shared/ui/tooltip";
 import {
@@ -740,6 +741,7 @@ export function ReplayWorkspacePanel({
   const [tab, setTab] = useState<"nodes" | "round-actions" | "ledger">("nodes");
   const [activePortId, setActivePortId] = useState<string>("");
   const [memberKind, setMemberKind] = useState<"members" | "skipped-members">("members");
+  const [memberOrder, setMemberOrder] = useState<SortOrder>("asc");
 
   const dayOptions = useMemo<[string, string][]>(
     () =>
@@ -804,6 +806,7 @@ export function ReplayWorkspacePanel({
       activeNodeResult?.node_id ?? "",
       resolvedPortId,
       memberKind,
+      memberOrder,
     ]),
   });
 
@@ -817,6 +820,7 @@ export function ReplayWorkspacePanel({
       memberKind,
       memberOffset,
       memberPageSize,
+      memberOrder,
     ),
     queryFn: ({ signal }) =>
       api.canvasReplayPortMembers(
@@ -826,7 +830,7 @@ export function ReplayWorkspacePanel({
         activeNodeResult!.node_id,
         resolvedPortId,
         memberKind,
-        { offset: memberOffset, limit: memberPageSize },
+        { offset: memberOffset, limit: memberPageSize, order: memberOrder },
         signal,
       ),
     enabled: Boolean(
@@ -1098,34 +1102,43 @@ export function ReplayWorkspacePanel({
                           )}
                         </div>
 
-                        <div className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5">
-                          <button
-                            type="button"
-                            onClick={() => setMemberKind("members")}
-                            className={cn(
-                              "rounded px-2 py-0.5 text-2xs transition-colors",
-                              memberKind === "members"
-                                ? "bg-card font-medium text-foreground shadow-control"
-                                : "text-muted-foreground hover:text-foreground",
-                            )}
-                          >
-                            交付 {activePortStat ? activePortStat.total : activeNodeResult.total}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setMemberKind("skipped-members")}
-                            className={cn(
-                              "rounded px-2 py-0.5 text-2xs transition-colors",
-                              memberKind === "skipped-members"
-                                ? "bg-card font-medium text-foreground shadow-control"
-                                : "text-muted-foreground hover:text-foreground",
-                            )}
-                          >
-                            跳过{" "}
-                            {activePortStat
-                              ? activePortStat.skipped_total
-                              : activeNodeResult.skipped_total}
-                          </button>
+                        <div className="flex items-center gap-1.5">
+                          <div className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5">
+                            <button
+                              type="button"
+                              onClick={() => setMemberKind("members")}
+                              className={cn(
+                                "rounded px-2 py-0.5 text-2xs transition-colors",
+                                memberKind === "members"
+                                  ? "bg-card font-medium text-foreground shadow-control"
+                                  : "text-muted-foreground hover:text-foreground",
+                              )}
+                            >
+                              交付 {activePortStat ? activePortStat.total : activeNodeResult.total}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setMemberKind("skipped-members")}
+                              className={cn(
+                                "rounded px-2 py-0.5 text-2xs transition-colors",
+                                memberKind === "skipped-members"
+                                  ? "bg-card font-medium text-foreground shadow-control"
+                                  : "text-muted-foreground hover:text-foreground",
+                              )}
+                            >
+                              跳过{" "}
+                              {activePortStat
+                                ? activePortStat.skipped_total
+                                : activeNodeResult.skipped_total}
+                            </button>
+                          </div>
+                          <SortOrderToggle
+                            size="xs"
+                            ascLabel="顺序"
+                            descLabel="倒序"
+                            order={memberOrder}
+                            onChange={setMemberOrder}
+                          />
                         </div>
                       </div>
 

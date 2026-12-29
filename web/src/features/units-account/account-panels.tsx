@@ -23,6 +23,7 @@ import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
 import { PaginationBar, usePagination } from "@/shared/ui/pagination";
 import { RefreshButton } from "@/shared/ui/refresh-button";
+import { SortOrderToggle, type SortOrder } from "@/shared/ui/table";
 import { toast } from "@/shared/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "@/shared/ui/toggle-group";
 import { useAction } from "@/shared/hooks/use-command";
@@ -198,12 +199,16 @@ export function UnassignedDetail({
 }
 
 export function ExternalTrades({ units }: { units: Unit[] }) {
-  const { page, pageSize, offset, setPage, setPageSize } = usePagination({ initialPageSize: 50 });
+  const [order, setOrder] = useState<SortOrder>("desc");
+  const { page, pageSize, offset, setPage, setPageSize } = usePagination({
+    initialPageSize: 50,
+    scopeKey: order,
+  });
   const { ref, visible } = useVisibleOnce<HTMLElement>();
   const trades = useQuery({
     ...workbenchQueryOptions({
-      queryKey: queryKeys.account.externalTrades(offset, pageSize),
-      queryFn: (signal) => api.externalTrades({ offset, limit: pageSize }, signal),
+      queryKey: queryKeys.account.externalTrades(offset, pageSize, order),
+      queryFn: (signal) => api.externalTrades({ offset, limit: pageSize, order }, signal),
       topics: ACCOUNT_TOPICS,
       enabled: visible,
     }),
@@ -224,12 +229,21 @@ export function ExternalTrades({ units }: { units: Unit[] }) {
         }
         hint="费用按账户 A 股交易费用规则累计计算，非券商实际收费；每笔分摊入账后固定"
         aside={
-          <RefreshButton
-            tip="刷新人工成交归属记录"
-            aria-label="刷新人工成交归属"
-            refreshing={trades.isRefetching}
-            onRefresh={() => refetchAll(trades)}
-          />
+          <div className="flex items-center gap-1.5">
+            <SortOrderToggle
+              size="xs"
+              order={order}
+              onChange={setOrder}
+              ascLabel="最早在前"
+              descLabel="最新在前"
+            />
+            <RefreshButton
+              tip="刷新人工成交归属记录"
+              aria-label="刷新人工成交归属"
+              refreshing={trades.isRefetching}
+              onRefresh={() => refetchAll(trades)}
+            />
+          </div>
         }
       />
 

@@ -14,7 +14,17 @@ import {
 import { useMemo, useState } from "react";
 
 import { ACCOUNT_TOPICS, RESOURCE_TOPICS, queryKeys } from "@/shared/api/queries";
-import { api, type FeeRule, type ReservationStatus, type Unit, type UnitConfig, type UnitConfigInput } from "@/shared/api/resources";
+import {
+  api,
+  type FeeRule,
+  type LotSortKey,
+  type ReservationSortKey,
+  type ReservationStatus,
+  type Unit,
+  type UnitConfig,
+  type UnitConfigInput,
+  type UnitPositionSortKey,
+} from "@/shared/api/resources";
 import { EnvironmentPill } from "@/shared/components/environment-pill";
 import { SecurityLabel, securityText } from "@/shared/components/security-label";
 import { CountBadge } from "@/shared/ui/count-badge";
@@ -46,6 +56,16 @@ import { Label } from "@/shared/ui/label";
 import { PaginationBar, usePagination } from "@/shared/ui/pagination";
 import { RadioGroup, RadioGroupIndicator, RadioGroupItem } from "@/shared/ui/radio-group";
 import { RefreshButton } from "@/shared/ui/refresh-button";
+import {
+  DataTable,
+  DataTableBody,
+  DataTableHead,
+  DataTableHeader,
+  DataTableRow,
+  SortableHead,
+  nextSortState,
+  type SortOrder,
+} from "@/shared/ui/table";
 import { toast } from "@/shared/ui/toast";
 import { Toggle } from "@/shared/ui/toggle-group";
 import { Tip } from "@/shared/ui/tooltip";
@@ -71,7 +91,6 @@ import {
   parseFeeRule,
   Field,
   Figure,
-  Table,
   TableSkeleton,
   formatSinglePositionPct,
   type BasicQuery,
@@ -310,13 +329,49 @@ export function UnitDetail({
   const positionsView = useVisibleOnce<HTMLElement>();
   const lotsView = useVisibleOnce<HTMLElement>();
   const reservationsView = useVisibleOnce<HTMLElement>();
-  const posPaging = usePagination({ initialPageSize: 50, scopeKey: id });
-  const lotPaging = usePagination({ initialPageSize: 50, scopeKey: id });
-  const resPaging = usePagination({ initialPageSize: 50, scopeKey: id });
+  const [posSort, setPosSort] = useState<{ sort: UnitPositionSortKey; order: SortOrder }>({
+    sort: "default",
+    order: "asc",
+  });
+  const [lotSort, setLotSort] = useState<{ sort: LotSortKey; order: SortOrder }>({
+    sort: "trading_date",
+    order: "asc",
+  });
+  const [resSort, setResSort] = useState<{ sort: ReservationSortKey; order: SortOrder }>({
+    sort: "default",
+    order: "asc",
+  });
+  const posPaging = usePagination({
+    initialPageSize: 50,
+    scopeKey: `${id}:${posSort.sort}:${posSort.order}`,
+  });
+  const lotPaging = usePagination({
+    initialPageSize: 50,
+    scopeKey: `${id}:${lotSort.sort}:${lotSort.order}`,
+  });
+  const resPaging = usePagination({
+    initialPageSize: 50,
+    scopeKey: `${id}:${resSort.sort}:${resSort.order}`,
+  });
   const positions = useQuery({
     ...workbenchQueryOptions({
-      queryKey: queryKeys.units.positions(id, { offset: posPaging.offset, limit: posPaging.pageSize }),
-      queryFn: (s) => api.positions({ unit_id: id, offset: posPaging.offset, limit: posPaging.pageSize }, s),
+      queryKey: queryKeys.units.positions(id, {
+        offset: posPaging.offset,
+        limit: posPaging.pageSize,
+        sort: posSort.sort,
+        order: posSort.order,
+      }),
+      queryFn: (s) =>
+        api.positions(
+          {
+            unit_id: id,
+            offset: posPaging.offset,
+            limit: posPaging.pageSize,
+            sort: posSort.sort,
+            order: posSort.order,
+          },
+          s,
+        ),
       topics: ACCOUNT_TOPICS,
       enabled: positionsView.visible,
     }),
@@ -324,8 +379,23 @@ export function UnitDetail({
   });
   const lots = useQuery({
     ...workbenchQueryOptions({
-      queryKey: queryKeys.units.lots(id, { offset: lotPaging.offset, limit: lotPaging.pageSize }),
-      queryFn: (s) => api.lots({ unit_id: id, offset: lotPaging.offset, limit: lotPaging.pageSize }, s),
+      queryKey: queryKeys.units.lots(id, {
+        offset: lotPaging.offset,
+        limit: lotPaging.pageSize,
+        sort: lotSort.sort,
+        order: lotSort.order,
+      }),
+      queryFn: (s) =>
+        api.lots(
+          {
+            unit_id: id,
+            offset: lotPaging.offset,
+            limit: lotPaging.pageSize,
+            sort: lotSort.sort,
+            order: lotSort.order,
+          },
+          s,
+        ),
       topics: ACCOUNT_TOPICS,
       enabled: lotsView.visible,
     }),
@@ -333,8 +403,23 @@ export function UnitDetail({
   });
   const reservations = useQuery({
     ...workbenchQueryOptions({
-      queryKey: queryKeys.units.reservations(id, { offset: resPaging.offset, limit: resPaging.pageSize }),
-      queryFn: (s) => api.reservations({ unit_id: id, offset: resPaging.offset, limit: resPaging.pageSize }, s),
+      queryKey: queryKeys.units.reservations(id, {
+        offset: resPaging.offset,
+        limit: resPaging.pageSize,
+        sort: resSort.sort,
+        order: resSort.order,
+      }),
+      queryFn: (s) =>
+        api.reservations(
+          {
+            unit_id: id,
+            offset: resPaging.offset,
+            limit: resPaging.pageSize,
+            sort: resSort.sort,
+            order: resSort.order,
+          },
+          s,
+        ),
       topics: RESOURCE_TOPICS,
       enabled: reservationsView.visible,
     }),
@@ -579,40 +664,107 @@ export function UnitDetail({
             }
           />
         ) : filteredPos.length > 0 ? (
-          <Table
-            maxHeight="max-h-[340px]"
-            head={["证券", "持仓（股）", "可卖（股）", "预占（股）", "成本价（元）"]}
-            rows={filteredPos.map((p) => {
-              const locked = Math.max(0, p.shares - p.sellable_shares);
-              return [
-                <SecurityLabel key="s" security={p.position.security} />,
-                <span key="sh" className="font-mono font-medium text-foreground">
-                  {shares(p.shares)}
-                </span>,
-                locked > 0 ? (
-                  <Tip key="se" content={`含 ${shares(locked)} 股 T+1 冻结不可卖`}>
-                    <span className="inline-flex cursor-default items-center gap-1 font-mono text-body">
-                      {shares(p.sellable_shares)}
-                      <span className="rounded bg-overlay/[.05] px-1 text-2xs text-faint">T+1</span>
-                    </span>
-                  </Tip>
-                ) : (
-                  <span key="se" className="font-mono text-body">
-                    {shares(p.sellable_shares)}
-                  </span>
-                ),
-                <span
-                  key="rs"
-                  className={cn("font-mono", p.reserved_shares > 0 ? "font-semibold text-foreground" : "text-faint")}
-                >
-                  {shares(p.reserved_shares)}
-                </span>,
-                <span key="cp" className="font-mono text-body">
-                  {decimal(p.cost_price, 3)}
-                </span>,
-              ];
-            })}
-          />
+          <div className="max-h-[340px] overflow-auto">
+            <DataTable>
+              <DataTableHeader>
+                <tr>
+                  <SortableHead
+                    active={posSort.sort === "security"}
+                    order={posSort.order}
+                    onSort={() => setPosSort((prev) => nextSortState(prev, "security", "asc"))}
+                    className="px-4 first:pl-4 last:pr-4"
+                  >
+                    证券
+                  </SortableHead>
+                  <SortableHead
+                    numeric
+                    active={posSort.sort === "shares"}
+                    order={posSort.order}
+                    onSort={() => setPosSort((prev) => nextSortState(prev, "shares", "desc"))}
+                    className="px-4 first:pl-4 last:pr-4"
+                  >
+                    持仓（股）
+                  </SortableHead>
+                  <SortableHead
+                    numeric
+                    active={posSort.sort === "sellable_shares"}
+                    order={posSort.order}
+                    onSort={() => setPosSort((prev) => nextSortState(prev, "sellable_shares", "desc"))}
+                    className="px-4 first:pl-4 last:pr-4"
+                  >
+                    可卖（股）
+                  </SortableHead>
+                  <SortableHead
+                    numeric
+                    active={posSort.sort === "reserved_shares"}
+                    order={posSort.order}
+                    onSort={() => setPosSort((prev) => nextSortState(prev, "reserved_shares", "desc"))}
+                    className="px-4 first:pl-4 last:pr-4"
+                  >
+                    预占（股）
+                  </SortableHead>
+                  <SortableHead
+                    numeric
+                    active={posSort.sort === "cost_price"}
+                    order={posSort.order}
+                    onSort={() => setPosSort((prev) => nextSortState(prev, "cost_price", "desc"))}
+                    className="px-4 first:pl-4 last:pr-4"
+                  >
+                    成本价（元）
+                  </SortableHead>
+                </tr>
+              </DataTableHeader>
+              <DataTableBody>
+                {filteredPos.map((p) => {
+                  const locked = Math.max(0, p.shares - p.sellable_shares);
+                  return (
+                    <DataTableRow
+                      key={`${p.position.security.market}.${p.position.security.code}`}
+                      className="[&>td]:h-9 [&>td]:px-4 [&>td]:text-right [&>td]:whitespace-nowrap [&>td:first-child]:text-left"
+                    >
+                      <td>
+                        <SecurityLabel security={p.position.security} />
+                      </td>
+                      <td>
+                        <span className="font-mono font-medium text-foreground">
+                          {shares(p.shares)}
+                        </span>
+                      </td>
+                      <td>
+                        {locked > 0 ? (
+                          <Tip content={`含 ${shares(locked)} 股 T+1 冻结不可卖`}>
+                            <span className="inline-flex cursor-default items-center gap-1 font-mono text-body">
+                              {shares(p.sellable_shares)}
+                              <span className="rounded bg-overlay/[.05] px-1 text-2xs text-faint">T+1</span>
+                            </span>
+                          </Tip>
+                        ) : (
+                          <span className="font-mono text-body">
+                            {shares(p.sellable_shares)}
+                          </span>
+                        )}
+                      </td>
+                      <td>
+                        <span
+                          className={cn(
+                            "font-mono",
+                            p.reserved_shares > 0 ? "font-semibold text-foreground" : "text-faint",
+                          )}
+                        >
+                          {shares(p.reserved_shares)}
+                        </span>
+                      </td>
+                      <td>
+                        <span className="font-mono text-body">
+                          {decimal(p.cost_price, 3)}
+                        </span>
+                      </td>
+                    </DataTableRow>
+                  );
+                })}
+              </DataTableBody>
+            </DataTable>
+          </div>
         ) : posSearch ? (
           <EmptyState
             compact
@@ -692,22 +844,76 @@ export function UnitDetail({
               }
             />
           ) : lotItems.length > 0 ? (
-            <Table
-              maxHeight="max-h-[300px]"
-              head={["证券", "买入日", "剩余（股）", "剩余金额"]}
-              rows={lotItems.map((l) => [
-                <SecurityLabel key="s" security={l.position.security} />,
-                <span key="d" className="font-mono text-muted-foreground">
-                  {l.trading_date}
-                </span>,
-                <span key="r" className="font-mono text-body">
-                  {shares(l.remaining_shares)}
-                </span>,
-                <span key="a" className="font-mono font-medium text-foreground">
-                  {yuan(l.remaining_amount)}
-                </span>,
-              ])}
-            />
+            <div className="max-h-[300px] overflow-auto">
+              <DataTable>
+                <DataTableHeader>
+                  <tr>
+                    <SortableHead
+                      active={lotSort.sort === "security"}
+                      order={lotSort.order}
+                      onSort={() => setLotSort((prev) => nextSortState(prev, "security", "asc"))}
+                      className="px-4 first:pl-4 last:pr-4"
+                    >
+                      证券
+                    </SortableHead>
+                    <SortableHead
+                      numeric
+                      active={lotSort.sort === "trading_date"}
+                      order={lotSort.order}
+                      onSort={() => setLotSort((prev) => nextSortState(prev, "trading_date", "asc"))}
+                      className="px-4 first:pl-4 last:pr-4"
+                    >
+                      买入日
+                    </SortableHead>
+                    <SortableHead
+                      numeric
+                      active={lotSort.sort === "remaining_shares"}
+                      order={lotSort.order}
+                      onSort={() => setLotSort((prev) => nextSortState(prev, "remaining_shares", "desc"))}
+                      className="px-4 first:pl-4 last:pr-4"
+                    >
+                      剩余（股）
+                    </SortableHead>
+                    <SortableHead
+                      numeric
+                      active={lotSort.sort === "remaining_amount"}
+                      order={lotSort.order}
+                      onSort={() => setLotSort((prev) => nextSortState(prev, "remaining_amount", "desc"))}
+                      className="px-4 first:pl-4 last:pr-4"
+                    >
+                      剩余金额
+                    </SortableHead>
+                  </tr>
+                </DataTableHeader>
+                <DataTableBody>
+                  {lotItems.map((l) => (
+                    <DataTableRow
+                      key={l.lot_id}
+                      className="[&>td]:h-9 [&>td]:px-4 [&>td]:text-right [&>td]:whitespace-nowrap [&>td:first-child]:text-left"
+                    >
+                      <td>
+                        <SecurityLabel security={l.position.security} />
+                      </td>
+                      <td>
+                        <span className="font-mono text-muted-foreground">
+                          {l.trading_date}
+                        </span>
+                      </td>
+                      <td>
+                        <span className="font-mono text-body">
+                          {shares(l.remaining_shares)}
+                        </span>
+                      </td>
+                      <td>
+                        <span className="font-mono font-medium text-foreground">
+                          {yuan(l.remaining_amount)}
+                        </span>
+                      </td>
+                    </DataTableRow>
+                  ))}
+                </DataTableBody>
+              </DataTable>
+            </div>
           ) : (
             <EmptyState compact title="暂无持仓批次" description="买入成交入账或归属持仓后按买入日逐批展示" />
           )}
@@ -761,26 +967,78 @@ export function UnitDetail({
               }
             />
           ) : shownRes.length > 0 ? (
-            <Table
-              maxHeight="max-h-[300px]"
-              head={["原单", "证券", "现金", "股份", "状态"]}
-              rows={shownRes.map((r) => {
-                const [label, tone] = RESERVATION[r.status];
-                return [
-                  <CopyableId key="o" value={r.order_id} prefix="O-" label="原单编号" />,
-                  <SecurityLabel key="s" security={r.position.security} />,
-                  <span key="c" className="font-mono text-body">
-                    {yuan(r.cash)}
-                  </span>,
-                  <span key="sh" className="font-mono text-body">
-                    {shares(r.shares)}
-                  </span>,
-                  <Badge key="b" tone={tone} dot={tone === "live"}>
-                    {label}
-                  </Badge>,
-                ];
-              })}
-            />
+            <div className="max-h-[300px] overflow-auto">
+              <DataTable>
+                <DataTableHeader>
+                  <tr>
+                    <DataTableHead className="px-4 first:pl-4 last:pr-4">原单</DataTableHead>
+                    <SortableHead
+                      numeric
+                      active={resSort.sort === "security"}
+                      order={resSort.order}
+                      onSort={() => setResSort((prev) => nextSortState(prev, "security", "asc"))}
+                      className="px-4 first:pl-4 last:pr-4"
+                    >
+                      证券
+                    </SortableHead>
+                    <SortableHead
+                      numeric
+                      active={resSort.sort === "cash"}
+                      order={resSort.order}
+                      onSort={() => setResSort((prev) => nextSortState(prev, "cash", "desc"))}
+                      className="px-4 first:pl-4 last:pr-4"
+                    >
+                      现金
+                    </SortableHead>
+                    <SortableHead
+                      numeric
+                      active={resSort.sort === "shares"}
+                      order={resSort.order}
+                      onSort={() => setResSort((prev) => nextSortState(prev, "shares", "desc"))}
+                      className="px-4 first:pl-4 last:pr-4"
+                    >
+                      股份
+                    </SortableHead>
+                    <DataTableHead numeric className="px-4 first:pl-4 last:pr-4">
+                      状态
+                    </DataTableHead>
+                  </tr>
+                </DataTableHeader>
+                <DataTableBody>
+                  {shownRes.map((r) => {
+                    const [label, tone] = RESERVATION[r.status];
+                    return (
+                      <DataTableRow
+                        key={r.reservation_id}
+                        className="[&>td]:h-9 [&>td]:px-4 [&>td]:text-right [&>td]:whitespace-nowrap [&>td:first-child]:text-left"
+                      >
+                        <td>
+                          <CopyableId value={r.order_id} prefix="O-" label="原单编号" />
+                        </td>
+                        <td>
+                          <SecurityLabel security={r.position.security} />
+                        </td>
+                        <td>
+                          <span className="font-mono text-body">
+                            {yuan(r.cash)}
+                          </span>
+                        </td>
+                        <td>
+                          <span className="font-mono text-body">
+                            {shares(r.shares)}
+                          </span>
+                        </td>
+                        <td>
+                          <Badge tone={tone} dot={tone === "live"}>
+                            {label}
+                          </Badge>
+                        </td>
+                      </DataTableRow>
+                    );
+                  })}
+                </DataTableBody>
+              </DataTable>
+            </div>
           ) : (
             <EmptyState
               compact

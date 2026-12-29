@@ -972,20 +972,41 @@ it("工作流引用卡片展示服务端总数并支持切换每页条数与页�
 
   expect(await screen.findByText(/node-1$/)).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: /工作流引用\s*45/ })).toBeInTheDocument();
-  expect(refsSpy).toHaveBeenLastCalledWith("f-paged", { offset: 0, limit: 20 }, expect.any(AbortSignal));
+  expect(refsSpy).toHaveBeenLastCalledWith(
+    "f-paged",
+    { offset: 0, limit: 20, order: "asc" },
+    expect.any(AbortSignal),
+  );
 
   const jump = screen.getByLabelText("跳转页码");
   fireEvent.change(jump, { target: { value: "2" } });
   fireEvent.keyDown(jump, { key: "Enter" });
   await waitFor(() =>
-    expect(refsSpy).toHaveBeenLastCalledWith("f-paged", { offset: 20, limit: 20 }, expect.any(AbortSignal)),
+    expect(refsSpy).toHaveBeenLastCalledWith(
+      "f-paged",
+      { offset: 20, limit: 20, order: "asc" },
+      expect.any(AbortSignal),
+    ),
   );
   expect(await screen.findByText(/node-21$/)).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "当前顺序，点击切换为倒序" }));
+  await waitFor(() =>
+    expect(refsSpy).toHaveBeenLastCalledWith(
+      "f-paged",
+      { offset: 0, limit: 20, order: "desc" },
+      expect.any(AbortSignal),
+    ),
+  );
 
   await user.click(screen.getByRole("combobox", { name: "每页条数" }));
   await user.click(await screen.findByRole("option", { name: "50 条/页" }));
   await waitFor(() =>
-    expect(refsSpy).toHaveBeenLastCalledWith("f-paged", { offset: 0, limit: 50 }, expect.any(AbortSignal)),
+    expect(refsSpy).toHaveBeenLastCalledWith(
+      "f-paged",
+      { offset: 0, limit: 50, order: "desc" },
+      expect.any(AbortSignal),
+    ),
   );
   expect(await screen.findByText(/node-45$/)).toBeInTheDocument();
 });

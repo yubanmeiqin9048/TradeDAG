@@ -47,6 +47,7 @@ import { Input } from "@/shared/ui/input";
 import { PaginationBar, usePagination } from "@/shared/ui/pagination";
 import { Skeleton } from "@/shared/ui/skeleton";
 import { StatusDot } from "@/shared/ui/status-dot";
+import { SortOrderToggle, type SortOrder } from "@/shared/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/shared/ui/tabs";
 import { Tip } from "@/shared/ui/tooltip";
 
@@ -160,6 +161,7 @@ export function Members({
   tracePanel?: ReactNode;
 }) {
   const [kind, setKind] = useState<"members" | "skipped-members">("members");
+  const [order, setOrder] = useState<SortOrder>("asc");
   const [activePortId, setActivePortId] = useState<string>(
     () => initialPortId ?? result.ports[0]?.port_id ?? "",
   );
@@ -184,7 +186,7 @@ export function Members({
     setPageSize,
   } = usePagination({
     initialPageSize: 100,
-    scopeKey: JSON.stringify([result.result_id, resolvedPortId, kind]),
+    scopeKey: JSON.stringify([result.result_id, resolvedPortId, kind, order]),
   });
   const members = useQuery({
     ...workbenchQueryOptions({
@@ -197,6 +199,7 @@ export function Members({
           kind,
           offset,
           pageSize,
+          order,
         ),
         result.status,
         result.total,
@@ -211,10 +214,10 @@ export function Members({
           result.node_id,
           queryPortId,
           kind,
-          { offset, limit: pageSize },
+          { offset, limit: pageSize, order },
           s,
         );
-        return { kind, portId: resolvedPortId, offset, limit: pageSize, page };
+        return { kind, portId: resolvedPortId, offset, limit: pageSize, order, page };
       },
       topics: ["runs"],
     }),
@@ -224,7 +227,8 @@ export function Members({
     members.data?.kind === kind &&
     members.data.portId === resolvedPortId &&
     members.data.offset === offset &&
-    members.data.limit === pageSize
+    members.data.limit === pageSize &&
+    members.data.order === order
       ? members.data.page
       : undefined;
   const rawList = pageData?.items ?? [];
@@ -398,7 +402,8 @@ export function Members({
   };
   const showTabs = tabs.length > 1;
   const showSearch = rawList.length > 5;
-  const showToolbar = multiPort || showTabs || showSearch;
+  const showOrderToggle = (pageData?.total ?? 0) > 1 || order !== "asc";
+  const showToolbar = multiPort || showTabs || showSearch || showOrderToggle;
 
   return (
     <div className={cn("flex min-h-0 flex-1 flex-col bg-card", !traceExpanded && "overflow-y-auto")}>
@@ -520,6 +525,15 @@ export function Members({
                   </DropdownMenuRadioGroup>
                 </DropdownMenuContent>
               </DropdownMenu>
+            )}
+            {showOrderToggle && (
+              <SortOrderToggle
+                size="xs"
+                ascLabel="顺序"
+                descLabel="倒序"
+                order={order}
+                onChange={setOrder}
+              />
             )}
             {showSearch && (
               <div className="relative w-36 sm:w-44">

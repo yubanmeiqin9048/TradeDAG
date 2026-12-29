@@ -33,6 +33,7 @@ import {
   SheetTitle,
 } from "@/shared/ui/sheet";
 import { Skeleton } from "@/shared/ui/skeleton";
+import { SortOrderToggle, type SortOrder } from "@/shared/ui/table";
 import { toast } from "@/shared/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "@/shared/ui/toggle-group";
 import { useAction } from "@/shared/hooks/use-command";
@@ -88,9 +89,10 @@ export function SimulationPanel({
 }) {
   const id = unit.unit_id;
   const from = useOrigin();
+  const [order, setOrder] = useState<SortOrder>("desc");
   const { page, pageSize, offset, setPage, setPageSize, resetPage } = usePagination({
     initialPageSize: 20,
-    scopeKey: id,
+    scopeKey: `${id}:${order}`,
   });
   const [historyOpen, setHistoryOpen] = useState(false);
   const [adjustOpen, setAdjustOpen] = useState(false);
@@ -99,8 +101,8 @@ export function SimulationPanel({
 
   const cycles = useQuery({
     ...workbenchQueryOptions({
-      queryKey: queryKeys.units.cycles(id, offset, pageSize),
-      queryFn: (signal) => api.cycles(id, { offset, limit: pageSize }, signal),
+      queryKey: queryKeys.units.cycles(id, offset, pageSize, order),
+      queryFn: (signal) => api.cycles(id, { offset, limit: pageSize, order }, signal),
       topics: ACCOUNT_TOPICS,
     }),
     placeholderData: keepPreviousData,
@@ -109,9 +111,10 @@ export function SimulationPanel({
 
   const items = cycles.data?.items ?? [];
   const totalCycles = cycles.data?.total ?? 0;
-  const currentCycle = page === 1 ? items.find((c) => c.cycle_id === cycleId) : undefined;
+  const currentCycle =
+    order === "desc" && offset === 0 ? items.find((c) => c.cycle_id === cycleId) : undefined;
   const historyCycles = currentCycle ? items.filter((c) => c.cycle_id !== cycleId) : items;
-  const historyTotal = Math.max(historyCycles.length, totalCycles - (page === 1 && currentCycle ? 1 : 0));
+  const historyTotal = Math.max(historyCycles.length, totalCycles - (currentCycle ? 1 : 0));
   const showHistoryExpanded = offset > 0 || historyOpen;
 
   return (
@@ -186,22 +189,31 @@ export function SimulationPanel({
                 if (!next && offset > 0) resetPage();
               }}
             >
-              <CollapsibleTrigger className="flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-left transition-colors hover:bg-overlay/[.025] focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset">
-                <span className="inline-flex items-center gap-2">
-                  <ChevronRight
-                    aria-hidden
-                    className={cn(
-                      "size-3.5 shrink-0 text-faint transition-transform duration-150",
-                      showHistoryExpanded && "rotate-90 text-foreground",
-                    )}
-                  />
-                  <span className="text-xs font-medium text-body">历史周期</span>
-                  <CountBadge value={historyTotal} />
-                </span>
-                <span className="text-2xs text-faint">
-                  {showHistoryExpanded ? "收起" : "展开查看"}
-                </span>
-              </CollapsibleTrigger>
+              <div className="flex items-center gap-2 px-4 py-1.5">
+                <CollapsibleTrigger className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded py-1 text-left transition-colors hover:bg-overlay/[.025] focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none">
+                  <span className="inline-flex items-center gap-2">
+                    <ChevronRight
+                      aria-hidden
+                      className={cn(
+                        "size-3.5 shrink-0 text-faint transition-transform duration-150",
+                        showHistoryExpanded && "rotate-90 text-foreground",
+                      )}
+                    />
+                    <span className="text-xs font-medium text-body">历史周期</span>
+                    <CountBadge value={historyTotal} />
+                  </span>
+                  <span className="text-2xs text-faint">
+                    {showHistoryExpanded ? "收起" : "展开查看"}
+                  </span>
+                </CollapsibleTrigger>
+                <SortOrderToggle
+                  size="xs"
+                  order={order}
+                  onChange={setOrder}
+                  ascLabel="最早在前"
+                  descLabel="最新在前"
+                />
+              </div>
               <CollapsibleContent className="border-t border-border-soft bg-inset/25">
                 <div className="divide-y divide-border-soft">
                   {historyCycles.map((cycle) => (

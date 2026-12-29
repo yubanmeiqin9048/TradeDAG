@@ -1488,11 +1488,16 @@ describe("GraphEditor 画布回放交互", () => {
     }));
     const portMembersSpy = vi
       .spyOn(api, "canvasReplayPortMembers")
-      .mockImplementation(async (_wid, _sid, _rid, _nid, _pid, _kind, { offset = 0, limit = 100 } = {}) => ({
-        items: allMembers.slice(offset, offset + limit),
-        total: allMembers.length,
-        refreshed_at: "2026-11-18T09:30:00+08:00",
-      }));
+      .mockImplementation(
+        async (_wid, _sid, _rid, _nid, _pid, _kind, { offset = 0, limit = 100, order = "asc" } = {}) => {
+          const ordered = order === "desc" ? [...allMembers].reverse() : allMembers;
+          return {
+            items: ordered.slice(offset, offset + limit),
+            total: ordered.length,
+            refreshed_at: "2026-11-18T09:30:00+08:00",
+          };
+        },
+      );
 
     render(
       <TooltipProvider>
@@ -1512,7 +1517,7 @@ describe("GraphEditor 画布回放交互", () => {
       "n-sec",
       "out",
       "members",
-      { offset: 0, limit: 100 },
+      { offset: 0, limit: 100, order: "asc" },
       expect.any(AbortSignal),
     );
 
@@ -1525,7 +1530,7 @@ describe("GraphEditor 画布回放交互", () => {
         "n-sec",
         "out",
         "members",
-        { offset: 0, limit: 20 },
+        { offset: 0, limit: 20, order: "asc" },
         expect.any(AbortSignal),
       ),
     );
@@ -1539,7 +1544,7 @@ describe("GraphEditor 画布回放交互", () => {
       "n-sec",
       "out",
       "members",
-      { offset: 20, limit: 20 },
+      { offset: 20, limit: 20, order: "asc" },
       expect.any(AbortSignal),
     );
 
@@ -1554,8 +1559,23 @@ describe("GraphEditor 画布回放交互", () => {
       "n-sec",
       "out",
       "members",
-      { offset: 40, limit: 20 },
+      { offset: 40, limit: 20, order: "asc" },
       expect.any(AbortSignal),
     );
+
+    fireEvent.click(replayPanel.getByRole("button", { name: "当前顺序，点击切换为倒序" }));
+    await waitFor(() =>
+      expect(portMembersSpy).toHaveBeenLastCalledWith(
+        "wf-replay",
+        "rep-1",
+        "run-d1-1",
+        "n-sec",
+        "out",
+        "members",
+        { offset: 0, limit: 20, order: "desc" },
+        expect.any(AbortSignal),
+      ),
+    );
+    expect(await replayPanel.findByText("回放成员125")).toBeInTheDocument();
   }, 15_000);
 });

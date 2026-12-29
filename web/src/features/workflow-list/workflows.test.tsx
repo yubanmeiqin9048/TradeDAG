@@ -661,8 +661,9 @@ it("翻页读取所选节点的成员，切换出口或结果类别从第一页�
     evaluations: [], outputs: {}, score: null, rank: null, sort_node_id: null, shares: null, holdings: [], unit_ids: [], problem: null, trade_restricted: false, computed_fields: [], open_orders: [], cancel_actions: [],
   });
   const members = Array.from({length: 101}, (_, i) => stock(i + 1));
-  const membersSpy = vi.spyOn(api, "portMembers").mockImplementation(async (_runId, _nodeId, portId, _kind, { offset = 0, limit = 100 }) => {
-    const items = portId === "rule-1" ? members : [stock(202)];
+  const membersSpy = vi.spyOn(api, "portMembers").mockImplementation(async (_runId, _nodeId, portId, _kind, { offset = 0, limit = 100, order = "asc" }) => {
+    const base = portId === "rule-1" ? members : [stock(202)];
+    const items = order === "desc" ? [...base].reverse() : base;
     return { items: items.slice(offset, offset + limit), total: items.length, refreshed_at: NOW };
   });
   render(<RunDetail run={RUN} graph={{ nodes: [FILTER_NODE], edges: [] }} kindName={k => k} catalog={CATALOG} />);
@@ -680,7 +681,7 @@ it("翻页读取所选节点的成员，切换出口或结果类别从第一页�
       FILTER_NODE.node_id,
       "rule-1",
       "members",
-      { offset: 0, limit: 20 },
+      { offset: 0, limit: 20, order: "asc" },
       expect.any(AbortSignal),
     ),
   );
@@ -694,12 +695,24 @@ it("翻页读取所选节点的成员，切换出口或结果类别从第一页�
     FILTER_NODE.node_id,
     "rule-1",
     "members",
-    { offset: 40, limit: 20 },
+    { offset: 40, limit: 20, order: "asc" },
     expect.any(AbortSignal),
   );
+  fireEvent.click(drawer.getByRole("button", { name: "当前顺序，点击切换为倒序" }));
+  await waitFor(() =>
+    expect(membersSpy).toHaveBeenLastCalledWith(
+      RUN.run_id,
+      FILTER_NODE.node_id,
+      "rule-1",
+      "members",
+      { offset: 0, limit: 20, order: "desc" },
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(await drawer.findByText("成员101")).toBeInTheDocument();
   fireEvent.click(drawer.getByRole("tab", { name: /其他.*1/ }));
   expect(await drawer.findByText("成员202")).toBeInTheDocument();
-  expect(drawer.queryByText("成员41")).not.toBeInTheDocument();
+  expect(drawer.queryByText("成员101")).not.toBeInTheDocument();
 });
 
 const RULE: Plan["rule"] = {
@@ -2050,16 +2063,16 @@ it("多出口结果展示全部出口（含零命中与未连接）并按出口�
   fireEvent.click(pipeline.getByRole("button", { name: /high 1/ }));
   const drawer = within(await screen.findByRole("dialog"));
   expect(await drawer.findByText("浦发银行")).toBeInTheDocument();
-  expect(portMembers).toHaveBeenCalledWith(RUN.run_id, FILTER_NODE.node_id, "high", "members", { offset: 0, limit: 100 }, expect.anything());
+  expect(portMembers).toHaveBeenCalledWith(RUN.run_id, FILTER_NODE.node_id, "high", "members", { offset: 0, limit: 100, order: "asc" }, expect.anything());
 
   const portTabs = within(drawer.getByRole("tablist", { name: "输出端口" }));
   fireEvent.click(portTabs.getByRole("tab", { name: /unconnected.*未连接.*1/ }));
   expect(await drawer.findByText("万科A")).toBeInTheDocument();
-  expect(portMembers).toHaveBeenCalledWith(RUN.run_id, FILTER_NODE.node_id, "unconnected", "members", { offset: 0, limit: 100 }, expect.anything());
+  expect(portMembers).toHaveBeenCalledWith(RUN.run_id, FILTER_NODE.node_id, "unconnected", "members", { offset: 0, limit: 100, order: "asc" }, expect.anything());
 
   fireEvent.click(portTabs.getByRole("tab", { name: /low.*0/ }));
   await waitFor(() =>
-    expect(portMembers).toHaveBeenCalledWith(RUN.run_id, FILTER_NODE.node_id, "low", "members", { offset: 0, limit: 100 }, expect.anything()),
+    expect(portMembers).toHaveBeenCalledWith(RUN.run_id, FILTER_NODE.node_id, "low", "members", { offset: 0, limit: 100, order: "asc" }, expect.anything()),
   );
   expect(drawer.queryByText("万科A")).not.toBeInTheDocument();
 });
@@ -3432,11 +3445,14 @@ it("运行记录侧栏与跳过记录支持统一分页、切换每页条数与�
   }));
   const runsSpy = vi
     .mocked(api.workflowRuns)
-    .mockImplementation(async (_wid, { offset = 0, limit = 50 } = {}) => ({
-      items: allRuns.slice(offset, offset + limit),
-      total: allRuns.length,
-      refreshed_at: NOW,
-    }));
+    .mockImplementation(async (_wid, { offset = 0, limit = 50, order = "desc" } = {}) => {
+      const ordered = order === "asc" ? [...allRuns].reverse() : allRuns;
+      return {
+        items: ordered.slice(offset, offset + limit),
+        total: ordered.length,
+        refreshed_at: NOW,
+      };
+    });
   vi.mocked(api.run).mockImplementation(
     async (rid) => allRuns.find((r) => r.run_id === rid) ?? allRuns[0]!,
   );
@@ -3460,11 +3476,14 @@ it("运行记录侧栏与跳过记录支持统一分页、切换每页条数与�
   });
   const skipsSpy = vi
     .spyOn(api, "entrySkips")
-    .mockImplementation(async (_wid, _eid, { offset = 0, limit = 10 } = {}) => ({
-      items: skipItems.slice(offset, offset + limit),
-      total: skipItems.length,
-      refreshed_at: NOW,
-    }));
+    .mockImplementation(async (_wid, _eid, { offset = 0, limit = 10, order = "desc" } = {}) => {
+      const ordered = order === "asc" ? [...skipItems].reverse() : skipItems;
+      return {
+        items: ordered.slice(offset, offset + limit),
+        total: ordered.length,
+        refreshed_at: NOW,
+      };
+    });
 
   window.location.hash = "#/workflows/wf-1/runs/run-0001";
   renderPage(<WorkflowsPage />);
@@ -3472,11 +3491,11 @@ it("运行记录侧栏与跳过记录支持统一分页、切换每页条数与�
   const runSidebarEl = await screen.findByRole("complementary", { name: "轮次记录列表" });
   const runSidebar = within(runSidebarEl);
   await runSidebar.findByText((_, el) => el?.tagName === "SPAN" && el.textContent === "第 1–50 轮，共 65 轮");
-  expect(runsSpy).toHaveBeenCalledWith("wf-1", { offset: 0, limit: 50 }, expect.any(AbortSignal));
+  expect(runsSpy).toHaveBeenCalledWith("wf-1", { offset: 0, limit: 50, order: "desc" }, expect.any(AbortSignal));
 
   await selectOption(runSidebar.getByRole("combobox", { name: "每页条数" }), "20 轮/页");
   await waitFor(() =>
-    expect(runsSpy).toHaveBeenLastCalledWith("wf-1", { offset: 0, limit: 20 }, expect.any(AbortSignal)),
+    expect(runsSpy).toHaveBeenLastCalledWith("wf-1", { offset: 0, limit: 20, order: "desc" }, expect.any(AbortSignal)),
   );
   await waitFor(() => {
     expect(runSidebarEl.querySelector('[data-run-item-id="run-0001"]')).not.toBeNull();
@@ -3485,7 +3504,7 @@ it("运行记录侧栏与跳过记录支持统一分页、切换每页条数与�
 
   fireEvent.click(runSidebar.getByRole("button", { name: "下一页" }));
   await waitFor(() =>
-    expect(runsSpy).toHaveBeenLastCalledWith("wf-1", { offset: 20, limit: 20 }, expect.any(AbortSignal)),
+    expect(runsSpy).toHaveBeenLastCalledWith("wf-1", { offset: 20, limit: 20, order: "desc" }, expect.any(AbortSignal)),
   );
   await waitFor(() => {
     expect(runSidebarEl.querySelector('[data-run-item-id="run-0021"]')).not.toBeNull();
@@ -3496,10 +3515,19 @@ it("运行记录侧栏与跳过记录支持统一分页、切换每页条数与�
   fireEvent.change(jumpInput, { target: { value: "4" } });
   fireEvent.keyDown(jumpInput, { key: "Enter" });
   await waitFor(() =>
-    expect(runsSpy).toHaveBeenLastCalledWith("wf-1", { offset: 60, limit: 20 }, expect.any(AbortSignal)),
+    expect(runsSpy).toHaveBeenLastCalledWith("wf-1", { offset: 60, limit: 20, order: "desc" }, expect.any(AbortSignal)),
   );
   await waitFor(() => {
     expect(runSidebarEl.querySelector('[data-run-item-id="run-0065"]')).not.toBeNull();
+  });
+
+  fireEvent.click(runSidebar.getByRole("button", { name: "当前最新在前，点击切换为最早在前" }));
+  await waitFor(() =>
+    expect(runsSpy).toHaveBeenLastCalledWith("wf-1", { offset: 0, limit: 20, order: "asc" }, expect.any(AbortSignal)),
+  );
+  await waitFor(() => {
+    expect(runSidebarEl.querySelector('[data-run-item-id="run-0065"]')).not.toBeNull();
+    expect(runSidebarEl.querySelector('[data-run-item-id="run-0046"]')).not.toBeNull();
   });
 
   fireEvent.click(screen.getByRole("button", { name: "触发入口" }));
@@ -3507,14 +3535,18 @@ it("运行记录侧栏与跳过记录支持统一分页、切换每页条数与�
   fireEvent.click(entryRow.getByRole("button", { name: /跳过 25 次/ }));
   expect(await entryRow.findByRole("button", { name: /抽屉查看全部（25）/ })).toBeInTheDocument();
   await waitFor(() =>
-    expect(skipsSpy).toHaveBeenCalledWith("wf-1", "alpha", { offset: 0, limit: 10 }, expect.any(AbortSignal)),
+    expect(skipsSpy).toHaveBeenCalledWith("wf-1", "alpha", { offset: 0, limit: 10, order: "desc" }, expect.any(AbortSignal)),
   );
   await selectOption(entryRow.getByRole("combobox", { name: "每页条数" }), "20 条/页");
   await waitFor(() =>
-    expect(skipsSpy).toHaveBeenLastCalledWith("wf-1", "alpha", { offset: 0, limit: 20 }, expect.any(AbortSignal)),
+    expect(skipsSpy).toHaveBeenLastCalledWith("wf-1", "alpha", { offset: 0, limit: 20, order: "desc" }, expect.any(AbortSignal)),
   );
   fireEvent.click(entryRow.getByRole("button", { name: "下一页" }));
   await waitFor(() =>
-    expect(skipsSpy).toHaveBeenLastCalledWith("wf-1", "alpha", { offset: 20, limit: 20 }, expect.any(AbortSignal)),
+    expect(skipsSpy).toHaveBeenLastCalledWith("wf-1", "alpha", { offset: 20, limit: 20, order: "desc" }, expect.any(AbortSignal)),
+  );
+  fireEvent.click(entryRow.getByRole("button", { name: "当前最新在前，点击切换为最早在前" }));
+  await waitFor(() =>
+    expect(skipsSpy).toHaveBeenLastCalledWith("wf-1", "alpha", { offset: 0, limit: 20, order: "asc" }, expect.any(AbortSignal)),
   );
 });

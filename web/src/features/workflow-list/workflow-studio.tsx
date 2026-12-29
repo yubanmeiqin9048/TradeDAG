@@ -61,6 +61,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/shared/ui/sheet";
 import { Skeleton } from "@/shared/ui/skeleton";
 import { StatusDot } from "@/shared/ui/status-dot";
+import { SortOrderToggle, type SortOrder } from "@/shared/ui/table";
 import { toast } from "@/shared/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "@/shared/ui/toggle-group";
 import { Tip } from "@/shared/ui/tooltip";
@@ -109,18 +110,24 @@ export function WorkflowStudio({
   const strategies = useQuery({ ...strategiesQueryOptions(), enabled: tab === "runs" });
   const units = useQuery({ ...unitsPageQueryOptions({ limit: 200 }), enabled: tab === "runs" });
   const watchlists = useQuery({ ...watchlistsQueryOptions(), enabled: tab === "runs" });
+  const [runsOrder, setRunsOrder] = useState<SortOrder>("desc");
   const runsPage = usePagination({
     initialPageSize: 50,
-    scopeKey: id,
+    scopeKey: JSON.stringify([id, runsOrder]),
   });
   const runs = useQuery({
     ...workbenchQueryOptions({
       queryKey: queryKeys.workflows.runs(id, {
         offset: runsPage.offset,
         limit: runsPage.pageSize,
+        order: runsOrder,
       }),
       queryFn: (s) =>
-        api.workflowRuns(id, { offset: runsPage.offset, limit: runsPage.pageSize }, s),
+        api.workflowRuns(
+          id,
+          { offset: runsPage.offset, limit: runsPage.pageSize, order: runsOrder },
+          s,
+        ),
       topics: ["runs"],
     }),
     placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[1] === id ? prev : undefined),
@@ -167,7 +174,8 @@ export function WorkflowStudio({
     }),
   );
   const fetchedRun = selectedRun.data;
-  const latest = runsPage.page === 1 && !runs.isPlaceholderData ? runList[0] : undefined;
+  const latest =
+    runsPage.page === 1 && runsOrder === "desc" && !runs.isPlaceholderData ? runList[0] : undefined;
   const [followLatestRun, setFollowLatestRun] = useState(false);
   useEffect(() => {
     if (tab !== "runs" || !followLatestRun || !latest || latest.run_id === runId) return;
@@ -808,71 +816,85 @@ export function WorkflowStudio({
               </div>
             ) : (
               <>
-                {baseRuns.length > 0 && (
+                {(baseRuns.length > 0 || runsOrder !== "desc") && (
                   <div className="flex flex-none flex-col gap-1.5 border-b border-border-soft bg-inset/35 px-2.5 py-1.5">
-                    <div className="flex items-center justify-between gap-1.5">
-                      <ToggleGroup
-                        value={[runStatusFilter]}
-                        onValueChange={(next) => {
-                          const v = next[0] as "all" | "running" | "attention" | undefined;
-                          if (v) setRunStatusFilter(v);
-                        }}
-                        aria-label="按状态筛选轮次"
-                        className="w-full"
-                      >
-                        <ToggleGroupItem value="all" className="h-6 flex-1 px-2 text-[11px]">
-                          <span>全部</span>
-                          <span className="font-mono text-[10px] text-faint tabular-nums">
-                            {entryFilteredRuns.length}
-                          </span>
-                        </ToggleGroupItem>
-                        {(runningRunsCount > 0 || runStatusFilter === "running") && (
-                          <ToggleGroupItem value="running" className="h-6 flex-1 px-2 text-[11px]">
-                            <StatusDot tone="live" pulse={runningRunsCount > 0} />
-                            <span>运行中</span>
+                    {baseRuns.length > 0 && (
+                      <div className="flex items-center justify-between gap-1.5">
+                        <ToggleGroup
+                          value={[runStatusFilter]}
+                          onValueChange={(next) => {
+                            const v = next[0] as "all" | "running" | "attention" | undefined;
+                            if (v) setRunStatusFilter(v);
+                          }}
+                          aria-label="按状态筛选轮次"
+                          className="w-full"
+                        >
+                          <ToggleGroupItem value="all" className="h-6 flex-1 px-2 text-[11px]">
+                            <span>全部</span>
                             <span className="font-mono text-[10px] text-faint tabular-nums">
-                              {runningRunsCount}
+                              {entryFilteredRuns.length}
                             </span>
                           </ToggleGroupItem>
-                        )}
-                        <ToggleGroupItem value="attention" className="h-6 flex-1 px-2 text-[11px]">
-                          <span>异常</span>
-                          <span
-                            className={cn(
-                              "font-mono text-[10px] tabular-nums",
-                              attentionRunsCount > 0 ? "font-semibold text-warn-fg" : "text-faint",
-                            )}
-                          >
-                            {attentionRunsCount}
-                          </span>
-                        </ToggleGroupItem>
-                      </ToggleGroup>
-                    </div>
-                    {(entryFilteredRuns.length >= 6 || Boolean(runQuery)) && (
-                      <div className="relative">
-                        <Search
-                          aria-hidden
-                          className="pointer-events-none absolute top-1/2 left-2 size-3 -translate-y-1/2 text-faint"
-                        />
-                        <Input
-                          aria-label="搜索轮次记录"
-                          placeholder="搜轮次号或入口…"
-                          value={runQuery}
-                          onChange={(e) => setRunQuery(e.target.value)}
-                          className="h-6.5 bg-card pr-6 pl-6.5 text-2xs shadow-none"
-                        />
-                        {runQuery && (
-                          <button
-                            type="button"
-                            aria-label="清空轮次搜索"
-                            onClick={() => setRunQuery("")}
-                            className="absolute top-1/2 right-1.5 grid size-4 -translate-y-1/2 place-items-center rounded text-faint hover:text-foreground"
-                          >
-                            <X className="size-3" />
-                          </button>
-                        )}
+                          {(runningRunsCount > 0 || runStatusFilter === "running") && (
+                            <ToggleGroupItem value="running" className="h-6 flex-1 px-2 text-[11px]">
+                              <StatusDot tone="live" pulse={runningRunsCount > 0} />
+                              <span>运行中</span>
+                              <span className="font-mono text-[10px] text-faint tabular-nums">
+                                {runningRunsCount}
+                              </span>
+                            </ToggleGroupItem>
+                          )}
+                          <ToggleGroupItem value="attention" className="h-6 flex-1 px-2 text-[11px]">
+                            <span>异常</span>
+                            <span
+                              className={cn(
+                                "font-mono text-[10px] tabular-nums",
+                                attentionRunsCount > 0 ? "font-semibold text-warn-fg" : "text-faint",
+                              )}
+                            >
+                              {attentionRunsCount}
+                            </span>
+                          </ToggleGroupItem>
+                        </ToggleGroup>
                       </div>
                     )}
+                    <div className="flex items-center gap-1.5">
+                      {entryFilteredRuns.length >= 6 || Boolean(runQuery) ? (
+                        <div className="relative min-w-0 flex-1">
+                          <Search
+                            aria-hidden
+                            className="pointer-events-none absolute top-1/2 left-2 size-3 -translate-y-1/2 text-faint"
+                          />
+                          <Input
+                            aria-label="搜索轮次记录"
+                            placeholder="搜轮次号或入口…"
+                            value={runQuery}
+                            onChange={(e) => setRunQuery(e.target.value)}
+                            className="h-6.5 bg-card pr-6 pl-6.5 text-2xs shadow-none"
+                          />
+                          {runQuery && (
+                            <button
+                              type="button"
+                              aria-label="清空轮次搜索"
+                              onClick={() => setRunQuery("")}
+                              className="absolute top-1/2 right-1.5 grid size-4 -translate-y-1/2 place-items-center rounded text-faint hover:text-foreground"
+                            >
+                              <X className="size-3" />
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="flex-1 text-2xs text-faint">排序</span>
+                      )}
+                      <SortOrderToggle
+                        size="xs"
+                        className="shrink-0"
+                        ascLabel="最早在前"
+                        descLabel="最新在前"
+                        order={runsOrder}
+                        onChange={setRunsOrder}
+                      />
+                    </div>
                   </div>
                 )}
                 <RunList

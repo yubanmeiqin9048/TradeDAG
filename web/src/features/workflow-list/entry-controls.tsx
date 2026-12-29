@@ -58,6 +58,7 @@ import { PaginationBar, usePagination } from "@/shared/ui/pagination";
 import { Skeleton } from "@/shared/ui/skeleton";
 import { StatusDot } from "@/shared/ui/status-dot";
 import { Switch } from "@/shared/ui/switch";
+import { SortOrderToggle, type SortOrder } from "@/shared/ui/table";
 import { toast } from "@/shared/ui/toast";
 import { Tip } from "@/shared/ui/tooltip";
 
@@ -187,6 +188,7 @@ function SkipHistory({
   onOpenDrawer?: () => void;
   onNavigateRun?: (runId: string) => void;
 }) {
+  const [order, setOrder] = useState<SortOrder>("desc");
   const {
     page,
     pageSize: currentPageSize,
@@ -195,7 +197,7 @@ function SkipHistory({
     setPageSize,
   } = usePagination({
     initialPageSize: pageSize,
-    scopeKey: JSON.stringify([id, entry.entry_id]),
+    scopeKey: JSON.stringify([id, entry.entry_id, order]),
   });
   const go = useWorkflowNavigation();
   const history = useQuery({
@@ -203,9 +205,10 @@ function SkipHistory({
       queryKey: queryKeys.workflows.entrySkips(id, entry.entry_id, {
         offset,
         limit: currentPageSize,
+        order,
         skipCount: entry.skip_count,
       }),
-      queryFn: (s) => api.entrySkips(id, entry.entry_id, { offset, limit: currentPageSize }, s),
+      queryFn: (s) => api.entrySkips(id, entry.entry_id, { offset, limit: currentPageSize, order }, s),
       topics: ["runs"],
     }),
     placeholderData: keepPreviousData,
@@ -216,6 +219,18 @@ function SkipHistory({
   };
   return (
     <div className="rounded-lg border border-border-soft/80 bg-inset/55 text-2xs">
+      {(entry.skip_count > 0 || (history.data?.items.length ?? 0) > 0) && (
+        <div className="flex items-center justify-between gap-2 border-b border-border-soft px-2.5 py-1">
+          <span className="text-faint">跳过记录</span>
+          <SortOrderToggle
+            size="xs"
+            ascLabel="最早在前"
+            descLabel="最新在前"
+            order={order}
+            onChange={setOrder}
+          />
+        </div>
+      )}
       {history.isPending && !history.data ? (
         <div className="space-y-1.5 p-2.5">
           <Skeleton className="h-5 w-full" />

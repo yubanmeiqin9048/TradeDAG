@@ -40,6 +40,7 @@ import { Label } from "@/shared/ui/label";
 import { PaginationBar, usePagination } from "@/shared/ui/pagination";
 import { RefreshButton } from "@/shared/ui/refresh-button";
 import { Skeleton } from "@/shared/ui/skeleton";
+import { SortOrderToggle, type SortOrder } from "@/shared/ui/table";
 import { toast } from "@/shared/ui/toast";
 import { useAction, useCommand } from "@/shared/hooks/use-command";
 import { beijingTime, formatBytes, shortId } from "@/shared/lib/format";
@@ -50,13 +51,15 @@ type VerifiedMap = Record<string, { ok: boolean; at: string }>;
 
 export function BackupsPanel() {
   const queryClient = useQueryClient();
+  const [order, setOrder] = useState<SortOrder>("asc");
   const { page, pageSize, offset, setPage, setPageSize, resetPage } = usePagination({
     initialPageSize: 20,
+    scopeKey: order,
   });
   const backupsQuery = useQuery({
     ...workbenchQueryOptions({
-      queryKey: queryKeys.backups.list({ offset, limit: pageSize }),
-      queryFn: (s) => api.backups({ offset, limit: pageSize }, s),
+      queryKey: queryKeys.backups.list({ offset, limit: pageSize, order }),
+      queryFn: (s) => api.backups({ offset, limit: pageSize, order }, s),
       fallbackPoll: false,
     }),
     placeholderData: keepPreviousData,
@@ -165,6 +168,13 @@ export function BackupsPanel() {
         hint="恢复时只写入指定的空目录，不覆盖当前工作台数据"
         aside={
           <div className="flex items-center gap-1.5">
+            <SortOrderToggle
+              size="xs"
+              order={order}
+              onChange={setOrder}
+              ascLabel="编号升序"
+              descLabel="编号降序"
+            />
             <RefreshButton
               label="刷新列表"
               tip="重新读取本机备份目录清单"

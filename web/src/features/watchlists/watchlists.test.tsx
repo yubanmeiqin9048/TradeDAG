@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -377,5 +377,73 @@ describe("WatchlistsPage", () => {
     expect(await screen.findByText("样本股01")).toBeInTheDocument();
     expect(screen.getByText("样本股20")).toBeInTheDocument();
     expect(screen.queryByText("样本股21")).not.toBeInTheDocument();
+
+    const jumpBack = screen.getByLabelText("跳转页码");
+    fireEvent.change(jumpBack, { target: { value: "2" } });
+    fireEvent.keyDown(jumpBack, { key: "Enter" });
+    expect(await screen.findByText("样本股21")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "证券" }));
+    expect(screen.getByRole("columnheader", { name: "证券" })).toHaveAttribute("aria-sort", "descending");
+    expect(await screen.findByText("样本股55")).toBeInTheDocument();
+    expect(screen.queryByText("样本股21")).not.toBeInTheDocument();
+  });
+
+  it("sorts watchlist members client-side while keeping null values last in both directions", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "watchlists").mockResolvedValue([{ ...WL_DAILY, member_count: 3 }]);
+    vi.spyOn(api, "watchlist").mockResolvedValue({
+      ...DAILY_DETAIL,
+      member_count: 3,
+      members: [
+        {
+          ...DAILY_DETAIL.members[0]!,
+          security: { market: "SH", code: "600519", name: "贵州茅台" },
+          entered_at: "2026-11-20T09:35:00+08:00",
+          entry_price: "100.50",
+          entry_rank: 2,
+        },
+        {
+          ...DAILY_DETAIL.members[1]!,
+          security: { market: "SZ", code: "000001", name: "平安银行" },
+          entered_at: "2026-11-20T09:30:00+08:00",
+          entry_price: null,
+          entry_rank: null,
+        },
+        {
+          ...DAILY_DETAIL.members[0]!,
+          security: { market: "SH", code: "600036", name: "招商银行" },
+          entered_at: "2026-11-20T09:40:00+08:00",
+          entry_price: "35.20",
+          entry_rank: 1,
+        },
+      ],
+    });
+
+    renderPage();
+    expect(await screen.findByText("贵州茅台")).toBeInTheDocument();
+
+    const rowNames = () =>
+      within(screen.getByRole("table"))
+        .getAllByRole("row")
+        .slice(1)
+        .map((r) => r.textContent ?? "");
+
+    expect(screen.getByRole("columnheader", { name: "证券" })).toHaveAttribute("aria-sort", "ascending");
+    expect(rowNames().map((t) => t.slice(0, 4))).toEqual(["招商银行", "贵州茅台", "平安银行"]);
+
+    const priceHeader = screen.getByRole("columnheader", { name: "入池价格 / 行情时点" });
+    await user.click(within(priceHeader).getByRole("button", { name: "入池价格 / 行情时点" }));
+    expect(priceHeader).toHaveAttribute("aria-sort", "descending");
+    expect(rowNames().map((t) => t.slice(0, 4))).toEqual(["贵州茅台", "招商银行", "平安银行"]);
+
+    await user.click(within(priceHeader).getByRole("button", { name: "入池价格 / 行情时点" }));
+    expect(priceHeader).toHaveAttribute("aria-sort", "ascending");
+    expect(rowNames().map((t) => t.slice(0, 4))).toEqual(["招商银行", "贵州茅台", "平安银行"]);
+
+    const rankHeader = screen.getByRole("columnheader", { name: "来源 / 名次 / 评分" });
+    await user.click(within(rankHeader).getByRole("button", { name: "来源 / 名次 / 评分" }));
+    expect(rankHeader).toHaveAttribute("aria-sort", "ascending");
+    expect(rowNames().map((t) => t.slice(0, 4))).toEqual(["招商银行", "贵州茅台", "平安银行"]);
   });
 });
