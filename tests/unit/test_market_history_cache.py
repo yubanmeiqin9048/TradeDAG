@@ -849,3 +849,83 @@ def test_open_workbench_does_not_create_history_cache_when_main_db_invalid(tmp_p
         pass
 
     assert not (bad_dir / HISTORY_CACHE_DATABASE_NAME).exists()
+
+
+def test_history_cache_store_batch_queries_across_chunk_boundary(tmp_path: Path) -> None:
+    day = date(2026, 5, 19)
+    other_day = date(2026, 5, 18)
+    securities = tuple(Security("SH", f"600{i:03d}") for i in range(455))
+    missing = tuple(Security("SZ", f"000{i:03d}") for i in range(5))
+    intraday_values = [
+        HistoricalIntraday(
+            security=sec,
+            trading_date=day,
+            stamp=_stamp(day),
+            series_kind="ohlc",
+            previous_close=Decimal("10.00"),
+            open_price=Decimal("10.10"),
+            bars=(),
+        )
+        for sec in securities
+    ]
+    facts_values = [
+        HistoricalDayFacts(
+            security=sec,
+            trading_date=day,
+            stamp=_stamp(day),
+            upper_limit=Decimal(f"{11 + (idx % 5)}.00"),
+            lower_limit=Decimal("9.00"),
+        )
+        for idx, sec in enumerate(securities)
+    ]
+
+    store = MarketHistoryCacheStore(tmp_path)
+    try:
+        store.put_intraday_bars_many("demo_market", 5, intraday_values)
+        store.put_intraday_bars_many(
+            "demo_market",
+            5,
+            (
+                HistoricalIntraday(
+                    security=missing[0],
+                    trading_date=other_day,
+                    stamp=_stamp(other_day),
+                    series_kind="ohlc",
+                    previous_close=Decimal("10.00"),
+                    open_price=None,
+                    bars=(),
+                ),
+            ),
+        )
+        store.put_intraday_bars_many(
+            "other_market",
+            5,
+            (
+                HistoricalIntraday(
+                    security=missing[1],
+                    trading_date=day,
+                    stamp=_stamp(day, source="other_market"),
+                    series_kind="ohlc",
+                    previous_close=Decimal("10.00"),
+                    open_price=None,
+                    bars=(),
+                ),
+            ),
+        )
+        store.put_historical_day_facts("demo_market", 5, facts_values)
+
+        query = (*securities, securities[0], *missing)
+        got_intraday = store.get_intraday_bars_many("demo_market", 5, query, day)
+        assert got_intraday == {item.security: item for item in intraday_values}
+
+        got_facts = store.get_historical_day_facts("demo_market", 5, query, day)
+        assert got_facts == {item.security: item for item in facts_values}
+
+        assert store.get_intraday_bars_many("demo_market", 5, (securities[0],), day) == {
+            securities[0]: intraday_values[0]
+        }
+        assert store.get_historical_day_facts("demo_market", 5, (securities[-1],), day) == {
+            securities[-1]: facts_values[-1]
+        }
+    finally:
+        store.close()

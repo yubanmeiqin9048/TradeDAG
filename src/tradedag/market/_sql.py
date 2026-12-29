@@ -34,6 +34,7 @@ from .models import MarketHistoryCacheStatus, MarketUpdate
 
 HISTORY_CACHE_DATABASE_NAME = "market_history_cache.sqlite3"
 _BUSY_TIMEOUT_MS = 5000
+_SECURITY_BATCH_SIZE = 400
 
 _CACHE_TABLES = (
     "intraday_bars",
@@ -203,6 +204,39 @@ def _identity(security: Security) -> Security:
     return Security(security.market, security.code)
 
 
+def _query_by_securities[T](
+    conn: sqlite3.Connection,
+    table: Literal["intraday_bars", "historical_day_facts"],
+    plugin_id: str,
+    api_version: int,
+    securities: tuple[Security, ...],
+    trading_date: date,
+    model: type[T],
+) -> dict[Security, T]:
+    day_iso = trading_date.isoformat()
+    result: dict[Security, T] = {}
+    for start in range(0, len(securities), _SECURITY_BATCH_SIZE):
+        chunk = securities[start : start + _SECURITY_BATCH_SIZE]
+        values_sql = ",".join("(?,?)" for _ in chunk)
+        params: list[object] = [plugin_id, api_version]
+        for sec in chunk:
+            params.append(sec.market)
+            params.append(sec.code)
+        params.append(day_iso)
+        rows = conn.execute(
+            f"""
+            SELECT market, code, data FROM {table}
+            WHERE plugin_id=? AND api_version=?
+              AND (market, code) IN (VALUES {values_sql})
+              AND trading_date=?
+            """,
+            params,
+        ).fetchall()
+        for market, code, payload in rows:
+            result[Security(market, code)] = load_json(model, payload)
+    return result
+
+
 @dataclass(frozen=True)
 class StoredLimitDay:
     trading_date: date
@@ -299,21 +333,16 @@ class MarketHistoryCacheStore:
         unique = tuple(dict.fromkeys(_identity(sec) for sec in securities))
         if not unique:
             return {}
-        day_iso = trading_date.isoformat()
-        result: dict[Security, HistoricalIntraday] = {}
         with self._lock:
-            conn = self._require_conn()
-            for sec in unique:
-                row = conn.execute(
-                    """
-                    SELECT data FROM intraday_bars
-                    WHERE plugin_id=? AND api_version=? AND market=? AND code=? AND trading_date=?
-                    """,
-                    (plugin_id, api_version, sec.market, sec.code, day_iso),
-                ).fetchone()
-                if row is not None:
-                    result[sec] = load_json(HistoricalIntraday, row[0])
-        return result
+            return _query_by_securities(
+                self._require_conn(),
+                "intraday_bars",
+                plugin_id,
+                api_version,
+                unique,
+                trading_date,
+                HistoricalIntraday,
+            )
 
     def put_intraday_bars_many(
         self,
@@ -605,21 +634,16 @@ class MarketHistoryCacheStore:
         unique = tuple(dict.fromkeys(_identity(sec) for sec in securities))
         if not unique:
             return {}
-        day_iso = trading_date.isoformat()
-        result: dict[Security, HistoricalDayFacts] = {}
         with self._lock:
-            conn = self._require_conn()
-            for sec in unique:
-                row = conn.execute(
-                    """
-                    SELECT data FROM historical_day_facts
-                    WHERE plugin_id=? AND api_version=? AND market=? AND code=? AND trading_date=?
-                    """,
-                    (plugin_id, api_version, sec.market, sec.code, day_iso),
-                ).fetchone()
-                if row is not None:
-                    result[sec] = load_json(HistoricalDayFacts, row[0])
-        return result
+            return _query_by_securities(
+                self._require_conn(),
+                "historical_day_facts",
+                plugin_id,
+                api_version,
+                unique,
+                trading_date,
+                HistoricalDayFacts,
+            )
 
     def put_historical_day_facts(
         self,
