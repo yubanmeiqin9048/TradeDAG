@@ -1,0 +1,154 @@
+import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import {
+  compareNullable,
+  DataTable,
+  DataTableHeader,
+  nextSortState,
+  SortableHead,
+  SortOrderToggle,
+} from "./table";
+
+afterEach(cleanup);
+
+describe("nextSortState", () => {
+  it("点击当前排序列在 desc 与 asc 间切换，切换新列使用 defaultOrder", () => {
+    expect(nextSortState({ sort: "time", order: "desc" }, "time")).toEqual({
+      sort: "time",
+      order: "asc",
+    });
+    expect(nextSortState({ sort: "time", order: "asc" }, "time")).toEqual({
+      sort: "time",
+      order: "desc",
+    });
+    expect(nextSortState({ sort: "time", order: "asc" }, "amount")).toEqual({
+      sort: "amount",
+      order: "desc",
+    });
+    expect(nextSortState({ sort: "time", order: "desc" }, "symbol", "asc")).toEqual({
+      sort: "symbol",
+      order: "asc",
+    });
+  });
+});
+
+describe("compareNullable", () => {
+  it("null 与 undefined 在升序与降序下始终排在末尾", () => {
+    const numCmp = (x: number, y: number) => x - y;
+    const values = [null, 3, 1, 2, null];
+
+    expect([...values].sort((a, b) => compareNullable(a, b, numCmp, "asc"))).toEqual([
+      1,
+      2,
+      3,
+      null,
+      null,
+    ]);
+    expect([...values].sort((a, b) => compareNullable(a, b, numCmp, "desc"))).toEqual([
+      3,
+      2,
+      1,
+      null,
+      null,
+    ]);
+
+    expect(compareNullable(undefined, 1, numCmp, "asc")).toBeGreaterThan(0);
+    expect(compareNullable(undefined, 1, numCmp, "desc")).toBeGreaterThan(0);
+    expect(compareNullable(1, undefined, numCmp, "asc")).toBeLessThan(0);
+    expect(compareNullable(1, undefined, numCmp, "desc")).toBeLessThan(0);
+    expect(compareNullable(null, undefined, numCmp, "asc")).toBe(0);
+    expect(compareNullable(undefined, null, numCmp, "desc")).toBe(0);
+    expect(compareNullable(5, 5, numCmp, "desc")).toBe(0);
+  });
+});
+
+describe("SortableHead", () => {
+  it("正确渲染 aria-sort、触发点击、数值右对齐与激活/未激活图标", async () => {
+    const user = userEvent.setup();
+    const onSort = vi.fn();
+
+    const { rerender } = render(
+      <DataTable>
+        <DataTableHeader>
+          <tr>
+            <SortableHead active={false} order="desc" onSort={onSort}>
+              代码
+            </SortableHead>
+            <SortableHead active order="desc" numeric onSort={onSort}>
+              金额
+            </SortableHead>
+          </tr>
+        </DataTableHeader>
+      </DataTable>,
+    );
+
+    const inactiveTh = screen.getByRole("columnheader", { name: "代码" });
+    const activeTh = screen.getByRole("columnheader", { name: "金额" });
+
+    expect(inactiveTh).toHaveAttribute("aria-sort", "none");
+    expect(activeTh).toHaveAttribute("aria-sort", "descending");
+    expect(activeTh.className).toContain("text-right");
+
+    const inactiveBtn = screen.getByRole("button", { name: "代码" });
+    const activeBtn = screen.getByRole("button", { name: "金额" });
+    expect(inactiveBtn.querySelector("svg")).toHaveClass("lucide-arrow-up-down");
+    expect(inactiveBtn.querySelector("svg")).toHaveClass("opacity-50");
+    expect(inactiveBtn.className).toContain("text-faint");
+
+    expect(activeBtn.querySelector("svg")).toHaveClass("lucide-arrow-down");
+    expect(activeBtn.className).toContain("text-foreground");
+    expect(activeBtn.className).toContain("flex-row-reverse");
+    expect(activeBtn.className).toContain("ml-auto");
+
+    await user.click(inactiveBtn);
+    expect(onSort).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <DataTable>
+        <DataTableHeader>
+          <tr>
+            <SortableHead active order="asc" onSort={onSort}>
+              代码
+            </SortableHead>
+          </tr>
+        </DataTableHeader>
+      </DataTable>,
+    );
+
+    const ascTh = screen.getByRole("columnheader", { name: "代码" });
+    expect(ascTh).toHaveAttribute("aria-sort", "ascending");
+    expect(screen.getByRole("button", { name: "代码" }).querySelector("svg")).toHaveClass(
+      "lucide-arrow-up",
+    );
+  });
+});
+
+describe("SortOrderToggle", () => {
+  it("渲染当前标签与无障碍说明，点击切换排序方向并支持 xs/sm 尺寸", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+
+    const { rerender } = render(
+      <SortOrderToggle order="desc" onChange={onChange} ascLabel="最早优先" descLabel="最新优先" size="xs" />,
+    );
+
+    const descBtn = screen.getByRole("button", { name: "当前最新优先，点击切换为最早优先" });
+    expect(descBtn).toHaveTextContent("最新优先");
+    expect(descBtn.className).toContain("h-6");
+    expect(descBtn.querySelector("svg")).toHaveClass("lucide-arrow-down");
+
+    await user.click(descBtn);
+    expect(onChange).toHaveBeenCalledWith("asc");
+
+    rerender(<SortOrderToggle order="asc" onChange={onChange} />);
+    const ascBtn = screen.getByRole("button", { name: "当前升序，点击切换为降序" });
+    expect(ascBtn).toHaveTextContent("升序");
+    expect(ascBtn.className).toContain("h-7");
+    expect(ascBtn.querySelector("svg")).toHaveClass("lucide-arrow-up");
+
+    await user.click(ascBtn);
+    expect(onChange).toHaveBeenCalledWith("desc");
+  });
+});

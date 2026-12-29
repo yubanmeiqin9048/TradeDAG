@@ -39,6 +39,7 @@ import {
   type Workflow,
 } from "./resources";
 import { workbenchQueryOptions } from "@/shared/lib/query";
+import type { SortOrder } from "@/shared/ui/table";
 
 export const STATUS_TOPICS: readonly ChangeTopic[] = ["status", "runs"];
 export const ACCOUNT_TOPICS: readonly ChangeTopic[] = ["account", "orders"];
@@ -60,7 +61,7 @@ export const queryKeys = {
     config: (pluginId: string) => ["plugins", pluginId, "config"] as const,
   },
   backups: {
-    list: (params: { offset: number; limit: number }) => ["backups", params] as const,
+    list: (params: { offset: number; limit: number; order?: SortOrder }) => ["backups", params] as const,
     retention: ["settings", "retention"] as const,
     historyCache: ["market", "history-cache"] as const,
   },
@@ -69,7 +70,7 @@ export const queryKeys = {
     page: (params: { offset?: number; limit?: number }) => ["workflows", "page", params] as const,
     revision: (workflowId: string, revisionId: string) =>
       ["workflows", workflowId, "revisions", revisionId] as const,
-    runs: (workflowId: string, params: { offset: number; limit: number }) =>
+    runs: (workflowId: string, params: { offset: number; limit: number; order?: SortOrder }) =>
       ["workflows", workflowId, "runs", params] as const,
     entries: (workflowId: string, revisionId: string) =>
       ["workflows", workflowId, "entries", revisionId] as const,
@@ -81,7 +82,7 @@ export const queryKeys = {
     entrySkips: (
       workflowId: string,
       entryId: string,
-      params: { offset: number; limit: number; skipCount: number },
+      params: { offset: number; limit: number; order?: SortOrder; skipCount: number },
     ) => ["workflows", workflowId, "entries", entryId, "skips", params] as const,
   },
   runs: {
@@ -99,27 +100,40 @@ export const queryKeys = {
       kind: "members" | "skipped-members",
       offset: number,
       limit: number,
-    ) => ["runs", runId, "nodes", nodeId, resultId, portId ?? "", kind, { offset, limit }] as const,
+      order?: SortOrder,
+    ) =>
+      [
+        "runs",
+        runId,
+        "nodes",
+        nodeId,
+        resultId,
+        portId ?? "",
+        kind,
+        order !== undefined ? { offset, limit, order } : { offset, limit },
+      ] as const,
   },
   units: {
     all: (environment: TradingEnvironment | undefined) => ["units", "all", environment ?? "all"] as const,
     detail: (unitId: string) => ["units", "detail", unitId] as const,
     page: (params: { offset?: number; limit?: number; environment?: TradingEnvironment }) =>
       ["units", "page", params] as const,
-    positions: (unitId: string, params: { offset: number; limit: number }) =>
+    positions: (unitId: string, params: { offset: number; limit: number; sort?: string; order?: SortOrder }) =>
       ["units", unitId, "positions", params] as const,
-    lots: (unitId: string, params: { offset: number; limit: number }) =>
+    lots: (unitId: string, params: { offset: number; limit: number; sort?: string; order?: SortOrder }) =>
       ["units", unitId, "lots", params] as const,
-    reservations: (unitId: string, params: { offset: number; limit: number }) =>
+    reservations: (unitId: string, params: { offset: number; limit: number; sort?: string; order?: SortOrder }) =>
       ["units", unitId, "reservations", params] as const,
-    cycles: (unitId: string, offset: number, limit: number) => ["units", unitId, "cycles", { offset, limit }] as const,
+    cycles: (unitId: string, offset: number, limit: number, order?: SortOrder) =>
+      ["units", unitId, "cycles", order !== undefined ? { offset, limit, order } : { offset, limit }] as const,
   },
   account: {
     snapshot: ["account", "snapshot"] as const,
     reconciliation: ["account", "reconciliation"] as const,
     resources: ["account", "resources"] as const,
     unassigned: ["account", "unassigned"] as const,
-    externalTrades: (offset: number, limit: number) => ["account", "external-trades", { offset, limit }] as const,
+    externalTrades: (offset: number, limit: number, order?: SortOrder) =>
+      ["account", "external-trades", order !== undefined ? { offset, limit, order } : { offset, limit }] as const,
     feeRule: ["account", "fee-rule"] as const,
   },
   plans: {
@@ -135,11 +149,11 @@ export const queryKeys = {
     list: (params: Record<string, unknown>) => ["orders", "list", params] as const,
     summary: (params: Record<string, unknown>) => ["orders", "summary", params] as const,
     detail: (orderId: string) => ["orders", orderId] as const,
-    fills: (orderId: string, params: { offset: number; limit: number }) =>
+    fills: (orderId: string, params: { offset: number; limit: number; order?: SortOrder }) =>
       ["orders", orderId, "fills", params] as const,
-    evidence: (orderId: string, params: { offset: number; limit: number }) =>
+    evidence: (orderId: string, params: { offset: number; limit: number; order?: SortOrder }) =>
       ["orders", orderId, "evidence", params] as const,
-    matches: (orderId: string, params: { offset: number; limit: number }) =>
+    matches: (orderId: string, params: { offset: number; limit: number; order?: SortOrder }) =>
       ["orders", orderId, "matches", params] as const,
   },
   fills: {
@@ -157,7 +171,7 @@ export const queryKeys = {
     list: (limit: number) => ["formulas", "list", { limit }] as const,
     presets: (formulaId: string, params: { offset?: number; limit?: number }) =>
       ["formulas", formulaId, "presets", params] as const,
-    references: (formulaId: string, params: { offset: number; limit: number }) =>
+    references: (formulaId: string, params: { offset: number; limit: number; order?: SortOrder }) =>
       ["formulas", formulaId, "references", params] as const,
   },
   watchlists: {
@@ -178,6 +192,7 @@ export const queryKeys = {
       kind: "members" | "skipped-members",
       offset: number,
       limit: number,
+      order?: SortOrder,
     ) =>
       [
         "workflows",
@@ -190,7 +205,7 @@ export const queryKeys = {
         nodeId,
         portId,
         kind,
-        { offset, limit },
+        order !== undefined ? { offset, limit, order } : { offset, limit },
       ] as const,
     stockTrace: (workflowId: string, sessionId: string, runId: string, query: string) =>
       ["workflows", workflowId, "replay", sessionId, "runs", runId, "trace", query] as const,
@@ -222,6 +237,7 @@ export const queryKeys = {
       kind: "members" | "skipped-members",
       offset: number,
       limit: number,
+      order?: SortOrder,
     ) =>
       [
         "backtests",
@@ -233,7 +249,7 @@ export const queryKeys = {
         nodeId,
         portId,
         kind,
-        { offset, limit },
+        order !== undefined ? { offset, limit, order } : { offset, limit },
       ] as const,
     stockTrace: (reportId: string, runId: string, query: string) =>
       ["backtests", "detail", reportId, "runs", runId, "trace", query] as const,

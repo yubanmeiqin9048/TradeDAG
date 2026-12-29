@@ -16,6 +16,11 @@ export type BuyStatusFilter = NonNullable<OperationQuery<"overview_buys">["statu
 export type BuySortKey = NonNullable<OperationQuery<"overview_buys">["sort"]>;
 export type ClosedSortKey = NonNullable<OperationQuery<"overview_closed_trades">["sort"]>;
 export type AttributionSortKey = NonNullable<OperationQuery<"overview_attributions">["sort"]>;
+export type BacktestReportSortKey = NonNullable<OperationQuery<"list_backtests">["sort"]>;
+export type FillSortKey = NonNullable<OperationQuery<"list_fills">["sort"]>;
+export type UnitPositionSortKey = NonNullable<OperationQuery<"list_positions">["sort"]>;
+export type LotSortKey = NonNullable<OperationQuery<"list_lots">["sort"]>;
+export type ReservationSortKey = NonNullable<OperationQuery<"list_reservations">["sort"]>;
 export type EventSamplesQuery = OperationQuery<"list_event_samples">;
 export type OverviewCounts = S["OverviewCounts"];
 export type OverviewPerformanceSummary = S["OverviewPerformanceSummary"];
@@ -378,11 +383,11 @@ export const api = {
     openapiCall("GET", "/api/workbench/orders/{order_id}", { path: { order_id: id }, signal }),
   plan: (id: string, signal?: AbortSignal) =>
     openapiCall("GET", "/api/workbench/plans/{plan_id}", { path: { plan_id: id }, signal }),
-  fills: (id: string, q: Paging, signal?: AbortSignal) =>
+  fills: (id: string, q: OperationQuery<"order_fills">, signal?: AbortSignal) =>
     openapiCall("GET", "/api/workbench/orders/{order_id}/fills", { path: { order_id: id }, query: q, signal }),
-  orderMatches: (id: string, q: Paging, signal?: AbortSignal) =>
+  orderMatches: (id: string, q: OperationQuery<"order_matches">, signal?: AbortSignal) =>
     openapiCall("GET", "/api/workbench/orders/{order_id}/matches", { path: { order_id: id }, query: q, signal }),
-  evidence: (id: string, q: Paging, signal?: AbortSignal) =>
+  evidence: (id: string, q: OperationQuery<"order_evidence">, signal?: AbortSignal) =>
     openapiCall("GET", "/api/workbench/orders/{order_id}/evidence", { path: { order_id: id }, query: q, signal }),
   addEvidence: (key: string, id: string, body: EvidenceInput) =>
     openapiCall("POST", "/api/workbench/orders/{order_id}/evidence", { path: { order_id: id }, key, body }),
@@ -393,7 +398,7 @@ export const api = {
   accountResources: (signal?: AbortSignal) => openapiCall("GET", "/api/workbench/account/resources", { signal }),
   refreshAccount: () => openapiCall("POST", "/api/workbench/account/refresh"),
   unassigned: (signal?: AbortSignal) => openapiCall("GET", "/api/workbench/account/unassigned", { signal }),
-  externalTrades: (q: Paging, signal?: AbortSignal) =>
+  externalTrades: (q: OperationQuery<"external_trades">, signal?: AbortSignal) =>
     openapiCall("GET", "/api/workbench/account/external-trades", { query: q, signal }),
   feeRule: (signal?: AbortSignal) => openapiCall("GET", "/api/workbench/account/fee-rule", { signal }),
   saveFeeRule: (rule: S["FeeRule-Input"]) => openapiCall("PUT", "/api/workbench/account/fee-rule", { body: rule }),
@@ -409,7 +414,7 @@ export const api = {
     openapiCall("POST", "/api/workbench/formulas/trial-batch", { body }),
   archiveFormula: (id: string) =>
     openapiCall("POST", "/api/workbench/formulas/{formula_id}/archive", { path: { formula_id: id } }),
-  references: (id: string, q: Paging, signal?: AbortSignal) =>
+  references: (id: string, q: OperationQuery<"formula_references">, signal?: AbortSignal) =>
     openapiCall("GET", "/api/workbench/formulas/{formula_id}/references", { path: { formula_id: id }, query: q, signal }),
   presets: (id: string, q: Paging, signal?: AbortSignal) =>
     openapiCall("GET", "/api/workbench/formulas/{formula_id}/presets", { path: { formula_id: id }, query: q, signal }),
@@ -636,7 +641,7 @@ export const api = {
     nodeId: string,
     portId: string,
     kind: "members" | "skipped-members",
-    q: Paging,
+    q: OperationQuery<"backtest_run_port_members">,
     signal?: AbortSignal,
   ) =>
     kind === "members"
@@ -714,7 +719,7 @@ export const api = {
     nodeId: string,
     portId: string,
     kind: "members" | "skipped-members",
-    q: Paging,
+    q: OperationQuery<"canvas_replay_port_members">,
     signal?: AbortSignal,
   ) =>
     kind === "members"
@@ -807,11 +812,11 @@ export const api = {
       path: { workflow_id: id },
       body: { ...body, graph: ensureApiGraph(body.graph) },
     }),
-  workflowRuns: (id: string, q: Paging, signal?: AbortSignal) =>
+  workflowRuns: (id: string, q: OperationQuery<"list_runs">, signal?: AbortSignal) =>
     openapiCall("GET", "/api/workbench/workflows/{workflow_id}/runs", { path: { workflow_id: id }, query: q, signal }),
   entries: (id: string, q: Paging, signal?: AbortSignal) =>
     openapiCall("GET", "/api/workbench/workflows/{workflow_id}/entries", { path: { workflow_id: id }, query: q, signal }),
-  entrySkips: (id: string, entry: string, q: Paging, signal?: AbortSignal) =>
+  entrySkips: (id: string, entry: string, q: OperationQuery<"list_entry_skips">, signal?: AbortSignal) =>
     openapiCall("GET", "/api/workbench/workflows/{workflow_id}/entries/{entry_id}/skips", {
       path: { workflow_id: id, entry_id: entry },
       query: q,
@@ -873,7 +878,7 @@ export const api = {
     nodeId: string,
     portId: string,
     kind: "members" | "skipped-members",
-    q: Paging,
+    q: OperationQuery<"port_members">,
     signal?: AbortSignal,
   ) =>
     kind === "members"
@@ -892,7 +897,7 @@ export const api = {
 
   copyUnit: (id: string, body: S["CopyUnit"]) =>
     openapiCall("POST", "/api/workbench/units/{unit_id}/copy", { path: { unit_id: id }, body }),
-  cycles: (id: string, q: Paging, signal?: AbortSignal) =>
+  cycles: (id: string, q: OperationQuery<"list_simulation_cycles">, signal?: AbortSignal) =>
     openapiCall("GET", "/api/workbench/units/{unit_id}/cycles", { path: { unit_id: id }, query: q, signal }),
   adjustCash: (id: string, body: S["AdjustCash"]) =>
     openapiCall("POST", "/api/workbench/units/{unit_id}/adjustments", { path: { unit_id: id }, body }),
@@ -918,7 +923,8 @@ export const api = {
   confirmAllocation: (id: string) =>
     openapiCall("POST", "/api/workbench/allocations/{allocation_id}/confirm", { path: { allocation_id: id } }),
 
-  backups: (q: Paging, signal?: AbortSignal) => openapiCall("GET", "/api/workbench/backups", { query: q, signal }),
+  backups: (q: OperationQuery<"list_backups">, signal?: AbortSignal) =>
+    openapiCall("GET", "/api/workbench/backups", { query: q, signal }),
   createBackup: () => openapiCall("POST", "/api/workbench/backups"),
   verifyBackup: (id: string) =>
     openapiCall("POST", "/api/workbench/backups/{backup_id}/verify", { path: { backup_id: id } }),
