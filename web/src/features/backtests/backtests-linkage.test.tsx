@@ -1234,7 +1234,7 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     expect(within(roundListRegion).getByText("跳过 1")).toBeInTheDocument();
     expect(within(roundListRegion).getByText("跳过 2")).toBeInTheDocument();
     expect(within(roundListRegion).getByText("撤单 1")).toBeInTheDocument();
-    expect(within(roundListRegion).getByText("共 3 轮")).toBeInTheDocument();
+    expect(roundListRegion).toHaveTextContent(/共\s*3\s*轮/);
 
     const lockedCanvas = await within(traceRegion).findByLabelText("报告锁定只读画布");
     expect(await within(lockedCanvas).findByText("历史锁定候选池")).toBeInTheDocument();
@@ -1280,7 +1280,9 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
         expect.anything(),
       );
     });
-    expect(await within(roundListRegion).findByText("共 1 轮")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(roundListRegion).toHaveTextContent(/共\s*1\s*轮/);
+    });
     expect(within(roundListRegion).queryByText("跳过 2")).not.toBeInTheDocument();
 
     const routeCanvasNode = container.querySelector("[data-canvas-node='n-route']") as HTMLElement | null;
@@ -1315,7 +1317,8 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     });
     expect(await screen.findByTestId("replay-member-trace-pill")).toBeInTheDocument();
 
-    await user.click(within(traceRegion).getByRole("button", { name: "下一页" }));
+    const memberRegion = within(traceRegion).getByRole("region", { name: "节点出口成员明细" });
+    await user.click(within(memberRegion).getByRole("button", { name: "下一页" }));
     await waitFor(() => expect(portMembersSpy).toHaveBeenCalledWith(
       "bt-trace-1", "run-action-1", "n-route", "r1", "members", { offset: 100, limit: 100 }, expect.anything(),
     ));
@@ -1945,5 +1948,236 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
 
     await user.click(screen.getByRole("button", { name: /返回报告列表/ }));
     expect(await screen.findByRole("button", { name: /多报告对比（3）/ })).toBeEnabled();
+  }, 15_000);
+
+  it("运行轮次追溯左栏轮次列表与右栏节点成员明细支持独立紧凑分页、每页条数切换与页码直跳", async () => {
+    const user = userEvent.setup();
+    mockShellAndCatalog();
+
+    const summary = makePromotedSummary({
+      report_id: "bt-trace-page-1",
+      name: "追溯分页测试报告",
+      origin: "formal",
+    });
+    const detail = makePromotedDetail(summary);
+    vi.spyOn(api, "getBacktestReport").mockResolvedValue(detail);
+    vi.spyOn(api, "listBacktestOrders").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+
+    const allRounds: BacktestRoundSummary[] = Array.from({ length: 60 }, (_, idx) => ({
+      run_id: `run-p-${idx + 1}`,
+      sequence: idx + 1,
+      workflow_id: "wf-alpha",
+      workflow_name: "早盘竞价主图",
+      revision_id: "rev-locked-1",
+      trading_date: "2026-11-18",
+      virtual_time: "2026-11-18T09:30:00+08:00",
+      entry_id: `entry-${idx + 1}`,
+      entry_name: `入口轮次-${String(idx + 1).padStart(2, "0")}`,
+      trigger_kind: "daily",
+      status: "succeeded",
+      plan_count: 0,
+      submitted_order_count: 0,
+      skip_count: 0,
+      cancel_request_count: 0,
+      watchlist_change_count: 0,
+      has_trade_action: false,
+      trace_detail_state: "available",
+      problem: null,
+    }));
+
+    const listRunsSpy = vi.spyOn(api, "listBacktestRuns").mockImplementation(async (_rid, q) => {
+      const offset = q?.offset ?? 0;
+      const limit = q?.limit ?? 50;
+      return {
+        items: allRounds.slice(offset, offset + limit),
+        total: allRounds.length,
+        refreshed_at: NOW,
+      };
+    });
+
+    const allMembers: Member[] = Array.from({ length: 220 }, (_, idx) => ({
+      subject: {
+        market: "SZ" as const,
+        code: String(idx + 1).padStart(6, "0"),
+        name: `测试标的-${String(idx + 1).padStart(3, "0")}`,
+      },
+      source_ids: [],
+      rank: idx + 1,
+      score: 100 - idx * 0.1,
+      sort_node_id: null,
+      shares: null,
+      trade_restricted: false,
+      unit_ids: ["u-1"],
+      holdings: [],
+      computed_fields: [],
+      outputs: {},
+      evaluations: [],
+      stop_reason: null,
+      problem: null,
+      watchlist_snapshot: null,
+      order_event: null,
+      open_orders: [],
+      cancel_actions: [],
+    }));
+
+    vi.spyOn(api, "getBacktestRun").mockImplementation(async (_rid, runId) => ({
+      report_id: "bt-trace-page-1",
+      workflow_id: "wf-alpha",
+      workflow_name: "早盘竞价主图",
+      revision_id: "rev-locked-1",
+      source_kind: "revision",
+      trace_detail_state: "available",
+      trace_detail_notice: null,
+      run: {
+        run_id: runId,
+        workflow_id: "wf-alpha",
+        entry_id: "t-daily",
+        revision_id: "rev-locked-1",
+        node_ids: ["n-route"],
+        trigger_id: "trg-p",
+        chain_path: [],
+        status: "succeeded",
+        started_at: "2026-11-18T09:30:00+08:00",
+        ended_at: "2026-11-18T09:30:00+08:00",
+        deadline: "2026-11-18T09:35:00+08:00",
+        run_seconds: 300,
+        result_seconds: 60,
+        plan_seconds: 60,
+        details_pruned: false,
+      },
+      trigger_kind: "daily",
+      graph: LOCKED_REVISION.graph,
+      formula_snapshots: [],
+      node_results: [
+        {
+          result_id: `res-${runId}`,
+          run_id: runId,
+          node_id: "n-route",
+          status: "succeeded",
+          input_total: 220,
+          total: 220,
+          skipped_total: 0,
+          deadline: "2026-11-18T09:35:00+08:00",
+          inputs: [],
+          snapshot_ids: [],
+          problem: null,
+          submission_problem: null,
+          ports: [
+            {
+              result_id: `res-${runId}`,
+              run_id: runId,
+              node_id: "n-route",
+              port_id: "r1",
+              status: "succeeded",
+              input_total: 220,
+              total: 220,
+              skipped_total: 0,
+              hit_ratio: 1,
+            },
+          ],
+          deadline_reason: null,
+          watchlist_diff: null,
+          set_stats: [],
+        },
+      ],
+      plans: [],
+      skips: [],
+      orders: [],
+      fills: [],
+      cancels: [],
+      watchlist_diffs: [],
+    }));
+
+    const portMembersSpy = vi
+      .spyOn(api, "backtestRunPortMembers")
+      .mockImplementation(async (_rid, _runId, _nodeId, _portId, _kind, params) => {
+        const offset = params?.offset ?? 0;
+        const limit = params?.limit ?? 100;
+        return {
+          items: allMembers.slice(offset, offset + limit),
+          total: allMembers.length,
+          refreshed_at: NOW,
+        };
+      });
+
+    window.history.replaceState(null, "", "#/backtests/bt-trace-page-1");
+    renderApp();
+
+    const ledgersRegion = await screen.findByRole("region", { name: "回测交易账本明细" });
+    await user.click(within(ledgersRegion).getByRole("tab", { name: /运行轮次追溯/ }));
+
+    const traceRegion = await screen.findByRole("region", { name: "运行轮次追溯视图" });
+    const roundListRegion = within(traceRegion).getByRole("region", { name: "运行轮次列表" });
+    expect(await within(roundListRegion).findByText("入口轮次-01")).toBeInTheDocument();
+    expect(listRunsSpy).toHaveBeenCalledWith(
+      "bt-trace-page-1",
+      expect.objectContaining({ offset: 0, limit: 50 }),
+      expect.anything(),
+    );
+
+    const roundJump = within(roundListRegion).getByLabelText("跳转页码");
+    await user.clear(roundJump);
+    await user.type(roundJump, "2{Enter}");
+    await waitFor(() => {
+      expect(listRunsSpy).toHaveBeenCalledWith(
+        "bt-trace-page-1",
+        expect.objectContaining({ offset: 50, limit: 50 }),
+        expect.anything(),
+      );
+    });
+    expect(await within(roundListRegion).findByText("入口轮次-51")).toBeInTheDocument();
+
+    await selectOption(within(roundListRegion).getByRole("combobox", { name: "每页条数" }), /20 轮\/页/);
+    await waitFor(() => {
+      expect(listRunsSpy).toHaveBeenCalledWith(
+        "bt-trace-page-1",
+        expect.objectContaining({ offset: 0, limit: 20 }),
+        expect.anything(),
+      );
+    });
+    expect(await within(roundListRegion).findByText("入口轮次-01")).toBeInTheDocument();
+
+    const memberRegion = await within(traceRegion).findByRole("region", { name: "节点出口成员明细" });
+    expect(await within(memberRegion).findByText("测试标的-001")).toBeInTheDocument();
+    expect(portMembersSpy).toHaveBeenCalledWith(
+      "bt-trace-page-1",
+      "run-p-1",
+      "n-route",
+      "r1",
+      "members",
+      { offset: 0, limit: 100 },
+      expect.anything(),
+    );
+
+    const memberJump = within(memberRegion).getByLabelText("跳转页码");
+    await user.clear(memberJump);
+    await user.type(memberJump, "2{Enter}");
+    await waitFor(() => {
+      expect(portMembersSpy).toHaveBeenCalledWith(
+        "bt-trace-page-1",
+        "run-p-1",
+        "n-route",
+        "r1",
+        "members",
+        { offset: 100, limit: 100 },
+        expect.anything(),
+      );
+    });
+    expect(await within(memberRegion).findByText("测试标的-101")).toBeInTheDocument();
+
+    await selectOption(within(memberRegion).getByRole("combobox", { name: "每页条数" }), /200 项\/页/);
+    await waitFor(() => {
+      expect(portMembersSpy).toHaveBeenCalledWith(
+        "bt-trace-page-1",
+        "run-p-1",
+        "n-route",
+        "r1",
+        "members",
+        { offset: 0, limit: 200 },
+        expect.anything(),
+      );
+    });
+    expect(await within(memberRegion).findByText("测试标的-001")).toBeInTheDocument();
+    expect(within(memberRegion).getByText("测试标的-200")).toBeInTheDocument();
   }, 15_000);
 });

@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, Receipt, X } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Receipt, X } from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
 
 import {
   backtestDividendsQueryOptions,
@@ -12,10 +12,10 @@ import type { BacktestReportDetail } from "@/shared/api/resources";
 import { SecurityLabel } from "@/shared/components/security-label";
 import { Badge } from "@/shared/ui/badge";
 import { ErrorBanner } from "@/shared/ui/banner";
-import { Button } from "@/shared/ui/button";
 import { Card } from "@/shared/ui/card";
 import { CountBadge } from "@/shared/ui/count-badge";
 import { EmptyState } from "@/shared/ui/empty-state";
+import { PaginationBar, usePagination } from "@/shared/ui/pagination";
 import { Skeleton } from "@/shared/ui/skeleton";
 import { DataTable, DataTableBody, DataTableHead, DataTableHeader, DataTableRow } from "@/shared/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/shared/ui/tabs";
@@ -42,54 +42,6 @@ export interface BacktestExtraTab {
   content: ReactNode;
 }
 
-const PAGE_LIMIT = 50;
-
-function PaginationFooter({
-  offset,
-  limit,
-  total,
-  onOffsetChange,
-}: {
-  offset: number;
-  limit: number;
-  total: number;
-  onOffsetChange: (next: number) => void;
-}) {
-  if (total <= limit) return null;
-  const end = Math.min(total, offset + limit);
-  return (
-    <div className="flex items-center justify-between gap-2 border-t border-border-soft bg-inset/35 px-4 py-2 text-2xs text-muted-foreground">
-      <span className="font-mono tabular-nums">
-        第 {offset + 1}–{end} 条 · 共 {total} 条
-      </span>
-      <div className="flex items-center gap-1">
-        <Button
-          type="button"
-          size="sm"
-          variant="secondary"
-          disabled={offset <= 0}
-          onClick={() => onOffsetChange(Math.max(0, offset - limit))}
-          className="h-6 px-2 text-2xs"
-        >
-          <ChevronLeft className="size-3" />
-          上一页
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant="secondary"
-          disabled={offset + limit >= total}
-          onClick={() => onOffsetChange(offset + limit)}
-          className="h-6 px-2 text-2xs"
-        >
-          下一页
-          <ChevronRight className="size-3" />
-        </Button>
-      </div>
-    </div>
-  );
-}
-
 export interface BacktestLedgersCardProps {
   detail: BacktestReportDetail;
   activeUnitId?: string;
@@ -107,11 +59,10 @@ export function BacktestLedgersCard({
 }: BacktestLedgersCardProps) {
   const reportId = detail.summary.report_id;
   const [activeTab, setActiveTab] = useState<string>("orders");
-  const [offset, setOffset] = useState(0);
-
-  useEffect(() => {
-    setOffset(0);
-  }, [activeTab, activeUnitId, reportId, selectedDate]);
+  const pagination = usePagination({
+    initialPageSize: 50,
+    scopeKey: JSON.stringify([reportId, activeTab, activeUnitId ?? "", selectedDate ?? ""]),
+  });
 
   const unitNameById = useMemo(
     () => new Map(detail.locked_config.units.map((u) => [u.unit_id, u.name])),
@@ -126,10 +77,10 @@ export function BacktestLedgersCard({
     () => ({
       ...(activeUnitId ? { unit_id: activeUnitId } : {}),
       ...(selectedDate ? { trading_date: selectedDate } : {}),
-      offset,
-      limit: PAGE_LIMIT,
+      offset: pagination.offset,
+      limit: pagination.pageSize,
     }),
-    [activeUnitId, offset, selectedDate],
+    [activeUnitId, pagination.offset, pagination.pageSize, selectedDate],
   );
 
   const ordersQuery = useQuery({
@@ -311,13 +262,18 @@ export function BacktestLedgersCard({
                     </DataTableBody>
                   </DataTable>
                 </div>
-                <PaginationFooter
-                  offset={offset}
-                  limit={PAGE_LIMIT}
-                  total={ordersQuery.data!.total}
-                  onOffsetChange={setOffset}
-                />
               </>
+            )}
+            {ordersQuery.data && (
+              <PaginationBar
+                page={pagination.page}
+                pageSize={pagination.pageSize}
+                total={ordersQuery.data.total}
+                itemCount={ordersQuery.data.items.length}
+                onPageChange={pagination.setPage}
+                onPageSizeChange={pagination.setPageSize}
+                pageSizeOptions={[20, 50, 100]}
+              />
             )}
           </TabsContent>
 
@@ -406,13 +362,18 @@ export function BacktestLedgersCard({
                     </DataTableBody>
                   </DataTable>
                 </div>
-                <PaginationFooter
-                  offset={offset}
-                  limit={PAGE_LIMIT}
-                  total={fillsQuery.data!.total}
-                  onOffsetChange={setOffset}
-                />
               </>
+            )}
+            {fillsQuery.data && (
+              <PaginationBar
+                page={pagination.page}
+                pageSize={pagination.pageSize}
+                total={fillsQuery.data.total}
+                itemCount={fillsQuery.data.items.length}
+                onPageChange={pagination.setPage}
+                onPageSizeChange={pagination.setPageSize}
+                pageSizeOptions={[20, 50, 100]}
+              />
             )}
           </TabsContent>
 
@@ -498,13 +459,18 @@ export function BacktestLedgersCard({
                     </DataTableBody>
                   </DataTable>
                 </div>
-                <PaginationFooter
-                  offset={offset}
-                  limit={PAGE_LIMIT}
-                  total={dividendsQuery.data!.total}
-                  onOffsetChange={setOffset}
-                />
               </>
+            )}
+            {dividendsQuery.data && (
+              <PaginationBar
+                page={pagination.page}
+                pageSize={pagination.pageSize}
+                total={dividendsQuery.data.total}
+                itemCount={dividendsQuery.data.items.length}
+                onPageChange={pagination.setPage}
+                onPageSizeChange={pagination.setPageSize}
+                pageSizeOptions={[20, 50, 100]}
+              />
             )}
           </TabsContent>
 
@@ -606,13 +572,18 @@ export function BacktestLedgersCard({
                     </DataTableBody>
                   </DataTable>
                 </div>
-                <PaginationFooter
-                  offset={offset}
-                  limit={PAGE_LIMIT}
-                  total={positionsQuery.data!.total}
-                  onOffsetChange={setOffset}
-                />
               </>
+            )}
+            {positionsQuery.data && (
+              <PaginationBar
+                page={pagination.page}
+                pageSize={pagination.pageSize}
+                total={positionsQuery.data.total}
+                itemCount={positionsQuery.data.items.length}
+                onPageChange={pagination.setPage}
+                onPageSizeChange={pagination.setPageSize}
+                pageSizeOptions={[20, 50, 100]}
+              />
             )}
           </TabsContent>
 

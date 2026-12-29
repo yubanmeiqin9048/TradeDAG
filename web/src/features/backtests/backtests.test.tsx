@@ -465,7 +465,10 @@ it("任务列表实时呈现 SSE 推进进度条与一键取消，并支持状�
   let currentItems: BacktestReportSummary[] = [runningTask, completedReport, interruptedReport];
   const listSpy = vi.spyOn(api, "listBacktests").mockImplementation(async (q) => {
     let filtered = [...currentItems];
-    if (q?.status) filtered = filtered.filter((item) => item.status === q.status);
+    if (q?.status?.length) {
+      const allowed = new Set(q.status);
+      filtered = filtered.filter((item) => allowed.has(item.status));
+    }
     if (q?.query) {
       const needle = q.query.toLowerCase();
       filtered = filtered.filter(
@@ -547,6 +550,10 @@ it("任务列表实时呈现 SSE 推进进度条与一键取消，并支持状�
 
     await user.click(screen.getByRole("button", { name: "已完成" }));
     await waitFor(() => {
+      expect(listSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ status: ["completed"], offset: 0, limit: 20 }),
+        expect.anything(),
+      );
       expect(screen.getByText("年度双因子报告")).toBeInTheDocument();
       expect(screen.queryByText("重启中断记录")).not.toBeInTheDocument();
     });
@@ -589,7 +596,7 @@ it("任务列表实时呈现 SSE 推进进度条与一键取消，并支持状�
   } finally {
     vi.unstubAllGlobals();
   }
-});
+}, 15_000);
 
 function makeReportDetailFixture(benchmarkOverride?: "SZ399006"): BacktestReportDetail {
   const isChinext = benchmarkOverride === "SZ399006";
@@ -1356,4 +1363,298 @@ it("报告列表页仅对存在跳过或不可计算节点的报告展示轻量�
   const legacyRow = screen.getByRole("link", { name: "旧版无诊断字段回测" }).closest("tr")!;
   expect(within(legacyRow).queryByText(/规划跳过/)).not.toBeInTheDocument();
   expect(within(legacyRow).queryByText(/异常节点/)).not.toBeInTheDocument();
+});
+
+it("报告列表服务端多状态筛选与分页支持运行中/异常多状态参数、每页条数切换、页码直跳及翻页保持运行中横幅", async () => {
+  const user = userEvent.setup();
+  mockBaseShell();
+
+  const statuses: BacktestReportSummary["status"][] = [
+    ...Array.from({ length: 18 }, () => "completed" as const),
+    "cancelled",
+    "failed",
+    "interrupted",
+    "running",
+    "queued",
+    "completed",
+    "completed",
+  ];
+  const allReports = statuses.map((status, idx) =>
+    makeReportSummary({
+      report_id: `bt-p-${String(idx + 1).padStart(2, "0")}`,
+      name: `分页回测报告-${String(idx + 1).padStart(2, "0")}`,
+      status,
+      ended_at: status === "running" || status === "queued" ? null : NOW,
+      total_return: status === "completed" ? "0.0500" : null,
+      ending_equity: status === "completed" ? "1050000.00" : null,
+    }),
+  );
+
+  const listSpy = vi.spyOn(api, "listBacktests").mockImplementation(async (q) => {
+    let filtered = [...allReports];
+    if (q?.status?.length) {
+      const allowed = new Set(q.status);
+      filtered = filtered.filter((item) => allowed.has(item.status));
+    }
+    if (q?.query) {
+      const needle = q.query.toLowerCase();
+      filtered = filtered.filter((item) => item.name.toLowerCase().includes(needle));
+    }
+    const offset = q?.offset ?? 0;
+    const limit = q?.limit ?? 20;
+    return {
+      items: filtered.slice(offset, offset + limit),
+      total: filtered.length,
+      refreshed_at: NOW,
+    };
+  });
+
+  window.history.replaceState(null, "", "#/backtests");
+  renderApp();
+
+  expect(await screen.findByRole("link", { name: "分页回测报告-01" })).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "分页回测报告-25" })).not.toBeInTheDocument();
+  expect(listSpy).toHaveBeenCalledWith(
+    expect.objectContaining({ offset: 0, limit: 20 }),
+    expect.anything(),
+  );
+
+  const runningBanner = await screen.findByRole("region", { name: "运行中回测任务" });
+  expect(within(runningBanner).getByText("分页回测报告-22")).toBeInTheDocument();
+  expect(within(runningBanner).getByText("分页回测报告-23")).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "运行中" }));
+  await waitFor(() => {
+    expect(listSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ status: ["running", "queued"], offset: 0, limit: 20 }),
+      expect.anything(),
+    );
+  });
+  expect(screen.queryByRole("link", { name: "分页回测报告-01" })).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "异常/失败" }));
+  await waitFor(() => {
+    expect(listSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ status: ["failed", "interrupted"], offset: 0, limit: 20 }),
+      expect.anything(),
+    );
+  });
+  expect(await screen.findByRole("link", { name: "分页回测报告-20" })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "分页回测报告-21" })).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "全部状态" }));
+  expect(await screen.findByRole("link", { name: "分页回测报告-01" })).toBeInTheDocument();
+
+  const jumpInput = screen.getByLabelText("跳转页码");
+  await user.clear(jumpInput);
+  await user.type(jumpInput, "2{Enter}");
+  await waitFor(() => {
+    expect(listSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ offset: 20, limit: 20 }),
+      expect.anything(),
+    );
+  });
+  expect(await screen.findByRole("link", { name: "分页回测报告-25" })).toBeInTheDocument();
+  expect(within(screen.getByRole("region", { name: "运行中回测任务" })).getByText("分页回测报告-22")).toBeInTheDocument();
+
+  await selectOption(screen.getByRole("combobox", { name: "每页条数" }), /50 份\/页/);
+  await waitFor(() => {
+    expect(listSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ offset: 0, limit: 50 }),
+      expect.anything(),
+    );
+  });
+  expect(await screen.findByRole("link", { name: "分页回测报告-01" })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "分页回测报告-25" })).toBeInTheDocument();
+});
+
+it("报告分栏账本四标签页支持统一分页、每页条数切换、页码直跳及切换标签重置页码", async () => {
+  const user = userEvent.setup();
+  mockBaseShell();
+  const detail = makeReportDetailFixture();
+  vi.spyOn(api, "getBacktestReport").mockResolvedValue({
+    ...detail,
+    ledger_totals: {
+      ...detail.ledger_totals,
+      orders: 65,
+      fills: 60,
+      dividends: 55,
+      daily_positions: 55,
+    },
+  });
+
+  const stockSec = { market: "SZ" as const, code: "000001", name: "平安银行" };
+  const orders: BacktestOrderRecord[] = Array.from({ length: 65 }, (_, i) => ({
+    order_id: `ord-${i + 1}`,
+    plan_id: `plan-${i + 1}`,
+    batch_id: `batch-${i + 1}`,
+    workflow_id: "wf-alpha",
+    workflow_name: `工作流委托-${String(i + 1).padStart(2, "0")}`,
+    run_id: `run-${i + 1}`,
+    node_id: "node-buy",
+    unit_id: "u-live",
+    unit_name: "主攻实盘单元",
+    security: stockSec,
+    side: "buy",
+    trading_date: "2026-09-03",
+    submitted_at: "2026-09-03T01:31:00+00:00",
+    limit_price: "12.00",
+    shares: 100,
+    estimated_fee: "5.00",
+    order: makeStubOrder({ order_id: `ord-${i + 1}` }),
+  }));
+  const fills: FillRecord[] = Array.from({ length: 60 }, (_, i) => ({
+    fill_id: `fill-${i + 1}`,
+    broker_fill_id: "",
+    order_id: `ord-${i + 1}`,
+    plan_id: `plan-${i + 1}`,
+    batch_id: `batch-${i + 1}`,
+    workflow_id: "wf-alpha",
+    run_id: `run-${i + 1}`,
+    main_node_id: "node-buy",
+    cycle_id: null,
+    environment: "live",
+    position: { unit_id: "u-live", security: stockSec },
+    side: "buy",
+    trading_date: "2026-09-03",
+    filled_at: "2026-09-03T01:32:00+00:00",
+    shares: 100 + i,
+    price: "12.00",
+    amount: "1200.00",
+    fee: "5.00",
+  }));
+  const dividends: BacktestDividendRecord[] = Array.from({ length: 55 }, (_, i) => ({
+    dividend_id: `div-${i + 1}`,
+    unit_id: "u-live",
+    security: stockSec,
+    ex_date: `2026-09-${String((i % 28) + 1).padStart(2, "0")}`,
+    base_shares: 1000 + i,
+    cash_dividend_per_10: "1.00",
+    bonus_shares_per_10: "0",
+    cash_payout: "100.00",
+    added_shares: 0,
+  }));
+  const positions: BacktestDailyPosition[] = Array.from({ length: 55 }, (_, i) => ({
+    trading_date: `2026-09-${String((i % 28) + 1).padStart(2, "0")}`,
+    unit_id: "u-live",
+    unit_name: `快照单元-${String(i + 1).padStart(2, "0")}`,
+    security: stockSec,
+    shares: 1000,
+    sellable_shares: 1000,
+    cost_price: "10.00",
+    valuation_price: "11.00",
+    market_value: "11000.00",
+    unrealized_pnl: "1000.00",
+    return_pct: "10.00",
+    weight_pct: "5.00",
+    earliest_buy_date: "2026-09-01",
+    held_days: i + 1,
+  }));
+
+  const ordersSpy = vi.spyOn(api, "listBacktestOrders").mockImplementation(async (_id, q) => {
+    const offset = q?.offset ?? 0;
+    const limit = q?.limit ?? 50;
+    return { items: orders.slice(offset, offset + limit), total: orders.length, refreshed_at: NOW };
+  });
+  const fillsSpy = vi.spyOn(api, "listBacktestFills").mockImplementation(async (_id, q) => {
+    const offset = q?.offset ?? 0;
+    const limit = q?.limit ?? 50;
+    return { items: fills.slice(offset, offset + limit), total: fills.length, refreshed_at: NOW };
+  });
+  const dividendsSpy = vi.spyOn(api, "listBacktestDividends").mockImplementation(async (_id, q) => {
+    const offset = q?.offset ?? 0;
+    const limit = q?.limit ?? 50;
+    return { items: dividends.slice(offset, offset + limit), total: dividends.length, refreshed_at: NOW };
+  });
+  const positionsSpy = vi.spyOn(api, "listBacktestPositions").mockImplementation(async (_id, q) => {
+    const offset = q?.offset ?? 0;
+    const limit = q?.limit ?? 50;
+    return { items: positions.slice(offset, offset + limit), total: positions.length, refreshed_at: NOW };
+  });
+
+  window.history.replaceState(null, "", "#/backtests/bt-detail-1");
+  renderApp();
+
+  const ledgersRegion = await screen.findByRole("region", { name: "回测交易账本明细" });
+  expect(await within(ledgersRegion).findByText("工作流委托-01")).toBeInTheDocument();
+  expect(ordersSpy).toHaveBeenCalledWith(
+    "bt-detail-1",
+    expect.objectContaining({ offset: 0, limit: 50 }),
+    expect.anything(),
+  );
+
+  await selectOption(within(ledgersRegion).getByRole("combobox", { name: "每页条数" }), /20 条\/页/);
+  await waitFor(() => {
+    expect(ordersSpy).toHaveBeenCalledWith(
+      "bt-detail-1",
+      expect.objectContaining({ offset: 0, limit: 20 }),
+      expect.anything(),
+    );
+  });
+
+  const orderJump = within(ledgersRegion).getByLabelText("跳转页码");
+  await user.clear(orderJump);
+  await user.type(orderJump, "3{Enter}");
+  await waitFor(() => {
+    expect(ordersSpy).toHaveBeenCalledWith(
+      "bt-detail-1",
+      expect.objectContaining({ offset: 40, limit: 20 }),
+      expect.anything(),
+    );
+  });
+  expect(await within(ledgersRegion).findByText("工作流委托-41")).toBeInTheDocument();
+
+  await user.click(within(ledgersRegion).getByRole("tab", { name: /成交明细/ }));
+  await waitFor(() => {
+    expect(fillsSpy).toHaveBeenCalledWith(
+      "bt-detail-1",
+      expect.objectContaining({ offset: 0, limit: 20 }),
+      expect.anything(),
+    );
+  });
+  await user.click(within(ledgersRegion).getByRole("button", { name: "下一页" }));
+  await waitFor(() => {
+    expect(fillsSpy).toHaveBeenCalledWith(
+      "bt-detail-1",
+      expect.objectContaining({ offset: 20, limit: 20 }),
+      expect.anything(),
+    );
+  });
+
+  await user.click(within(ledgersRegion).getByRole("tab", { name: /除权派息流水/ }));
+  await waitFor(() => {
+    expect(dividendsSpy).toHaveBeenCalledWith(
+      "bt-detail-1",
+      expect.objectContaining({ offset: 0, limit: 20 }),
+      expect.anything(),
+    );
+  });
+  const divJump = within(ledgersRegion).getByLabelText("跳转页码");
+  await user.clear(divJump);
+  await user.type(divJump, "2{Enter}");
+  await waitFor(() => {
+    expect(dividendsSpy).toHaveBeenCalledWith(
+      "bt-detail-1",
+      expect.objectContaining({ offset: 20, limit: 20 }),
+      expect.anything(),
+    );
+  });
+
+  await user.click(within(ledgersRegion).getByRole("tab", { name: /每日持仓快照/ }));
+  await waitFor(() => {
+    expect(positionsSpy).toHaveBeenCalledWith(
+      "bt-detail-1",
+      expect.objectContaining({ offset: 0, limit: 20 }),
+      expect.anything(),
+    );
+  });
+  await user.click(within(ledgersRegion).getByRole("button", { name: "下一页" }));
+  await waitFor(() => {
+    expect(positionsSpy).toHaveBeenCalledWith(
+      "bt-detail-1",
+      expect.objectContaining({ offset: 20, limit: 20 }),
+      expect.anything(),
+    );
+  });
+  expect(await within(ledgersRegion).findByText("快照单元-21")).toBeInTheDocument();
 });

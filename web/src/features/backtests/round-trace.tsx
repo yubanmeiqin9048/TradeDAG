@@ -1,7 +1,5 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
-  ChevronLeft,
-  ChevronRight,
   GitBranch,
   Lock,
   Route,
@@ -27,6 +25,7 @@ import { Badge } from "@/shared/ui/badge";
 import { Banner, ErrorBanner } from "@/shared/ui/banner";
 import { Button } from "@/shared/ui/button";
 import { EmptyState } from "@/shared/ui/empty-state";
+import { PaginationBar, usePagination } from "@/shared/ui/pagination";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select";
 import { Skeleton } from "@/shared/ui/skeleton";
 import { Switch } from "@/shared/ui/switch";
@@ -71,7 +70,6 @@ import {
   buildReplayRunOverlay,
 } from "@/features/workflow-editor/replay-panel";
 
-const ROUNDS_PAGE_LIMIT = 50;
 const ALL_FILTER = "__all__";
 const DEFAULT_SUMMARY_ONLY_NOTICE = "仅保留摘要与交易轮次依据";
 
@@ -112,8 +110,12 @@ export function BacktestRoundTracePanel({
   const [workflowFilter, setWorkflowFilter] = useState<string>(ALL_FILTER);
   const [entryFilter, setEntryFilter] = useState<string>(ALL_FILTER);
   const [onlyTradeActions, setOnlyTradeActions] = useState(false);
-  const [offset, setOffset] = useState(0);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+
+  const roundsPagination = usePagination({
+    initialPageSize: 50,
+    scopeKey: JSON.stringify([reportId, dateFilter, workflowFilter, entryFilter, onlyTradeActions]),
+  });
 
   const [inspectorTab, setInspectorTab] = useState<"nodes" | "round-actions">("nodes");
   const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null);
@@ -130,14 +132,12 @@ export function BacktestRoundTracePanel({
 
   useEffect(() => {
     setDateFilter(selectedDate ?? ALL_FILTER);
-    setOffset(0);
   }, [selectedDate]);
 
   useEffect(() => {
     setWorkflowFilter(ALL_FILTER);
     setEntryFilter(ALL_FILTER);
     setOnlyTradeActions(false);
-    setOffset(0);
     setSelectedRunId(null);
     setFocusedNodeId(null);
     setFocusedPortId(undefined);
@@ -154,10 +154,17 @@ export function BacktestRoundTracePanel({
       ...(workflowFilter !== ALL_FILTER ? { workflow_id: workflowFilter } : {}),
       ...(entryFilter !== ALL_FILTER ? { entry_id: entryFilter } : {}),
       ...(onlyTradeActions ? { has_trade_action: true } : {}),
-      offset,
-      limit: ROUNDS_PAGE_LIMIT,
+      offset: roundsPagination.offset,
+      limit: roundsPagination.pageSize,
     }),
-    [dateFilter, entryFilter, offset, onlyTradeActions, workflowFilter],
+    [
+      dateFilter,
+      entryFilter,
+      onlyTradeActions,
+      roundsPagination.offset,
+      roundsPagination.pageSize,
+      workflowFilter,
+    ],
   );
 
   const runsQuery = useQuery({
@@ -374,12 +381,10 @@ export function BacktestRoundTracePanel({
   const activePortStat = activeNodeResult?.ports.find((p) => p.port_id === resolvedPortId);
 
   const memberScope = JSON.stringify([reportId, runDetail?.run.run_id, activeNodeResult?.node_id, resolvedPortId, memberKind]);
-  const [memberPage, setMemberPage] = useState({ scope: memberScope, offset: 0 });
-  const memberOffset = memberPage.scope === memberScope ? memberPage.offset : 0;
-  useEffect(() => {
-    setMemberPage({ scope: memberScope, offset: 0 });
-  }, [memberScope]);
-  const memberLimit = 100;
+  const memberPagination = usePagination({
+    initialPageSize: 100,
+    scopeKey: memberScope,
+  });
   const portMembersQuery = useQuery({
     queryKey: queryKeys.backtests.portMembers(
       reportId,
@@ -387,8 +392,8 @@ export function BacktestRoundTracePanel({
       activeNodeResult?.node_id ?? "",
       resolvedPortId,
       memberKind,
-      memberOffset,
-      memberLimit,
+      memberPagination.offset,
+      memberPagination.pageSize,
     ),
     queryFn: ({ signal }) =>
       api.backtestRunPortMembers(
@@ -397,7 +402,7 @@ export function BacktestRoundTracePanel({
         activeNodeResult!.node_id,
         resolvedPortId,
         memberKind,
-        { offset: memberOffset, limit: memberLimit },
+        { offset: memberPagination.offset, limit: memberPagination.pageSize },
         signal,
       ),
     enabled: Boolean(
@@ -410,6 +415,23 @@ export function BacktestRoundTracePanel({
           activeNodeResult.skipped_total > 0),
     ),
   });
+  const [knownMemberTotal, setKnownMemberTotal] = useState<{ scope: string; total: number }>({
+    scope: "",
+    total: 0,
+  });
+  useEffect(() => {
+    const nextTotal = portMembersQuery.data?.total;
+    if (nextTotal !== undefined) {
+      setKnownMemberTotal((curr) =>
+        curr.scope === memberScope && curr.total === nextTotal
+          ? curr
+          : { scope: memberScope, total: nextTotal },
+      );
+    }
+  }, [memberScope, portMembersQuery.data?.total]);
+  const resolvedMemberTotal =
+    portMembersQuery.data?.total ??
+    (knownMemberTotal.scope === memberScope ? knownMemberTotal.total : undefined);
 
   const formulaSnapById = useMemo(() => {
     const map = new Map<string, (typeof detail.locked_config.formula_snapshots)[number]>();
@@ -489,7 +511,6 @@ export function BacktestRoundTracePanel({
               onValueChange={(next) => {
                 if (!next) return;
                 setDateFilter(next);
-                setOffset(0);
                 onSelectDate?.(next === ALL_FILTER ? null : next);
               }}
             >
@@ -515,7 +536,6 @@ export function BacktestRoundTracePanel({
                 if (!next) return;
                 setWorkflowFilter(next);
                 setEntryFilter(ALL_FILTER);
-                setOffset(0);
               }}
             >
               <SelectTrigger size="sm" aria-label="按工作流筛选">
@@ -539,7 +559,6 @@ export function BacktestRoundTracePanel({
               onValueChange={(next) => {
                 if (!next) return;
                 setEntryFilter(next);
-                setOffset(0);
               }}
             >
               <SelectTrigger size="sm" aria-label="按触发入口筛选">
@@ -565,7 +584,6 @@ export function BacktestRoundTracePanel({
             checked={onlyTradeActions}
             onCheckedChange={(next) => {
               setOnlyTradeActions(next);
-              setOffset(0);
             }}
           />
         </label>
@@ -674,40 +692,19 @@ export function BacktestRoundTracePanel({
             )}
           </div>
 
-          {totalRounds > 0 && (
-            <div className="flex flex-none items-center justify-between gap-2 border-t border-border-soft bg-inset/40 px-3 py-2 text-2xs text-muted-foreground">
-              <span className="font-mono tabular-nums">
-                {totalRounds > ROUNDS_PAGE_LIMIT
-                  ? `${offset + 1}–${Math.min(totalRounds, offset + ROUNDS_PAGE_LIMIT)} / ${totalRounds}`
-                  : `共 ${totalRounds} 轮`}
-              </span>
-              {totalRounds > ROUNDS_PAGE_LIMIT && (
-                <div className="flex items-center gap-1">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    disabled={offset <= 0}
-                    onClick={() => setOffset(Math.max(0, offset - ROUNDS_PAGE_LIMIT))}
-                    className="h-6 px-1.5 text-2xs"
-                  >
-                    <ChevronLeft className="size-3" />
-                    上一页
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    disabled={offset + ROUNDS_PAGE_LIMIT >= totalRounds}
-                    onClick={() => setOffset(offset + ROUNDS_PAGE_LIMIT)}
-                    className="h-6 px-1.5 text-2xs"
-                  >
-                    下一页
-                    <ChevronRight className="size-3" />
-                  </Button>
-                </div>
-              )}
-            </div>
+          {runsQuery.data && (
+            <PaginationBar
+              density="compact"
+              className="flex-none"
+              page={roundsPagination.page}
+              pageSize={roundsPagination.pageSize}
+              total={totalRounds}
+              itemCount={rounds.length}
+              onPageChange={roundsPagination.setPage}
+              onPageSizeChange={roundsPagination.setPageSize}
+              pageSizeOptions={[20, 50, 100]}
+              unitLabel="轮"
+            />
           )}
         </div>
 
@@ -899,7 +896,11 @@ export function BacktestRoundTracePanel({
                           })}
                         </div>
 
-                        <div className="flex flex-col gap-2 lg:col-span-7">
+                        <div
+                          role="region"
+                          aria-label="节点出口成员明细"
+                          className="flex flex-col gap-2 lg:col-span-7"
+                        >
                           {activeNodeResult && !isDetailAvailable && (
                             <div className="space-y-2">
                               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1198,18 +1199,19 @@ export function BacktestRoundTracePanel({
                                   })}
                                 </ul>
                               )}
-                              {(memberOffset > 0 || (portMembersQuery.data?.total ?? 0) > memberLimit) && (
-                                <div className="flex items-center justify-between gap-2 text-2xs">
-                                  <Button size="sm" variant="secondary" disabled={memberOffset === 0}
-                                    onClick={() => setMemberPage({ scope: memberScope, offset: memberOffset - memberLimit })}>
-                                    上一页
-                                  </Button>
-                                  {portMembersQuery.data && <span>{memberOffset + 1}–{memberOffset + portMembersQuery.data.items.length} / {portMembersQuery.data.total}</span>}
-                                  <Button size="sm" variant="secondary" disabled={!portMembersQuery.data || memberOffset + memberLimit >= portMembersQuery.data.total}
-                                    onClick={() => setMemberPage({ scope: memberScope, offset: memberOffset + memberLimit })}>
-                                    下一页
-                                  </Button>
-                                </div>
+                              {resolvedMemberTotal !== undefined && (
+                                <PaginationBar
+                                  density="compact"
+                                  className="rounded-lg border border-border-soft"
+                                  page={memberPagination.page}
+                                  pageSize={memberPagination.pageSize}
+                                  total={resolvedMemberTotal}
+                                  itemCount={portMembersQuery.data?.items.length}
+                                  onPageChange={memberPagination.setPage}
+                                  onPageSizeChange={memberPagination.setPageSize}
+                                  pageSizeOptions={[20, 50, 100, 200]}
+                                  unitLabel="项"
+                                />
                               )}
                             </>
                           )}

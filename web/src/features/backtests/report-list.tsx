@@ -26,6 +26,7 @@ import { Button } from "@/shared/ui/button";
 import { Card } from "@/shared/ui/card";
 import { EmptyState } from "@/shared/ui/empty-state";
 import { Input } from "@/shared/ui/input";
+import { PaginationBar, usePagination } from "@/shared/ui/pagination";
 import { Progress } from "@/shared/ui/progress";
 import { RefreshButton } from "@/shared/ui/refresh-button";
 import { Skeleton } from "@/shared/ui/skeleton";
@@ -57,10 +58,20 @@ const STATUS_FILTER_OPTIONS: readonly { key: StatusFilterKey; label: string }[] 
   { key: "abnormal", label: "异常/失败" },
 ];
 
-function singleServerStatus(filter: StatusFilterKey): BacktestTaskStatus | undefined {
-  if (filter === "completed") return "completed";
-  if (filter === "cancelled") return "cancelled";
-  return undefined;
+function serverStatuses(filter: StatusFilterKey): BacktestTaskStatus[] | undefined {
+  switch (filter) {
+    case "running":
+      return ["running", "queued"];
+    case "completed":
+      return ["completed"];
+    case "cancelled":
+      return ["cancelled"];
+    case "abnormal":
+      return ["failed", "interrupted"];
+    case "all":
+    default:
+      return undefined;
+  }
 }
 
 export interface BacktestReportListViewProps {
@@ -89,14 +100,20 @@ export function BacktestReportListView({
     return () => window.clearTimeout(timer);
   }, [searchInput]);
 
-  const serverStatus = singleServerStatus(statusFilter);
+  const statuses = useMemo(() => serverStatuses(statusFilter), [statusFilter]);
+  const pagination = usePagination({
+    initialPageSize: 20,
+    scopeKey: JSON.stringify([statusFilter, searchQuery]),
+  });
+
   const listParams = useMemo(
     () => ({
-      ...(serverStatus ? { status: serverStatus } : {}),
+      ...(statuses ? { status: statuses } : {}),
       ...(searchQuery ? { query: searchQuery } : {}),
-      limit: 100,
+      offset: pagination.offset,
+      limit: pagination.pageSize,
     }),
-    [searchQuery, serverStatus],
+    [pagination.offset, pagination.pageSize, searchQuery, statuses],
   );
 
   const listQuery = useQuery({
@@ -104,27 +121,32 @@ export function BacktestReportListView({
     placeholderData: keepPreviousData,
   });
 
+  const needsActiveTasksQuery =
+    Boolean(statuses || searchQuery) ||
+    pagination.page > 1 ||
+    (listQuery.data != null && listQuery.data.total > listQuery.data.items.length);
+
   const activeTasksQuery = useQuery({
-    ...backtestsListQueryOptions({ limit: 50 }),
-    enabled: Boolean(serverStatus || searchQuery),
+    ...backtestsListQueryOptions({ status: ["running", "queued"], limit: 50 }),
+    enabled: needsActiveTasksQuery,
   });
 
-  const allKnownItems = activeTasksQuery.data?.items ?? listQuery.data?.items ?? [];
-  const runningTasks = useMemo(
-    () => allKnownItems.filter((item) => item.status === "running" || item.status === "queued"),
-    [allKnownItems],
-  );
+  const runningTasks = useMemo(() => {
+    const source = needsActiveTasksQuery
+      ? (activeTasksQuery.data?.items ??
+        (statusFilter === "all" && !searchQuery ? listQuery.data?.items : undefined) ??
+        [])
+      : (listQuery.data?.items ?? []);
+    return source.filter((item) => item.status === "running" || item.status === "queued");
+  }, [
+    activeTasksQuery.data?.items,
+    listQuery.data?.items,
+    needsActiveTasksQuery,
+    searchQuery,
+    statusFilter,
+  ]);
 
-  const displayedItems = useMemo(() => {
-    const raw = listQuery.data?.items ?? [];
-    if (statusFilter === "running") {
-      return raw.filter((item) => item.status === "running" || item.status === "queued");
-    }
-    if (statusFilter === "abnormal") {
-      return raw.filter((item) => item.status === "failed" || item.status === "interrupted");
-    }
-    return raw;
-  }, [listQuery.data?.items, statusFilter]);
+  const displayedItems = listQuery.data?.items ?? [];
 
   const cancelAction = useAction(async (reportId: string) => api.cancelBacktest(reportId));
   const deleteAction = useAction(async (reportId: string) => api.deleteBacktestReport(reportId));
@@ -312,7 +334,7 @@ export function BacktestReportListView({
           <Skeleton className="h-14 w-full" />
         </Card>
       ) : displayedItems.length === 0 ? (
-        <Card>
+        <Card className="overflow-hidden">
           <EmptyState
             icon={History}
             title={hasFilters ? "没有匹配的回测报告" : "尚无历史回测报告"}
@@ -322,6 +344,18 @@ export function BacktestReportListView({
                 : "选择已保存的工作流，按历史行情验证收益、回撤与交易明细。"
             }
           />
+          {listQuery.data && (
+            <PaginationBar
+              page={pagination.page}
+              pageSize={pagination.pageSize}
+              total={listQuery.data.total}
+              itemCount={0}
+              onPageChange={pagination.setPage}
+              onPageSizeChange={pagination.setPageSize}
+              pageSizeOptions={[20, 50, 100]}
+              unitLabel="份"
+            />
+          )}
         </Card>
       ) : (
         <Card className="overflow-hidden">
@@ -543,6 +577,18 @@ export function BacktestReportListView({
               </DataTableBody>
             </DataTable>
           </div>
+          {listQuery.data && (
+            <PaginationBar
+              page={pagination.page}
+              pageSize={pagination.pageSize}
+              total={listQuery.data.total}
+              itemCount={displayedItems.length}
+              onPageChange={pagination.setPage}
+              onPageSizeChange={pagination.setPageSize}
+              pageSizeOptions={[20, 50, 100]}
+              unitLabel="份"
+            />
+          )}
         </Card>
       )}
 
