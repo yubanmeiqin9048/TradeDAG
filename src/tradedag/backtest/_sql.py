@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
@@ -38,7 +38,7 @@ from tradedag.trading.models import BookedFill, FillRecord, Plan
 from tradedag.watchlist.models import WatchlistDiff
 from tradedag.workflow.models import Member, NodeResult, Run, TracePlanningSkip
 
-_BACKTEST_SCHEMA_VERSION = 3
+_BACKTEST_SCHEMA_VERSION = 2
 _BUSY_TIMEOUT_MS = 5000
 _PCT_QUANT = Decimal("0.01")
 
@@ -329,8 +329,6 @@ class BacktestStore:
                 conn.execute("BEGIN IMMEDIATE")
                 for statement in _SCHEMA_DDL:
                     conn.execute(statement)
-                if 0 < current_ver < 3:
-                    self._migrate_v2_trade_action_flags(conn)
                 conn.execute(f"PRAGMA user_version={_BACKTEST_SCHEMA_VERSION}")
                 conn.execute("COMMIT")
         except BaseException:
@@ -339,35 +337,6 @@ class BacktestStore:
             conn.close()
             raise
         self._conn: sqlite3.Connection | None = conn
-
-    @staticmethod
-    def _migrate_v2_trade_action_flags(conn: sqlite3.Connection) -> None:
-        rows = conn.execute(
-            "SELECT report_id, sequence, summary_json FROM backtest_rounds WHERE has_trade_action = 1"
-        ).fetchall()
-        updates: list[tuple[int, str, str, int]] = []
-        for report_id, sequence, summary_json in rows:
-            summary = load_json(BacktestRoundSummary, str(summary_json))
-            if not _round_has_trade_action(summary):
-                fixed = replace(summary, has_trade_action=False)
-                updates.append((0, canonical_json(fixed), str(report_id), int(sequence)))
-        if updates:
-            conn.executemany(
-                "UPDATE backtest_rounds SET has_trade_action = ?, summary_json = ? WHERE report_id = ? AND sequence = ?",
-                updates,
-            )
-        conn.execute(
-            """
-            UPDATE backtest_reports
-            SET trade_action_run_count = (
-                SELECT COUNT(*)
-                FROM backtest_rounds
-                WHERE backtest_rounds.report_id = backtest_reports.report_id
-                  AND backtest_rounds.has_trade_action = 1
-            )
-            WHERE status = 'completed'
-            """
-        )
 
     def _require_conn(self) -> sqlite3.Connection:
         if self._closed or self._conn is None:
@@ -1453,10 +1422,6 @@ class BacktestStore:
                 )
                 for nid, pid, d_json, s_json in rows
             }
-
-
-def _round_has_trade_action(summary: BacktestRoundSummary) -> bool:
-    return summary.plan_count > 0 or summary.submitted_order_count > 0 or summary.cancel_request_count > 0
 
 
 def detail_state_for_round(

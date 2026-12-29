@@ -1335,41 +1335,6 @@ def test_graded_trace_retention_locked_canvas_review_and_ledger_filters(
         assert pos_d2["total"] == 1
         assert Decimal(pos_d2["items"][0]["valuation_price"]) == Decimal("9.50")
 
-    with closing(sqlite3.connect(harness.path / "backtest.sqlite3")) as legacy_v2:
-        row = legacy_v2.execute(
-            "SELECT summary_json FROM backtest_rounds WHERE report_id = ? AND run_id = ?",
-            (default_rep["report_id"], r_d3["run_id"]),
-        ).fetchone()
-        assert row is not None
-        legacy_summary = str(row[0]).replace('"has_trade_action":false', '"has_trade_action":true')
-        legacy_v2.execute(
-            "UPDATE backtest_rounds SET has_trade_action = 1, summary_json = ? WHERE report_id = ? AND run_id = ?",
-            (legacy_summary, default_rep["report_id"], r_d3["run_id"]),
-        )
-        legacy_v2.execute(
-            "UPDATE backtest_reports SET trade_action_run_count = 2 WHERE report_id = ?",
-            (default_rep["report_id"],),
-        )
-        legacy_v2.execute("PRAGMA user_version=2")
-        legacy_v2.commit()
-
-    with harness.open() as (http_migrated, _):
-        migrated_det = http_migrated.get(f"/api/workbench/backtests/{default_rep['report_id']}").json()
-        assert migrated_det["ledger_totals"]["trade_action_runs"] == 1
-        assert migrated_det["summary"]["progress"]["trade_action_run_count"] == 1
-        migrated_action_runs = http_migrated.get(
-            f"/api/workbench/backtests/{default_rep['report_id']}/runs",
-            params={"has_trade_action": "true"},
-        ).json()
-        assert migrated_action_runs["total"] == 1
-        assert [r["run_id"] for r in migrated_action_runs["items"]] == [r_d1["run_id"]]
-        migrated_all_runs = http_migrated.get(f"/api/workbench/backtests/{default_rep['report_id']}/runs").json()[
-            "items"
-        ]
-        migrated_d3 = next(r for r in migrated_all_runs if r["run_id"] == r_d3["run_id"])
-        assert migrated_d3["has_trade_action"] is False
-        assert migrated_d3["trace_detail_state"] == "available"
-
 
 def test_canvas_replay_one_click_save_report_promotion_idempotency_and_restart_persistence(
     tmp_path: Path,
