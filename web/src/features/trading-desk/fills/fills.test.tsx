@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { renderApp, renderPage as render, startAt } from "@/test/router";
@@ -239,4 +240,48 @@ it("成交明细页对场内 ETF 成交价固定展示三位小数，普通股�
   const stockRow = screen.getByRole("row", { name: /平安银行/ });
   expect(stockRow).toHaveTextContent("12.30");
   expect(stockRow).not.toHaveTextContent("12.300");
+});
+
+it("成交明细页支持页码直跳与每页条数切换并透传 offset 与 limit", async () => {
+  const user = userEvent.setup();
+  window.location.hash = "#/fills";
+  const fillsSpy = vi.spyOn(api, "fillsList").mockImplementation(async (q) => ({
+    items: (q.offset ?? 0) > 0 ? [SIM_FILL] : [LIVE_FILL],
+    total: 120,
+    refreshed_at: NOW,
+  }));
+  vi.spyOn(api, "units").mockResolvedValue({ items: [LIVE_UNIT, SIM_UNIT], total: 2, refreshed_at: NOW });
+  vi.spyOn(api, "workflows").mockResolvedValue({ items: [WF], total: 1, refreshed_at: NOW });
+
+  render(
+    <TooltipProvider>
+      <FillsPage />
+    </TooltipProvider>,
+  );
+
+  expect(await screen.findByText("实盘主仓")).toBeInTheDocument();
+  expect(fillsSpy).toHaveBeenCalledWith(
+    expect.objectContaining({ offset: 0, limit: 50 }),
+    expect.any(AbortSignal),
+  );
+
+  const jumpInput = screen.getByRole("textbox", { name: "跳转页码" });
+  fireEvent.change(jumpInput, { target: { value: "2" } });
+  fireEvent.keyDown(jumpInput, { key: "Enter" });
+  await waitFor(() =>
+    expect(fillsSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ offset: 50, limit: 50 }),
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(await screen.findByText("模拟策略A")).toBeInTheDocument();
+
+  await user.click(screen.getByRole("combobox", { name: "每页条数" }));
+  await user.click(await screen.findByRole("option", { name: "20 条/页" }));
+  await waitFor(() =>
+    expect(fillsSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ offset: 0, limit: 20 }),
+      expect.any(AbortSignal),
+    ),
+  );
 });

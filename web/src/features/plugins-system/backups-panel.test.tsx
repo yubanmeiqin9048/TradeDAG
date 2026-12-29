@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { renderApp, renderWithQuery as render } from "@/test/router";
@@ -279,4 +280,68 @@ it("展示历史行情缓存占用与交易日范围，清理前走危险 Confir
   expect(screen.getByText("0 只")).toBeInTheDocument();
   expect(screen.getByText("0 天")).toBeInTheDocument();
   expect(screen.getByText("—")).toBeInTheDocument();
+});
+
+it("备份列表支持切换每页条数、页码直跳并在非首页创建备份后回到第 1 页", async () => {
+  const user = userEvent.setup();
+  const queries: Array<{ offset: string | null; limit: string | null }> = [];
+  const total = 35;
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, options?: RequestInit) => {
+      const url = new URL(input, "http://localhost");
+      if (url.pathname.endsWith("/backups")) {
+        if (options?.method === "POST") {
+          return Response.json({
+            backup_id: "c".repeat(32),
+            store_id: "store-new",
+            format: "trading.workbench.backup/1",
+          } satisfies Backup);
+        }
+        const offset = Number(url.searchParams.get("offset") ?? "0");
+        const limit = Number(url.searchParams.get("limit") ?? "20");
+        queries.push({
+          offset: url.searchParams.get("offset"),
+          limit: url.searchParams.get("limit"),
+        });
+        const count = Math.max(0, Math.min(limit, total - offset));
+        return Response.json({
+          items: Array.from({ length: count }, (_, idx) => ({
+            backup_id: String(offset + idx + 1).padStart(32, "0"),
+            store_id: `store-${offset + idx + 1}`,
+            format: "trading.workbench.backup/1",
+            problem: null,
+          })),
+          total,
+          refreshed_at: "2026-12-05T02:00:00Z",
+        } satisfies Page<BackupEntry>);
+      }
+      if (url.pathname.endsWith("/settings/retention")) {
+        return Response.json({ detail_retention_days: 30 });
+      }
+      return Response.json({ size_bytes: 0, security_count: 0, day_count: 0, min_trading_date: null, max_trading_date: null });
+    }),
+  );
+
+  render(
+    <TooltipProvider>
+      <BackupsPanel />
+    </TooltipProvider>,
+  );
+
+  expect((await screen.findAllByText("BK-0000")).length).toBeGreaterThan(0);
+  expect(queries[0]).toEqual({ offset: "0", limit: "20" });
+
+  await user.click(screen.getByRole("combobox", { name: "每页条数" }));
+  await user.click(await screen.findByRole("option", { name: "10 条/页" }));
+  await waitFor(() => expect(queries.at(-1)).toEqual({ offset: "0", limit: "10" }));
+
+  const jump = screen.getByLabelText("跳转页码");
+  fireEvent.change(jump, { target: { value: "3" } });
+  fireEvent.keyDown(jump, { key: "Enter" });
+  await waitFor(() => expect(queries.at(-1)).toEqual({ offset: "20", limit: "10" }));
+
+  await user.click(screen.getByRole("button", { name: "创建备份" }));
+  await waitFor(() => expect(queries.at(-1)).toEqual({ offset: "0", limit: "10" }));
 });

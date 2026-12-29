@@ -1,7 +1,7 @@
 /**
  * 数据备份与隔离恢复面板（`#/plugins/backups`）。
  */
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -37,6 +37,7 @@ import {
 import { EmptyState } from "@/shared/ui/empty-state";
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
+import { PaginationBar, usePagination } from "@/shared/ui/pagination";
 import { RefreshButton } from "@/shared/ui/refresh-button";
 import { Skeleton } from "@/shared/ui/skeleton";
 import { toast } from "@/shared/ui/toast";
@@ -49,13 +50,17 @@ type VerifiedMap = Record<string, { ok: boolean; at: string }>;
 
 export function BackupsPanel() {
   const queryClient = useQueryClient();
-  const backupsQuery = useQuery(
-    workbenchQueryOptions({
-      queryKey: queryKeys.backups.list(20),
-      queryFn: (s) => api.backups({ limit: 20 }, s),
+  const { page, pageSize, offset, setPage, setPageSize, resetPage } = usePagination({
+    initialPageSize: 20,
+  });
+  const backupsQuery = useQuery({
+    ...workbenchQueryOptions({
+      queryKey: queryKeys.backups.list({ offset, limit: pageSize }),
+      queryFn: (s) => api.backups({ offset, limit: pageSize }, s),
       fallbackPoll: false,
     }),
-  );
+    placeholderData: keepPreviousData,
+  });
   const [verified, setVerified] = useState<VerifiedMap>({});
   const create = useAction(api.createBackup);
   const verify = useAction(api.verifyBackup);
@@ -138,7 +143,11 @@ export function BackupsPanel() {
     const created = await create.run();
     if (created) {
       toast.success("备份已创建", shortId(created.backup_id, "BK-"));
-      void backupsQuery.refetch();
+      if (offset === 0) {
+        void backupsQuery.refetch();
+      } else {
+        resetPage();
+      }
     }
   };
 
@@ -395,6 +404,20 @@ export function BackupsPanel() {
           />
         )}
       </div>
+
+      {backupsQuery.data && (
+        <PaginationBar
+          density="compact"
+          className="flex-none"
+          page={page}
+          pageSize={pageSize}
+          total={backupsQuery.data.total}
+          itemCount={items.length}
+          onPageChange={setPage}
+          onPageSizeChange={setPageSize}
+          pageSizeOptions={[10, 20, 50]}
+        />
+      )}
 
       {backupsQuery.data && (
         <div className="flex flex-none flex-wrap items-center justify-between gap-2 border-t border-border-soft bg-inset/40 px-4 py-2 text-2xs text-faint">

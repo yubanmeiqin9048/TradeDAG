@@ -27,6 +27,7 @@ import { EmptyState } from "@/shared/ui/empty-state";
 import { Input } from "@/shared/ui/input";
 import { Label as FormLabel } from "@/shared/ui/label";
 import { NumberInput } from "@/shared/ui/number-input";
+import { PaginationBar, usePagination } from "@/shared/ui/pagination";
 import { Skeleton } from "@/shared/ui/skeleton";
 import { toast } from "@/shared/ui/toast";
 import { Tip } from "@/shared/ui/tooltip";
@@ -384,16 +385,22 @@ function AddPresetDialog({
 }
 
 export function ReferencesCard({ formulaId, definition }: { formulaId: string; definition?: Definition }) {
+  const { page, pageSize, offset, setPage, setPageSize } = usePagination({
+    initialPageSize: 20,
+    scopeKey: formulaId,
+  });
   const { ref, visible } = useVisibleOnce<HTMLElement>();
-  const refs = useQuery(
-    workbenchQueryOptions({
-      queryKey: queryKeys.formulas.references(formulaId, 100),
-      queryFn: (s) => api.references(formulaId, { limit: 100 }, s),
+  const refs = useQuery({
+    ...workbenchQueryOptions({
+      queryKey: queryKeys.formulas.references(formulaId, { offset, limit: pageSize }),
+      queryFn: (s) => api.references(formulaId, { offset, limit: pageSize }, s),
       enabled: visible,
       topics: ["formulas", "workflows"],
     }),
-  );
+    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[1] === formulaId ? prev : undefined),
+  });
   const list: Reference[] = refs.data?.items ?? [];
+  const total = refs.data?.total ?? 0;
   const workflows = useQuery(workflowsPageQueryOptions({ limit: 200 }, { enabled: list.length > 0 }));
   const wfName = (id: string) => workflows.data?.items.find((w) => w.workflow_id === id)?.name ?? shortId(id, "W-");
 
@@ -403,7 +410,7 @@ export function ReferencesCard({ formulaId, definition }: { formulaId: string; d
         title={
           <>
             工作流引用
-            <CountBadge value={refs.data ? list.length : "—"} />
+            <CountBadge value={refs.data ? refs.data.total : "—"} />
           </>
         }
         hint="哪些工作流修订的节点正在使用此公式"
@@ -478,6 +485,18 @@ export function ReferencesCard({ formulaId, definition }: { formulaId: string; d
           />
         )}
       </div>
+      {refs.data && (
+        <PaginationBar
+          density="compact"
+          page={page}
+          pageSize={pageSize}
+          total={total}
+          itemCount={list.length}
+          onPageChange={setPage}
+          onPageSizeChange={setPageSize}
+          pageSizeOptions={[20, 50, 100]}
+        />
+      )}
     </Card>
   );
 }

@@ -34,7 +34,6 @@ import { workbenchQueryOptions } from "@/shared/lib/query";
 import { cn } from "@/shared/lib/utils";
 import { Badge } from "@/shared/ui/badge";
 import { Banner, ErrorBanner } from "@/shared/ui/banner";
-import { Button } from "@/shared/ui/button";
 import { EmptyState } from "@/shared/ui/empty-state";
 import {
   DropdownMenu,
@@ -45,6 +44,7 @@ import {
   DropdownMenuTrigger,
 } from "@/shared/ui/dropdown-menu";
 import { Input } from "@/shared/ui/input";
+import { PaginationBar, usePagination } from "@/shared/ui/pagination";
 import { Skeleton } from "@/shared/ui/skeleton";
 import { StatusDot } from "@/shared/ui/status-dot";
 import { Tabs, TabsList, TabsTrigger } from "@/shared/ui/tabs";
@@ -163,22 +163,29 @@ export function Members({
   const [activePortId, setActivePortId] = useState<string>(
     () => initialPortId ?? result.ports[0]?.port_id ?? "",
   );
+  const [search, setSearch] = useState("");
   useEffect(() => {
     if (initialPortId && result.ports.some((p) => p.port_id === initialPortId)) {
       setActivePortId(initialPortId);
       if (initialPortId === ROUTE_INCOMPUTABLE_PORT_ID) setKind("members");
-      setOffset(0);
       setSearch("");
     }
   }, [initialPortId, result.result_id]);
-  const [offset, setOffset] = useState(0);
-  const [search, setSearch] = useState("");
-  const limit = 100;
   const multiPort = result.ports.length > 1;
   const resolvedPortId =
     result.ports.find((p) => p.port_id === activePortId)?.port_id ?? result.ports[0]?.port_id ?? "";
   const activePort = result.ports.find((p) => p.port_id === resolvedPortId);
   const queryPortId = resolvedPortId || "out";
+  const {
+    page: currentPage,
+    pageSize,
+    offset,
+    setPage,
+    setPageSize,
+  } = usePagination({
+    initialPageSize: 100,
+    scopeKey: JSON.stringify([result.result_id, resolvedPortId, kind]),
+  });
   const members = useQuery({
     ...workbenchQueryOptions({
       queryKey: [
@@ -189,7 +196,7 @@ export function Members({
           queryPortId,
           kind,
           offset,
-          limit,
+          pageSize,
         ),
         result.status,
         result.total,
@@ -204,20 +211,23 @@ export function Members({
           result.node_id,
           queryPortId,
           kind,
-          { offset, limit },
+          { offset, limit: pageSize },
           s,
         );
-        return { kind, portId: resolvedPortId, offset, page };
+        return { kind, portId: resolvedPortId, offset, limit: pageSize, page };
       },
       topics: ["runs"],
     }),
     placeholderData: keepPreviousData,
   });
-  const page =
-    members.data?.kind === kind && members.data.portId === resolvedPortId && members.data.offset === offset
+  const pageData =
+    members.data?.kind === kind &&
+    members.data.portId === resolvedPortId &&
+    members.data.offset === offset &&
+    members.data.limit === pageSize
       ? members.data.page
       : undefined;
-  const rawList = page?.items ?? [];
+  const rawList = pageData?.items ?? [];
   const needle = search.trim().toLowerCase();
   const list = needle
     ? rawList.filter((m) => securityText(m.subject).toLowerCase().includes(needle))
@@ -384,7 +394,6 @@ export function Members({
     setActivePortId(portId);
     onActivePortChange?.(portId);
     if (portId === ROUTE_INCOMPUTABLE_PORT_ID) setKind("members");
-    setOffset(0);
     setSearch("");
   };
   const showTabs = tabs.length > 1;
@@ -451,7 +460,6 @@ export function Members({
               value={kind}
               onValueChange={(next) => {
                 setKind(next as "members" | "skipped-members");
-                setOffset(0);
                 setSearch("");
               }}
             >
@@ -909,7 +917,7 @@ export function Members({
             </tbody>
           </table>
         )}
-        {!page && !members.error ? (
+        {!pageData && !members.error ? (
           <div className="space-y-1.5 px-4 py-3">
             <Skeleton className="h-7 w-full" />
             <Skeleton className="h-7 w-full" />
@@ -952,12 +960,18 @@ export function Members({
       </div>
       )}
       {tracePanel}
-      {!traceExpanded && page && page.total > limit && (
-        <div className="flex flex-none items-center justify-end gap-2 border-t border-border-soft bg-inset/30 px-3 py-2 text-xs sm:px-5">
-          <span className="text-2xs text-muted-foreground tabular-nums">第 {offset + 1}–{offset + rawList.length} 项，共 {page.total} 项</span>
-          <Button size="sm" disabled={!offset} onClick={() => setOffset(offset - limit)}>上一页</Button>
-          <Button size="sm" disabled={offset + limit >= page.total} onClick={() => setOffset(offset + limit)}>下一页</Button>
-        </div>
+      {!traceExpanded && pageData && (
+        <PaginationBar
+          className="flex-none"
+          page={currentPage}
+          pageSize={pageSize}
+          total={pageData.total}
+          itemCount={rawList.length}
+          pageSizeOptions={[20, 50, 100, 200]}
+          unitLabel="项"
+          onPageChange={setPage}
+          onPageSizeChange={setPageSize}
+        />
       )}
     </div>
   );

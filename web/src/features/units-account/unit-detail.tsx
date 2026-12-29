@@ -43,6 +43,7 @@ import {
 import { EmptyState } from "@/shared/ui/empty-state";
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
+import { PaginationBar, usePagination } from "@/shared/ui/pagination";
 import { RadioGroup, RadioGroupIndicator, RadioGroupItem } from "@/shared/ui/radio-group";
 import { RefreshButton } from "@/shared/ui/refresh-button";
 import { toast } from "@/shared/ui/toast";
@@ -309,30 +310,36 @@ export function UnitDetail({
   const positionsView = useVisibleOnce<HTMLElement>();
   const lotsView = useVisibleOnce<HTMLElement>();
   const reservationsView = useVisibleOnce<HTMLElement>();
-  const positions = useQuery(
-    workbenchQueryOptions({
-      queryKey: queryKeys.units.positions(id, 200),
-      queryFn: (s) => api.positions({ unit_id: id, limit: 200 }, s),
+  const posPaging = usePagination({ initialPageSize: 50, scopeKey: id });
+  const lotPaging = usePagination({ initialPageSize: 50, scopeKey: id });
+  const resPaging = usePagination({ initialPageSize: 50, scopeKey: id });
+  const positions = useQuery({
+    ...workbenchQueryOptions({
+      queryKey: queryKeys.units.positions(id, { offset: posPaging.offset, limit: posPaging.pageSize }),
+      queryFn: (s) => api.positions({ unit_id: id, offset: posPaging.offset, limit: posPaging.pageSize }, s),
       topics: ACCOUNT_TOPICS,
       enabled: positionsView.visible,
     }),
-  );
-  const lots = useQuery(
-    workbenchQueryOptions({
-      queryKey: queryKeys.units.lots(id, 200),
-      queryFn: (s) => api.lots({ unit_id: id, limit: 200 }, s),
+    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[1] === id ? prev : undefined),
+  });
+  const lots = useQuery({
+    ...workbenchQueryOptions({
+      queryKey: queryKeys.units.lots(id, { offset: lotPaging.offset, limit: lotPaging.pageSize }),
+      queryFn: (s) => api.lots({ unit_id: id, offset: lotPaging.offset, limit: lotPaging.pageSize }, s),
       topics: ACCOUNT_TOPICS,
       enabled: lotsView.visible,
     }),
-  );
-  const reservations = useQuery(
-    workbenchQueryOptions({
-      queryKey: queryKeys.units.reservations(id, 200),
-      queryFn: (s) => api.reservations({ unit_id: id, limit: 200 }, s),
+    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[1] === id ? prev : undefined),
+  });
+  const reservations = useQuery({
+    ...workbenchQueryOptions({
+      queryKey: queryKeys.units.reservations(id, { offset: resPaging.offset, limit: resPaging.pageSize }),
+      queryFn: (s) => api.reservations({ unit_id: id, offset: resPaging.offset, limit: resPaging.pageSize }, s),
       topics: RESOURCE_TOPICS,
       enabled: reservationsView.visible,
     }),
-  );
+    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[1] === id ? prev : undefined),
+  });
   const archive = useAction(api.archiveUnit);
 
   const [editOpen, setEditOpen] = useState(false);
@@ -354,6 +361,7 @@ export function UnitDetail({
   const hasUnreservedCash = isPositiveDecimal(unreservedCash);
 
   const posItems = positions.data?.items ?? [];
+  const posTotal = positions.data?.total ?? 0;
   const filteredPos = useMemo(() => {
     const q = posSearch.trim().toLowerCase();
     if (!q) return posItems;
@@ -363,9 +371,11 @@ export function UnitDetail({
   }, [posItems, posSearch]);
 
   const lotItems = lots.data?.items ?? [];
+  const lotTotal = lots.data?.total ?? 0;
   const totalLotAmount = useMemo(() => sumDecimal(lotItems.map((l) => l.remaining_amount)), [lotItems]);
 
   const resItems = reservations.data?.items ?? [];
+  const resTotal = reservations.data?.total ?? 0;
   const activeResCount = resItems.filter((r) => r.status === "active").length;
   const shownRes = onlyActiveRes ? resItems.filter((r) => r.status === "active") : resItems;
 
@@ -502,7 +512,7 @@ export function UnitDetail({
           title={
             <>
               持仓
-              {positions.data && <CountBadge value={posItems.length} />}
+              {positions.data && <CountBadge value={posTotal} />}
             </>
           }
           hint={
@@ -525,6 +535,7 @@ export function UnitDetail({
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-soft bg-inset/50 px-4 py-2">
             <span className="text-2xs text-faint">
               显示 <b className="font-mono font-medium text-body">{filteredPos.length}</b> / {posItems.length} 只持仓
+              {posTotal > posItems.length ? ` · 共 ${posTotal} 只` : ""}
             </span>
             <div className="relative w-full sm:w-48">
               <Search
@@ -633,6 +644,18 @@ export function UnitDetail({
             }
           />
         )}
+        {positions.data && (
+          <PaginationBar
+            density="compact"
+            page={posPaging.page}
+            pageSize={posPaging.pageSize}
+            total={posTotal}
+            itemCount={posItems.length}
+            onPageChange={posPaging.setPage}
+            onPageSizeChange={posPaging.setPageSize}
+            pageSizeOptions={[20, 50, 100]}
+          />
+        )}
       </Card>
 
       <div className="space-y-4">
@@ -641,14 +664,15 @@ export function UnitDetail({
             title={
               <>
                 持仓批次
-                {lots.data && <CountBadge value={lotItems.length} />}
+                {lots.data && <CountBadge value={lotTotal} />}
               </>
             }
             hint="按买入成交日分批，决定可卖与成本"
             aside={
               lotItems.length > 0 && (
                 <span>
-                  剩余合计 <b className="font-mono font-medium text-body">{yuan(totalLotAmount)}</b> 元
+                  {lotTotal > lotItems.length ? "本页剩余合计" : "剩余合计"}{" "}
+                  <b className="font-mono font-medium text-body">{yuan(totalLotAmount)}</b> 元
                 </span>
               )
             }
@@ -686,6 +710,18 @@ export function UnitDetail({
             />
           ) : (
             <EmptyState compact title="暂无持仓批次" description="买入成交入账或归属持仓后按买入日逐批展示" />
+          )}
+          {lots.data && (
+            <PaginationBar
+              density="compact"
+              page={lotPaging.page}
+              pageSize={lotPaging.pageSize}
+              total={lotTotal}
+              itemCount={lotItems.length}
+              onPageChange={lotPaging.setPage}
+              onPageSizeChange={lotPaging.setPageSize}
+              pageSizeOptions={[20, 50, 100]}
+            />
           )}
         </Card>
 
@@ -761,6 +797,18 @@ export function UnitDetail({
                   </Button>
                 ) : undefined
               }
+            />
+          )}
+          {reservations.data && (
+            <PaginationBar
+              density="compact"
+              page={resPaging.page}
+              pageSize={resPaging.pageSize}
+              total={resTotal}
+              itemCount={resItems.length}
+              onPageChange={resPaging.setPage}
+              onPageSizeChange={resPaging.setPageSize}
+              pageSizeOptions={[20, 50, 100]}
             />
           )}
         </Card>

@@ -23,6 +23,7 @@ import {
 } from "@/shared/ui/dialog";
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
+import { PaginationBar, usePagination } from "@/shared/ui/pagination";
 import {
   Sheet,
   SheetBody,
@@ -87,7 +88,10 @@ export function SimulationPanel({
 }) {
   const id = unit.unit_id;
   const from = useOrigin();
-  const [offset, setOffset] = useState(0);
+  const { page, pageSize, offset, setPage, setPageSize, resetPage } = usePagination({
+    initialPageSize: 20,
+    scopeKey: id,
+  });
   const [historyOpen, setHistoryOpen] = useState(false);
   const [adjustOpen, setAdjustOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
@@ -95,8 +99,8 @@ export function SimulationPanel({
 
   const cycles = useQuery({
     ...workbenchQueryOptions({
-      queryKey: queryKeys.units.cycles(id, offset, 20),
-      queryFn: (signal) => api.cycles(id, { offset, limit: 20 }, signal),
+      queryKey: queryKeys.units.cycles(id, offset, pageSize),
+      queryFn: (signal) => api.cycles(id, { offset, limit: pageSize }, signal),
       topics: ACCOUNT_TOPICS,
     }),
     placeholderData: keepPreviousData,
@@ -105,9 +109,9 @@ export function SimulationPanel({
 
   const items = cycles.data?.items ?? [];
   const totalCycles = cycles.data?.total ?? 0;
-  const currentCycle = offset === 0 ? items.find((c) => c.cycle_id === cycleId) : undefined;
+  const currentCycle = page === 1 ? items.find((c) => c.cycle_id === cycleId) : undefined;
   const historyCycles = currentCycle ? items.filter((c) => c.cycle_id !== cycleId) : items;
-  const historyTotal = Math.max(historyCycles.length, totalCycles - (offset === 0 && currentCycle ? 1 : 0));
+  const historyTotal = Math.max(historyCycles.length, totalCycles - (page === 1 && currentCycle ? 1 : 0));
   const showHistoryExpanded = offset > 0 || historyOpen;
 
   return (
@@ -179,7 +183,7 @@ export function SimulationPanel({
               open={showHistoryExpanded}
               onOpenChange={(next) => {
                 setHistoryOpen(next);
-                if (!next && offset > 0) setOffset(0);
+                if (!next && offset > 0) resetPage();
               }}
             >
               <CollapsibleTrigger className="flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-left transition-colors hover:bg-overlay/[.025] focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset">
@@ -210,27 +214,17 @@ export function SimulationPanel({
                     />
                   ))}
                 </div>
-                {totalCycles > 20 && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-soft bg-inset/40 px-4 py-2 text-2xs text-faint">
-                    <span>
-                      第 <b className="font-mono font-medium text-body">{offset + 1}</b>–
-                      <b className="font-mono font-medium text-body">{Math.min(offset + items.length, totalCycles)}</b>{" "}
-                      期，共 <b className="font-mono font-medium text-body">{totalCycles}</b> 期
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <Button size="sm" disabled={!offset} onClick={() => setOffset(Math.max(0, offset - 20))}>
-                        上一页
-                      </Button>
-                      <Button
-                        size="sm"
-                        disabled={offset + 20 >= totalCycles}
-                        onClick={() => setOffset(offset + 20)}
-                      >
-                        下一页
-                      </Button>
-                    </div>
-                  </div>
-                )}
+                <PaginationBar
+                  density="compact"
+                  unitLabel="期"
+                  page={page}
+                  pageSize={pageSize}
+                  total={totalCycles}
+                  itemCount={items.length}
+                  onPageChange={setPage}
+                  onPageSizeChange={setPageSize}
+                  pageSizeOptions={[10, 20, 50]}
+                />
               </CollapsibleContent>
             </Collapsible>
           )}
@@ -265,8 +259,8 @@ export function SimulationPanel({
         cycleId={cycleId}
         available={available}
         onDone={() => {
-          setOffset(0);
-          if (!offset) void cycles.refetch();
+          resetPage();
+          if (offset === 0) void cycles.refetch();
           onChanged();
         }}
       />
@@ -277,8 +271,8 @@ export function SimulationPanel({
         unit={unit}
         cycleId={cycleId}
         onDone={() => {
-          setOffset(0);
-          if (!offset) void cycles.refetch();
+          resetPage();
+          if (offset === 0) void cycles.refetch();
           onChanged();
         }}
       />

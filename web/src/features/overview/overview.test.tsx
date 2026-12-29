@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 
 import { renderApp } from "@/test/router";
@@ -646,17 +647,18 @@ it("展示一/二阶段绩效 KPI、五模式图表、服务端分页明细、�
   expect(within(detailSection).getByText("人工确认")).toBeInTheDocument();
 });
 
-it("明细表格支持服务端分页翻页并透传 offset 与 limit", async () => {
+it("明细表格支持服务端分页翻页、页码直跳与每页条数切换并透传 offset 与 limit", async () => {
+  const user = userEvent.setup();
   window.location.hash = "";
   vi.spyOn(api, "status").mockResolvedValue(HEALTHY_STATUS);
   vi.spyOn(api, "plans").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
   vi.spyOn(api, "overview").mockResolvedValue({
     ...ANALYTICS_OVERVIEW,
-    detail_totals: { ...ANALYTICS_OVERVIEW.detail_totals, buy_records: 25 },
+    detail_totals: { ...ANALYTICS_OVERVIEW.detail_totals, buy_records: 120 },
   });
   const buysSpy = vi.spyOn(api, "overviewBuys").mockImplementation(async (q) => ({
     items: (q.offset ?? 0) >= 20 ? [BUY_RECORDS[1]] : [BUY_RECORDS[0]],
-    total: 25,
+    total: 120,
     refreshed_at: NOW,
   }));
 
@@ -672,6 +674,25 @@ it("明细表格支持服务端分页翻页并透传 offset 与 limit", async ()
     ),
   );
   expect(await within(detailSection).findByText("SZ000001")).toBeInTheDocument();
+
+  const jumpInput = within(detailSection).getByRole("textbox", { name: "跳转页码" });
+  fireEvent.change(jumpInput, { target: { value: "3" } });
+  fireEvent.keyDown(jumpInput, { key: "Enter" });
+  await waitFor(() =>
+    expect(buysSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ offset: 40, limit: 20 }),
+      expect.any(AbortSignal),
+    ),
+  );
+
+  await user.click(within(detailSection).getByRole("combobox", { name: "每页条数" }));
+  await user.click(await screen.findByRole("option", { name: "50 条/页" }));
+  await waitFor(() =>
+    expect(buysSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ offset: 0, limit: 50 }),
+      expect.any(AbortSignal),
+    ),
+  );
 });
 
 it("持仓缺少有效现价时诚实标示浮盈与今日盈亏未知，已实现收益照常可见", async () => {

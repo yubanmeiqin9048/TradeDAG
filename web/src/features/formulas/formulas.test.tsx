@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { renderWithRouter as render, startAt } from "@/test/router";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -17,6 +18,7 @@ import { constantOperand } from "@/features/workflow-editor/lib/graph";
 import { mockIntersectionObserver } from "@/test/intersection";
 
 import { FormulasPage } from "./formulas-page";
+import { ReferencesCard } from "./presets-and-refs";
 
 const NOW = "2026-11-20T10:00:00+08:00";
 const page = <T,>(items: T[]) => ({ items, total: items.length, refreshed_at: NOW });
@@ -937,4 +939,53 @@ it("校验通过但保存遇到引用冲突时撤销校验通过态、展示工�
   fireEvent.change(editor, { target: { value: "评分:C;\n子项:L;" } });
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "保存公式" })).toBeEnabled();
+});
+
+it("工作流引用卡片展示服务端总数并支持切换每页条数与页码直跳", async () => {
+  const user = userEvent.setup();
+  const reveal = mockIntersectionObserver();
+  const refsSpy = vi.spyOn(api, "references").mockImplementation(async (_fid, { offset = 0, limit = 20 }) => {
+    const total = 45;
+    const count = Math.max(0, Math.min(limit, total - offset));
+    return {
+      items: Array.from({ length: count }, (_, idx) => ({
+        workflow_id: `wf-${offset + idx + 1}`,
+        revision_id: `rev-${offset + idx + 1}`,
+        node_id: `node-${offset + idx + 1}`,
+        context: "candidate" as const,
+        use: {
+          formula_id: "f-paged",
+          outputs: ["评分"],
+          parameters: {},
+          inputs: { period: "day" as const, adjustment: "none" as const, include_in_progress: false, window: 60 },
+        },
+        entries: [],
+      })),
+      total,
+      refreshed_at: NOW,
+    };
+  });
+  vi.spyOn(api, "workflows").mockResolvedValue(page([]));
+
+  render(<ReferencesCard formulaId="f-paged" />);
+  reveal(screen.getByRole("heading", { name: /工作流引用/ }));
+
+  expect(await screen.findByText(/node-1$/)).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: /工作流引用\s*45/ })).toBeInTheDocument();
+  expect(refsSpy).toHaveBeenLastCalledWith("f-paged", { offset: 0, limit: 20 }, expect.any(AbortSignal));
+
+  const jump = screen.getByLabelText("跳转页码");
+  fireEvent.change(jump, { target: { value: "2" } });
+  fireEvent.keyDown(jump, { key: "Enter" });
+  await waitFor(() =>
+    expect(refsSpy).toHaveBeenLastCalledWith("f-paged", { offset: 20, limit: 20 }, expect.any(AbortSignal)),
+  );
+  expect(await screen.findByText(/node-21$/)).toBeInTheDocument();
+
+  await user.click(screen.getByRole("combobox", { name: "每页条数" }));
+  await user.click(await screen.findByRole("option", { name: "50 条/页" }));
+  await waitFor(() =>
+    expect(refsSpy).toHaveBeenLastCalledWith("f-paged", { offset: 0, limit: 50 }, expect.any(AbortSignal)),
+  );
+  expect(await screen.findByText(/node-45$/)).toBeInTheDocument();
 });

@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { renderPage as render, renderWithRouter, startAt } from "@/test/router";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -8,6 +9,7 @@ import { mockIntersectionObserver } from "@/test/intersection";
 
 import { UnitsPage } from "./units-page";
 import { ExternalTrades } from "./account-panels";
+import { SimulationPanel } from "./simulation-panel";
 import { UnitDetail } from "./unit-detail";
 
 const NOW = "2026-12-04T02:30:00+00:00";
@@ -244,7 +246,7 @@ it("单元明细可见后独立读取，刷新不触发未查看明细，切换�
 
   reveal(screen.getByRole("heading", { name: "持仓" }));
   expect(await screen.findByText("该单元暂无持仓")).toBeInTheDocument();
-  expect(positions).toHaveBeenCalledWith({ unit_id: UNIT_A.unit_id, limit: 200 }, expect.any(AbortSignal));
+  expect(positions).toHaveBeenCalledWith({ unit_id: UNIT_A.unit_id, offset: 0, limit: 50 }, expect.any(AbortSignal));
   fireEvent.click(screen.getByRole("button", { name: "刷新单元持仓" }));
   await waitFor(() => expect(positions).toHaveBeenCalledTimes(2));
   expect(lots).not.toHaveBeenCalled();
@@ -266,7 +268,7 @@ it("单元明细可见后独立读取，刷新不触发未查看明细，切换�
   expect(screen.queryByText("暂无预占记录")).not.toBeInTheDocument();
   reveal(screen.getByRole("heading", { name: "在途预占" }));
   expect(await screen.findByText("暂无预占记录")).toBeInTheDocument();
-  expect(reservations).toHaveBeenLastCalledWith({ unit_id: next.unit_id, limit: 200 }, expect.any(AbortSignal));
+  expect(reservations).toHaveBeenLastCalledWith({ unit_id: next.unit_id, offset: 0, limit: 50 }, expect.any(AbortSignal));
 });
 
 it("在途预占筛选可切换仅看占用中与全部记录", async () => {
@@ -878,4 +880,188 @@ it("单元页筛选条件经后端接口过滤并持久化，模拟周期支持�
   render(<UnitsPage embedded />);
   expect(await screen.findByRole("button", { name: "模拟" })).toHaveAttribute("aria-pressed", "true");
   expect(screen.queryByText("动量主仓")).not.toBeInTheDocument();
+});
+
+it("人工成交归属支持切换每页条数与页码直跳", async () => {
+  const user = userEvent.setup();
+  const reveal = mockIntersectionObserver();
+  const trades = vi.spyOn(api, "externalTrades").mockImplementation(async ({ offset = 0, limit = 50 }) => {
+    const total = 65;
+    const count = Math.max(0, Math.min(limit, total - offset));
+    return {
+      items: Array.from({ length: count }, (_, idx) => ({
+        identity: `ext-${offset + idx + 1}`,
+        order_date: "2026-12-04",
+        contract_number: String(offset + idx + 1).padStart(6, "0"),
+        fill_date: "2026-12-04",
+        fill_id: `fill-${offset + idx + 1}`,
+        occurred_at: NOW,
+        security: { market: "SH" as const, code: "600519", name: "贵州茅台" },
+        side: "buy" as const,
+        allocations: [
+          {
+            unit_id: UNIT_A.unit_id,
+            shares: 100,
+            amount: "10000.00",
+            calculated_fee: "5.10",
+            cash_delta: "-10005.10",
+          },
+        ],
+      })),
+      total,
+      refreshed_at: NOW,
+    };
+  });
+
+  renderWithRouter(<ExternalTrades units={[UNIT_A]} />);
+  reveal(screen.getByRole("heading", { name: "人工成交归属" }));
+  expect(await screen.findByText("fill-1")).toBeInTheDocument();
+  expect(trades).toHaveBeenLastCalledWith({ offset: 0, limit: 50 }, expect.any(AbortSignal));
+
+  await user.click(screen.getByRole("combobox", { name: "每页条数" }));
+  await user.click(await screen.findByRole("option", { name: "20 条/页" }));
+  await waitFor(() =>
+    expect(trades).toHaveBeenLastCalledWith({ offset: 0, limit: 20 }, expect.any(AbortSignal)),
+  );
+
+  const jump = screen.getByLabelText("跳转页码");
+  fireEvent.change(jump, { target: { value: "3" } });
+  fireEvent.keyDown(jump, { key: "Enter" });
+  await waitFor(() =>
+    expect(trades).toHaveBeenLastCalledWith({ offset: 40, limit: 20 }, expect.any(AbortSignal)),
+  );
+  expect(await screen.findByText("fill-41")).toBeInTheDocument();
+});
+
+it("模拟周期分页支持每页期数切换、页码直跳并在收起历史后回到第 1 页", async () => {
+  const user = userEvent.setup();
+  const cycles = vi.spyOn(api, "cycles").mockImplementation(async (_id, { offset = 0, limit = 20 }) => {
+    const total = 35;
+    const count = Math.max(0, Math.min(limit, total - offset));
+    return {
+      items: Array.from({ length: count }, (_, idx) => {
+        const n = offset + idx;
+        return {
+          cycle_id: n === 0 ? "first" : `cycle-${n}`,
+          started_at: NOW,
+          ended_at: n === 0 ? null : NOW,
+          initial_cash: "100000",
+          cash: "100000",
+          net_adjustment: "0",
+          realized_pnl: String(n * 10),
+          adjustments: [],
+          trades: [],
+        };
+      }),
+      total,
+      refreshed_at: NOW,
+    };
+  });
+
+  renderWithRouter(
+    <SimulationPanel unit={VIRTUAL} cycleId="first" available="1000000" onChanged={vi.fn()} />,
+  );
+  const historyToggle = await screen.findByRole("button", { name: /历史周期/ });
+  expect(cycles).toHaveBeenLastCalledWith(VIRTUAL.unit_id, { offset: 0, limit: 20 }, expect.any(AbortSignal));
+  fireEvent.click(historyToggle);
+
+  await user.click(await screen.findByRole("combobox", { name: "每页条数" }));
+  await user.click(await screen.findByRole("option", { name: "10 期/页" }));
+  await waitFor(() =>
+    expect(cycles).toHaveBeenLastCalledWith(VIRTUAL.unit_id, { offset: 0, limit: 10 }, expect.any(AbortSignal)),
+  );
+
+  const jump = screen.getByLabelText("跳转页码");
+  fireEvent.change(jump, { target: { value: "3" } });
+  fireEvent.keyDown(jump, { key: "Enter" });
+  await waitFor(() =>
+    expect(cycles).toHaveBeenLastCalledWith(VIRTUAL.unit_id, { offset: 20, limit: 10 }, expect.any(AbortSignal)),
+  );
+  expect(await screen.findByRole("button", { name: /\+200\.00 元/ })).toBeInTheDocument();
+
+  fireEvent.click(historyToggle);
+  await waitFor(() =>
+    expect(cycles).toHaveBeenLastCalledWith(VIRTUAL.unit_id, { offset: 0, limit: 10 }, expect.any(AbortSignal)),
+  );
+});
+
+it("单元明细持仓、批次、预占各自独立分页并展示服务端总数", async () => {
+  const user = userEvent.setup();
+  const reveal = mockIntersectionObserver();
+  const positions = vi.spyOn(api, "positions").mockImplementation(async ({ offset = 0, limit = 50 }) => ({
+    items: Array.from({ length: Math.min(limit, Math.max(0, 62 - offset)) }, (_, idx) => ({
+      position: { unit_id: UNIT_A.unit_id, security: { market: "SH" as const, code: String(600000 + offset + idx) } },
+      shares: 100,
+      sellable_shares: 100,
+      reserved_shares: 0,
+      cost_price: "10.00",
+    })),
+    total: 62,
+    refreshed_at: NOW,
+  }));
+  const lots = vi.spyOn(api, "lots").mockResolvedValue({
+    items: [
+      {
+        lot_id: "lot-1",
+        position: { unit_id: UNIT_A.unit_id, security: { market: "SH", code: "600519" } },
+        trading_date: "2026-12-01",
+        remaining_shares: 100,
+        remaining_amount: "10000.00",
+        remaining_fee: "5.10",
+        fill_id: "fill-lot-1",
+        same_day_sellable: false,
+      },
+    ],
+    total: 55,
+    refreshed_at: NOW,
+  });
+  const reservations = vi.spyOn(api, "reservations").mockResolvedValue({
+    items: [
+      {
+        reservation_id: "res-1",
+        order_id: "ord-1",
+        position: { unit_id: UNIT_A.unit_id, security: { market: "SH", code: "600519" } },
+        cash: "1000.00",
+        shares: 0,
+        status: "active",
+      },
+    ],
+    total: 25,
+    refreshed_at: NOW,
+  });
+
+  renderWithRouter(
+    <UnitDetail
+      unit={UNIT_A}
+      unassigned={{ data: UNASSIGNED_DATA, isPending: false, error: null, refetch: vi.fn() }}
+      onChanged={vi.fn()}
+      onOpenAllocate={vi.fn()}
+    />,
+  );
+  const posCard = screen.getByRole("heading", { name: "持仓" }).closest("section")!;
+  const lotCard = screen.getByRole("heading", { name: "持仓批次" }).closest("section")!;
+  const resCard = screen.getByRole("heading", { name: "在途预占" }).closest("section")!;
+  reveal(screen.getByRole("heading", { name: "持仓" }));
+  reveal(screen.getByRole("heading", { name: "持仓批次" }));
+  reveal(screen.getByRole("heading", { name: "在途预占" }));
+
+  expect(await within(posCard).findByRole("heading", { name: /持仓\s*62/ })).toBeInTheDocument();
+  expect(await within(lotCard).findByRole("heading", { name: /持仓批次\s*55/ })).toBeInTheDocument();
+  expect(await within(resCard).findByText("25")).toBeInTheDocument();
+
+  await user.click(within(posCard).getByRole("combobox", { name: "每页条数" }));
+  await user.click(await screen.findByRole("option", { name: "20 条/页" }));
+  await waitFor(() =>
+    expect(positions).toHaveBeenLastCalledWith({ unit_id: UNIT_A.unit_id, offset: 0, limit: 20 }, expect.any(AbortSignal)),
+  );
+  const jump = within(posCard).getByLabelText("跳转页码");
+  fireEvent.change(jump, { target: { value: "2" } });
+  fireEvent.keyDown(jump, { key: "Enter" });
+  await waitFor(() =>
+    expect(positions).toHaveBeenLastCalledWith({ unit_id: UNIT_A.unit_id, offset: 20, limit: 20 }, expect.any(AbortSignal)),
+  );
+  expect(lots).toHaveBeenCalledTimes(1);
+  expect(lots).toHaveBeenCalledWith({ unit_id: UNIT_A.unit_id, offset: 0, limit: 50 }, expect.any(AbortSignal));
+  expect(reservations).toHaveBeenCalledTimes(1);
+  expect(reservations).toHaveBeenCalledWith({ unit_id: UNIT_A.unit_id, offset: 0, limit: 50 }, expect.any(AbortSignal));
 });

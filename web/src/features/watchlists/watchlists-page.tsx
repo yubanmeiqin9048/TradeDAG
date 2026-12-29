@@ -19,6 +19,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { EmptyState } from "@/shared/ui/empty-state";
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
+import { PaginationBar, paginateItems, usePagination } from "@/shared/ui/pagination";
 import { RefreshButton } from "@/shared/ui/refresh-button";
 import { Skeleton } from "@/shared/ui/skeleton";
 import { toast } from "@/shared/ui/toast";
@@ -190,6 +191,13 @@ export function WatchlistsPage() {
   };
 
   const active = detail.data;
+  const membersPaging = usePagination({
+    initialPageSize: 50,
+    scopeKey: active?.watchlist_id ?? "",
+  });
+  const pagedMembers = active
+    ? paginateItems(active.members, membersPaging.page, membersPaging.pageSize)
+    : [];
   const missingQuoteCount = active?.members.filter((m) => m.entry_price == null).length ?? 0;
 
   return (
@@ -333,20 +341,21 @@ export function WatchlistsPage() {
                     description="可通过右上角「添加成员」手工加入股票，或在工作流中使用「写入股票池」节点自动维护"
                   />
                 ) : (
-                  <div className="overflow-x-auto rounded-lg border border-border-soft">
-                    <table className="w-full border-collapse text-xs">
-                      <thead>
-                        <tr className="border-b border-border-soft bg-inset/60 text-left whitespace-nowrap text-muted-foreground">
-                          <th className="px-3 py-2 font-medium">证券</th>
-                          <th className="px-3 py-2 font-medium">入池时间</th>
-                          <th className="px-3 py-2 font-medium">入池价格 / 行情时点</th>
-                          <th className="px-3 py-2 font-medium">来源 / 名次 / 评分</th>
-                          <th className="px-3 py-2 font-medium">命名快照字段</th>
-                          <th className="px-3 py-2 text-right font-medium">操作</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-border-soft">
-                        {active.members.map((m) => (
+                  <div className="overflow-hidden rounded-lg border border-border-soft">
+                    <div className="overflow-x-auto">
+                      <table className="w-full border-collapse text-xs">
+                        <thead>
+                          <tr className="border-b border-border-soft bg-inset/60 text-left whitespace-nowrap text-muted-foreground">
+                            <th className="px-3 py-2 font-medium">证券</th>
+                            <th className="px-3 py-2 font-medium">入池时间</th>
+                            <th className="px-3 py-2 font-medium">入池价格 / 行情时点</th>
+                            <th className="px-3 py-2 font-medium">来源 / 名次 / 评分</th>
+                            <th className="px-3 py-2 font-medium">命名快照字段</th>
+                            <th className="px-3 py-2 text-right font-medium">操作</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border-soft">
+                          {pagedMembers.map((m) => (
                           <tr key={`${m.security.market}.${m.security.code}`} className="hover:bg-inset/30">
                             <td className="px-3 py-2">
                               <SecurityLabel security={m.security} />
@@ -417,9 +426,19 @@ export function WatchlistsPage() {
                               </Button>
                             </td>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <PaginationBar
+                      page={membersPaging.page}
+                      pageSize={membersPaging.pageSize}
+                      total={active.members.length}
+                      itemCount={pagedMembers.length}
+                      onPageChange={membersPaging.setPage}
+                      onPageSizeChange={membersPaging.setPageSize}
+                      pageSizeOptions={[20, 50, 100]}
+                    />
                   </div>
                 )}
               </div>

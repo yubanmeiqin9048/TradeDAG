@@ -14,6 +14,7 @@ import { Card, CardHeader } from "@/shared/ui/card";
 import { CountBadge } from "@/shared/ui/count-badge";
 import { EmptyState } from "@/shared/ui/empty-state";
 import { Input } from "@/shared/ui/input";
+import { PaginationBar, usePagination } from "@/shared/ui/pagination";
 import { RefreshButton } from "@/shared/ui/refresh-button";
 import { Skeleton } from "@/shared/ui/skeleton";
 import { StatusDot } from "@/shared/ui/status-dot";
@@ -52,6 +53,10 @@ export function ExecutionPage() {
   const { filter = "all", unit_id: scopedUnitId, cycle_id: scopedCycleId } = query;
   const { filter: envFilter, environment, setFilter: setEnvFilter } = useEnvironmentFilter(query.env, "/execution");
   const [search, setSearch] = useState("");
+  const { page, pageSize, offset, setPage, setPageSize } = usePagination({
+    initialPageSize: 50,
+    resetDeps: [filter, environment, scopedUnitId, scopedCycleId],
+  });
 
   const ordersParams = {
     reconciliation: filter === "all" || filter === "open" ? undefined : filter,
@@ -59,7 +64,8 @@ export function ExecutionPage() {
     environment,
     unit_id: scopedUnitId,
     cycle_id: scopedCycleId,
-    limit: 200,
+    offset,
+    limit: pageSize,
   };
   const orders = useQuery({
     ...workbenchQueryOptions({
@@ -462,6 +468,18 @@ export function ExecutionPage() {
               />
             )}
           </div>
+
+          <PaginationBar
+            density="compact"
+            className="flex-none"
+            page={page}
+            pageSize={pageSize}
+            total={orders.data?.total ?? 0}
+            itemCount={list.length}
+            onPageChange={setPage}
+            onPageSizeChange={setPageSize}
+            pageSizeOptions={[20, 50, 100, 200]}
+          />
         </section>
 
         <div className="flex min-w-0 flex-none flex-col bg-background p-4 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:bg-inset/40 dark:lg:bg-background">

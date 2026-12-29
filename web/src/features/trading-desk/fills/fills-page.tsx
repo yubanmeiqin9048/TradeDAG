@@ -1,7 +1,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { ArrowUpRight, Receipt, RefreshCw, Search, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
 import { queryKeys, unitsPageQueryOptions, workflowsPageQueryOptions } from "@/shared/api/queries";
 import { api, type FillRecord, type Unit, type Workflow } from "@/shared/api/resources";
@@ -17,6 +17,7 @@ import { CopyableId } from "@/shared/ui/copy-button";
 import { CountBadge } from "@/shared/ui/count-badge";
 import { EmptyState } from "@/shared/ui/empty-state";
 import { Input } from "@/shared/ui/input";
+import { PaginationBar, usePagination } from "@/shared/ui/pagination";
 import { RefreshButton } from "@/shared/ui/refresh-button";
 import { Skeleton } from "@/shared/ui/skeleton";
 import { DataTable, DataTableBody, DataTableHead, DataTableHeader } from "@/shared/ui/table";
@@ -28,7 +29,6 @@ import { refetchAll, workbenchQueryOptions } from "@/shared/lib/query";
 import { useOrigin } from "@/shared/lib/return-link";
 import { cn } from "@/shared/lib/utils";
 
-const PAGE_SIZE = 50;
 const FILL_TOPICS = ["orders", "account"] as const;
 
 export function FillsPage() {
@@ -37,16 +37,15 @@ export function FillsPage() {
   const { filter, environment, setFilter } = useEnvironmentFilter(query.env);
   const { unit_id: unitFilter, cycle_id: cycleFilter, order_id: orderFilter } = query;
 
-  const [offset, setOffset] = useState(0);
   const [search, setSearch] = useState("");
-
-  useEffect(() => {
-    setOffset(0);
-  }, [environment, unitFilter, cycleFilter, orderFilter]);
+  const { page, pageSize, offset, setPage, setPageSize, resetPage } = usePagination({
+    initialPageSize: 50,
+    resetDeps: [environment, unitFilter, cycleFilter, orderFilter],
+  });
 
   const fillsParams = {
     offset,
-    limit: PAGE_SIZE,
+    limit: pageSize,
     environment,
     unit_id: unitFilter,
     cycle_id: cycleFilter,
@@ -88,7 +87,7 @@ export function FillsPage() {
 
   const hasScopedQuery = Boolean(unitFilter || cycleFilter || orderFilter);
   const clearScopedQuery = () => {
-    setOffset(0);
+    resetPage();
     void navigate({ search: { env: query.env, from: query.from }, replace: true });
   };
 
@@ -260,27 +259,17 @@ export function FillsPage() {
           )}
         </div>
 
-        {fills.data && (total > 0 || offset > 0) && (
-          <div className="flex flex-none flex-wrap items-center justify-between gap-2 border-t border-border-soft bg-overlay/[.018] px-3 py-2.5 text-2xs text-faint sm:px-5">
-            <span>
-              第 <b className="font-mono font-medium text-body">{total === 0 ? 0 : offset + 1}</b>–
-              <b className="font-mono font-medium text-body">{Math.min(offset + items.length, total)}</b> 条，共{" "}
-              <b className="font-mono font-medium text-body">{total}</b> 条
-            </span>
-            <div className="flex items-center gap-2">
-              <Button size="sm" variant="secondary" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>
-                上一页
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={offset + PAGE_SIZE >= total}
-                onClick={() => setOffset(offset + PAGE_SIZE)}
-              >
-                下一页
-              </Button>
-            </div>
-          </div>
+        {fills.data && (
+          <PaginationBar
+            className="flex-none"
+            page={page}
+            pageSize={pageSize}
+            total={total}
+            itemCount={items.length}
+            onPageChange={setPage}
+            onPageSizeChange={setPageSize}
+            pageSizeOptions={[20, 50, 100]}
+          />
         )}
       </Card>
     </div>

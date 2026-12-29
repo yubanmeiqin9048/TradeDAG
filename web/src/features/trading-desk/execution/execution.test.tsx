@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { renderApp, renderPage as render, startAt } from "@/test/router";
@@ -128,12 +129,12 @@ it("先显示原单要点，各明细进入视口后才读取", async () => {
 
   reveal(screen.getByRole("heading", { name: "已入账成交" }));
   expect(await screen.findByText("尚无入账成交")).toBeInTheDocument();
-  expect(fills).toHaveBeenCalledWith(order.order_id, { limit: 200 }, expect.any(AbortSignal));
+  expect(fills).toHaveBeenCalledWith(order.order_id, { offset: 0, limit: 20 }, expect.any(AbortSignal));
   expect(evidence).not.toHaveBeenCalled();
 
   reveal(screen.getByRole("heading", { name: "券商证据" }));
   expect(await screen.findByText("尚无券商证据")).toBeInTheDocument();
-  expect(evidence).toHaveBeenCalledWith(order.order_id, { limit: 200 }, expect.any(AbortSignal));
+  expect(evidence).toHaveBeenCalledWith(order.order_id, { offset: 0, limit: 20 }, expect.any(AbortSignal));
 });
 
 it("阻挡链接能打开已核对且已离开队列的原单", async () => {
@@ -734,7 +735,7 @@ it("模拟原单详情展示撮合依据、竞价跳过与不可用行情时间�
   expect(screen.getByText("行情时间不可用")).toBeInTheDocument();
   expect(screen.getByText("10.02")).toBeInTheDocument();
   expect(screen.getByText("序号 50")).toBeInTheDocument();
-  expect(matchesSpy).toHaveBeenCalledWith(simOrder.order_id, { limit: 200 }, expect.any(AbortSignal));
+  expect(matchesSpy).toHaveBeenCalledWith(simOrder.order_id, { offset: 0, limit: 20 }, expect.any(AbortSignal));
 
   fireEvent.click(screen.getByRole("button", { name: "撤销余单" }));
   const dialog = within(await screen.findByRole("alertdialog"));
@@ -1040,4 +1041,120 @@ it("原单详情、撮合依据与补证抽屉对场内 ETF 限价、成交均�
   fireEvent.click(screen.getAllByRole("button", { name: /补录证据/ })[0]);
   const sheet = within(await screen.findByRole("dialog"));
   expect(await sheet.findByText(/计划 500 股 · 限价 2\.340/)).toBeInTheDocument();
+});
+
+it("左侧原单列表与详情子表支持独立分页、页码直跳与每页条数切换", async () => {
+  const user = userEvent.setup();
+  const order: Order = {
+    order_id: "ord-page-01",
+    plan_id: SAMPLE_PLAN.plan_id,
+    send_state: "terminal_received",
+    acceptance: "accepted",
+    termination: "filled",
+    cancel_state: "none",
+    reconciliation: "reconciled",
+    external_order_id: "00999",
+    filled_shares: 300,
+    filled_amount: "30000.00",
+    calculated_fee: "12.50",
+    environment: "live",
+  };
+  const sampleFill: BookedFill = {
+    fill_id: "fill-p1",
+    order_id: order.order_id,
+    external_order_id: "00999",
+    trading_date: "2026-11-20",
+    shares: 100,
+    amount: "10000.00",
+    broker_fill_id: "BF-01",
+  };
+  const sampleEvidence: Evidence = {
+    evidence_id: "ev-p1",
+    order_id: order.order_id,
+    external_order_id: "00999",
+    observed_at: NOW,
+    trading_date: "2026-11-20",
+    source_reference: "交割单第 1 页",
+    fact: "filled",
+    cumulative_shares: 300,
+    cancelled_shares: 0,
+    cumulative_amount: "30000.00",
+    resource_rejected: false,
+    fills: [],
+  };
+
+  const ordersSpy = vi.spyOn(api, "orders").mockResolvedValue({ items: [order], total: 150, refreshed_at: NOW });
+  vi.spyOn(api, "orderSummary").mockResolvedValue({
+    total: 150,
+    needs_evidence: 0,
+    tracking: 0,
+    reconciled: 150,
+    possibly_sent: 0,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "plan").mockResolvedValue(SAMPLE_PLAN);
+  vi.spyOn(api, "units").mockResolvedValue({ items: [SAMPLE_UNIT], total: 1, refreshed_at: NOW });
+  const fillsSpy = vi.spyOn(api, "fills").mockResolvedValue({ items: [sampleFill], total: 45, refreshed_at: NOW });
+  const evidenceSpy = vi
+    .spyOn(api, "evidence")
+    .mockResolvedValue({ items: [sampleEvidence], total: 30, refreshed_at: NOW });
+
+  render(<ExecutionPage />);
+
+  expect(await screen.findByText("SH600519")).toBeInTheDocument();
+  expect(await screen.findByText("BF-01")).toBeInTheDocument();
+  expect(await screen.findByText("交割单第 1 页")).toBeInTheDocument();
+
+  expect(ordersSpy).toHaveBeenCalledWith(
+    expect.objectContaining({ offset: 0, limit: 50 }),
+    expect.any(AbortSignal),
+  );
+  expect(fillsSpy).toHaveBeenCalledWith(order.order_id, { offset: 0, limit: 20 }, expect.any(AbortSignal));
+  expect(evidenceSpy).toHaveBeenCalledWith(order.order_id, { offset: 0, limit: 20 }, expect.any(AbortSignal));
+
+  // 左侧原单列表分页（第一个 PaginationBar）
+  const listSection = screen.getByRole("tab", { name: /全部/ }).closest("section")!;
+  const listJump = within(listSection).getByRole("textbox", { name: "跳转页码" });
+  fireEvent.change(listJump, { target: { value: "3" } });
+  fireEvent.keyDown(listJump, { key: "Enter" });
+  await waitFor(() =>
+    expect(ordersSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ offset: 100, limit: 50 }),
+      expect.any(AbortSignal),
+    ),
+  );
+
+  await user.click(within(listSection).getByRole("combobox", { name: "每页条数" }));
+  await user.click(await screen.findByRole("option", { name: "20 条/页" }));
+  await waitFor(() =>
+    expect(ordersSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ offset: 0, limit: 20 }),
+      expect.any(AbortSignal),
+    ),
+  );
+
+  // 已入账成交子表独立分页与每页条数切换，不影响券商证据
+  const fillsCard = screen.getByRole("heading", { name: /已入账成交/ }).closest("section")!;
+  const fillsJump = within(fillsCard).getByRole("textbox", { name: "跳转页码" });
+  fireEvent.change(fillsJump, { target: { value: "2" } });
+  fireEvent.keyDown(fillsJump, { key: "Enter" });
+  await waitFor(() =>
+    expect(fillsSpy).toHaveBeenCalledWith(order.order_id, { offset: 20, limit: 20 }, expect.any(AbortSignal)),
+  );
+  expect(evidenceSpy).toHaveBeenLastCalledWith(order.order_id, { offset: 0, limit: 20 }, expect.any(AbortSignal));
+
+  await user.click(within(fillsCard).getByRole("combobox", { name: "每页条数" }));
+  await user.click(await screen.findByRole("option", { name: "50 条/页" }));
+  await waitFor(() =>
+    expect(fillsSpy).toHaveBeenCalledWith(order.order_id, { offset: 0, limit: 50 }, expect.any(AbortSignal)),
+  );
+  expect(evidenceSpy).toHaveBeenLastCalledWith(order.order_id, { offset: 0, limit: 20 }, expect.any(AbortSignal));
+
+  // 券商证据子表独立翻页，不影响已入账成交
+  const evidenceCard = screen.getByRole("heading", { name: /券商证据/ }).closest("section")!;
+  fireEvent.click(within(evidenceCard).getByRole("button", { name: "下一页" }));
+  await waitFor(() =>
+    expect(evidenceSpy).toHaveBeenCalledWith(order.order_id, { offset: 20, limit: 20 }, expect.any(AbortSignal)),
+  );
+  expect(fillsSpy).toHaveBeenLastCalledWith(order.order_id, { offset: 0, limit: 50 }, expect.any(AbortSignal));
 });

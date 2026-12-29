@@ -55,6 +55,7 @@ import {
 } from "@/shared/ui/dropdown-menu";
 import { EmptyState } from "@/shared/ui/empty-state";
 import { Input } from "@/shared/ui/input";
+import { PaginationBar, usePagination } from "@/shared/ui/pagination";
 import { RefreshButton } from "@/shared/ui/refresh-button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select";
 import { Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/shared/ui/sheet";
@@ -108,13 +109,22 @@ export function WorkflowStudio({
   const strategies = useQuery({ ...strategiesQueryOptions(), enabled: tab === "runs" });
   const units = useQuery({ ...unitsPageQueryOptions({ limit: 200 }), enabled: tab === "runs" });
   const watchlists = useQuery({ ...watchlistsQueryOptions(), enabled: tab === "runs" });
-  const runs = useQuery(
-    workbenchQueryOptions({
-      queryKey: queryKeys.workflows.runs(id, 50),
-      queryFn: (s) => api.workflowRuns(id, { limit: 50 }, s),
+  const runsPage = usePagination({
+    initialPageSize: 50,
+    scopeKey: id,
+  });
+  const runs = useQuery({
+    ...workbenchQueryOptions({
+      queryKey: queryKeys.workflows.runs(id, {
+        offset: runsPage.offset,
+        limit: runsPage.pageSize,
+      }),
+      queryFn: (s) =>
+        api.workflowRuns(id, { offset: runsPage.offset, limit: runsPage.pageSize }, s),
       topics: ["runs"],
     }),
-  );
+    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[1] === id ? prev : undefined),
+  });
   const action = useAction(api.workflowAction);
   const authorization = useAction(
     async (environment: TradingEnvironment, next: boolean, entry?: EntryOverview) =>
@@ -157,7 +167,7 @@ export function WorkflowStudio({
     }),
   );
   const fetchedRun = selectedRun.data;
-  const latest = runList[0];
+  const latest = runsPage.page === 1 && !runs.isPlaceholderData ? runList[0] : undefined;
   const [followLatestRun, setFollowLatestRun] = useState(false);
   useEffect(() => {
     if (tab !== "runs" || !followLatestRun || !latest || latest.run_id === runId) return;
@@ -563,6 +573,7 @@ export function WorkflowStudio({
                 if (entryFilter && entryFilter !== run.entry_id) setEntryFilter(undefined);
                 setRunStatusFilter("all");
                 setRunQuery("");
+                runsPage.resetPage();
                 void runs.refetch();
                 setEntriesSheetOpen(false);
                 go(id, run.run_id);
@@ -901,6 +912,21 @@ export function WorkflowStudio({
                   }
                   count={shownRuns.length}
                 />
+                {runs.data && (
+                  <PaginationBar
+                    density="compact"
+                    className="flex-none"
+                    page={runsPage.page}
+                    pageSize={runsPage.pageSize}
+                    total={runs.data.total}
+                    itemCount={runList.length}
+                    pageSizeOptions={[20, 50, 100]}
+                    unitLabel="轮"
+                    disabled={runs.isPlaceholderData}
+                    onPageChange={runsPage.setPage}
+                    onPageSizeChange={runsPage.setPageSize}
+                  />
+                )}
               </>
             )}
           </aside>

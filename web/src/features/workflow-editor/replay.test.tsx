@@ -1424,4 +1424,138 @@ describe("GraphEditor 画布回放交互", () => {
     });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
+
+  it("支持回放节点端口成员统一分页、切换每页条数与页码直跳", async () => {
+    stubEditorApi();
+    vi.spyOn(api, "startCanvasReplay").mockResolvedValue(makeMinimalSummary());
+    vi.spyOn(api, "getCanvasReplayRun").mockResolvedValue({
+      ...makeMinimalRunDetail("run-d1-1"),
+      node_results: [
+        {
+          result_id: "r-sec",
+          run_id: "run-d1-1",
+          node_id: "n-sec",
+          status: "succeeded",
+          total: 125,
+          deadline: "2026-11-18T09:35:00+08:00",
+          inputs: [],
+          snapshot_ids: [],
+          problem: null,
+          skipped_total: 0,
+          input_total: 0,
+          submission_problem: null,
+          ports: [
+            {
+              result_id: "r-sec",
+              run_id: "run-d1-1",
+              node_id: "n-sec",
+              port_id: "out",
+              status: "succeeded",
+              total: 125,
+              skipped_total: 0,
+              input_total: 0,
+              hit_ratio: null,
+            },
+          ],
+          deadline_reason: null,
+          watchlist_diff: null,
+          set_stats: [],
+        },
+      ],
+    });
+    const allMembers: Member[] = Array.from({ length: 125 }, (_, i) => ({
+      subject: {
+        market: "SZ",
+        code: String(i + 1).padStart(6, "0"),
+        name: `回放成员${i + 1}`,
+      },
+      source_ids: [],
+      outputs: {},
+      evaluations: [],
+      score: null,
+      rank: i + 1,
+      sort_node_id: null,
+      shares: null,
+      problem: null,
+      trade_restricted: false,
+      unit_ids: [],
+      holdings: [],
+      computed_fields: [],
+      watchlist_snapshot: null,
+      order_event: null,
+      open_orders: [],
+      cancel_actions: [],
+    }));
+    const portMembersSpy = vi
+      .spyOn(api, "canvasReplayPortMembers")
+      .mockImplementation(async (_wid, _sid, _rid, _nid, _pid, _kind, { offset = 0, limit = 100 } = {}) => ({
+        items: allMembers.slice(offset, offset + limit),
+        total: allMembers.length,
+        refreshed_at: "2026-11-18T09:30:00+08:00",
+      }));
+
+    render(
+      <TooltipProvider>
+        <GraphEditor wf={WF} revision={REV} nodeTypes={NODE_TYPES} onSaved={vi.fn()} onClose={vi.fn()} />
+      </TooltipProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "画布回放" }));
+    fireEvent.click(await screen.findByRole("button", { name: "开始回放" }));
+
+    const replayPanel = within(await screen.findByRole("region", { name: "画布回放追溯面板" }));
+    expect(await replayPanel.findByText("回放成员1")).toBeInTheDocument();
+    expect(portMembersSpy).toHaveBeenCalledWith(
+      "wf-replay",
+      "rep-1",
+      "run-d1-1",
+      "n-sec",
+      "out",
+      "members",
+      { offset: 0, limit: 100 },
+      expect.any(AbortSignal),
+    );
+
+    await selectOption(replayPanel.getByRole("combobox", { name: "每页条数" }), "20 项/页");
+    await waitFor(() =>
+      expect(portMembersSpy).toHaveBeenLastCalledWith(
+        "wf-replay",
+        "rep-1",
+        "run-d1-1",
+        "n-sec",
+        "out",
+        "members",
+        { offset: 0, limit: 20 },
+        expect.any(AbortSignal),
+      ),
+    );
+
+    fireEvent.click(replayPanel.getByRole("button", { name: "下一页" }));
+    expect(await replayPanel.findByText("回放成员21")).toBeInTheDocument();
+    expect(portMembersSpy).toHaveBeenLastCalledWith(
+      "wf-replay",
+      "rep-1",
+      "run-d1-1",
+      "n-sec",
+      "out",
+      "members",
+      { offset: 20, limit: 20 },
+      expect.any(AbortSignal),
+    );
+
+    const jumpInput = replayPanel.getByRole("textbox", { name: "跳转页码" });
+    fireEvent.change(jumpInput, { target: { value: "3" } });
+    fireEvent.keyDown(jumpInput, { key: "Enter" });
+    expect(await replayPanel.findByText("回放成员41")).toBeInTheDocument();
+    expect(portMembersSpy).toHaveBeenLastCalledWith(
+      "wf-replay",
+      "rep-1",
+      "run-d1-1",
+      "n-sec",
+      "out",
+      "members",
+      { offset: 40, limit: 20 },
+      expect.any(AbortSignal),
+    );
+  }, 15_000);
 });

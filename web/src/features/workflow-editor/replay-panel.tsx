@@ -31,6 +31,7 @@ import { Badge } from "@/shared/ui/badge";
 import { Banner, ErrorBanner } from "@/shared/ui/banner";
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
+import { PaginationBar, usePagination } from "@/shared/ui/pagination";
 import { Skeleton } from "@/shared/ui/skeleton";
 import { StatusDot } from "@/shared/ui/status-dot";
 import { Switch } from "@/shared/ui/switch";
@@ -788,6 +789,24 @@ export function ReplayWorkspacePanel({
 
   const activePortStat = activeNodeResult?.ports.find((p) => p.port_id === resolvedPortId);
 
+  const {
+    page: memberPage,
+    pageSize: memberPageSize,
+    offset: memberOffset,
+    setPage: setMemberPage,
+    setPageSize: setMemberPageSize,
+  } = usePagination({
+    initialPageSize: 100,
+    scopeKey: JSON.stringify([
+      workflowId,
+      summary.session_id,
+      runDetail?.run.run_id ?? "",
+      activeNodeResult?.node_id ?? "",
+      resolvedPortId,
+      memberKind,
+    ]),
+  });
+
   const portMembersQuery = useQuery({
     queryKey: queryKeys.replay.portMembers(
       workflowId,
@@ -796,8 +815,8 @@ export function ReplayWorkspacePanel({
       activeNodeResult?.node_id ?? "",
       resolvedPortId,
       memberKind,
-      0,
-      100,
+      memberOffset,
+      memberPageSize,
     ),
     queryFn: ({ signal }) =>
       api.canvasReplayPortMembers(
@@ -807,7 +826,7 @@ export function ReplayWorkspacePanel({
         activeNodeResult!.node_id,
         resolvedPortId,
         memberKind,
-        { offset: 0, limit: 100 },
+        { offset: memberOffset, limit: memberPageSize },
         signal,
       ),
     enabled: Boolean(
@@ -1119,11 +1138,27 @@ export function ReplayWorkspacePanel({
                       {portMembersQuery.isLoading ? (
                         <Skeleton className="h-20 w-full rounded-lg" />
                       ) : (portMembersQuery.data?.items.length ?? 0) === 0 ? (
-                        <p className="rounded-lg bg-inset/45 px-3 py-3 text-2xs text-faint">
-                          当前节点出口无{memberKind === "members" ? "交付" : "跳过"}成员记录。
-                        </p>
+                        <div className="overflow-hidden rounded-lg border border-border-soft bg-inset/45">
+                          <p className="px-3 py-3 text-2xs text-faint">
+                            当前节点出口无{memberKind === "members" ? "交付" : "跳过"}成员记录。
+                          </p>
+                          {portMembersQuery.data && (
+                            <PaginationBar
+                              density="compact"
+                              page={memberPage}
+                              pageSize={memberPageSize}
+                              total={portMembersQuery.data.total}
+                              itemCount={portMembersQuery.data.items.length}
+                              pageSizeOptions={[20, 50, 100, 200]}
+                              unitLabel="项"
+                              onPageChange={setMemberPage}
+                              onPageSizeChange={setMemberPageSize}
+                            />
+                          )}
+                        </div>
                       ) : (
-                        <ul className="divide-y divide-border-soft/80 overflow-hidden rounded-lg border border-border-soft bg-inset/30">
+                        <div className="overflow-hidden rounded-lg border border-border-soft bg-inset/30">
+                          <ul className="divide-y divide-border-soft/80">
                           {portMembersQuery.data!.items.map((m: Member, idx: number) => {
                             const s = subjectParts(m.subject);
                             const computedFields = m.computed_fields ?? [];
@@ -1264,7 +1299,19 @@ export function ReplayWorkspacePanel({
                               </li>
                             );
                           })}
-                        </ul>
+                          </ul>
+                          <PaginationBar
+                            density="compact"
+                            page={memberPage}
+                            pageSize={memberPageSize}
+                            total={portMembersQuery.data!.total}
+                            itemCount={portMembersQuery.data!.items.length}
+                            pageSizeOptions={[20, 50, 100, 200]}
+                            unitLabel="项"
+                            onPageChange={setMemberPage}
+                            onPageSizeChange={setMemberPageSize}
+                          />
+                        </div>
                       )}
                     </>
                   )}

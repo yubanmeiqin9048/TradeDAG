@@ -60,7 +60,7 @@ export const queryKeys = {
     config: (pluginId: string) => ["plugins", pluginId, "config"] as const,
   },
   backups: {
-    list: (limit: number) => ["backups", { limit }] as const,
+    list: (params: { offset: number; limit: number }) => ["backups", params] as const,
     retention: ["settings", "retention"] as const,
     historyCache: ["market", "history-cache"] as const,
   },
@@ -69,7 +69,8 @@ export const queryKeys = {
     page: (params: { offset?: number; limit?: number }) => ["workflows", "page", params] as const,
     revision: (workflowId: string, revisionId: string) =>
       ["workflows", workflowId, "revisions", revisionId] as const,
-    runs: (workflowId: string, limit: number) => ["workflows", workflowId, "runs", { limit }] as const,
+    runs: (workflowId: string, params: { offset: number; limit: number }) =>
+      ["workflows", workflowId, "runs", params] as const,
     entries: (workflowId: string, revisionId: string) =>
       ["workflows", workflowId, "entries", revisionId] as const,
     entryEvents: (
@@ -105,9 +106,12 @@ export const queryKeys = {
     detail: (unitId: string) => ["units", "detail", unitId] as const,
     page: (params: { offset?: number; limit?: number; environment?: TradingEnvironment }) =>
       ["units", "page", params] as const,
-    positions: (unitId: string, limit: number) => ["units", unitId, "positions", { limit }] as const,
-    lots: (unitId: string, limit: number) => ["units", unitId, "lots", { limit }] as const,
-    reservations: (unitId: string, limit: number) => ["units", unitId, "reservations", { limit }] as const,
+    positions: (unitId: string, params: { offset: number; limit: number }) =>
+      ["units", unitId, "positions", params] as const,
+    lots: (unitId: string, params: { offset: number; limit: number }) =>
+      ["units", unitId, "lots", params] as const,
+    reservations: (unitId: string, params: { offset: number; limit: number }) =>
+      ["units", unitId, "reservations", params] as const,
     cycles: (unitId: string, offset: number, limit: number) => ["units", unitId, "cycles", { offset, limit }] as const,
   },
   account: {
@@ -131,9 +135,12 @@ export const queryKeys = {
     list: (params: Record<string, unknown>) => ["orders", "list", params] as const,
     summary: (params: Record<string, unknown>) => ["orders", "summary", params] as const,
     detail: (orderId: string) => ["orders", orderId] as const,
-    fills: (orderId: string, limit: number) => ["orders", orderId, "fills", { limit }] as const,
-    evidence: (orderId: string, limit: number) => ["orders", orderId, "evidence", { limit }] as const,
-    matches: (orderId: string, limit: number) => ["orders", orderId, "matches", { limit }] as const,
+    fills: (orderId: string, params: { offset: number; limit: number }) =>
+      ["orders", orderId, "fills", params] as const,
+    evidence: (orderId: string, params: { offset: number; limit: number }) =>
+      ["orders", orderId, "evidence", params] as const,
+    matches: (orderId: string, params: { offset: number; limit: number }) =>
+      ["orders", orderId, "matches", params] as const,
   },
   fills: {
     list: (params: Record<string, unknown>) => ["fills", "list", params] as const,
@@ -150,7 +157,8 @@ export const queryKeys = {
     list: (limit: number) => ["formulas", "list", { limit }] as const,
     presets: (formulaId: string, params: { offset?: number; limit?: number }) =>
       ["formulas", formulaId, "presets", params] as const,
-    references: (formulaId: string, limit: number) => ["formulas", formulaId, "references", { limit }] as const,
+    references: (formulaId: string, params: { offset: number; limit: number }) =>
+      ["formulas", formulaId, "references", params] as const,
   },
   watchlists: {
     list: ["watchlists", "list"] as const,

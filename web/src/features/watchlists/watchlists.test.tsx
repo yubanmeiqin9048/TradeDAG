@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { api, type NodeResult, type Revision, type Run, type Watchlist, type WatchlistDetail } from "@/shared/api/resources";
@@ -339,5 +340,42 @@ describe("WatchlistsPage", () => {
     expect(screen.getByText("2.345")).toBeInTheDocument();
     expect(screen.getByText("12.30")).toBeInTheDocument();
     expect(screen.queryByText("12.300")).not.toBeInTheDocument();
+  });
+
+  it("paginates watchlist members client-side with page-size switching and jump-to-page", async () => {
+    const user = userEvent.setup();
+    const members = Array.from({ length: 55 }, (_, i) => ({
+      ...DAILY_DETAIL.members[0]!,
+      security: {
+        market: "SH" as const,
+        code: String(600001 + i),
+        name: `样本股${String(i + 1).padStart(2, "0")}`,
+      },
+    }));
+    vi.spyOn(api, "watchlists").mockResolvedValue([{ ...WL_DAILY, member_count: 55 }]);
+    vi.spyOn(api, "watchlist").mockResolvedValue({
+      ...DAILY_DETAIL,
+      member_count: 55,
+      members,
+    });
+
+    renderPage();
+
+    expect(await screen.findByText("样本股01")).toBeInTheDocument();
+    expect(screen.getByText("样本股50")).toBeInTheDocument();
+    expect(screen.queryByText("样本股51")).not.toBeInTheDocument();
+
+    const jump = screen.getByLabelText("跳转页码");
+    fireEvent.change(jump, { target: { value: "2" } });
+    fireEvent.keyDown(jump, { key: "Enter" });
+    expect(await screen.findByText("样本股51")).toBeInTheDocument();
+    expect(screen.getByText("样本股55")).toBeInTheDocument();
+    expect(screen.queryByText("样本股01")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("combobox", { name: "每页条数" }));
+    await user.click(await screen.findByRole("option", { name: "20 条/页" }));
+    expect(await screen.findByText("样本股01")).toBeInTheDocument();
+    expect(screen.getByText("样本股20")).toBeInTheDocument();
+    expect(screen.queryByText("样本股21")).not.toBeInTheDocument();
   });
 });

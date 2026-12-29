@@ -54,6 +54,7 @@ import { Card, CardHeader } from "@/shared/ui/card";
 import { CountBadge } from "@/shared/ui/count-badge";
 import { EmptyState } from "@/shared/ui/empty-state";
 import { Input } from "@/shared/ui/input";
+import { PaginationBar, usePagination } from "@/shared/ui/pagination";
 import { RefreshButton } from "@/shared/ui/refresh-button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select";
 import { Skeleton } from "@/shared/ui/skeleton";
@@ -75,8 +76,6 @@ const RANGE_OPTIONS: { value: OverviewRange; label: string }[] = [
   { value: "90d", label: "近 90 天" },
   { value: "all", label: "全部" },
 ];
-
-const PAGE_SIZE_OPTIONS = [20, 50, 100] as const;
 
 type ChartViewMode = "cumulative" | "daily" | "drawdown" | "distributions" | "calendar";
 type DetailTab = "positions" | "buys" | "closed" | "attribution" | "funnel";
@@ -180,8 +179,24 @@ export function OverviewPage() {
 
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
-  const [offset, setOffset] = useState(0);
-  const [pageSize, setPageSize] = useState<number>(20);
+  const { page, pageSize, offset, setPage, setPageSize } = usePagination({
+    initialPageSize: 20,
+    resetDeps: [
+      environment,
+      range,
+      unitId,
+      workflowId,
+      tradingDate,
+      detailTab,
+      posSort,
+      buyStatus,
+      buySort,
+      closedSort,
+      attrDimension,
+      attrSort,
+      search,
+    ],
+  });
 
   useEffect(() => {
     const timer = window.setTimeout(() => setSearch(searchInput.trim()), 200);
@@ -191,25 +206,6 @@ export function OverviewPage() {
   useEffect(() => {
     setUnitId(null);
   }, [environment]);
-
-  useEffect(() => {
-    setOffset(0);
-  }, [
-    environment,
-    range,
-    unitId,
-    workflowId,
-    tradingDate,
-    detailTab,
-    posSort,
-    buyStatus,
-    buySort,
-    closedSort,
-    attrDimension,
-    attrSort,
-    search,
-    pageSize,
-  ]);
 
   const overviewParams = {
     ...(environment ? { environment } : {}),
@@ -1275,53 +1271,16 @@ export function OverviewPage() {
             />
           )}
 
-          {detailTab !== "funnel" && detailPage && (detailTotal > 0 || offset > 0) && (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-soft bg-overlay/[.018] px-4 py-2.5 text-2xs text-faint sm:px-5">
-              <div className="flex flex-wrap items-center gap-3">
-                <span>
-                  第 <b className="font-mono font-medium text-body">{detailTotal === 0 ? 0 : offset + 1}</b>–
-                  <b className="font-mono font-medium text-body">
-                    {Math.min(offset + detailItems.length, detailTotal)}
-                  </b>{" "}
-                  条，共 <b className="font-mono font-medium text-body">{detailTotal}</b> 条
-                </span>
-                <div className="inline-flex items-center gap-1">
-                  <span>每页</span>
-                  <ToggleGroup
-                    value={[String(pageSize)]}
-                    onValueChange={(next) => {
-                      const picked = Number(next[0]);
-                      if (picked > 0) setPageSize(picked);
-                    }}
-                    aria-label="每页条数"
-                  >
-                    {PAGE_SIZE_OPTIONS.map((sz) => (
-                      <ToggleGroupItem key={sz} value={String(sz)} className="h-5 px-1.5 font-mono text-[10px]">
-                        {sz}
-                      </ToggleGroupItem>
-                    ))}
-                  </ToggleGroup>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={offset === 0}
-                  onClick={() => setOffset(Math.max(0, offset - pageSize))}
-                >
-                  上一页
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={offset + pageSize >= detailTotal}
-                  onClick={() => setOffset(offset + pageSize)}
-                >
-                  下一页
-                </Button>
-              </div>
-            </div>
+          {detailTab !== "funnel" && detailPage && (
+            <PaginationBar
+              page={page}
+              pageSize={pageSize}
+              total={detailTotal}
+              itemCount={detailItems.length}
+              onPageChange={setPage}
+              onPageSizeChange={setPageSize}
+              pageSizeOptions={[20, 50, 100]}
+            />
           )}
         </Card>
       </section>

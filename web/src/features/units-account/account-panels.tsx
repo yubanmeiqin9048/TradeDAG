@@ -21,6 +21,7 @@ import { CopyableId } from "@/shared/ui/copy-button";
 import { EmptyState } from "@/shared/ui/empty-state";
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
+import { PaginationBar, usePagination } from "@/shared/ui/pagination";
 import { RefreshButton } from "@/shared/ui/refresh-button";
 import { toast } from "@/shared/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "@/shared/ui/toggle-group";
@@ -197,12 +198,12 @@ export function UnassignedDetail({
 }
 
 export function ExternalTrades({ units }: { units: Unit[] }) {
-  const [offset, setOffset] = useState(0);
+  const { page, pageSize, offset, setPage, setPageSize } = usePagination({ initialPageSize: 50 });
   const { ref, visible } = useVisibleOnce<HTMLElement>();
   const trades = useQuery({
     ...workbenchQueryOptions({
-      queryKey: queryKeys.account.externalTrades(offset, 50),
-      queryFn: (signal) => api.externalTrades({ offset, limit: 50 }, signal),
+      queryKey: queryKeys.account.externalTrades(offset, pageSize),
+      queryFn: (signal) => api.externalTrades({ offset, limit: pageSize }, signal),
       topics: ACCOUNT_TOPICS,
       enabled: visible,
     }),
@@ -294,25 +295,15 @@ export function ExternalTrades({ units }: { units: Unit[] }) {
               ]),
             )}
           />
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-soft bg-inset/40 px-4 py-2.5 text-2xs text-faint">
-            <span>
-              第 <b className="font-mono font-medium text-body">{offset + 1}</b>–
-              <b className="font-mono font-medium text-body">{Math.min(offset + items.length, total)}</b> 条，共{" "}
-              <b className="font-mono font-medium text-body">{total}</b> 条
-            </span>
-            <div className="flex items-center gap-2">
-              <Button size="sm" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 50))}>
-                上一页
-              </Button>
-              <Button
-                size="sm"
-                disabled={!trades.data || offset + 50 >= trades.data.total}
-                onClick={() => setOffset(offset + 50)}
-              >
-                下一页
-              </Button>
-            </div>
-          </div>
+          <PaginationBar
+            page={page}
+            pageSize={pageSize}
+            total={total}
+            itemCount={items.length}
+            onPageChange={setPage}
+            onPageSizeChange={setPageSize}
+            pageSizeOptions={[20, 50, 100]}
+          />
         </>
       ) : (
         <EmptyState compact title="尚无已核对入账的人工成交" description="核对并分摊的终端人工成交会按笔归档于此" />

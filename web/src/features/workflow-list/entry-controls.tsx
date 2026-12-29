@@ -54,6 +54,7 @@ import {
 } from "@/shared/ui/dropdown-menu";
 import { EmptyState } from "@/shared/ui/empty-state";
 import { Input } from "@/shared/ui/input";
+import { PaginationBar, usePagination } from "@/shared/ui/pagination";
 import { Skeleton } from "@/shared/ui/skeleton";
 import { StatusDot } from "@/shared/ui/status-dot";
 import { Switch } from "@/shared/ui/switch";
@@ -186,16 +187,25 @@ function SkipHistory({
   onOpenDrawer?: () => void;
   onNavigateRun?: (runId: string) => void;
 }) {
-  const [offset, setOffset] = useState(0);
+  const {
+    page,
+    pageSize: currentPageSize,
+    offset,
+    setPage,
+    setPageSize,
+  } = usePagination({
+    initialPageSize: pageSize,
+    scopeKey: JSON.stringify([id, entry.entry_id]),
+  });
   const go = useWorkflowNavigation();
   const history = useQuery({
     ...workbenchQueryOptions({
       queryKey: queryKeys.workflows.entrySkips(id, entry.entry_id, {
         offset,
-        limit: pageSize,
+        limit: currentPageSize,
         skipCount: entry.skip_count,
       }),
-      queryFn: (s) => api.entrySkips(id, entry.entry_id, { offset, limit: pageSize }, s),
+      queryFn: (s) => api.entrySkips(id, entry.entry_id, { offset, limit: currentPageSize }, s),
       topics: ["runs"],
     }),
     placeholderData: keepPreviousData,
@@ -227,34 +237,28 @@ function SkipHistory({
           </li>
         ))}
       </ul>
-      {(offset > 0 || offset + pageSize < entry.skip_count || onOpenDrawer) && (
-        <div className="flex items-center justify-between gap-1.5 border-t px-2.5 py-1.5">
-          {onOpenDrawer ? (
+      <PaginationBar
+        density="compact"
+        page={page}
+        pageSize={currentPageSize}
+        total={entry.skip_count}
+        itemCount={history.data?.items.length}
+        pageSizeOptions={[10, 20, 30, 50]}
+        onPageChange={setPage}
+        onPageSizeChange={setPageSize}
+        leadingExtra={
+          onOpenDrawer ? (
             <button
               type="button"
               onClick={onOpenDrawer}
-              className="inline-flex items-center gap-1 text-2xs font-medium text-foreground hover:underline"
+              className="inline-flex cursor-pointer items-center gap-1 text-2xs font-medium text-foreground hover:underline"
             >
               <PanelRightOpen className="size-3" />
               抽屉查看全部（{entry.skip_count}）
             </button>
-          ) : (
-            <span className="text-faint">共 {entry.skip_count} 条跳过记录</span>
-          )}
-          <div className="ml-auto flex gap-1.5">
-            {offset > 0 && (
-              <Button size="sm" className="h-6" onClick={() => setOffset(Math.max(0, offset - pageSize))}>
-                上一页
-              </Button>
-            )}
-            {offset + pageSize < entry.skip_count && (
-              <Button size="sm" className="h-6" onClick={() => setOffset(offset + pageSize)}>
-                下一页
-              </Button>
-            )}
-          </div>
-        </div>
-      )}
+          ) : undefined
+        }
+      />
     </div>
   );
 }

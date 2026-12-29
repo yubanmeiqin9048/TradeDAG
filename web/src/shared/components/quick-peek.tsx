@@ -607,7 +607,7 @@ function OrderPeekContent({
   const planQuery = useQuery(planQueryOptions(order?.plan_id ?? "", { enabled: Boolean(order?.plan_id), topics: [] }));
   const fillsQuery = useQuery(
     workbenchQueryOptions({
-      queryKey: queryKeys.orders.fills(orderId, 10),
+      queryKey: queryKeys.orders.fills(orderId, { offset: 0, limit: 10 }),
       queryFn: (signal) => api.fills(orderId, { limit: 10 }, signal),
       topics: ORDER_TOPICS,
     }),
@@ -802,7 +802,7 @@ function UnitPeekContent({ unitId, onClose }: { unitId: string; onClose: () => v
   const unitQuery = useQuery(unitDetailQueryOptions(unitId));
   const positionsQuery = useQuery(
     workbenchQueryOptions({
-      queryKey: queryKeys.units.positions(unitId, 50),
+      queryKey: queryKeys.units.positions(unitId, { offset: 0, limit: 50 }),
       queryFn: (signal) => api.positions({ unit_id: unitId, limit: 50 }, signal),
       topics: ACCOUNT_TOPICS,
     }),

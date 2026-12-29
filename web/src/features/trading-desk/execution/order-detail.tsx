@@ -38,6 +38,7 @@ import { Card, CardHeader } from "@/shared/ui/card";
 import { CopyableId } from "@/shared/ui/copy-button";
 import { CountBadge } from "@/shared/ui/count-badge";
 import { EmptyState } from "@/shared/ui/empty-state";
+import { PaginationBar, usePagination, type UsePaginationResult } from "@/shared/ui/pagination";
 import { Progress } from "@/shared/ui/progress";
 import { Skeleton } from "@/shared/ui/skeleton";
 import { StatusDot } from "@/shared/ui/status-dot";
@@ -91,26 +92,29 @@ export function OrderDetail({
 
   const fillsView = useVisibleOnce<HTMLElement>();
   const rightView = useVisibleOnce<HTMLElement>();
+  const fillsPaging = usePagination({ initialPageSize: 20, scopeKey: id });
+  const evidencePaging = usePagination({ initialPageSize: 20, scopeKey: id });
+  const matchesPaging = usePagination({ initialPageSize: 20, scopeKey: id });
   const fills = useQuery(
     workbenchQueryOptions({
-      queryKey: queryKeys.orders.fills(id, 200),
-      queryFn: (s) => api.fills(id, { limit: 200 }, s),
+      queryKey: queryKeys.orders.fills(id, { offset: fillsPaging.offset, limit: fillsPaging.pageSize }),
+      queryFn: (s) => api.fills(id, { offset: fillsPaging.offset, limit: fillsPaging.pageSize }, s),
       topics: ORDER_TOPICS,
       enabled: fillsView.visible,
     }),
   );
   const evidence = useQuery(
     workbenchQueryOptions({
-      queryKey: queryKeys.orders.evidence(id, 200),
-      queryFn: (s) => api.evidence(id, { limit: 200 }, s),
+      queryKey: queryKeys.orders.evidence(id, { offset: evidencePaging.offset, limit: evidencePaging.pageSize }),
+      queryFn: (s) => api.evidence(id, { offset: evidencePaging.offset, limit: evidencePaging.pageSize }, s),
       topics: ORDER_TOPICS,
       enabled: !isSimulated && rightView.visible,
     }),
   );
   const matches = useQuery(
     workbenchQueryOptions({
-      queryKey: queryKeys.orders.matches(id, 200),
-      queryFn: (s) => api.orderMatches(id, { limit: 200 }, s),
+      queryKey: queryKeys.orders.matches(id, { offset: matchesPaging.offset, limit: matchesPaging.pageSize }),
+      queryFn: (s) => api.orderMatches(id, { offset: matchesPaging.offset, limit: matchesPaging.pageSize }, s),
       topics: ORDER_TOPICS,
       enabled: isSimulated && rightView.visible,
     }),
@@ -505,7 +509,13 @@ export function OrderDetail({
       </Card>
 
       <div className="grid min-h-[300px] flex-1 grid-cols-1 gap-4 xl:grid-cols-2">
-        <BookedFillsCard ref={fillsView.ref} fills={fills} items={fillItems} isSimulated={isSimulated} />
+        <BookedFillsCard
+          ref={fillsView.ref}
+          fills={fills}
+          items={fillItems}
+          isSimulated={isSimulated}
+          pagination={fillsPaging}
+        />
         {isSimulated ? (
           <SimulatedMatchesCard
             ref={rightView.ref}
@@ -513,12 +523,14 @@ export function OrderDetail({
             items={matchItems}
             side={p?.side}
             security={p?.position.security}
+            pagination={matchesPaging}
           />
         ) : (
           <EvidenceCard
             ref={rightView.ref}
             evidence={evidence}
             items={evidenceItems}
+            pagination={evidencePaging}
             onAdd={canAddEvidence ? () => setEvidenceOpen(true) : undefined}
           />
         )}
@@ -647,11 +659,13 @@ function BookedFillsCard({
   fills,
   items,
   isSimulated,
+  pagination,
 }: {
   ref: Ref<HTMLElement>;
   fills: UseQueryResult<{ items: BookedFill[]; total: number; refreshed_at: string }, ApiError>;
   items: BookedFill[];
   isSimulated: boolean;
+  pagination: UsePaginationResult;
 }) {
   const totalShares = useMemo(() => items.reduce((n, f) => n + f.shares, 0), [items]);
   const totalAmount = useMemo(() => sumDecimal(items.map((f) => f.amount)), [items]);
@@ -748,6 +762,20 @@ function BookedFillsCard({
           className="min-h-0 flex-1"
         />
       )}
+
+      {fills.data && (
+        <PaginationBar
+          density="compact"
+          className="flex-none"
+          page={pagination.page}
+          pageSize={pagination.pageSize}
+          total={fills.data.total}
+          itemCount={items.length}
+          onPageChange={pagination.setPage}
+          onPageSizeChange={pagination.setPageSize}
+          pageSizeOptions={[20, 50, 100]}
+        />
+      )}
     </Card>
   );
 }
@@ -758,12 +786,14 @@ function SimulatedMatchesCard({
   items,
   side,
   security,
+  pagination,
 }: {
   ref: Ref<HTMLElement>;
   matches: UseQueryResult<{ items: SimulatedMatch[]; total: number; refreshed_at: string }, ApiError>;
   items: SimulatedMatch[];
   side: Plan["side"] | undefined;
   security?: PriceSecurity;
+  pagination: UsePaginationResult;
 }) {
   return (
     <Card ref={ref} className="flex min-h-0 flex-col overflow-hidden">
@@ -815,6 +845,20 @@ function SimulatedMatchesCard({
           title="尚无撮合依据记录"
           description="模拟委托生效后，收到新的有效实时盘口或到达集合竞价时点将记录撮合依据"
           className="min-h-0 flex-1"
+        />
+      )}
+
+      {matches.data && (
+        <PaginationBar
+          density="compact"
+          className="flex-none"
+          page={pagination.page}
+          pageSize={pagination.pageSize}
+          total={matches.data.total}
+          itemCount={items.length}
+          onPageChange={pagination.setPage}
+          onPageSizeChange={pagination.setPageSize}
+          pageSizeOptions={[20, 50, 100]}
         />
       )}
     </Card>
@@ -945,11 +989,13 @@ function EvidenceCard({
   ref,
   evidence,
   items,
+  pagination,
   onAdd,
 }: {
   ref: Ref<HTMLElement>;
   evidence: UseQueryResult<{ items: Evidence[]; total: number; refreshed_at: string }, ApiError>;
   items: Evidence[];
+  pagination: UsePaginationResult;
   onAdd?: () => void;
 }) {
   return (
@@ -1012,6 +1058,20 @@ function EvidenceCard({
               </Button>
             ) : undefined
           }
+        />
+      )}
+
+      {evidence.data && (
+        <PaginationBar
+          density="compact"
+          className="flex-none"
+          page={pagination.page}
+          pageSize={pagination.pageSize}
+          total={evidence.data.total}
+          itemCount={items.length}
+          onPageChange={pagination.setPage}
+          onPageSizeChange={pagination.setPageSize}
+          pageSizeOptions={[20, 50, 100]}
         />
       )}
     </Card>
