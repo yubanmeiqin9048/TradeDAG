@@ -7,7 +7,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from sqlite3 import Connection
 from threading import RLock
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import TypeAdapter
 from tradedag_sdk.data import (
@@ -204,6 +204,43 @@ def _identity(security: Security) -> Security:
     return Security(security.market, security.code)
 
 
+def _query_rows_by_securities(
+    conn: sqlite3.Connection,
+    table: Literal["intraday_bars", "historical_day_facts", "capital_changes", "daily_bars_ranges", "daily_bars"],
+    columns: str,
+    plugin_id: str,
+    api_version: int,
+    securities: tuple[Security, ...],
+    *,
+    trading_date: date | None = None,
+    extra_where: str = "",
+    extra_params: tuple[object, ...] = (),
+    order_by: str = "",
+) -> list[tuple[Any, ...]]:
+    rows: list[tuple[Any, ...]] = []
+    for start in range(0, len(securities), _SECURITY_BATCH_SIZE):
+        chunk = securities[start : start + _SECURITY_BATCH_SIZE]
+        values_sql = ",".join("(?,?)" for _ in chunk)
+        params: list[object] = [plugin_id, api_version]
+        for sec in chunk:
+            params.append(sec.market)
+            params.append(sec.code)
+        sql = (
+            f"SELECT {columns} FROM {table} "
+            f"WHERE plugin_id=? AND api_version=? AND (market, code) IN (VALUES {values_sql})"
+        )
+        if trading_date is not None:
+            sql += " AND trading_date=?"
+            params.append(trading_date.isoformat())
+        if extra_where:
+            sql += f" AND {extra_where}"
+            params.extend(extra_params)
+        if order_by:
+            sql += f" ORDER BY {order_by}"
+        rows.extend(conn.execute(sql, params).fetchall())
+    return rows
+
+
 def _query_by_securities[T](
     conn: sqlite3.Connection,
     table: Literal["intraday_bars", "historical_day_facts"],
@@ -213,28 +250,44 @@ def _query_by_securities[T](
     trading_date: date,
     model: type[T],
 ) -> dict[Security, T]:
-    day_iso = trading_date.isoformat()
-    result: dict[Security, T] = {}
-    for start in range(0, len(securities), _SECURITY_BATCH_SIZE):
-        chunk = securities[start : start + _SECURITY_BATCH_SIZE]
-        values_sql = ",".join("(?,?)" for _ in chunk)
-        params: list[object] = [plugin_id, api_version]
-        for sec in chunk:
-            params.append(sec.market)
-            params.append(sec.code)
-        params.append(day_iso)
-        rows = conn.execute(
-            f"""
-            SELECT market, code, data FROM {table}
-            WHERE plugin_id=? AND api_version=?
-              AND (market, code) IN (VALUES {values_sql})
-              AND trading_date=?
-            """,
-            params,
-        ).fetchall()
-        for market, code, payload in rows:
-            result[Security(market, code)] = load_json(model, payload)
-    return result
+    rows = _query_rows_by_securities(
+        conn,
+        table,
+        "market, code, data",
+        plugin_id,
+        api_version,
+        securities,
+        trading_date=trading_date,
+    )
+    return {Security(market, code): load_json(model, payload) for market, code, payload in rows}
+
+
+def _covering_range_meta(
+    range_rows: list[tuple[str, str, str | None, int, str, str]],
+    start_date: date,
+    end_date: date,
+) -> tuple[str | None, str, bool] | None:
+    covered_end: date | None = None
+    covering_meta: list[tuple[str | None, int, str, str]] = []
+    for row_start_s, row_end_s, sec_name, delisted, stamp_json, stored_at in range_rows:
+        row_start = date.fromisoformat(row_start_s)
+        row_end = date.fromisoformat(row_end_s)
+        if covered_end is None:
+            if row_start > start_date:
+                return None
+            covered_end = row_end
+            covering_meta.append((sec_name, delisted, stamp_json, stored_at))
+        elif row_start <= covered_end + timedelta(days=1):
+            covered_end = max(covered_end, row_end)
+            covering_meta.append((sec_name, delisted, stamp_json, stored_at))
+        else:
+            break
+        if covered_end >= end_date:
+            break
+    if covered_end is None or covered_end < end_date:
+        return None
+    latest_name, _, latest_stamp_json, _ = max(covering_meta, key=lambda item: item[3])
+    return latest_name, latest_stamp_json, any(bool(item[1]) for item in covering_meta)
 
 
 @dataclass(frozen=True)
@@ -391,96 +444,135 @@ class MarketHistoryCacheStore:
         start_date: date,
         end_date: date,
     ) -> HistoricalDailyBars | None:
-        if start_date > end_date:
+        ident = _identity(security)
+        found = self.get_daily_bars_range_many(plugin_id, api_version, (ident,), start_date, end_date).get(ident)
+        if found is None:
             return None
+        if security.name and found.security.name != security.name:
+            return HistoricalDailyBars(
+                security=Security(security.market, security.code, security.name),
+                start_date=found.start_date,
+                end_date=found.end_date,
+                stamp=found.stamp,
+                bars=found.bars,
+                delisted=found.delisted,
+            )
+        return found
+
+    def get_daily_bars_range_many(
+        self,
+        plugin_id: str,
+        api_version: int,
+        securities: tuple[Security, ...],
+        start_date: date,
+        end_date: date,
+    ) -> dict[Security, HistoricalDailyBars]:
+        if start_date > end_date:
+            return {}
+        unique = tuple(dict.fromkeys(_identity(sec) for sec in securities))
+        if not unique:
+            return {}
+        start_iso = start_date.isoformat()
+        end_iso = end_date.isoformat()
         with self._lock:
             conn = self._require_conn()
-            range_rows = conn.execute(
-                """
-                SELECT start_date, end_date, security_name, delisted, stamp_json, stored_at
-                FROM daily_bars_ranges
-                WHERE plugin_id=? AND api_version=? AND market=? AND code=?
-                  AND start_date <= ? AND end_date >= ?
-                ORDER BY start_date ASC, end_date DESC
-                """,
-                (
-                    plugin_id,
-                    api_version,
-                    security.market,
-                    security.code,
-                    end_date.isoformat(),
-                    start_date.isoformat(),
-                ),
-            ).fetchall()
-            if not range_rows:
-                return None
-
-            covered_end: date | None = None
-            covering_meta: list[tuple[str | None, int, str, str]] = []
-            for row_start_s, row_end_s, sec_name, delisted, stamp_json, stored_at in range_rows:
-                row_start = date.fromisoformat(row_start_s)
-                row_end = date.fromisoformat(row_end_s)
-                if covered_end is None:
-                    if row_start > start_date:
-                        return None
-                    covered_end = row_end
-                    covering_meta.append((sec_name, delisted, stamp_json, stored_at))
-                elif row_start <= covered_end + timedelta(days=1):
-                    covered_end = max(covered_end, row_end)
-                    covering_meta.append((sec_name, delisted, stamp_json, stored_at))
-                else:
-                    break
-                if covered_end >= end_date:
-                    break
-            if covered_end is None or covered_end < end_date:
-                return None
-
-            latest_name, _, latest_stamp_json, _ = max(covering_meta, key=lambda item: item[3])
-            delisted_flag = any(bool(item[1]) for item in covering_meta)
-            bar_rows = conn.execute(
-                """
-                SELECT data FROM daily_bars
-                WHERE plugin_id=? AND api_version=? AND market=? AND code=?
-                  AND trading_date >= ? AND trading_date <= ?
-                ORDER BY trading_date ASC
-                """,
-                (
-                    plugin_id,
-                    api_version,
-                    security.market,
-                    security.code,
-                    start_date.isoformat(),
-                    end_date.isoformat(),
-                ),
-            ).fetchall()
-
-        bars = tuple(load_json(HistoricalDailyBar, row[0]) for row in bar_rows)
-        stamp = load_json(Stamp, latest_stamp_json)
-        resolved_security = Security(security.market, security.code, security.name or latest_name)
-        return HistoricalDailyBars(
-            security=resolved_security,
-            start_date=start_date,
-            end_date=end_date,
-            stamp=stamp,
-            bars=bars,
-            delisted=delisted_flag,
-        )
-
-    def put_daily_bars_range(self, plugin_id: str, api_version: int, value: HistoricalDailyBars) -> None:
-        stored_at = _now_iso()
-        stamp_json = canonical_json(value.stamp)
-        bar_params = [
-            (
+            range_rows = _query_rows_by_securities(
+                conn,
+                "daily_bars_ranges",
+                "market, code, start_date, end_date, security_name, delisted, stamp_json, stored_at",
                 plugin_id,
                 api_version,
-                value.security.market,
-                value.security.code,
-                bar.trading_date.isoformat(),
-                canonical_json(bar),
-                stored_at,
+                unique,
+                extra_where="start_date <= ? AND end_date >= ?",
+                extra_params=(end_iso, start_iso),
+                order_by="market ASC, code ASC, start_date ASC, end_date DESC",
             )
-            for bar in value.bars
-        ]
+            if not range_rows:
+                return {}
+            grouped_ranges: dict[Security, list[tuple[str, str, str | None, int, str, str]]] = {}
+            for market, code, r_start, r_end, sec_name, delisted, stamp_json, stored_at in range_rows:
+                grouped_ranges.setdefault(Security(market, code), []).append(
+                    (r_start, r_end, sec_name, delisted, stamp_json, stored_at)
+                )
+            covered: dict[Security, tuple[str | None, str, bool]] = {}
+            for sec in unique:
+                sec_rows = grouped_ranges.get(sec)
+                if not sec_rows:
+                    continue
+                meta = _covering_range_meta(sec_rows, start_date, end_date)
+                if meta is not None:
+                    covered[sec] = meta
+            if not covered:
+                return {}
+            bar_rows = _query_rows_by_securities(
+                conn,
+                "daily_bars",
+                "market, code, data",
+                plugin_id,
+                api_version,
+                tuple(covered),
+                extra_where="trading_date >= ? AND trading_date <= ?",
+                extra_params=(start_iso, end_iso),
+                order_by="market ASC, code ASC, trading_date ASC",
+            )
+        grouped_bars: dict[Security, list[HistoricalDailyBar]] = {sec: [] for sec in covered}
+        for market, code, payload in bar_rows:
+            grouped_bars[Security(market, code)].append(load_json(HistoricalDailyBar, payload))
+        result: dict[Security, HistoricalDailyBars] = {}
+        for sec, (latest_name, latest_stamp_json, delisted_flag) in covered.items():
+            result[sec] = HistoricalDailyBars(
+                security=Security(sec.market, sec.code, latest_name),
+                start_date=start_date,
+                end_date=end_date,
+                stamp=load_json(Stamp, latest_stamp_json),
+                bars=tuple(grouped_bars[sec]),
+                delisted=delisted_flag,
+            )
+        return result
+
+    def put_daily_bars_range(self, plugin_id: str, api_version: int, value: HistoricalDailyBars) -> None:
+        self.put_daily_bars_range_many(plugin_id, api_version, (value,))
+
+    def put_daily_bars_range_many(
+        self,
+        plugin_id: str,
+        api_version: int,
+        values: Iterable[HistoricalDailyBars],
+    ) -> None:
+        items = tuple(values)
+        if not items:
+            return
+        stored_at = _now_iso()
+        bar_params: list[tuple[object, ...]] = []
+        range_params: list[tuple[object, ...]] = []
+        for value in items:
+            stamp_json = canonical_json(value.stamp)
+            bar_params.extend(
+                (
+                    plugin_id,
+                    api_version,
+                    value.security.market,
+                    value.security.code,
+                    bar.trading_date.isoformat(),
+                    canonical_json(bar),
+                    stored_at,
+                )
+                for bar in value.bars
+            )
+            range_params.append(
+                (
+                    plugin_id,
+                    api_version,
+                    value.security.market,
+                    value.security.code,
+                    value.start_date.isoformat(),
+                    value.end_date.isoformat(),
+                    value.security.name,
+                    int(value.delisted),
+                    stamp_json,
+                    stored_at,
+                )
+            )
         with self._lock:
             conn = self._require_conn()
             conn.execute("BEGIN IMMEDIATE")
@@ -495,7 +587,7 @@ class MarketHistoryCacheStore:
                         """,
                         bar_params,
                     )
-                conn.execute(
+                conn.executemany(
                     """
                     INSERT INTO daily_bars_ranges (
                         plugin_id, api_version, market, code, start_date, end_date,
@@ -509,18 +601,7 @@ class MarketHistoryCacheStore:
                         stamp_json=excluded.stamp_json,
                         stored_at=excluded.stored_at
                     """,
-                    (
-                        plugin_id,
-                        api_version,
-                        value.security.market,
-                        value.security.code,
-                        value.start_date.isoformat(),
-                        value.end_date.isoformat(),
-                        value.security.name,
-                        int(value.delisted),
-                        stamp_json,
-                        stored_at,
-                    ),
+                    range_params,
                 )
                 conn.execute("COMMIT")
             except BaseException:
@@ -534,21 +615,33 @@ class MarketHistoryCacheStore:
         api_version: int,
         security: Security,
     ) -> StoredCapitalChanges | None:
+        return self.get_capital_changes_many(plugin_id, api_version, (security,)).get(_identity(security))
+
+    def get_capital_changes_many(
+        self,
+        plugin_id: str,
+        api_version: int,
+        securities: tuple[Security, ...],
+    ) -> dict[Security, StoredCapitalChanges]:
+        unique = tuple(dict.fromkeys(_identity(sec) for sec in securities))
+        if not unique:
+            return {}
         with self._lock:
-            conn = self._require_conn()
-            row = conn.execute(
-                """
-                SELECT covered_through, data FROM capital_changes
-                WHERE plugin_id=? AND api_version=? AND market=? AND code=?
-                """,
-                (plugin_id, api_version, security.market, security.code),
-            ).fetchone()
-        if row is None:
-            return None
-        return StoredCapitalChanges(
-            value=load_json(CapitalChanges, row[1]),
-            covered_through=date.fromisoformat(row[0]),
-        )
+            rows = _query_rows_by_securities(
+                self._require_conn(),
+                "capital_changes",
+                "market, code, covered_through, data",
+                plugin_id,
+                api_version,
+                unique,
+            )
+        return {
+            Security(market, code): StoredCapitalChanges(
+                value=load_json(CapitalChanges, payload),
+                covered_through=date.fromisoformat(covered_through),
+            )
+            for market, code, covered_through, payload in rows
+        }
 
     def put_capital_changes(
         self,
@@ -558,30 +651,53 @@ class MarketHistoryCacheStore:
         *,
         covered_through: date,
     ) -> None:
-        payload = canonical_json(value)
+        self.put_capital_changes_many(plugin_id, api_version, (value,), covered_through=covered_through)
+
+    def put_capital_changes_many(
+        self,
+        plugin_id: str,
+        api_version: int,
+        values: Iterable[CapitalChanges],
+        *,
+        covered_through: date,
+    ) -> None:
         stored_at = _now_iso()
+        covered_iso = covered_through.isoformat()
+        params = [
+            (
+                plugin_id,
+                api_version,
+                value.security.market,
+                value.security.code,
+                covered_iso,
+                canonical_json(value),
+                stored_at,
+            )
+            for value in values
+        ]
+        if not params:
+            return
         with self._lock:
             conn = self._require_conn()
-            conn.execute(
-                """
-                INSERT INTO capital_changes (plugin_id, api_version, market, code, covered_through, data, stored_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(plugin_id, api_version, market, code)
-                DO UPDATE SET
-                    covered_through=excluded.covered_through,
-                    data=excluded.data,
-                    stored_at=excluded.stored_at
-                """,
-                (
-                    plugin_id,
-                    api_version,
-                    value.security.market,
-                    value.security.code,
-                    covered_through.isoformat(),
-                    payload,
-                    stored_at,
-                ),
-            )
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                conn.executemany(
+                    """
+                    INSERT INTO capital_changes (plugin_id, api_version, market, code, covered_through, data, stored_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(plugin_id, api_version, market, code)
+                    DO UPDATE SET
+                        covered_through=excluded.covered_through,
+                        data=excluded.data,
+                        stored_at=excluded.stored_at
+                    """,
+                    params,
+                )
+                conn.execute("COMMIT")
+            except BaseException:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                raise
 
     def get_historical_trades(
         self,

@@ -29,7 +29,7 @@ class Feed:
         self.wake = Event()
         self.base = _make_market_capability(self.clock, price=Decimal("10.00"))
         self.reader = Mock(spec=MarketCapability, wraps=self.base)
-        self.reader.quote.side_effect = self.quote
+        self.reader.quotes.side_effect = self.quotes
         self.sequence: int | None = None
         self.source_time: datetime | None = None
         self.demand = [MarketDemand(STOCK, self.clock.now())]
@@ -39,10 +39,23 @@ class Feed:
         )
         settings.set_single_selection("market", "demo")
 
-    def quote(self, *args: Any, **kwargs: Any) -> Quote:
-        quote = self.base.quote(*args, **kwargs)
-        stamp = replace(quote.stamp, source_time=self.source_time, sequence=self.sequence)
-        return replace(quote, book_stamp=stamp)
+    def quotes(
+        self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...], stop: Any = None
+    ) -> dict[Security, Any]:
+        raw = self.base.quotes(securities, deadline, fields=fields, stop=stop)
+        out: dict[Security, Any] = {}
+        for security, quote in raw.items():
+            if not isinstance(quote, Quote):
+                out[security] = quote
+                continue
+            stamp = replace(quote.stamp, source_time=self.source_time, sequence=self.sequence)
+            out[security] = replace(quote, book_stamp=stamp if "book" in fields else None)
+        return out
+
+    def quote(self, security: Security, deadline: datetime) -> Quote:
+        entry = self.quotes((security,), deadline, fields=("book", "upper_limit", "lower_limit"))[security]
+        assert isinstance(entry, Quote)
+        return entry
 
     @contextmanager
     def open(self) -> Generator[None]:
@@ -105,8 +118,7 @@ def test_pending_orders_share_one_collection_with_formula_and_valuation_and_stop
         feed.demand.clear()
         feed.clock.at += timedelta(seconds=8)
         assert feed.tick() == update
-        assert feed.reader.quote.call_count == len(feed.events) == 1
-        feed.reader.quote_many.assert_not_called()
+        assert feed.reader.quotes.call_count == len(feed.events) == 1
 
 
 def test_repeated_collections_and_reopen_share_identity_until_a_proven_update(tmp_path: Path) -> None:
@@ -114,7 +126,7 @@ def test_repeated_collections_and_reopen_share_identity_until_a_proven_update(tm
     feed.demand.append(MarketDemand(STOCK, feed.clock.now() - timedelta(seconds=2)))
     with feed.open():
         one, two, three = feed.tick(), feed.tick(), feed.tick()
-        assert feed.reader.quote.call_count == 3
+        assert feed.reader.quotes.call_count == 3
         assert [row["status"] for row in (one, two, three)] == ["new", "duplicate", "duplicate"]
         assert one["update_id"] == two["update_id"] == three["update_id"]
         assert one["stamp"]["received_at"] != three["stamp"]["received_at"]
@@ -170,16 +182,16 @@ def test_rejects_invalid_books_and_preserves_watermarks_across_outages(tmp_path:
         assert feed.tick()["status"] == "unavailable"
         feed.source_time = None
         quote = feed.quote(STOCK, feed.clock.now() + timedelta(seconds=5))
-        feed.reader.quote.side_effect = None
-        feed.reader.quote.return_value = replace(quote, bids=(), asks=())
+        feed.reader.quotes.side_effect = None
+        feed.reader.quotes.return_value = {STOCK: replace(quote, bids=(), asks=())}
         assert feed.tick()["problem"]["code"] == "missing_input"
-        feed.reader.quote.return_value = replace(
-            quote, book_stamp=replace(quote.stamp, trading_date=date(2026, 11, 19))
-        )
+        feed.reader.quotes.return_value = {
+            STOCK: replace(quote, book_stamp=replace(quote.stamp, trading_date=date(2026, 11, 19)))
+        }
         assert feed.tick()["status"] == "unavailable"
-        feed.reader.quote.side_effect = OSError("upstream")
+        feed.reader.quotes.side_effect = OSError("upstream")
         assert feed.tick()["problem"]["code"] == "read_failed"
-        feed.reader.quote.side_effect = feed.quote
+        feed.reader.quotes.side_effect = feed.quotes
         feed.sequence = 100
         assert feed.tick()["update_id"] == latest["update_id"]
         feed.sequence = 101
@@ -213,10 +225,10 @@ def test_late_older_collection_cannot_replace_the_current_book(tmp_path: Path) -
         feed.tick()
         late = feed.quote(STOCK, feed.clock.now() + timedelta(seconds=5))
         current = feed.tick()
-        feed.reader.quote.side_effect = None
-        feed.reader.quote.return_value = replace(late, asks=(replace(late.asks[0], shares=Decimal(800)),))
+        feed.reader.quotes.side_effect = None
+        feed.reader.quotes.return_value = {STOCK: replace(late, asks=(replace(late.asks[0], shares=Decimal(800)),))}
         assert feed.tick()["status"] == "unavailable"
-        feed.reader.quote.side_effect = feed.quote
+        feed.reader.quotes.side_effect = feed.quotes
         assert feed.tick()["update_id"] == current["update_id"]
 
 
@@ -261,7 +273,7 @@ def test_each_auction_is_final_once_even_if_missing_or_reopened(tmp_path: Path) 
         feed.reader.auction.return_value = AuctionResult(STOCK, stamp, "close", Decimal("10.05"), 2500)
         assert feed.tick()["status"] == "duplicate"
         assert feed.reader.auction.call_count == 2
-        feed.reader.quote.assert_not_called()
+        feed.reader.quotes.assert_not_called()
 
 
 def test_reopening_after_auction_does_not_read_or_replay_missed_final(tmp_path: Path) -> None:

@@ -289,14 +289,14 @@ def test_reauthorizing_during_planning_cannot_restore_old_round(
         unit = s.setup_unit("许可重验", 6000)
         wid, rev = s.graph({"s": source("auction_long"), "buy": trade(unit)}, [("s", "buy")])
         started, resume = Event(), Event()
-        original_quote = s.market_capability.quote
+        original_quotes = s.market_capability.quotes
 
-        def delayed_quote(security: Any, deadline: datetime, *, stop: Any = None) -> Any:
+        def delayed_quotes(securities: Any, deadline: datetime, *, fields: tuple[str, ...], stop: Any = None) -> Any:
             started.set()
             assert resume.wait(10)
-            return original_quote(security, deadline, stop=stop)
+            return original_quotes(securities, deadline, fields=fields, stop=stop)
 
-        monkeypatch.setattr(s.market_capability, "quote", delayed_quote)
+        monkeypatch.setattr(s.market_capability, "quotes", delayed_quotes)
         rid = s.run(wid, rev, wait=False)
         try:
             assert started.wait(8)
@@ -304,7 +304,7 @@ def test_reauthorizing_during_planning_cannot_restore_old_round(
             s.call("PUT", auth, {"environment": "live", "authorized": False})
             s.call("PUT", auth, {"environment": "live", "authorized": True})
         finally:
-            monkeypatch.setattr(s.market_capability, "quote", original_quote)
+            monkeypatch.setattr(s.market_capability, "quotes", original_quotes)
             resume.set()
         s.wait_run(rid)
         result = next(r for r in s.call("GET", f"runs/{rid}/results")["items"] if r["node_id"] == "buy")
@@ -361,7 +361,7 @@ def test_entry_control_races_fixed_plan_confirmation(
             attribute = "send"
         else:
             boundary = s.market_capability
-            attribute = "quote"
+            attribute = "quotes"
         original = getattr(boundary, attribute)
 
         def delayed(*args: Any, **kwargs: Any) -> Any:

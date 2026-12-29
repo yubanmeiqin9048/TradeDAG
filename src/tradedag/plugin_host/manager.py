@@ -661,10 +661,7 @@ class ManagedMarketReader(MarketCapability):
             lambda signal: self._capability.closing_limits(security, days, sessions, as_of, deadline, stop=signal),
         )
 
-    def quote(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Quote:
-        return self._run(stop, lambda signal: self._capability.quote(security, deadline, stop=signal))
-
-    def quote_many(
+    def quotes(
         self,
         securities: tuple[Security, ...],
         deadline: datetime,
@@ -674,23 +671,10 @@ class ManagedMarketReader(MarketCapability):
     ) -> dict[Security, Quote | Problem]:
         return self._run(
             stop,
-            lambda signal: self._capability.quote_many(securities, deadline, fields=fields, stop=signal),
+            lambda signal: self._capability.quotes(securities, deadline, fields=fields, stop=signal),
         )
 
     def facts(
-        self,
-        security: Security,
-        deadline: datetime,
-        *,
-        financial: bool = False,
-        stop: StopSignal | None = None,
-    ) -> SecurityFacts:
-        return self._run(
-            stop,
-            lambda signal: self._capability.facts(security, deadline, financial=financial, stop=signal),
-        )
-
-    def facts_many(
         self,
         securities: tuple[Security, ...],
         deadline: datetime,
@@ -700,37 +684,24 @@ class ManagedMarketReader(MarketCapability):
     ) -> dict[Security, SecurityFacts | Problem]:
         return self._run(
             stop,
-            lambda signal: self._capability.facts_many(securities, deadline, fields=fields, stop=signal),
+            lambda signal: self._capability.facts(securities, deadline, fields=fields, stop=signal),
         )
 
-    def history(
+    def histories(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         spec: InputSpec,
         as_of: datetime,
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> History:
+    ) -> dict[Security, History | Problem]:
         return self._run(
             stop,
-            lambda signal: self._capability.history(security, spec, as_of, deadline, stop=signal),
+            lambda signal: self._capability.histories(securities, spec, as_of, deadline, stop=signal),
         )
 
     def intraday_bars(
-        self,
-        security: Security,
-        trading_date: date,
-        deadline: datetime,
-        *,
-        stop: StopSignal | None = None,
-    ) -> HistoricalIntraday:
-        return self._run(
-            stop,
-            lambda signal: self._capability.intraday_bars(security, trading_date, deadline, stop=signal),
-        )
-
-    def intraday_bars_many(
         self,
         securities: tuple[Security, ...],
         trading_date: date,
@@ -740,33 +711,33 @@ class ManagedMarketReader(MarketCapability):
     ) -> dict[Security, HistoricalIntraday | Problem]:
         return self._run(
             stop,
-            lambda signal: self._capability.intraday_bars_many(securities, trading_date, deadline, stop=signal),
+            lambda signal: self._capability.intraday_bars(securities, trading_date, deadline, stop=signal),
         )
 
     def daily_bars_range(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         start_date: date,
         end_date: date,
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> HistoricalDailyBars:
+    ) -> dict[Security, HistoricalDailyBars | Problem]:
         return self._run(
             stop,
-            lambda signal: self._capability.daily_bars_range(security, start_date, end_date, deadline, stop=signal),
+            lambda signal: self._capability.daily_bars_range(securities, start_date, end_date, deadline, stop=signal),
         )
 
     def capital_changes(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> CapitalChanges:
+    ) -> dict[Security, CapitalChanges | Problem]:
         return self._run(
             stop,
-            lambda signal: self._capability.capital_changes(security, deadline, stop=signal),
+            lambda signal: self._capability.capital_changes(securities, deadline, stop=signal),
         )
 
     def historical_trades(

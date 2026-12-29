@@ -20,7 +20,9 @@ DEFAULT_EVENT_DAYS_CAPACITY = 256
 
 CAPITAL_FIELDS = frozenset({"circulating_shares", "total_shares"})
 FINANCE_FIELDS = CAPITAL_FIELDS | {"listing_date"}
-DIRECTORY_FIELDS = frozenset({"name", "industry", "blocks", "ordinary_a_share", "exchange_traded_etf", "t_plus_zero"})
+DIRECTORY_FIELDS = frozenset(
+    {"name", "industry", "blocks", "ordinary_a_share", "exchange_traded_etf", "t_plus_zero", "st"}
+)
 
 _CORE_QUOTE_FIELDS = frozenset(
     {
@@ -333,8 +335,11 @@ class _FactsSlot:
     ordinary_a_share: bool | None = None
     exchange_traded_etf: bool | None = None
     t_plus_zero: bool | None = None
+    st: bool | None = None
     industry: str | None = None
     blocks: frozenset[str] | None = None
+    suspended: bool | None = None
+    suspended_stamp: Stamp | None = None
     finance_day: date | None = None
     finance_stamp: Stamp | None = None
     finance_fields: frozenset[str] = frozenset()
@@ -360,6 +365,7 @@ def _merge_directory(prev: _FactsSlot, facts: SecurityFacts, day: date, fields: 
         if facts.exchange_traded_etf is not None
         else directory.exchange_traded_etf,
         t_plus_zero=facts.t_plus_zero if facts.t_plus_zero is not None else directory.t_plus_zero,
+        st=facts.st if "st" in fields and facts.st is not None else directory.st,
     )
 
 
@@ -798,6 +804,8 @@ class MarketCache:
             return replace(
                 directory,
                 live=facts,
+                suspended=facts.suspended if facts.suspended is not None else prev.suspended,
+                suspended_stamp=facts.stamp if facts.suspended is not None else prev.suspended_stamp,
                 last_assembled=None,
                 finance_day=fin_day,
                 finance_stamp=fin_stamp,
@@ -822,7 +830,14 @@ class MarketCache:
             for field in requested_fields & DIRECTORY_FIELDS
             if slot is None or slot.directory_day != day or getattr(slot, field) is None
         }
-        missing.update(requested_fields - DIRECTORY_FIELDS - FINANCE_FIELDS)
+        if "suspended" in requested_fields and (
+            slot is None
+            or slot.suspended is None
+            or slot.suspended_stamp is None
+            or not fresh(self._clock, slot.suspended_stamp)
+        ):
+            missing.add("suspended")
+        missing.update(requested_fields - DIRECTORY_FIELDS - FINANCE_FIELDS - {"suspended"})
         req_fin = requested_fields & FINANCE_FIELDS
         if req_fin:
             if slot is None or slot.finance_day != day or slot.finance_stamp is None:
@@ -834,7 +849,10 @@ class MarketCache:
         assert slot is not None
         if slot.last_assembled is not None:
             cached_fields, cached_obj = slot.last_assembled
-            if requested_fields <= cached_fields and cached_obj.stamp.trading_date == day:
+            susp_stale = cached_obj.suspended is not None and (
+                slot.suspended_stamp is None or not fresh(self._clock, slot.suspended_stamp)
+            )
+            if not susp_stale and requested_fields <= cached_fields and cached_obj.stamp.trading_date == day:
                 return cached_obj, frozenset()
         return self._assemble_batch_facts(_identity(security), slot, day), frozenset()
 
@@ -875,9 +893,21 @@ class MarketCache:
                 if "listing_date" in got_fin:
                     listing = fetched.listing_date
 
+            suspended = prev.suspended
+            suspended_stamp = prev.suspended_stamp
+            if "suspended" in fetched_fields:
+                if fresh(self._clock, fetched.stamp):
+                    suspended = fetched.suspended
+                    suspended_stamp = fetched.stamp
+                else:
+                    suspended = None
+                    suspended_stamp = None
+
             next_slot = replace(
                 directory,
                 live=prev.live,
+                suspended=suspended,
+                suspended_stamp=suspended_stamp,
                 finance_day=fin_day,
                 finance_stamp=fin_stamp,
                 finance_fields=fin_fields,
@@ -887,6 +917,8 @@ class MarketCache:
             )
             assembled = self._assemble_batch_facts(ident, next_slot, day, fallback_stamp=fetched.stamp)
             covered = fin_fields | {field for field in DIRECTORY_FIELDS if getattr(directory, field) is not None}
+            if suspended is not None and suspended_stamp is not None and fresh(self._clock, suspended_stamp):
+                covered = covered | {"suspended"}
             merged_result.append(assembled)
             return replace(next_slot, last_assembled=(covered | requested_fields, assembled))
 
@@ -903,9 +935,11 @@ class MarketCache:
     ) -> SecurityFacts:
         dir_ok = slot.directory_day == day
         fin_ok = slot.finance_day == day
+        susp_ok = slot.suspended_stamp is not None and fresh(self._clock, slot.suspended_stamp)
         stamp = (
             (slot.directory_stamp if dir_ok and slot.directory_stamp is not None else None)
             or (slot.finance_stamp if fin_ok and slot.finance_stamp is not None else None)
+            or (slot.suspended_stamp if susp_ok else None)
             or fallback_stamp
         )
         assert stamp is not None
@@ -913,8 +947,8 @@ class MarketCache:
             security=Security(ident.market, ident.code, slot.name if dir_ok else None),
             stamp=stamp,
             ordinary_a_share=slot.ordinary_a_share if dir_ok else None,
-            st=None,
-            suspended=None,
+            st=slot.st if dir_ok else None,
+            suspended=slot.suspended if susp_ok else None,
             circulating_shares=slot.circulating_shares if fin_ok else None,
             total_shares=slot.total_shares if fin_ok else None,
             finance_stamp=slot.finance_stamp if fin_ok else None,

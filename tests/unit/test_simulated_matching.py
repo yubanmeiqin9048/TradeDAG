@@ -26,63 +26,90 @@ class MatchingMarketCapability(OfflineMarketCapability):
         super().__init__(scene.clock)
         self._scene = scene
 
-    def quote(self, security: Security, deadline: datetime, *, stop: Any = None) -> Quote:
+    def quotes(
+        self,
+        securities: tuple[Security, ...],
+        deadline: datetime,
+        *,
+        fields: tuple[str, ...],
+        stop: Any = None,
+    ) -> dict[Security, Quote | Any]:
+        del stop
         scene_ref = self._scene
-        scene_ref.quote_calls += 1
-        if scene_ref.quote_override is not None:
-            return scene_ref.quote_override(security, deadline)
-        now = scene_ref.clock.now()
-        day = now.astimezone(BEIJING).date()
-        stamp = Stamp(
-            uuid4().hex,
-            now,
-            scene_ref.source_time.get(security),
-            day,
-            "offline_market",
-            sequence=scene_ref.sequence.get(security),
-        )
-        last = scene_ref.last_price.get(security, Decimal("10.00"))
-        vol = scene_ref.volume_shares.get(security, Decimal(100000))
-        return Quote(
-            security=security,
-            stamp=stamp,
-            last=last,
-            open=Decimal("10.00"),
-            previous_close=Decimal("10.00"),
-            change_pct=(last / Decimal("10.00") - 1) * 100,
-            upper_limit=scene_ref.upper_limit.get(security, Decimal("11.00")),
-            lower_limit=scene_ref.lower_limit.get(security, Decimal("9.00")),
-            bids=scene_ref.bids.get(security, (BookLevel(1, Decimal("9.99"), Decimal(1000)),)),
-            asks=scene_ref.asks.get(security, (BookLevel(1, Decimal("10.05"), Decimal(1000)),)),
-            book_stamp=stamp,
-            high=max(last, Decimal("10.00")),
-            volume_shares=vol,
-            amount=last * vol,
-            low=min(last, Decimal("10.00")),
-            problems=(),
-            iopv=self.iopv.get(security),
-        )
+        want_book = "book" in fields
+        out: dict[Security, Quote | Any] = {}
+        for security in securities:
+            scene_ref.quote_calls += 1
+            if scene_ref.quote_override is not None:
+                out[security] = scene_ref.quote_override(security, deadline)
+                continue
+            now = scene_ref.clock.now()
+            day = now.astimezone(BEIJING).date()
+            stamp = Stamp(
+                uuid4().hex,
+                now,
+                scene_ref.source_time.get(security),
+                day,
+                "offline_market",
+                sequence=scene_ref.sequence.get(security),
+            )
+            last = scene_ref.last_price.get(security, Decimal("10.00"))
+            vol = scene_ref.volume_shares.get(security, Decimal(100000))
+            out[security] = Quote(
+                security=security,
+                stamp=stamp,
+                last=last,
+                open=Decimal("10.00"),
+                previous_close=Decimal("10.00"),
+                change_pct=(last / Decimal("10.00") - 1) * 100,
+                upper_limit=scene_ref.upper_limit.get(security, Decimal("11.00")),
+                lower_limit=scene_ref.lower_limit.get(security, Decimal("9.00")),
+                bids=scene_ref.bids.get(security, (BookLevel(1, Decimal("9.99"), Decimal(1000)),)) if want_book else (),
+                asks=scene_ref.asks.get(security, (BookLevel(1, Decimal("10.05"), Decimal(1000)),))
+                if want_book
+                else (),
+                book_stamp=stamp if want_book else None,
+                high=max(last, Decimal("10.00")),
+                volume_shares=vol,
+                amount=last * vol,
+                low=min(last, Decimal("10.00")),
+                problems=(),
+                iopv=self.iopv.get(security),
+            )
+        return out
 
     def facts(
-        self, security: Security, deadline: datetime, *, financial: bool = False, stop: Any = None
-    ) -> SecurityFacts:
+        self,
+        securities: tuple[Security, ...],
+        deadline: datetime,
+        *,
+        fields: tuple[str, ...],
+        stop: Any = None,
+    ) -> dict[Security, SecurityFacts | Any]:
+        del deadline, stop
         scene_ref = self._scene
-        now = scene_ref.clock.now()
-        stamp = Stamp(uuid4().hex, now, None, now.astimezone(BEIJING).date(), "offline_market")
-        etf = is_etf_security(security)
-        stock = is_ordinary_stock(security)
-        return SecurityFacts(
-            security=replace(security, name="场内ETF" if etf else "平安银行"),
-            stamp=stamp,
-            ordinary_a_share=stock,
-            st=False,
-            suspended=scene_ref.suspended.get(security, False),
-            circulating_shares=Decimal(1_000_000) if financial and stock else None,
-            total_shares=Decimal(2_000_000) if financial and stock else None,
-            finance_stamp=stamp if financial and stock else None,
-            exchange_traded_etf=etf,
-            t_plus_zero=self.t_plus_zero.get(security, False if stock else None),
-        )
+        financial = bool(set(fields) & {"circulating_shares", "total_shares"})
+        want_st = "st" in fields
+        want_suspended = "suspended" in fields
+        out: dict[Security, SecurityFacts | Any] = {}
+        for security in securities:
+            now = scene_ref.clock.now()
+            stamp = Stamp(uuid4().hex, now, None, now.astimezone(BEIJING).date(), "offline_market")
+            etf = is_etf_security(security)
+            stock = is_ordinary_stock(security)
+            out[security] = SecurityFacts(
+                security=replace(security, name="场内ETF" if etf else "平安银行"),
+                stamp=stamp,
+                ordinary_a_share=stock,
+                st=False if want_st else None,
+                suspended=scene_ref.suspended.get(security, False) if want_suspended else None,
+                circulating_shares=Decimal(1_000_000) if financial and stock else None,
+                total_shares=Decimal(2_000_000) if financial and stock else None,
+                finance_stamp=stamp if financial and stock else None,
+                exchange_traded_etf=etf,
+                t_plus_zero=self.t_plus_zero.get(security, False if stock else None),
+            )
+        return out
 
 
 class MatchingScene(Scene):

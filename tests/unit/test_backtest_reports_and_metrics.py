@@ -139,60 +139,7 @@ class _BacktestMarketDouble(MarketCapability):
         now = self.clock.now()
         return Stamp(uuid4().hex, now, now, now.date(), "mem_market")
 
-    def quote(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Quote:
-        del deadline, stop
-        tick = Decimal("0.001") if is_etf_security(security) else Decimal("0.01")
-        px = Decimal("3.500") if is_etf_security(security) else Decimal("10.00")
-        return Quote(
-            security=security,
-            stamp=self._stamp(),
-            last=px,
-            open=px,
-            previous_close=px,
-            change_pct=Decimal(0),
-            upper_limit=px + Decimal(10) * tick,
-            lower_limit=px - Decimal(10) * tick,
-            bids=(),
-            asks=(),
-            book_stamp=None,
-            high=px,
-            volume_shares=Decimal(10000),
-            amount=px * Decimal(10000),
-            low=px,
-            problems=(),
-        )
-
-    def facts(
-        self,
-        security: Security,
-        deadline: datetime,
-        *,
-        financial: bool = False,
-        stop: StopSignal | None = None,
-    ) -> SecurityFacts:
-        del deadline, financial, stop
-        ident = self._ident(security)
-        if ident in self.static_by_sec:
-            return replace(self.static_by_sec[ident], stamp=self._stamp())
-        etf = is_etf_security(security)
-        ordinary = is_ordinary_stock(security)
-        return SecurityFacts(
-            security=Security(security.market, security.code, security.name or f"测试{security.code}"),
-            stamp=self._stamp(),
-            ordinary_a_share=ordinary,
-            st=False,
-            suspended=False,
-            circulating_shares=Decimal(100_000_000) if ordinary else None,
-            total_shares=Decimal(120_000_000) if ordinary else None,
-            finance_stamp=self._stamp(),
-            listing_date=date(2015, 1, 5),
-            industry="白酒" if ordinary else None,
-            exchange_traded_etf=etf,
-            t_plus_zero=False,
-            blocks=frozenset({"沪深300"}),
-        )
-
-    def quote_many(
+    def quotes(
         self,
         securities: tuple[Security, ...],
         deadline: datetime,
@@ -200,10 +147,33 @@ class _BacktestMarketDouble(MarketCapability):
         fields: tuple[str, ...],
         stop: StopSignal | None = None,
     ) -> dict[Security, Quote | Problem]:
-        del fields
-        return {self._ident(sec): self.quote(self._ident(sec), deadline, stop=stop) for sec in securities}
+        del deadline, fields, stop
+        out: dict[Security, Quote | Problem] = {}
+        for sec in securities:
+            ident = self._ident(sec)
+            tick = Decimal("0.001") if is_etf_security(ident) else Decimal("0.01")
+            px = Decimal("3.500") if is_etf_security(ident) else Decimal("10.00")
+            out[ident] = Quote(
+                security=ident,
+                stamp=self._stamp(),
+                last=px,
+                open=px,
+                previous_close=px,
+                change_pct=Decimal(0),
+                upper_limit=px + Decimal(10) * tick,
+                lower_limit=px - Decimal(10) * tick,
+                bids=(),
+                asks=(),
+                book_stamp=None,
+                high=px,
+                volume_shares=Decimal(10000),
+                amount=px * Decimal(10000),
+                low=px,
+                problems=(),
+            )
+        return out
 
-    def facts_many(
+    def facts(
         self,
         securities: tuple[Security, ...],
         deadline: datetime,
@@ -211,29 +181,52 @@ class _BacktestMarketDouble(MarketCapability):
         fields: tuple[str, ...],
         stop: StopSignal | None = None,
     ) -> dict[Security, SecurityFacts | Problem]:
-        del fields
-        return {self._ident(sec): self.facts(self._ident(sec), deadline, stop=stop) for sec in securities}
+        del deadline, fields, stop
+        out: dict[Security, SecurityFacts | Problem] = {}
+        for sec in securities:
+            ident = self._ident(sec)
+            if ident in self.static_by_sec:
+                out[ident] = replace(self.static_by_sec[ident], stamp=self._stamp())
+                continue
+            etf = is_etf_security(ident)
+            ordinary = is_ordinary_stock(ident)
+            out[ident] = SecurityFacts(
+                security=Security(ident.market, ident.code, sec.name or f"测试{ident.code}"),
+                stamp=self._stamp(),
+                ordinary_a_share=ordinary,
+                st=False,
+                suspended=False,
+                circulating_shares=Decimal(100_000_000) if ordinary else None,
+                total_shares=Decimal(120_000_000) if ordinary else None,
+                finance_stamp=self._stamp(),
+                listing_date=date(2015, 1, 5),
+                industry="白酒" if ordinary else None,
+                exchange_traded_etf=etf,
+                t_plus_zero=False,
+                blocks=frozenset({"沪深300"}),
+            )
+        return out
 
-    def history(
+    def histories(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         spec: InputSpec,
         as_of: datetime,
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> History:
+    ) -> dict[Security, History | Problem]:
         del as_of, deadline, stop
-        return History(security=security, spec=spec, stamp=self._stamp(), bars=())
+        return {sec: History(security=sec, spec=spec, stamp=self._stamp(), bars=()) for sec in securities}
 
     def intraday_bars(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         trading_date: date,
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> HistoricalIntraday:
+    ) -> dict[Security, HistoricalIntraday | Problem]:
         del deadline
         enter_ev = self.day_enter_events.get(trading_date)
         if enter_ev is not None:
@@ -245,68 +238,79 @@ class _BacktestMarketDouble(MarketCapability):
                 if stop is not None and stop.is_set():
                     break
                 gate_ev.wait(timeout=0.02)
-        ident = self._ident(security)
-        configured = self.intraday_by_key.get((ident, trading_date))
-        if configured is not None:
-            return configured
-        base = Decimal("3.500") if is_etf_security(ident) else Decimal("10.00")
-        return HistoricalIntraday(
-            security=ident,
-            trading_date=trading_date,
-            stamp=self._stamp(),
-            series_kind="ohlc",
-            previous_close=base,
-            open_price=base,
-            bars=_make_uniform_minute_bars(trading_date, price=base),
-        )
+        out: dict[Security, HistoricalIntraday | Problem] = {}
+        for security in securities:
+            ident = self._ident(security)
+            configured = self.intraday_by_key.get((ident, trading_date))
+            if configured is not None:
+                out[ident] = configured
+                continue
+            base = Decimal("3.500") if is_etf_security(ident) else Decimal("10.00")
+            out[ident] = HistoricalIntraday(
+                security=ident,
+                trading_date=trading_date,
+                stamp=self._stamp(),
+                series_kind="ohlc",
+                previous_close=base,
+                open_price=base,
+                bars=_make_uniform_minute_bars(trading_date, price=base),
+            )
+        return out
 
     def daily_bars_range(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         start_date: date,
         end_date: date,
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> HistoricalDailyBars:
+    ) -> dict[Security, HistoricalDailyBars | Problem]:
         del deadline, stop
-        ident = self._ident(security)
-        if ident in self.daily_by_sec:
-            bars = tuple(b for b in self.daily_by_sec[ident] if start_date <= b.trading_date <= end_date)
-            return HistoricalDailyBars(ident, start_date, end_date, self._stamp(), bars)
-        base = (
-            Decimal("3500.00")
-            if is_index_security(ident)
-            else (Decimal("3.500") if is_etf_security(ident) else Decimal("10.00"))
-        )
-        generated: list[HistoricalDailyBar] = []
-        cursor = max(start_date, end_date - timedelta(days=260))
-        while cursor <= end_date:
-            if cursor.weekday() < 5:
-                generated.append(
-                    HistoricalDailyBar(
-                        trading_date=cursor,
-                        open=base,
-                        high=base,
-                        low=base,
-                        close=base,
-                        volume_shares=Decimal(100_000),
-                        amount=(base * Decimal(100_000)).quantize(Decimal("0.01")),
+        out: dict[Security, HistoricalDailyBars | Problem] = {}
+        for security in securities:
+            ident = self._ident(security)
+            if ident in self.daily_by_sec:
+                bars = tuple(b for b in self.daily_by_sec[ident] if start_date <= b.trading_date <= end_date)
+                out[ident] = HistoricalDailyBars(ident, start_date, end_date, self._stamp(), bars)
+                continue
+            base = (
+                Decimal("3500.00")
+                if is_index_security(ident)
+                else (Decimal("3.500") if is_etf_security(ident) else Decimal("10.00"))
+            )
+            generated: list[HistoricalDailyBar] = []
+            cursor = max(start_date, end_date - timedelta(days=260))
+            while cursor <= end_date:
+                if cursor.weekday() < 5:
+                    generated.append(
+                        HistoricalDailyBar(
+                            trading_date=cursor,
+                            open=base,
+                            high=base,
+                            low=base,
+                            close=base,
+                            volume_shares=Decimal(100_000),
+                            amount=(base * Decimal(100_000)).quantize(Decimal("0.01")),
+                        )
                     )
-                )
-            cursor += timedelta(days=1)
-        return HistoricalDailyBars(ident, start_date, end_date, self._stamp(), tuple(generated))
+                cursor += timedelta(days=1)
+            out[ident] = HistoricalDailyBars(ident, start_date, end_date, self._stamp(), tuple(generated))
+        return out
 
     def capital_changes(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> CapitalChanges:
+    ) -> dict[Security, CapitalChanges | Problem]:
         del deadline, stop
-        ident = self._ident(security)
-        return CapitalChanges(ident, self._stamp(), self.actions_by_sec.get(ident, ()))
+        out: dict[Security, CapitalChanges | Problem] = {}
+        for security in securities:
+            ident = self._ident(security)
+            out[ident] = CapitalChanges(ident, self._stamp(), self.actions_by_sec.get(ident, ()))
+        return out
 
     def historical_day_facts(
         self,

@@ -27,13 +27,7 @@ class _EtfFieldMarketCapability(OfflineMarketCapability):
         self.listing_dates: dict[Security, date | None] = {}
         self.quote_many_requests: list[tuple[tuple[Security, ...], tuple[str, ...]]] = []
 
-    def quote(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Quote:
-        base = super().quote(security, deadline, stop=stop)
-        last = self.last_prices.get(security, base.last)
-        problems = self.quote_problems.get(security, ())
-        return replace(base, last=last, problems=problems)
-
-    def quote_many(
+    def quotes(
         self,
         securities: tuple[Security, ...],
         deadline: datetime,
@@ -42,30 +36,18 @@ class _EtfFieldMarketCapability(OfflineMarketCapability):
         stop: StopSignal | None = None,
     ) -> dict[Security, Quote | Problem]:
         self.quote_many_requests.append((securities, fields))
-        return super().quote_many(securities, deadline, fields=fields, stop=stop)
+        raw = super().quotes(securities, deadline, fields=fields, stop=stop)
+        out: dict[Security, Quote | Problem] = {}
+        for security, entry in raw.items():
+            if not isinstance(entry, Quote):
+                out[security] = entry
+                continue
+            last = self.last_prices.get(security, entry.last)
+            problems = self.quote_problems.get(security, ())
+            out[security] = replace(entry, last=last, problems=problems)
+        return out
 
     def facts(
-        self,
-        security: Security,
-        deadline: datetime,
-        *,
-        financial: bool = False,
-        stop: StopSignal | None = None,
-    ) -> SecurityFacts:
-        base = super().facts(security, deadline, financial=financial, stop=stop)
-        if security in self.industries:
-            base = replace(base, industry=self.industries[security])
-        if security in self.blocks:
-            base = replace(base, blocks=self.blocks[security])
-        if security in self.listing_dates:
-            base = replace(
-                base,
-                listing_date=self.listing_dates[security],
-                finance_stamp=base.finance_stamp or self._stamp(),
-            )
-        return base
-
-    def facts_many(
         self,
         securities: tuple[Security, ...],
         deadline: datetime,
@@ -73,8 +55,24 @@ class _EtfFieldMarketCapability(OfflineMarketCapability):
         fields: tuple[str, ...],
         stop: StopSignal | None = None,
     ) -> dict[Security, SecurityFacts | Problem]:
-        financial = bool(set(fields) & {"circulating_shares", "total_shares", "listing_date"})
-        return {sec: self.facts(sec, deadline, financial=financial, stop=stop) for sec in securities}
+        raw = super().facts(securities, deadline, fields=fields, stop=stop)
+        out: dict[Security, SecurityFacts | Problem] = {}
+        for security, entry in raw.items():
+            if not isinstance(entry, SecurityFacts):
+                out[security] = entry
+                continue
+            if security in self.industries:
+                entry = replace(entry, industry=self.industries[security])
+            if security in self.blocks:
+                entry = replace(entry, blocks=self.blocks[security])
+            if security in self.listing_dates:
+                entry = replace(
+                    entry,
+                    listing_date=self.listing_dates[security],
+                    finance_stamp=entry.finance_stamp or self._stamp(),
+                )
+            out[security] = entry
+        return out
 
 
 class _EtfFieldScene(Scene):

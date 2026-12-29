@@ -98,6 +98,18 @@ class _PermitMarket(MarketData):
         del security, spec, as_of, deadline, refresh
         raise AssertionError("规划不应读取历史行情")
 
+    def history_many(
+        self,
+        securities: tuple[Security, ...],
+        spec: InputSpec,
+        as_of: datetime,
+        deadline: datetime,
+        *,
+        refresh: bool = False,
+    ) -> dict[Security, History | Problem]:
+        del securities, spec, as_of, deadline, refresh
+        raise AssertionError("规划不应读取历史行情")
+
     def held_days(self, bought: date, as_of: date) -> int:
         raise AssertionError("持有日数由账本负责")
 

@@ -145,22 +145,14 @@ class _FakeReader(MarketCapability):
         self.clock = clock
         self.calls: list[tuple[str, object]] = []
         self.closed = False
-        self.quote_fn: Callable[..., Quote] | None = None
-        self.quote_many_fn: Callable[..., dict[Security, Quote | Problem]] | None = None
-        self.facts_fn: Callable[..., SecurityFacts] | None = None
-        self.facts_many_fn: Callable[..., dict[Security, SecurityFacts | Problem]] | None = None
-        self.history_fn: Callable[..., History] | None = None
+        self.quotes_fn: Callable[..., dict[Security, Quote | Problem]] | None = None
+        self.facts_fn: Callable[..., dict[Security, SecurityFacts | Problem]] | None = None
+        self.histories_fn: Callable[..., dict[Security, History | Problem]] | None = None
 
     def close(self) -> None:
         self.closed = True
 
-    def quote(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Quote:
-        self.calls.append(("quote", security))
-        if self.quote_fn is not None:
-            return self.quote_fn(security, deadline, stop=stop)
-        return _quote(self.clock, security)
-
-    def quote_many(
+    def quotes(
         self,
         securities: tuple[Security, ...],
         deadline: datetime,
@@ -168,35 +160,23 @@ class _FakeReader(MarketCapability):
         fields: tuple[str, ...],
         stop: StopSignal | None = None,
     ) -> dict[Security, Quote | Problem]:
-        self.calls.append(("quote_many", (securities, fields)))
-        if self.quote_many_fn is not None:
-            return self.quote_many_fn(securities, deadline, fields=fields, stop=stop)
-        limits = "upper_limit" in fields
+        self.calls.append(("quotes", (securities, fields)))
+        if self.quotes_fn is not None:
+            return self.quotes_fn(securities, deadline, fields=fields, stop=stop)
+        want_book = "book" in fields
+        limits = "upper_limit" in fields or want_book
         return {
             sec: _quote(
                 self.clock,
                 sec,
                 upper_limit=Decimal("8.80") if limits else None,
                 lower_limit=Decimal("7.20") if limits else None,
-                with_book=False,
+                with_book=want_book,
             )
             for sec in securities
         }
 
     def facts(
-        self,
-        security: Security,
-        deadline: datetime,
-        *,
-        financial: bool = False,
-        stop: StopSignal | None = None,
-    ) -> SecurityFacts:
-        self.calls.append(("facts", (security, financial)))
-        if self.facts_fn is not None:
-            return self.facts_fn(security, deadline, financial=financial, stop=stop)
-        return _facts(self.clock, security, financial=financial)
-
-    def facts_many(
         self,
         securities: tuple[Security, ...],
         deadline: datetime,
@@ -204,9 +184,9 @@ class _FakeReader(MarketCapability):
         fields: tuple[str, ...],
         stop: StopSignal | None = None,
     ) -> dict[Security, SecurityFacts | Problem]:
-        self.calls.append(("facts_many", (securities, fields)))
-        if self.facts_many_fn is not None:
-            return self.facts_many_fn(securities, deadline, fields=fields, stop=stop)
+        self.calls.append(("facts", (securities, fields)))
+        if self.facts_fn is not None:
+            return self.facts_fn(securities, deadline, fields=fields, stop=stop)
         financial = bool(set(fields) & {"circulating_shares", "total_shares"})
         need_name = "name" in fields
         return {
@@ -215,60 +195,62 @@ class _FakeReader(MarketCapability):
                 sec,
                 name="普通股" if need_name else None,
                 ordinary=True if need_name else None,
-                st=None,
-                suspended=None,
+                st=False if "st" in fields else None,
+                suspended=False if "suspended" in fields else None,
                 financial=financial,
             )
             for sec in securities
         }
 
-    def history(
+    def histories(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         spec: InputSpec,
         as_of: datetime,
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> History:
-        self.calls.append(("history", (security, spec, as_of)))
-        if self.history_fn is not None:
-            return self.history_fn(security, spec, as_of, deadline, stop=stop)
+    ) -> dict[Security, History | Problem]:
+        self.calls.append(("histories", (securities, spec, as_of)))
+        if self.histories_fn is not None:
+            return self.histories_fn(securities, spec, as_of, deadline, stop=stop)
         bars = tuple(_bar(as_of - timedelta(days=n)) for n in range(spec.window, 0, -1))
-        return History(security, spec, _stamp(self.clock), bars)
+        return {sec: History(sec, spec, _stamp(self.clock), bars) for sec in securities}
 
     def intraday_bars(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         trading_date: date,
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> HistoricalIntraday:
+    ) -> dict[Security, HistoricalIntraday | Problem]:
         del deadline, stop
-        return HistoricalIntraday(security, trading_date, _stamp(self.clock), "ohlc", None, None, ())
+        return {
+            sec: HistoricalIntraday(sec, trading_date, _stamp(self.clock), "ohlc", None, None, ()) for sec in securities
+        }
 
     def daily_bars_range(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         start_date: date,
         end_date: date,
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> HistoricalDailyBars:
+    ) -> dict[Security, HistoricalDailyBars | Problem]:
         del deadline, stop
-        return HistoricalDailyBars(security, start_date, end_date, _stamp(self.clock), ())
+        return {sec: HistoricalDailyBars(sec, start_date, end_date, _stamp(self.clock), ()) for sec in securities}
 
     def capital_changes(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> CapitalChanges:
+    ) -> dict[Security, CapitalChanges | Problem]:
         del deadline, stop
-        return CapitalChanges(security, _stamp(self.clock), ())
+        return {sec: CapitalChanges(sec, _stamp(self.clock), ()) for sec in securities}
 
 
 def _formula_fixture(
@@ -306,7 +288,7 @@ def _formula_fixture(
     )
 
 
-@pytest.mark.parametrize("method", ["history", "quote_many", "facts_many"])
+@pytest.mark.parametrize("method", ["histories", "quotes", "facts"])
 def test_same_read_waits_with_independent_deadline_and_reuses_success(method: str) -> None:
     clock = _Clock()
     reader = _FakeReader(clock)
@@ -320,9 +302,9 @@ def test_same_read_waits_with_independent_deadline_and_reuses_success(method: st
         return original(*args, **kwargs)
 
     def request(deadline: datetime) -> Any:
-        if method == "history":
+        if method == "histories":
             return market.history(_STOCK, InputSpec("day", "none", False, 3), clock.now(), deadline)
-        if method == "quote_many":
+        if method == "quotes":
             quote = market.quote_many((_STOCK,), deadline, fields=("last",))[_STOCK]
             assert not isinstance(quote, Problem)
             return quote.stamp
@@ -351,7 +333,7 @@ def test_history_refresh_and_failures_do_not_poison_following_reads() -> None:
     market = MarketService(clock, reader)
     spec = InputSpec("day", "none", False, 5)
     with (
-        patch.object(reader, "history", side_effect=Rejected(Problem("read_failed", "离线失败"))),
+        patch.object(reader, "histories", side_effect=Rejected(Problem("read_failed", "离线失败"))),
         pytest.raises(Rejected),
     ):
         market.history(_STOCK, spec, clock.now(), _END)

@@ -5,7 +5,7 @@ from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
-from tradedag_sdk import BookLevel, Quote, Security, SecurityFacts
+from tradedag_sdk import BookLevel, Problem, Quote, Security, SecurityFacts
 from tradedag_sdk.market import StopSignal
 
 from tests.support.scenes import Clock, OfflineMarketCapability, Scene
@@ -20,36 +20,54 @@ class _SizingMarket(OfflineMarketCapability):
         self.suspended = suspended or set()
         self.prices = prices or {}
 
-    def quote(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Quote:
-        base = super().quote(security, deadline, stop=stop)
-        px = self.prices.get(security.code, Decimal(10))
-        asks = tuple(BookLevel(i, px, Decimal(10_000)) for i in range(1, 6))
-        bids = tuple(BookLevel(i, px, Decimal(10_000)) for i in range(1, 6))
-        return replace(
-            base,
-            last=px,
-            open=px,
-            previous_close=px,
-            change_pct=Decimal(0),
-            upper_limit=px * 2,
-            lower_limit=Decimal("0.01"),
-            asks=asks,
-            bids=bids,
-            amount=px * Decimal(100_000),
-        )
+    def quotes(
+        self,
+        securities: tuple[Security, ...],
+        deadline: datetime,
+        *,
+        fields: tuple[str, ...],
+        stop: StopSignal | None = None,
+    ) -> dict[Security, Quote | Problem]:
+        raw = super().quotes(securities, deadline, fields=fields, stop=stop)
+        want_book = "book" in fields
+        out: dict[Security, Quote | Problem] = {}
+        for security, entry in raw.items():
+            if not isinstance(entry, Quote):
+                out[security] = entry
+                continue
+            px = self.prices.get(security.code, Decimal(10))
+            levels = tuple(BookLevel(i, px, Decimal(10_000)) for i in range(1, 6)) if want_book else ()
+            out[security] = replace(
+                entry,
+                last=px,
+                open=px,
+                previous_close=px,
+                change_pct=Decimal(0),
+                upper_limit=px * 2,
+                lower_limit=Decimal("0.01"),
+                asks=levels,
+                bids=levels,
+                amount=px * Decimal(100_000),
+            )
+        return out
 
     def facts(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         deadline: datetime,
         *,
-        financial: bool = False,
+        fields: tuple[str, ...],
         stop: StopSignal | None = None,
-    ) -> SecurityFacts:
-        base = super().facts(security, deadline, financial=financial, stop=stop)
-        if security.code in self.suspended:
-            return replace(base, suspended=True)
-        return base
+    ) -> dict[Security, SecurityFacts | Problem]:
+        raw = super().facts(securities, deadline, fields=fields, stop=stop)
+        if "suspended" not in fields:
+            return raw
+        return {
+            security: replace(entry, suspended=True)
+            if isinstance(entry, SecurityFacts) and security.code in self.suspended
+            else entry
+            for security, entry in raw.items()
+        }
 
 
 class _HttpScene(Scene):

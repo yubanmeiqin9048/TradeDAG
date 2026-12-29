@@ -86,33 +86,7 @@ class OfflineMarketCapability(MarketCapability):
         now = self.clock.now()
         return Stamp(uuid4().hex, now, None, now.astimezone(BEIJING).date(), "offline_market")
 
-    def quote(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Quote:
-        del deadline, stop
-        self.calls.append(("quote", security))
-        last = Decimal(9 + int(security.code[-1]))
-        evidence = self._stamp()
-        book = self._stamp()
-        return Quote(
-            security=security,
-            stamp=evidence,
-            last=last,
-            open=Decimal(10),
-            previous_close=Decimal(10),
-            change_pct=(last / Decimal(10) - 1) * 100,
-            upper_limit=Decimal(11),
-            lower_limit=Decimal(9),
-            bids=(),
-            asks=(),
-            book_stamp=book,
-            high=last,
-            volume_shares=Decimal(100000),
-            amount=last * Decimal(100000),
-            low=last,
-            problems=(),
-            iopv=self.iopv.get(security),
-        )
-
-    def quote_many(
+    def quotes(
         self,
         securities: tuple[Security, ...],
         deadline: datetime,
@@ -120,37 +94,36 @@ class OfflineMarketCapability(MarketCapability):
         fields: tuple[str, ...],
         stop: StopSignal | None = None,
     ) -> dict[Security, Quote | Problem]:
-        del fields
-        return {sec: self.quote(sec, deadline, stop=stop) for sec in securities}
+        del deadline, stop
+        want_book = "book" in fields
+        out: dict[Security, Quote | Problem] = {}
+        for security in securities:
+            self.calls.append(("quotes", (security, fields)))
+            last = Decimal(9 + int(security.code[-1]))
+            evidence = self._stamp()
+            book = self._stamp() if want_book else None
+            out[security] = Quote(
+                security=security,
+                stamp=evidence,
+                last=last,
+                open=Decimal(10),
+                previous_close=Decimal(10),
+                change_pct=(last / Decimal(10) - 1) * 100,
+                upper_limit=Decimal(11),
+                lower_limit=Decimal(9),
+                bids=(),
+                asks=(),
+                book_stamp=book,
+                high=last,
+                volume_shares=Decimal(100000),
+                amount=last * Decimal(100000),
+                low=last,
+                problems=(),
+                iopv=self.iopv.get(security),
+            )
+        return out
 
     def facts(
-        self,
-        security: Security,
-        deadline: datetime,
-        *,
-        financial: bool = False,
-        stop: StopSignal | None = None,
-    ) -> SecurityFacts:
-        del deadline, stop
-        self.calls.append(("facts", (security, financial)))
-        evidence = self._stamp()
-        etf = is_etf_security(security)
-        stock = is_ordinary_stock(security)
-        t_plus_zero = self.t_plus_zero.get(security, False if stock else None)
-        return SecurityFacts(
-            security=replace(security, name="场内ETF" if etf else "普通股"),
-            stamp=evidence,
-            ordinary_a_share=stock,
-            st=False,
-            suspended=False,
-            circulating_shares=Decimal(1000000) if financial and stock else None,
-            total_shares=Decimal(2000000) if financial and stock else None,
-            finance_stamp=self._stamp() if financial and stock else None,
-            exchange_traded_etf=etf,
-            t_plus_zero=t_plus_zero,
-        )
-
-    def facts_many(
         self,
         securities: tuple[Security, ...],
         deadline: datetime,
@@ -158,69 +131,99 @@ class OfflineMarketCapability(MarketCapability):
         fields: tuple[str, ...],
         stop: StopSignal | None = None,
     ) -> dict[Security, SecurityFacts | Problem]:
+        del deadline, stop
         financial = bool(set(fields) & {"circulating_shares", "total_shares"})
-        return {sec: self.facts(sec, deadline, financial=financial, stop=stop) for sec in securities}
+        want_st = "st" in fields
+        want_suspended = "suspended" in fields
+        out: dict[Security, SecurityFacts | Problem] = {}
+        for security in securities:
+            self.calls.append(("facts", (security, fields)))
+            evidence = self._stamp()
+            etf = is_etf_security(security)
+            stock = is_ordinary_stock(security)
+            t_plus_zero = self.t_plus_zero.get(security, False if stock else None)
+            out[security] = SecurityFacts(
+                security=replace(security, name="场内ETF" if etf else "普通股"),
+                stamp=evidence,
+                ordinary_a_share=stock,
+                st=False if want_st else None,
+                suspended=False if want_suspended else None,
+                circulating_shares=Decimal(1000000) if financial and stock else None,
+                total_shares=Decimal(2000000) if financial and stock else None,
+                finance_stamp=self._stamp() if financial and stock else None,
+                exchange_traded_etf=etf,
+                t_plus_zero=t_plus_zero,
+            )
+        return out
 
-    def history(
+    def histories(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         spec: InputSpec,
         as_of: datetime,
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> History:
+    ) -> dict[Security, History | Problem]:
         del deadline, stop
-        self.calls.append(("history", (security, spec)))
-        last = Decimal(9 + int(security.code[-1]))
-        bars = tuple(
-            Bar(
-                start=(as_of - timedelta(days=offset)).replace(hour=9, minute=30),
-                end=(as_of - timedelta(days=offset)).replace(hour=15, minute=0),
-                complete=True,
-                open=last,
-                high=last,
-                low=last,
-                close=last,
-                volume_shares=Decimal(10000),
-                amount=last * Decimal(10000),
+        out: dict[Security, History | Problem] = {}
+        for security in securities:
+            self.calls.append(("histories", (security, spec)))
+            last = Decimal(9 + int(security.code[-1]))
+            bars = tuple(
+                Bar(
+                    start=(as_of - timedelta(days=offset)).replace(hour=9, minute=30),
+                    end=(as_of - timedelta(days=offset)).replace(hour=15, minute=0),
+                    complete=True,
+                    open=last,
+                    high=last,
+                    low=last,
+                    close=last,
+                    volume_shares=Decimal(10000),
+                    amount=last * Decimal(10000),
+                )
+                for offset in range(spec.window, 0, -1)
             )
-            for offset in range(spec.window, 0, -1)
-        )
-        return History(security=security, spec=spec, stamp=self._stamp(), bars=bars)
+            out[security] = History(security=security, spec=spec, stamp=self._stamp(), bars=bars)
+        return out
 
     def intraday_bars(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         trading_date: date,
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> HistoricalIntraday:
+    ) -> dict[Security, HistoricalIntraday | Problem]:
         del deadline, stop
-        return HistoricalIntraday(security, trading_date, self._stamp(), "ohlc", None, None, ())
+        return {
+            security: HistoricalIntraday(security, trading_date, self._stamp(), "ohlc", None, None, ())
+            for security in securities
+        }
 
     def daily_bars_range(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         start_date: date,
         end_date: date,
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> HistoricalDailyBars:
+    ) -> dict[Security, HistoricalDailyBars | Problem]:
         del deadline, stop
-        return HistoricalDailyBars(security, start_date, end_date, self._stamp(), ())
+        return {
+            security: HistoricalDailyBars(security, start_date, end_date, self._stamp(), ()) for security in securities
+        }
 
     def capital_changes(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> CapitalChanges:
+    ) -> dict[Security, CapitalChanges | Problem]:
         del deadline, stop
-        return CapitalChanges(security, self._stamp(), ())
+        return {security: CapitalChanges(security, self._stamp(), ()) for security in securities}
 
 
 class Scene:

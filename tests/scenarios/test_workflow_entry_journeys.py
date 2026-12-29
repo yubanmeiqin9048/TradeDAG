@@ -8,7 +8,7 @@ from time import monotonic, sleep
 from typing import Any
 
 import pytest
-from tradedag_sdk import History, Problem, Rejected
+from tradedag_sdk import Problem
 from tradedag_sdk.sources import SourceObservation
 
 from tests.support.scenes import Scene, source
@@ -919,11 +919,13 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path, monkeypatch:
     codes = [f"6000{i:02d}" for i in range(10)]
     scene.window.holdings = tuple(position_fact(code, "SH", "100", "100") for code in codes)
 
-    def short_history(security: Any, spec: Any, as_of: datetime, deadline: datetime, *, stop: Any = None) -> History:
+    def short_histories(
+        securities: tuple[Any, ...], spec: Any, as_of: datetime, deadline: datetime, *, stop: Any = None
+    ) -> dict[Any, Any]:
         del spec, as_of, deadline, stop
-        raise Rejected(Problem("history_short", "历史 K 线不足 60 根", subject=security))
+        return {security: Problem("history_short", "历史 K 线不足 60 根", subject=security) for security in securities}
 
-    monkeypatch.setattr(scene.market_capability, "history", short_history)
+    monkeypatch.setattr(scene.market_capability, "histories", short_histories)
 
     with scene.open() as s:
         s.call(
@@ -1323,14 +1325,18 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(
         position_fact("000001", "SZ", "100", "100"),
         position_fact("600000", "SH", "100", "100"),
     )
-    orig_history = scene.market_capability.history
+    orig_histories = scene.market_capability.histories
 
-    def partial_history(security: Any, spec: Any, as_of: datetime, deadline: datetime, *, stop: Any = None) -> History:
-        if security.code == "600003":
-            raise Rejected(Problem("history_short", "历史 K 线不足", subject=security))
-        return orig_history(security, spec, as_of, deadline, stop=stop)
+    def partial_histories(
+        securities: Any, spec: Any, as_of: datetime, deadline: datetime, *, stop: Any = None
+    ) -> dict[Any, Any]:
+        out = orig_histories(securities, spec, as_of, deadline, stop=stop)
+        for security in securities:
+            if security.code == "600003":
+                out[security] = Problem("history_short", "历史 K 线不足", subject=security)
+        return out
 
-    monkeypatch.setattr(scene.market_capability, "history", partial_history)
+    monkeypatch.setattr(scene.market_capability, "histories", partial_histories)
 
     with scene.open() as s:
         s.call(
@@ -1607,16 +1613,18 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
     scene = Scene(tmp_path / "live")
     scene.auction_codes = ["000001", "000002", "000003", "000004", "000005"]
     fail_all_history = {"enabled": False}
-    orig_history = scene.market_capability.history
+    orig_histories = scene.market_capability.histories
 
-    def controllable_history(
-        security: Any, spec: Any, as_of: datetime, deadline: datetime, *, stop: Any = None
-    ) -> History:
+    def controllable_histories(
+        securities: Any, spec: Any, as_of: datetime, deadline: datetime, *, stop: Any = None
+    ) -> dict[Any, Any]:
         if fail_all_history["enabled"]:
-            raise Rejected(Problem("history_short", "全员缺少历史 K 线", subject=security))
-        return orig_history(security, spec, as_of, deadline, stop=stop)
+            return {
+                security: Problem("history_short", "全员缺少历史 K 线", subject=security) for security in securities
+            }
+        return orig_histories(securities, spec, as_of, deadline, stop=stop)
 
-    monkeypatch.setattr(scene.market_capability, "history", controllable_history)
+    monkeypatch.setattr(scene.market_capability, "histories", controllable_histories)
 
     with scene.open() as s:
         s.call(

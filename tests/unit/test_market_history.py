@@ -9,7 +9,7 @@ from tradedag_sdk.market import StopSignal
 
 from tests.unit.test_market_service import FakeReader, _bar, _stamp
 from tests.unit.test_strategy_catalog import START, STOCK, Clock
-from tradedag.kernel.types import Problem, Rejected, Security
+from tradedag.kernel.types import Problem, Security
 from tradedag.market.service import MarketService
 
 
@@ -25,20 +25,25 @@ def _setup(
     bars: list[Bar] = []
     calls: list[tuple[int, str]] = []
 
-    def read_history(
-        sec: Security, spec: InputSpec, as_of: datetime, dl: datetime, *, stop: StopSignal | None = None
-    ) -> History:
+    def read_histories(
+        secs: tuple[Security, ...], spec: InputSpec, as_of: datetime, dl: datetime, *, stop: StopSignal | None = None
+    ) -> dict[Security, History | Problem]:
+        del dl, stop
         calls.append((spec.window, spec.adjustment))
         selected = [
             replace(item, complete=item.end <= as_of)
             for item in bars
             if item.end <= as_of or (spec.include_in_progress and item.start <= as_of < item.end)
         ]
-        if len(selected) < spec.window:
-            raise Rejected(Problem("history_short", "实际 K 线根数不足。", subject=sec))
-        return History(sec, spec, _stamp(clock), tuple(selected[-spec.window :]))
+        out: dict[Security, History | Problem] = {}
+        for sec in secs:
+            if len(selected) < spec.window:
+                out[sec] = Problem("history_short", "实际 K 线根数不足。", subject=sec)
+            else:
+                out[sec] = History(sec, spec, _stamp(clock), tuple(selected[-spec.window :]))
+        return out
 
-    reader.history_fn = read_history
+    reader.histories_fn = read_histories
     market = MarketService(clock, reader, source="offline_market")
     spec = InputSpec(period, adjustment, in_progress, count)
     return clock, reader, bars, calls, market, spec

@@ -42,10 +42,7 @@ class _AuctionUnmatchedCapability(MarketCapability):
         self.auction_amount: dict[Security, Decimal | None] = {}
         self.field_problems: dict[Security, tuple[Problem, ...]] = {}
 
-    def quote(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Quote:
-        return _quote(self._clock, security, with_book=True)
-
-    def quote_many(
+    def quotes(
         self,
         securities: tuple[Security, ...],
         deadline: datetime,
@@ -55,9 +52,10 @@ class _AuctionUnmatchedCapability(MarketCapability):
     ) -> dict[Security, Quote | Problem]:
         self.calls.append((securities, fields))
         field_set = set(fields)
+        want_book = "book" in field_set
         out: dict[Security, Quote | Problem] = {}
         for sec in securities:
-            base = _quote(self._clock, sec, with_book=False)
+            base = _quote(self._clock, sec, with_book=want_book)
             problems = tuple(p for p in self.field_problems.get(sec, ()) if p.field in field_set)
             out[sec] = replace(
                 base,
@@ -73,10 +71,7 @@ class _AuctionUnmatchedCapability(MarketCapability):
             )
         return out
 
-    def facts(self, security: Security, deadline: datetime, *, financial: bool = False, stop: StopSignal | None = None):
-        raise NotImplementedError
-
-    def facts_many(
+    def facts(
         self,
         securities: tuple[Security, ...],
         deadline: datetime,
@@ -86,9 +81,9 @@ class _AuctionUnmatchedCapability(MarketCapability):
     ):
         raise NotImplementedError
 
-    def history(
+    def histories(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         spec: InputSpec,
         as_of: datetime,
         deadline: datetime,
@@ -98,13 +93,18 @@ class _AuctionUnmatchedCapability(MarketCapability):
         raise NotImplementedError
 
     def intraday_bars(
-        self, security: Security, trading_date: date, deadline: datetime, *, stop: StopSignal | None = None
+        self,
+        securities: tuple[Security, ...],
+        trading_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
     ):
         raise NotImplementedError
 
     def daily_bars_range(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         start_date: date,
         end_date: date,
         deadline: datetime,
@@ -113,7 +113,13 @@ class _AuctionUnmatchedCapability(MarketCapability):
     ):
         raise NotImplementedError
 
-    def capital_changes(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None):
+    def capital_changes(
+        self,
+        securities: tuple[Security, ...],
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ):
         raise NotImplementedError
 
 
@@ -162,6 +168,7 @@ def test_market_cache_merges_auction_unmatched_orthogonally_without_false_hits()
 
     book_quote = service.quote(STOCK, clock.now() + timedelta(seconds=10))
     assert book_quote.book_stamp is not None
+    assert len(cap.calls) == 4
     fifth = service.quote_many(
         (STOCK,),
         clock.now() + timedelta(seconds=10),
@@ -171,14 +178,14 @@ def test_market_cache_merges_auction_unmatched_orthogonally_without_false_hits()
     assert isinstance(q5, Quote)
     assert q5.auction_unmatched_shares == Decimal(-35000)
     assert q5.auction_unmatched_ratio == Decimal("-0.035")
-    assert len(cap.calls) == 3
+    assert len(cap.calls) == 4
 
     clock.at += timedelta(seconds=4)
     expired_merged = service.quote_many(
         (STOCK,), clock.now() + timedelta(seconds=10), fields=("auction_unmatched_shares",)
     )
     assert isinstance(expired_merged[STOCK], Quote)
-    assert len(cap.calls) == 4
+    assert len(cap.calls) == 5
 
 
 def test_market_cache_preserves_field_read_failed_for_auction_unmatched() -> None:
@@ -285,7 +292,7 @@ class _WorkflowAuctionMarketCapability(OfflineMarketCapability):
         self.unmatched_ratio: dict[Security, Decimal | None] = {}
         self.quote_problems: dict[Security, tuple[Problem, ...]] = {}
 
-    def quote_many(
+    def quotes(
         self,
         securities: tuple[Security, ...],
         deadline: datetime,
@@ -293,7 +300,7 @@ class _WorkflowAuctionMarketCapability(OfflineMarketCapability):
         fields: tuple[str, ...],
         stop: StopSignal | None = None,
     ) -> dict[Security, Quote | Problem]:
-        raw = super().quote_many(securities, deadline, fields=fields, stop=stop)
+        raw = super().quotes(securities, deadline, fields=fields, stop=stop)
         field_set = set(fields)
         out: dict[Security, Quote | Problem] = {}
         for sec, entry in raw.items():

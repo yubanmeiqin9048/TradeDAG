@@ -89,7 +89,7 @@ def test_http_set_stats_denominator_75_vs_60_fixed_weights_and_empty_set(
                 out[sec] = Problem("missing_input", f"{sec.code} 缺失行情", subject=sec)
         return out
 
-    monkeypatch.setattr(scene.market_capability, "quote_many", custom_quote_many)
+    monkeypatch.setattr(scene.market_capability, "quotes", custom_quote_many)
 
     with scene.open() as s:
         wf = s.call("POST", "workflows", {"name": "集合统计与分母验收"})
@@ -381,7 +381,7 @@ def test_http_sort_lexicographic_weighted_inline_top_n_blocking_and_take_preserv
             out[sec] = _make_quote(sec, now, last, 10.0, amount=amt)
         return out
 
-    monkeypatch.setattr(scene.market_capability, "quote_many", custom_quote_many)
+    monkeypatch.setattr(scene.market_capability, "quotes", custom_quote_many)
 
     with scene.open() as s:
         wf = s.call("POST", "workflows", {"name": "排序与截取验收"})

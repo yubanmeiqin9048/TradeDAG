@@ -61,6 +61,9 @@ class _Market(MarketData):
     def history(self, *args: object, **kwargs: object) -> NoReturn:
         raise AssertionError("规划不应读取历史行情")
 
+    def history_many(self, *args: object, **kwargs: object) -> NoReturn:
+        raise AssertionError("规划不应读取历史行情")
+
     def held_days(self, bought: date, as_of: date) -> int:
         raise AssertionError("持有日数由账本负责")
 

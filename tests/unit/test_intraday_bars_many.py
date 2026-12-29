@@ -46,10 +46,7 @@ class _MinimalMarket(MarketCapability):
     def __init__(self, clock: _FixedClock) -> None:
         self._clock = clock
 
-    def quote(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Quote:
-        raise NotImplementedError
-
-    def quote_many(
+    def quotes(
         self,
         securities: tuple[Security, ...],
         deadline: datetime,
@@ -61,16 +58,6 @@ class _MinimalMarket(MarketCapability):
 
     def facts(
         self,
-        security: Security,
-        deadline: datetime,
-        *,
-        financial: bool = False,
-        stop: StopSignal | None = None,
-    ) -> SecurityFacts:
-        raise NotImplementedError
-
-    def facts_many(
-        self,
         securities: tuple[Security, ...],
         deadline: datetime,
         *,
@@ -79,48 +66,53 @@ class _MinimalMarket(MarketCapability):
     ) -> dict[Security, SecurityFacts | Problem]:
         raise NotImplementedError
 
-    def history(
+    def histories(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         spec: InputSpec,
         as_of: datetime,
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> History:
+    ) -> dict[Security, History | Problem]:
         raise NotImplementedError
 
     def intraday_bars(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         trading_date: date,
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> HistoricalIntraday:
+    ) -> dict[Security, HistoricalIntraday | Problem]:
         raise NotImplementedError
 
     def daily_bars_range(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         start_date: date,
         end_date: date,
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> HistoricalDailyBars:
+    ) -> dict[Security, HistoricalDailyBars | Problem]:
         raise NotImplementedError
 
     def capital_changes(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> CapitalChanges:
-        return CapitalChanges(
-            Security(security.market, security.code), Stamp("cap", self._clock.now(), None, date(2026, 6, 9), "mem"), ()
-        )
+    ) -> dict[Security, CapitalChanges | Problem]:
+        return {
+            security: CapitalChanges(
+                Security(security.market, security.code),
+                Stamp("cap", self._clock.now(), None, date(2026, 6, 9), "mem"),
+                (),
+            )
+            for security in securities
+        }
 
 
 def _intraday(sec: Security, day: date, clock: _FixedClock, base: Decimal) -> HistoricalIntraday:
@@ -148,32 +140,36 @@ def _intraday(sec: Security, day: date, clock: _FixedClock, base: Decimal) -> Hi
     )
 
 
-def test_intraday_bars_many_default_fallback_and_managed_service_router() -> None:
+def test_intraday_bars_many_managed_service_router_and_member_isolation() -> None:
     sec1 = Security("SH", "600000")
     sec2 = Security("SZ", "000001")
     day = date(2026, 6, 9)
     now = datetime(2026, 6, 10, 10, 0, tzinfo=BEIJING)
     deadline = now + timedelta(seconds=30)
     clock = _FixedClock(now)
-    calls: list[Security] = []
+    calls: list[tuple[Security, ...]] = []
 
-    class _FallbackMarket(_MinimalMarket):
+    class _BatchMarket(_MinimalMarket):
         def intraday_bars(
             self,
-            security: Security,
+            securities: tuple[Security, ...],
             trading_date: date,
             deadline: datetime,
             *,
             stop: StopSignal | None = None,
-        ) -> HistoricalIntraday:
-            ident = Security(security.market, security.code)
-            calls.append(ident)
-            if ident == sec2:
-                raise Rejected(Problem("missing_input", "无分时", subject=ident))
-            return _intraday(ident, trading_date, clock, Decimal("10.00"))
+        ) -> dict[Security, HistoricalIntraday | Problem]:
+            calls.append(securities)
+            out: dict[Security, HistoricalIntraday | Problem] = {}
+            for security in securities:
+                ident = Security(security.market, security.code)
+                if ident == sec2:
+                    out[security] = Problem("missing_input", "无分时", subject=ident)
+                else:
+                    out[security] = _intraday(ident, trading_date, clock, Decimal("10.00"))
+            return out
 
-    cap = _FallbackMarket(clock)
-    assert "intraday_bars_many" not in MarketCapability.__abstractmethods__
+    cap = _BatchMarket(clock)
+    assert "intraday_bars" in MarketCapability.__abstractmethods__
     managed = ManagedMarketReader("demo_mkt", cap)
     service = MarketService(clock, managed, source="demo_mkt")
     router = MarketRouter(service)
@@ -185,13 +181,13 @@ def test_intraday_bars_many_default_fallback_and_managed_service_router() -> Non
         assert first.stamp.source == "demo_mkt"
         second = got[sec2]
         assert isinstance(second, Problem) and second.code == "missing_input"
-        assert calls == [sec1, sec2]
+        assert calls == [(sec1, sec2)]
     finally:
         router.close()
         managed.drain()
 
     with pytest.raises(Rejected):
-        managed.intraday_bars_many((sec1,), day, deadline)
+        managed.intraday_bars((sec1,), day, deadline)
 
 
 def test_historical_cache_intraday_bars_many_hits_sqlite_and_stores_only_new(tmp_path: Path) -> None:
@@ -203,7 +199,7 @@ def test_historical_cache_intraday_bars_many_hits_sqlite_and_stores_only_new(tmp
     fetched_sets: list[tuple[Security, ...]] = []
 
     class _BatchMarket(_MinimalMarket):
-        def intraday_bars_many(
+        def intraday_bars(
             self,
             securities: tuple[Security, ...],
             trading_date: date,
@@ -239,21 +235,9 @@ def test_point_in_time_quote_many_matches_quote_and_prefetches_batch(tmp_path: P
     sec1 = Security("SH", "600000")
     sec2 = Security("SZ", "000001")
     batch_calls: list[tuple[Security, ...]] = []
-    single_calls: list[Security] = []
 
     class _BatchMarket(_MinimalMarket):
         def intraday_bars(
-            self,
-            security: Security,
-            trading_date: date,
-            deadline: datetime,
-            *,
-            stop: StopSignal | None = None,
-        ) -> HistoricalIntraday:
-            single_calls.append(Security(security.market, security.code))
-            return _intraday(Security(security.market, security.code), trading_date, clock, Decimal(10))
-
-        def intraday_bars_many(
             self,
             securities: tuple[Security, ...],
             trading_date: date,
@@ -265,17 +249,6 @@ def test_point_in_time_quote_many_matches_quote_and_prefetches_batch(tmp_path: P
             return {
                 sec: _intraday(Security(sec.market, sec.code), trading_date, clock, Decimal(10)) for sec in securities
             }
-
-        def capital_changes(
-            self,
-            security: Security,
-            deadline: datetime,
-            *,
-            stop: StopSignal | None = None,
-        ) -> CapitalChanges:
-            return CapitalChanges(
-                Security(security.market, security.code), Stamp("cap", clock.now(), None, day, "mem"), ()
-            )
 
         def historical_day_facts(
             self,
@@ -316,14 +289,13 @@ def test_point_in_time_quote_many_matches_quote_and_prefetches_batch(tmp_path: P
         assert isinstance(m1, Quote) and isinstance(m2, Quote)
         assert replace(m1, stamp=q1.stamp) == q1
         assert replace(m2, stamp=q2.stamp) == q2
-        assert len(batch_calls) == 1
-        assert single_calls == []
+        assert batch_calls == [(sec1, sec2)]
     finally:
         svc.close()
         store.close()
 
 
-def test_intraday_bars_many_default_fallback_isolates_member_read_failed_only() -> None:
+def test_market_service_intraday_bars_many_isolates_member_read_failed_and_missing_key() -> None:
     sec1 = Security("SH", "600000")
     sec2 = Security("SZ", "000001")
     sec3 = Security("SZ", "000002")
@@ -331,44 +303,42 @@ def test_intraday_bars_many_default_fallback_isolates_member_read_failed_only() 
     now = datetime(2026, 6, 10, 10, 0, tzinfo=BEIJING)
     deadline = now + timedelta(seconds=30)
     clock = _FixedClock(now)
-    failures: dict[Security, Problem] = {
-        sec2: Problem("read_failed", "单只读取失败", subject=Security("SZ", "000001", "平安银行"))
-    }
+    raise_public: Problem | None = None
 
-    class _FallbackMarket(_MinimalMarket):
+    class _BatchMarket(_MinimalMarket):
         def intraday_bars(
             self,
-            security: Security,
+            securities: tuple[Security, ...],
             trading_date: date,
             deadline: datetime,
             *,
             stop: StopSignal | None = None,
-        ) -> HistoricalIntraday:
-            ident = Security(security.market, security.code)
-            problem = failures.get(ident)
-            if problem is not None:
-                raise Rejected(problem)
-            return _intraday(ident, trading_date, clock, Decimal("10.00"))
+        ) -> dict[Security, HistoricalIntraday | Problem]:
+            if raise_public is not None:
+                raise Rejected(raise_public)
+            return {
+                sec1: _intraday(sec1, trading_date, clock, Decimal("10.00")),
+                sec2: Problem("read_failed", "单只读取失败", subject=Security("SZ", "000001", "平安银行")),
+            }
 
-    cap = _FallbackMarket(clock)
-    got = cap.intraday_bars_many((sec1, sec2), day, deadline)
-    assert isinstance(got[sec1], HistoricalIntraday)
-    isolated = got[sec2]
-    assert isinstance(isolated, Problem)
-    assert isolated.code == "read_failed"
-    assert isolated.subject == sec2
+    svc = MarketService(clock, _BatchMarket(clock), source="demo_mkt")
+    try:
+        got = svc.intraday_bars_many((sec1, sec2, sec3), day, deadline)
+        assert isinstance(got[sec1], HistoricalIntraday)
+        isolated = got[sec2]
+        assert isinstance(isolated, Problem) and isolated.code == "read_failed"
+        assert isolated.subject == sec2
+        missing = got[sec3]
+        assert isinstance(missing, Problem) and missing.code == "missing_input"
+        assert missing.subject == sec3
 
-    failures[sec2] = Problem("read_failed", "公共连接断开")
-    with pytest.raises(Rejected) as public_exc:
-        cap.intraday_bars_many((sec1, sec2), day, deadline)
-    assert public_exc.value.problem.code == "read_failed"
-    assert public_exc.value.problem.subject is None
-
-    failures[sec2] = Problem("read_failed", "subject 不匹配", subject=sec3)
-    with pytest.raises(Rejected) as mismatch_exc:
-        cap.intraday_bars_many((sec1, sec2), day, deadline)
-    assert mismatch_exc.value.problem.code == "read_failed"
-    assert mismatch_exc.value.problem.subject == sec3
+        raise_public = Problem("read_failed", "公共连接断开")
+        with pytest.raises(Rejected) as public_exc:
+            svc.intraday_bars_many((sec1, sec2), day, deadline)
+        assert public_exc.value.problem.code == "read_failed"
+        assert public_exc.value.problem.subject is None
+    finally:
+        svc.close()
 
 
 def test_point_in_time_quote_many_isolates_member_read_failed_and_raises_timeout(tmp_path: Path) -> None:
@@ -381,7 +351,7 @@ def test_point_in_time_quote_many_isolates_member_read_failed_and_raises_timeout
     day_facts_calls: list[tuple[Security, ...]] = []
 
     class _BatchMarket(_MinimalMarket):
-        def intraday_bars_many(
+        def intraday_bars(
             self,
             securities: tuple[Security, ...],
             trading_date: date,
@@ -448,7 +418,6 @@ def test_point_in_time_facts_many_suspended_uses_intraday_batch(tmp_path: Path) 
     sec_susp = Security("SZ", "000002")
     sec_miss = Security("SZ", "000004")
     batch_calls: list[tuple[Security, ...]] = []
-    single_calls: list[Security] = []
     intraday_override: dict[Security, HistoricalIntraday | Problem] = {
         sec_open: _intraday(sec_open, day, clock, Decimal(10)),
         sec_susp: HistoricalIntraday(
@@ -465,17 +434,6 @@ def test_point_in_time_facts_many_suspended_uses_intraday_batch(tmp_path: Path) 
 
     class _BatchMarket(_MinimalMarket):
         def intraday_bars(
-            self,
-            security: Security,
-            trading_date: date,
-            deadline: datetime,
-            *,
-            stop: StopSignal | None = None,
-        ) -> HistoricalIntraday:
-            single_calls.append(Security(security.market, security.code))
-            raise AssertionError("不应退化为逐只 intraday_bars")
-
-        def intraday_bars_many(
             self,
             securities: tuple[Security, ...],
             trading_date: date,
@@ -507,7 +465,7 @@ def test_point_in_time_facts_many_suspended_uses_intraday_batch(tmp_path: Path) 
     store = MarketHistoryCacheStore(tmp_path)
     store.put_daily_bars_range(
         "demo_mkt",
-        5,
+        6,
         HistoricalDailyBars(
             security=sec_daily,
             start_date=day,
@@ -537,7 +495,6 @@ def test_point_in_time_facts_many_suspended_uses_intraday_batch(tmp_path: Path) 
             fields=("suspended",),
         )
         assert batch_calls == [(sec_open, sec_susp, sec_miss)]
-        assert single_calls == []
         for sec, expected in (
             (sec_auction, False),
             (sec_daily, False),
@@ -566,11 +523,11 @@ def test_point_in_time_quote_many_prefetches_limit_static_facts_batch(tmp_path: 
     sec1 = Security("SH", "600000")
     sec2 = Security("SZ", "000001")
     sec_has_limit = Security("SH", "600004")
-    facts_many_calls: list[tuple[tuple[Security, ...], tuple[str, ...]]] = []
-    facts_many_error: Problem | None = None
+    facts_calls: list[tuple[tuple[Security, ...], tuple[str, ...]]] = []
+    facts_error: Problem | None = None
 
     class _BatchMarket(_MinimalMarket):
-        def intraday_bars_many(
+        def intraday_bars(
             self,
             securities: tuple[Security, ...],
             trading_date: date,
@@ -610,7 +567,7 @@ def test_point_in_time_quote_many_prefetches_limit_static_facts_batch(tmp_path: 
                 ),
             }
 
-        def facts_many(
+        def facts(
             self,
             securities: tuple[Security, ...],
             deadline: datetime,
@@ -618,9 +575,9 @@ def test_point_in_time_quote_many_prefetches_limit_static_facts_batch(tmp_path: 
             fields: tuple[str, ...],
             stop: StopSignal | None = None,
         ) -> dict[Security, SecurityFacts | Problem]:
-            facts_many_calls.append((securities, fields))
-            if facts_many_error is not None:
-                raise Rejected(facts_many_error)
+            facts_calls.append((securities, fields))
+            if facts_error is not None:
+                raise Rejected(facts_error)
             return {
                 sec: SecurityFacts(
                     security=sec,
@@ -646,7 +603,7 @@ def test_point_in_time_quote_many_prefetches_limit_static_facts_batch(tmp_path: 
     )
     try:
         got = pit.quote_many((sec1, sec2, sec_has_limit), t_at + timedelta(seconds=10), fields=("last",))
-        assert facts_many_calls == [((sec1, sec2), ("listing_date",))]
+        assert facts_calls == [((sec1, sec2), ("listing_date",))]
         q1, q2, q3 = got[sec1], got[sec2], got[sec_has_limit]
         assert isinstance(q1, Quote) and q1.upper_limit == Decimal("11.00")
         assert isinstance(q2, Quote) and q2.lower_limit == Decimal("9.00")
@@ -665,15 +622,15 @@ def test_point_in_time_quote_many_prefetches_limit_static_facts_batch(tmp_path: 
         calendar=XshgCalendar(),
     )
     try:
-        facts_many_calls.clear()
-        facts_many_error = Problem("read_failed", "静态事实暂不可用")
+        facts_calls.clear()
+        facts_error = Problem("read_failed", "静态事实暂不可用")
         got2 = pit2.quote_many((sec1, sec2), t_at + timedelta(seconds=10), fields=("last",))
-        assert facts_many_calls == [((sec1, sec2), ("listing_date",))]
+        assert facts_calls == [((sec1, sec2), ("listing_date",))]
         t1, t2 = got2[sec1], got2[sec2]
         assert isinstance(t1, Quote) and t1.upper_limit == Decimal("11.00")
         assert isinstance(t2, Quote) and t2.lower_limit == Decimal("9.00")
 
-        facts_many_error = Problem("timeout", "静态事实超时")
+        facts_error = Problem("timeout", "静态事实超时")
         with pytest.raises(Rejected) as exc_info:
             pit2.quote_many((sec1, sec2), t_at + timedelta(seconds=10), fields=("last",))
         assert exc_info.value.problem.code == "timeout"

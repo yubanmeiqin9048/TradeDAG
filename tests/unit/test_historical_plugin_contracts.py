@@ -213,11 +213,18 @@ def test_market_v5_historical_models_capability_managed_reader_and_service() -> 
     from tradedag.market.service import MarketRouter, MarketService
     from tradedag.plugin_host import ManagedMarketReader
 
-    assert MARKET_API_VERSION == 5
+    assert MARKET_API_VERSION == 6
     spec = default_capability_registry().get(MARKET_CAPABILITY_ID)
     assert spec is not None
-    assert spec.api_version == 5
-    assert {"intraday_bars", "daily_bars_range", "capital_changes"} <= set(MarketCapability.__abstractmethods__)
+    assert spec.api_version == 6
+    assert set(MarketCapability.__abstractmethods__) == {
+        "quotes",
+        "facts",
+        "histories",
+        "intraday_bars",
+        "daily_bars_range",
+        "capital_changes",
+    }
     assert "historical_trades" not in MarketCapability.__abstractmethods__
     assert "historical_day_facts" not in MarketCapability.__abstractmethods__
 
@@ -326,11 +333,8 @@ def test_market_v5_historical_models_capability_managed_reader_and_service() -> 
         daily_main_net_inflow=Decimal("500000.00"),
     )
 
-    class _BaseV5Market(MarketCapability):
-        def quote(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Quote:
-            raise NotImplementedError
-
-        def quote_many(
+    class _BaseV6Market(MarketCapability):
+        def quotes(
             self,
             securities: tuple[Security, ...],
             deadline: datetime,
@@ -342,16 +346,6 @@ def test_market_v5_historical_models_capability_managed_reader_and_service() -> 
 
         def facts(
             self,
-            security: Security,
-            deadline: datetime,
-            *,
-            financial: bool = False,
-            stop: StopSignal | None = None,
-        ) -> SecurityFacts:
-            raise NotImplementedError
-
-        def facts_many(
-            self,
             securities: tuple[Security, ...],
             deadline: datetime,
             *,
@@ -360,57 +354,57 @@ def test_market_v5_historical_models_capability_managed_reader_and_service() -> 
         ) -> dict[Security, SecurityFacts | Problem]:
             raise NotImplementedError
 
-        def history(
+        def histories(
             self,
-            security: Security,
+            securities: tuple[Security, ...],
             spec: InputSpec,
             as_of: datetime,
             deadline: datetime,
             *,
             stop: StopSignal | None = None,
-        ) -> History:
+        ) -> dict[Security, History | Problem]:
             raise NotImplementedError
 
         def intraday_bars(
             self,
-            security: Security,
+            securities: tuple[Security, ...],
             trading_date: date,
             deadline: datetime,
             *,
             stop: StopSignal | None = None,
-        ) -> HistoricalIntraday:
-            del security, trading_date, deadline, stop
-            return intraday
+        ) -> dict[Security, HistoricalIntraday | Problem]:
+            del trading_date, deadline, stop
+            return {security: intraday for security in securities}
 
         def daily_bars_range(
             self,
-            security: Security,
+            securities: tuple[Security, ...],
             start_date: date,
             end_date: date,
             deadline: datetime,
             *,
             stop: StopSignal | None = None,
-        ) -> HistoricalDailyBars:
-            del security, start_date, end_date, deadline, stop
-            return daily
+        ) -> dict[Security, HistoricalDailyBars | Problem]:
+            del start_date, end_date, deadline, stop
+            return {security: daily for security in securities}
 
         def capital_changes(
             self,
-            security: Security,
+            securities: tuple[Security, ...],
             deadline: datetime,
             *,
             stop: StopSignal | None = None,
-        ) -> CapitalChanges:
-            del security, deadline, stop
-            return changes
+        ) -> dict[Security, CapitalChanges | Problem]:
+            del deadline, stop
+            return {security: changes for security in securities}
 
-    base_cap = _BaseV5Market()
+    base_cap = _BaseV6Market()
     with pytest.raises(Rejected) as missing_trades:
         base_cap.historical_trades(sec, day, deadline)
     assert missing_trades.value.problem.code == "missing_input"
     assert base_cap.historical_day_facts((sec,), day, deadline) == {}
 
-    class _FullV5Market(_BaseV5Market):
+    class _FullV6Market(_BaseV6Market):
         def historical_trades(
             self,
             security: Security,
@@ -434,7 +428,7 @@ def test_market_v5_historical_models_capability_managed_reader_and_service() -> 
             return {sec: day_facts} if sec in securities else {}
 
     clock = _FixedClock(now)
-    managed = ManagedMarketReader("demo_mkt", _FullV5Market())
+    managed = ManagedMarketReader("demo_mkt", _FullV6Market())
     service = MarketService(clock, managed, source="demo_mkt")
     router = MarketRouter(service)
     try:
@@ -470,7 +464,7 @@ def test_market_v5_historical_models_capability_managed_reader_and_service() -> 
         managed.drain()
 
     with pytest.raises(Rejected) as closed_err:
-        managed.intraday_bars(sec, day, deadline)
+        managed.intraday_bars((sec,), day, deadline)
     assert closed_err.value.problem.code == "read_failed"
 
 
@@ -586,25 +580,19 @@ class Plugin(Plugin):
     abstract_mkt_dir = _write_pkg_plugin(
         tmp_path,
         "abstract_mkt",
-        "market = 5",
+        "market = 6",
         """from datetime import datetime
 from tradedag_sdk import ConfigField, ConfigValue, History, InputSpec, Plugin, Problem, Quote, Security, SecurityFacts, StopSignal
 from tradedag_sdk.market import MarketCapability
 
-class _OldV4Market(MarketCapability):
-    def quote(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Quote:
+class _OldV5Market(MarketCapability):
+    def quotes(self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...], stop: StopSignal | None = None) -> dict[Security, Quote | Problem]:
         raise NotImplementedError
 
-    def quote_many(self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...], stop: StopSignal | None = None) -> dict[Security, Quote | Problem]:
+    def facts(self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...], stop: StopSignal | None = None) -> dict[Security, SecurityFacts | Problem]:
         raise NotImplementedError
 
-    def facts(self, security: Security, deadline: datetime, *, financial: bool = False, stop: StopSignal | None = None) -> SecurityFacts:
-        raise NotImplementedError
-
-    def facts_many(self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...], stop: StopSignal | None = None) -> dict[Security, SecurityFacts | Problem]:
-        raise NotImplementedError
-
-    def history(self, security: Security, spec: InputSpec, as_of: datetime, deadline: datetime, *, stop: StopSignal | None = None) -> History:
+    def histories(self, securities: tuple[Security, ...], spec: InputSpec, as_of: datetime, deadline: datetime, *, stop: StopSignal | None = None) -> dict[Security, History | Problem]:
         raise NotImplementedError
 
 class Plugin(Plugin):
@@ -683,34 +671,28 @@ class Plugin(Plugin):
     bad_mkt_sig_dir = _write_pkg_plugin(
         tmp_path,
         "bad_mkt_sig",
-        "market = 5",
+        "market = 6",
         """from datetime import date, datetime
 from tradedag_sdk import ConfigField, ConfigValue, History, InputSpec, Plugin, Problem, Quote, Security, SecurityFacts, StopSignal
 from tradedag_sdk.market import CapitalChanges, HistoricalDailyBars, HistoricalIntraday, MarketCapability
 
 class _BadSigMarket(MarketCapability):
-    def quote(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Quote:
+    def quotes(self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...], stop: StopSignal | None = None) -> dict[Security, Quote | Problem]:
         raise NotImplementedError
 
-    def quote_many(self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...], stop: StopSignal | None = None) -> dict[Security, Quote | Problem]:
+    def facts(self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...], stop: StopSignal | None = None) -> dict[Security, SecurityFacts | Problem]:
         raise NotImplementedError
 
-    def facts(self, security: Security, deadline: datetime, *, financial: bool = False, stop: StopSignal | None = None) -> SecurityFacts:
+    def histories(self, securities: tuple[Security, ...], spec: InputSpec, as_of: datetime, deadline: datetime, *, stop: StopSignal | None = None) -> dict[Security, History | Problem]:
         raise NotImplementedError
 
-    def facts_many(self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...], stop: StopSignal | None = None) -> dict[Security, SecurityFacts | Problem]:
+    def intraday_bars(self, securities: tuple[Security, ...], trading_date: date, deadline: datetime) -> dict[Security, HistoricalIntraday | Problem]:
         raise NotImplementedError
 
-    def history(self, security: Security, spec: InputSpec, as_of: datetime, deadline: datetime, *, stop: StopSignal | None = None) -> History:
+    def daily_bars_range(self, securities: tuple[Security, ...], start_date: date, end_date: date, deadline: datetime, *, stop: StopSignal | None = None) -> dict[Security, HistoricalDailyBars | Problem]:
         raise NotImplementedError
 
-    def intraday_bars(self, security: Security, trading_date: date, deadline: datetime) -> HistoricalIntraday:
-        raise NotImplementedError
-
-    def daily_bars_range(self, security: Security, start_date: date, end_date: date, deadline: datetime, *, stop: StopSignal | None = None) -> HistoricalDailyBars:
-        raise NotImplementedError
-
-    def capital_changes(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> CapitalChanges:
+    def capital_changes(self, securities: tuple[Security, ...], deadline: datetime, *, stop: StopSignal | None = None) -> dict[Security, CapitalChanges | Problem]:
         raise NotImplementedError
 
 class Plugin(Plugin):
@@ -743,7 +725,7 @@ class Plugin(Plugin):
 
     ok_demo_mkt, msg_demo_mkt = check_plugin(repo_root / "examples" / "market_plugins" / "demo")
     assert ok_demo_mkt is True, msg_demo_mkt
-    assert "market:v5" in msg_demo_mkt
+    assert "market:v6" in msg_demo_mkt
 
 
 def test_plugin_manager_rejects_runtime_capability_with_mismatched_v2_signature(tmp_path: Path) -> None:

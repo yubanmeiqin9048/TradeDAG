@@ -10,7 +10,7 @@ TradeDAG v3 以零历史包袱方式一次性重塑前后端与插件 SDK 边界
 
 ## 1. 插件公开 SDK 物理分离（`packages/tradedag-sdk`）
 
-原宿主内嵌的 `app.plugin_api` 物理抽离为独立 Python 发行包 `packages/tradedag-sdk`（导入包名 `tradedag_sdk`，控制台命令 `tradedag-plugin` 与 `python -m tradedag_sdk check`），框架主版本升级至 `FRAMEWORK_VERSION = 3`（三类能力主版本保持 `terminal` v2、`sources` v2、`market` v5）：
+原宿主内嵌的 `app.plugin_api` 物理抽离为独立 Python 发行包 `packages/tradedag-sdk`（导入包名 `tradedag_sdk`，控制台命令 `tradedag-plugin` 与 `python -m tradedag_sdk check`），框架主版本升级至 `FRAMEWORK_VERSION = 3`（当前三类能力主版本为 `terminal` v2、`sources` v3、`market` v6）：
 
 - `tradedag-sdk` 仅依赖 `packaging` 与 Python 标准库，不引入 `pydantic`、FastAPI 或任何宿主内部模块。
 - 插件包在 `[project.optional-dependencies].dev` 声明 `tradedag-sdk`，不在运行期 `[project].dependencies` 中硬编码 Git URL，从而避免多插件共享宿主虚拟环境时的直接 URL 冲突，同时支持每个外部插件在各自仓库零宿主路径独立完成 `tradedag_sdk check .`、`ruff`、`ty` 与 `pytest`。

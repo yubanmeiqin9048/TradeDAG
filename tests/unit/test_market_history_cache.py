@@ -277,10 +277,7 @@ class _CountingMarketCapability(MarketCapability):
         if problem is not None:
             raise Rejected(problem)
 
-    def quote(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Quote:
-        raise NotImplementedError
-
-    def quote_many(
+    def quotes(
         self,
         securities: tuple[Security, ...],
         deadline: datetime,
@@ -292,16 +289,6 @@ class _CountingMarketCapability(MarketCapability):
 
     def facts(
         self,
-        security: Security,
-        deadline: datetime,
-        *,
-        financial: bool = False,
-        stop: StopSignal | None = None,
-    ) -> SecurityFacts:
-        raise NotImplementedError
-
-    def facts_many(
-        self,
         securities: tuple[Security, ...],
         deadline: datetime,
         *,
@@ -310,68 +297,72 @@ class _CountingMarketCapability(MarketCapability):
     ) -> dict[Security, SecurityFacts | Problem]:
         raise NotImplementedError
 
-    def history(
+    def histories(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         spec: InputSpec,
         as_of: datetime,
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> History:
+    ) -> dict[Security, History | Problem]:
         raise NotImplementedError
 
     def intraday_bars(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         trading_date: date,
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> HistoricalIntraday:
+    ) -> dict[Security, HistoricalIntraday | Problem]:
         self.calls["intraday_bars"] += 1
         self._maybe_fail("intraday_bars")
-        ident = Security(security.market, security.code)
-        if (ident, trading_date) in self.suspended_intraday_days:
-            return HistoricalIntraday(
+        out: dict[Security, HistoricalIntraday | Problem] = {}
+        for security in securities:
+            ident = Security(security.market, security.code)
+            if (ident, trading_date) in self.suspended_intraday_days:
+                out[security] = HistoricalIntraday(
+                    security=security,
+                    trading_date=trading_date,
+                    stamp=self._stamp(trading_date),
+                    series_kind="ohlc",
+                    previous_close=Decimal("10.00"),
+                    open_price=None,
+                    bars=(),
+                )
+                continue
+            out[security] = HistoricalIntraday(
                 security=security,
                 trading_date=trading_date,
                 stamp=self._stamp(trading_date),
                 series_kind="ohlc",
                 previous_close=Decimal("10.00"),
-                open_price=None,
-                bars=(),
-            )
-        return HistoricalIntraday(
-            security=security,
-            trading_date=trading_date,
-            stamp=self._stamp(trading_date),
-            series_kind="ohlc",
-            previous_close=Decimal("10.00"),
-            open_price=Decimal("10.10"),
-            bars=(
-                HistoricalMinuteBar(
-                    start=datetime(trading_date.year, trading_date.month, trading_date.day, 9, 30, tzinfo=BEIJING),
-                    end=datetime(trading_date.year, trading_date.month, trading_date.day, 9, 31, tzinfo=BEIJING),
-                    open=Decimal("10.10"),
-                    high=Decimal("10.20"),
-                    low=Decimal("10.05"),
-                    close=Decimal("10.15"),
-                    volume_shares=Decimal(1000),
-                    amount=Decimal("10150.00"),
+                open_price=Decimal("10.10"),
+                bars=(
+                    HistoricalMinuteBar(
+                        start=datetime(trading_date.year, trading_date.month, trading_date.day, 9, 30, tzinfo=BEIJING),
+                        end=datetime(trading_date.year, trading_date.month, trading_date.day, 9, 31, tzinfo=BEIJING),
+                        open=Decimal("10.10"),
+                        high=Decimal("10.20"),
+                        low=Decimal("10.05"),
+                        close=Decimal("10.15"),
+                        volume_shares=Decimal(1000),
+                        amount=Decimal("10150.00"),
+                    ),
                 ),
-            ),
-        )
+            )
+        return out
 
     def daily_bars_range(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         start_date: date,
         end_date: date,
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> HistoricalDailyBars:
+    ) -> dict[Security, HistoricalDailyBars | Problem]:
         self.calls["daily_bars_range"] += 1
         self._maybe_fail("daily_bars_range")
         bars: list[HistoricalDailyBar] = []
@@ -390,29 +381,37 @@ class _CountingMarketCapability(MarketCapability):
                     )
                 )
             cursor += timedelta(days=1)
-        return HistoricalDailyBars(
-            security=security,
-            start_date=start_date,
-            end_date=end_date,
-            stamp=self._stamp(end_date),
-            bars=tuple(bars),
-            delisted=False,
-        )
+        bar_tuple = tuple(bars)
+        return {
+            security: HistoricalDailyBars(
+                security=security,
+                start_date=start_date,
+                end_date=end_date,
+                stamp=self._stamp(end_date),
+                bars=bar_tuple,
+                delisted=False,
+            )
+            for security in securities
+        }
 
     def capital_changes(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> CapitalChanges:
+    ) -> dict[Security, CapitalChanges | Problem]:
         self.calls["capital_changes"] += 1
         self._maybe_fail("capital_changes")
-        return CapitalChanges(
-            security=security,
-            stamp=self._stamp(self.clock.now().astimezone(BEIJING).date()),
-            actions=(CorporateAction(ex_date=date(2026, 5, 10), cash_dividend_per_10=Decimal("5.00")),),
-        )
+        today = self.clock.now().astimezone(BEIJING).date()
+        return {
+            security: CapitalChanges(
+                security=security,
+                stamp=self._stamp(today),
+                actions=(CorporateAction(ex_date=date(2026, 5, 10), cash_dividend_per_10=Decimal("5.00")),),
+            )
+            for security in securities
+        }
 
     def historical_trades(
         self,
@@ -928,4 +927,84 @@ def test_history_cache_store_batch_queries_across_chunk_boundary(tmp_path: Path)
             securities[-1]: facts_values[-1]
         }
     finally:
+        store.close()
+
+
+def test_historical_cache_daily_bars_range_many_and_capital_changes_many(tmp_path: Path) -> None:
+    d1, d2 = date(2026, 5, 18), date(2026, 5, 19)
+    clock = _MutableClock(datetime(2026, 5, 20, 10, 0, tzinfo=BEIJING))
+    reader = _CountingMarketCapability(clock, source="batch_mkt")
+    daily_batches: list[tuple[Security, ...]] = []
+    cap_batches: list[tuple[Security, ...]] = []
+    orig_daily = reader.daily_bars_range
+    orig_cap = reader.capital_changes
+
+    def track_daily(
+        securities: tuple[Security, ...],
+        start_date: date,
+        end_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> dict[Security, HistoricalDailyBars | Problem]:
+        daily_batches.append(securities)
+        return orig_daily(securities, start_date, end_date, deadline, stop=stop)
+
+    def track_cap(
+        securities: tuple[Security, ...],
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> dict[Security, CapitalChanges | Problem]:
+        cap_batches.append(securities)
+        return orig_cap(securities, deadline, stop=stop)
+
+    reader.daily_bars_range = track_daily  # type: ignore[method-assign]
+    reader.capital_changes = track_cap  # type: ignore[method-assign]
+
+    store = MarketHistoryCacheStore(tmp_path)
+    svc = MarketService(clock, reader, source="batch_mkt")
+    cache = HistoricalMarketCache(svc, store, clock)
+    dl = clock.now() + timedelta(seconds=30)
+    try:
+        first_daily = cache.daily_bars_range_many((SH600519,), d1, d2, dl)
+        assert isinstance(first_daily[Security("SH", "600519")], HistoricalDailyBars)
+        second_daily = cache.daily_bars_range_many((SH600519, SZ000001), d1, d2, dl)
+        assert isinstance(second_daily[Security("SZ", "000001")], HistoricalDailyBars)
+        assert daily_batches == [(Security("SH", "600519"),), (Security("SZ", "000001"),)]
+        assert cache.daily_bars_range_many((SH600519, SZ000001), d2, d2, dl)
+        assert len(daily_batches) == 2
+
+        first_cap = cache.capital_changes_many((SH600519,), dl)
+        assert isinstance(first_cap[Security("SH", "600519")], CapitalChanges)
+        second_cap = cache.capital_changes_many((SH600519, SZ000001), dl)
+        assert isinstance(second_cap[Security("SZ", "000001")], CapitalChanges)
+        assert cap_batches == [(Security("SH", "600519"),), (Security("SZ", "000001"),)]
+
+        chunk_secs = tuple(Security("SH", f"600{i:03d}") for i in range(455))
+        daily_values = [
+            HistoricalDailyBars(
+                sec,
+                d1,
+                d2,
+                _stamp(d2, source="batch_mkt"),
+                (
+                    HistoricalDailyBar(
+                        d1, Decimal("10.00"), Decimal("10.50"), Decimal("9.80"), Decimal("10.20"), Decimal(1000), None
+                    ),
+                ),
+            )
+            for sec in chunk_secs
+        ]
+        cap_values = [CapitalChanges(sec, _stamp(d2, source="batch_mkt"), ()) for sec in chunk_secs]
+        store.put_daily_bars_range_many("batch_mkt", MARKET_API_VERSION, daily_values)
+        store.put_capital_changes_many("batch_mkt", MARKET_API_VERSION, cap_values, covered_through=d2)
+        got_daily = store.get_daily_bars_range_many("batch_mkt", MARKET_API_VERSION, chunk_secs, d1, d2)
+        got_cap = store.get_capital_changes_many("batch_mkt", MARKET_API_VERSION, chunk_secs)
+        assert len(got_daily) == 455
+        assert len(got_cap) == 455
+        assert got_daily[chunk_secs[-1]].bars[0].close == Decimal("10.20")
+        assert got_cap[chunk_secs[0]].covered_through == d2
+    finally:
+        svc.close()
         store.close()

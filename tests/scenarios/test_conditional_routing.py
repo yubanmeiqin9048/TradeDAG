@@ -102,55 +102,51 @@ def test_tiered_position_return_multi_unit_disconnected_top_and_auth_reopen(
         position_fact("600002", "SH", "100", "100"),
         position_fact("600003", "SH", "100", "100"),
     )
-    orig_quote = scene.market_capability.quote
+    orig_quotes = scene.market_capability.quotes
 
-    def tiered_quote(security: Security, deadline: datetime, *, stop: Any = None) -> Quote:
-        scene.market_capability.calls.append(("quote", security))
-        if security.code == "600003":
-            raise Rejected(Problem("missing_input", "缺少有效现价", subject=security))
-        prices = {"600001": Decimal("10.50"), "600002": Decimal("11.50")}
-        if security.code in prices:
-            last = prices[security.code]
-            stamp = scene.market_capability._stamp()
-            return Quote(
-                security=security,
-                stamp=stamp,
-                last=last,
-                open=Decimal("10.00"),
-                previous_close=Decimal("10.00"),
-                change_pct=(last / Decimal("10.00") - 1) * 100,
-                upper_limit=Decimal("12.00"),
-                lower_limit=Decimal("8.00"),
-                bids=(),
-                asks=(),
-                book_stamp=scene.market_capability._stamp(),
-                high=last,
-                volume_shares=Decimal(100000),
-                amount=last * Decimal(100000),
-                low=last,
-                problems=(),
-            )
-        return orig_quote(security, deadline, stop=stop)
-
-    def tiered_quote_many(
+    def tiered_quotes(
         securities: tuple[Security, ...],
         deadline: datetime,
         *,
         fields: tuple[str, ...],
         stop: Any = None,
     ) -> dict[Security, Quote | Problem]:
-        del fields
+        want_book = "book" in fields
         out: dict[Security, Quote | Problem] = {}
+        fallback_secs: list[Security] = []
+        prices = {"600001": Decimal("10.50"), "600002": Decimal("11.50")}
         for sec in securities:
+            scene.market_capability.calls.append(("quotes", sec))
             if sec.code == "600003":
-                scene.market_capability.calls.append(("quote", sec))
                 out[sec] = Problem("missing_input", "缺少有效现价", subject=sec)
+            elif sec.code in prices:
+                last = prices[sec.code]
+                stamp = scene.market_capability._stamp()
+                out[sec] = Quote(
+                    security=sec,
+                    stamp=stamp,
+                    last=last,
+                    open=Decimal("10.00"),
+                    previous_close=Decimal("10.00"),
+                    change_pct=(last / Decimal("10.00") - 1) * 100,
+                    upper_limit=Decimal("12.00"),
+                    lower_limit=Decimal("8.00"),
+                    bids=(),
+                    asks=(),
+                    book_stamp=scene.market_capability._stamp() if want_book else None,
+                    high=last,
+                    volume_shares=Decimal(100000),
+                    amount=last * Decimal(100000),
+                    low=last,
+                    problems=(),
+                )
             else:
-                out[sec] = tiered_quote(sec, deadline, stop=stop)
+                fallback_secs.append(sec)
+        if fallback_secs:
+            out.update(orig_quotes(tuple(fallback_secs), deadline, fields=fields, stop=stop))
         return out
 
-    monkeypatch.setattr(scene.market_capability, "quote", tiered_quote)
-    monkeypatch.setattr(scene.market_capability, "quote_many", tiered_quote_many)
+    monkeypatch.setattr(scene.market_capability, "quotes", tiered_quotes)
 
     with scene.open() as s:
         s.call(
@@ -440,22 +436,26 @@ def test_short_circuit_high_priority_unknown_and_public_market_failure_isolation
 ) -> None:
     scene = Scene(tmp_path / "live")
     scene.auction_codes = ["000001", "000002", "000003"]
-    orig_history = scene.market_capability.history
+    orig_histories = scene.market_capability.histories
     fail_public_after_first = {"enabled": False}
     expensive_window = 20
 
-    def controlled_history(
-        security: Security, spec: InputSpec, as_of: datetime, deadline: datetime, *, stop: Any = None
-    ) -> History:
-        if fail_public_after_first["enabled"] and security.code == "000002":
-            scene.market_capability.calls.append(("history_public_fail", (security, spec.window)))
+    def controlled_histories(
+        securities: tuple[Security, ...], spec: InputSpec, as_of: datetime, deadline: datetime, *, stop: Any = None
+    ) -> dict[Security, History | Problem]:
+        if fail_public_after_first["enabled"] and any(sec.code == "000002" for sec in securities):
+            target = next(sec for sec in securities if sec.code == "000002")
+            scene.market_capability.calls.append(("history_public_fail", (target, spec.window)))
             raise Rejected(Problem("read_failed", "公共行情通道中断"))
-        if spec.window == 5 and security.code in ("000001", "000002"):
-            scene.market_capability.calls.append(("history_short", (security, spec.window)))
-            raise Rejected(Problem("history_short", "历史不足 5 根", subject=security))
-        return orig_history(security, spec, as_of, deadline, stop=stop)
+        out = orig_histories(securities, spec, as_of, deadline, stop=stop)
+        if spec.window == 5:
+            for sec in securities:
+                if sec.code in ("000001", "000002"):
+                    scene.market_capability.calls.append(("history_short", (sec, spec.window)))
+                    out[sec] = Problem("history_short", "历史不足 5 根", subject=sec)
+        return out
 
-    monkeypatch.setattr(scene.market_capability, "history", controlled_history)
+    monkeypatch.setattr(scene.market_capability, "histories", controlled_histories)
 
     with scene.open() as s:
         unit = s.setup_unit("短路与故障单元", 50000)
@@ -586,7 +586,7 @@ def test_short_circuit_high_priority_unknown_and_public_market_failure_isolation
         exp_calls = [
             c
             for c in scene.market_capability.calls
-            if c[0] == "history" and isinstance(c[1], tuple) and c[1][1].window == expensive_window
+            if c[0] == "histories" and isinstance(c[1], tuple) and c[1][1].window == expensive_window
         ]
         assert exp_calls == []
 
@@ -675,7 +675,7 @@ def test_incomputable_rejudge_four_outcomes_mixed_union_difference_fanout_and_no
     scene = Scene(tmp_path / "live")
     scene.auction_codes = ["000001", "000002", "000003", "000004"]
     orig_source = scene.source
-    orig_history = scene.market_capability.history
+    orig_histories = scene.market_capability.histories
 
     def source_with_empty(
         strategy_id: str, trading_date: Any, deadline: datetime, observed: Any = ()
@@ -685,17 +685,19 @@ def test_incomputable_rejudge_four_outcomes_mixed_union_difference_fanout_and_no
             return SourceObservation("complete", (), received_at=now, available_at=now)
         return orig_source(strategy_id, trading_date, deadline, observed)
 
-    def selective_history(
-        security: Security, spec: InputSpec, as_of: datetime, deadline: datetime, *, stop: Any = None
-    ) -> History:
-        if spec.window == 60 and security.code in ("000002", "000003", "000004"):
-            raise Rejected(Problem("history_short", "历史不足 60 根", subject=security))
-        if spec.window == 10 and security.code == "000004":
-            raise Rejected(Problem("history_short", "历史不足 10 根", subject=security))
-        return orig_history(security, spec, as_of, deadline, stop=stop)
+    def selective_histories(
+        securities: tuple[Security, ...], spec: InputSpec, as_of: datetime, deadline: datetime, *, stop: Any = None
+    ) -> dict[Security, History | Problem]:
+        out = orig_histories(securities, spec, as_of, deadline, stop=stop)
+        for sec in securities:
+            if spec.window == 60 and sec.code in ("000002", "000003", "000004"):
+                out[sec] = Problem("history_short", "历史不足 60 根", subject=sec)
+            elif spec.window == 10 and sec.code == "000004":
+                out[sec] = Problem("history_short", "历史不足 10 根", subject=sec)
+        return out
 
     monkeypatch.setattr(scene, "source", source_with_empty)
-    monkeypatch.setattr(scene.market_capability, "history", selective_history)
+    monkeypatch.setattr(scene.market_capability, "histories", selective_histories)
 
     with scene.open() as s:
         palette = s.call("GET", "node-types")
@@ -923,7 +925,7 @@ def test_incomputable_rejudge_four_outcomes_mixed_union_difference_fanout_and_no
         ma60_000001_calls = [
             c
             for c in scene.market_capability.calls
-            if c[0] == "history" and isinstance(c[1], tuple) and c[1][0].code == "000001" and c[1][1].window == 60
+            if c[0] == "histories" and isinstance(c[1], tuple) and c[1][0].code == "000001" and c[1][1].window == 60
         ]
         assert len(ma60_000001_calls) == 1
 

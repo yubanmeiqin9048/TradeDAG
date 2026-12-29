@@ -256,17 +256,13 @@ class HistoricalMarketCache:
         """
         读取单只证券单日历史 1 分钟序列；已收盘日优先命中本地缓存，停牌日合法空序列同样持久化复用。
         """
-        with self._pin_service() as svc:
-            plugin_id, api_version = self._cache_scope(svc)
-            closed = is_closed_trading_day(trading_date, self._clock.now())
-            if plugin_id and closed:
-                cached = self._store.get_intraday_bars(plugin_id, api_version, security, trading_date)
-                if cached is not None:
-                    return cached
-            fetched = svc.intraday_bars(security, trading_date, deadline)
-            if plugin_id and closed:
-                self._store.put_intraday_bars(plugin_id, api_version, fetched)
-            return fetched
+        ident = _identity(security)
+        entry = self.intraday_bars_many((ident,), trading_date, deadline).get(ident)
+        if isinstance(entry, HistoricalIntraday):
+            return entry
+        if isinstance(entry, Problem):
+            raise Rejected(entry)
+        raise Rejected(Problem("missing_input", "来源未返回该证券的数据。", subject=security))
 
     def intraday_bars_many(
         self,
@@ -311,19 +307,53 @@ class HistoricalMarketCache:
         """
         读取不复权历史日线区间；当结束日已收盘且本地缓存已完整覆盖区间时直接返回，避免重复调用插件。
         """
+        ident = _identity(security)
+        entry = self.daily_bars_range_many((ident,), start_date, end_date, deadline).get(ident)
+        if isinstance(entry, HistoricalDailyBars):
+            if security.name and entry.security.name != security.name:
+                return replace(entry, security=Security(security.market, security.code, security.name))
+            return entry
+        if isinstance(entry, Problem):
+            raise Rejected(entry)
+        raise Rejected(Problem("missing_input", "来源未返回该证券的数据。", subject=security))
+
+    def daily_bars_range_many(
+        self,
+        securities: tuple[Security, ...],
+        start_date: date,
+        end_date: date,
+        deadline: datetime,
+    ) -> dict[Security, HistoricalDailyBars | Problem]:
+        """
+        批量读取不复权历史日线区间；已收盘日优先批量命中本地缓存，仅向插件请求未覆盖证券，且不缓存 Problem。
+        """
+        unique = tuple(dict.fromkeys(_identity(sec) for sec in securities))
         if start_date > end_date:
-            raise Rejected(Problem("invalid", "历史日线起止日期无效。", subject=security))
+            raise Rejected(
+                Problem("invalid", "历史日线起止日期无效。", subject=unique[0] if len(unique) == 1 else None)
+            )
+        if not unique:
+            return {}
         with self._pin_service() as svc:
             plugin_id, api_version = self._cache_scope(svc)
             closed = is_closed_trading_day(end_date, self._clock.now())
-            if plugin_id and closed:
-                cached = self._store.get_daily_bars_range(plugin_id, api_version, security, start_date, end_date)
-                if cached is not None:
-                    return cached
-            fetched = svc.daily_bars_range(security, start_date, end_date, deadline)
-            if plugin_id and closed:
-                self._store.put_daily_bars_range(plugin_id, api_version, fetched)
-            return fetched
+            if not (plugin_id and closed):
+                return svc.daily_bars_range_many(unique, start_date, end_date, deadline)
+            cached = self._store.get_daily_bars_range_many(plugin_id, api_version, unique, start_date, end_date)
+            result: dict[Security, HistoricalDailyBars | Problem] = dict(cached)
+            missing = tuple(sec for sec in unique if sec not in cached)
+            if not missing:
+                return result
+            fetched = svc.daily_bars_range_many(missing, start_date, end_date, deadline)
+            to_store: list[HistoricalDailyBars] = []
+            for sec, entry in fetched.items():
+                ident = _identity(sec)
+                result[ident] = entry
+                if isinstance(entry, HistoricalDailyBars):
+                    to_store.append(entry)
+            if to_store:
+                self._store.put_daily_bars_range_many(plugin_id, api_version, to_store)
+            return result
 
     def capital_changes(
         self,
@@ -335,18 +365,55 @@ class HistoricalMarketCache:
         """
         读取除权除息与股本变动记录；当本地快照已覆盖目标收盘日期时直接返回。
         """
+        ident = _identity(security)
+        entry = self.capital_changes_many((ident,), deadline, through_date=through_date).get(ident)
+        if isinstance(entry, CapitalChanges):
+            return entry
+        if isinstance(entry, Problem):
+            raise Rejected(entry)
+        raise Rejected(Problem("missing_input", "来源未返回该证券的数据。", subject=security))
+
+    def capital_changes_many(
+        self,
+        securities: tuple[Security, ...],
+        deadline: datetime,
+        *,
+        through_date: date | None = None,
+    ) -> dict[Security, CapitalChanges | Problem]:
+        """
+        批量读取除权除息与股本变动记录；优先批量命中本地已覆盖快照，仅向插件请求缺失证券，且不缓存 Problem。
+        """
+        unique = tuple(dict.fromkeys(_identity(sec) for sec in securities))
+        if not unique:
+            return {}
         with self._pin_service() as svc:
             plugin_id, api_version = self._cache_scope(svc)
             closed_date = _latest_closed_date(self._clock.now())
             required_through = through_date if through_date is not None else closed_date
+            result: dict[Security, CapitalChanges | Problem] = {}
+            missing = unique
             if plugin_id and required_through <= closed_date:
-                cached = self._store.get_capital_changes(plugin_id, api_version, security)
-                if cached is not None and cached.covered_through >= required_through:
-                    return cached.value
-            fetched = svc.capital_changes(security, deadline)
-            if plugin_id:
-                self._store.put_capital_changes(plugin_id, api_version, fetched, covered_through=closed_date)
-            return fetched
+                cached = self._store.get_capital_changes_many(plugin_id, api_version, unique)
+                unmatched: list[Security] = []
+                for sec in unique:
+                    stored = cached.get(sec)
+                    if stored is not None and stored.covered_through >= required_through:
+                        result[sec] = stored.value
+                    else:
+                        unmatched.append(sec)
+                missing = tuple(unmatched)
+            if not missing:
+                return result
+            fetched = svc.capital_changes_many(missing, deadline)
+            to_store: list[CapitalChanges] = []
+            for sec, entry in fetched.items():
+                ident = _identity(sec)
+                result[ident] = entry
+                if isinstance(entry, CapitalChanges):
+                    to_store.append(entry)
+            if plugin_id and to_store:
+                self._store.put_capital_changes_many(plugin_id, api_version, to_store, covered_through=closed_date)
+            return result
 
     def historical_trades(self, security: Security, trading_date: date, deadline: datetime) -> HistoricalTrades:
         """

@@ -112,11 +112,7 @@ class MemoryMarketCapability(MarketCapability):
             problems=(),
         )
 
-    def quote(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Quote:
-        del deadline, stop
-        return self._quote_for(security)
-
-    def quote_many(
+    def quotes(
         self,
         securities: tuple[Security, ...],
         deadline: datetime,
@@ -135,58 +131,39 @@ class MemoryMarketCapability(MarketCapability):
                 out[sec] = exc.problem
         return out
 
-    def history(
+    def histories(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         spec: InputSpec,
         as_of: datetime,
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> History:
+    ) -> dict[Security, History | Problem]:
         del as_of, deadline, stop
         now = self._clock.now()
         day = now.astimezone(BEIJING).date()
-        price = self.prices.get(security) or Decimal(10)
-        bars = tuple(
-            Bar(
-                start=NOW - timedelta(days=5 - i),
-                end=NOW - timedelta(days=5 - i) + timedelta(hours=1),
-                open=price,
-                high=price,
-                low=price,
-                close=price,
-                volume_shares=Decimal(10000),
-                amount=price * Decimal(10000),
-                complete=True,
+        out: dict[Security, History | Problem] = {}
+        for security in securities:
+            price = self.prices.get(security) or Decimal(10)
+            bars = tuple(
+                Bar(
+                    start=NOW - timedelta(days=5 - i),
+                    end=NOW - timedelta(days=5 - i) + timedelta(hours=1),
+                    open=price,
+                    high=price,
+                    low=price,
+                    close=price,
+                    volume_shares=Decimal(10000),
+                    amount=price * Decimal(10000),
+                    complete=True,
+                )
+                for i in range(5)
             )
-            for i in range(5)
-        )
-        return History(security, spec, Stamp(f"h-{security.code}", now, now, day, "memory-market"), bars)
+            out[security] = History(security, spec, Stamp(f"h-{security.code}", now, now, day, "memory-market"), bars)
+        return out
 
     def facts(
-        self,
-        security: Security,
-        deadline: datetime,
-        *,
-        financial: bool = False,
-        stop: StopSignal | None = None,
-    ) -> SecurityFacts:
-        del deadline, financial, stop
-        now = self._clock.now()
-        day = now.astimezone(BEIJING).date()
-        return SecurityFacts(
-            security=security,
-            stamp=Stamp(f"f-{security.code}", now, now, day, "memory-market"),
-            st=False,
-            suspended=False,
-            ordinary_a_share=True,
-            listing_date=date(2015, 1, 1),
-            total_shares=Decimal(1000000),
-            circulating_shares=Decimal(1000000),
-        )
-
-    def facts_many(
         self,
         securities: tuple[Security, ...],
         deadline: datetime,
@@ -194,40 +171,54 @@ class MemoryMarketCapability(MarketCapability):
         fields: tuple[str, ...],
         stop: StopSignal | None = None,
     ) -> dict[Security, SecurityFacts | Problem]:
-        del fields
-        return {sec: self.facts(sec, deadline, stop=stop) for sec in securities}
+        del deadline, fields, stop
+        now = self._clock.now()
+        day = now.astimezone(BEIJING).date()
+        return {
+            security: SecurityFacts(
+                security=security,
+                stamp=Stamp(f"f-{security.code}", now, now, day, "memory-market"),
+                st=False,
+                suspended=False,
+                ordinary_a_share=True,
+                listing_date=date(2015, 1, 1),
+                total_shares=Decimal(1000000),
+                circulating_shares=Decimal(1000000),
+            )
+            for security in securities
+        }
 
     def intraday_bars(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         trading_date: date,
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> HistoricalIntraday:
-        del security, trading_date, deadline, stop
+    ) -> dict[Security, HistoricalIntraday | Problem]:
+        del securities, trading_date, deadline, stop
         raise NotImplementedError
 
     def daily_bars_range(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         start_date: date,
         end_date: date,
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> HistoricalDailyBars:
-        del security, start_date, end_date, deadline, stop
+    ) -> dict[Security, HistoricalDailyBars | Problem]:
+        del securities, start_date, end_date, deadline, stop
         raise NotImplementedError
 
     def capital_changes(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> CapitalChanges:
-        del security, deadline, stop
+    ) -> dict[Security, CapitalChanges | Problem]:
+        del securities, deadline, stop
         raise NotImplementedError
 
 

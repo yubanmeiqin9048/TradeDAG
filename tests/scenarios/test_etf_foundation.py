@@ -189,8 +189,8 @@ def test_field_catalog_http_exports_etf_security_rules(tmp_path: Path) -> None:
         assert tuple(rules["sz_etf_prefixes"]) == EXPECTED_SZ_ETF_PREFIXES
 
 
-def test_market_v5_contract_models_and_cli_check(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert MARKET_API_VERSION == 5
+def test_market_v6_contract_models_and_cli_check(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert MARKET_API_VERSION == 6
 
     now = datetime(2026, 11, 20, 10, 0, tzinfo=BEIJING)
     stamp = Stamp("s1", now, now, date(2026, 11, 20), "test")
@@ -245,7 +245,7 @@ def test_market_v5_contract_models_and_cli_check(tmp_path: Path, capsys: pytest.
 
     demo_dir = Path(__file__).resolve().parents[2] / "examples" / "market_plugins" / "demo"
     assert cli_main(["check", str(demo_dir)]) == 0
-    assert "market:v5" in capsys.readouterr().out
+    assert "market:v6" in capsys.readouterr().out
 
     v3_dir = tmp_path / "old_market_v3"
     pkg_dir = v3_dir / "old_market_v3"
@@ -316,7 +316,7 @@ def test_market_service_accepts_etfs_and_merges_iopv_and_etf_facts() -> None:
             self.at += timedelta(seconds=seconds)
             self._mono += seconds
 
-    class _V5Reader(MarketCapability):
+    class _V6Reader(MarketCapability):
         def __init__(self, clock: _Clock) -> None:
             self._clock = clock
             self.calls: list[tuple[str, object]] = []
@@ -326,7 +326,7 @@ def test_market_service_accepts_etfs_and_merges_iopv_and_etf_facts() -> None:
 
         def _stamp(self) -> Stamp:
             now = self._clock.now()
-            return Stamp(uuid4().hex, now, now, now.astimezone(BEIJING).date(), "v5")
+            return Stamp(uuid4().hex, now, now, now.astimezone(BEIJING).date(), "v6")
 
         def auction(
             self,
@@ -341,30 +341,7 @@ def test_market_service_accepts_etfs_and_merges_iopv_and_etf_facts() -> None:
             self.calls.append(("auction", (security, session)))
             return AuctionResult(security, self._stamp(), session, Decimal("3.815"), 1000)
 
-        def quote(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Quote:
-            del deadline, stop
-            self.calls.append(("quote", security))
-            st = self._stamp()
-            return Quote(
-                security=security,
-                stamp=st,
-                last=Decimal("3.816"),
-                open=Decimal("3.800"),
-                previous_close=Decimal("3.790"),
-                change_pct=Decimal("0.69"),
-                upper_limit=Decimal("4.169"),
-                lower_limit=Decimal("3.411"),
-                bids=(),
-                asks=(),
-                book_stamp=st,
-                high=Decimal("3.820"),
-                volume_shares=Decimal(100000),
-                amount=Decimal("381600.00"),
-                low=Decimal("3.795"),
-                problems=(),
-            )
-
-        def quote_many(
+        def quotes(
             self,
             securities: tuple[Security, ...],
             deadline: datetime,
@@ -373,8 +350,9 @@ def test_market_service_accepts_etfs_and_merges_iopv_and_etf_facts() -> None:
             stop: StopSignal | None = None,
         ) -> dict[Security, Quote | Problem]:
             del deadline, stop
-            self.calls.append(("quote_many", (securities, fields)))
+            self.calls.append(("quotes", (securities, fields)))
             wanted = set(fields)
+            want_book = "book" in wanted
             out: dict[Security, Quote | Problem] = {}
             for sec in securities:
                 st = self._stamp()
@@ -385,49 +363,49 @@ def test_market_service_accepts_etfs_and_merges_iopv_and_etf_facts() -> None:
                         problems.append(self.iopv_problem)
                     else:
                         iopv_val = self.iopv_value
-                out[sec] = Quote(
-                    security=sec,
-                    stamp=st,
-                    last=Decimal("3.815") if "last" in wanted else None,
-                    open=Decimal("3.800") if "last" in wanted else None,
-                    previous_close=Decimal("3.790") if "last" in wanted else None,
-                    change_pct=Decimal("0.66") if "last" in wanted else None,
-                    upper_limit=Decimal("4.169") if "last" in wanted else None,
-                    lower_limit=Decimal("3.411") if "last" in wanted else None,
-                    bids=(),
-                    asks=(),
-                    book_stamp=None,
-                    high=Decimal("3.820") if "last" in wanted else None,
-                    volume_shares=Decimal(100000) if "last" in wanted else None,
-                    amount=Decimal("381500.00") if "last" in wanted else None,
-                    low=Decimal("3.795") if "last" in wanted else None,
-                    problems=tuple(problems),
-                    iopv=iopv_val,
-                )
+                if want_book:
+                    out[sec] = Quote(
+                        security=sec,
+                        stamp=st,
+                        last=Decimal("3.816"),
+                        open=Decimal("3.800"),
+                        previous_close=Decimal("3.790"),
+                        change_pct=Decimal("0.69"),
+                        upper_limit=Decimal("4.169"),
+                        lower_limit=Decimal("3.411"),
+                        bids=(),
+                        asks=(),
+                        book_stamp=st,
+                        high=Decimal("3.820"),
+                        volume_shares=Decimal(100000),
+                        amount=Decimal("381600.00"),
+                        low=Decimal("3.795"),
+                        problems=tuple(problems),
+                        iopv=iopv_val,
+                    )
+                else:
+                    out[sec] = Quote(
+                        security=sec,
+                        stamp=st,
+                        last=Decimal("3.815") if "last" in wanted else None,
+                        open=Decimal("3.800") if "last" in wanted else None,
+                        previous_close=Decimal("3.790") if "last" in wanted else None,
+                        change_pct=Decimal("0.66") if "last" in wanted else None,
+                        upper_limit=Decimal("4.169") if "last" in wanted else None,
+                        lower_limit=Decimal("3.411") if "last" in wanted else None,
+                        bids=(),
+                        asks=(),
+                        book_stamp=None,
+                        high=Decimal("3.820") if "last" in wanted else None,
+                        volume_shares=Decimal(100000) if "last" in wanted else None,
+                        amount=Decimal("381500.00") if "last" in wanted else None,
+                        low=Decimal("3.795") if "last" in wanted else None,
+                        problems=tuple(problems),
+                        iopv=iopv_val,
+                    )
             return out
 
         def facts(
-            self,
-            security: Security,
-            deadline: datetime,
-            *,
-            financial: bool = False,
-            stop: StopSignal | None = None,
-        ) -> SecurityFacts:
-            del deadline, stop
-            self.calls.append(("facts", (security, financial)))
-            st = self._stamp()
-            return SecurityFacts(
-                security=replace(security, name=self.live_facts_name),
-                stamp=st,
-                ordinary_a_share=False,
-                st=False,
-                suspended=False,
-                exchange_traded_etf=True,
-                t_plus_zero=True,
-            )
-
-        def facts_many(
             self,
             securities: tuple[Security, ...],
             deadline: datetime,
@@ -436,33 +414,38 @@ def test_market_service_accepts_etfs_and_merges_iopv_and_etf_facts() -> None:
             stop: StopSignal | None = None,
         ) -> dict[Security, SecurityFacts | Problem]:
             del deadline, stop
-            self.calls.append(("facts_many", (securities, fields)))
+            self.calls.append(("facts", (securities, fields)))
             wanted = set(fields)
             out: dict[Security, SecurityFacts | Problem] = {}
             for sec in securities:
                 st = self._stamp()
                 out[sec] = SecurityFacts(
-                    security=replace(sec, name="沪深300ETF" if "name" in wanted else None),
+                    security=replace(
+                        sec,
+                        name=self.live_facts_name
+                        if self.live_facts_name is not None
+                        else ("沪深300ETF" if "name" in wanted else None),
+                    ),
                     stamp=st,
                     ordinary_a_share=False if wanted & {"name", "exchange_traded_etf", "ordinary_a_share"} else None,
-                    st=None,
-                    suspended=None,
+                    st=False if "st" in wanted else None,
+                    suspended=False if "suspended" in wanted else None,
                     exchange_traded_etf=True if wanted & {"name", "exchange_traded_etf"} else None,
                     t_plus_zero=True if "t_plus_zero" in wanted else None,
                 )
             return out
 
-        def history(
+        def histories(
             self,
-            security: Security,
+            securities: tuple[Security, ...],
             spec: InputSpec,
             as_of: datetime,
             deadline: datetime,
             *,
             stop: StopSignal | None = None,
-        ) -> History:
+        ) -> dict[Security, History | Problem]:
             del deadline, stop
-            self.calls.append(("history", (security, spec)))
+            self.calls.append(("histories", (securities, spec)))
             st = self._stamp()
             bar = Bar(
                 start=as_of - timedelta(days=1),
@@ -475,21 +458,21 @@ def test_market_service_accepts_etfs_and_merges_iopv_and_etf_facts() -> None:
                 volume_shares=Decimal(100000),
                 amount=Decimal("381500.00"),
             )
-            return History(security, spec, st, (bar,))
+            return {security: History(security, spec, st, (bar,)) for security in securities}
 
-        def intraday_bars(self, security, trading_date, deadline, *, stop=None):
+        def intraday_bars(self, securities, trading_date, deadline, *, stop=None):
             raise NotImplementedError
 
-        def daily_bars_range(self, security, start_date, end_date, deadline, *, stop=None):
+        def daily_bars_range(self, securities, start_date, end_date, deadline, *, stop=None):
             raise NotImplementedError
 
-        def capital_changes(self, security, deadline, *, stop=None):
+        def capital_changes(self, securities, deadline, *, stop=None):
             raise NotImplementedError
 
     start = datetime(2026, 11, 20, 10, 0, tzinfo=BEIJING)
     end = start + timedelta(minutes=5)
     clock = _Clock(start)
-    reader = _V5Reader(clock)
+    reader = _V6Reader(clock)
     service = MarketService(clock, reader, source="v5_test")
 
     for bad in (Security("SH", "510301"), Security("SH", "508000"), Security("SZ", "160105")):
@@ -637,10 +620,18 @@ def test_source_publication_accepts_etf_and_mixed_lists_and_rejects_out_of_scope
 
 def test_http_watchlists_securities_node_reference_security_and_formula_trial_for_etfs(tmp_path: Path) -> None:
     with Scene(tmp_path).open() as s:
-        etf_facts = s.market_capability.facts(Security("SH", "510300"), s.clock.now())
+        etf_sec = Security("SH", "510300")
+        stock_sec = Security("SH", "600519")
+        etf_facts = s.market_capability.facts(
+            (etf_sec,), s.clock.now(), fields=("ordinary_a_share", "exchange_traded_etf")
+        )[etf_sec]
+        assert isinstance(etf_facts, SecurityFacts)
         assert etf_facts.ordinary_a_share is False
         assert etf_facts.exchange_traded_etf is True
-        stock_facts = s.market_capability.facts(Security("SH", "600519"), s.clock.now())
+        stock_facts = s.market_capability.facts(
+            (stock_sec,), s.clock.now(), fields=("ordinary_a_share", "exchange_traded_etf")
+        )[stock_sec]
+        assert isinstance(stock_facts, SecurityFacts)
         assert stock_facts.ordinary_a_share is True
         assert stock_facts.exchange_traded_etf is False
 

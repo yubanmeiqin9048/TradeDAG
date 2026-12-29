@@ -95,18 +95,7 @@ class MemoryMarketCapability(MarketCapability):
         now = self._clock.now()
         return replace(stamp, received_at=now, trading_date=now.astimezone(BEIJING).date())
 
-    def quote(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Quote:
-        del deadline, stop
-        self._check_public()
-        entry = self._quotes.get(security)
-        if entry is None:
-            raise Rejected(Problem("missing_input", "无报价", subject=security))
-        if isinstance(entry, Problem):
-            raise Rejected(entry)
-        st = self._fresh_stamp(entry.stamp)
-        return replace(entry, stamp=st, book_stamp=st if entry.book_stamp else None)
-
-    def quote_many(
+    def quotes(
         self,
         securities: tuple[Security, ...],
         deadline: datetime,
@@ -129,15 +118,6 @@ class MemoryMarketCapability(MarketCapability):
         return out
 
     def facts(
-        self, security: Security, deadline: datetime, *, financial: bool = False, stop: StopSignal | None = None
-    ) -> SecurityFacts:
-        del deadline, financial, stop
-        self._check_public()
-        now = self._clock.now()
-        st = Stamp(f"facts-{security.code}", now, now, now.astimezone(BEIJING).date(), "memory-market")
-        return SecurityFacts(security, st, True, False, False, Decimal(1000000), Decimal(2000000), st)
-
-    def facts_many(
         self,
         securities: tuple[Security, ...],
         deadline: datetime,
@@ -154,56 +134,60 @@ class MemoryMarketCapability(MarketCapability):
             out[sec] = SecurityFacts(sec, st, True, False, False, Decimal(1000000), Decimal(2000000), st)
         return out
 
-    def history(
+    def histories(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         spec: InputSpec,
         as_of: datetime,
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> History:
+    ) -> dict[Security, History | Problem]:
         del as_of, deadline, stop
         self._check_public()
-        entry = self._histories.get(security)
-        if entry is None:
-            raise Rejected(Problem("history_short", "历史不足", subject=security))
-        if isinstance(entry, Problem):
-            raise Rejected(entry)
-        st = self._fresh_stamp(entry.stamp)
-        return replace(entry, spec=spec, stamp=st)
+        out: dict[Security, History | Problem] = {}
+        for security in securities:
+            entry = self._histories.get(security)
+            if entry is None:
+                out[security] = Problem("history_short", "历史不足", subject=security)
+            elif isinstance(entry, Problem):
+                out[security] = entry
+            else:
+                st = self._fresh_stamp(entry.stamp)
+                out[security] = replace(entry, spec=spec, stamp=st)
+        return out
 
     def intraday_bars(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         trading_date: date,
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> HistoricalIntraday:
-        del security, trading_date, deadline, stop
+    ) -> dict[Security, HistoricalIntraday | Problem]:
+        del securities, trading_date, deadline, stop
         raise NotImplementedError
 
     def daily_bars_range(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         start_date: date,
         end_date: date,
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> HistoricalDailyBars:
-        del security, start_date, end_date, deadline, stop
+    ) -> dict[Security, HistoricalDailyBars | Problem]:
+        del securities, start_date, end_date, deadline, stop
         raise NotImplementedError
 
     def capital_changes(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> CapitalChanges:
-        del security, deadline, stop
+    ) -> dict[Security, CapitalChanges | Problem]:
+        del securities, deadline, stop
         raise NotImplementedError
 
     def limit_events(

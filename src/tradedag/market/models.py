@@ -353,13 +353,27 @@ class MarketData(Protocol):
         self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...]
     ) -> dict[Security, SecurityFacts | Problem]:
         """
-        按因子所需名称、股本、上市日期及行业批量读取；不附带停牌请求，缺证券与公共失败分别表达。
+        按因子所需名称、品种分类、风险警示（`st`）、停牌位（`suspended`）、股本、上市日期、行业及板块批量读取；缺证券与公共失败分别表达。
         """
         ...
 
     def history(
         self, security: Security, spec: InputSpec, as_of: datetime, deadline: datetime, *, refresh: bool = False
     ) -> History: ...
+
+    def history_many(
+        self,
+        securities: tuple[Security, ...],
+        spec: InputSpec,
+        as_of: datetime,
+        deadline: datetime,
+        *,
+        refresh: bool = False,
+    ) -> dict[Security, History | Problem]:
+        """
+        按相同窗口与截止时刻批量读取升序实际 K 线；缺根数或成员级读取失败逐项返回 Problem，公共故障抛 Rejected。
+        """
+        ...
 
     def facts(self, security: Security, deadline: datetime, *, financial: bool = False) -> SecurityFacts: ...
 

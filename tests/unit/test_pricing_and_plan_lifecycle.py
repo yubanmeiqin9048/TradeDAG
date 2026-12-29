@@ -266,20 +266,26 @@ def test_http_workflow_clamp_to_limits_roundtrip_and_plan_generation(tmp_path) -
 
     scene = Scene(tmp_path / "clamp-http")
     scene.window.available_cash = D(100000)
-    orig_quote = scene.market_capability.quote
+    orig_quotes = scene.market_capability.quotes
 
-    def custom_quote(security: Security, deadline: datetime, *, stop=None) -> Quote:
-        base = orig_quote(security, deadline, stop=stop)
-        return replace(
-            base,
-            open=D("10.80"),
-            last=D("10.85"),
-            previous_close=D("10.00"),
-            upper_limit=D("11.00"),
-            lower_limit=D("9.00"),
-        )
+    def custom_quotes(
+        securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...], stop=None
+    ) -> dict[Security, Any]:
+        return {
+            security: replace(
+                entry,
+                open=D("10.80"),
+                last=D("10.85"),
+                previous_close=D("10.00"),
+                upper_limit=D("11.00"),
+                lower_limit=D("9.00"),
+            )
+            if isinstance(entry, Quote)
+            else entry
+            for security, entry in orig_quotes(securities, deadline, fields=fields, stop=stop).items()
+        }
 
-    scene.market_capability.quote = custom_quote
+    scene.market_capability.quotes = custom_quotes
     with scene.open() as s:
         u_clamp = s.setup_unit("截断单元", 20000)
         u_strict = s.setup_unit("严格单元", 20000)
@@ -683,23 +689,31 @@ def test_http_pricing_modes_offsets_and_frozen_vs_realtime_freshness(tmp_path) -
     scene = Scene(tmp_path / "ticket-275-pricing")
     scene.window.available_cash = D(100000)
     book_prices: dict[str, tuple[D, D, D]] = {"000001": (D("10.00"), D("10.05"), D("10.03"))}
-    orig_quote = scene.market_capability.quote
+    orig_quotes = scene.market_capability.quotes
 
-    def custom_quote(security: Security, deadline: datetime, *, stop=None) -> Quote:
-        base = orig_quote(security, deadline, stop=stop)
-        bid1, ask1, last = book_prices.get(security.code, (D("10.00"), D("10.05"), D("10.03")))
-        return replace(
-            base,
-            last=last,
-            open=D("10.02"),
-            previous_close=D("10.00"),
-            upper_limit=D("11.00"),
-            lower_limit=D("9.00"),
-            bids=tuple(BookLevel(i, bid1 - D("0.01") * (i - 1), D(1000)) for i in range(1, 6)),
-            asks=tuple(BookLevel(i, ask1 + D("0.01") * (i - 1), D(1000)) for i in range(1, 6)),
-        )
+    def custom_quotes(
+        securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...], stop=None
+    ) -> dict[Security, Any]:
+        want_book = "book" in fields
+        out: dict[Security, Any] = {}
+        for security, entry in orig_quotes(securities, deadline, fields=fields, stop=stop).items():
+            if not isinstance(entry, Quote):
+                out[security] = entry
+                continue
+            bid1, ask1, last = book_prices.get(security.code, (D("10.00"), D("10.05"), D("10.03")))
+            out[security] = replace(
+                entry,
+                last=last,
+                open=D("10.02"),
+                previous_close=D("10.00"),
+                upper_limit=D("11.00"),
+                lower_limit=D("9.00"),
+                bids=tuple(BookLevel(i, bid1 - D("0.01") * (i - 1), D(1000)) for i in range(1, 6)) if want_book else (),
+                asks=tuple(BookLevel(i, ask1 + D("0.01") * (i - 1), D(1000)) for i in range(1, 6)) if want_book else (),
+            )
+        return out
 
-    scene.market_capability.quote = custom_quote
+    scene.market_capability.quotes = custom_quotes
 
     with scene.open() as s:
         u1 = s.setup_unit("字段冻结单元", 20000)
@@ -861,22 +875,29 @@ def test_http_pricing_modes_offsets_and_frozen_vs_realtime_freshness(tmp_path) -
         assert "10.05 100" in scene.window.commands[-1]
 
     scene2 = Scene(tmp_path / "ticket-275-freshness")
-    orig_q2 = scene2.market_capability.quote
+    orig_q2 = scene2.market_capability.quotes
 
-    def custom_q2(security: Security, deadline: datetime, *, stop=None) -> Quote:
-        base = orig_q2(security, deadline, stop=stop)
-        return replace(
-            base,
-            last=D("10.03"),
-            open=D("10.02"),
-            previous_close=D("10.00"),
-            upper_limit=D("11.00"),
-            lower_limit=D("9.00"),
-            bids=(BookLevel(1, D("10.00"), D(1000)),),
-            asks=(BookLevel(1, D("10.05"), D(1000)),),
-        )
+    def custom_q2(
+        securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...], stop=None
+    ) -> dict[Security, Any]:
+        want_book = "book" in fields
+        return {
+            security: replace(
+                entry,
+                last=D("10.03"),
+                open=D("10.02"),
+                previous_close=D("10.00"),
+                upper_limit=D("11.00"),
+                lower_limit=D("9.00"),
+                bids=(BookLevel(1, D("10.00"), D(1000)),) if want_book else (),
+                asks=(BookLevel(1, D("10.05"), D(1000)),) if want_book else (),
+            )
+            if isinstance(entry, Quote)
+            else entry
+            for security, entry in orig_q2(securities, deadline, fields=fields, stop=stop).items()
+        }
 
-    scene2.market_capability.quote = custom_q2
+    scene2.market_capability.quotes = custom_q2
     with scene2.open() as s:
         u_rt = s.setup_unit("自动实时", 20000)
         u_frz = s.setup_unit("自动冻结", 20000)
@@ -946,22 +967,29 @@ def test_http_same_source_replace_stale_confirm_and_concurrent_contention(tmp_pa
 
     scene = Scene(tmp_path / "ticket-275-replace-race")
     ask_price = D("10.00")
-    orig_quote = scene.market_capability.quote
+    orig_quotes = scene.market_capability.quotes
 
-    def custom_quote(security: Security, deadline: datetime, *, stop=None) -> Quote:
-        base = orig_quote(security, deadline, stop=stop)
-        return replace(
-            base,
-            last=ask_price,
-            open=D("10.00"),
-            previous_close=D("10.00"),
-            upper_limit=D("11.00"),
-            lower_limit=D("9.00"),
-            bids=(BookLevel(1, ask_price - D("0.01"), D(1000)),),
-            asks=(BookLevel(1, ask_price, D(1000)),),
-        )
+    def custom_quotes(
+        securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...], stop=None
+    ) -> dict[Security, Any]:
+        want_book = "book" in fields
+        return {
+            security: replace(
+                entry,
+                last=ask_price,
+                open=D("10.00"),
+                previous_close=D("10.00"),
+                upper_limit=D("11.00"),
+                lower_limit=D("9.00"),
+                bids=(BookLevel(1, ask_price - D("0.01"), D(1000)),) if want_book else (),
+                asks=(BookLevel(1, ask_price, D(1000)),) if want_book else (),
+            )
+            if isinstance(entry, Quote)
+            else entry
+            for security, entry in orig_quotes(securities, deadline, fields=fields, stop=stop).items()
+        }
 
-    scene.market_capability.quote = custom_quote
+    scene.market_capability.quotes = custom_quotes
 
     with scene.open() as s:
         uid = s.setup_unit("替换与竞争单元", 15000)
@@ -1112,13 +1140,15 @@ def test_http_same_source_replace_stale_confirm_and_concurrent_contention(tmp_pa
         assert D(s.call("GET", f"units/{uid}")["reserved_cash"]) == D(0)
 
         barrier = Barrier(2, timeout=5)
-        base_quote = scene.market_capability.quote
+        base_quotes = scene.market_capability.quotes
 
-        def synced_quote(security: Security, deadline: datetime, *, stop=None) -> Quote:
+        def synced_quotes(
+            securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...], stop=None
+        ) -> dict[Security, Any]:
             barrier.wait()
-            return base_quote(security, deadline, stop=stop)
+            return base_quotes(securities, deadline, fields=fields, stop=stop)
 
-        monkeypatch.setattr(scene.market_capability, "quote", synced_quote)
+        monkeypatch.setattr(scene.market_capability, "quotes", synced_quotes)
 
         def confirm_one(pid: str):
             resp = s.http.post(f"plans/{pid}/confirm")
@@ -1129,7 +1159,7 @@ def test_http_same_source_replace_stale_confirm_and_concurrent_contention(tmp_pa
         with ThreadPoolExecutor(max_workers=2) as pool:
             outcomes = list(pool.map(confirm_one, (pa["plan_id"], pb["plan_id"])))
 
-        monkeypatch.setattr(scene.market_capability, "quote", base_quote)
+        monkeypatch.setattr(scene.market_capability, "quotes", base_quotes)
         ok_list = [o for o in outcomes if o[0] == "ok"]
         rej_list = [o for o in outcomes if o[0] == "rejected"]
         assert len(ok_list) == 1 and len(rej_list) == 1
@@ -1146,22 +1176,29 @@ def test_http_unknown_send_partial_fill_reopen_reconcile_and_inflight_serial(tmp
     from tests.support.terminal_fake import fill_fact, order_fact, position_fact
 
     scene = Scene(tmp_path / "ticket-275-reconcile")
-    orig_quote = scene.market_capability.quote
+    orig_quotes = scene.market_capability.quotes
 
-    def custom_quote(security: Security, deadline: datetime, *, stop=None) -> Quote:
-        base = orig_quote(security, deadline, stop=stop)
-        return replace(
-            base,
-            last=D("10.00"),
-            open=D("10.00"),
-            previous_close=D("10.00"),
-            upper_limit=D("11.00"),
-            lower_limit=D("9.00"),
-            bids=(BookLevel(1, D("9.99"), D(1000)),),
-            asks=(BookLevel(1, D("10.00"), D(1000)),),
-        )
+    def custom_quotes(
+        securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...], stop=None
+    ) -> dict[Security, Any]:
+        want_book = "book" in fields
+        return {
+            security: replace(
+                entry,
+                last=D("10.00"),
+                open=D("10.00"),
+                previous_close=D("10.00"),
+                upper_limit=D("11.00"),
+                lower_limit=D("9.00"),
+                bids=(BookLevel(1, D("9.99"), D(1000)),) if want_book else (),
+                asks=(BookLevel(1, D("10.00"), D(1000)),) if want_book else (),
+            )
+            if isinstance(entry, Quote)
+            else entry
+            for security, entry in orig_quotes(securities, deadline, fields=fields, stop=stop).items()
+        }
 
-    scene.market_capability.quote = custom_quote
+    scene.market_capability.quotes = custom_quotes
     day_str = scene.clock.at.astimezone(BEIJING).strftime("%Y%m%d")
     send_calls = 0
 

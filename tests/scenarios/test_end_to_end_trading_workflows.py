@@ -9,7 +9,7 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
-from tradedag_sdk import BEIJING, BookLevel, Quote, Security, Stamp
+from tradedag_sdk import BEIJING, BookLevel, Problem, Quote, Security, Stamp
 from tradedag_sdk.sources import SourceObservation
 from tradedag_sdk.terminal import SendEvidence
 
@@ -89,19 +89,32 @@ def test_e2e_five_step_shortest_selection_flow(tmp_path: Path, monkeypatch: pyte
         for i in range(1, 13)
     }
 
-    def custom_quote(
-        self: OfflineMarketCapability, security: Security, deadline: datetime, *, stop: Any = None
-    ) -> Quote:
-        del deadline, stop
-        last, amount = quote_map.get(security.code, (Decimal("10.00"), Decimal(500000)))
-        return _make_quote(self.clock, security, last=last, prev_close=Decimal("10.00"), amount=amount)
+    def custom_quotes(
+        self: OfflineMarketCapability,
+        securities: tuple[Security, ...],
+        deadline: datetime,
+        *,
+        fields: tuple[str, ...],
+        stop: Any = None,
+    ) -> dict[Security, Quote | Problem]:
+        del deadline, fields, stop
+        return {
+            security: _make_quote(
+                self.clock,
+                security,
+                last=quote_map.get(security.code, (Decimal("10.00"), Decimal(500000)))[0],
+                prev_close=Decimal("10.00"),
+                amount=quote_map.get(security.code, (Decimal("10.00"), Decimal(500000)))[1],
+            )
+            for security in securities
+        }
 
     def read_source(strategy_id: str, trading_date: date, deadline: datetime, observed: Any = ()) -> SourceObservation:
         del strategy_id, trading_date, deadline, observed
         now = scene.clock.now()
         return SourceObservation("complete", securities, received_at=now, available_at=now)
 
-    monkeypatch.setattr(OfflineMarketCapability, "quote", custom_quote)
+    monkeypatch.setattr(OfflineMarketCapability, "quotes", custom_quotes)
     monkeypatch.setattr(scene, "source", read_source)
 
     with scene.open() as s:
@@ -238,20 +251,27 @@ def test_e2e_morning_watchlist_and_intraday_tiered_buy_only_rebalance(
     prices: dict[str, Decimal] = {"000001": Decimal("10.00"), "000002": Decimal("10.00")}
     amounts: dict[str, Decimal] = {"000001": Decimal(9000000), "000002": Decimal(5000000)}
 
-    def custom_quote(
-        self: OfflineMarketCapability, security: Security, deadline: datetime, *, stop: Any = None
-    ) -> Quote:
-        del deadline, stop
-        p = prices[security.code]
-        return _make_quote(
-            self.clock,
-            security,
-            last=p,
-            prev_close=Decimal("10.00"),
-            amount=amounts[security.code],
-            bids=(BookLevel(1, p, Decimal(50000)),),
-            asks=(BookLevel(1, p, Decimal(50000)),),
-        )
+    def custom_quotes(
+        self: OfflineMarketCapability,
+        securities: tuple[Security, ...],
+        deadline: datetime,
+        *,
+        fields: tuple[str, ...],
+        stop: Any = None,
+    ) -> dict[Security, Quote | Problem]:
+        del deadline, fields, stop
+        return {
+            security: _make_quote(
+                self.clock,
+                security,
+                last=prices[security.code],
+                prev_close=Decimal("10.00"),
+                amount=amounts[security.code],
+                bids=(BookLevel(1, prices[security.code], Decimal(50000)),),
+                asks=(BookLevel(1, prices[security.code], Decimal(50000)),),
+            )
+            for security in securities
+        }
 
     def read_source(strategy_id: str, trading_date: date, deadline: datetime, observed: Any = ()) -> SourceObservation:
         del strategy_id, trading_date, deadline, observed
@@ -266,7 +286,7 @@ def test_e2e_morning_watchlist_and_intraday_tiered_buy_only_rebalance(
             available_at=now,
         )
 
-    monkeypatch.setattr(OfflineMarketCapability, "quote", custom_quote)
+    monkeypatch.setattr(OfflineMarketCapability, "quotes", custom_quotes)
     monkeypatch.setattr(scene, "source", read_source)
 
     with scene.open() as s:
@@ -550,13 +570,21 @@ def test_e2e_day_trading_t0_cancel_and_order_event_rebalance_and_serial_blocking
     scene.clock.at = datetime(2026, 11, 20, 10, 0, 0, tzinfo=BEIJING)
     scene.window.holdings = (position_fact("000001", "SZ", "1000", "1000"),)
 
-    def custom_quote(
-        self: OfflineMarketCapability, security: Security, deadline: datetime, *, stop: Any = None
-    ) -> Quote:
-        del deadline, stop
-        return _make_quote(self.clock, security, last=Decimal("10.00"), prev_close=Decimal("10.00"))
+    def custom_quotes(
+        self: OfflineMarketCapability,
+        securities: tuple[Security, ...],
+        deadline: datetime,
+        *,
+        fields: tuple[str, ...],
+        stop: Any = None,
+    ) -> dict[Security, Quote | Problem]:
+        del deadline, fields, stop
+        return {
+            security: _make_quote(self.clock, security, last=Decimal("10.00"), prev_close=Decimal("10.00"))
+            for security in securities
+        }
 
-    monkeypatch.setattr(OfflineMarketCapability, "quote", custom_quote)
+    monkeypatch.setattr(OfflineMarketCapability, "quotes", custom_quotes)
 
     with scene.open() as s:
         live_uid = s.setup_unit(
@@ -859,13 +887,21 @@ def test_e2e_grid_resting_limit_order_and_unknown_outcome_serial_blocking(
     scene = Scene(tmp_path / "grid_unknown")
     scene.clock.at = datetime(2026, 11, 20, 10, 0, 0, tzinfo=BEIJING)
 
-    def custom_quote(
-        self: OfflineMarketCapability, security: Security, deadline: datetime, *, stop: Any = None
-    ) -> Quote:
-        del deadline, stop
-        return _make_quote(self.clock, security, last=Decimal("10.00"), prev_close=Decimal("10.00"))
+    def custom_quotes(
+        self: OfflineMarketCapability,
+        securities: tuple[Security, ...],
+        deadline: datetime,
+        *,
+        fields: tuple[str, ...],
+        stop: Any = None,
+    ) -> dict[Security, Quote | Problem]:
+        del deadline, fields, stop
+        return {
+            security: _make_quote(self.clock, security, last=Decimal("10.00"), prev_close=Decimal("10.00"))
+            for security in securities
+        }
 
-    monkeypatch.setattr(OfflineMarketCapability, "quote", custom_quote)
+    monkeypatch.setattr(OfflineMarketCapability, "quotes", custom_quotes)
 
     with scene.open() as s:
         live_uid = s.setup_unit("实盘网格单元", 50000)

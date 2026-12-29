@@ -481,30 +481,7 @@ def _make_market_plugin(clock: _SwitchableClock) -> PluginDescriptor:
             at = clock.now()
             return Stamp("mkt-s", at, None, at.astimezone(BEIJING).date(), "mkt")
 
-        def quote(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Quote:
-            del deadline, stop
-            st = self._stamp()
-            levels = tuple(BookLevel(i, Decimal(9 + i), Decimal(200)) for i in range(1, 6))
-            return Quote(
-                security=security,
-                stamp=st,
-                last=Decimal("10.00"),
-                open=Decimal("10.00"),
-                previous_close=Decimal("10.00"),
-                change_pct=Decimal(0),
-                upper_limit=Decimal("11.00"),
-                lower_limit=Decimal("9.00"),
-                bids=levels,
-                asks=levels,
-                book_stamp=st,
-                high=Decimal("10.00"),
-                volume_shares=None,
-                amount=None,
-                low=Decimal("10.00"),
-                problems=(),
-            )
-
-        def quote_many(
+        def quotes(
             self,
             securities: tuple[Security, ...],
             deadline: datetime,
@@ -512,21 +489,33 @@ def _make_market_plugin(clock: _SwitchableClock) -> PluginDescriptor:
             fields: tuple[str, ...],
             stop: StopSignal | None = None,
         ) -> dict[Security, Quote | Problem]:
-            del fields
-            return {sec: self.quote(sec, deadline, stop=stop) for sec in securities}
+            del deadline, stop
+            want_book = "book" in fields
+            st = self._stamp()
+            levels = tuple(BookLevel(i, Decimal(9 + i), Decimal(200)) for i in range(1, 6)) if want_book else ()
+            return {
+                security: Quote(
+                    security=security,
+                    stamp=st,
+                    last=Decimal("10.00"),
+                    open=Decimal("10.00"),
+                    previous_close=Decimal("10.00"),
+                    change_pct=Decimal(0),
+                    upper_limit=Decimal("11.00"),
+                    lower_limit=Decimal("9.00"),
+                    bids=levels,
+                    asks=levels,
+                    book_stamp=st if want_book else None,
+                    high=Decimal("10.00"),
+                    volume_shares=None,
+                    amount=None,
+                    low=Decimal("10.00"),
+                    problems=(),
+                )
+                for security in securities
+            }
 
         def facts(
-            self,
-            security: Security,
-            deadline: datetime,
-            *,
-            financial: bool = False,
-            stop: StopSignal | None = None,
-        ) -> SecurityFacts:
-            del deadline, financial, stop
-            return SecurityFacts(security, self._stamp(), True, False, False)
-
-        def facts_many(
             self,
             securities: tuple[Security, ...],
             deadline: datetime,
@@ -534,23 +523,40 @@ def _make_market_plugin(clock: _SwitchableClock) -> PluginDescriptor:
             fields: tuple[str, ...],
             stop: StopSignal | None = None,
         ) -> dict[Security, SecurityFacts | Problem]:
-            del fields
-            return {sec: self.facts(sec, deadline, stop=stop) for sec in securities}
+            del deadline, fields, stop
+            st = self._stamp()
+            return {security: SecurityFacts(security, st, True, False, False) for security in securities}
 
-        def history(
-            self, security: Security, spec: Any, as_of: datetime, deadline: datetime, *, stop: Any = None
-        ) -> Any:
+        def histories(
+            self,
+            securities: tuple[Security, ...],
+            spec: Any,
+            as_of: datetime,
+            deadline: datetime,
+            *,
+            stop: Any = None,
+        ) -> dict[Security, Any]:
             raise NotImplementedError
 
-        def intraday_bars(self, security: Security, trading_date: date, deadline: datetime, *, stop: Any = None) -> Any:
+        def intraday_bars(
+            self, securities: tuple[Security, ...], trading_date: date, deadline: datetime, *, stop: Any = None
+        ) -> dict[Security, Any]:
             raise NotImplementedError
 
         def daily_bars_range(
-            self, security: Security, start_date: date, end_date: date, deadline: datetime, *, stop: Any = None
-        ) -> Any:
+            self,
+            securities: tuple[Security, ...],
+            start_date: date,
+            end_date: date,
+            deadline: datetime,
+            *,
+            stop: Any = None,
+        ) -> dict[Security, Any]:
             raise NotImplementedError
 
-        def capital_changes(self, security: Security, deadline: datetime, *, stop: Any = None) -> Any:
+        def capital_changes(
+            self, securities: tuple[Security, ...], deadline: datetime, *, stop: Any = None
+        ) -> dict[Security, Any]:
             raise NotImplementedError
 
     class _MktPlugin(Plugin):

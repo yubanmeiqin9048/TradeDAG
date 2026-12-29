@@ -226,6 +226,42 @@ class RoundCache:
         """
         return self._quotes.values(sec)
 
+    def lookup_history(self, sec: Security, spec: InputSpec) -> History | Problem | None:
+        """
+        查找覆盖目标窗口的本轮历史 K 线或已缓存的成员级失败记录。
+        """
+        err_key = (sec, spec)
+        prior_err = self._history_errors.get(err_key)
+        if prior_err is not None:
+            return prior_err
+        exact = self._history_exact.get(err_key)
+        if exact is not None:
+            return exact
+        scope_key = (sec, replace(spec, window=0))
+        cached = self._history_by_scope.get(scope_key)
+        if cached is not None and len(cached.bars) >= spec.window:
+            sliced = cached if cached.spec == spec else replace(cached, spec=spec, bars=cached.bars[-spec.window :])
+            self._history_exact[err_key] = sliced
+            return sliced
+        return None
+
+    def store_history(self, sec: Security, spec: InputSpec, value: History | Problem) -> None:
+        """
+        记录指定证券与窗口规格在本轮取得的升序历史 K 线或可缓存的成员级失败。
+        """
+        err_key = (sec, spec)
+        if isinstance(value, Problem):
+            if value.code in {"history_short", "warmup_short"} or (
+                value.code in {"missing_input", "expired"} and value.subject == sec
+            ):
+                self._history_errors[err_key] = value
+            return
+        self._history_exact[err_key] = value
+        scope_key = (sec, replace(spec, window=0))
+        cached = self._history_by_scope.get(scope_key)
+        if cached is None or len(value.bars) >= len(cached.bars):
+            self._history_by_scope[scope_key] = value
+
     def get_history(
         self,
         sec: Security,
@@ -1047,6 +1083,46 @@ class BatchEvaluator:
         for sec, value in collected.items():
             self.round_cache.store_facts(sec, fact_field_set, value)
 
+    def fetch_history_batch(
+        self,
+        members: Sequence[Member],
+        spec: InputSpec,
+        *,
+        security_override: Security | None = None,
+        formula_id: str | None = None,
+    ) -> dict[Security, Problem]:
+        """
+        批量拉取缺失证券的历史 K 线窗口并写入本轮缓存；不可缓存的成员级错误原样返回供后续统一归类。
+        """
+        if security_override is not None:
+            securities: tuple[Security, ...] = (security_override,) if members else ()
+        else:
+            securities = tuple(
+                dict.fromkeys(m.subject.security if isinstance(m.subject, PositionKey) else m.subject for m in members)
+            )
+        if not securities:
+            return {}
+        needed = tuple(sec for sec in securities if self.round_cache.lookup_history(sec, spec) is None)
+        if not needed:
+            return {}
+        self.check()
+        try:
+            collected = self.env.market.history_many(needed, spec, self.now, self.evidence.deadline)
+        except Rejected as exc:
+            raise Rejected(replace(exc.problem, node_id=self.node_id, formula_id=formula_id)) from exc
+        transient_errors: dict[Security, Problem] = {}
+        for sec, value in collected.items():
+            if isinstance(value, Problem):
+                if value.code in {"history_short", "warmup_short"} or (
+                    value.code in {"missing_input", "expired"} and value.subject == sec
+                ):
+                    self.round_cache.store_history(sec, spec, value)
+                else:
+                    transient_errors[sec] = value
+            else:
+                self.round_cache.store_history(sec, spec, value)
+        return transient_errors
+
     def fetch_quotes_batch(
         self,
         members: Sequence[Member],
@@ -1088,6 +1164,7 @@ class BatchEvaluator:
         spec: InputSpec,
         *,
         security_override: Security | None = None,
+        history_errors: Mapping[Security, Problem] | None = None,
     ) -> FormulaInputs:
         """
         为单个成员固定公式或表达式所需的静态输入（辅助事实、历史 K 线、涨停事件与龙虎榜）。
@@ -1107,6 +1184,8 @@ class BatchEvaluator:
             if f.finance_stamp:
                 proof.add(f.finance_stamp)
         if dep.history_fields or dep.minimum_bars:
+            if history_errors and sec in history_errors:
+                raise Rejected(history_errors[sec])
             h = self.get_history(sec, spec, m)
             proof.add(h.stamp, self.ttl if any(not b.complete for b in h.bars) else None)
         events = None
@@ -1251,10 +1330,19 @@ class BatchEvaluator:
         self.fetch_facts_batch(
             rows, dep.fact_fields, formula_id=snap.use.formula_id, security_override=effective_security
         )
+        history_errors: dict[Security, Problem] = {}
+        if dep.history_fields or dep.minimum_bars:
+            history_errors = self.fetch_history_batch(
+                rows, eval_snap.use.inputs, formula_id=snap.use.formula_id, security_override=effective_security
+            )
         for m in rows:
             try:
                 fixed[m.subject] = self.acquire_static_inputs(
-                    m, dep, eval_snap.use.inputs, security_override=effective_security
+                    m,
+                    dep,
+                    eval_snap.use.inputs,
+                    security_override=effective_security,
+                    history_errors=history_errors,
                 )
             except Rejected as exc:
                 member_problems[m.subject] = self._classify_input_error(snap, m, exc, output)

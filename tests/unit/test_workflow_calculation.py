@@ -554,6 +554,9 @@ def test_factor_inputs_batch_quotes_after_all_histories(public_failure: bool) ->
         }
 
     service.market.history.side_effect = history
+    service.market.history_many.side_effect = lambda secs, spec, as_of, deadline, *, refresh=False: {
+        sec: history(sec, spec, as_of, deadline) for sec in secs
+    }
     service.market.quote_many.side_effect = quote_many
     if public_failure:
         with pytest.raises(Rejected) as caught:
@@ -3222,10 +3225,15 @@ def test_intra_round_cache_isolates_params_input_specs_and_evidence_with_identic
     svc_mock.formulas.dependencies.return_value = Dependencies(("close",), (), (), 1, ())
     svc_mock.formulas.evaluate.side_effect = direct_eval
     svc_mock.market.cached_name.return_value = None
-    svc_mock.market.history.side_effect = [
-        History(s1, spec10, Stamp("h-v1", now, None, now.date(), "v1"), ()),
-        History(s1, spec10, Stamp("h-v2", now, None, now.date(), "v2"), ()),
-    ]
+    direct_histories = iter(
+        (
+            History(s1, spec10, Stamp("h-v1", now, None, now.date(), "v1"), ()),
+            History(s1, spec10, Stamp("h-v2", now, None, now.date(), "v2"), ()),
+        )
+    )
+    svc_mock.market.history_many.side_effect = lambda secs, spec, as_of, deadline, *, refresh=False: {
+        sec: next(direct_histories) for sec in secs
+    }
     out1 = calculate_route(
         svc_mock,
         "r1",
@@ -3295,6 +3303,9 @@ def test_intra_round_cache_isolates_params_input_specs_and_evidence_with_identic
         m_svc.market.history.side_effect = lambda sec, sp, as_of, dl: History(
             sec, sp, Stamp(f"same-h-{sec.code}", now, None, now.date(), "v"), ()
         )
+        m_svc.market.history_many.side_effect = lambda secs, sp, as_of, dl, *, refresh=False: {
+            sec: m_svc.market.history(sec, sp, as_of, dl) for sec in secs
+        }
         init_rows = tuple(Member(sec, (), {}, (), None, None, None, None) for sec in (s1, s2))
         snaps = {dump(use_n5_w10): snap}
         rc = RoundCache() if shared else None
@@ -3873,3 +3884,61 @@ def test_route_uses_position_fields_detects_formula_condition_parameters(workflo
     nested_route = RouteNode("route", (RouteRule("r2", "嵌套参", ConditionGroup("all", (nested_fc,))),))
     assert route_uses_position_fields(formulas, direct_route, {}) is True
     assert route_uses_position_fields(formulas, nested_route, {}) is True
+
+
+def test_evaluate_leaf_fetches_history_many_once_and_classifies_history_short(workflow_setup) -> None:
+    service, *_ = workflow_setup
+    sec_ok = SEC
+    sec_short = Security("SZ", "000001")
+    rows = (
+        Member(sec_ok, (), {}, (), None, None, None, None),
+        Member(sec_short, (), {}, (), None, None, None, None),
+    )
+    definition = Definition("batch_hist", "批量历史", "out:C;", (), (Output("out", "number"),))
+    snap = FormulaSnapshot("snap-batch-hist", "r1", definition, replace(USE, formula_id="batch_hist"))
+    seen_batches: list[tuple[Security, ...]] = []
+    stamp = Stamp("h-ok", service.clock.now(), None, service.clock.now().date(), "mem")
+
+    def fake_history_many(secs, spec, as_of, deadline, *, refresh=False):
+        del as_of, deadline, refresh
+        seen_batches.append(secs)
+        return {
+            sec_ok: History(sec_ok, spec, stamp, ()),
+            sec_short: Problem("history_short", "实际 K 线根数不足。", subject=sec_short),
+        }
+
+    service.formulas.dependencies.return_value = Dependencies(("close",), (), (), 1, ())
+    service.formulas.evaluate.return_value = {"out": 12.5}
+    service.market.history.reset_mock()
+    service.market.history_many.side_effect = fake_history_many
+
+    evaluator = nodes_common.BatchEvaluator(
+        service,
+        "rt_batch",
+        rows,
+        RoundCache(),
+        Evidence(service.clock.now() + timedelta(seconds=60)),
+        60,
+        lambda: None,
+    )
+    results = evaluator.evaluate_leaf(list(rows), snap, output="out")
+
+    assert seen_batches == [(sec_ok, sec_short)]
+    service.market.history.assert_not_called()
+    assert results[sec_ok].problem is None
+    assert results[sec_ok].value == 12.5
+    short_problem = results[sec_short].problem
+    assert short_problem is not None
+    assert (
+        short_problem.code,
+        short_problem.subject,
+        short_problem.node_id,
+        short_problem.formula_id,
+        short_problem.output,
+    ) == (
+        "history_short",
+        sec_short,
+        "rt_batch",
+        "batch_hist",
+        "out",
+    )

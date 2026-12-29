@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping
 from concurrent.futures import Future
 from contextlib import contextmanager
 from dataclasses import replace
@@ -35,7 +35,7 @@ from tradedag.kernel.calendar import XshgCalendar
 from tradedag.kernel.errors import UntrustedBoundary, UntrustedFailure
 
 from .cache import DEFAULT_MARKET_CAPACITY, KeyedCoalescer, MarketCache, fresh
-from .history import HistoryCache, cutoff_bucket
+from .history import HistoryCache, HistoryPlan, cutoff_bucket
 
 
 class _CallStop:
@@ -443,8 +443,15 @@ class MarketService(XshgCalendar):
         last_book = self._cache.cached_book_quote(security)
 
         def read(reader: MarketCapability, stop: StopSignal) -> Quote:
-            raw = reader.quote(security, deadline, stop=stop)
-            normalized = self._normalize_quote(security, raw)
+            raw_map = reader.quotes((security,), deadline, fields=("book", "upper_limit", "lower_limit"), stop=stop)
+            if security not in raw_map:
+                raise Rejected(Problem("missing_input", "来源未返回该证券的数据。", subject=security))
+            entry = raw_map[security]
+            if isinstance(entry, Problem):
+                raise Rejected(entry)
+            if not isinstance(entry, Quote):
+                raise TypeError("批量报价成员类型无效。")
+            normalized = self._normalize_quote(security, entry)
             if (
                 last_book
                 and last_book.book_stamp
@@ -524,7 +531,7 @@ class MarketService(XshgCalendar):
         self, securities: tuple[Security, ...], fields: tuple[str, ...], deadline: datetime
     ) -> dict[Security, Quote | Problem]:
         def read(reader: MarketCapability, stop: StopSignal) -> dict[Security, Quote | Problem]:
-            raw_map = reader.quote_many(securities, deadline, fields=fields, stop=stop)
+            raw_map = reader.quotes(securities, deadline, fields=fields, stop=stop)
             normalized: dict[Security, Quote | Problem] = {}
             for security in securities:
                 if security not in raw_map:
@@ -550,16 +557,39 @@ class MarketService(XshgCalendar):
         cached = self._cache.fresh_facts(security, financial=financial)
         if cached is not None:
             return cached
-        with self._coalescer.acquire(("facts", _identity(security)), self.clock, deadline):
+        ident = _identity(security)
+        with self._coalescer.acquire(("facts", ident), self.clock, deadline):
             cached = self._cache.fresh_facts(security, financial=financial)
             if cached is not None:
                 return cached
             prior_capital = self._cache.today_capital_facts(security) if financial else None
             fetch_financial = financial and prior_capital is None
+            req_fields: tuple[str, ...] = (
+                (
+                    "name",
+                    "ordinary_a_share",
+                    "exchange_traded_etf",
+                    "t_plus_zero",
+                    "st",
+                    "suspended",
+                    "circulating_shares",
+                    "total_shares",
+                    "listing_date",
+                )
+                if fetch_financial
+                else ("name", "ordinary_a_share", "exchange_traded_etf", "t_plus_zero", "st", "suspended")
+            )
 
             def read(reader: MarketCapability, stop: StopSignal) -> SecurityFacts:
-                raw = reader.facts(_identity(security), deadline, financial=fetch_financial, stop=stop)
-                return self._normalize_facts(security, raw)
+                raw_map = reader.facts((ident,), deadline, fields=req_fields, stop=stop)
+                if ident not in raw_map:
+                    raise Rejected(Problem("missing_input", "来源未返回该证券的数据。", subject=security))
+                entry = raw_map[ident]
+                if isinstance(entry, Problem):
+                    raise Rejected(entry)
+                if not isinstance(entry, SecurityFacts):
+                    raise TypeError("批量辅助事实成员类型无效。")
+                return self._normalize_facts(security, entry)
 
             result = self._call(deadline, read)
             if not fetch_financial and prior_capital is not None:
@@ -577,7 +607,7 @@ class MarketService(XshgCalendar):
         self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...]
     ) -> dict[Security, SecurityFacts | Problem]:
         """
-        按当日无损字段合并缓存批量读取名称、行业及股本事实；仅向原始读取请求未命中缓存的证券和字段。
+        按当日无损字段合并缓存（含 5 秒停牌位新鲜度）批量读取辅助事实；仅向原始读取请求未命中缓存的证券和字段。
         """
         securities = tuple(dict.fromkeys(_identity(sec) for sec in securities))
         for security in securities:
@@ -637,7 +667,7 @@ class MarketService(XshgCalendar):
         self, securities: tuple[Security, ...], fields: tuple[str, ...], deadline: datetime
     ) -> dict[Security, SecurityFacts | Problem]:
         def read(reader: MarketCapability, stop: StopSignal) -> dict[Security, SecurityFacts | Problem]:
-            raw_map = reader.facts_many(securities, deadline, fields=fields, stop=stop)
+            raw_map = reader.facts(securities, deadline, fields=fields, stop=stop)
             normalized: dict[Security, SecurityFacts | Problem] = {}
             for security in securities:
                 if security not in raw_map:
@@ -667,48 +697,131 @@ class MarketService(XshgCalendar):
         按宿主缓存与增量复用规则读取实际 K 线窗口；refresh 强制绕过缓存重读。
         """
         _validate_market_security(security)
+        ident = _identity(security)
+        entry = self.history_many((ident,), spec, as_of, deadline, refresh=refresh).get(ident)
+        if isinstance(entry, History):
+            return entry
+        if isinstance(entry, Problem):
+            raise Rejected(entry)
+        raise Rejected(Problem("missing_input", "来源未返回该证券的数据。", subject=security))
+
+    def history_many(
+        self,
+        securities: tuple[Security, ...],
+        spec: InputSpec,
+        as_of: datetime,
+        deadline: datetime,
+        *,
+        refresh: bool = False,
+    ) -> dict[Security, History | Problem]:
+        """
+        按相同窗口与截止时刻批量读取升序实际 K 线，并按增量读取规格分组调用底层批量接口。
+        """
+        unique = tuple(dict.fromkeys(_identity(sec) for sec in securities))
+        for security in unique:
+            _validate_market_security(security)
+        self._remaining(deadline)
+        if not unique:
+            return {}
         local = as_of.astimezone(BEIJING)
-        key = ("history", _identity(security), spec, local.date(), cutoff_bucket(local, spec))
-        with self._coalescer.acquire(key, self.clock, deadline):
-            return self._read_history(security, spec, as_of, deadline, refresh)
+        bucket = cutoff_bucket(local, spec)
+        result: dict[Security, History | Problem] = {}
 
-    def _read_history(
-        self, security: Security, spec: InputSpec, as_of: datetime, deadline: datetime, refresh: bool
-    ) -> History:
-        if not refresh and (cached := self._history.cached(security, spec, as_of)) is not None:
-            return cached
-        plan = self._history.plan(security, spec, as_of, refresh=refresh)
+        while True:
+            missing: list[Security] = []
+            for security in unique:
+                if security in result:
+                    continue
+                if not refresh and (cached := self._history.cached(security, spec, as_of)) is not None:
+                    result[security] = cached
+                else:
+                    missing.append(security)
+            if not missing:
+                break
 
-        def read(reader: MarketCapability, stop: StopSignal) -> History:
-            raw = reader.history(security, plan.request_spec, as_of, deadline, stop=stop)
-            if raw.security != security:
-                raise ValueError("证券身份不匹配。")
-            evidence = _retag_stamp(raw.stamp, self._source)
-            normalized = replace(raw, stamp=evidence)
-            merged = self._history.merge(plan, normalized)
-            if plan.boundary is None and len(merged.bars) < spec.window:
-                raise Rejected(Problem("history_short", "实际 K 线根数不足。", subject=security))
-            if merged.bars and not merged.bars[-1].complete and not fresh(self.clock, merged.stamp):
-                raise Rejected(Problem("expired", "进行中 K 线已过期。", subject=security))
-            return merged
+            keys = tuple(("history", security, spec, local.date(), bucket) for security in missing)
+            claimed_keys, waiting_events, batch_event = self._coalescer.claim_available(keys)
+            try:
+                if claimed_keys:
+                    to_fetch: list[Security] = []
+                    for key in claimed_keys:
+                        sec = key[1]
+                        if not refresh and (cached := self._history.cached(sec, spec, as_of)) is not None:
+                            result[sec] = cached
+                        else:
+                            to_fetch.append(sec)
+                    if to_fetch:
+                        plans = {sec: self._history.plan(sec, spec, as_of, refresh=refresh) for sec in to_fetch}
+                        groups: dict[InputSpec, list[Security]] = {}
+                        for sec, plan in plans.items():
+                            groups.setdefault(plan.request_spec, []).append(sec)
+                        for request_spec, group_secs in groups.items():
+                            batch_secs = tuple(group_secs)
 
-        result = self._call(deadline, read)
-        self._history.store(plan, result)
-        return result
+                            def read(
+                                reader: MarketCapability,
+                                stop: StopSignal,
+                                target_secs: tuple[Security, ...] = batch_secs,
+                                target_spec: InputSpec = request_spec,
+                                target_plans: Mapping[Security, HistoryPlan] = plans,
+                            ) -> dict[Security, History | Problem]:
+                                raw_map = reader.histories(target_secs, target_spec, as_of, deadline, stop=stop)
+                                normalized: dict[Security, History | Problem] = {}
+                                for sec in target_secs:
+                                    if sec not in raw_map:
+                                        normalized[sec] = Problem(
+                                            "missing_input", "来源未返回该证券的数据。", subject=sec
+                                        )
+                                        continue
+                                    entry = raw_map[sec]
+                                    if isinstance(entry, Problem):
+                                        normalized[sec] = entry
+                                    elif isinstance(entry, History):
+                                        if entry.security != sec:
+                                            raise ValueError("证券身份不匹配。")
+                                        evidence = _retag_stamp(entry.stamp, self._source)
+                                        merged = self._history.merge(target_plans[sec], replace(entry, stamp=evidence))
+                                        if target_plans[sec].boundary is None and len(merged.bars) < spec.window:
+                                            normalized[sec] = Problem(
+                                                "history_short", "实际 K 线根数不足。", subject=sec
+                                            )
+                                        elif (
+                                            merged.bars
+                                            and not merged.bars[-1].complete
+                                            and not fresh(self.clock, merged.stamp)
+                                        ):
+                                            normalized[sec] = Problem("expired", "进行中 K 线已过期。", subject=sec)
+                                        else:
+                                            normalized[sec] = merged
+                                    else:
+                                        raise TypeError("批量历史 K 线成员类型无效。")
+                                return normalized
+
+                            fetched = self._call(deadline, read)
+                            for sec, entry in fetched.items():
+                                if isinstance(entry, History):
+                                    self._history.store(plans[sec], entry)
+                                result[sec] = entry
+            finally:
+                self._coalescer.release(claimed_keys, batch_event)
+
+            if waiting_events:
+                self._coalescer.wait_all(waiting_events, self.clock, deadline)
+
+        return {security: result[security] for security in unique}
 
     def intraday_bars(self, security: Security, trading_date: date, deadline: datetime) -> HistoricalIntraday:
         """
         通过受管行情来源读取指定证券单个历史交易日的升序 1 分钟序列并核对证券与日期。
         """
         _validate_market_security(security)
-
-        def read(reader: MarketCapability, stop: StopSignal) -> HistoricalIntraday:
-            raw = reader.intraday_bars(security, trading_date, deadline, stop=stop)
-            if raw.security != security or raw.trading_date != trading_date:
-                raise Rejected(Problem("invalid", "历史分时证券或交易日不匹配。", subject=security))
-            return replace(raw, stamp=_retag_stamp(raw.stamp, self._source))
-
-        return self._call(deadline, read)
+        ident = _identity(security)
+        entry = self.intraday_bars_many((ident,), trading_date, deadline).get(ident)
+        if isinstance(entry, HistoricalIntraday):
+            return entry
+        if isinstance(entry, Problem):
+            raise Rejected(entry)
+        raise Rejected(Problem("missing_input", "来源未返回该证券的数据。", subject=security))
 
     def intraday_bars_many(
         self,
@@ -727,10 +840,11 @@ class MarketService(XshgCalendar):
             return {}
 
         def read(reader: MarketCapability, stop: StopSignal) -> dict[Security, HistoricalIntraday | Problem]:
-            raw_map = reader.intraday_bars_many(unique, trading_date, deadline, stop=stop)
+            raw_map = reader.intraday_bars(unique, trading_date, deadline, stop=stop)
             normalized: dict[Security, HistoricalIntraday | Problem] = {}
             for security in unique:
                 if security not in raw_map:
+                    normalized[security] = Problem("missing_input", "来源未返回该证券的数据。", subject=security)
                     continue
                 entry = raw_map[security]
                 if isinstance(entry, Problem):
@@ -756,14 +870,52 @@ class MarketService(XshgCalendar):
         通过受管行情来源读取指定证券在 `[start_date, end_date]` 区间的不复权历史日线并核对证券与日期范围。
         """
         _validate_market_security(security)
-        if start_date > end_date:
-            raise Rejected(Problem("invalid", "历史日线起止日期无效。", subject=security))
+        ident = _identity(security)
+        entry = self.daily_bars_range_many((ident,), start_date, end_date, deadline).get(ident)
+        if isinstance(entry, HistoricalDailyBars):
+            return entry
+        if isinstance(entry, Problem):
+            raise Rejected(entry)
+        raise Rejected(Problem("missing_input", "来源未返回该证券的数据。", subject=security))
 
-        def read(reader: MarketCapability, stop: StopSignal) -> HistoricalDailyBars:
-            raw = reader.daily_bars_range(security, start_date, end_date, deadline, stop=stop)
-            if raw.security != security:
-                raise Rejected(Problem("invalid", "历史日线证券身份不匹配。", subject=security))
-            return replace(raw, stamp=_retag_stamp(raw.stamp, self._source))
+    def daily_bars_range_many(
+        self,
+        securities: tuple[Security, ...],
+        start_date: date,
+        end_date: date,
+        deadline: datetime,
+    ) -> dict[Security, HistoricalDailyBars | Problem]:
+        """
+        通过受管行情来源批量读取指定证券在 `[start_date, end_date]` 区间的不复权历史日线并核对证券身份。
+        """
+        unique = tuple(dict.fromkeys(_identity(sec) for sec in securities))
+        for security in unique:
+            _validate_market_security(security)
+        if start_date > end_date:
+            raise Rejected(
+                Problem("invalid", "历史日线起止日期无效。", subject=unique[0] if len(unique) == 1 else None)
+            )
+        self._remaining(deadline)
+        if not unique:
+            return {}
+
+        def read(reader: MarketCapability, stop: StopSignal) -> dict[Security, HistoricalDailyBars | Problem]:
+            raw_map = reader.daily_bars_range(unique, start_date, end_date, deadline, stop=stop)
+            normalized: dict[Security, HistoricalDailyBars | Problem] = {}
+            for security in unique:
+                if security not in raw_map:
+                    normalized[security] = Problem("missing_input", "来源未返回该证券的数据。", subject=security)
+                    continue
+                entry = raw_map[security]
+                if isinstance(entry, Problem):
+                    normalized[security] = entry
+                elif isinstance(entry, HistoricalDailyBars):
+                    if entry.security != security:
+                        raise Rejected(Problem("invalid", "历史日线证券身份不匹配。", subject=security))
+                    normalized[security] = replace(entry, stamp=_retag_stamp(entry.stamp, self._source))
+                else:
+                    raise TypeError("历史日线成员类型无效。")
+            return normalized
 
         return self._call(deadline, read)
 
@@ -772,12 +924,46 @@ class MarketService(XshgCalendar):
         通过受管行情来源读取指定证券的除权除息与股本变动记录并核对证券身份。
         """
         _validate_market_security(security)
+        ident = _identity(security)
+        entry = self.capital_changes_many((ident,), deadline).get(ident)
+        if isinstance(entry, CapitalChanges):
+            return entry
+        if isinstance(entry, Problem):
+            raise Rejected(entry)
+        raise Rejected(Problem("missing_input", "来源未返回该证券的数据。", subject=security))
 
-        def read(reader: MarketCapability, stop: StopSignal) -> CapitalChanges:
-            raw = reader.capital_changes(security, deadline, stop=stop)
-            if raw.security != security:
-                raise Rejected(Problem("invalid", "除权除息证券身份不匹配。", subject=security))
-            return replace(raw, stamp=_retag_stamp(raw.stamp, self._source))
+    def capital_changes_many(
+        self,
+        securities: tuple[Security, ...],
+        deadline: datetime,
+    ) -> dict[Security, CapitalChanges | Problem]:
+        """
+        通过受管行情来源批量读取指定证券的除权除息与股本变动记录并核对证券身份。
+        """
+        unique = tuple(dict.fromkeys(_identity(sec) for sec in securities))
+        for security in unique:
+            _validate_market_security(security)
+        self._remaining(deadline)
+        if not unique:
+            return {}
+
+        def read(reader: MarketCapability, stop: StopSignal) -> dict[Security, CapitalChanges | Problem]:
+            raw_map = reader.capital_changes(unique, deadline, stop=stop)
+            normalized: dict[Security, CapitalChanges | Problem] = {}
+            for security in unique:
+                if security not in raw_map:
+                    normalized[security] = Problem("missing_input", "来源未返回该证券的数据。", subject=security)
+                    continue
+                entry = raw_map[security]
+                if isinstance(entry, Problem):
+                    normalized[security] = entry
+                elif isinstance(entry, CapitalChanges):
+                    if entry.security != security:
+                        raise Rejected(Problem("invalid", "除权除息证券身份不匹配。", subject=security))
+                    normalized[security] = replace(entry, stamp=_retag_stamp(entry.stamp, self._source))
+                else:
+                    raise TypeError("除权除息成员类型无效。")
+            return normalized
 
         return self._call(deadline, read)
 
@@ -1096,6 +1282,21 @@ class MarketRouter(XshgCalendar):
         with self._current() as service:
             return service.history(security, spec, as_of, deadline, refresh=refresh)
 
+    def history_many(
+        self,
+        securities: tuple[Security, ...],
+        spec: InputSpec,
+        as_of: datetime,
+        deadline: datetime,
+        *,
+        refresh: bool = False,
+    ) -> dict[Security, History | Problem]:
+        """
+        路由批量历史 K 线窗口读取至当前活跃行情服务。
+        """
+        with self._current() as service:
+            return service.history_many(securities, spec, as_of, deadline, refresh=refresh)
+
     def intraday_bars(self, security: Security, trading_date: date, deadline: datetime) -> HistoricalIntraday:
         """
         路由单日历史 1 分钟序列读取至当前活跃行情服务。
@@ -1125,12 +1326,34 @@ class MarketRouter(XshgCalendar):
         with self._current() as service:
             return service.daily_bars_range(security, start_date, end_date, deadline)
 
+    def daily_bars_range_many(
+        self,
+        securities: tuple[Security, ...],
+        start_date: date,
+        end_date: date,
+        deadline: datetime,
+    ) -> dict[Security, HistoricalDailyBars | Problem]:
+        """
+        路由批量历史不复权日线区间读取至当前活跃行情服务。
+        """
+        with self._current() as service:
+            return service.daily_bars_range_many(securities, start_date, end_date, deadline)
+
     def capital_changes(self, security: Security, deadline: datetime) -> CapitalChanges:
         """
         路由除权除息与股本变动记录读取至当前活跃行情服务。
         """
         with self._current() as service:
             return service.capital_changes(security, deadline)
+
+    def capital_changes_many(
+        self, securities: tuple[Security, ...], deadline: datetime
+    ) -> dict[Security, CapitalChanges | Problem]:
+        """
+        路由批量除权除息与股本变动记录读取至当前活跃行情服务。
+        """
+        with self._current() as service:
+            return service.capital_changes_many(securities, deadline)
 
     def historical_trades(self, security: Security, trading_date: date, deadline: datetime) -> HistoricalTrades:
         """

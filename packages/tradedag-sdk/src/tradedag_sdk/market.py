@@ -1,5 +1,5 @@
 """
-行情来源能力 v5 公开契约；插件自行处理分批、分页、涨跌停推算、串行与重试，返回标准数据模型。
+行情来源能力 v6 公开契约；全量采用纯批量原语，插件自行处理分批、分页、涨跌停推算、串行与重试，返回标准数据模型。
 """
 
 from __future__ import annotations
@@ -35,14 +35,14 @@ from .plugin import StopSignal
 from .types import Problem, Rejected, Security
 
 MARKET_CAPABILITY_ID = "market"
-MARKET_API_VERSION = 5
+MARKET_API_VERSION = 6
 
 
 class MarketCapability(ABC):
     """
-    由插件 `Plugin.capability("market")` 返回的行情能力对象契约（v5）。
+    由插件 `Plugin.capability("market")` 返回的行情能力对象契约（v6 纯批量原语）。
 
-    仅承担原生读取，不包含交易日历、缓存或宿主新鲜度策略；
+    仅承担原生批量读取，不包含交易日历、缓存或宿主新鲜度策略；
     不承担插件级资源关闭，释放由宿主排空宿主行情服务后调用 `Plugin.close()` 完成。
     """
 
@@ -92,20 +92,7 @@ class MarketCapability(ABC):
         return None
 
     @abstractmethod
-    def quote(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Quote:
-        """
-        读取单只证券的实时报价与盘口，价格单位元、数量单位股（或份），缺失不补零。
-
-        :param security: 目标标的范围证券（沪深普通 A 股、场内 ETF）或参考指数身份。
-        :param deadline: 本次读取的绝对截止时点。
-        :param stop: 可选协作停止信号。
-        :return: 保留独立报价与盘口采集依据的 Quote。
-        :raises Rejected: 读取超时、证券缺失或上游失败时抛出。
-        """
-        ...
-
-    @abstractmethod
-    def quote_many(
+    def quotes(
         self,
         securities: tuple[Security, ...],
         deadline: datetime,
@@ -114,44 +101,22 @@ class MarketCapability(ABC):
         stop: StopSignal | None = None,
     ) -> dict[Security, Quote | Problem]:
         """
-        按因子字段批量读取快照，不读取盘口；支持按需请求 `iopv`（场内 ETF 实时参考净值，精确至 0.0001 元）
-        与开盘集合竞价未匹配字段 `auction_unmatched_shares`（股/份，买余为正、卖余为负）、
-        `auction_unmatched_ratio`（比例口径，-0.03 表示 -3%）。
-        单个成员缺失逐项返回 Problem，公共失败整体抛 Rejected。
+        按字段批量读取实时报价快照；当 `fields` 包含 `"book"` 时同步读取五档盘口（保留独立 `book_stamp`，参考指数跳过盘口），
+        否则不读取五档盘口。支持按需请求 `iopv`（场内 ETF 实时参考净值，精确至 `0.0001` 元）与开盘集合竞价未匹配字段
+        `auction_unmatched_shares`（股/份，买余为正、卖余为负）、`auction_unmatched_ratio`（比例口径，`-0.03` 表示 `-3%`）。
+        价格单位元、数量单位股（或份），缺失不补零；成员级故障以 Problem 返回，公共故障整体抛 Rejected。
 
-        :param securities: 去重后的证券列表。
+        :param securities: 去重后的目标证券列表。
         :param deadline: 本次读取的绝对截止时点。
-        :param fields: 因子依赖的报价字段名集合。
+        :param fields: 依赖的报价字段名集合（含可选 `"book"`）。
         :param stop: 可选协作停止信号。
         :return: 每只请求证券对应的 Quote 或 Problem。
-        :raises Rejected: 公共读取失败或超时时抛出。
+        :raises Rejected: 公共超时或传输故障时抛出。
         """
         ...
 
     @abstractmethod
     def facts(
-        self,
-        security: Security,
-        deadline: datetime,
-        *,
-        financial: bool = False,
-        stop: StopSignal | None = None,
-    ) -> SecurityFacts:
-        """
-        读取单只证券的辅助事实（含品种分类、当日回转标志 `t_plus_zero` 及停牌/ST 状态），
-        按需附带股本财务事实与独立采集依据。当日名称写入返回值的 security.name，未知时为 None，不沿用请求名称。
-
-        :param security: 目标标的范围证券（沪深普通 A 股、场内 ETF）或参考指数身份。
-        :param deadline: 本次读取的绝对截止时点。
-        :param financial: 为真时附带总股本与流通股本（单位股）。
-        :param stop: 可选协作停止信号。
-        :return: 辅助事实对象，未知字段保持 None。
-        :raises Rejected: 读取超时、证券缺失或上游失败时抛出。
-        """
-        ...
-
-    @abstractmethod
-    def facts_many(
         self,
         securities: tuple[Security, ...],
         deadline: datetime,
@@ -160,63 +125,47 @@ class MarketCapability(ABC):
         stop: StopSignal | None = None,
     ) -> dict[Security, SecurityFacts | Problem]:
         """
-        按所需字段批量读取名称、行业、所属板块（`blocks`）、品种分类、当日回转属性或股本事实；单个成员缺失逐项返回 Problem，公共失败整体抛 Rejected。
-        字段 name 对应 SecurityFacts.security.name，未取得当日名称时为 None，不沿用请求名称。
+        按所需字段批量读取证券辅助事实（统一支持 `name`、`ordinary_a_share`、`exchange_traded_etf`、`t_plus_zero`、
+        `st`、`suspended`、`circulating_shares`、`total_shares`、`listing_date`、`industry`、`blocks`）。
+        仅 `"suspended"` 在 `fields` 中时查询停牌位，仅 `"st"` 在 `fields` 中时填充风险警示状态；
+        字段 `name` 对应 `SecurityFacts.security.name`，未取得当日名称时为 None，不沿用请求名称。
+        成员级故障以 Problem 返回，公共故障整体抛 Rejected。
 
-        :param securities: 去重后的证券列表。
+        :param securities: 去重后的目标证券列表。
         :param deadline: 本次读取的绝对截止时点。
         :param fields: 依赖的辅助事实字段名集合。
         :param stop: 可选协作停止信号。
         :return: 每只请求证券对应的 SecurityFacts 或 Problem。
-        :raises Rejected: 公共读取失败或超时时抛出。
+        :raises Rejected: 公共超时或传输故障时抛出。
         """
         ...
 
     @abstractmethod
-    def history(
+    def histories(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         spec: InputSpec,
         as_of: datetime,
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> History:
+    ) -> dict[Security, History | Problem]:
         """
-        按请求窗口与截止时刻读取实际 K 线，升序返回，缺根数抛 history_short。
+        按相同请求窗口与截止时刻批量读取升序实际 K 线；单只根数不足或缺失返回成员级 Problem（如 `history_short`），
+        公共超时或传输故障整体抛出 Rejected。
 
-        :param security: 目标标的范围证券（沪深普通 A 股、场内 ETF）或参考指数身份。
+        :param securities: 去重后的目标证券列表。
         :param spec: 周期、复权、是否含进行中 K 线及窗口根数。
         :param as_of: 历史窗口截止时刻。
         :param deadline: 本次读取的绝对截止时点。
         :param stop: 可选协作停止信号。
-        :return: 按时间升序排列的 History。
-        :raises Rejected: 根数不足、超时或上游失败时抛出。
+        :return: 每只请求证券对应的升序 History 或 Problem。
+        :raises Rejected: 公共超时或传输故障时抛出。
         """
         ...
 
     @abstractmethod
     def intraday_bars(
-        self,
-        security: Security,
-        trading_date: date,
-        deadline: datetime,
-        *,
-        stop: StopSignal | None = None,
-    ) -> HistoricalIntraday:
-        """
-        读取指定证券单个历史交易日的升序 1 分钟分时或 K 线序列；停牌无交易日返回合法空序列。
-
-        :param security: 目标标的范围证券（沪深普通 A 股、场内 ETF）或参考指数身份。
-        :param trading_date: 目标历史交易日（北京时间自然日）。
-        :param deadline: 本次读取的绝对截止时点。
-        :param stop: 可选协作停止信号。
-        :return: 单日历史 1 分钟序列对象。
-        :raises Rejected: 超时、日期不符或上游失败时抛出。
-        """
-        ...
-
-    def intraday_bars_many(
         self,
         securities: tuple[Security, ...],
         trading_date: date,
@@ -225,62 +174,59 @@ class MarketCapability(ABC):
         stop: StopSignal | None = None,
     ) -> dict[Security, HistoricalIntraday | Problem]:
         """
-        批量读取指定历史交易日的升序 1 分钟分时或 K 线序列，序列口径与 `intraday_bars` 完全一致。
+        批量读取指定历史交易日的升序 1 分钟分时或 K 线序列；停牌无交易日返回合法空序列。
+        成员级缺失或单只读取失败以 Problem 返回，公共超时或传输故障整体抛出 Rejected。
 
-        默认逐只回退调用 `intraday_bars`；公共超时或传输故障整体抛出 Rejected，成员级缺失或单只读取失败以 Problem 返回。
+        :param securities: 去重后的目标证券列表。
+        :param trading_date: 目标历史交易日（北京时间自然日）。
+        :param deadline: 本次读取的绝对截止时点。
+        :param stop: 可选协作停止信号。
+        :return: 每只请求证券对应的单日历史 1 分钟序列对象或 Problem。
+        :raises Rejected: 公共超时或传输故障时抛出。
         """
-        result: dict[Security, HistoricalIntraday | Problem] = {}
-        for security in dict.fromkeys(securities):
-            try:
-                result[security] = self.intraday_bars(security, trading_date, deadline, stop=stop)
-            except Rejected as exc:
-                if exc.problem.code in ("missing_input", "history_short", "unsupported") or (
-                    exc.problem.code == "read_failed" and exc.problem.subject == security
-                ):
-                    result[security] = exc.problem
-                else:
-                    raise
-        return result
+        ...
 
     @abstractmethod
     def daily_bars_range(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         start_date: date,
         end_date: date,
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> HistoricalDailyBars:
+    ) -> dict[Security, HistoricalDailyBars | Problem]:
         """
-        读取指定证券在 `[start_date, end_date]` 区间（含起止日）的不复权历史日线，升序返回。
+        批量读取指定证券在 `[start_date, end_date]` 区间（含起止日）的不复权历史日线，升序返回。
+        无可交易日线时允许 `bars` 为空；成员级故障以 Problem 返回，区间非法、公共超时或传输故障整体抛出 Rejected。
 
-        :param security: 目标标的范围证券（沪深普通 A 股、场内 ETF）或参考指数身份。
+        :param securities: 去重后的目标证券列表。
         :param start_date: 区间起始交易日（含）。
         :param end_date: 区间结束交易日（含）。
         :param deadline: 本次读取的绝对截止时点。
         :param stop: 可选协作停止信号。
-        :return: 不复权历史日线区间对象；无可交易日线时允许 `bars` 为空。
-        :raises Rejected: 区间非法、超时或上游失败时抛出。
+        :return: 每只请求证券对应的不复权历史日线区间对象或 Problem。
+        :raises Rejected: 区间非法、公共超时或传输故障时抛出。
         """
         ...
 
     @abstractmethod
     def capital_changes(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> CapitalChanges:
+    ) -> dict[Security, CapitalChanges | Problem]:
         """
-        读取指定证券的除权除息与股本变动记录，按生效除权日升序返回。
+        批量读取指定证券的除权除息与股本变动记录，按生效除权日升序返回。
+        成员级故障以 Problem 返回，公共超时或传输故障整体抛出 Rejected。
 
-        :param security: 目标标的范围证券（沪深普通 A 股、场内 ETF）或参考指数身份。
+        :param securities: 去重后的目标证券列表。
         :param deadline: 本次读取的绝对截止时点。
         :param stop: 可选协作停止信号。
-        :return: 除权除息与股本变动记录集合。
-        :raises Rejected: 超时或上游失败时抛出。
+        :return: 每只请求证券对应的除权除息与股本变动记录集合或 Problem。
+        :raises Rejected: 公共超时或传输故障时抛出。
         """
         ...
 

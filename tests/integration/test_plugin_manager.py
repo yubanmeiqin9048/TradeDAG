@@ -693,35 +693,7 @@ def test_default_registry_market_single_selection_and_multi_capability_drain_ord
     entered, release, stop_seen = Event(), Event(), Event()
 
     class FakeMarketCap(MarketCapability):
-        def quote(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Quote:
-            if security == Security("SZ", "000002"):
-                entered.set()
-                release.wait(5)
-                if stop is not None and stop.is_set():
-                    stop_seen.set()
-                events.append("in_flight_finished")
-            now = clock.now()
-            evidence = Stamp(uuid4().hex, now, None, now.astimezone(BEIJING).date(), "ignored")
-            return Quote(
-                security=security,
-                stamp=evidence,
-                last=Decimal("10.0"),
-                open=Decimal("10.0"),
-                previous_close=Decimal("10.0"),
-                change_pct=Decimal(0),
-                upper_limit=Decimal("11.0"),
-                lower_limit=Decimal("9.0"),
-                bids=(BookLevel(1, Decimal("10.0"), Decimal(100)),),
-                asks=(BookLevel(1, Decimal("10.0"), Decimal(100)),),
-                book_stamp=evidence,
-                high=Decimal("10.2"),
-                volume_shares=Decimal(10000),
-                amount=Decimal(100000),
-                low=Decimal("9.8"),
-                problems=(),
-            )
-
-        def quote_many(
+        def quotes(
             self,
             securities: tuple[Security, ...],
             deadline: datetime,
@@ -729,21 +701,38 @@ def test_default_registry_market_single_selection_and_multi_capability_drain_ord
             fields: tuple[str, ...],
             stop: StopSignal | None = None,
         ) -> dict[Security, Quote | Problem]:
-            return {sec: self.quote(sec, deadline, stop=stop) for sec in securities}
+            del deadline, fields
+            out: dict[Security, Quote | Problem] = {}
+            for security in securities:
+                if security == Security("SZ", "000002"):
+                    entered.set()
+                    release.wait(5)
+                    if stop is not None and stop.is_set():
+                        stop_seen.set()
+                    events.append("in_flight_finished")
+                now = clock.now()
+                evidence = Stamp(uuid4().hex, now, None, now.astimezone(BEIJING).date(), "ignored")
+                out[security] = Quote(
+                    security=security,
+                    stamp=evidence,
+                    last=Decimal("10.0"),
+                    open=Decimal("10.0"),
+                    previous_close=Decimal("10.0"),
+                    change_pct=Decimal(0),
+                    upper_limit=Decimal("11.0"),
+                    lower_limit=Decimal("9.0"),
+                    bids=(BookLevel(1, Decimal("10.0"), Decimal(100)),),
+                    asks=(BookLevel(1, Decimal("10.0"), Decimal(100)),),
+                    book_stamp=evidence,
+                    high=Decimal("10.2"),
+                    volume_shares=Decimal(10000),
+                    amount=Decimal(100000),
+                    low=Decimal("9.8"),
+                    problems=(),
+                )
+            return out
 
         def facts(
-            self,
-            security: Security,
-            deadline: datetime,
-            *,
-            financial: bool = False,
-            stop: StopSignal | None = None,
-        ) -> SecurityFacts:
-            now = clock.now()
-            evidence = Stamp(uuid4().hex, now, None, now.astimezone(BEIJING).date(), "ignored")
-            return SecurityFacts(replace(security, name="平安银行"), evidence, True, False, False)
-
-        def facts_many(
             self,
             securities: tuple[Security, ...],
             deadline: datetime,
@@ -751,36 +740,53 @@ def test_default_registry_market_single_selection_and_multi_capability_drain_ord
             fields: tuple[str, ...],
             stop: StopSignal | None = None,
         ) -> dict[Security, SecurityFacts | Problem]:
-            return {sec: self.facts(sec, deadline, stop=stop) for sec in securities}
+            del deadline, fields, stop
+            now = clock.now()
+            evidence = Stamp(uuid4().hex, now, None, now.astimezone(BEIJING).date(), "ignored")
+            return {
+                security: SecurityFacts(replace(security, name="平安银行"), evidence, True, False, False)
+                for security in securities
+            }
 
-        def history(
+        def histories(
             self,
-            security: Security,
+            securities: tuple[Security, ...],
             spec: InputSpec,
             as_of: datetime,
             deadline: datetime,
             *,
             stop: StopSignal | None = None,
-        ) -> History:
+        ) -> dict[Security, History | Problem]:
             raise NotImplementedError
 
         def intraday_bars(
-            self, security: Security, trading_date: date, deadline: datetime, *, stop: StopSignal | None = None
-        ) -> Any:
+            self,
+            securities: tuple[Security, ...],
+            trading_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> dict[Security, Any]:
             raise NotImplementedError
 
         def daily_bars_range(
             self,
-            security: Security,
+            securities: tuple[Security, ...],
             start_date: date,
             end_date: date,
             deadline: datetime,
             *,
             stop: StopSignal | None = None,
-        ) -> Any:
+        ) -> dict[Security, Any]:
             raise NotImplementedError
 
-        def capital_changes(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Any:
+        def capital_changes(
+            self,
+            securities: tuple[Security, ...],
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> dict[Security, Any]:
             raise NotImplementedError
 
     class ComboMarketTerminalPlugin(Plugin):

@@ -157,6 +157,7 @@ def test_closing_limit_trial_and_exclusive_route_use_same_security_evidence(stat
     service.formulas.evaluate.side_effect = evaluate
     market = service.market = Mock(spec_set=MarketData)
     market.history.return_value = inputs.history
+    market.history_many.side_effect = lambda secs, spec, as_of, dl, **kw: {sec: inputs.history for sec in secs}
     market.previous_trading_days.return_value = (day,)
     market.limit_events.return_value = original
     market.supplement_limit_events.return_value = supplement
@@ -345,6 +346,7 @@ def _conditions(
     service.formulas.matches.side_effect = matches
     service.market.cached_name.return_value = None
     service.market.history.side_effect = lambda sec, spec, as_of, dl: inputs.history
+    service.market.history_many.side_effect = lambda secs, spec, as_of, dl, **kw: {sec: inputs.history for sec in secs}
     service.market.quote_many.side_effect = lambda secs, dl, *, fields: {sec: inputs.current for sec in secs}
     service.market.facts_many.side_effect = lambda secs, dl, *, fields: {sec: inputs.facts for sec in secs}
     service.read_position_context.side_effect = lambda sub, day, last, *, need_held_days: inputs.position

@@ -61,31 +61,7 @@ def _make_market_capability(
     on_quote: Any = None,
 ) -> MarketCapability:
     class _Capability(MarketCapability):
-        def quote(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Quote:
-            if on_quote is not None:
-                on_quote(security, deadline, stop)
-            now = clock.now()
-            evidence = Stamp(uuid4().hex, now, None, now.astimezone(BEIJING).date(), raw_source)
-            return Quote(
-                security=security,
-                stamp=evidence,
-                last=price,
-                open=price,
-                previous_close=Decimal("10.00"),
-                change_pct=(price / Decimal("10.00") - 1) * 100,
-                upper_limit=Decimal("11.00") if price <= Decimal("11.00") else Decimal("14.00"),
-                lower_limit=Decimal("9.00"),
-                bids=(BookLevel(1, price, Decimal(1000)),),
-                asks=(BookLevel(1, price, Decimal(1000)),),
-                book_stamp=evidence,
-                high=price,
-                volume_shares=Decimal(100000),
-                amount=price * Decimal(100000),
-                low=price,
-                problems=(),
-            )
-
-        def quote_many(
+        def quotes(
             self,
             securities: tuple[Security, ...],
             deadline: datetime,
@@ -93,32 +69,34 @@ def _make_market_capability(
             fields: tuple[str, ...],
             stop: StopSignal | None = None,
         ) -> dict[Security, Quote | Problem]:
-            del fields
-            return {sec: self.quote(sec, deadline, stop=stop) for sec in securities}
+            want_book = "book" in fields
+            out: dict[Security, Quote | Problem] = {}
+            for security in securities:
+                if on_quote is not None:
+                    on_quote(security, deadline, stop)
+                now = clock.now()
+                evidence = Stamp(uuid4().hex, now, None, now.astimezone(BEIJING).date(), raw_source)
+                out[security] = Quote(
+                    security=security,
+                    stamp=evidence,
+                    last=price,
+                    open=price,
+                    previous_close=Decimal("10.00"),
+                    change_pct=(price / Decimal("10.00") - 1) * 100,
+                    upper_limit=Decimal("11.00") if price <= Decimal("11.00") else Decimal("14.00"),
+                    lower_limit=Decimal("9.00"),
+                    bids=(BookLevel(1, price, Decimal(1000)),) if want_book else (),
+                    asks=(BookLevel(1, price, Decimal(1000)),) if want_book else (),
+                    book_stamp=evidence if want_book else None,
+                    high=price,
+                    volume_shares=Decimal(100000),
+                    amount=price * Decimal(100000),
+                    low=price,
+                    problems=(),
+                )
+            return out
 
         def facts(
-            self,
-            security: Security,
-            deadline: datetime,
-            *,
-            financial: bool = False,
-            stop: StopSignal | None = None,
-        ) -> SecurityFacts:
-            del deadline, stop
-            now = clock.now()
-            evidence = Stamp(uuid4().hex, now, None, now.astimezone(BEIJING).date(), raw_source)
-            return SecurityFacts(
-                security=replace(security, name="平安银行"),
-                stamp=evidence,
-                ordinary_a_share=True,
-                st=False,
-                suspended=False,
-                circulating_shares=Decimal(1000000) if financial else None,
-                total_shares=Decimal(2000000) if financial else None,
-                finance_stamp=evidence if financial else None,
-            )
-
-        def facts_many(
             self,
             securities: tuple[Security, ...],
             deadline: datetime,
@@ -126,54 +104,83 @@ def _make_market_capability(
             fields: tuple[str, ...],
             stop: StopSignal | None = None,
         ) -> dict[Security, SecurityFacts | Problem]:
+            del deadline, stop
             financial = bool(set(fields) & {"circulating_shares", "total_shares"})
-            return {sec: self.facts(sec, deadline, financial=financial, stop=stop) for sec in securities}
+            out: dict[Security, SecurityFacts | Problem] = {}
+            for security in securities:
+                now = clock.now()
+                evidence = Stamp(uuid4().hex, now, None, now.astimezone(BEIJING).date(), raw_source)
+                out[security] = SecurityFacts(
+                    security=replace(security, name="平安银行"),
+                    stamp=evidence,
+                    ordinary_a_share=True,
+                    st=False if "st" in fields else None,
+                    suspended=False if "suspended" in fields else None,
+                    circulating_shares=Decimal(1000000) if financial else None,
+                    total_shares=Decimal(2000000) if financial else None,
+                    finance_stamp=evidence if financial else None,
+                )
+            return out
 
-        def history(
+        def histories(
             self,
-            security: Security,
+            securities: tuple[Security, ...],
             spec: InputSpec,
             as_of: datetime,
             deadline: datetime,
             *,
             stop: StopSignal | None = None,
-        ) -> History:
+        ) -> dict[Security, History | Problem]:
             del deadline, stop
-            now = clock.now()
-            evidence = Stamp(uuid4().hex, now, None, now.astimezone(BEIJING).date(), raw_source)
-            bars = tuple(
-                Bar(
-                    start=(as_of - timedelta(days=offset)).replace(hour=9, minute=30),
-                    end=(as_of - timedelta(days=offset)).replace(hour=15, minute=0),
-                    complete=True,
-                    open=price,
-                    high=price,
-                    low=price,
-                    close=price,
-                    volume_shares=Decimal(10000),
-                    amount=price * Decimal(10000),
+            out: dict[Security, History | Problem] = {}
+            for security in securities:
+                now = clock.now()
+                evidence = Stamp(uuid4().hex, now, None, now.astimezone(BEIJING).date(), raw_source)
+                bars = tuple(
+                    Bar(
+                        start=(as_of - timedelta(days=offset)).replace(hour=9, minute=30),
+                        end=(as_of - timedelta(days=offset)).replace(hour=15, minute=0),
+                        complete=True,
+                        open=price,
+                        high=price,
+                        low=price,
+                        close=price,
+                        volume_shares=Decimal(10000),
+                        amount=price * Decimal(10000),
+                    )
+                    for offset in range(spec.window, 0, -1)
                 )
-                for offset in range(spec.window, 0, -1)
-            )
-            return History(security=security, spec=spec, stamp=evidence, bars=bars)
+                out[security] = History(security=security, spec=spec, stamp=evidence, bars=bars)
+            return out
 
         def intraday_bars(
-            self, security: Security, trading_date: date, deadline: datetime, *, stop: StopSignal | None = None
-        ) -> Any:
+            self,
+            securities: tuple[Security, ...],
+            trading_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> dict[Security, Any]:
             raise NotImplementedError
 
         def daily_bars_range(
             self,
-            security: Security,
+            securities: tuple[Security, ...],
             start_date: date,
             end_date: date,
             deadline: datetime,
             *,
             stop: StopSignal | None = None,
-        ) -> Any:
+        ) -> dict[Security, Any]:
             raise NotImplementedError
 
-        def capital_changes(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Any:
+        def capital_changes(
+            self,
+            securities: tuple[Security, ...],
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> dict[Security, Any]:
             raise NotImplementedError
 
     return _Capability()

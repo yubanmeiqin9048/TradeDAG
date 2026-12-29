@@ -282,7 +282,7 @@ def _disable_market(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
         raise Rejected(Problem("read_failed", "行情插件离线"))
 
     monkeypatch.setattr(scene.market_capability, "facts", offline_market)
-    monkeypatch.setattr(scene.market_capability, "quote", offline_market)
+    monkeypatch.setattr(scene.market_capability, "quotes", offline_market)
 
 
 def test_live_etf_external_t0_roundtrip_reconciles_offline_while_stock_blocks(

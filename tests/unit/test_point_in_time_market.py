@@ -180,13 +180,7 @@ class _MemoryMarketCapability(MarketCapability):
         d = day or now.astimezone(BEIJING).date()
         return Stamp(f"st-{self.source}-{d.isoformat()}", now, now, d, self.source)
 
-    def quote(self, security: Security, deadline: datetime, *, stop: StopSignal | None = None) -> Quote:
-        found = self.live_quotes.get(self._ident(security))
-        if found is None:
-            raise Rejected(Problem("missing_input", "无实时报价", subject=security))
-        return found
-
-    def quote_many(
+    def quotes(
         self,
         securities: tuple[Security, ...],
         deadline: datetime,
@@ -194,6 +188,7 @@ class _MemoryMarketCapability(MarketCapability):
         fields: tuple[str, ...],
         stop: StopSignal | None = None,
     ) -> dict[Security, Quote | Problem]:
+        del deadline, fields, stop
         out: dict[Security, Quote | Problem] = {}
         for sec in securities:
             found = self.live_quotes.get(self._ident(sec))
@@ -202,41 +197,29 @@ class _MemoryMarketCapability(MarketCapability):
 
     def facts(
         self,
-        security: Security,
-        deadline: datetime,
-        *,
-        financial: bool = False,
-        stop: StopSignal | None = None,
-    ) -> SecurityFacts:
-        found = self.static_facts.get(self._ident(security))
-        if found is None:
-            raise Rejected(Problem("missing_input", "无静态事实", subject=security))
-        return found
-
-    def facts_many(
-        self,
         securities: tuple[Security, ...],
         deadline: datetime,
         *,
         fields: tuple[str, ...],
         stop: StopSignal | None = None,
     ) -> dict[Security, SecurityFacts | Problem]:
+        del deadline, fields, stop
         out: dict[Security, SecurityFacts | Problem] = {}
         for sec in securities:
             found = self.static_facts.get(self._ident(sec))
             out[sec] = found if found is not None else Problem("missing_input", "无静态事实", subject=sec)
         return out
 
-    def history(
+    def histories(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         spec: InputSpec,
         as_of: datetime,
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> History:
-        raise AssertionError("PointInTimeMarketData 不应调用实时 MarketCapability.history")
+    ) -> dict[Security, History | Problem]:
+        raise AssertionError("PointInTimeMarketData 不应调用实时 MarketCapability.histories")
 
     def dragon_board(
         self,
@@ -293,42 +276,56 @@ class _MemoryMarketCapability(MarketCapability):
 
     def intraday_bars(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         trading_date: date,
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> HistoricalIntraday:
-        found = self.intraday.get((self._ident(security), trading_date))
-        if found is None:
-            raise Rejected(Problem("missing_input", "无历史分时数据", subject=security))
-        return found
+    ) -> dict[Security, HistoricalIntraday | Problem]:
+        del deadline, stop
+        out: dict[Security, HistoricalIntraday | Problem] = {}
+        for security in securities:
+            found = self.intraday.get((self._ident(security), trading_date))
+            out[security] = found if found is not None else Problem("missing_input", "无历史分时数据", subject=security)
+        return out
 
     def daily_bars_range(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         start_date: date,
         end_date: date,
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> HistoricalDailyBars:
-        rows = [
-            bar
-            for bar in sorted(self.daily.get(self._ident(security), ()), key=lambda b: b.trading_date)
-            if start_date <= bar.trading_date <= end_date
-        ]
-        return HistoricalDailyBars(security, start_date, end_date, self._stamp(end_date), tuple(rows))
+    ) -> dict[Security, HistoricalDailyBars | Problem]:
+        del deadline, stop
+        out: dict[Security, HistoricalDailyBars | Problem] = {}
+        for security in securities:
+            rows = [
+                bar
+                for bar in sorted(self.daily.get(self._ident(security), ()), key=lambda b: b.trading_date)
+                if start_date <= bar.trading_date <= end_date
+            ]
+            out[security] = HistoricalDailyBars(security, start_date, end_date, self._stamp(end_date), tuple(rows))
+        return out
 
     def capital_changes(
         self,
-        security: Security,
+        securities: tuple[Security, ...],
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> CapitalChanges:
-        acts = tuple(sorted(self.actions.get(self._ident(security), ()), key=lambda a: a.ex_date))
-        return CapitalChanges(security, self._stamp(), acts)
+    ) -> dict[Security, CapitalChanges | Problem]:
+        del deadline, stop
+        stamp = self._stamp()
+        return {
+            security: CapitalChanges(
+                security,
+                stamp,
+                tuple(sorted(self.actions.get(self._ident(security), ()), key=lambda a: a.ex_date)),
+            )
+            for security in securities
+        }
 
     def historical_day_facts(
         self,
@@ -1945,14 +1942,14 @@ def test_pre_open_quote_and_suspended_facts_skip_redundant_intraday_calls(
     class _TrackedIntradayCap(_MemoryMarketCapability):
         def intraday_bars(
             self,
-            security: Security,
+            securities: tuple[Security, ...],
             trading_date: date,
             deadline: datetime,
             *,
             stop: StopSignal | None = None,
-        ) -> HistoricalIntraday:
-            intraday_calls.append((Security(security.market, security.code), trading_date))
-            return super().intraday_bars(security, trading_date, deadline, stop=stop)
+        ) -> dict[Security, HistoricalIntraday | Problem]:
+            intraday_calls.extend((Security(security.market, security.code), trading_date) for security in securities)
+            return super().intraday_bars(securities, trading_date, deadline, stop=stop)
 
     cap = _TrackedIntradayCap(real_clock)
     ident = Security("SH", "600519")
@@ -2029,22 +2026,10 @@ def test_shared_static_facts_cache_reuses_across_instances_and_clears(
 ) -> None:
     del local_sessions
     real_clock = _MutableClock(datetime(2026, 12, 26, 16, 0, tzinfo=BEIJING))
-    facts_calls: list[tuple[Security, bool]] = []
-    facts_many_calls: list[tuple[tuple[Security, ...], tuple[str, ...]]] = []
+    facts_calls: list[tuple[tuple[Security, ...], tuple[str, ...]]] = []
 
     class _TrackedFactsCap(_MemoryMarketCapability):
         def facts(
-            self,
-            security: Security,
-            deadline: datetime,
-            *,
-            financial: bool = False,
-            stop: StopSignal | None = None,
-        ) -> SecurityFacts:
-            facts_calls.append((Security(security.market, security.code), financial))
-            return super().facts(security, deadline, financial=financial, stop=stop)
-
-        def facts_many(
             self,
             securities: tuple[Security, ...],
             deadline: datetime,
@@ -2052,8 +2037,8 @@ def test_shared_static_facts_cache_reuses_across_instances_and_clears(
             fields: tuple[str, ...],
             stop: StopSignal | None = None,
         ) -> dict[Security, SecurityFacts | Problem]:
-            facts_many_calls.append((tuple(Security(s.market, s.code) for s in securities), fields))
-            return super().facts_many(securities, deadline, fields=fields, stop=stop)
+            facts_calls.append((tuple(Security(s.market, s.code) for s in securities), fields))
+            return super().facts(securities, deadline, fields=fields, stop=stop)
 
     cap = _TrackedFactsCap(real_clock)
     ident_sh = Security("SH", "600519")
@@ -2093,30 +2078,139 @@ def test_shared_static_facts_cache_reuses_across_instances_and_clears(
     try:
         pit1 = PointInTimeMarketData(cache1, as_of=t, approximations=HistoricalApproximations(static_facts=True))
         pit1.facts_many((STOCK_SH,), dl, fields=("name", "listing_date", "industry", "blocks"))
-        assert len(facts_many_calls) == 1
-        assert len(facts_calls) == 0
+        assert len(facts_calls) == 1
 
         f_sh = pit1.facts(STOCK_SH, dl, financial=False)
         assert f_sh.st is False
         assert f_sh.industry == "酿酒行业"
-        assert len(facts_calls) == 0
+        assert len(facts_calls) == 1
 
-        f_sz = pit1.facts(Security("SZ", "000001"), dl, financial=False)
+        f_many_st = pit1.facts_many((ident_sh, ident_sz), dl, fields=("st", "industry"))
+        f_sz = f_many_st[ident_sz]
+        assert isinstance(f_sz, SecurityFacts)
         assert f_sz.st is False
-        assert facts_calls == [(ident_sz, False)]
+        assert f_sz.industry == "银行"
+        assert facts_calls[1:] == [((ident_sh,), ("st",)), ((ident_sz,), ("industry", "st"))]
 
         cache2 = HistoricalMarketCache(svc, store, cap.clock)
         pit2 = PointInTimeMarketData(cache2, as_of=t, approximations=HistoricalApproximations(static_facts=True))
         pit2.facts_many((STOCK_SH,), dl, fields=("name", "listing_date", "industry", "blocks"))
         f_sz2 = pit2.facts(Security("SZ", "000001"), dl, financial=False)
         assert f_sz2.st is False
-        assert len(facts_many_calls) == 1
-        assert len(facts_calls) == 1
+        assert facts_calls[3:] == [((ident_sz,), ("name",))]
 
         cache2.clear()
         pit3 = PointInTimeMarketData(cache2, as_of=t, approximations=HistoricalApproximations(static_facts=True))
         pit3.facts_many((STOCK_SH,), dl, fields=("name", "listing_date", "industry", "blocks"))
-        assert len(facts_many_calls) == 2
+        assert len(facts_calls) == 5
+    finally:
+        svc.close()
+        store.close()
+
+
+def test_point_in_time_history_many_batches_daily_minute_and_capital_changes(
+    tmp_path: Path, local_sessions: tuple[date, ...]
+) -> None:
+    del local_sessions
+    real_clock = _MutableClock(datetime(2026, 12, 26, 16, 0, tzinfo=BEIJING))
+    daily_batches: list[tuple[Security, ...]] = []
+    intraday_batches: list[tuple[Security, ...]] = []
+    cap_batches: list[tuple[Security, ...]] = []
+
+    class _TrackedBatchCap(_MemoryMarketCapability):
+        def daily_bars_range(
+            self,
+            securities: tuple[Security, ...],
+            start_date: date,
+            end_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> dict[Security, HistoricalDailyBars | Problem]:
+            daily_batches.append(securities)
+            return super().daily_bars_range(securities, start_date, end_date, deadline, stop=stop)
+
+        def intraday_bars(
+            self,
+            securities: tuple[Security, ...],
+            trading_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> dict[Security, HistoricalIntraday | Problem]:
+            intraday_batches.append(securities)
+            return super().intraday_bars(securities, trading_date, deadline, stop=stop)
+
+        def capital_changes(
+            self,
+            securities: tuple[Security, ...],
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> dict[Security, CapitalChanges | Problem]:
+            cap_batches.append(securities)
+            return super().capital_changes(securities, deadline, stop=stop)
+
+    cap = _TrackedBatchCap(real_clock)
+    sec_a = Security("SH", "600519")
+    sec_b = Security("SZ", "000001")
+    sec_short = Security("SZ", "000002")
+    for sec in (sec_a, sec_b):
+        cap.daily[sec] = [
+            HistoricalDailyBar(
+                D1,
+                Decimal("10.00"),
+                Decimal("10.50"),
+                Decimal("9.90"),
+                Decimal("10.20"),
+                Decimal(50000),
+                Decimal(500000),
+            ),
+            HistoricalDailyBar(
+                D2,
+                Decimal("10.20"),
+                Decimal("10.80"),
+                Decimal("10.10"),
+                Decimal("10.50"),
+                Decimal(60000),
+                Decimal(630000),
+            ),
+        ]
+        cap.intraday[(sec, D2)] = HistoricalIntraday(
+            sec, D2, cap._stamp(D2), "ohlc", Decimal("10.20"), Decimal("10.20"), _minute_bars_for_day(D2)
+        )
+        cap.intraday[(sec, D3)] = HistoricalIntraday(
+            sec, D3, cap._stamp(D3), "ohlc", Decimal("10.50"), Decimal("10.50"), _minute_bars_for_day(D3)
+        )
+        cap.actions[sec] = (CorporateAction(ex_date=D3, cash_dividend_per_10=Decimal("5.00")),)
+    cap.daily[sec_short] = [
+        HistoricalDailyBar(
+            D2, Decimal("10.00"), Decimal("10.10"), Decimal("9.90"), Decimal("10.00"), Decimal(1000), Decimal(10000)
+        )
+    ]
+
+    t_at = datetime.combine(D3, time(10, 15), BEIJING)
+    pit, store, svc = _make_pit_market(tmp_path, cap, as_of=t_at)
+    try:
+        dl = t_at + timedelta(minutes=1)
+        day_got = pit.history_many((sec_a, sec_b, sec_short), InputSpec("day", "forward", True, 2), t_at, dl)
+        day_a, day_b, day_short = day_got[sec_a], day_got[sec_b], day_got[sec_short]
+        assert isinstance(day_a, History) and len(day_a.bars) == 2
+        assert isinstance(day_b, History) and len(day_b.bars) == 2
+        assert isinstance(day_short, Problem) and day_short.code == "history_short"
+        assert any(len(batch) == 3 for batch in cap_batches)
+        assert any(len(batch) >= 2 for batch in daily_batches)
+        assert any(len(batch) == 3 for batch in intraday_batches)
+
+        intraday_batches.clear()
+        cap_batches.clear()
+        min_got = pit.history_many((sec_a, sec_b), InputSpec("30m", "forward", True, 2), t_at, dl)
+        min_a, min_b = min_got[sec_a], min_got[sec_b]
+        assert isinstance(min_a, History) and len(min_a.bars) == 2
+        assert isinstance(min_b, History) and len(min_b.bars) == 2
+        assert cap_batches == []
+        assert len(intraday_batches) == 1
+        assert intraday_batches[0] == (sec_a, sec_b)
     finally:
         svc.close()
         store.close()
