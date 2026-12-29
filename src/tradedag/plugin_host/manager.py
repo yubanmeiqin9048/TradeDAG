@@ -730,6 +730,19 @@ class ManagedMarketReader(MarketCapability):
             lambda signal: self._capability.intraday_bars(security, trading_date, deadline, stop=signal),
         )
 
+    def intraday_bars_many(
+        self,
+        securities: tuple[Security, ...],
+        trading_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> dict[Security, HistoricalIntraday | Problem]:
+        return self._run(
+            stop,
+            lambda signal: self._capability.intraday_bars_many(securities, trading_date, deadline, stop=signal),
+        )
+
     def daily_bars_range(
         self,
         security: Security,

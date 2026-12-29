@@ -268,6 +268,39 @@ class HistoricalMarketCache:
                 self._store.put_intraday_bars(plugin_id, api_version, fetched)
             return fetched
 
+    def intraday_bars_many(
+        self,
+        securities: tuple[Security, ...],
+        trading_date: date,
+        deadline: datetime,
+    ) -> dict[Security, HistoricalIntraday | Problem]:
+        """
+        批量读取同一交易日的历史 1 分钟序列；已收盘日优先批量命中本地缓存，仅向插件请求未缓存证券。
+        """
+        unique = tuple(dict.fromkeys(_identity(sec) for sec in securities))
+        if not unique:
+            return {}
+        with self._pin_service() as svc:
+            plugin_id, api_version = self._cache_scope(svc)
+            closed = is_closed_trading_day(trading_date, self._clock.now())
+            if not (plugin_id and closed):
+                return svc.intraday_bars_many(unique, trading_date, deadline)
+            cached = self._store.get_intraday_bars_many(plugin_id, api_version, unique, trading_date)
+            result: dict[Security, HistoricalIntraday | Problem] = dict(cached)
+            missing = tuple(sec for sec in unique if sec not in cached)
+            if not missing:
+                return result
+            fetched = svc.intraday_bars_many(missing, trading_date, deadline)
+            to_store: list[HistoricalIntraday] = []
+            for sec, entry in fetched.items():
+                ident = _identity(sec)
+                result[ident] = entry
+                if isinstance(entry, HistoricalIntraday):
+                    to_store.append(entry)
+            if to_store:
+                self._store.put_intraday_bars_many(plugin_id, api_version, to_store)
+            return result
+
     def daily_bars_range(
         self,
         security: Security,

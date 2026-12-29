@@ -392,6 +392,30 @@ class PointInTimeMarketData:
         self._intraday_cache.put(key, fetched)
         return fetched
 
+    def _get_intraday_batch(
+        self, securities: tuple[Security, ...], day: date, real_dl: datetime
+    ) -> dict[Security, Problem]:
+        missing: list[Security] = []
+        seen: set[Security] = set()
+        for sec in securities:
+            ident = _identity(sec)
+            if ident not in seen and self._intraday_cache.get((ident, day)) is None:
+                seen.add(ident)
+                missing.append(ident)
+        problems: dict[Security, Problem] = {}
+        if not missing:
+            return problems
+        fetched = self._cache.intraday_bars_many(tuple(missing), day, real_dl)
+        for ident in missing:
+            entry = fetched.get(ident)
+            if isinstance(entry, HistoricalIntraday):
+                self._intraday_cache.put((ident, day), entry)
+            elif isinstance(entry, Problem):
+                problems[ident] = entry
+            else:
+                problems[ident] = Problem("missing_input", "历史分时未返回该证券数据。", subject=ident)
+        return problems
+
     def _get_day_facts_batch(
         self, securities: tuple[Security, ...], day: date, real_dl: datetime
     ) -> dict[Security, HistoricalDayFacts | None]:
@@ -946,9 +970,15 @@ class PointInTimeMarketData:
         real_dl = self.real_deadline(deadline)
         at = self.as_of
         day_facts_map = self._get_day_facts_batch(unique, at.date(), real_dl)
+        intraday_problems = (
+            self._get_intraday_batch(unique, at.date(), real_dl) if at.time() >= _OPEN_AUCTION_TIME else {}
+        )
         result: dict[Security, Quote | Problem] = {}
         for security in unique:
             try:
+                preload_problem = intraday_problems.get(_identity(security))
+                if preload_problem is not None:
+                    raise Rejected(preload_problem)
                 result[security] = self._synthesize_quote(
                     security,
                     at,

@@ -216,6 +216,30 @@ class MarketCapability(ABC):
         """
         ...
 
+    def intraday_bars_many(
+        self,
+        securities: tuple[Security, ...],
+        trading_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> dict[Security, HistoricalIntraday | Problem]:
+        """
+        批量读取指定历史交易日的升序 1 分钟分时或 K 线序列，序列口径与 `intraday_bars` 完全一致。
+
+        默认逐只回退调用 `intraday_bars`；公共超时或传输故障整体抛出 Rejected，成员级缺失以 Problem 返回。
+        """
+        result: dict[Security, HistoricalIntraday | Problem] = {}
+        for security in dict.fromkeys(securities):
+            try:
+                result[security] = self.intraday_bars(security, trading_date, deadline, stop=stop)
+            except Rejected as exc:
+                if exc.problem.code in ("missing_input", "history_short", "unsupported"):
+                    result[security] = exc.problem
+                else:
+                    raise
+        return result
+
     @abstractmethod
     def daily_bars_range(
         self,

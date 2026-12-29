@@ -287,27 +287,72 @@ class MarketHistoryCacheStore:
         return load_json(HistoricalIntraday, row[0]) if row is not None else None
 
     def put_intraday_bars(self, plugin_id: str, api_version: int, value: HistoricalIntraday) -> None:
-        payload = canonical_json(value)
-        stored_at = _now_iso()
+        self.put_intraday_bars_many(plugin_id, api_version, (value,))
+
+    def get_intraday_bars_many(
+        self,
+        plugin_id: str,
+        api_version: int,
+        securities: tuple[Security, ...],
+        trading_date: date,
+    ) -> dict[Security, HistoricalIntraday]:
+        unique = tuple(dict.fromkeys(_identity(sec) for sec in securities))
+        if not unique:
+            return {}
+        day_iso = trading_date.isoformat()
+        result: dict[Security, HistoricalIntraday] = {}
         with self._lock:
             conn = self._require_conn()
-            conn.execute(
-                """
-                INSERT INTO intraday_bars (plugin_id, api_version, market, code, trading_date, data, stored_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(plugin_id, api_version, market, code, trading_date)
-                DO UPDATE SET data=excluded.data, stored_at=excluded.stored_at
-                """,
-                (
-                    plugin_id,
-                    api_version,
-                    value.security.market,
-                    value.security.code,
-                    value.trading_date.isoformat(),
-                    payload,
-                    stored_at,
-                ),
+            for sec in unique:
+                row = conn.execute(
+                    """
+                    SELECT data FROM intraday_bars
+                    WHERE plugin_id=? AND api_version=? AND market=? AND code=? AND trading_date=?
+                    """,
+                    (plugin_id, api_version, sec.market, sec.code, day_iso),
+                ).fetchone()
+                if row is not None:
+                    result[sec] = load_json(HistoricalIntraday, row[0])
+        return result
+
+    def put_intraday_bars_many(
+        self,
+        plugin_id: str,
+        api_version: int,
+        values: Iterable[HistoricalIntraday],
+    ) -> None:
+        stored_at = _now_iso()
+        params = [
+            (
+                plugin_id,
+                api_version,
+                item.security.market,
+                item.security.code,
+                item.trading_date.isoformat(),
+                canonical_json(item),
+                stored_at,
             )
+            for item in values
+        ]
+        if not params:
+            return
+        with self._lock:
+            conn = self._require_conn()
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                conn.executemany(
+                    """
+                    INSERT INTO intraday_bars (plugin_id, api_version, market, code, trading_date, data, stored_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(plugin_id, api_version, market, code, trading_date)
+                    DO UPDATE SET data=excluded.data, stored_at=excluded.stored_at
+                    """,
+                    params,
+                )
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
 
     def get_daily_bars_range(
         self,

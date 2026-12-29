@@ -710,6 +710,41 @@ class MarketService(XshgCalendar):
 
         return self._call(deadline, read)
 
+    def intraday_bars_many(
+        self,
+        securities: tuple[Security, ...],
+        trading_date: date,
+        deadline: datetime,
+    ) -> dict[Security, HistoricalIntraday | Problem]:
+        """
+        通过受管行情来源批量读取同一交易日的升序 1 分钟序列并核对证券身份与交易日。
+        """
+        unique = tuple(dict.fromkeys(_identity(sec) for sec in securities))
+        for security in unique:
+            _validate_market_security(security)
+        self._remaining(deadline)
+        if not unique:
+            return {}
+
+        def read(reader: MarketCapability, stop: StopSignal) -> dict[Security, HistoricalIntraday | Problem]:
+            raw_map = reader.intraday_bars_many(unique, trading_date, deadline, stop=stop)
+            normalized: dict[Security, HistoricalIntraday | Problem] = {}
+            for security in unique:
+                if security not in raw_map:
+                    continue
+                entry = raw_map[security]
+                if isinstance(entry, Problem):
+                    normalized[security] = entry
+                elif isinstance(entry, HistoricalIntraday):
+                    if entry.security != security or entry.trading_date != trading_date:
+                        raise Rejected(Problem("invalid", "历史分时证券或交易日不匹配。", subject=security))
+                    normalized[security] = replace(entry, stamp=_retag_stamp(entry.stamp, self._source))
+                else:
+                    raise TypeError("历史分时成员类型无效。")
+            return normalized
+
+        return self._call(deadline, read)
+
     def daily_bars_range(
         self,
         security: Security,
@@ -1067,6 +1102,15 @@ class MarketRouter(XshgCalendar):
         """
         with self._current() as service:
             return service.intraday_bars(security, trading_date, deadline)
+
+    def intraday_bars_many(
+        self, securities: tuple[Security, ...], trading_date: date, deadline: datetime
+    ) -> dict[Security, HistoricalIntraday | Problem]:
+        """
+        路由批量单日历史 1 分钟序列读取至当前活跃行情服务。
+        """
+        with self._current() as service:
+            return service.intraday_bars_many(securities, trading_date, deadline)
 
     def daily_bars_range(
         self,
