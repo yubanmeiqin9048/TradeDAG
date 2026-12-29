@@ -59,7 +59,7 @@ import { RefreshButton } from "@/shared/ui/refresh-button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select";
 import { Skeleton } from "@/shared/ui/skeleton";
 import { StatusDot } from "@/shared/ui/status-dot";
-import { DataTable, DataTableBody, DataTableHead, DataTableHeader } from "@/shared/ui/table";
+import { DataTable, DataTableBody, DataTableHead, DataTableHeader, nextSortState, SortableHead, SortOrderToggle, type SortOrder } from "@/shared/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/shared/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/shared/ui/toggle-group";
 import { Tip } from "@/shared/ui/tooltip";
@@ -171,11 +171,15 @@ export function OverviewPage() {
   const [detailTab, setDetailTab] = useState<DetailTab>("buys");
 
   const [posSort, setPosSort] = useState<PositionSortKey>("market_value");
+  const [posOrder, setPosOrder] = useState<SortOrder>("desc");
   const [buyStatus, setBuyStatus] = useState<BuyStatusFilter>("all");
   const [buySort, setBuySort] = useState<BuySortKey>("date");
+  const [buyOrder, setBuyOrder] = useState<SortOrder>("desc");
   const [closedSort, setClosedSort] = useState<ClosedSortKey>("date");
+  const [closedOrder, setClosedOrder] = useState<SortOrder>("desc");
   const [attrDimension, setAttrDimension] = useState<OverviewAttributionDimension>("unit");
   const [attrSort, setAttrSort] = useState<AttributionSortKey>("total_pnl");
+  const [attrOrder, setAttrOrder] = useState<SortOrder>("desc");
 
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
@@ -189,11 +193,15 @@ export function OverviewPage() {
       tradingDate,
       detailTab,
       posSort,
+      posOrder,
       buyStatus,
       buySort,
+      buyOrder,
       closedSort,
+      closedOrder,
       attrDimension,
       attrSort,
+      attrOrder,
       search,
     ],
   });
@@ -231,11 +239,15 @@ export function OverviewPage() {
     workflowId,
     tradingDate,
     posSort,
+    posOrder,
     buyStatus,
     buySort,
+    buyOrder,
     closedSort,
+    closedOrder,
     attrDimension,
     attrSort,
+    attrOrder,
     search,
     offset,
     pageSize,
@@ -253,7 +265,10 @@ export function OverviewPage() {
           limit: pageSize,
         };
         if (detailTab === "positions") {
-          return { tab: "positions", page: await api.overviewPositions({ ...baseScope, sort: posSort }, signal) };
+          return {
+            tab: "positions",
+            page: await api.overviewPositions({ ...baseScope, sort: posSort, order: posOrder }, signal),
+          };
         }
         if (detailTab === "buys") {
           return {
@@ -265,6 +280,7 @@ export function OverviewPage() {
                 ...(tradingDate ? { trading_date: tradingDate } : {}),
                 status: buyStatus,
                 sort: buySort,
+                order: buyOrder,
               },
               signal,
             ),
@@ -279,6 +295,7 @@ export function OverviewPage() {
                 range,
                 ...(tradingDate ? { trading_date: tradingDate } : {}),
                 sort: closedSort,
+                order: closedOrder,
               },
               signal,
             ),
@@ -293,6 +310,7 @@ export function OverviewPage() {
               range,
               ...(tradingDate ? { trading_date: tradingDate } : {}),
               sort: attrSort,
+              order: attrOrder,
             },
             signal,
           ),
@@ -1078,27 +1096,30 @@ export function OverviewPage() {
               )}
 
               {detailTab === "positions" && (
-                <ToggleGroup
-                  value={[posSort]}
-                  onValueChange={(next) => {
-                    const picked = next[0] as PositionSortKey | undefined;
-                    if (picked) setPosSort(picked);
-                  }}
-                  aria-label="持仓排序"
-                >
-                  <ToggleGroupItem value="market_value" className="h-6 px-2 text-2xs">
-                    按市值
-                  </ToggleGroupItem>
-                  <ToggleGroupItem value="unrealized_pnl" className="h-6 px-2 text-2xs">
-                    按浮盈额
-                  </ToggleGroupItem>
-                  <ToggleGroupItem value="unrealized_pct" className="h-6 px-2 text-2xs">
-                    按浮盈率
-                  </ToggleGroupItem>
-                  <ToggleGroupItem value="today_pnl" className="h-6 px-2 text-2xs">
-                    按今日
-                  </ToggleGroupItem>
-                </ToggleGroup>
+                <>
+                  <ToggleGroup
+                    value={[posSort]}
+                    onValueChange={(next) => {
+                      const picked = next[0] as PositionSortKey | undefined;
+                      if (picked) setPosSort(picked);
+                    }}
+                    aria-label="持仓排序"
+                  >
+                    <ToggleGroupItem value="market_value" className="h-6 px-2 text-2xs">
+                      按市值
+                    </ToggleGroupItem>
+                    <ToggleGroupItem value="unrealized_pnl" className="h-6 px-2 text-2xs">
+                      按浮盈额
+                    </ToggleGroupItem>
+                    <ToggleGroupItem value="unrealized_pct" className="h-6 px-2 text-2xs">
+                      按浮盈率
+                    </ToggleGroupItem>
+                    <ToggleGroupItem value="today_pnl" className="h-6 px-2 text-2xs">
+                      按今日
+                    </ToggleGroupItem>
+                  </ToggleGroup>
+                  <SortOrderToggle size="xs" order={posOrder} onChange={setPosOrder} />
+                </>
               )}
 
               {detailTab === "buys" && (
@@ -1139,55 +1160,59 @@ export function OverviewPage() {
                       按收益率
                     </ToggleGroupItem>
                   </ToggleGroup>
+                  <SortOrderToggle size="xs" order={buyOrder} onChange={setBuyOrder} />
                 </>
               )}
 
               {detailTab === "closed" && (
-                <ToggleGroup
-                  value={[closedSort]}
-                  onValueChange={(next) => {
-                    const picked = next[0] as ClosedSortKey | undefined;
-                    if (picked) setClosedSort(picked);
-                  }}
-                  aria-label="平仓收益排序"
-                >
-                  <ToggleGroupItem value="date" className="h-6 px-2 text-2xs">
-                    按卖出日
-                  </ToggleGroupItem>
-                  <ToggleGroupItem value="best" className="h-6 px-2 text-2xs">
-                    盈利最高
-                  </ToggleGroupItem>
-                  <ToggleGroupItem value="worst" className="h-6 px-2 text-2xs">
-                    亏损最大
-                  </ToggleGroupItem>
-                  <ToggleGroupItem value="return_pct" className="h-6 px-2 text-2xs">
-                    收益率最高
-                  </ToggleGroupItem>
-                </ToggleGroup>
+                <>
+                  <ToggleGroup
+                    value={[closedSort]}
+                    onValueChange={(next) => {
+                      const picked = next[0] as ClosedSortKey | undefined;
+                      if (picked) setClosedSort(picked);
+                    }}
+                    aria-label="平仓收益排序"
+                  >
+                    <ToggleGroupItem value="date" className="h-6 px-2 text-2xs">
+                      按卖出日
+                    </ToggleGroupItem>
+                    <ToggleGroupItem value="realized_pnl" className="h-6 px-2 text-2xs">
+                      按盈亏额
+                    </ToggleGroupItem>
+                    <ToggleGroupItem value="return_pct" className="h-6 px-2 text-2xs">
+                      按收益率
+                    </ToggleGroupItem>
+                  </ToggleGroup>
+                  <SortOrderToggle size="xs" order={closedOrder} onChange={setClosedOrder} />
+                </>
               )}
 
               {detailTab === "attribution" && (
-                <ToggleGroup
-                  value={[attrSort]}
-                  onValueChange={(next) => {
-                    const picked = next[0] as AttributionSortKey | undefined;
-                    if (picked) setAttrSort(picked);
-                  }}
-                  aria-label="归因排序"
-                >
-                  <ToggleGroupItem value="total_pnl" className="h-6 px-2 text-2xs">
-                    按总收益
-                  </ToggleGroupItem>
-                  <ToggleGroupItem value="realized_pnl" className="h-6 px-2 text-2xs">
-                    按已实现
-                  </ToggleGroupItem>
-                  <ToggleGroupItem value="win_rate" className="h-6 px-2 text-2xs">
-                    按胜率
-                  </ToggleGroupItem>
-                  <ToggleGroupItem value="trade_count" className="h-6 px-2 text-2xs">
-                    按笔数
-                  </ToggleGroupItem>
-                </ToggleGroup>
+                <>
+                  <ToggleGroup
+                    value={[attrSort]}
+                    onValueChange={(next) => {
+                      const picked = next[0] as AttributionSortKey | undefined;
+                      if (picked) setAttrSort(picked);
+                    }}
+                    aria-label="归因排序"
+                  >
+                    <ToggleGroupItem value="total_pnl" className="h-6 px-2 text-2xs">
+                      按总收益
+                    </ToggleGroupItem>
+                    <ToggleGroupItem value="realized_pnl" className="h-6 px-2 text-2xs">
+                      按已实现
+                    </ToggleGroupItem>
+                    <ToggleGroupItem value="win_rate" className="h-6 px-2 text-2xs">
+                      按胜率
+                    </ToggleGroupItem>
+                    <ToggleGroupItem value="trade_count" className="h-6 px-2 text-2xs">
+                      按笔数
+                    </ToggleGroupItem>
+                  </ToggleGroup>
+                  <SortOrderToggle size="xs" order={attrOrder} onChange={setAttrOrder} />
+                </>
               )}
 
               {detailTab !== "funnel" && detailItems.length > 0 && (
@@ -1255,11 +1280,38 @@ export function OverviewPage() {
               <Skeleton className="h-9 w-5/6" />
             </div>
           ) : matchedDetail.tab === "positions" ? (
-            <OpenPositionsTable items={matchedDetail.page.items} />
+            <OpenPositionsTable
+              items={matchedDetail.page.items}
+              sort={posSort}
+              order={posOrder}
+              onSort={(col) => {
+                const next = nextSortState({ sort: posSort, order: posOrder }, col, "desc");
+                setPosSort(next.sort);
+                setPosOrder(next.order);
+              }}
+            />
           ) : matchedDetail.tab === "buys" ? (
-            <BuyPerformanceTable items={matchedDetail.page.items} />
+            <BuyPerformanceTable
+              items={matchedDetail.page.items}
+              sort={buySort}
+              order={buyOrder}
+              onSort={(col) => {
+                const next = nextSortState({ sort: buySort, order: buyOrder }, col, "desc");
+                setBuySort(next.sort);
+                setBuyOrder(next.order);
+              }}
+            />
           ) : matchedDetail.tab === "closed" ? (
-            <ClosedTradesTable items={matchedDetail.page.items} />
+            <ClosedTradesTable
+              items={matchedDetail.page.items}
+              sort={closedSort}
+              order={closedOrder}
+              onSort={(col) => {
+                const next = nextSortState({ sort: closedSort, order: closedOrder }, col, "desc");
+                setClosedSort(next.sort);
+                setClosedOrder(next.order);
+              }}
+            />
           ) : (
             <AttributionTable
               dimension={attrDimension}
@@ -1268,6 +1320,13 @@ export function OverviewPage() {
               activeWorkflowId={workflowId}
               onDrillUnit={(id) => setUnitId((prev) => (prev === id ? null : id))}
               onDrillWorkflow={(id) => setWorkflowId((prev) => (prev === id ? null : id))}
+              sort={attrSort}
+              order={attrOrder}
+              onSort={(col) => {
+                const next = nextSortState({ sort: attrSort, order: attrOrder }, col, "desc");
+                setAttrSort(next.sort);
+                setAttrOrder(next.order);
+              }}
             />
           )}
 
@@ -1384,7 +1443,17 @@ function WorkflowLink({
   );
 }
 
-function OpenPositionsTable({ items }: { items: readonly OverviewOpenPosition[] }) {
+function OpenPositionsTable({
+  items,
+  sort,
+  order,
+  onSort,
+}: {
+  items: readonly OverviewOpenPosition[];
+  sort: PositionSortKey;
+  order: SortOrder;
+  onSort: (col: PositionSortKey) => void;
+}) {
   if (!items.length) {
     return (
       <EmptyState
@@ -1407,10 +1476,21 @@ function OpenPositionsTable({ items }: { items: readonly OverviewOpenPosition[] 
             <DataTableHead numeric>持仓 / 可卖</DataTableHead>
             <DataTableHead numeric>成本价</DataTableHead>
             <DataTableHead numeric>现价 / 今日涨跌</DataTableHead>
-            <DataTableHead numeric>市值 / 占比</DataTableHead>
-            <DataTableHead numeric>今日盈亏</DataTableHead>
-            <DataTableHead numeric>累计浮盈亏</DataTableHead>
-            <DataTableHead numeric>持有</DataTableHead>
+            <SortableHead numeric active={sort === "market_value"} order={order} onSort={() => onSort("market_value")}>
+              市值 / 占比
+            </SortableHead>
+            <SortableHead numeric active={sort === "today_pnl"} order={order} onSort={() => onSort("today_pnl")}>
+              今日盈亏
+            </SortableHead>
+            <SortableHead numeric active={sort === "unrealized_pnl"} order={order} onSort={() => onSort("unrealized_pnl")}>
+              浮盈额
+            </SortableHead>
+            <SortableHead numeric active={sort === "unrealized_pct"} order={order} onSort={() => onSort("unrealized_pct")}>
+              浮盈率
+            </SortableHead>
+            <SortableHead numeric active={sort === "holding_days"} order={order} onSort={() => onSort("holding_days")}>
+              持有
+            </SortableHead>
           </tr>
         </DataTableHeader>
         <DataTableBody>
@@ -1504,20 +1584,22 @@ function OpenPositionsTable({ items }: { items: readonly OverviewOpenPosition[] 
                 </td>
                 <td className="text-right font-mono whitespace-nowrap tabular-nums">
                   {pos.unrealized_pnl != null ? (
-                    <span className="inline-flex items-baseline gap-1.5">
-                      <span className={cn("font-semibold", pnlToneClass(pos.unrealized_pnl))}>
-                        {signedYuan(pos.unrealized_pnl)}
-                      </span>
-                      {pos.unrealized_pnl_pct && (
-                        <span className={cn("text-2xs", pnlToneClass(pos.unrealized_pnl_pct))}>
-                          {signedPct(pos.unrealized_pnl_pct)}
-                        </span>
-                      )}
+                    <span className={cn("font-semibold", pnlToneClass(pos.unrealized_pnl))}>
+                      {signedYuan(pos.unrealized_pnl)}
                     </span>
                   ) : (
                     <Tip content={pos.valuation_reason ?? "缺少有效现价"}>
                       <Badge tone="warn">未知</Badge>
                     </Tip>
+                  )}
+                </td>
+                <td className="text-right font-mono whitespace-nowrap tabular-nums">
+                  {pos.unrealized_pnl_pct != null ? (
+                    <span className={cn("text-2xs", pnlToneClass(pos.unrealized_pnl_pct))}>
+                      {signedPct(pos.unrealized_pnl_pct)}
+                    </span>
+                  ) : (
+                    <span className="text-faint">—</span>
                   )}
                 </td>
                 <td className="text-right font-mono whitespace-nowrap text-muted-foreground tabular-nums">
@@ -1532,7 +1614,17 @@ function OpenPositionsTable({ items }: { items: readonly OverviewOpenPosition[] 
   );
 }
 
-function BuyPerformanceTable({ items }: { items: readonly OverviewBuyPerformance[] }) {
+function BuyPerformanceTable({
+  items,
+  sort,
+  order,
+  onSort,
+}: {
+  items: readonly OverviewBuyPerformance[];
+  sort: BuySortKey;
+  order: SortOrder;
+  onSort: (col: BuySortKey) => void;
+}) {
   if (!items.length) {
     return (
       <EmptyState
@@ -1549,7 +1641,9 @@ function BuyPerformanceTable({ items }: { items: readonly OverviewBuyPerformance
       <DataTable>
         <DataTableHeader sticky={false}>
           <tr>
-            <DataTableHead>买入日期</DataTableHead>
+            <SortableHead active={sort === "date"} order={order} onSort={() => onSort("date")}>
+              买入日期
+            </SortableHead>
             <DataTableHead>证券</DataTableHead>
             <DataTableHead>交易单元</DataTableHead>
             <DataTableHead>来源工作流</DataTableHead>
@@ -1557,7 +1651,12 @@ function BuyPerformanceTable({ items }: { items: readonly OverviewBuyPerformance
             <DataTableHead numeric>买均价 × 股数</DataTableHead>
             <DataTableHead numeric>已卖 / 现价</DataTableHead>
             <DataTableHead numeric>持有</DataTableHead>
-            <DataTableHead numeric>历史买入总收益</DataTableHead>
+            <SortableHead numeric active={sort === "pnl"} order={order} onSort={() => onSort("pnl")}>
+              总收益
+            </SortableHead>
+            <SortableHead numeric active={sort === "pct"} order={order} onSort={() => onSort("pct")}>
+              收益率
+            </SortableHead>
             <DataTableHead numeric>原单</DataTableHead>
           </tr>
         </DataTableHeader>
@@ -1633,21 +1732,23 @@ function BuyPerformanceTable({ items }: { items: readonly OverviewBuyPerformance
                           : ""
                       }`}
                     >
-                      <span className="inline-flex items-baseline gap-1.5">
-                        <span className={cn("font-semibold", pnlToneClass(item.total_pnl))}>
-                          {signedYuan(item.total_pnl)}
-                        </span>
-                        {item.return_pct && (
-                          <span className={cn("text-2xs", pnlToneClass(item.return_pct))}>
-                            {signedPct(item.return_pct)}
-                          </span>
-                        )}
+                      <span className={cn("font-semibold", pnlToneClass(item.total_pnl))}>
+                        {signedYuan(item.total_pnl)}
                       </span>
                     </Tip>
                   ) : (
                     <Tip content={item.valuation_reason ?? "剩余持仓缺少有效现价"}>
                       <Badge tone="warn">未知</Badge>
                     </Tip>
+                  )}
+                </td>
+                <td className="text-right font-mono whitespace-nowrap tabular-nums">
+                  {item.return_pct != null ? (
+                    <span className={cn("text-2xs", pnlToneClass(item.return_pct))}>
+                      {signedPct(item.return_pct)}
+                    </span>
+                  ) : (
+                    <span className="text-faint">—</span>
                   )}
                 </td>
                 <td className="text-right whitespace-nowrap">
@@ -1668,7 +1769,17 @@ function BuyPerformanceTable({ items }: { items: readonly OverviewBuyPerformance
   );
 }
 
-function ClosedTradesTable({ items }: { items: readonly OverviewClosedTrade[] }) {
+function ClosedTradesTable({
+  items,
+  sort,
+  order,
+  onSort,
+}: {
+  items: readonly OverviewClosedTrade[];
+  sort: ClosedSortKey;
+  order: SortOrder;
+  onSort: (col: ClosedSortKey) => void;
+}) {
   if (!items.length) {
     return (
       <EmptyState
@@ -1685,7 +1796,9 @@ function ClosedTradesTable({ items }: { items: readonly OverviewClosedTrade[] })
       <DataTable>
         <DataTableHeader sticky={false}>
           <tr>
-            <DataTableHead>卖出日期</DataTableHead>
+            <SortableHead active={sort === "date"} order={order} onSort={() => onSort("date")}>
+              卖出日期
+            </SortableHead>
             <DataTableHead>证券</DataTableHead>
             <DataTableHead>交易单元</DataTableHead>
             <DataTableHead>买 / 卖来源</DataTableHead>
@@ -1693,7 +1806,12 @@ function ClosedTradesTable({ items }: { items: readonly OverviewClosedTrade[] })
             <DataTableHead numeric>成本 → 净卖额</DataTableHead>
             <DataTableHead numeric>卖费</DataTableHead>
             <DataTableHead numeric>持有</DataTableHead>
-            <DataTableHead numeric>每笔净收益</DataTableHead>
+            <SortableHead numeric active={sort === "realized_pnl"} order={order} onSort={() => onSort("realized_pnl")}>
+              净收益
+            </SortableHead>
+            <SortableHead numeric active={sort === "return_pct"} order={order} onSort={() => onSort("return_pct")}>
+              收益率
+            </SortableHead>
             <DataTableHead numeric>原单</DataTableHead>
           </tr>
         </DataTableHeader>
@@ -1754,16 +1872,18 @@ function ClosedTradesTable({ items }: { items: readonly OverviewClosedTrade[] })
                 {formatHoldingLabel(trade.holding_trading_days, trade.holding_days)}
               </td>
               <td className="text-right font-mono whitespace-nowrap tabular-nums">
-                <span className="inline-flex items-baseline gap-1.5">
-                  <span className={cn("font-semibold", pnlToneClass(trade.realized_pnl))}>
-                    {signedYuan(trade.realized_pnl)}
-                  </span>
-                  {trade.return_pct && (
-                    <span className={cn("text-2xs", pnlToneClass(trade.return_pct))}>
-                      {signedPct(trade.return_pct)}
-                    </span>
-                  )}
+                <span className={cn("font-semibold", pnlToneClass(trade.realized_pnl))}>
+                  {signedYuan(trade.realized_pnl)}
                 </span>
+              </td>
+              <td className="text-right font-mono whitespace-nowrap tabular-nums">
+                {trade.return_pct != null ? (
+                  <span className={cn("text-2xs", pnlToneClass(trade.return_pct))}>
+                    {signedPct(trade.return_pct)}
+                  </span>
+                ) : (
+                  <span className="text-faint">—</span>
+                )}
               </td>
               <td className="text-right whitespace-nowrap">
                 <PeekLink
@@ -1789,6 +1909,9 @@ function AttributionTable({
   activeWorkflowId,
   onDrillUnit,
   onDrillWorkflow,
+  sort,
+  order,
+  onSort,
 }: {
   dimension: OverviewAttributionDimension;
   items: readonly OverviewAttributionRow[];
@@ -1796,6 +1919,9 @@ function AttributionTable({
   activeWorkflowId: string | null;
   onDrillUnit: (id: string) => void;
   onDrillWorkflow: (id: string) => void;
+  sort: AttributionSortKey;
+  order: SortOrder;
+  onSort: (col: AttributionSortKey) => void;
 }) {
   if (!items.length) {
     return (
@@ -1825,14 +1951,22 @@ function AttributionTable({
         <DataTableHeader sticky={false}>
           <tr>
             <DataTableHead>{headLabel}</DataTableHead>
-            <DataTableHead numeric>买/平 (持仓)</DataTableHead>
-            <DataTableHead numeric>胜率</DataTableHead>
+            <SortableHead numeric active={sort === "trade_count"} order={order} onSort={() => onSort("trade_count")}>
+              买/平 (持仓)
+            </SortableHead>
+            <SortableHead numeric active={sort === "win_rate"} order={order} onSort={() => onSort("win_rate")}>
+              胜率
+            </SortableHead>
             <DataTableHead numeric>PF</DataTableHead>
             <DataTableHead numeric>均收益率</DataTableHead>
             <DataTableHead numeric>成交额 / 费用</DataTableHead>
-            <DataTableHead numeric>已实现</DataTableHead>
+            <SortableHead numeric active={sort === "realized_pnl"} order={order} onSort={() => onSort("realized_pnl")}>
+              已实现
+            </SortableHead>
             <DataTableHead numeric>浮盈</DataTableHead>
-            <DataTableHead numeric>总收益</DataTableHead>
+            <SortableHead numeric active={sort === "total_pnl"} order={order} onSort={() => onSort("total_pnl")}>
+              总收益
+            </SortableHead>
           </tr>
         </DataTableHeader>
         <DataTableBody>

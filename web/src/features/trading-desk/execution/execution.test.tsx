@@ -129,12 +129,12 @@ it("先显示原单要点，各明细进入视口后才读取", async () => {
 
   reveal(screen.getByRole("heading", { name: "已入账成交" }));
   expect(await screen.findByText("尚无入账成交")).toBeInTheDocument();
-  expect(fills).toHaveBeenCalledWith(order.order_id, { offset: 0, limit: 20 }, expect.any(AbortSignal));
+  expect(fills).toHaveBeenCalledWith(order.order_id, { offset: 0, limit: 20, order: "asc" }, expect.any(AbortSignal));
   expect(evidence).not.toHaveBeenCalled();
 
   reveal(screen.getByRole("heading", { name: "券商证据" }));
   expect(await screen.findByText("尚无券商证据")).toBeInTheDocument();
-  expect(evidence).toHaveBeenCalledWith(order.order_id, { offset: 0, limit: 20 }, expect.any(AbortSignal));
+  expect(evidence).toHaveBeenCalledWith(order.order_id, { offset: 0, limit: 20, order: "asc" }, expect.any(AbortSignal));
 });
 
 it("阻挡链接能打开已核对且已离开队列的原单", async () => {
@@ -735,7 +735,12 @@ it("模拟原单详情展示撮合依据、竞价跳过与不可用行情时间�
   expect(screen.getByText("行情时间不可用")).toBeInTheDocument();
   expect(screen.getByText("10.02")).toBeInTheDocument();
   expect(screen.getByText("序号 50")).toBeInTheDocument();
-  expect(matchesSpy).toHaveBeenCalledWith(simOrder.order_id, { offset: 0, limit: 20 }, expect.any(AbortSignal));
+  expect(matchesSpy).toHaveBeenCalledWith(simOrder.order_id, { offset: 0, limit: 20, order: "asc" }, expect.any(AbortSignal));
+  const matchesCard = screen.getByRole("heading", { name: /模拟撮合依据/ }).closest("section")!;
+  fireEvent.click(within(matchesCard).getByRole("button", { name: "当前最早在前，点击切换为最新在前" }));
+  await waitFor(() =>
+    expect(matchesSpy).toHaveBeenCalledWith(simOrder.order_id, { offset: 0, limit: 20, order: "desc" }, expect.any(AbortSignal)),
+  );
 
   fireEvent.click(screen.getByRole("button", { name: "撤销余单" }));
   const dialog = within(await screen.findByRole("alertdialog"));
@@ -1106,11 +1111,11 @@ it("左侧原单列表与详情子表支持独立分页、页码直跳与每页�
   expect(await screen.findByText("交割单第 1 页")).toBeInTheDocument();
 
   expect(ordersSpy).toHaveBeenCalledWith(
-    expect.objectContaining({ offset: 0, limit: 50 }),
+    expect.objectContaining({ offset: 0, limit: 50, order: "asc" }),
     expect.any(AbortSignal),
   );
-  expect(fillsSpy).toHaveBeenCalledWith(order.order_id, { offset: 0, limit: 20 }, expect.any(AbortSignal));
-  expect(evidenceSpy).toHaveBeenCalledWith(order.order_id, { offset: 0, limit: 20 }, expect.any(AbortSignal));
+  expect(fillsSpy).toHaveBeenCalledWith(order.order_id, { offset: 0, limit: 20, order: "asc" }, expect.any(AbortSignal));
+  expect(evidenceSpy).toHaveBeenCalledWith(order.order_id, { offset: 0, limit: 20, order: "asc" }, expect.any(AbortSignal));
 
   // 左侧原单列表分页（第一个 PaginationBar）
   const listSection = screen.getByRole("tab", { name: /全部/ }).closest("section")!;
@@ -1119,7 +1124,16 @@ it("左侧原单列表与详情子表支持独立分页、页码直跳与每页�
   fireEvent.keyDown(listJump, { key: "Enter" });
   await waitFor(() =>
     expect(ordersSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ offset: 100, limit: 50 }),
+      expect.objectContaining({ offset: 100, limit: 50, order: "asc" }),
+      expect.any(AbortSignal),
+    ),
+  );
+
+  // 切换左侧原单列表排序方向应重置回第 1 页
+  fireEvent.click(within(listSection).getByRole("button", { name: "当前最早在前，点击切换为最新在前" }));
+  await waitFor(() =>
+    expect(ordersSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ offset: 0, limit: 50, order: "desc" }),
       expect.any(AbortSignal),
     ),
   );
@@ -1128,33 +1142,43 @@ it("左侧原单列表与详情子表支持独立分页、页码直跳与每页�
   await user.click(await screen.findByRole("option", { name: "20 条/页" }));
   await waitFor(() =>
     expect(ordersSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ offset: 0, limit: 20 }),
+      expect.objectContaining({ offset: 0, limit: 20, order: "desc" }),
       expect.any(AbortSignal),
     ),
   );
 
-  // 已入账成交子表独立分页与每页条数切换，不影响券商证据
+  // 已入账成交子表独立分页、每页条数与排序方向切换，不影响券商证据
   const fillsCard = screen.getByRole("heading", { name: /已入账成交/ }).closest("section")!;
   const fillsJump = within(fillsCard).getByRole("textbox", { name: "跳转页码" });
   fireEvent.change(fillsJump, { target: { value: "2" } });
   fireEvent.keyDown(fillsJump, { key: "Enter" });
   await waitFor(() =>
-    expect(fillsSpy).toHaveBeenCalledWith(order.order_id, { offset: 20, limit: 20 }, expect.any(AbortSignal)),
+    expect(fillsSpy).toHaveBeenCalledWith(order.order_id, { offset: 20, limit: 20, order: "asc" }, expect.any(AbortSignal)),
   );
-  expect(evidenceSpy).toHaveBeenLastCalledWith(order.order_id, { offset: 0, limit: 20 }, expect.any(AbortSignal));
+  expect(evidenceSpy).toHaveBeenLastCalledWith(order.order_id, { offset: 0, limit: 20, order: "asc" }, expect.any(AbortSignal));
+
+  fireEvent.click(within(fillsCard).getByRole("button", { name: "当前最早在前，点击切换为最新在前" }));
+  await waitFor(() =>
+    expect(fillsSpy).toHaveBeenCalledWith(order.order_id, { offset: 0, limit: 20, order: "desc" }, expect.any(AbortSignal)),
+  );
+  expect(evidenceSpy).toHaveBeenLastCalledWith(order.order_id, { offset: 0, limit: 20, order: "asc" }, expect.any(AbortSignal));
 
   await user.click(within(fillsCard).getByRole("combobox", { name: "每页条数" }));
   await user.click(await screen.findByRole("option", { name: "50 条/页" }));
   await waitFor(() =>
-    expect(fillsSpy).toHaveBeenCalledWith(order.order_id, { offset: 0, limit: 50 }, expect.any(AbortSignal)),
+    expect(fillsSpy).toHaveBeenCalledWith(order.order_id, { offset: 0, limit: 50, order: "desc" }, expect.any(AbortSignal)),
   );
-  expect(evidenceSpy).toHaveBeenLastCalledWith(order.order_id, { offset: 0, limit: 20 }, expect.any(AbortSignal));
+  expect(evidenceSpy).toHaveBeenLastCalledWith(order.order_id, { offset: 0, limit: 20, order: "asc" }, expect.any(AbortSignal));
 
-  // 券商证据子表独立翻页，不影响已入账成交
+  // 券商证据子表独立翻页与排序方向切换，不影响已入账成交
   const evidenceCard = screen.getByRole("heading", { name: /券商证据/ }).closest("section")!;
   fireEvent.click(within(evidenceCard).getByRole("button", { name: "下一页" }));
   await waitFor(() =>
-    expect(evidenceSpy).toHaveBeenCalledWith(order.order_id, { offset: 20, limit: 20 }, expect.any(AbortSignal)),
+    expect(evidenceSpy).toHaveBeenCalledWith(order.order_id, { offset: 20, limit: 20, order: "asc" }, expect.any(AbortSignal)),
   );
-  expect(fillsSpy).toHaveBeenLastCalledWith(order.order_id, { offset: 0, limit: 50 }, expect.any(AbortSignal));
+  fireEvent.click(within(evidenceCard).getByRole("button", { name: "当前最早在前，点击切换为最新在前" }));
+  await waitFor(() =>
+    expect(evidenceSpy).toHaveBeenCalledWith(order.order_id, { offset: 0, limit: 20, order: "desc" }, expect.any(AbortSignal)),
+  );
+  expect(fillsSpy).toHaveBeenLastCalledWith(order.order_id, { offset: 0, limit: 50, order: "desc" }, expect.any(AbortSignal));
 });

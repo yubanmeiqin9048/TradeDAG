@@ -17,7 +17,15 @@ import { CountBadge } from "@/shared/ui/count-badge";
 import { EmptyState } from "@/shared/ui/empty-state";
 import { PaginationBar, usePagination } from "@/shared/ui/pagination";
 import { Skeleton } from "@/shared/ui/skeleton";
-import { DataTable, DataTableBody, DataTableHead, DataTableHeader, DataTableRow } from "@/shared/ui/table";
+import {
+  DataTable,
+  DataTableBody,
+  DataTableHead,
+  DataTableHeader,
+  DataTableRow,
+  SortableHead,
+  type SortOrder,
+} from "@/shared/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/shared/ui/tabs";
 import { pnlToneClass, replayOrderStatusLabel } from "@/shared/lib/backtest-trace";
 import { signedYuan } from "@/shared/lib/decimal";
@@ -59,10 +67,12 @@ export function BacktestLedgersCard({
 }: BacktestLedgersCardProps) {
   const reportId = detail.summary.report_id;
   const [activeTab, setActiveTab] = useState<string>("orders");
+  const [order, setOrder] = useState<SortOrder>("asc");
   const pagination = usePagination({
     initialPageSize: 50,
-    scopeKey: JSON.stringify([reportId, activeTab, activeUnitId ?? "", selectedDate ?? ""]),
+    scopeKey: JSON.stringify([reportId, activeTab, activeUnitId ?? "", selectedDate ?? "", order]),
   });
+  const toggleOrder = () => setOrder((prev) => (prev === "asc" ? "desc" : "asc"));
 
   const unitNameById = useMemo(
     () => new Map(detail.locked_config.units.map((u) => [u.unit_id, u.name])),
@@ -77,10 +87,11 @@ export function BacktestLedgersCard({
     () => ({
       ...(activeUnitId ? { unit_id: activeUnitId } : {}),
       ...(selectedDate ? { trading_date: selectedDate } : {}),
+      order,
       offset: pagination.offset,
       limit: pagination.pageSize,
     }),
-    [activeUnitId, pagination.offset, pagination.pageSize, selectedDate],
+    [activeUnitId, order, pagination.offset, pagination.pageSize, selectedDate],
   );
 
   const ordersQuery = useQuery({
@@ -190,7 +201,9 @@ export function BacktestLedgersCard({
                   <DataTable>
                     <DataTableHeader>
                       <tr>
-                        <DataTableHead className="px-4">提交时间</DataTableHead>
+                        <SortableHead active order={order} onSort={toggleOrder} className="px-4">
+                          提交时间
+                        </SortableHead>
                         <DataTableHead className="px-3">工作流 / 单元</DataTableHead>
                         <DataTableHead className="px-3">标的</DataTableHead>
                         <DataTableHead className="px-3">方向</DataTableHead>
@@ -301,7 +314,9 @@ export function BacktestLedgersCard({
                   <DataTable>
                     <DataTableHeader>
                       <tr>
-                        <DataTableHead className="px-4">成交时间</DataTableHead>
+                        <SortableHead active order={order} onSort={toggleOrder} className="px-4">
+                          成交时间
+                        </SortableHead>
                         <DataTableHead className="px-3">工作流 / 单元</DataTableHead>
                         <DataTableHead className="px-3">标的</DataTableHead>
                         <DataTableHead className="px-3">方向</DataTableHead>
@@ -401,7 +416,9 @@ export function BacktestLedgersCard({
                   <DataTable>
                   <DataTableHeader>
                     <tr>
-                      <DataTableHead className="px-4">除权除息日</DataTableHead>
+                      <SortableHead active order={order} onSort={toggleOrder} className="px-4">
+                        除权除息日
+                      </SortableHead>
                       <DataTableHead className="px-3">单元</DataTableHead>
                       <DataTableHead className="px-3">标的</DataTableHead>
                       <DataTableHead numeric className="px-3">
@@ -498,7 +515,9 @@ export function BacktestLedgersCard({
                   <DataTable>
                     <DataTableHeader>
                       <tr>
-                        <DataTableHead className="px-4">交易日</DataTableHead>
+                        <SortableHead active order={order} onSort={toggleOrder} className="px-4">
+                          交易日
+                        </SortableHead>
                         <DataTableHead className="px-3">单元</DataTableHead>
                         <DataTableHead className="px-3">标的</DataTableHead>
                         <DataTableHead numeric className="px-3">

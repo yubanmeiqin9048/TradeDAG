@@ -4,7 +4,7 @@ import { ArrowUpRight, Receipt, RefreshCw, Search, X } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { queryKeys, unitsPageQueryOptions, workflowsPageQueryOptions } from "@/shared/api/queries";
-import { api, type FillRecord, type Unit, type Workflow } from "@/shared/api/resources";
+import { api, type FillRecord, type FillSortKey, type Unit, type Workflow } from "@/shared/api/resources";
 import { EnvironmentFilterControl } from "@/shared/components/environment-filter";
 import { PeekLink } from "@/shared/components/quick-peek";
 import { SecurityLabel, securityText } from "@/shared/components/security-label";
@@ -20,7 +20,7 @@ import { Input } from "@/shared/ui/input";
 import { PaginationBar, usePagination } from "@/shared/ui/pagination";
 import { RefreshButton } from "@/shared/ui/refresh-button";
 import { Skeleton } from "@/shared/ui/skeleton";
-import { DataTable, DataTableBody, DataTableHead, DataTableHeader } from "@/shared/ui/table";
+import { DataTable, DataTableBody, DataTableHead, DataTableHeader, nextSortState, SortableHead, type SortOrder } from "@/shared/ui/table";
 import { Tip } from "@/shared/ui/tooltip";
 import { useEnvironmentFilter } from "@/shared/hooks/use-environment-filter";
 import { beijingDateTime, formatPrice, shares, shortId, yuan } from "@/shared/lib/format";
@@ -38,10 +38,18 @@ export function FillsPage() {
   const { unit_id: unitFilter, cycle_id: cycleFilter, order_id: orderFilter } = query;
 
   const [search, setSearch] = useState("");
+  const [sortState, setSortState] = useState<{ sort: FillSortKey; order: SortOrder }>({
+    sort: "time",
+    order: "desc",
+  });
   const { page, pageSize, offset, setPage, setPageSize, resetPage } = usePagination({
     initialPageSize: 50,
-    resetDeps: [environment, unitFilter, cycleFilter, orderFilter],
+    resetDeps: [environment, unitFilter, cycleFilter, orderFilter, sortState.sort, sortState.order],
   });
+
+  const toggleSort = (col: FillSortKey) => {
+    setSortState((curr) => nextSortState(curr, col, "desc"));
+  };
 
   const fillsParams = {
     offset,
@@ -50,6 +58,8 @@ export function FillsPage() {
     unit_id: unitFilter,
     cycle_id: cycleFilter,
     order_id: orderFilter,
+    sort: sortState.sort,
+    order: sortState.order,
   };
   const fills = useQuery({
     ...workbenchQueryOptions({
@@ -197,12 +207,39 @@ export function FillsPage() {
             <DataTable>
               <DataTableHeader>
                 <tr>
-                  <DataTableHead>成交时间 / 交易日</DataTableHead>
+                  <SortableHead
+                    active={sortState.sort === "time"}
+                    order={sortState.order}
+                    onSort={() => toggleSort("time")}
+                  >
+                    成交时间 / 交易日
+                  </SortableHead>
                   <DataTableHead>类型与交易单元</DataTableHead>
                   <DataTableHead>证券 / 方向</DataTableHead>
-                  <DataTableHead numeric>成交价（元）</DataTableHead>
-                  <DataTableHead numeric>股数</DataTableHead>
-                  <DataTableHead numeric>成交金额（元）</DataTableHead>
+                  <SortableHead
+                    numeric
+                    active={sortState.sort === "price"}
+                    order={sortState.order}
+                    onSort={() => toggleSort("price")}
+                  >
+                    成交价（元）
+                  </SortableHead>
+                  <SortableHead
+                    numeric
+                    active={sortState.sort === "shares"}
+                    order={sortState.order}
+                    onSort={() => toggleSort("shares")}
+                  >
+                    股数
+                  </SortableHead>
+                  <SortableHead
+                    numeric
+                    active={sortState.sort === "amount"}
+                    order={sortState.order}
+                    onSort={() => toggleSort("amount")}
+                  >
+                    成交金额（元）
+                  </SortableHead>
                   <DataTableHead numeric>费用（元）</DataTableHead>
                   <DataTableHead>追溯</DataTableHead>
                 </tr>

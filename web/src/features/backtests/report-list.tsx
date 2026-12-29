@@ -16,6 +16,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { backtestsListQueryOptions } from "@/shared/api/queries";
 import {
   api,
+  type BacktestReportSortKey,
   type BacktestReportSummary,
   type BacktestTaskStatus,
 } from "@/shared/api/resources";
@@ -30,7 +31,16 @@ import { PaginationBar, usePagination } from "@/shared/ui/pagination";
 import { Progress } from "@/shared/ui/progress";
 import { RefreshButton } from "@/shared/ui/refresh-button";
 import { Skeleton } from "@/shared/ui/skeleton";
-import { DataTable, DataTableBody, DataTableHead, DataTableHeader, DataTableRow } from "@/shared/ui/table";
+import {
+  DataTable,
+  DataTableBody,
+  DataTableHead,
+  DataTableHeader,
+  DataTableRow,
+  SortableHead,
+  nextSortState,
+  type SortOrder,
+} from "@/shared/ui/table";
 import { toast } from "@/shared/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "@/shared/ui/toggle-group";
 import { useAction } from "@/shared/hooks/use-command";
@@ -91,6 +101,10 @@ export function BacktestReportListView({
   const [statusFilter, setStatusFilter] = useState<StatusFilterKey>("all");
   const [searchInput, setSearchInput] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
+  const [sortState, setSortState] = useState<{ sort: BacktestReportSortKey; order: SortOrder }>({
+    sort: "created_at",
+    order: "desc",
+  });
   const [editingReport, setEditingReport] = useState<BacktestReportSummary | null>(null);
   const [deletingReport, setDeletingReport] = useState<BacktestReportSummary | null>(null);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
@@ -103,18 +117,24 @@ export function BacktestReportListView({
   const statuses = useMemo(() => serverStatuses(statusFilter), [statusFilter]);
   const pagination = usePagination({
     initialPageSize: 20,
-    scopeKey: JSON.stringify([statusFilter, searchQuery]),
+    scopeKey: JSON.stringify([statusFilter, searchQuery, sortState.sort, sortState.order]),
   });
 
   const listParams = useMemo(
     () => ({
       ...(statuses ? { status: statuses } : {}),
       ...(searchQuery ? { query: searchQuery } : {}),
+      sort: sortState.sort,
+      order: sortState.order,
       offset: pagination.offset,
       limit: pagination.pageSize,
     }),
-    [pagination.offset, pagination.pageSize, searchQuery, statuses],
+    [pagination.offset, pagination.pageSize, searchQuery, sortState.order, sortState.sort, statuses],
   );
+
+  const handleSort = (column: BacktestReportSortKey) => {
+    setSortState((curr) => nextSortState(curr, column, "desc"));
+  };
 
   const listQuery = useQuery({
     ...backtestsListQueryOptions(listParams),
@@ -366,24 +386,68 @@ export function BacktestReportListView({
                   {renderSelectionHead && (
                     <DataTableHead className="w-10 px-3">{renderSelectionHead()}</DataTableHead>
                   )}
-                  <DataTableHead className="px-4">报告</DataTableHead>
+                  <SortableHead
+                    active={sortState.sort === "created_at"}
+                    order={sortState.order}
+                    onSort={() => handleSort("created_at")}
+                    className="px-4"
+                  >
+                    报告 / 工作流
+                  </SortableHead>
                   <DataTableHead className="px-3">状态</DataTableHead>
-                  <DataTableHead className="px-3">区间与模式</DataTableHead>
-                  <DataTableHead numeric className="px-3">
-                    累计收益
-                  </DataTableHead>
-                  <DataTableHead numeric className="px-3">
+                  <SortableHead
+                    active={sortState.sort === "start_date"}
+                    order={sortState.order}
+                    onSort={() => handleSort("start_date")}
+                    className="px-3"
+                  >
+                    区间与口径
+                  </SortableHead>
+                  <SortableHead
+                    numeric
+                    active={sortState.sort === "total_return"}
+                    order={sortState.order}
+                    onSort={() => handleSort("total_return")}
+                    className="px-3"
+                  >
+                    总收益率
+                  </SortableHead>
+                  <SortableHead
+                    numeric
+                    active={sortState.sort === "cagr"}
+                    order={sortState.order}
+                    onSort={() => handleSort("cagr")}
+                    className="px-3"
+                  >
                     年化收益
-                  </DataTableHead>
-                  <DataTableHead numeric className="px-3">
+                  </SortableHead>
+                  <SortableHead
+                    numeric
+                    active={sortState.sort === "max_drawdown"}
+                    order={sortState.order}
+                    onSort={() => handleSort("max_drawdown")}
+                    className="px-3"
+                  >
                     最大回撤
-                  </DataTableHead>
-                  <DataTableHead numeric className="px-3">
+                  </SortableHead>
+                  <SortableHead
+                    numeric
+                    active={sortState.sort === "sharpe_ratio"}
+                    order={sortState.order}
+                    onSort={() => handleSort("sharpe_ratio")}
+                    className="px-3"
+                  >
                     夏普比率
-                  </DataTableHead>
-                  <DataTableHead numeric className="px-3">
+                  </SortableHead>
+                  <SortableHead
+                    numeric
+                    active={sortState.sort === "ending_equity"}
+                    order={sortState.order}
+                    onSort={() => handleSort("ending_equity")}
+                    className="px-3"
+                  >
                     期末资产
-                  </DataTableHead>
+                  </SortableHead>
                   <DataTableHead numeric className="px-4">
                     操作
                   </DataTableHead>

@@ -1415,9 +1415,11 @@ it("报告列表服务端多状态筛选与分页支持运行中/异常多状态
   expect(await screen.findByRole("link", { name: "分页回测报告-01" })).toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "分页回测报告-25" })).not.toBeInTheDocument();
   expect(listSpy).toHaveBeenCalledWith(
-    expect.objectContaining({ offset: 0, limit: 20 }),
+    expect.objectContaining({ sort: "created_at", order: "desc", offset: 0, limit: 20 }),
     expect.anything(),
   );
+  const createdHead = screen.getByRole("columnheader", { name: "报告 / 工作流" });
+  expect(createdHead).toHaveAttribute("aria-sort", "descending");
 
   const runningBanner = await screen.findByRole("region", { name: "运行中回测任务" });
   expect(within(runningBanner).getByText("分页回测报告-22")).toBeInTheDocument();
@@ -1457,16 +1459,56 @@ it("报告列表服务端多状态筛选与分页支持运行中/异常多状态
   expect(await screen.findByRole("link", { name: "分页回测报告-25" })).toBeInTheDocument();
   expect(within(screen.getByRole("region", { name: "运行中回测任务" })).getByText("分页回测报告-22")).toBeInTheDocument();
 
+  await user.click(screen.getByRole("button", { name: "总收益率" }));
+  await waitFor(() => {
+    expect(listSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ sort: "total_return", order: "desc", offset: 0, limit: 20 }),
+      expect.anything(),
+    );
+  });
+  expect(screen.getByRole("columnheader", { name: "总收益率" })).toHaveAttribute(
+    "aria-sort",
+    "descending",
+  );
+  expect(screen.getByRole("columnheader", { name: "报告 / 工作流" })).toHaveAttribute(
+    "aria-sort",
+    "none",
+  );
+
+  await user.click(screen.getByRole("button", { name: "总收益率" }));
+  await waitFor(() => {
+    expect(listSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ sort: "total_return", order: "asc", offset: 0, limit: 20 }),
+      expect.anything(),
+    );
+  });
+  expect(screen.getByRole("columnheader", { name: "总收益率" })).toHaveAttribute(
+    "aria-sort",
+    "ascending",
+  );
+
+  await user.click(screen.getByRole("button", { name: "最大回撤" }));
+  await waitFor(() => {
+    expect(listSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ sort: "max_drawdown", order: "desc", offset: 0, limit: 20 }),
+      expect.anything(),
+    );
+  });
+  expect(screen.getByRole("columnheader", { name: "最大回撤" })).toHaveAttribute(
+    "aria-sort",
+    "descending",
+  );
+
   await selectOption(screen.getByRole("combobox", { name: "每页条数" }), /50 份\/页/);
   await waitFor(() => {
     expect(listSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ offset: 0, limit: 50 }),
+      expect.objectContaining({ sort: "max_drawdown", order: "desc", offset: 0, limit: 50 }),
       expect.anything(),
     );
   });
   expect(await screen.findByRole("link", { name: "分页回测报告-01" })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "分页回测报告-25" })).toBeInTheDocument();
-});
+}, 15_000);
 
 it("报告分栏账本四标签页支持统一分页、每页条数切换、页码直跳及切换标签重置页码", async () => {
   const user = userEvent.setup();
@@ -1579,15 +1621,19 @@ it("报告分栏账本四标签页支持统一分页、每页条数切换、页�
   expect(await within(ledgersRegion).findByText("工作流委托-01")).toBeInTheDocument();
   expect(ordersSpy).toHaveBeenCalledWith(
     "bt-detail-1",
-    expect.objectContaining({ offset: 0, limit: 50 }),
+    expect.objectContaining({ order: "asc", offset: 0, limit: 50 }),
     expect.anything(),
+  );
+  expect(within(ledgersRegion).getByRole("columnheader", { name: "提交时间" })).toHaveAttribute(
+    "aria-sort",
+    "ascending",
   );
 
   await selectOption(within(ledgersRegion).getByRole("combobox", { name: "每页条数" }), /20 条\/页/);
   await waitFor(() => {
     expect(ordersSpy).toHaveBeenCalledWith(
       "bt-detail-1",
-      expect.objectContaining({ offset: 0, limit: 20 }),
+      expect.objectContaining({ order: "asc", offset: 0, limit: 20 }),
       expect.anything(),
     );
   });
@@ -1598,17 +1644,42 @@ it("报告分栏账本四标签页支持统一分页、每页条数切换、页�
   await waitFor(() => {
     expect(ordersSpy).toHaveBeenCalledWith(
       "bt-detail-1",
-      expect.objectContaining({ offset: 40, limit: 20 }),
+      expect.objectContaining({ order: "asc", offset: 40, limit: 20 }),
       expect.anything(),
     );
   });
   expect(await within(ledgersRegion).findByText("工作流委托-41")).toBeInTheDocument();
 
+  await user.click(within(ledgersRegion).getByRole("button", { name: "提交时间" }));
+  await waitFor(() => {
+    expect(ordersSpy).toHaveBeenCalledWith(
+      "bt-detail-1",
+      expect.objectContaining({ order: "desc", offset: 0, limit: 20 }),
+      expect.anything(),
+    );
+  });
+  expect(within(ledgersRegion).getByRole("columnheader", { name: "提交时间" })).toHaveAttribute(
+    "aria-sort",
+    "descending",
+  );
+
   await user.click(within(ledgersRegion).getByRole("tab", { name: /成交明细/ }));
   await waitFor(() => {
     expect(fillsSpy).toHaveBeenCalledWith(
       "bt-detail-1",
-      expect.objectContaining({ offset: 0, limit: 20 }),
+      expect.objectContaining({ order: "desc", offset: 0, limit: 20 }),
+      expect.anything(),
+    );
+  });
+  expect(await within(ledgersRegion).findByRole("columnheader", { name: "成交时间" })).toHaveAttribute(
+    "aria-sort",
+    "descending",
+  );
+  await user.click(within(ledgersRegion).getByRole("button", { name: "成交时间" }));
+  await waitFor(() => {
+    expect(fillsSpy).toHaveBeenCalledWith(
+      "bt-detail-1",
+      expect.objectContaining({ order: "asc", offset: 0, limit: 20 }),
       expect.anything(),
     );
   });
@@ -1616,7 +1687,7 @@ it("报告分栏账本四标签页支持统一分页、每页条数切换、页�
   await waitFor(() => {
     expect(fillsSpy).toHaveBeenCalledWith(
       "bt-detail-1",
-      expect.objectContaining({ offset: 20, limit: 20 }),
+      expect.objectContaining({ order: "asc", offset: 20, limit: 20 }),
       expect.anything(),
     );
   });
@@ -1625,7 +1696,19 @@ it("报告分栏账本四标签页支持统一分页、每页条数切换、页�
   await waitFor(() => {
     expect(dividendsSpy).toHaveBeenCalledWith(
       "bt-detail-1",
-      expect.objectContaining({ offset: 0, limit: 20 }),
+      expect.objectContaining({ order: "asc", offset: 0, limit: 20 }),
+      expect.anything(),
+    );
+  });
+  expect(await within(ledgersRegion).findByRole("columnheader", { name: "除权除息日" })).toHaveAttribute(
+    "aria-sort",
+    "ascending",
+  );
+  await user.click(within(ledgersRegion).getByRole("button", { name: "除权除息日" }));
+  await waitFor(() => {
+    expect(dividendsSpy).toHaveBeenCalledWith(
+      "bt-detail-1",
+      expect.objectContaining({ order: "desc", offset: 0, limit: 20 }),
       expect.anything(),
     );
   });
@@ -1635,7 +1718,7 @@ it("报告分栏账本四标签页支持统一分页、每页条数切换、页�
   await waitFor(() => {
     expect(dividendsSpy).toHaveBeenCalledWith(
       "bt-detail-1",
-      expect.objectContaining({ offset: 20, limit: 20 }),
+      expect.objectContaining({ order: "desc", offset: 20, limit: 20 }),
       expect.anything(),
     );
   });
@@ -1644,7 +1727,19 @@ it("报告分栏账本四标签页支持统一分页、每页条数切换、页�
   await waitFor(() => {
     expect(positionsSpy).toHaveBeenCalledWith(
       "bt-detail-1",
-      expect.objectContaining({ offset: 0, limit: 20 }),
+      expect.objectContaining({ order: "desc", offset: 0, limit: 20 }),
+      expect.anything(),
+    );
+  });
+  expect(await within(ledgersRegion).findByRole("columnheader", { name: "交易日" })).toHaveAttribute(
+    "aria-sort",
+    "descending",
+  );
+  await user.click(within(ledgersRegion).getByRole("button", { name: "交易日" }));
+  await waitFor(() => {
+    expect(positionsSpy).toHaveBeenCalledWith(
+      "bt-detail-1",
+      expect.objectContaining({ order: "asc", offset: 0, limit: 20 }),
       expect.anything(),
     );
   });
@@ -1652,9 +1747,9 @@ it("报告分栏账本四标签页支持统一分页、每页条数切换、页�
   await waitFor(() => {
     expect(positionsSpy).toHaveBeenCalledWith(
       "bt-detail-1",
-      expect.objectContaining({ offset: 20, limit: 20 }),
+      expect.objectContaining({ order: "asc", offset: 20, limit: 20 }),
       expect.anything(),
     );
   });
   expect(await within(ledgersRegion).findByText("快照单元-21")).toBeInTheDocument();
-});
+}, 15_000);

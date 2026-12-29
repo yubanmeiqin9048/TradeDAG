@@ -18,6 +18,7 @@ import { PaginationBar, usePagination } from "@/shared/ui/pagination";
 import { RefreshButton } from "@/shared/ui/refresh-button";
 import { Skeleton } from "@/shared/ui/skeleton";
 import { StatusDot } from "@/shared/ui/status-dot";
+import { SortOrderToggle, type SortOrder } from "@/shared/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/shared/ui/tabs";
 import { Tip } from "@/shared/ui/tooltip";
 import { useEnvironmentFilter } from "@/shared/hooks/use-environment-filter";
@@ -53,9 +54,10 @@ export function ExecutionPage() {
   const { filter = "all", unit_id: scopedUnitId, cycle_id: scopedCycleId } = query;
   const { filter: envFilter, environment, setFilter: setEnvFilter } = useEnvironmentFilter(query.env, "/execution");
   const [search, setSearch] = useState("");
+  const [order, setOrder] = useState<SortOrder>("asc");
   const { page, pageSize, offset, setPage, setPageSize } = usePagination({
     initialPageSize: 50,
-    resetDeps: [filter, environment, scopedUnitId, scopedCycleId],
+    resetDeps: [filter, environment, scopedUnitId, scopedCycleId, order],
   });
 
   const ordersParams = {
@@ -66,6 +68,7 @@ export function ExecutionPage() {
     cycle_id: scopedCycleId,
     offset,
     limit: pageSize,
+    order,
   };
   const orders = useQuery({
     ...workbenchQueryOptions({
@@ -315,31 +318,41 @@ export function ExecutionPage() {
               </TabsList>
             </Tabs>
 
-            {(list.length > 0 || search !== "") && (
-              <div className="relative">
-                <Search
-                  aria-hidden
-                  className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint"
-                />
-                <Input
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="搜索原单号、计划号或券商编号"
-                  aria-label="搜索原单"
-                  className="h-7 pr-7 pl-8 text-2xs"
-                />
-                {search && (
-                  <button
-                    type="button"
-                    aria-label="清空原单搜索"
-                    onClick={() => setSearch("")}
-                    className="absolute top-1/2 right-1.5 grid size-5 -translate-y-1/2 place-items-center rounded text-faint hover:bg-overlay/5 hover:text-foreground"
-                  >
-                    <X className="size-3" />
-                  </button>
-                )}
-              </div>
-            )}
+            <div className="flex items-center gap-1.5">
+              {(list.length > 0 || search !== "") && (
+                <div className="relative min-w-0 flex-1">
+                  <Search
+                    aria-hidden
+                    className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint"
+                  />
+                  <Input
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="搜索原单号、计划号或券商编号"
+                    aria-label="搜索原单"
+                    className="h-7 pr-7 pl-8 text-2xs"
+                  />
+                  {search && (
+                    <button
+                      type="button"
+                      aria-label="清空原单搜索"
+                      onClick={() => setSearch("")}
+                      className="absolute top-1/2 right-1.5 grid size-5 -translate-y-1/2 place-items-center rounded text-faint hover:bg-overlay/5 hover:text-foreground"
+                    >
+                      <X className="size-3" />
+                    </button>
+                  )}
+                </div>
+              )}
+              <SortOrderToggle
+                size="xs"
+                order={order}
+                onChange={setOrder}
+                ascLabel="最早在前"
+                descLabel="最新在前"
+                className="ml-auto flex-none"
+              />
+            </div>
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto">

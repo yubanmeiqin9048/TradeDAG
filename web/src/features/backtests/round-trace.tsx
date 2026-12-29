@@ -29,6 +29,7 @@ import { PaginationBar, usePagination } from "@/shared/ui/pagination";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select";
 import { Skeleton } from "@/shared/ui/skeleton";
 import { Switch } from "@/shared/ui/switch";
+import { SortOrderToggle, type SortOrder } from "@/shared/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/shared/ui/tabs";
 import {
   CANCEL_OUTCOME_LABEL,
@@ -110,11 +111,19 @@ export function BacktestRoundTracePanel({
   const [workflowFilter, setWorkflowFilter] = useState<string>(ALL_FILTER);
   const [entryFilter, setEntryFilter] = useState<string>(ALL_FILTER);
   const [onlyTradeActions, setOnlyTradeActions] = useState(false);
+  const [roundsOrder, setRoundsOrder] = useState<SortOrder>("asc");
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
 
   const roundsPagination = usePagination({
     initialPageSize: 50,
-    scopeKey: JSON.stringify([reportId, dateFilter, workflowFilter, entryFilter, onlyTradeActions]),
+    scopeKey: JSON.stringify([
+      reportId,
+      dateFilter,
+      workflowFilter,
+      entryFilter,
+      onlyTradeActions,
+      roundsOrder,
+    ]),
   });
 
   const [inspectorTab, setInspectorTab] = useState<"nodes" | "round-actions">("nodes");
@@ -122,6 +131,7 @@ export function BacktestRoundTracePanel({
   const [focusedPortId, setFocusedPortId] = useState<string | undefined>(undefined);
   const [activePortId, setActivePortId] = useState<string>("");
   const [memberKind, setMemberKind] = useState<"members" | "skipped-members">("members");
+  const [memberOrder, setMemberOrder] = useState<SortOrder>("asc");
 
   const [stockInput, setStockInput] = useState("");
   const [stockQuery, setStockQuery] = useState("");
@@ -138,6 +148,8 @@ export function BacktestRoundTracePanel({
     setWorkflowFilter(ALL_FILTER);
     setEntryFilter(ALL_FILTER);
     setOnlyTradeActions(false);
+    setRoundsOrder("asc");
+    setMemberOrder("asc");
     setSelectedRunId(null);
     setFocusedNodeId(null);
     setFocusedPortId(undefined);
@@ -154,6 +166,7 @@ export function BacktestRoundTracePanel({
       ...(workflowFilter !== ALL_FILTER ? { workflow_id: workflowFilter } : {}),
       ...(entryFilter !== ALL_FILTER ? { entry_id: entryFilter } : {}),
       ...(onlyTradeActions ? { has_trade_action: true } : {}),
+      order: roundsOrder,
       offset: roundsPagination.offset,
       limit: roundsPagination.pageSize,
     }),
@@ -161,6 +174,7 @@ export function BacktestRoundTracePanel({
       dateFilter,
       entryFilter,
       onlyTradeActions,
+      roundsOrder,
       roundsPagination.offset,
       roundsPagination.pageSize,
       workflowFilter,
@@ -380,7 +394,14 @@ export function BacktestRoundTracePanel({
 
   const activePortStat = activeNodeResult?.ports.find((p) => p.port_id === resolvedPortId);
 
-  const memberScope = JSON.stringify([reportId, runDetail?.run.run_id, activeNodeResult?.node_id, resolvedPortId, memberKind]);
+  const memberScope = JSON.stringify([
+    reportId,
+    runDetail?.run.run_id,
+    activeNodeResult?.node_id,
+    resolvedPortId,
+    memberKind,
+    memberOrder,
+  ]);
   const memberPagination = usePagination({
     initialPageSize: 100,
     scopeKey: memberScope,
@@ -394,6 +415,7 @@ export function BacktestRoundTracePanel({
       memberKind,
       memberPagination.offset,
       memberPagination.pageSize,
+      memberOrder,
     ),
     queryFn: ({ signal }) =>
       api.backtestRunPortMembers(
@@ -402,7 +424,7 @@ export function BacktestRoundTracePanel({
         activeNodeResult!.node_id,
         resolvedPortId,
         memberKind,
-        { offset: memberPagination.offset, limit: memberPagination.pageSize },
+        { offset: memberPagination.offset, limit: memberPagination.pageSize, order: memberOrder },
         signal,
       ),
     enabled: Boolean(
@@ -601,6 +623,16 @@ export function BacktestRoundTracePanel({
           aria-label="运行轮次列表"
           className="flex max-h-[320px] min-h-0 w-full flex-none flex-col border-b border-border-soft bg-inset/25 lg:h-full lg:max-h-none lg:w-[296px] lg:border-r lg:border-b-0"
         >
+          <div className="flex flex-none items-center justify-between gap-2 border-b border-border-soft bg-inset/40 px-3 py-1.5 text-2xs">
+            <span className="font-medium text-muted-foreground">触发轮次</span>
+            <SortOrderToggle
+              size="xs"
+              order={roundsOrder}
+              onChange={setRoundsOrder}
+              ascLabel="顺序"
+              descLabel="倒序"
+            />
+          </div>
           <div className="min-h-0 flex-1 divide-y divide-border-soft/75 overflow-y-auto">
             {runsQuery.isPending && !runsQuery.data ? (
               <div className="space-y-2 p-3">
@@ -997,35 +1029,44 @@ export function BacktestRoundTracePanel({
                                   )}
                                 </div>
 
-                                <div className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => setMemberKind("members")}
-                                    className={cn(
-                                      "rounded px-2 py-0.5 text-2xs transition-colors",
-                                      memberKind === "members"
-                                        ? "bg-card font-medium text-foreground shadow-control"
-                                        : "text-muted-foreground hover:text-foreground",
-                                    )}
-                                  >
-                                    交付{" "}
-                                    {activePortStat ? activePortStat.total : activeNodeResult.total}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setMemberKind("skipped-members")}
-                                    className={cn(
-                                      "rounded px-2 py-0.5 text-2xs transition-colors",
-                                      memberKind === "skipped-members"
-                                        ? "bg-card font-medium text-foreground shadow-control"
-                                        : "text-muted-foreground hover:text-foreground",
-                                    )}
-                                  >
-                                    跳过{" "}
-                                    {activePortStat
-                                      ? activePortStat.skipped_total
-                                      : activeNodeResult.skipped_total}
-                                  </button>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <SortOrderToggle
+                                    size="xs"
+                                    order={memberOrder}
+                                    onChange={setMemberOrder}
+                                    ascLabel="顺序"
+                                    descLabel="倒序"
+                                  />
+                                  <div className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => setMemberKind("members")}
+                                      className={cn(
+                                        "rounded px-2 py-0.5 text-2xs transition-colors",
+                                        memberKind === "members"
+                                          ? "bg-card font-medium text-foreground shadow-control"
+                                          : "text-muted-foreground hover:text-foreground",
+                                      )}
+                                    >
+                                      交付{" "}
+                                      {activePortStat ? activePortStat.total : activeNodeResult.total}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setMemberKind("skipped-members")}
+                                      className={cn(
+                                        "rounded px-2 py-0.5 text-2xs transition-colors",
+                                        memberKind === "skipped-members"
+                                          ? "bg-card font-medium text-foreground shadow-control"
+                                          : "text-muted-foreground hover:text-foreground",
+                                      )}
+                                    >
+                                      跳过{" "}
+                                      {activePortStat
+                                        ? activePortStat.skipped_total
+                                        : activeNodeResult.skipped_total}
+                                    </button>
+                                  </div>
                                 </div>
                               </div>
 

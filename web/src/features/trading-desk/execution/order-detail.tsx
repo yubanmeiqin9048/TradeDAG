@@ -32,7 +32,7 @@ import { SecurityLabel } from "@/shared/components/security-label";
 import { ConfirmDialog } from "@/shared/ui/alert-dialog";
 import { Badge } from "@/shared/ui/badge";
 import { Banner, ErrorBanner } from "@/shared/ui/banner";
-import { DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeader, DataTableRow } from "@/shared/ui/table";
+import { DataTable, DataTableBody, DataTableCell, DataTableHead, DataTableHeader, DataTableRow, SortOrderToggle, type SortOrder } from "@/shared/ui/table";
 import { Button } from "@/shared/ui/button";
 import { Card, CardHeader } from "@/shared/ui/card";
 import { CopyableId } from "@/shared/ui/copy-button";
@@ -92,29 +92,47 @@ export function OrderDetail({
 
   const fillsView = useVisibleOnce<HTMLElement>();
   const rightView = useVisibleOnce<HTMLElement>();
-  const fillsPaging = usePagination({ initialPageSize: 20, scopeKey: id });
-  const evidencePaging = usePagination({ initialPageSize: 20, scopeKey: id });
-  const matchesPaging = usePagination({ initialPageSize: 20, scopeKey: id });
+  const [fillsOrder, setFillsOrder] = useState<SortOrder>("asc");
+  const [evidenceOrder, setEvidenceOrder] = useState<SortOrder>("asc");
+  const [matchesOrder, setMatchesOrder] = useState<SortOrder>("asc");
+  const fillsPaging = usePagination({ initialPageSize: 20, scopeKey: `${id}:${fillsOrder}` });
+  const evidencePaging = usePagination({ initialPageSize: 20, scopeKey: `${id}:${evidenceOrder}` });
+  const matchesPaging = usePagination({ initialPageSize: 20, scopeKey: `${id}:${matchesOrder}` });
   const fills = useQuery(
     workbenchQueryOptions({
-      queryKey: queryKeys.orders.fills(id, { offset: fillsPaging.offset, limit: fillsPaging.pageSize }),
-      queryFn: (s) => api.fills(id, { offset: fillsPaging.offset, limit: fillsPaging.pageSize }, s),
+      queryKey: queryKeys.orders.fills(id, {
+        offset: fillsPaging.offset,
+        limit: fillsPaging.pageSize,
+        order: fillsOrder,
+      }),
+      queryFn: (s) =>
+        api.fills(id, { offset: fillsPaging.offset, limit: fillsPaging.pageSize, order: fillsOrder }, s),
       topics: ORDER_TOPICS,
       enabled: fillsView.visible,
     }),
   );
   const evidence = useQuery(
     workbenchQueryOptions({
-      queryKey: queryKeys.orders.evidence(id, { offset: evidencePaging.offset, limit: evidencePaging.pageSize }),
-      queryFn: (s) => api.evidence(id, { offset: evidencePaging.offset, limit: evidencePaging.pageSize }, s),
+      queryKey: queryKeys.orders.evidence(id, {
+        offset: evidencePaging.offset,
+        limit: evidencePaging.pageSize,
+        order: evidenceOrder,
+      }),
+      queryFn: (s) =>
+        api.evidence(id, { offset: evidencePaging.offset, limit: evidencePaging.pageSize, order: evidenceOrder }, s),
       topics: ORDER_TOPICS,
       enabled: !isSimulated && rightView.visible,
     }),
   );
   const matches = useQuery(
     workbenchQueryOptions({
-      queryKey: queryKeys.orders.matches(id, { offset: matchesPaging.offset, limit: matchesPaging.pageSize }),
-      queryFn: (s) => api.orderMatches(id, { offset: matchesPaging.offset, limit: matchesPaging.pageSize }, s),
+      queryKey: queryKeys.orders.matches(id, {
+        offset: matchesPaging.offset,
+        limit: matchesPaging.pageSize,
+        order: matchesOrder,
+      }),
+      queryFn: (s) =>
+        api.orderMatches(id, { offset: matchesPaging.offset, limit: matchesPaging.pageSize, order: matchesOrder }, s),
       topics: ORDER_TOPICS,
       enabled: isSimulated && rightView.visible,
     }),
@@ -515,6 +533,8 @@ export function OrderDetail({
           items={fillItems}
           isSimulated={isSimulated}
           pagination={fillsPaging}
+          order={fillsOrder}
+          onOrderChange={setFillsOrder}
         />
         {isSimulated ? (
           <SimulatedMatchesCard
@@ -524,6 +544,8 @@ export function OrderDetail({
             side={p?.side}
             security={p?.position.security}
             pagination={matchesPaging}
+            order={matchesOrder}
+            onOrderChange={setMatchesOrder}
           />
         ) : (
           <EvidenceCard
@@ -531,6 +553,8 @@ export function OrderDetail({
             evidence={evidence}
             items={evidenceItems}
             pagination={evidencePaging}
+            order={evidenceOrder}
+            onOrderChange={setEvidenceOrder}
             onAdd={canAddEvidence ? () => setEvidenceOpen(true) : undefined}
           />
         )}
@@ -660,12 +684,16 @@ function BookedFillsCard({
   items,
   isSimulated,
   pagination,
+  order,
+  onOrderChange,
 }: {
   ref: Ref<HTMLElement>;
   fills: UseQueryResult<{ items: BookedFill[]; total: number; refreshed_at: string }, ApiError>;
   items: BookedFill[];
   isSimulated: boolean;
   pagination: UsePaginationResult;
+  order: SortOrder;
+  onOrderChange: (next: SortOrder) => void;
 }) {
   const totalShares = useMemo(() => items.reduce((n, f) => n + f.shares, 0), [items]);
   const totalAmount = useMemo(() => sumDecimal(items.map((f) => f.amount)), [items]);
@@ -681,11 +709,20 @@ function BookedFillsCard({
         }
         hint={isSimulated ? "模拟撮合实时计入虚拟单元持仓与资金" : "核对后计入单元持仓与资金"}
         aside={
-          items.length > 0 && (
-            <span className="font-mono text-2xs text-muted-foreground">
-              {shares(totalShares)} 股 · {yuan(totalAmount)} 元
-            </span>
-          )
+          <div className="flex items-center gap-2">
+            {items.length > 0 && (
+              <span className="font-mono text-2xs text-muted-foreground">
+                {shares(totalShares)} 股 · {yuan(totalAmount)} 元
+              </span>
+            )}
+            <SortOrderToggle
+              size="xs"
+              order={order}
+              onChange={onOrderChange}
+              ascLabel="最早在前"
+              descLabel="最新在前"
+            />
+          </div>
         }
       />
 
@@ -787,6 +824,8 @@ function SimulatedMatchesCard({
   side,
   security,
   pagination,
+  order,
+  onOrderChange,
 }: {
   ref: Ref<HTMLElement>;
   matches: UseQueryResult<{ items: SimulatedMatch[]; total: number; refreshed_at: string }, ApiError>;
@@ -794,6 +833,8 @@ function SimulatedMatchesCard({
   side: Plan["side"] | undefined;
   security?: PriceSecurity;
   pagination: UsePaginationResult;
+  order: SortOrder;
+  onOrderChange: (next: SortOrder) => void;
 }) {
   return (
     <Card ref={ref} className="flex min-h-0 flex-col overflow-hidden">
@@ -806,10 +847,19 @@ function SimulatedMatchesCard({
         }
         hint="依据实时对手盘五档与集合竞价结果生成，非券商真实成交凭证"
         aside={
-          <Button size="sm" variant="ghost" onClick={() => void matches.refetch()}>
-            <RefreshCw className="size-3" />
-            刷新
-          </Button>
+          <div className="flex items-center gap-2">
+            <SortOrderToggle
+              size="xs"
+              order={order}
+              onChange={onOrderChange}
+              ascLabel="最早在前"
+              descLabel="最新在前"
+            />
+            <Button size="sm" variant="ghost" onClick={() => void matches.refetch()}>
+              <RefreshCw className="size-3" />
+              刷新
+            </Button>
+          </div>
         }
       />
 
@@ -990,12 +1040,16 @@ function EvidenceCard({
   evidence,
   items,
   pagination,
+  order,
+  onOrderChange,
   onAdd,
 }: {
   ref: Ref<HTMLElement>;
   evidence: UseQueryResult<{ items: Evidence[]; total: number; refreshed_at: string }, ApiError>;
   items: Evidence[];
   pagination: UsePaginationResult;
+  order: SortOrder;
+  onOrderChange: (next: SortOrder) => void;
   onAdd?: () => void;
 }) {
   return (
@@ -1009,12 +1063,21 @@ function EvidenceCard({
         }
         hint="券商回报、交割单与终端截图等观察记录"
         aside={
-          items.length > 0 && onAdd ? (
-            <Button size="sm" variant="ghost" onClick={onAdd}>
-              <Plus />
-              补充记录
-            </Button>
-          ) : undefined
+          <div className="flex items-center gap-2">
+            <SortOrderToggle
+              size="xs"
+              order={order}
+              onChange={onOrderChange}
+              ascLabel="最早在前"
+              descLabel="最新在前"
+            />
+            {items.length > 0 && onAdd ? (
+              <Button size="sm" variant="ghost" onClick={onAdd}>
+                <Plus />
+                补充记录
+              </Button>
+            ) : null}
+          </div>
         }
       />
 

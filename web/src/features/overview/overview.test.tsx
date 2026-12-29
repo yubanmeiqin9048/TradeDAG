@@ -1129,3 +1129,158 @@ it("总览持仓与买入记录按品种展示场内 ETF 三位小数现价并�
   expect(within(detailSection).getByText("±10%/±20% 涨跌幅")).toBeInTheDocument();
   expect(within(detailSection).getByText("±20% 涨跌幅")).toBeInTheDocument();
 });
+
+it("明细四表支持统一列头与排序方向切换、移除旧 best/worst 并重置回第 1 页", async () => {
+  window.location.hash = "";
+  vi.spyOn(api, "status").mockResolvedValue(HEALTHY_STATUS);
+  vi.spyOn(api, "plans").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "overview").mockResolvedValue({
+    ...ANALYTICS_OVERVIEW,
+    detail_totals: {
+      ...ANALYTICS_OVERVIEW.detail_totals,
+      open_positions: 30,
+      buy_records: 30,
+      closed_trades: 30,
+      units: 30,
+    },
+  });
+  const posSpy = vi.spyOn(api, "overviewPositions").mockResolvedValue({
+    items: OPEN_POSITIONS,
+    total: 30,
+    refreshed_at: NOW,
+  });
+  const buysSpy = vi.spyOn(api, "overviewBuys").mockResolvedValue({
+    items: BUY_RECORDS,
+    total: 30,
+    refreshed_at: NOW,
+  });
+  const closedSpy = vi.spyOn(api, "overviewClosedTrades").mockResolvedValue({
+    items: CLOSED_TRADES,
+    total: 30,
+    refreshed_at: NOW,
+  });
+  const attrSpy = vi.spyOn(api, "overviewAttributions").mockResolvedValue({
+    items: UNIT_ATTRIBUTIONS,
+    total: 30,
+    refreshed_at: NOW,
+  });
+
+  renderApp();
+
+  const detailSection = await screen.findByRole("region", { name: "交易收益明细分析" });
+  expect(await within(detailSection).findByText("SZ000002")).toBeInTheDocument();
+
+  // 买入表：默认按买入日降序，翻到第 2 页后切列头重置回 offset=0
+  expect(within(detailSection).getByRole("columnheader", { name: "买入日期" })).toHaveAttribute(
+    "aria-sort",
+    "descending",
+  );
+  fireEvent.click(within(detailSection).getByRole("button", { name: "下一页" }));
+  await waitFor(() =>
+    expect(buysSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ offset: 20, sort: "date", order: "desc" }),
+      expect.any(AbortSignal),
+    ),
+  );
+  fireEvent.click(within(detailSection).getByRole("button", { name: "总收益" }));
+  await waitFor(() =>
+    expect(buysSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ offset: 0, sort: "pnl", order: "desc" }),
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(within(detailSection).getByRole("columnheader", { name: "总收益" })).toHaveAttribute(
+    "aria-sort",
+    "descending",
+  );
+
+  // 持仓表：支持按持有天数排序与方向切换
+  fireEvent.click(within(detailSection).getByRole("tab", { name: /当前持仓/ }));
+  expect(await within(detailSection).findByText("万科A")).toBeInTheDocument();
+  fireEvent.click(within(detailSection).getByRole("button", { name: "持有" }));
+  await waitFor(() =>
+    expect(posSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ offset: 0, sort: "holding_days", order: "desc" }),
+      expect.any(AbortSignal),
+    ),
+  );
+  fireEvent.click(within(detailSection).getByRole("button", { name: "浮盈率" }));
+  await waitFor(() =>
+    expect(posSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ offset: 0, sort: "unrealized_pct", order: "desc" }),
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(within(detailSection).getByRole("columnheader", { name: "浮盈率" })).toHaveAttribute(
+    "aria-sort",
+    "descending",
+  );
+
+  // 平仓表：无旧 盈利最高/亏损最大；按盈亏额 + 升/降序按钮 + 收益率列头双向切换
+  fireEvent.click(within(detailSection).getByRole("tab", { name: /每笔平仓收益/ }));
+  expect(await within(detailSection).findByText("SH600001")).toBeInTheDocument();
+  expect(within(detailSection).queryByRole("button", { name: "盈利最高" })).not.toBeInTheDocument();
+  expect(within(detailSection).queryByRole("button", { name: "亏损最大" })).not.toBeInTheDocument();
+  fireEvent.click(within(detailSection).getByRole("button", { name: "下一页" }));
+  await waitFor(() =>
+    expect(closedSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ offset: 20, sort: "date", order: "desc" }),
+      expect.any(AbortSignal),
+    ),
+  );
+  fireEvent.click(within(detailSection).getByRole("button", { name: "按盈亏额" }));
+  await waitFor(() =>
+    expect(closedSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ offset: 0, sort: "realized_pnl", order: "desc" }),
+      expect.any(AbortSignal),
+    ),
+  );
+  fireEvent.click(within(detailSection).getByRole("button", { name: "当前降序，点击切换为升序" }));
+  await waitFor(() =>
+    expect(closedSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ offset: 0, sort: "realized_pnl", order: "asc" }),
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(within(detailSection).getByRole("columnheader", { name: "净收益" })).toHaveAttribute(
+    "aria-sort",
+    "ascending",
+  );
+  fireEvent.click(within(detailSection).getByRole("button", { name: "收益率" }));
+  await waitFor(() =>
+    expect(closedSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ offset: 0, sort: "return_pct", order: "desc" }),
+      expect.any(AbortSignal),
+    ),
+  );
+  fireEvent.click(within(detailSection).getByRole("button", { name: "收益率" }));
+  await waitFor(() =>
+    expect(closedSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ offset: 0, sort: "return_pct", order: "asc" }),
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(within(detailSection).getByRole("columnheader", { name: "收益率" })).toHaveAttribute(
+    "aria-sort",
+    "ascending",
+  );
+
+  // 归因表：支持列头排序与 aria-sort
+  fireEvent.click(within(detailSection).getByRole("tab", { name: /多维归因/ }));
+  expect(await within(detailSection).findByText("+1,135.50")).toBeInTheDocument();
+  expect(within(detailSection).getByRole("columnheader", { name: "总收益" })).toHaveAttribute(
+    "aria-sort",
+    "descending",
+  );
+  fireEvent.click(within(detailSection).getByRole("button", { name: "胜率" }));
+  await waitFor(() =>
+    expect(attrSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ offset: 0, sort: "win_rate", order: "desc" }),
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(within(detailSection).getByRole("columnheader", { name: "胜率" })).toHaveAttribute(
+    "aria-sort",
+    "descending",
+  );
+});

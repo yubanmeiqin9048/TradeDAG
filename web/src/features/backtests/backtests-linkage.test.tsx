@@ -1320,7 +1320,7 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     const memberRegion = within(traceRegion).getByRole("region", { name: "节点出口成员明细" });
     await user.click(within(memberRegion).getByRole("button", { name: "下一页" }));
     await waitFor(() => expect(portMembersSpy).toHaveBeenCalledWith(
-      "bt-trace-1", "run-action-1", "n-route", "r1", "members", { offset: 100, limit: 100 }, expect.anything(),
+      "bt-trace-1", "run-action-1", "n-route", "r1", "members", { offset: 100, limit: 100, order: "asc" }, expect.anything(),
     ));
     expect(await within(traceRegion).findByText(/成员分页读取失败/)).toBeInTheDocument();
     expect(within(traceRegion).queryByText(/当前节点出口无交付成员记录/)).not.toBeInTheDocument();
@@ -1986,11 +1986,12 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     }));
 
     const listRunsSpy = vi.spyOn(api, "listBacktestRuns").mockImplementation(async (_rid, q) => {
+      const ordered = q?.order === "desc" ? [...allRounds].reverse() : allRounds;
       const offset = q?.offset ?? 0;
       const limit = q?.limit ?? 50;
       return {
-        items: allRounds.slice(offset, offset + limit),
-        total: allRounds.length,
+        items: ordered.slice(offset, offset + limit),
+        total: ordered.length,
         refreshed_at: NOW,
       };
     });
@@ -2091,11 +2092,12 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     const portMembersSpy = vi
       .spyOn(api, "backtestRunPortMembers")
       .mockImplementation(async (_rid, _runId, _nodeId, _portId, _kind, params) => {
+        const ordered = params?.order === "desc" ? [...allMembers].reverse() : allMembers;
         const offset = params?.offset ?? 0;
         const limit = params?.limit ?? 100;
         return {
-          items: allMembers.slice(offset, offset + limit),
-          total: allMembers.length,
+          items: ordered.slice(offset, offset + limit),
+          total: ordered.length,
           refreshed_at: NOW,
         };
       });
@@ -2111,7 +2113,7 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     expect(await within(roundListRegion).findByText("入口轮次-01")).toBeInTheDocument();
     expect(listRunsSpy).toHaveBeenCalledWith(
       "bt-trace-page-1",
-      expect.objectContaining({ offset: 0, limit: 50 }),
+      expect.objectContaining({ order: "asc", offset: 0, limit: 50 }),
       expect.anything(),
     );
 
@@ -2121,17 +2123,40 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
     await waitFor(() => {
       expect(listRunsSpy).toHaveBeenCalledWith(
         "bt-trace-page-1",
-        expect.objectContaining({ offset: 50, limit: 50 }),
+        expect.objectContaining({ order: "asc", offset: 50, limit: 50 }),
         expect.anything(),
       );
     });
     expect(await within(roundListRegion).findByText("入口轮次-51")).toBeInTheDocument();
 
+    await user.click(
+      within(roundListRegion).getByRole("button", { name: "当前顺序，点击切换为倒序" }),
+    );
+    await waitFor(() => {
+      expect(listRunsSpy).toHaveBeenCalledWith(
+        "bt-trace-page-1",
+        expect.objectContaining({ order: "desc", offset: 0, limit: 50 }),
+        expect.anything(),
+      );
+    });
+    expect(await within(roundListRegion).findByText("入口轮次-60")).toBeInTheDocument();
+
+    await user.click(
+      within(roundListRegion).getByRole("button", { name: "当前倒序，点击切换为顺序" }),
+    );
+    await waitFor(() => {
+      expect(listRunsSpy).toHaveBeenCalledWith(
+        "bt-trace-page-1",
+        expect.objectContaining({ order: "asc", offset: 0, limit: 50 }),
+        expect.anything(),
+      );
+    });
+
     await selectOption(within(roundListRegion).getByRole("combobox", { name: "每页条数" }), /20 轮\/页/);
     await waitFor(() => {
       expect(listRunsSpy).toHaveBeenCalledWith(
         "bt-trace-page-1",
-        expect.objectContaining({ offset: 0, limit: 20 }),
+        expect.objectContaining({ order: "asc", offset: 0, limit: 20 }),
         expect.anything(),
       );
     });
@@ -2145,7 +2170,7 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
       "n-route",
       "r1",
       "members",
-      { offset: 0, limit: 100 },
+      { offset: 0, limit: 100, order: "asc" },
       expect.anything(),
     );
 
@@ -2159,11 +2184,42 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
         "n-route",
         "r1",
         "members",
-        { offset: 100, limit: 100 },
+        { offset: 100, limit: 100, order: "asc" },
         expect.anything(),
       );
     });
     expect(await within(memberRegion).findByText("测试标的-101")).toBeInTheDocument();
+
+    await user.click(
+      within(memberRegion).getByRole("button", { name: "当前顺序，点击切换为倒序" }),
+    );
+    await waitFor(() => {
+      expect(portMembersSpy).toHaveBeenCalledWith(
+        "bt-trace-page-1",
+        "run-p-1",
+        "n-route",
+        "r1",
+        "members",
+        { offset: 0, limit: 100, order: "desc" },
+        expect.anything(),
+      );
+    });
+    expect(await within(memberRegion).findByText("测试标的-220")).toBeInTheDocument();
+
+    await user.click(
+      within(memberRegion).getByRole("button", { name: "当前倒序，点击切换为顺序" }),
+    );
+    await waitFor(() => {
+      expect(portMembersSpy).toHaveBeenCalledWith(
+        "bt-trace-page-1",
+        "run-p-1",
+        "n-route",
+        "r1",
+        "members",
+        { offset: 0, limit: 100, order: "asc" },
+        expect.anything(),
+      );
+    });
 
     await selectOption(within(memberRegion).getByRole("combobox", { name: "每页条数" }), /200 项\/页/);
     await waitFor(() => {
@@ -2173,7 +2229,7 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
         "n-route",
         "r1",
         "members",
-        { offset: 0, limit: 200 },
+        { offset: 0, limit: 200, order: "asc" },
         expect.anything(),
       );
     });

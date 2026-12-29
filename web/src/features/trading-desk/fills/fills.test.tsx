@@ -280,7 +280,76 @@ it("成交明细页支持页码直跳与每页条数切换并透传 offset 与 l
   await user.click(await screen.findByRole("option", { name: "20 条/页" }));
   await waitFor(() =>
     expect(fillsSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ offset: 0, limit: 20 }),
+      expect.objectContaining({ offset: 0, limit: 20, sort: "time", order: "desc" }),
+      expect.any(AbortSignal),
+    ),
+  );
+});
+
+it("成交明细页支持列头升/降序切换并重置回第 1 页", async () => {
+  window.location.hash = "#/fills";
+  const fillsSpy = vi.spyOn(api, "fillsList").mockResolvedValue({
+    items: [LIVE_FILL],
+    total: 120,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "units").mockResolvedValue({ items: [LIVE_UNIT], total: 1, refreshed_at: NOW });
+  vi.spyOn(api, "workflows").mockResolvedValue({ items: [WF], total: 1, refreshed_at: NOW });
+
+  render(
+    <TooltipProvider>
+      <FillsPage />
+    </TooltipProvider>,
+  );
+
+  expect(await screen.findByText("实盘主仓")).toBeInTheDocument();
+  expect(screen.getByRole("columnheader", { name: "成交时间 / 交易日" })).toHaveAttribute(
+    "aria-sort",
+    "descending",
+  );
+  expect(fillsSpy).toHaveBeenCalledWith(
+    expect.objectContaining({ offset: 0, limit: 50, sort: "time", order: "desc" }),
+    expect.any(AbortSignal),
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+  await waitFor(() =>
+    expect(fillsSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ offset: 50, limit: 50, sort: "time", order: "desc" }),
+      expect.any(AbortSignal),
+    ),
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "成交价（元）" }));
+  await waitFor(() =>
+    expect(fillsSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ offset: 0, limit: 50, sort: "price", order: "desc" }),
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(screen.getByRole("columnheader", { name: "成交价（元）" })).toHaveAttribute("aria-sort", "descending");
+
+  fireEvent.click(screen.getByRole("button", { name: "成交价（元）" }));
+  await waitFor(() =>
+    expect(fillsSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ offset: 0, limit: 50, sort: "price", order: "asc" }),
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(screen.getByRole("columnheader", { name: "成交价（元）" })).toHaveAttribute("aria-sort", "ascending");
+
+  fireEvent.click(screen.getByRole("button", { name: "股数" }));
+  await waitFor(() =>
+    expect(fillsSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ offset: 0, limit: 50, sort: "shares", order: "desc" }),
+      expect.any(AbortSignal),
+    ),
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "成交金额（元）" }));
+  await waitFor(() =>
+    expect(fillsSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ offset: 0, limit: 50, sort: "amount", order: "desc" }),
       expect.any(AbortSignal),
     ),
   );
