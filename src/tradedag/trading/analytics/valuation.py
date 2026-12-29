@@ -9,12 +9,13 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Literal
+from typing import Any, Literal
 
 from tradedag_sdk.data import Quote
 from tradedag_sdk.types import BEIJING, PositionKey, Rejected, Security, is_etf_security
 
 from tradedag.kernel.rules import lot_is_sellable
+from tradedag.kernel.types import SortOrder
 from tradedag.market.cache import LruCache, SingleFlight
 from tradedag.trading.models import (
     ActiveCycleBaseline,
@@ -95,7 +96,7 @@ type HeldDaysFn = Callable[[date, date], int]
 type PositionSortKey = Literal["market_value", "unrealized_pnl", "unrealized_pct", "today_pnl", "holding_days"]
 type BuyStatusFilter = Literal["all", "open", "closed"]
 type BuySortKey = Literal["date", "pnl", "pct"]
-type ClosedSortKey = Literal["date", "best", "worst", "return_pct"]
+type ClosedSortKey = Literal["date", "realized_pnl", "return_pct"]
 type AttributionSortKey = Literal["total_pnl", "realized_pnl", "win_rate", "trade_count"]
 
 
@@ -1915,6 +1916,27 @@ def build_overview_core(
     return summary, totals
 
 
+def _sort_optional_decimal[T](
+    items: list[T],
+    value: Callable[[T], Decimal | None],
+    *,
+    order: SortOrder,
+    tiebreaker: Callable[[T], Any],
+) -> list[T]:
+    present: list[tuple[Decimal, T]] = []
+    missing: list[T] = []
+    for item in items:
+        v = value(item)
+        if v is None:
+            missing.append(item)
+        else:
+            present.append((v, item))
+    present.sort(key=lambda pair: tiebreaker(pair[1]))
+    present.sort(key=lambda pair: pair[0], reverse=(order == "desc"))
+    missing.sort(key=tiebreaker)
+    return [item for _, item in present] + missing
+
+
 def query_overview_positions(
     snapshot: OverviewLedgerSnapshot,
     quotes: Mapping[Security, Quote],
@@ -1922,6 +1944,7 @@ def query_overview_positions(
     held_days_fn: HeldDaysFn | None,
     *,
     sort: PositionSortKey = "market_value",
+    order: SortOrder = "desc",
     search: str | None = None,
     offset: int = 0,
     limit: int = 50,
@@ -1940,36 +1963,36 @@ def query_overview_positions(
             in f"{p.security.market}{p.security.code} {p.security.name or ''} {p.unit_name} {p.board} {p.workflow_name or ''}".lower()
         ]
     if sort == "market_value":
-        items.sort(
-            key=lambda p: (
-                p.market_value is None,
-                -(p.market_value if p.market_value is not None else p.cost),
-                p.unit_name,
-                p.security.code,
-            )
+        items = _sort_optional_decimal(
+            items,
+            lambda p: p.market_value,
+            order=order,
+            tiebreaker=lambda p: (p.unit_name, p.security.code, p.unit_id),
         )
     elif sort == "unrealized_pnl":
-        items.sort(
-            key=lambda p: (
-                p.unrealized_pnl is None,
-                -(p.unrealized_pnl if p.unrealized_pnl is not None else _ZERO),
-                p.security.code,
-            )
+        items = _sort_optional_decimal(
+            items,
+            lambda p: p.unrealized_pnl,
+            order=order,
+            tiebreaker=lambda p: (p.security.code, p.unit_id),
         )
     elif sort == "unrealized_pct":
-        items.sort(
-            key=lambda p: (
-                p.unrealized_pnl_pct is None,
-                -(p.unrealized_pnl_pct if p.unrealized_pnl_pct is not None else _ZERO),
-                p.security.code,
-            )
+        items = _sort_optional_decimal(
+            items,
+            lambda p: p.unrealized_pnl_pct,
+            order=order,
+            tiebreaker=lambda p: (p.security.code, p.unit_id),
         )
     elif sort == "today_pnl":
-        items.sort(
-            key=lambda p: (p.today_pnl is None, -(p.today_pnl if p.today_pnl is not None else _ZERO), p.security.code)
+        items = _sort_optional_decimal(
+            items,
+            lambda p: p.today_pnl,
+            order=order,
+            tiebreaker=lambda p: (p.security.code, p.unit_id),
         )
     else:
-        items.sort(key=lambda p: (-p.holding_days, p.security.code))
+        items.sort(key=lambda p: (p.security.code, p.unit_id))
+        items.sort(key=lambda p: p.holding_days, reverse=(order == "desc"))
     total = len(items)
     return tuple(items[offset : offset + limit]), total
 
@@ -2043,6 +2066,7 @@ def query_overview_buys(
     *,
     status: BuyStatusFilter = "all",
     sort: BuySortKey = "date",
+    order: SortOrder = "desc",
     search: str | None = None,
     offset: int = 0,
     limit: int = 50,
@@ -2051,8 +2075,9 @@ def query_overview_buys(
     返回服务端状态筛选、搜索、排序并分页后的历史买入归因收益及完整总数；按日期排序时仅实例化当前页记录。
     """
     kw = (search or "").strip().lower()
+    source_buys = reversed(snapshot.scoped_buys) if order == "desc" else snapshot.scoped_buys
     filtered: list[_BuyLotReplay] = []
-    for buy in reversed(snapshot.scoped_buys):
+    for buy in source_buys:
         if status == "closed" and buy.remaining_shares != 0:
             continue
         if status == "open" and buy.remaining_shares == 0:
@@ -2086,9 +2111,13 @@ def query_overview_buys(
             return None
         return tp if sort == "pnl" else _pct(tp, buy.bought_cost)
 
-    scored = [(b, _buy_metric(b)) for b in filtered]
-    scored.sort(key=lambda pair: (pair[1] is None, -(pair[1] if pair[1] is not None else _ZERO)))
-    page_slice = [b for b, _ in scored[offset : offset + limit]]
+    ordered = _sort_optional_decimal(
+        filtered,
+        _buy_metric,
+        order=order,
+        tiebreaker=lambda b: (b.security.code, b.fill_id),
+    )
+    page_slice = ordered[offset : offset + limit]
     return (
         tuple(_materialize_buy_view(b, quotes, market_error, held_days_fn, snapshot.today) for b in page_slice),
         total,
@@ -2099,6 +2128,7 @@ def query_overview_closed_trades(
     snapshot: OverviewLedgerSnapshot,
     *,
     sort: ClosedSortKey = "date",
+    order: SortOrder = "desc",
     search: str | None = None,
     offset: int = 0,
     limit: int = 50,
@@ -2107,7 +2137,8 @@ def query_overview_closed_trades(
     返回服务端搜索、排序并分页后的每笔平仓收益明细及完整总数。
     """
     kw = (search or "").strip().lower()
-    items = [rec.view for rec in reversed(snapshot.scoped_closed)]
+    source_closed = reversed(snapshot.scoped_closed) if order == "desc" else snapshot.scoped_closed
+    items = [rec.view for rec in source_closed]
     if kw:
         items = [
             t
@@ -2115,12 +2146,16 @@ def query_overview_closed_trades(
             if kw
             in f"{t.security.market}{t.security.code} {t.security.name or ''} {t.unit_name} {t.board} {t.buy_workflow_name or ''} {t.sell_workflow_name or ''} {t.sell_node_name or ''} {t.order_id}".lower()
         ]
-    if sort == "best":
-        items.sort(key=lambda t: -t.realized_pnl)
-    elif sort == "worst":
-        items.sort(key=lambda t: t.realized_pnl)
+    if sort == "realized_pnl":
+        items.sort(key=lambda t: (t.security.code, t.fill_id))
+        items.sort(key=lambda t: t.realized_pnl, reverse=(order == "desc"))
     elif sort == "return_pct":
-        items.sort(key=lambda t: (t.return_pct is None, -(t.return_pct if t.return_pct is not None else _ZERO)))
+        items = _sort_optional_decimal(
+            items,
+            lambda t: t.return_pct,
+            order=order,
+            tiebreaker=lambda t: (t.security.code, t.fill_id),
+        )
     total = len(items)
     return tuple(items[offset : offset + limit]), total
 
@@ -2133,6 +2168,7 @@ def query_overview_attributions(
     *,
     dimension: OverviewAttributionDimension = "unit",
     sort: AttributionSortKey = "total_pnl",
+    order: SortOrder = "desc",
     search: str | None = None,
     offset: int = 0,
     limit: int = 50,
@@ -2150,25 +2186,24 @@ def query_overview_attributions(
             if kw in f"{r.label} {r.sublabel or ''} {r.security.market + r.security.code if r.security else ''}".lower()
         ]
     if sort == "realized_pnl":
-        rows.sort(key=lambda r: (-r.realized_pnl, r.label))
+        rows.sort(key=lambda r: (r.label, r.key))
+        rows.sort(key=lambda r: r.realized_pnl, reverse=(order == "desc"))
     elif sort == "win_rate":
-        rows.sort(
-            key=lambda r: (
-                r.win_rate_pct is None,
-                -(r.win_rate_pct if r.win_rate_pct is not None else _ZERO),
-                -r.sell_count,
-                r.label,
-            )
+        rows = _sort_optional_decimal(
+            rows,
+            lambda r: r.win_rate_pct,
+            order=order,
+            tiebreaker=lambda r: (-r.sell_count, r.label, r.key),
         )
     elif sort == "trade_count":
-        rows.sort(key=lambda r: (-(r.buy_count + r.sell_count), r.label))
+        rows.sort(key=lambda r: (r.label, r.key))
+        rows.sort(key=lambda r: r.buy_count + r.sell_count, reverse=(order == "desc"))
     else:
-        rows.sort(
-            key=lambda r: (
-                r.total_pnl is None,
-                -(r.total_pnl if r.total_pnl is not None else r.realized_pnl),
-                r.label,
-            )
+        rows = _sort_optional_decimal(
+            rows,
+            lambda r: r.total_pnl,
+            order=order,
+            tiebreaker=lambda r: (r.label, r.key),
         )
     total = len(rows)
     return tuple(rows[offset : offset + limit]), total

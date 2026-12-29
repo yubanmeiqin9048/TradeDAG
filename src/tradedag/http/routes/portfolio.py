@@ -5,13 +5,13 @@
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Annotated, Protocol
+from typing import Annotated, Literal, Protocol
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
 from tradedag.http.forms import AdjustCash, CopyUnit, CreateUnit, CurrentCycle, ResetSimulation, ReturnCash
 from tradedag.kernel.tx import ReadTx
-from tradedag.kernel.types import Page
+from tradedag.kernel.types import Page, SortOrder
 from tradedag.trading.ledger.service import WorkbenchLedger
 from tradedag.trading.models import (
     ExternalTrade,
@@ -27,6 +27,16 @@ from tradedag.trading.models import (
 
 type Offset = Annotated[int, Query(ge=0)]
 type Limit = Annotated[int, Query(ge=1)]
+type UnitPositionSortKey = Literal[
+    "default",
+    "security",
+    "shares",
+    "sellable_shares",
+    "reserved_shares",
+    "cost_price",
+]
+type LotSortKey = Literal["trading_date", "security", "remaining_shares", "remaining_amount"]
+type ReservationSortKey = Literal["default", "security", "cash", "shares"]
 
 
 class PortfolioCoordinator(Protocol):
@@ -157,13 +167,18 @@ def adjust_simulation_cash(ledger: LedgerDep, unit_id: str, body: AdjustCash) ->
 
 @router.get("/units/{unit_id}/cycles", operation_id="list_simulation_cycles")
 def list_simulation_cycles(
-    ledger: LedgerDep, unit_id: str, offset: Offset = 0, limit: Limit = 50
+    ledger: LedgerDep,
+    unit_id: str,
+    order: SortOrder = "desc",
+    offset: Offset = 0,
+    limit: Limit = 50,
 ) -> Page[SimulationCycle]:
     """
     分页查询虚拟交易单元的历次模拟周期明细。
     """
     with ledger.uow.read() as tx:
-        return _page(ledger, ledger.cycles(tx, unit_id), offset, limit)
+        items = ledger.cycles(tx, unit_id)
+        return _page(ledger, items[::-1] if order == "asc" else items, offset, limit)
 
 
 @router.put("/units/{unit_id}/fee-rule", operation_id="set_unit_fee")
@@ -197,6 +212,8 @@ def list_positions(
     ledger: LedgerDep,
     unit_id: str | None = None,
     environment: TradingEnvironment | None = None,
+    sort: UnitPositionSortKey = "default",
+    order: SortOrder = "asc",
     offset: Offset = 0,
     limit: Limit = 50,
 ) -> Page[Position]:
@@ -207,7 +224,26 @@ def list_positions(
         unit_ids = _scoped_unit_ids(ledger, tx, unit_id, environment)
         if unit_ids is None:
             return _page(ledger, (), offset, limit)
-        return _page(ledger, ledger.positions(tx, unit_ids), offset, limit)
+        raw = ledger.positions(tx, unit_ids)
+        if sort == "default":
+            ordered = raw[::-1] if order == "desc" else raw
+        else:
+            items = list(raw)
+            items.sort(key=lambda p: (p.position.security.market, p.position.security.code, p.position.unit_id))
+            if sort == "security":
+                items.sort(
+                    key=lambda p: (p.position.security.market, p.position.security.code), reverse=order == "desc"
+                )
+            elif sort == "shares":
+                items.sort(key=lambda p: p.shares, reverse=order == "desc")
+            elif sort == "sellable_shares":
+                items.sort(key=lambda p: p.sellable_shares, reverse=order == "desc")
+            elif sort == "reserved_shares":
+                items.sort(key=lambda p: p.reserved_shares, reverse=order == "desc")
+            else:
+                items.sort(key=lambda p: p.cost_price, reverse=order == "desc")
+            ordered = tuple(items)
+        return _page(ledger, ordered, offset, limit)
 
 
 @router.get("/lots", operation_id="list_lots")
@@ -217,6 +253,8 @@ def list_lots(
     environment: TradingEnvironment | None = None,
     market: str | None = None,
     code: str | None = None,
+    sort: LotSortKey = "trading_date",
+    order: SortOrder = "asc",
     offset: Offset = 0,
     limit: Limit = 50,
 ) -> Page[Lot]:
@@ -227,18 +265,24 @@ def list_lots(
         unit_ids = _scoped_unit_ids(ledger, tx, unit_id, environment)
         if unit_ids is None:
             return _page(ledger, (), offset, limit)
-        lots = ledger.lots(tx, unit_ids)
-        return _page(
-            ledger,
-            tuple(
-                lot
-                for lot in lots
-                if (market is None or market == lot.position.security.market)
-                and (code is None or code == lot.position.security.code)
-            ),
-            offset,
-            limit,
-        )
+        lots = [
+            lot
+            for lot in ledger.lots(tx, unit_ids)
+            if (market is None or market == lot.position.security.market)
+            and (code is None or code == lot.position.security.code)
+        ]
+        lots.sort(key=lambda lot: (lot.position.security.market, lot.position.security.code, lot.lot_id))
+        if sort == "trading_date":
+            lots.sort(key=lambda lot: lot.trading_date, reverse=order == "desc")
+        elif sort == "security":
+            lots.sort(
+                key=lambda lot: (lot.position.security.market, lot.position.security.code), reverse=order == "desc"
+            )
+        elif sort == "remaining_shares":
+            lots.sort(key=lambda lot: lot.remaining_shares, reverse=order == "desc")
+        else:
+            lots.sort(key=lambda lot: lot.remaining_amount, reverse=order == "desc")
+        return _page(ledger, tuple(lots), offset, limit)
 
 
 @router.get("/reservations", operation_id="list_reservations")
@@ -247,6 +291,8 @@ def list_reservations(
     unit_id: str | None = None,
     environment: TradingEnvironment | None = None,
     order_id: str | None = None,
+    sort: ReservationSortKey = "default",
+    order: SortOrder = "asc",
     offset: Offset = 0,
     limit: Limit = 50,
 ) -> Page[Reservation]:
@@ -257,17 +303,44 @@ def list_reservations(
         unit_ids = _scoped_unit_ids(ledger, tx, unit_id, environment)
         if unit_ids is None:
             return _page(ledger, (), offset, limit)
-        rs = ledger.reservations(tx, unit_ids)
-        return _page(ledger, tuple(r for r in rs if order_id is None or r.order_id == order_id), offset, limit)
+        rs = tuple(r for r in ledger.reservations(tx, unit_ids) if order_id is None or r.order_id == order_id)
+        if sort == "default":
+            ordered = rs[::-1] if order == "desc" else rs
+        else:
+            items = list(rs)
+            items.sort(
+                key=lambda r: (
+                    r.position.security.market,
+                    r.position.security.code,
+                    r.order_id,
+                    r.reservation_id,
+                )
+            )
+            if sort == "security":
+                items.sort(
+                    key=lambda r: (r.position.security.market, r.position.security.code), reverse=order == "desc"
+                )
+            elif sort == "cash":
+                items.sort(key=lambda r: r.cash, reverse=order == "desc")
+            else:
+                items.sort(key=lambda r: r.shares, reverse=order == "desc")
+            ordered = tuple(items)
+        return _page(ledger, ordered, offset, limit)
 
 
 @router.get("/account/external-trades", operation_id="external_trades")
-def external_trades(ledger: LedgerDep, offset: Offset = 0, limit: Limit = 50) -> Page[ExternalTrade]:
+def external_trades(
+    ledger: LedgerDep,
+    order: SortOrder = "desc",
+    offset: Offset = 0,
+    limit: Limit = 50,
+) -> Page[ExternalTrade]:
     """
     分页查询已入账的账户外部成交记录。
     """
     with ledger.uow.read() as tx:
-        return _page(ledger, ledger.external_trades(tx), offset, limit)
+        items = ledger.external_trades(tx)
+        return _page(ledger, items[::-1] if order == "asc" else items, offset, limit)
 
 
 @router.get("/account/fee-rule", operation_id="get_fee_rule")

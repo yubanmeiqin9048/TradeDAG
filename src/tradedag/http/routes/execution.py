@@ -10,8 +10,9 @@ from typing import Annotated, Protocol
 from fastapi import APIRouter, Depends, Query, Request
 
 from tradedag.http.core import Key
-from tradedag.kernel.types import Page
+from tradedag.kernel.types import Page, SortOrder
 from tradedag.trading.account.service import AccountService
+from tradedag.trading.execution._sql import FillSortKey
 from tradedag.trading.execution.service import WorkbenchExecution
 from tradedag.trading.ledger.service import WorkbenchLedger
 from tradedag.trading.models import (
@@ -182,9 +183,10 @@ def list_orders(
     reconciliation: OrderReconciliation | None = None,
     environment: TradingEnvironment | None = None,
     open_only: bool = False,
+    order: SortOrder = "asc",
 ) -> Page[Order]:
     """
-    分页查询委托原单列表，支持按计划、交易单元、模拟周期、核对状态、环境与开放标志过滤。
+    分页查询委托原单列表，支持按计划、交易单元、模拟周期、核对状态、环境、开放标志过滤与排序。
     """
     with execution.uow.read() as tx:
         orders, total = execution.orders_page_in_tx(
@@ -195,6 +197,7 @@ def list_orders(
             reconciliation=reconciliation,
             environment=environment,
             open_only=open_only,
+            order=order,
             offset=offset,
             limit=limit,
         )
@@ -250,9 +253,11 @@ def list_fills(
     unit_id: str | None = None,
     order_id: str | None = None,
     cycle_id: str | None = None,
+    sort: FillSortKey = "time",
+    order: SortOrder = "desc",
 ) -> Page[FillRecord]:
     """
-    按入账倒序分页查询工作台已入账成交记录，支持按交易环境、交易单元、原单与模拟周期筛选，返回完整筛选范围计数与上游溯源身份。
+    分页查询工作台已入账成交记录，支持按交易环境、交易单元、原单与模拟周期筛选以及按时间、均价、股数或金额排序。
     """
     with execution.uow.read() as tx:
         records, total = execution.list_fill_records_page_in_tx(
@@ -262,6 +267,8 @@ def list_fills(
             unit_id=unit_id,
             order_id=order_id,
             cycle_id=cycle_id,
+            sort=sort,
+            order=order,
             offset=offset,
             limit=limit,
         )
@@ -269,34 +276,51 @@ def list_fills(
 
 
 @router.get("/orders/{order_id}/fills", operation_id="order_fills")
-def order_fills(execution: ExecutionDep, order_id: str, offset: Offset = 0, limit: Limit = 50) -> Page[BookedFill]:
+def order_fills(
+    execution: ExecutionDep,
+    order_id: str,
+    order: SortOrder = "asc",
+    offset: Offset = 0,
+    limit: Limit = 50,
+) -> Page[BookedFill]:
     """
     分页查询指定原单关联的已入账成交明细。
     """
     with execution.uow.read() as tx:
-        return _page(execution, execution.list_order_fills_in_tx(tx, order_id), offset, limit)
+        items = execution.list_order_fills_in_tx(tx, order_id)
+        return _page(execution, items[::-1] if order == "desc" else items, offset, limit)
 
 
 @router.get("/orders/{order_id}/matches", operation_id="order_matches")
 def order_matches(
-    execution: ExecutionDep, order_id: str, offset: Offset = 0, limit: Limit = 50
+    execution: ExecutionDep,
+    order_id: str,
+    order: SortOrder = "asc",
+    offset: Offset = 0,
+    limit: Limit = 50,
 ) -> Page[SimulatedMatch]:
     """
     查询模拟委托的逐次撮合依据、各档成交价量、费用差额、剩余数量与等待原因。
     """
     with execution.uow.read() as tx:
-        return _page(execution, execution.list_order_matches_in_tx(tx, order_id), offset, limit)
+        items = execution.list_order_matches_in_tx(tx, order_id)
+        return _page(execution, items[::-1] if order == "desc" else items, offset, limit)
 
 
 @router.get("/orders/{order_id}/evidence", operation_id="order_evidence")
 def order_evidence(
-    execution: ExecutionDep, order_id: str, offset: Offset = 0, limit: Limit = 50
+    execution: ExecutionDep,
+    order_id: str,
+    order: SortOrder = "asc",
+    offset: Offset = 0,
+    limit: Limit = 50,
 ) -> Page[OrderEvidence]:
     """
     分页查询指定原单的历史核对证据。
     """
     with execution.uow.read() as tx:
-        return _page(execution, execution.list_order_evidence_in_tx(tx, order_id), offset, limit)
+        items = execution.list_order_evidence_in_tx(tx, order_id)
+        return _page(execution, items[::-1] if order == "desc" else items, offset, limit)
 
 
 @router.post("/orders/{order_id}/evidence", operation_id="reconcile_order")

@@ -15,6 +15,7 @@ from tradedag_sdk.types import BEIJING, Problem, Rejected, Security, Side
 
 from tradedag.kernel.errors import StorageUnavailable
 from tradedag.kernel.tx import ReadTx, WriteTx
+from tradedag.kernel.types import SortOrder
 from tradedag.platform.db.schema import ResourceTrigger, SchemaComponent, resource_revision
 from tradedag.platform.db.tx_runtime import ChangeRule, read_conn, write_conn
 from tradedag.trading.models import (
@@ -41,6 +42,9 @@ type PlanStatus = Literal["preview", "pending", "authorized", "invalid", "submit
 type ReconciliationStatus = Literal["tracking", "needs_evidence", "reconciled"]
 type SendState = Literal["not_sent", "possibly_sent", "terminal_received"]
 type ResourceRejectionState = Literal["pending", "checking", "checked"]
+type FillSortKey = Literal["time", "price", "shares", "amount"]
+
+_SQL_SORT_DIR: dict[SortOrder, Literal["ASC", "DESC"]] = {"asc": "ASC", "desc": "DESC"}
 
 DATABASE_ERRORS: tuple[type[Exception], ...] = (DatabaseError, StorageUnavailable)
 
@@ -408,6 +412,7 @@ class ExecutionStore:
         send_state: SendState | None = None,
         environment: TradingEnvironment | None = None,
         open_only: bool = False,
+        order: SortOrder = "asc",
         offset: int = 0,
         limit: int = 50,
     ) -> tuple[tuple[Order, ...], int]:
@@ -441,8 +446,9 @@ class ExecutionStore:
         total = int(conn.execute(f"SELECT COUNT(*) FROM ex_order o{join} WHERE {where}", args).fetchone()[0])
         if total == 0 or offset >= total:
             return (), total
+        direction = _SQL_SORT_DIR[order]
         rows = conn.execute(
-            f"SELECT o.body FROM ex_order o{join} WHERE {where} ORDER BY o.rowid LIMIT ? OFFSET ?",
+            f"SELECT o.body FROM ex_order o{join} WHERE {where} ORDER BY o.rowid {direction} LIMIT ? OFFSET ?",
             [*args, limit, offset],
         )
         return tuple(_ORDER.validate_json(row[0]) for row in rows), total
@@ -779,14 +785,14 @@ class ExecutionStore:
             tx, sim_order_ids=sim_order_ids, live_order_ids=live_order_ids
         )
         results: list[FillRecordRow] = []
-        for fill, order, plan, batch in decoded:
-            if order.environment == "simulated":
+        for fill, ord_rec, plan, batch in decoded:
+            if ord_rec.environment == "simulated":
                 filled_at = sim_times.get(fill.fill_id)
             else:
                 filled_at = fill.occurred_at or live_times.get(
-                    (order.order_id, fill.trading_date.isoformat(), fill.broker_fill_id)
+                    (ord_rec.order_id, fill.trading_date.isoformat(), fill.broker_fill_id)
                 )
-            results.append(FillRecordRow(fill=fill, order=order, plan=plan, batch=batch, filled_at=filled_at))
+            results.append(FillRecordRow(fill=fill, order=ord_rec, plan=plan, batch=batch, filled_at=filled_at))
         return tuple(results)
 
     def list_fill_records_page(
@@ -797,6 +803,8 @@ class ExecutionStore:
         unit_id: str | None = None,
         order_id: str | None = None,
         cycle_id: str | None = None,
+        sort: FillSortKey = "time",
+        order: SortOrder = "desc",
         offset: int = 0,
         limit: int = 50,
     ) -> tuple[tuple[FillRecordRow, ...], int]:
@@ -825,8 +833,23 @@ class ExecutionStore:
         total = int(conn.execute(f"SELECT COUNT(*) {join_sql}WHERE {where}", args).fetchone()[0])
         if total == 0 or offset >= total:
             return (), total
+        direction = _SQL_SORT_DIR[order]
+        if sort == "time":
+            order_sql = f"f.rowid {direction}"
+        elif sort == "price":
+            # ex_fill.body 存储 BookedFill（含 amount 与 shares，不含 price），按 FillRecord.price 语义派生均价，shares<=0 置后。
+            order_sql = (
+                "CASE WHEN CAST(json_extract(f.body,'$.shares') AS INTEGER) > 0 THEN 0 ELSE 1 END ASC, "
+                "CASE WHEN CAST(json_extract(f.body,'$.shares') AS INTEGER) > 0 "
+                "THEN CAST(json_extract(f.body,'$.amount') AS REAL) / CAST(json_extract(f.body,'$.shares') AS REAL) "
+                f"ELSE NULL END {direction}, f.rowid {direction}"
+            )
+        elif sort == "shares":
+            order_sql = f"CAST(json_extract(f.body,'$.shares') AS INTEGER) {direction}, f.rowid {direction}"
+        else:
+            order_sql = f"CAST(json_extract(f.body,'$.amount') AS REAL) {direction}, f.rowid {direction}"
         raw_rows = conn.execute(
-            f"SELECT f.body, o.body, p.body, b.body {join_sql}WHERE {where} ORDER BY f.rowid DESC LIMIT ? OFFSET ?",
+            f"SELECT f.body, o.body, p.body, b.body {join_sql}WHERE {where} ORDER BY {order_sql} LIMIT ? OFFSET ?",
             [*args, limit, offset],
         ).fetchall()
         decoded = [
@@ -839,14 +862,14 @@ class ExecutionStore:
             tx, sim_order_ids=sim_order_ids, live_order_ids=live_order_ids
         )
         results: list[FillRecordRow] = []
-        for fill, order, plan, batch in decoded:
-            if order.environment == "simulated":
+        for fill, ord_rec, plan, batch in decoded:
+            if ord_rec.environment == "simulated":
                 filled_at = sim_times.get(fill.fill_id)
             else:
                 filled_at = fill.occurred_at or live_times.get(
-                    (order.order_id, fill.trading_date.isoformat(), fill.broker_fill_id)
+                    (ord_rec.order_id, fill.trading_date.isoformat(), fill.broker_fill_id)
                 )
-            results.append(FillRecordRow(fill=fill, order=order, plan=plan, batch=batch, filled_at=filled_at))
+            results.append(FillRecordRow(fill=fill, order=ord_rec, plan=plan, batch=batch, filled_at=filled_at))
         return tuple(results), total
 
     def list_batch_workflows(self, tx: ReadTx, batch_ids: Sequence[str] = ()) -> dict[str, str]:

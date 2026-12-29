@@ -19,6 +19,7 @@ from uuid import uuid4
 from tradedag_sdk.types import BEIJING, Clock, Problem, Rejected, Security, Side, Subject
 
 from tradedag.backtest._sql import (
+    BacktestReportSortKey,
     BacktestStore,
     StoredBenchmark,
     StoredReportCore,
@@ -84,7 +85,7 @@ from tradedag.backtest.runner import (
 from tradedag.formula.models import Formulas, FormulaSnapshot
 from tradedag.kernel.calendar import XshgCalendar
 from tradedag.kernel.errors import UntrustedBoundary, UntrustedFailure
-from tradedag.kernel.types import ChangeTopic, Page
+from tradedag.kernel.types import ChangeTopic, Page, SortOrder
 from tradedag.market.historical_cache import HistoricalMarketCache
 from tradedag.market.point_in_time import PointInTimeSourceBackend
 from tradedag.platform.logging import logger
@@ -930,6 +931,8 @@ class BacktestService:
         statuses: Sequence[BacktestTaskStatus] | None = None,
         workflow_id: str | None = None,
         query: str | None = None,
+        sort: BacktestReportSortKey = "created_at",
+        order: SortOrder = "desc",
         offset: int = 0,
         limit: int = 50,
     ) -> Page[BacktestReportSummary]:
@@ -940,6 +943,8 @@ class BacktestService:
             statuses=statuses,
             workflow_id=workflow_id,
             query=query,
+            sort=sort,
+            order=order,
             offset=offset,
             limit=limit,
             refreshed_at=self._clock.now(),
@@ -1198,6 +1203,7 @@ class BacktestService:
         unit_id: str | None = None,
         trading_date: date | None = None,
         side: Side | None = None,
+        order: SortOrder = "asc",
         offset: int = 0,
         limit: int = 50,
     ) -> Page[BacktestOrderRecord]:
@@ -1210,6 +1216,7 @@ class BacktestService:
             unit_id=unit_id,
             trading_date=trading_date,
             side=side,
+            order=order,
             offset=offset,
             limit=limit,
             refreshed_at=self._clock.now(),
@@ -1222,6 +1229,7 @@ class BacktestService:
         unit_id: str | None = None,
         trading_date: date | None = None,
         side: Side | None = None,
+        order: SortOrder = "asc",
         offset: int = 0,
         limit: int = 50,
     ) -> Page[FillRecord]:
@@ -1234,6 +1242,7 @@ class BacktestService:
             unit_id=unit_id,
             trading_date=trading_date,
             side=side,
+            order=order,
             offset=offset,
             limit=limit,
             refreshed_at=self._clock.now(),
@@ -1245,6 +1254,7 @@ class BacktestService:
         *,
         unit_id: str | None = None,
         trading_date: date | None = None,
+        order: SortOrder = "asc",
         offset: int = 0,
         limit: int = 50,
     ) -> Page[ReplayCancelRecord]:
@@ -1256,6 +1266,7 @@ class BacktestService:
             report_id,
             unit_id=unit_id,
             trading_date=trading_date,
+            order=order,
             offset=offset,
             limit=limit,
             refreshed_at=self._clock.now(),
@@ -1267,6 +1278,7 @@ class BacktestService:
         *,
         unit_id: str | None = None,
         trading_date: date | None = None,
+        order: SortOrder = "asc",
         offset: int = 0,
         limit: int = 50,
     ) -> Page[BacktestDividendRecord]:
@@ -1278,6 +1290,7 @@ class BacktestService:
             report_id,
             unit_id=unit_id,
             trading_date=trading_date,
+            order=order,
             offset=offset,
             limit=limit,
             refreshed_at=self._clock.now(),
@@ -1289,6 +1302,7 @@ class BacktestService:
         *,
         unit_id: str | None = None,
         trading_date: date | None = None,
+        order: SortOrder = "asc",
         offset: int = 0,
         limit: int = 50,
     ) -> Page[BacktestDailyPosition]:
@@ -1300,6 +1314,7 @@ class BacktestService:
             report_id,
             unit_id=unit_id,
             trading_date=trading_date,
+            order=order,
             offset=offset,
             limit=limit,
             refreshed_at=self._clock.now(),
@@ -1313,6 +1328,7 @@ class BacktestService:
         workflow_id: str | None = None,
         entry_id: str | None = None,
         has_trade_action: bool | None = None,
+        order: SortOrder = "asc",
         offset: int = 0,
         limit: int = 50,
     ) -> Page[BacktestRoundSummary]:
@@ -1326,6 +1342,7 @@ class BacktestService:
             workflow_id=workflow_id,
             entry_id=entry_id,
             has_trade_action=has_trade_action,
+            order=order,
             offset=offset,
             limit=limit,
             refreshed_at=self._clock.now(),
@@ -1409,6 +1426,7 @@ class BacktestService:
         node_id: str,
         port_id: str,
         *,
+        order: SortOrder = "asc",
         offset: int = 0,
         limit: int = 50,
         skipped: bool = False,
@@ -1433,7 +1451,8 @@ class BacktestService:
             return Page(items=(), total=0, refreshed_at=now)
         delivered, skipped_items = self._store.load_round_port_members(report_id, run_id, node_id, target_port)
         items = skipped_items if skipped else delivered
-        return Page(items=items[offset : offset + limit], total=len(items), refreshed_at=now)
+        ordered = items[::-1] if order == "desc" else items
+        return Page(items=ordered[offset : offset + limit], total=len(items), refreshed_at=now)
 
     def trace_run_stock(self, report_id: str, run_id: str, query: str) -> RunStockTrace:
         """

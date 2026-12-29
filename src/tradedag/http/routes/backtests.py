@@ -10,6 +10,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Body, Depends, Query, Request
 from tradedag_sdk.types import BEIJING, PositionKey, Security, Side
 
+from tradedag.backtest._sql import BacktestReportSortKey
 from tradedag.backtest.models import (
     BacktestComparisonResponse,
     BacktestConfigPreview,
@@ -40,7 +41,7 @@ from tradedag.http.forms import (
     SaveCanvasReplayReportRequest,
     UpdateBacktestReportRequest,
 )
-from tradedag.kernel.types import Page
+from tradedag.kernel.types import Page, SortOrder
 from tradedag.trading.models import FillRecord
 from tradedag.workflow.models import Member, MemberTrace, PortResult, RunStockTrace
 
@@ -129,16 +130,20 @@ def list_backtests(
     status: Annotated[list[BacktestTaskStatus] | None, Query()] = None,
     workflow_id: str | None = None,
     query: str | None = None,
+    sort: BacktestReportSortKey = "created_at",
+    order: SortOrder = "desc",
     offset: Offset = 0,
     limit: Limit = 50,
 ) -> Page[BacktestReportSummary]:
     """
-    分页列出历史回测任务与持久化报告摘要，支持多状态筛选（重复传 `status` 查询参数）。
+    分页列出历史回测任务与持久化报告摘要，支持多状态筛选（重复传 `status` 查询参数）与排序。
     """
     return service.list_reports(
         statuses=status,
         workflow_id=workflow_id,
         query=query,
+        sort=sort,
+        order=order,
         offset=offset,
         limit=limit,
     )
@@ -197,6 +202,7 @@ def list_backtest_orders(
     unit_id: str | None = None,
     trading_date: date | None = None,
     side: Side | None = None,
+    order: SortOrder = "asc",
     offset: Offset = 0,
     limit: Limit = 50,
 ) -> Page[BacktestOrderRecord]:
@@ -208,6 +214,7 @@ def list_backtest_orders(
         unit_id=unit_id,
         trading_date=trading_date,
         side=side,
+        order=order,
         offset=offset,
         limit=limit,
     )
@@ -220,6 +227,7 @@ def list_backtest_fills(
     unit_id: str | None = None,
     trading_date: date | None = None,
     side: Side | None = None,
+    order: SortOrder = "asc",
     offset: Offset = 0,
     limit: Limit = 50,
 ) -> Page[FillRecord]:
@@ -231,6 +239,7 @@ def list_backtest_fills(
         unit_id=unit_id,
         trading_date=trading_date,
         side=side,
+        order=order,
         offset=offset,
         limit=limit,
     )
@@ -242,6 +251,7 @@ def list_backtest_cancels(
     report_id: str,
     unit_id: str | None = None,
     trading_date: date | None = None,
+    order: SortOrder = "asc",
     offset: Offset = 0,
     limit: Limit = 50,
 ) -> Page[ReplayCancelRecord]:
@@ -252,6 +262,7 @@ def list_backtest_cancels(
         report_id,
         unit_id=unit_id,
         trading_date=trading_date,
+        order=order,
         offset=offset,
         limit=limit,
     )
@@ -263,6 +274,7 @@ def list_backtest_dividends(
     report_id: str,
     unit_id: str | None = None,
     trading_date: date | None = None,
+    order: SortOrder = "asc",
     offset: Offset = 0,
     limit: Limit = 50,
 ) -> Page[BacktestDividendRecord]:
@@ -273,6 +285,7 @@ def list_backtest_dividends(
         report_id,
         unit_id=unit_id,
         trading_date=trading_date,
+        order=order,
         offset=offset,
         limit=limit,
     )
@@ -284,6 +297,7 @@ def list_backtest_positions(
     report_id: str,
     unit_id: str | None = None,
     trading_date: date | None = None,
+    order: SortOrder = "asc",
     offset: Offset = 0,
     limit: Limit = 50,
 ) -> Page[BacktestDailyPosition]:
@@ -294,6 +308,7 @@ def list_backtest_positions(
         report_id,
         unit_id=unit_id,
         trading_date=trading_date,
+        order=order,
         offset=offset,
         limit=limit,
     )
@@ -307,6 +322,7 @@ def list_backtest_runs(
     workflow_id: str | None = None,
     entry_id: str | None = None,
     has_trade_action: bool | None = None,
+    order: SortOrder = "asc",
     offset: Offset = 0,
     limit: Limit = 50,
 ) -> Page[BacktestRoundSummary]:
@@ -319,6 +335,7 @@ def list_backtest_runs(
         workflow_id=workflow_id,
         entry_id=entry_id,
         has_trade_action=has_trade_action,
+        order=order,
         offset=offset,
         limit=limit,
     )
@@ -363,13 +380,14 @@ def backtest_run_port_members(
     run_id: str,
     node_id: str,
     port_id: str,
+    order: SortOrder = "asc",
     offset: Offset = 0,
     limit: Limit = 50,
 ) -> Page[Member]:
     """
     分页查询回测报告单轮指定节点输出端口的有效成员列表。
     """
-    return service.port_members(report_id, run_id, node_id, port_id, offset=offset, limit=limit)
+    return service.port_members(report_id, run_id, node_id, port_id, order=order, offset=offset, limit=limit)
 
 
 @router.get(
@@ -382,6 +400,7 @@ def backtest_run_port_skipped_members(
     run_id: str,
     node_id: str,
     port_id: str,
+    order: SortOrder = "asc",
     offset: Offset = 0,
     limit: Limit = 50,
 ) -> Page[Member]:
@@ -393,6 +412,7 @@ def backtest_run_port_skipped_members(
         run_id,
         node_id,
         port_id,
+        order=order,
         offset=offset,
         limit=limit,
         skipped=True,
@@ -567,13 +587,16 @@ def canvas_replay_port_members(
     run_id: str,
     node_id: str,
     port_id: str,
+    order: SortOrder = "asc",
     offset: Offset = 0,
     limit: Limit = 50,
 ) -> Page[Member]:
     """
     分页查询画布回放单轮指定节点输出端口有效成员。
     """
-    return manager.port_members(workflow_id, session_id, run_id, node_id, port_id, offset=offset, limit=limit)
+    return manager.port_members(
+        workflow_id, session_id, run_id, node_id, port_id, order=order, offset=offset, limit=limit
+    )
 
 
 @router.get(
@@ -587,6 +610,7 @@ def canvas_replay_port_skipped_members(
     run_id: str,
     node_id: str,
     port_id: str,
+    order: SortOrder = "asc",
     offset: Offset = 0,
     limit: Limit = 50,
 ) -> Page[Member]:
@@ -599,6 +623,7 @@ def canvas_replay_port_skipped_members(
         run_id,
         node_id,
         port_id,
+        order=order,
         offset=offset,
         limit=limit,
         skipped=True,

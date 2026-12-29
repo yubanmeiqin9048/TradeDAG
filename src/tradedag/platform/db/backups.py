@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from pydantic import Field
 
-from tradedag.kernel.types import Form, Problem, Rejected
+from tradedag.kernel.types import Form, Problem, Rejected, SortOrder
 from tradedag.platform.data_dir import DataDirectory
 
 from .cluster import BACKUP_FORMAT, CONFIG_NAME, DATABASE_NAME, Settings, WorkbenchDatabase
@@ -130,7 +130,9 @@ class Backups:
                 copy.rename(self.root / identity)
             return result
 
-    def list(self, offset: int = 0, limit: int = 50) -> tuple[tuple[BackupEntry, ...], int]:
+    def list(
+        self, offset: int = 0, limit: int = 50, *, order: SortOrder = "asc"
+    ) -> tuple[tuple[BackupEntry, ...], int]:
         """
         先分页再读清单；单项错误随条目返回，不读取数据库或计算内容哈希。
 
@@ -138,7 +140,10 @@ class Backups:
         """
         with self.settings.lock:
             try:
-                folders = sorted(path for path in self.root.iterdir() if re.fullmatch(r"[0-9a-f]{32}", path.name))
+                folders = sorted(
+                    (path for path in self.root.iterdir() if re.fullmatch(r"[0-9a-f]{32}", path.name)),
+                    reverse=order == "desc",
+                )
             except FileNotFoundError:
                 return (), 0
             return tuple(self._entry(path) for path in folders[offset : offset + limit]), len(folders)

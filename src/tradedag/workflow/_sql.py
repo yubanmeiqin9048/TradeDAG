@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from tradedag_sdk.types import BEIJING, PositionKey, Problem, Rejected, Security, Subject
 
 from tradedag.kernel.tx import ReadTx, WriteTx
+from tradedag.kernel.types import SortOrder
 from tradedag.platform.db import ChangeRule, SchemaComponent, canonical_json, load_json, read_conn, write_conn
 from tradedag.trading.models import TradingEnvironment
 
@@ -32,6 +33,8 @@ from .models import (
 )
 
 type MemberKind = Literal["delivered", "skipped"]
+
+_SQL_SORT_DIR: dict[SortOrder, Literal["ASC", "DESC"]] = {"asc": "ASC", "desc": "DESC"}
 
 
 @dataclass(frozen=True)
@@ -559,7 +562,14 @@ class WorkflowStore:
         )
 
     def list_skips_page(
-        self, tx: ReadTx, workflow_id: str, entry_id: str, *, offset: int = 0, limit: int = 50
+        self,
+        tx: ReadTx,
+        workflow_id: str,
+        entry_id: str,
+        *,
+        order: SortOrder = "desc",
+        offset: int = 0,
+        limit: int = 50,
     ) -> tuple[tuple[ScheduleSkip, ...], int]:
         conn = read_conn(tx)
         total = int(
@@ -568,9 +578,10 @@ class WorkflowStore:
                 (workflow_id, entry_id),
             ).fetchone()[0]
         )
+        direction = _SQL_SORT_DIR[order]
         rows = conn.execute(
             "SELECT data FROM wf_schedule_checks WHERE workflow=? AND entry=? AND skipped=1 "
-            "ORDER BY scheduled DESC LIMIT ? OFFSET ?",
+            f"ORDER BY scheduled {direction} LIMIT ? OFFSET ?",
             (workflow_id, entry_id, limit, offset),
         )
         return tuple(load_json(ScheduleSkip, row[0]) for row in rows), total
@@ -757,16 +768,18 @@ class WorkflowStore:
         *,
         workflow_id: str | None = None,
         status: str | None = None,
+        order: SortOrder = "desc",
         offset: int = 0,
         limit: int | None = 50,
     ) -> tuple[Run, ...]:
         conn = read_conn(tx)
         where_sql, args = self._runs_where(workflow_id=workflow_id, status=status)
+        direction = _SQL_SORT_DIR[order]
         if limit is None:
-            rows = conn.execute(f"SELECT data FROM wf_runs{where_sql} ORDER BY rowid DESC", args)
+            rows = conn.execute(f"SELECT data FROM wf_runs{where_sql} ORDER BY rowid {direction}", args)
         else:
             rows = conn.execute(
-                f"SELECT data FROM wf_runs{where_sql} ORDER BY rowid DESC LIMIT ? OFFSET ?",
+                f"SELECT data FROM wf_runs{where_sql} ORDER BY rowid {direction} LIMIT ? OFFSET ?",
                 (*args, limit, offset),
             )
         return tuple(load_json(Run, row[0]) for row in rows)
@@ -777,6 +790,7 @@ class WorkflowStore:
         *,
         workflow_id: str | None = None,
         status: str | None = None,
+        order: SortOrder = "desc",
         offset: int = 0,
         limit: int = 50,
     ) -> tuple[tuple[Run, ...], int]:
@@ -784,7 +798,7 @@ class WorkflowStore:
         where_sql, args = self._runs_where(workflow_id=workflow_id, status=status)
         total = int(conn.execute(f"SELECT count(*) FROM wf_runs{where_sql}", args).fetchone()[0])
         return (
-            self.list_runs_slice(tx, workflow_id=workflow_id, status=status, offset=offset, limit=limit),
+            self.list_runs_slice(tx, workflow_id=workflow_id, status=status, order=order, offset=offset, limit=limit),
             total,
         )
 
@@ -1011,6 +1025,7 @@ class WorkflowStore:
         *,
         port_id: str = "",
         kind: MemberKind = "delivered",
+        order: SortOrder = "asc",
         offset: int = 0,
         limit: int = 50,
     ) -> tuple[tuple[Member, ...], int]:
@@ -1021,8 +1036,9 @@ class WorkflowStore:
                 (result_id, port_id, kind),
             ).fetchone()[0]
         )
+        direction = _SQL_SORT_DIR[order]
         rows = conn.execute(
-            "SELECT data FROM wf_members WHERE result=? AND port=? AND kind=? ORDER BY ordinal LIMIT ? OFFSET ?",
+            f"SELECT data FROM wf_members WHERE result=? AND port=? AND kind=? ORDER BY ordinal {direction} LIMIT ? OFFSET ?",
             (result_id, port_id, kind, limit, offset),
         )
         return tuple(load_json(Member, row[0]) for row in rows), total

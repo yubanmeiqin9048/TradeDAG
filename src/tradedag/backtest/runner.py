@@ -67,7 +67,7 @@ from tradedag.formula.models import (
 from tradedag.kernel.calendar import XshgCalendar
 from tradedag.kernel.rules import fill_amount_in_yuan, initial_waiting_reason
 from tradedag.kernel.tx import ReadTx, UnitOfWork, WriteTx
-from tradedag.kernel.types import Page, deadline_after
+from tradedag.kernel.types import Page, SortOrder, deadline_after
 from tradedag.market.historical_cache import HistoricalMarketCache
 from tradedag.market.models import (
     ApproximationUsageTracker,
@@ -326,6 +326,7 @@ class BacktestRunArtifact:
         node_id: str,
         port_id: str,
         *,
+        order: SortOrder = "asc",
         offset: int = 0,
         limit: int = 50,
         skipped: bool = False,
@@ -338,6 +339,7 @@ class BacktestRunArtifact:
             self.get_round(run_id),
             node_id,
             port_id,
+            order=order,
             offset=offset,
             limit=limit,
             skipped=skipped,
@@ -2635,6 +2637,7 @@ def port_members_from_round(
     node_id: str,
     port_id: str,
     *,
+    order: SortOrder = "asc",
     offset: int = 0,
     limit: int = 50,
     skipped: bool = False,
@@ -2657,7 +2660,8 @@ def port_members_from_round(
 
     delivery = trace.port_deliveries.get((node_id, target_port))
     items = (delivery.skipped if skipped else delivery.delivered) if delivery is not None else ()
-    return Page(items[offset : offset + limit], len(items), fetched_at)
+    ordered = items[::-1] if order == "desc" else items
+    return Page(ordered[offset : offset + limit], len(items), fetched_at)
 
 
 def build_member_path(

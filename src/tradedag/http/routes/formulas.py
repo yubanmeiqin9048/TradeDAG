@@ -13,7 +13,7 @@ from tradedag.formula.models import Definition, FormulaSnapshot, Preset, Referen
 from tradedag.formula.service import FormulaService
 from tradedag.formula.validation import validate_definition
 from tradedag.http.forms import BatchTrialItem, BatchTrialRequest, BatchTrialResponse, FormulaValidation
-from tradedag.kernel.types import EntryImpact, Page
+from tradedag.kernel.types import EntryImpact, Page, SortOrder
 from tradedag.market.models import MarketData
 from tradedag.trading.models import Ledger
 from tradedag.workflow.service import WorkflowService
@@ -166,12 +166,18 @@ def archive(service: FormulasDep, formula_id: str) -> Definition:
 
 @router.get("/formulas/{formula_id}/references", operation_id="formula_references")
 def references(
-    service: FormulasDep, clock: ClockDep, formula_id: str, offset: Offset = 0, limit: Limit = 50
+    service: FormulasDep,
+    clock: ClockDep,
+    formula_id: str,
+    order: SortOrder = "asc",
+    offset: Offset = 0,
+    limit: Limit = 50,
 ) -> Page[Reference]:
     """
     分页查询引用了指定公式的工作流修订记录。
     """
-    return _page(clock, service.references(formula_id), offset, limit)
+    items = service.references(formula_id)
+    return _page(clock, items[::-1] if order == "desc" else items, offset, limit)
 
 
 @router.get("/formulas/{formula_id}/impact", operation_id="preview_formula_impact")

@@ -35,7 +35,7 @@ from tradedag.backtest.runner import (
 )
 from tradedag.formula.models import Formulas
 from tradedag.kernel.calendar import XshgCalendar
-from tradedag.kernel.types import Page
+from tradedag.kernel.types import Page, SortOrder
 from tradedag.market.historical_cache import HistoricalMarketCache
 from tradedag.market.point_in_time import PointInTimeSourceBackend
 from tradedag.sources.models import Sources
@@ -419,6 +419,7 @@ class CanvasReplayManager:
         offset: int = 0,
         limit: int = 50,
         *,
+        order: SortOrder = "asc",
         skipped: bool = False,
     ) -> Page[Member]:
         """
@@ -429,6 +430,7 @@ class CanvasReplayManager:
             run_id,
             node_id,
             port_id,
+            order=order,
             offset=offset,
             limit=limit,
             skipped=skipped,

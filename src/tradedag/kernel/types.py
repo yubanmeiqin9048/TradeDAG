@@ -36,6 +36,8 @@ from tradedag_sdk.types import (
     stock_market_for,
 )
 
+type SortOrder = Literal["asc", "desc"]
+
 type ChangeTopic = Literal[
     "plans",
     "orders",
@@ -159,6 +161,7 @@ __all__ = [
     "Security",
     "SecurityIdentity",
     "Side",
+    "SortOrder",
     "Subject",
     "deadline_after",
     "etf_market_for",

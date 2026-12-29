@@ -16,7 +16,7 @@ from tradedag_sdk.types import BEIJING, Clock, PositionKey, Problem, Rejected, S
 
 from tradedag.http.forms import OverviewCounts, WorkbenchOverview
 from tradedag.kernel.errors import capture_untrusted
-from tradedag.kernel.types import Page
+from tradedag.kernel.types import Page, SortOrder
 from tradedag.market.models import MarketData
 from tradedag.trading.analytics.valuation import (
     AttributionSortKey,
@@ -351,6 +351,7 @@ def overview_positions(
     unit_id: str | None = None,
     workflow_id: str | None = None,
     sort: PositionSortKey = "market_value",
+    order: SortOrder = "desc",
     search: str | None = None,
     offset: Offset = 0,
     limit: Limit = 50,
@@ -381,6 +382,7 @@ def overview_positions(
         market_error,
         market.held_days,
         sort=sort,
+        order=order,
         search=search,
         offset=offset,
         limit=limit,
@@ -403,6 +405,7 @@ def overview_buys(
     trading_date: date | None = None,
     status: BuyStatusFilter = "all",
     sort: BuySortKey = "date",
+    order: SortOrder = "desc",
     search: str | None = None,
     offset: Offset = 0,
     limit: Limit = 50,
@@ -438,6 +441,7 @@ def overview_buys(
         market.held_days,
         status=status,
         sort=sort,
+        order=order,
         search=search,
         offset=offset,
         limit=limit,
@@ -459,6 +463,7 @@ def overview_closed_trades(
     workflow_id: str | None = None,
     trading_date: date | None = None,
     sort: ClosedSortKey = "date",
+    order: SortOrder = "desc",
     search: str | None = None,
     offset: Offset = 0,
     limit: Limit = 50,
@@ -485,6 +490,7 @@ def overview_closed_trades(
     items, total = query_overview_closed_trades(
         snapshot,
         sort=sort,
+        order=order,
         search=search,
         offset=offset,
         limit=limit,
@@ -507,6 +513,7 @@ def overview_attributions(
     workflow_id: str | None = None,
     trading_date: date | None = None,
     sort: AttributionSortKey = "total_pnl",
+    order: SortOrder = "desc",
     search: str | None = None,
     offset: Offset = 0,
     limit: Limit = 50,
@@ -538,6 +545,7 @@ def overview_attributions(
         market.held_days,
         dimension=dimension,
         sort=sort,
+        order=order,
         search=search,
         offset=offset,
         limit=limit,

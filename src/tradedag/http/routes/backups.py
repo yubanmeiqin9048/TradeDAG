@@ -9,7 +9,7 @@ from typing import Annotated
 from fastapi import APIRouter, Query
 
 from tradedag.http.core import AdminDep
-from tradedag.kernel.types import Page
+from tradedag.kernel.types import Page, SortOrder
 from tradedag.platform.db import Backup, BackupEntry, Restored, RestoreTarget
 
 router = APIRouter(prefix="/api/workbench", tags=["P08"])
@@ -17,12 +17,15 @@ router = APIRouter(prefix="/api/workbench", tags=["P08"])
 
 @router.get("/backups", operation_id="list_backups")
 def list_backups(
-    admin: AdminDep, offset: Annotated[int, Query(ge=0)] = 0, limit: Annotated[int, Query(ge=1)] = 50
+    admin: AdminDep,
+    order: SortOrder = "asc",
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1)] = 50,
 ) -> Page[BackupEntry]:
     """
     分页列出当前工作台已保存的本地备份条目。
     """
-    rows, total = admin.backups.list(offset, limit)
+    rows, total = admin.backups.list(offset, limit, order=order)
     return Page(rows, total, admin.clock.now())
 
 

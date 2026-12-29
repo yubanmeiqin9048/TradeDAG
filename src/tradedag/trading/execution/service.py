@@ -26,11 +26,13 @@ from tradedag.kernel.rules import (
     tracks_stable_orders,
 )
 from tradedag.kernel.tx import ReadTx, UnitOfWork, WriteTx
+from tradedag.kernel.types import SortOrder
 from tradedag.market.models import MarketData, MarketDemand, MarketUpdate
 from tradedag.platform.logging import logger
 from tradedag.trading.execution._sql import (
     DATABASE_ERRORS,
     ExecutionStore,
+    FillSortKey,
     PlanStatus,
     ReconciliationStatus,
     SendState,
@@ -611,6 +613,7 @@ class WorkbenchExecution(Planner):
         send_state: SendState | None = None,
         environment: TradingEnvironment | None = None,
         open_only: bool = False,
+        order: SortOrder = "asc",
         offset: int = 0,
         limit: int = 50,
     ) -> tuple[tuple[Order, ...], int]:
@@ -626,6 +629,7 @@ class WorkbenchExecution(Planner):
             send_state=send_state,
             environment=environment,
             open_only=open_only,
+            order=order,
             offset=offset,
             limit=limit,
         )
@@ -725,11 +729,13 @@ class WorkbenchExecution(Planner):
         unit_id: str | None = None,
         order_id: str | None = None,
         cycle_id: str | None = None,
+        sort: FillSortKey = "time",
+        order: SortOrder = "desc",
         offset: int = 0,
         limit: int = 50,
     ) -> tuple[tuple[FillRecord, ...], int]:
         """
-        在调用方只读事务快照内按入账倒序分页组装全局成交视图，仅按当前页读取费用与撮合时间。
+        在调用方只读事务快照内分页组装全局成交视图，仅按当前页读取费用与撮合时间。
         """
         rows, total = self.store.list_fill_records_page(
             tx,
@@ -737,6 +743,8 @@ class WorkbenchExecution(Planner):
             unit_id=unit_id,
             order_id=order_id,
             cycle_id=cycle_id,
+            sort=sort,
+            order=order,
             offset=offset,
             limit=limit,
         )

@@ -26,7 +26,7 @@ from tradedag.http.forms import (
     SaveGraph,
     Trigger,
 )
-from tradedag.kernel.types import EntryImpact, Page
+from tradedag.kernel.types import EntryImpact, Page, SortOrder
 from tradedag.workflow.environments.dry_run import DryRunEventInput
 from tradedag.workflow.fields import collect_available_fields, field_catalog_payload, node_types_catalog
 from tradedag.workflow.models import (
@@ -260,12 +260,17 @@ def list_entries(service: WorkflowsDep, workflow_id: str, offset: Offset = 0, li
 
 @router.get("/workflows/{workflow_id}/entries/{entry_id}/skips", operation_id="list_entry_skips")
 def list_entry_skips(
-    service: WorkflowsDep, workflow_id: str, entry_id: str, offset: Offset = 0, limit: Limit = 50
+    service: WorkflowsDep,
+    workflow_id: str,
+    entry_id: str,
+    order: SortOrder = "desc",
+    offset: Offset = 0,
+    limit: Limit = 50,
 ) -> Page[ScheduleSkip]:
     """
     分页查询指定触发入口的历史调度跳过记录。
     """
-    return service.list_skips(workflow_id, entry_id, offset, limit)
+    return service.list_skips(workflow_id, entry_id, offset, limit, order=order)
 
 
 @router.post("/workflows/{workflow_id}/dry-run", operation_id="dry_run_workflow")
@@ -395,11 +400,17 @@ def trigger_run(service: WorkflowsDep, workflow_id: str, entry_id: str, body: Tr
 
 
 @router.get("/workflows/{workflow_id}/runs", operation_id="list_runs")
-def list_runs(service: WorkflowsDep, workflow_id: str, offset: Offset = 0, limit: Limit = 50) -> Page[Run]:
+def list_runs(
+    service: WorkflowsDep,
+    workflow_id: str,
+    order: SortOrder = "desc",
+    offset: Offset = 0,
+    limit: Limit = 50,
+) -> Page[Run]:
     """
     分页查询指定工作流的历史运行轮次。
     """
-    return service.list_runs(workflow_id, offset, limit)
+    return service.list_runs(workflow_id, offset, limit, order=order)
 
 
 @router.get("/runs", operation_id="list_all_runs")
@@ -485,22 +496,34 @@ def port_result(service: WorkflowsDep, run_id: str, node_id: str, port_id: str) 
 
 @router.get("/runs/{run_id}/nodes/{node_id}/ports/{port_id}/members", operation_id="port_members")
 def port_members(
-    service: WorkflowsDep, run_id: str, node_id: str, port_id: str, offset: Offset = 0, limit: Limit = 50
+    service: WorkflowsDep,
+    run_id: str,
+    node_id: str,
+    port_id: str,
+    order: SortOrder = "asc",
+    offset: Offset = 0,
+    limit: Limit = 50,
 ) -> Page[Member]:
     """
     分页查询指定节点输出端口交付的有效成员列表。
     """
-    return service.port_members(run_id, node_id, port_id, offset, limit)
+    return service.port_members(run_id, node_id, port_id, offset, limit, order=order)
 
 
 @router.get("/runs/{run_id}/nodes/{node_id}/ports/{port_id}/skipped-members", operation_id="port_skipped_members")
 def port_skipped_members(
-    service: WorkflowsDep, run_id: str, node_id: str, port_id: str, offset: Offset = 0, limit: Limit = 50
+    service: WorkflowsDep,
+    run_id: str,
+    node_id: str,
+    port_id: str,
+    order: SortOrder = "asc",
+    offset: Offset = 0,
+    limit: Limit = 50,
 ) -> Page[Member]:
     """
     分页查询指定节点输出端口不可计算的跳过成员列表。
     """
-    return service.port_members(run_id, node_id, port_id, offset, limit, skipped=True)
+    return service.port_members(run_id, node_id, port_id, offset, limit, order=order, skipped=True)
 
 
 __all__ = ["field_catalog", "node_types", "router"]

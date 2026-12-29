@@ -14,6 +14,7 @@ from tradedag_sdk.types import BEIJING, Clock, Problem, Rejected, Security, Side
 
 from tradedag.formula.models import Dependencies, Formulas, FormulaSnapshot, Reference
 from tradedag.kernel import EntryImpact, Page, ReadTx, UnitOfWork, UntrustedBoundary, WriteTx, deadline_after
+from tradedag.kernel.types import SortOrder
 from tradedag.market import MarketData
 from tradedag.platform.logging import logger
 from tradedag.sources import Sources
@@ -652,13 +653,21 @@ class WorkflowService:
                 )
             return Page(tuple(entries), total, now)
 
-    def list_skips(self, wid: str, eid: str, offset: int, limit: int) -> Page[ScheduleSkip]:
+    def list_skips(
+        self,
+        wid: str,
+        eid: str,
+        offset: int,
+        limit: int,
+        *,
+        order: SortOrder = "desc",
+    ) -> Page[ScheduleSkip]:
         """
-        分页查询该稳定入口的实际跳过记录，最新的在前。
+        分页查询该稳定入口的实际跳过记录，默认最新的在前。
         """
         with self.uow.read() as tx:
             self._require_workflow(tx, wid)
-            items, total = self._store.list_skips_page(tx, wid, eid, offset=offset, limit=limit)
+            items, total = self._store.list_skips_page(tx, wid, eid, order=order, offset=offset, limit=limit)
             return Page(items, total, self.clock.now())
 
     def list_entry_events(
@@ -1909,13 +1918,20 @@ class WorkflowService:
             items, total = self._store.list_workflow_summaries(tx, offset=offset, limit=limit)
             return Page(items, total, self.clock.now())
 
-    def list_runs(self, wid: str, offset: int = 0, limit: int = 50) -> Page[Run]:
+    def list_runs(
+        self,
+        wid: str,
+        offset: int = 0,
+        limit: int = 50,
+        *,
+        order: SortOrder = "desc",
+    ) -> Page[Run]:
         """
-        列出指定图的历史，最近接纳的轮次在前。
+        列出指定图的历史，默认最近接纳的轮次在前。
         """
         with self.uow.read() as tx:
             self._require_workflow(tx, wid)
-            items, total = self._store.list_runs_page(tx, workflow_id=wid, offset=offset, limit=limit)
+            items, total = self._store.list_runs_page(tx, workflow_id=wid, order=order, offset=offset, limit=limit)
             return Page(items, total, self.clock.now())
 
     def list_all_runs(self, status: str | None = None, offset: int = 0, limit: int = 50) -> Page[Run]:
@@ -1963,6 +1979,7 @@ class WorkflowService:
         offset: int = 0,
         limit: int = 50,
         *,
+        order: SortOrder = "asc",
         skipped: bool = False,
     ) -> Page[Member]:
         """
@@ -1973,6 +1990,7 @@ class WorkflowService:
         :param port_id: 输出端口稳定身份。
         :param offset: 页内偏移条数。
         :param limit: 返回条数上限。
+        :param order: 按成员写入顺序升序或降序排列。
         :param skipped: 为 True 时读取该出口随带保留的不可计算成员。
         :return: 成员分页。
         :raises Rejected: 轮次或指定出口结果不存在时抛出 `not_found`。
@@ -1994,6 +2012,7 @@ class WorkflowService:
                 result_id,
                 port_id=target_port,
                 kind="skipped" if skipped else "delivered",
+                order=order,
                 offset=offset,
                 limit=limit,
             )

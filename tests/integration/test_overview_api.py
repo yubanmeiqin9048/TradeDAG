@@ -550,13 +550,15 @@ def test_overview_phase1_phase2_analytics_attributions_funnel_and_pagination(tmp
         assert buys_p2["total"] == 2 and len(buys_p2["items"]) == 1
         assert buys_p1["items"][0]["fill_id"] != buys_p2["items"][0]["fill_id"]
 
-        closed_best = s.call("GET", "overview/closed-trades?sort=best&offset=0&limit=1")
-        closed_worst = s.call("GET", "overview/closed-trades?sort=worst&offset=0&limit=1")
+        closed_best = s.call("GET", "overview/closed-trades?sort=realized_pnl&order=desc&offset=0&limit=1")
+        closed_worst = s.call("GET", "overview/closed-trades?sort=realized_pnl&order=asc&offset=0&limit=1")
         assert closed_best["total"] == 2
         assert _d(closed_best["items"][0]["realized_pnl"]) == win_pnl
         assert closed_best["items"][0]["buy_workflow_id"] == w_buy
         assert closed_best["items"][0]["sell_workflow_id"] == w_sell_win
         assert _d(closed_worst["items"][0]["realized_pnl"]) == _d(summary["worst_trade_pnl"])
+        assert s.http.get("overview/closed-trades?sort=best").status_code == 422
+        assert s.http.get("overview/closed-trades?sort=worst").status_code == 422
 
         closed_search = s.call("GET", "overview/closed-trades?search=600001")
         assert closed_search["total"] == 1

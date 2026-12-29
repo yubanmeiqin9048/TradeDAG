@@ -32,7 +32,7 @@ from tradedag.backtest.models import (
     ReplayTriggerKind,
     UnsettledHoldingWarning,
 )
-from tradedag.kernel.types import Page
+from tradedag.kernel.types import Page, SortOrder
 from tradedag.platform.db import BACKTEST_DATABASE_NAME, canonical_json, load_json
 from tradedag.trading.models import BookedFill, FillRecord, Plan
 from tradedag.watchlist.models import WatchlistDiff
@@ -41,6 +41,25 @@ from tradedag.workflow.models import Member, NodeResult, Run, TracePlanningSkip
 _BACKTEST_SCHEMA_VERSION = 2
 _BUSY_TIMEOUT_MS = 5000
 _PCT_QUANT = Decimal("0.01")
+
+type BacktestReportSortKey = Literal[
+    "created_at",
+    "start_date",
+    "total_return",
+    "cagr",
+    "max_drawdown",
+    "sharpe_ratio",
+    "ending_equity",
+]
+
+_SQL_SORT_DIR: dict[SortOrder, Literal["ASC", "DESC"]] = {"asc": "ASC", "desc": "DESC"}
+_BACKTEST_NUMERIC_SORT_COLS: dict[str, str] = {
+    "total_return": "total_return",
+    "cagr": "cagr",
+    "max_drawdown": "max_drawdown",
+    "sharpe_ratio": "sharpe_ratio",
+    "ending_equity": "ending_equity",
+}
 
 _SCHEMA_DDL: tuple[str, ...] = (
     """
@@ -940,6 +959,8 @@ class BacktestStore:
         statuses: Sequence[BacktestTaskStatus] | None = None,
         workflow_id: str | None = None,
         query: str | None = None,
+        sort: BacktestReportSortKey = "created_at",
+        order: SortOrder = "desc",
         offset: int = 0,
         limit: int = 50,
         refreshed_at: datetime,
@@ -958,6 +979,18 @@ class BacktestStore:
             clauses.append("search_text LIKE ?")
             params.append(f"%{query.strip().lower()}%")
 
+        direction = _SQL_SORT_DIR[order]
+        if sort == "created_at":
+            order_sql = f"created_at {direction}, report_id {direction}"
+        elif sort == "start_date":
+            order_sql = f"start_date {direction}, created_at {direction}, report_id {direction}"
+        else:
+            col = _BACKTEST_NUMERIC_SORT_COLS[sort]
+            order_sql = (
+                f"CASE WHEN {col} IS NULL THEN 1 ELSE 0 END ASC, "
+                f"CAST({col} AS REAL) {direction}, created_at DESC, report_id DESC"
+            )
+
         where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         with self._lock:
             conn = self._require_conn()
@@ -970,7 +1003,7 @@ class BacktestStore:
                 SELECT {self._SUMMARY_COLS}
                 FROM backtest_reports
                 {where_sql}
-                ORDER BY created_at DESC, report_id DESC
+                ORDER BY {order_sql}
                 LIMIT ? OFFSET ?
                 """,
                 (*params, limit, offset),
@@ -1135,6 +1168,7 @@ class BacktestStore:
         unit_id: str | None = None,
         trading_date: date | None = None,
         side: Side | None = None,
+        order: SortOrder = "asc",
         offset: int = 0,
         limit: int = 50,
         refreshed_at: datetime,
@@ -1146,6 +1180,7 @@ class BacktestStore:
             unit_id=unit_id,
             trading_date=trading_date,
             side=side,
+            order=order,
             offset=offset,
             limit=limit,
             refreshed_at=refreshed_at,
@@ -1158,6 +1193,7 @@ class BacktestStore:
         unit_id: str | None = None,
         trading_date: date | None = None,
         side: Side | None = None,
+        order: SortOrder = "asc",
         offset: int = 0,
         limit: int = 50,
         refreshed_at: datetime,
@@ -1169,6 +1205,7 @@ class BacktestStore:
             unit_id=unit_id,
             trading_date=trading_date,
             side=side,
+            order=order,
             offset=offset,
             limit=limit,
             refreshed_at=refreshed_at,
@@ -1180,6 +1217,7 @@ class BacktestStore:
         *,
         unit_id: str | None = None,
         trading_date: date | None = None,
+        order: SortOrder = "asc",
         offset: int = 0,
         limit: int = 50,
         refreshed_at: datetime,
@@ -1191,6 +1229,7 @@ class BacktestStore:
             unit_id=unit_id,
             trading_date=trading_date,
             side=None,
+            order=order,
             offset=offset,
             limit=limit,
             refreshed_at=refreshed_at,
@@ -1202,6 +1241,7 @@ class BacktestStore:
         *,
         unit_id: str | None = None,
         trading_date: date | None = None,
+        order: SortOrder = "asc",
         offset: int = 0,
         limit: int = 50,
         refreshed_at: datetime,
@@ -1213,6 +1253,7 @@ class BacktestStore:
             unit_id=unit_id,
             trading_date=trading_date,
             side=None,
+            order=order,
             offset=offset,
             limit=limit,
             refreshed_at=refreshed_at,
@@ -1224,6 +1265,7 @@ class BacktestStore:
         *,
         unit_id: str | None = None,
         trading_date: date | None = None,
+        order: SortOrder = "asc",
         offset: int = 0,
         limit: int = 50,
         refreshed_at: datetime,
@@ -1235,6 +1277,7 @@ class BacktestStore:
             unit_id=unit_id,
             trading_date=trading_date,
             side=None,
+            order=order,
             offset=offset,
             limit=limit,
             refreshed_at=refreshed_at,
@@ -1255,6 +1298,7 @@ class BacktestStore:
         unit_id: str | None,
         trading_date: date | None,
         side: Side | None,
+        order: SortOrder,
         offset: int,
         limit: int,
         refreshed_at: datetime,
@@ -1271,6 +1315,7 @@ class BacktestStore:
             clauses.append("side = ?")
             params.append(side)
         where_sql = " AND ".join(clauses)
+        direction = _SQL_SORT_DIR[order]
         with self._lock:
             conn = self._require_conn()
             (total,) = conn.execute(
@@ -1278,7 +1323,7 @@ class BacktestStore:
                 params,
             ).fetchone()
             rows = conn.execute(
-                f"SELECT data_json FROM {table} WHERE {where_sql} ORDER BY seq ASC LIMIT ? OFFSET ?",
+                f"SELECT data_json FROM {table} WHERE {where_sql} ORDER BY seq {direction} LIMIT ? OFFSET ?",
                 (*params, limit, offset),
             ).fetchall()
             items = tuple(load_json(model, str(r[0])) for r in rows)
@@ -1292,6 +1337,7 @@ class BacktestStore:
         workflow_id: str | None = None,
         entry_id: str | None = None,
         has_trade_action: bool | None = None,
+        order: SortOrder = "asc",
         offset: int = 0,
         limit: int = 50,
         refreshed_at: datetime,
@@ -1311,6 +1357,7 @@ class BacktestStore:
             clauses.append("has_trade_action = ?")
             params.append(1 if has_trade_action else 0)
         where_sql = " AND ".join(clauses)
+        direction = _SQL_SORT_DIR[order]
         with self._lock:
             conn = self._require_conn()
             (total,) = conn.execute(
@@ -1318,7 +1365,7 @@ class BacktestStore:
                 params,
             ).fetchone()
             rows = conn.execute(
-                f"SELECT summary_json FROM backtest_rounds WHERE {where_sql} ORDER BY sequence ASC LIMIT ? OFFSET ?",
+                f"SELECT summary_json FROM backtest_rounds WHERE {where_sql} ORDER BY sequence {direction} LIMIT ? OFFSET ?",
                 (*params, limit, offset),
             ).fetchall()
             items = tuple(load_json(BacktestRoundSummary, str(r[0])) for r in rows)
