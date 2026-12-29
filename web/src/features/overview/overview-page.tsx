@@ -59,7 +59,7 @@ import { RefreshButton } from "@/shared/ui/refresh-button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select";
 import { Skeleton } from "@/shared/ui/skeleton";
 import { StatusDot } from "@/shared/ui/status-dot";
-import { DataTable, DataTableBody, DataTableHead, DataTableHeader, nextSortState, SortableHead, SortOrderToggle, type SortOrder } from "@/shared/ui/table";
+import { DataTable, DataTableBody, DataTableHead, DataTableHeader, nextSortState, SortableHead, type SortOrder } from "@/shared/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/shared/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/shared/ui/toggle-group";
 import { Tip } from "@/shared/ui/tooltip";
@@ -1096,30 +1096,27 @@ export function OverviewPage() {
               )}
 
               {detailTab === "positions" && (
-                <>
-                  <ToggleGroup
-                    value={[posSort]}
-                    onValueChange={(next) => {
-                      const picked = next[0] as PositionSortKey | undefined;
-                      if (picked) setPosSort(picked);
-                    }}
-                    aria-label="持仓排序"
-                  >
-                    <ToggleGroupItem value="market_value" className="h-6 px-2 text-2xs">
-                      按市值
-                    </ToggleGroupItem>
-                    <ToggleGroupItem value="unrealized_pnl" className="h-6 px-2 text-2xs">
-                      按浮盈额
-                    </ToggleGroupItem>
-                    <ToggleGroupItem value="unrealized_pct" className="h-6 px-2 text-2xs">
-                      按浮盈率
-                    </ToggleGroupItem>
-                    <ToggleGroupItem value="today_pnl" className="h-6 px-2 text-2xs">
-                      按今日
-                    </ToggleGroupItem>
-                  </ToggleGroup>
-                  <SortOrderToggle size="xs" order={posOrder} onChange={setPosOrder} />
-                </>
+                <ToggleGroup
+                  value={[posSort]}
+                  onValueChange={(next) => {
+                    const picked = next[0] as PositionSortKey | undefined;
+                    if (picked) setPosSort(picked);
+                  }}
+                  aria-label="持仓排序"
+                >
+                  <ToggleGroupItem value="market_value" className="h-6 px-2 text-2xs">
+                    按市值
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="unrealized_pnl" className="h-6 px-2 text-2xs">
+                    按浮盈额
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="unrealized_pct" className="h-6 px-2 text-2xs">
+                    按浮盈率
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="today_pnl" className="h-6 px-2 text-2xs">
+                    按今日
+                  </ToggleGroupItem>
+                </ToggleGroup>
               )}
 
               {detailTab === "buys" && (
@@ -1160,59 +1157,52 @@ export function OverviewPage() {
                       按收益率
                     </ToggleGroupItem>
                   </ToggleGroup>
-                  <SortOrderToggle size="xs" order={buyOrder} onChange={setBuyOrder} />
                 </>
               )}
 
               {detailTab === "closed" && (
-                <>
-                  <ToggleGroup
-                    value={[closedSort]}
-                    onValueChange={(next) => {
-                      const picked = next[0] as ClosedSortKey | undefined;
-                      if (picked) setClosedSort(picked);
-                    }}
-                    aria-label="平仓收益排序"
-                  >
-                    <ToggleGroupItem value="date" className="h-6 px-2 text-2xs">
-                      按卖出日
-                    </ToggleGroupItem>
-                    <ToggleGroupItem value="realized_pnl" className="h-6 px-2 text-2xs">
-                      按盈亏额
-                    </ToggleGroupItem>
-                    <ToggleGroupItem value="return_pct" className="h-6 px-2 text-2xs">
-                      按收益率
-                    </ToggleGroupItem>
-                  </ToggleGroup>
-                  <SortOrderToggle size="xs" order={closedOrder} onChange={setClosedOrder} />
-                </>
+                <ToggleGroup
+                  value={[closedSort]}
+                  onValueChange={(next) => {
+                    const picked = next[0] as ClosedSortKey | undefined;
+                    if (picked) setClosedSort(picked);
+                  }}
+                  aria-label="平仓收益排序"
+                >
+                  <ToggleGroupItem value="date" className="h-6 px-2 text-2xs">
+                    按卖出日
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="realized_pnl" className="h-6 px-2 text-2xs">
+                    按盈亏额
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="return_pct" className="h-6 px-2 text-2xs">
+                    按收益率
+                  </ToggleGroupItem>
+                </ToggleGroup>
               )}
 
               {detailTab === "attribution" && (
-                <>
-                  <ToggleGroup
-                    value={[attrSort]}
-                    onValueChange={(next) => {
-                      const picked = next[0] as AttributionSortKey | undefined;
-                      if (picked) setAttrSort(picked);
-                    }}
-                    aria-label="归因排序"
-                  >
-                    <ToggleGroupItem value="total_pnl" className="h-6 px-2 text-2xs">
-                      按总收益
-                    </ToggleGroupItem>
-                    <ToggleGroupItem value="realized_pnl" className="h-6 px-2 text-2xs">
-                      按已实现
-                    </ToggleGroupItem>
-                    <ToggleGroupItem value="win_rate" className="h-6 px-2 text-2xs">
-                      按胜率
-                    </ToggleGroupItem>
-                    <ToggleGroupItem value="trade_count" className="h-6 px-2 text-2xs">
-                      按笔数
-                    </ToggleGroupItem>
-                  </ToggleGroup>
-                  <SortOrderToggle size="xs" order={attrOrder} onChange={setAttrOrder} />
-                </>
+                <ToggleGroup
+                  value={[attrSort]}
+                  onValueChange={(next) => {
+                    const picked = next[0] as AttributionSortKey | undefined;
+                    if (picked) setAttrSort(picked);
+                  }}
+                  aria-label="归因排序"
+                >
+                  <ToggleGroupItem value="total_pnl" className="h-6 px-2 text-2xs">
+                    按总收益
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="realized_pnl" className="h-6 px-2 text-2xs">
+                    按已实现
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="win_rate" className="h-6 px-2 text-2xs">
+                    按胜率
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="trade_count" className="h-6 px-2 text-2xs">
+                    按笔数
+                  </ToggleGroupItem>
+                </ToggleGroup>
               )}
 
               {detailTab !== "funnel" && detailItems.length > 0 && (
