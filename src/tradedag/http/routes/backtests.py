@@ -126,17 +126,17 @@ def create_backtest(
 @router.get("/backtests", operation_id="list_backtests")
 def list_backtests(
     service: BacktestsDep,
-    status: BacktestTaskStatus | None = None,
+    status: Annotated[list[BacktestTaskStatus] | None, Query()] = None,
     workflow_id: str | None = None,
     query: str | None = None,
     offset: Offset = 0,
     limit: Limit = 50,
 ) -> Page[BacktestReportSummary]:
     """
-    分页列出历史回测任务与持久化报告摘要。
+    分页列出历史回测任务与持久化报告摘要，支持多状态筛选（重复传 `status` 查询参数）。
     """
     return service.list_reports(
-        status=status,
+        statuses=status,
         workflow_id=workflow_id,
         query=query,
         offset=offset,

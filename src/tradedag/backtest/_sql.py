@@ -937,7 +937,7 @@ class BacktestStore:
     def list_summaries(
         self,
         *,
-        status: BacktestTaskStatus | None = None,
+        statuses: Sequence[BacktestTaskStatus] | None = None,
         workflow_id: str | None = None,
         query: str | None = None,
         offset: int = 0,
@@ -946,9 +946,11 @@ class BacktestStore:
     ) -> Page[BacktestReportSummary]:
         clauses: list[str] = []
         params: list[object] = []
-        if status is not None:
-            clauses.append("status = ?")
-            params.append(status)
+        if statuses:
+            unique_statuses = tuple(dict.fromkeys(statuses))
+            placeholders = ",".join("?" for _ in unique_statuses)
+            clauses.append(f"status IN ({placeholders})")
+            params.extend(unique_statuses)
         if workflow_id is not None and workflow_id.strip():
             clauses.append("workflow_ids_json LIKE ?")
             params.append(f'%"{workflow_id.strip()}"%')

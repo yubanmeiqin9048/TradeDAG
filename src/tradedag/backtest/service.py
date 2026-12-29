@@ -927,7 +927,7 @@ class BacktestService:
     def list_reports(
         self,
         *,
-        status: BacktestTaskStatus | None = None,
+        statuses: Sequence[BacktestTaskStatus] | None = None,
         workflow_id: str | None = None,
         query: str | None = None,
         offset: int = 0,
@@ -937,7 +937,7 @@ class BacktestService:
         分页查询运行中与历史回测报告摘要列表。
         """
         return self._store.list_summaries(
-            status=status,
+            statuses=statuses,
             workflow_id=workflow_id,
             query=query,
             offset=offset,

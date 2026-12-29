@@ -2252,3 +2252,115 @@ def test_backtest_diagnostics_aggregation_and_legacy_assumptions_json_compat(tmp
         assert listed["rep-legacy"].incomputable_node_count == 0
     finally:
         store.close()
+
+
+def test_list_backtests_multi_status_filter_and_pagination(tmp_path: Path) -> None:
+    from fastapi import FastAPI
+
+    from tradedag.backtest.models import (
+        BacktestApproximations,
+        BacktestMatchingConfig,
+        BacktestTaskStatus,
+        LockedBacktestConfig,
+        LockedBacktestWorkflowMeta,
+    )
+
+    harness = BacktestHarness(tmp_path / "wb_multi_status")
+    locked_cfg = LockedBacktestConfig(
+        workflows=(LockedBacktestWorkflowMeta("wf-status", "状态筛选图", "rev-1", "revision"),),
+        formula_snapshots=(),
+        units=(),
+        manual_schedules={},
+        matching=BacktestMatchingConfig(),
+        approximations=BacktestApproximations(),
+        benchmark_security=BENCH_HS300,
+        retain_all_node_traces=False,
+    )
+    entries: tuple[tuple[str, BacktestTaskStatus, int], ...] = (
+        ("bt-c1", "completed", 1),
+        ("bt-r1", "running", 2),
+        ("bt-q1", "queued", 3),
+        ("bt-f1", "failed", 4),
+        ("bt-c2", "completed", 5),
+        ("bt-i1", "interrupted", 6),
+        ("bt-r2", "running", 7),
+        ("bt-x1", "cancelled", 8),
+    )
+
+    with harness.open() as (http, _):
+        assert isinstance(http.app, FastAPI)
+        service = http.app.state.backtests
+        store = service._store
+        base_time = datetime(2026, 4, 10, 9, 0, tzinfo=BEIJING)
+        for report_id, task_status, minute in entries:
+            store.create_task(
+                report_id=report_id,
+                name=f"报告-{report_id}",
+                notes="",
+                origin="formal",
+                status=task_status,
+                created_at=base_time + timedelta(minutes=minute),
+                start_date=D1,
+                end_date=D1,
+                total_days=1,
+                initial_capital=Decimal("100000.00"),
+                locked_config=locked_cfg,
+                locked_workflows=(),
+            )
+
+        all_resp = http.get("/api/workbench/backtests")
+        assert all_resp.status_code == 200, all_resp.text
+        all_body = all_resp.json()
+        assert all_body["total"] == 8
+        assert [item["report_id"] for item in all_body["items"]] == [
+            "bt-x1",
+            "bt-r2",
+            "bt-i1",
+            "bt-c2",
+            "bt-f1",
+            "bt-q1",
+            "bt-r1",
+            "bt-c1",
+        ]
+
+        empty_service_page = service.list_reports(statuses=())
+        assert empty_service_page.total == 8
+        assert store.list_summaries(statuses=(), refreshed_at=base_time).total == 8
+
+        single_resp = http.get("/api/workbench/backtests", params={"status": "completed"})
+        assert single_resp.status_code == 200, single_resp.text
+        assert single_resp.json()["total"] == 2
+        assert [item["report_id"] for item in single_resp.json()["items"]] == ["bt-c2", "bt-c1"]
+
+        active_resp = http.get("/api/workbench/backtests", params=[("status", "running"), ("status", "queued")])
+        assert active_resp.status_code == 200, active_resp.text
+        assert active_resp.json()["total"] == 3
+        assert [item["report_id"] for item in active_resp.json()["items"]] == ["bt-r2", "bt-q1", "bt-r1"]
+
+        err_resp = http.get("/api/workbench/backtests", params=[("status", "failed"), ("status", "interrupted")])
+        assert err_resp.status_code == 200, err_resp.text
+        assert err_resp.json()["total"] == 2
+        assert [item["report_id"] for item in err_resp.json()["items"]] == ["bt-i1", "bt-f1"]
+
+        dup_resp = http.get(
+            "/api/workbench/backtests",
+            params=[("status", "running"), ("status", "running"), ("status", "queued")],
+        )
+        assert dup_resp.status_code == 200, dup_resp.text
+        assert dup_resp.json()["total"] == 3
+        assert [item["report_id"] for item in dup_resp.json()["items"]] == ["bt-r2", "bt-q1", "bt-r1"]
+
+        direct_store_page = store.list_summaries(statuses=("failed", "interrupted", "failed"), refreshed_at=base_time)
+        assert direct_store_page.total == 2
+        assert [item.report_id for item in direct_store_page.items] == ["bt-i1", "bt-f1"]
+
+        page_params = [("status", "completed"), ("status", "running"), ("status", "queued")]
+        p1 = http.get("/api/workbench/backtests", params=[*page_params, ("offset", "0"), ("limit", "2")]).json()
+        p2 = http.get("/api/workbench/backtests", params=[*page_params, ("offset", "2"), ("limit", "2")]).json()
+        p3 = http.get("/api/workbench/backtests", params=[*page_params, ("offset", "4"), ("limit", "2")]).json()
+        assert p1["total"] == 5
+        assert p2["total"] == 5
+        assert p3["total"] == 5
+        assert [item["report_id"] for item in p1["items"]] == ["bt-r2", "bt-c2"]
+        assert [item["report_id"] for item in p2["items"]] == ["bt-q1", "bt-r1"]
+        assert [item["report_id"] for item in p3["items"]] == ["bt-c1"]
