@@ -32,7 +32,7 @@ from .language import (
     current_quote_fields,
 )
 from .models import FormulaInputs, FormulaSnapshot, FormulaUse, Parameter
-from .rolling import Cell, longcross, rolling
+from .rolling import Cell, expanding_rank, longcross, rolling
 from .validation import INLINE_FORMULA_ID, Selection, select
 
 BINARY: dict[str, Callable[[float, float], float]] = {
@@ -53,6 +53,7 @@ BINARY: dict[str, Callable[[float, float], float]] = {
 }
 
 _ROLLING_OPS = frozenset({"MA", "COUNT", "HHV", "LLV", "STD"})
+_RANK_OPS = frozenset({"HOD", "LOD"})
 _MEMBER_FAILURE_CODES = frozenset({"missing_input", "expired", "history_short", "warmup_short"})
 _HISTORY_VOLUME_FIELD = "volume_shares"
 _CROSS_OP = "CROSS"
@@ -154,6 +155,9 @@ def _compute(node: Expr, args: list[Sequence[Cell]], width: int, where: Problem,
     first = args[0]
     if op in _ROLLING_OPS or (op == "SUM" and node.args[1].value is not None and node.args[1].value > 0):
         return rolling(op, first, int(node.args[1].value or 0), where)
+    if op in _RANK_OPS:
+        period = int(node.args[1].value or 0)
+        return rolling(op, first, period, where) if period > 0 else expanding_rank(op, first, where)
     if op == "LONGCROSS":
         return longcross(first, args[1], int(node.args[2].value or 0), where)
     if op == "COALESCE":

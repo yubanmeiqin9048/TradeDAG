@@ -701,6 +701,14 @@ def test_new_conditions_preserve_missing_input(text: str) -> None:
         "LONGCROSS(C,O,0)",
         "LONGCROSS(C,O,1.5)",
         "LONGCROSS(C,O,C)",
+        "HOD(C)",
+        "HOD(C,-1)",
+        "HOD(C,1.5)",
+        "HOD(DYNAINFO(7),5)",
+        "LOD(C)",
+        "LOD(C,-1)",
+        "LOD(C,1.5)",
+        "LOD(DYNAINFO(7),5)",
     ],
 )
 def test_new_functions_validate_arity_and_longcross_period(text: str) -> None:
@@ -836,3 +844,41 @@ def test_dependencies_reports_constant_outputs_per_selected_output() -> None:
     deps = dependencies(select(definition, use))
     assert deps.constant_only is False
     assert deps.constant_outputs == ("B", "D")
+
+
+def test_hod_and_lod_rank_values_support_zero_period_and_nesting() -> None:
+    hod_snap, inputs = expression("结果:HOD(C,4);", count=4)
+    lod_snap, _ = expression("结果:LOD(C,4);", count=4)
+    assert inputs.history
+    bars = tuple(
+        replace(bar, close=Decimal(price)) for bar, price in zip(inputs.history.bars, [10, 20, 20, 30], strict=True)
+    )
+    assert evaluate(hod_snap, replace(inputs, history=replace(inputs.history, bars=bars)))["结果"] == 1.0
+    assert evaluate(lod_snap, replace(inputs, history=replace(inputs.history, bars=bars)))["结果"] == 4.0
+
+    tied_bars = tuple(
+        replace(bar, close=Decimal(price)) for bar, price in zip(inputs.history.bars, [30, 20, 10, 20], strict=True)
+    )
+    assert evaluate(hod_snap, replace(inputs, history=replace(inputs.history, bars=tied_bars)))["结果"] == 3.0
+    assert evaluate(lod_snap, replace(inputs, history=replace(inputs.history, bars=tied_bars)))["结果"] == 3.0
+
+    zero_snap, zero_inputs = expression("结果:LOD(MA(C,2),0);", count=4)
+    assert zero_inputs.history
+    assert dependencies(select(zero_snap.definition, zero_snap.use)).minimum_bars == 4
+    zero_bars = tuple(
+        replace(bar, close=Decimal(price))
+        for bar, price in zip(zero_inputs.history.bars, [10, 30, 10, 20], strict=True)
+    )
+    assert (
+        evaluate(zero_snap, replace(zero_inputs, history=replace(zero_inputs.history, bars=zero_bars)))["结果"] == 1.0
+    )
+
+    nested, nested_inputs = expression("内层:=LOD(C,3);结果:LOD(内层,2);", count=4)
+    assert nested_inputs.history
+    assert dependencies(select(nested.definition, nested.use)).minimum_bars == 4
+    nested_bars = tuple(
+        replace(bar, close=Decimal(price))
+        for bar, price in zip(nested_inputs.history.bars, [10, 30, 20, 35], strict=True)
+    )
+    nested_out = evaluate(nested, replace(nested_inputs, history=replace(nested_inputs.history, bars=nested_bars)))
+    assert nested_out["结果"] == 2.0

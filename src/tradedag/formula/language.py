@@ -77,7 +77,7 @@ POSITION = {
     "买入以来最高价": "holding_high",
 }
 EVENT_FIELDS = {"收盘封板": "sealed", "开板次数": "broken_count", "收盘封单额": "seal_amount", "上榜": "dragon_board"}
-WINDOWS: frozenset[str] = frozenset({"REF", "MA", "SUM", "COUNT", "HHV", "LLV", "EMA", "SMA", "STD"})
+WINDOWS: frozenset[str] = frozenset({"REF", "MA", "SUM", "COUNT", "HHV", "LLV", "EMA", "SMA", "STD", "HOD", "LOD"})
 SERIES_FUNCTIONS: frozenset[str] = WINDOWS | frozenset({"CROSS", "LONGCROSS", "BARSCOUNT", "BARSLASTCOUNT"})
 VARIADIC_MIN_ARITY = {"COALESCE": 2}
 
@@ -148,6 +148,8 @@ FUNCTION_SPECS: tuple[FunctionSpecMeta, ...] = (
     FunctionSpecMeta("BARSLASTCOUNT", ("条件",), "连续成立的周期数；窗口内无法确定起点时不可计算"),
     FunctionSpecMeta("COUNT", ("条件", "N"), "近 N 周期条件成立次数"),
     FunctionSpecMeta("STD", ("X", "N"), "估算标准差，N 不小于 2"),
+    FunctionSpecMeta("HOD", ("X", "N"), "当前值在近 N 周期内的高值名次，1 为最高，N=0 从窗口首个有效值起"),
+    FunctionSpecMeta("LOD", ("X", "N"), "当前值在近 N 周期内的低值名次，1 为最低，N=0 从窗口首个有效值起"),
     FunctionSpecMeta("CROSS", ("A", "B"), "A 在末根上穿 B"),
     FunctionSpecMeta("LONGCROSS", ("A", "B", "N"), "前 N 周期 A 严格小于 B，末根上穿 B"),
     FunctionSpecMeta("BETWEEN", ("A", "B", "C"), "A 介于 B 和 C 之间，包含两端，顺序不限"),

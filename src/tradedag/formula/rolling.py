@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from bisect import bisect_left, bisect_right, insort
 from collections import deque
 from collections.abc import Sequence
 from dataclasses import replace
@@ -12,6 +13,7 @@ type Cell = float | Problem
 
 _SUM_OPS = frozenset({"SUM", "MA", "STD"})
 _EXTREMA_OPS = frozenset({"HHV", "LLV"})
+_RANK_OPS = frozenset({"HOD", "LOD"})
 _STD_CANCELLATION_RATIO = 1e-12
 
 
@@ -45,12 +47,13 @@ class _Sum:
 
 def rolling(op: str, source: Sequence[Cell], period: int, where: Problem) -> list[Cell]:
     """
-    线性扫描固定窗口；STD 分母为 N-1，按周期重新定中心，严重抵消时使用稳定参考算法。
+    线性扫描固定窗口；STD 分母为 N-1，按周期重新定中心，严重抵消时使用稳定参考算法；HOD/LOD 返回 1 至 N 的高低值名次。
     """
     result: list[Cell] = []
     errors: deque[tuple[int, Problem]] = deque()
     missing: deque[tuple[int, Problem]] = deque()
     extrema: deque[tuple[int, float]] = deque()
+    ordered: list[float] = []
     warmup = replace(where, code="warmup_short", message="尚无完整前置窗口")
     overflow = replace(where, code="overflow", message="双精度结果不是有限值")
     total, squares = _Sum(), _Sum()
@@ -67,6 +70,8 @@ def rolling(op: str, source: Sequence[Cell], period: int, where: Problem) -> lis
                     total.add(-value)
                     if op == "STD":
                         squares.add(-(value * value))
+                elif op in _RANK_OPS:
+                    del ordered[bisect_left(ordered, old)]
         if isinstance(current, Problem):
             (missing if current.code == "missing_input" else errors).append((i, current))
         else:
@@ -76,6 +81,8 @@ def rolling(op: str, source: Sequence[Cell], period: int, where: Problem) -> lis
                 total.add(value)
                 if op == "STD":
                     squares.add(value * value)
+            elif op in _RANK_OPS:
+                insort(ordered, current)
             if op in _EXTREMA_OPS:
                 while extrema and (extrema[-1][1] < current if op == "HHV" else extrema[-1][1] > current):
                     extrema.pop()
@@ -103,6 +110,11 @@ def rolling(op: str, source: Sequence[Cell], period: int, where: Problem) -> lis
             value = float(count)
         elif op in _EXTREMA_OPS:
             value = extrema[0][1]
+        elif op in _RANK_OPS:
+            assert isinstance(current, float)
+            value = float(
+                bisect_right(ordered, current) if op == "LOD" else len(ordered) - bisect_left(ordered, current)
+            )
         elif op == "STD":
             square_sum = squares.value()
             correction = total.value() / period * total.value()
@@ -145,4 +157,32 @@ def longcross(left: Sequence[Cell], right: Sequence[Cell], period: int, where: P
             result.append(float(a > b and last_false < i - period))
         if isinstance(a, float) and isinstance(b, float) and a >= b:
             last_false = i
+    return result
+
+
+def expanding_rank(op: str, source: Sequence[Cell], where: Problem) -> list[Cell]:
+    """
+    计算从窗口首个有效值起到当前的高值名次（HOD）或低值名次（LOD），同值按出现先后计入。
+    """
+    ordered: list[float] = []
+    result: list[Cell] = []
+    warmup = replace(where, code="warmup_short", message="尚无完整前置窗口")
+    seeded = False
+    poisoned: Problem | None = None
+    for cell in source:
+        if not seeded and isinstance(cell, Problem) and cell.code == "warmup_short":
+            result.append(warmup)
+            continue
+        seeded = True
+        if isinstance(cell, Problem):
+            if poisoned is None or (cell.code == "missing_input" and poisoned.code != "missing_input"):
+                poisoned = cell
+            result.append(poisoned)
+            continue
+        if poisoned is not None:
+            result.append(poisoned)
+            continue
+        insort(ordered, cell)
+        rank = bisect_right(ordered, cell) if op == "LOD" else len(ordered) - bisect_left(ordered, cell)
+        result.append(float(rank))
     return result

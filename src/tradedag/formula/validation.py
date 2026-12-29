@@ -111,6 +111,8 @@ def _compile(
             node.op in {"EMA", "SMA", "BARSCOUNT", "BARSLASTCOUNT"}
             or node.op == "SUM"
             and node.args[1].value in {None, 0}
+            or node.op in {"HOD", "LOD"}
+            and node.args[1].value == 0
             or any(r for _, _, r in children)
         )
         where = replace(problem, line=node.token.line, column=node.token.column, function=node.op, output=parser.output)
@@ -144,7 +146,7 @@ def _compile(
                 bars += int(n)
             if node.op in WINDOWS and not (node.op == "SUM" and node.args[1].value is None):
                 n = node.args[1].value
-                if n is None or not float(n).is_integer() or n < (0 if node.op in {"REF", "SUM"} else 1):
+                if n is None or not float(n).is_integer() or n < (0 if node.op in {"REF", "SUM", "HOD", "LOD"} else 1):
                     raise Rejected(
                         replace(
                             where, message="周期必须是合法的固定整数或本次标量参数", parameter=node.args[1].token.text
@@ -158,7 +160,7 @@ def _compile(
                         raise Rejected(
                             replace(where, message="SMA 权重必须是 1 至周期内的整数", parameter=node.args[2].token.text)
                         )
-                if node.op not in {"EMA", "SMA"} and not (node.op == "SUM" and n == 0):
+                if node.op not in {"EMA", "SMA"} and not (node.op in {"SUM", "HOD", "LOD"} and n == 0):
                     bars += int(n) - (0 if node.op == "REF" else 1)
         else:
             shape = "snapshot" if "snapshot" in shapes else "series" if "series" in shapes else "constant"

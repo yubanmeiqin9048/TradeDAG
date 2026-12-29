@@ -15,7 +15,7 @@ def _error(values: list[Cell]) -> Problem | None:
     return next((v for v in errors if v.code == "missing_input"), errors[0] if errors else None)
 
 
-@pytest.mark.parametrize("op", ["MA", "SUM", "COUNT", "HHV", "LLV", "STD"])
+@pytest.mark.parametrize("op", ["MA", "SUM", "COUNT", "HHV", "LLV", "STD", "HOD", "LOD"])
 @pytest.mark.parametrize("period", [2, 19, 80])
 def test_rolling_matches_independent_windows_with_recoverable_errors(op: str, period: int) -> None:
     random = Random(87)
@@ -40,6 +40,8 @@ def test_rolling_matches_independent_windows_with_recoverable_errors(op: str, pe
                 "HHV": max(numbers),
                 "LLV": min(numbers),
                 "STD": stdev(numbers),
+                "HOD": float(sum(v >= numbers[-1] for v in numbers)),
+                "LOD": float(sum(v <= numbers[-1] for v in numbers)),
             }[op]
             assert value == pytest.approx(expected, abs=1e-10, rel=1e-12)
 
