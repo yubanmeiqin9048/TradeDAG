@@ -140,6 +140,29 @@ def _validate_market_security(security: Security) -> None:
         raise Rejected(Problem("unsupported", "不支持该证券市场或品种。", subject=security))
 
 
+def _share_capital_from_actions(
+    actions: tuple[CorporateAction, ...], day: date
+) -> tuple[Decimal | None, Decimal | None, bool]:
+    circulating: Decimal | None = None
+    total: Decimal | None = None
+    has_subsequent = False
+    for action in sorted(actions, key=lambda item: item.ex_date):
+        if action.ex_date > day:
+            if (
+                (action.circulating_shares_after is not None and action.circulating_shares_after > 0)
+                or (action.total_shares_after is not None and action.total_shares_after > 0)
+                or action.bonus_shares_per_10 > 0
+                or action.rights_shares_per_10 > 0
+            ):
+                has_subsequent = True
+            continue
+        if action.circulating_shares_after is not None and action.circulating_shares_after > 0:
+            circulating = action.circulating_shares_after
+        if action.total_shares_after is not None and action.total_shares_after > 0:
+            total = action.total_shares_after
+    return circulating, total, has_subsequent
+
+
 def _group_corporate_actions(actions: tuple[CorporateAction, ...], *, through: date) -> tuple[_GroupedAction, ...]:
     grouped: dict[date, _GroupedAction] = {}
     for action in sorted(actions, key=lambda item: item.ex_date):
@@ -1818,18 +1841,9 @@ class PointInTimeMarketData:
         real_dl: datetime,
         *,
         preloaded_capital_problem: Problem | None = None,
-    ) -> tuple[Decimal | None, Decimal | None]:
+    ) -> tuple[Decimal | None, Decimal | None, bool]:
         cap = self._get_capital_changes(security, day, real_dl, preloaded_problem=preloaded_capital_problem)
-        circulating: Decimal | None = None
-        total: Decimal | None = None
-        for action in sorted(cap.actions, key=lambda item: item.ex_date):
-            if action.ex_date > day:
-                break
-            if action.circulating_shares_after is not None and action.circulating_shares_after > 0:
-                circulating = action.circulating_shares_after
-            if action.total_shares_after is not None and action.total_shares_after > 0:
-                total = action.total_shares_after
-        return circulating, total
+        return _share_capital_from_actions(cap.actions, day)
 
     def _build_facts(
         self,
@@ -1842,6 +1856,8 @@ class PointInTimeMarketData:
         static_entry: SecurityFacts | Problem | None,
         intraday_problem: Problem | None = None,
         capital_problem: Problem | None = None,
+        share_fallback_entry: SecurityFacts | Problem | None = None,
+        share_fallback_prefetched: bool = False,
     ) -> SecurityFacts:
         day = at.date()
         ordinary = is_ordinary_stock(security)
@@ -1887,13 +1903,42 @@ class PointInTimeMarketData:
             if (circulating is None and "circulating_shares" in requested_fields) or (
                 total is None and "total_shares" in requested_fields
             ):
-                step_circ, step_total = self._shares_from_capital_changes(
+                step_circ, step_total, has_subsequent = self._shares_from_capital_changes(
                     security, day, real_dl, preloaded_capital_problem=capital_problem
                 )
                 if circulating is None:
                     circulating = step_circ
                 if total is None:
                     total = step_total
+                still_need_circ = "circulating_shares" in requested_fields and circulating is None
+                still_need_total = "total_shares" in requested_fields and total is None
+                if (still_need_circ or still_need_total) and ordinary and not has_subsequent:
+                    fallback = (
+                        share_fallback_entry
+                        if share_fallback_prefetched and isinstance(share_fallback_entry, SecurityFacts)
+                        else None
+                        if share_fallback_prefetched
+                        else self._try_static_facts(
+                            security,
+                            ("circulating_shares", "total_shares", "listing_date"),
+                            real_dl,
+                        )
+                    )
+                    if fallback is not None and (fallback.listing_date is None or day >= fallback.listing_date):
+                        if (
+                            circulating is None
+                            and fallback.circulating_shares is not None
+                            and fallback.circulating_shares.is_finite()
+                            and fallback.circulating_shares > 0
+                        ):
+                            circulating = fallback.circulating_shares
+                        if (
+                            total is None
+                            and fallback.total_shares is not None
+                            and fallback.total_shares.is_finite()
+                            and fallback.total_shares > 0
+                        ):
+                            total = fallback.total_shares
 
         listing_date = static.listing_date if static is not None else None
         has_finance = circulating is not None or total is not None or listing_date is not None
@@ -2004,6 +2049,8 @@ class PointInTimeMarketData:
         day_facts_map = self._get_day_facts_batch(unique, at.date(), real_dl) if need_day_facts else {}
 
         capital_problems: dict[Security, Problem] = {}
+        share_fallback_map: dict[Security, SecurityFacts | Problem] = {}
+        share_fallback_prefetched: set[Security] = set()
         if requested & {"circulating_shares", "total_shares"}:
             need_capital: list[Security] = []
             for sec in unique:
@@ -2018,6 +2065,40 @@ class PointInTimeMarketData:
                     need_capital.append(sec)
             if need_capital:
                 capital_problems = self._get_capital_changes_batch(tuple(need_capital), at.date(), real_dl)
+                need_share_fallback: list[Security] = []
+                for sec in need_capital:
+                    if not is_ordinary_stock(sec) or sec in capital_problems:
+                        continue
+                    cached_cap = self._capital_cache.get(sec)
+                    if cached_cap is None:
+                        continue
+                    df = day_facts_map.get(sec)
+                    circ = (
+                        df.circulating_shares
+                        if df is not None and df.circulating_shares is not None and df.circulating_shares > 0
+                        else None
+                    )
+                    tot = (
+                        df.total_shares
+                        if df is not None and df.total_shares is not None and df.total_shares > 0
+                        else None
+                    )
+                    step_circ, step_total, has_subsequent = _share_capital_from_actions(cached_cap.actions, at.date())
+                    circ = circ if circ is not None else step_circ
+                    tot = tot if tot is not None else step_total
+                    still_missing = ("circulating_shares" in requested and circ is None) or (
+                        "total_shares" in requested and tot is None
+                    )
+                    if still_missing and not has_subsequent:
+                        need_share_fallback.append(sec)
+                if need_share_fallback:
+                    share_fallback_map = self._fetch_static_facts_batch(
+                        tuple(need_share_fallback),
+                        ("circulating_shares", "total_shares", "listing_date"),
+                        real_dl,
+                        tolerate_read_failed=True,
+                    )
+                    share_fallback_prefetched.update(need_share_fallback)
 
         intraday_problems: dict[Security, Problem] = {}
         if "suspended" in requested:
@@ -2075,6 +2156,8 @@ class PointInTimeMarketData:
                 static_entry=static_entry,
                 intraday_problem=intraday_problems.get(sec),
                 capital_problem=capital_problems.get(sec),
+                share_fallback_entry=share_fallback_map.get(sec),
+                share_fallback_prefetched=sec in share_fallback_prefetched,
             )
         return out
 

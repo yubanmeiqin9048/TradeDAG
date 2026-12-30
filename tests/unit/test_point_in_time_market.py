@@ -2214,3 +2214,175 @@ def test_point_in_time_history_many_batches_daily_minute_and_capital_changes(
     finally:
         svc.close()
         store.close()
+
+
+def test_point_in_time_shares_fallback_and_host_cache_clear(tmp_path: Path, local_sessions: tuple[date, ...]) -> None:
+    d1, d2, d3, d4 = local_sessions[:4]
+    real_clock = _MutableClock(datetime.combine(d4 + timedelta(days=5), time(16, 0), BEIJING))
+    facts_calls: list[tuple[tuple[Security, ...], tuple[str, ...]]] = []
+    cap_calls: list[tuple[Security, ...]] = []
+
+    class _TrackedCap(_MemoryMarketCapability):
+        def facts(
+            self,
+            securities: tuple[Security, ...],
+            deadline: datetime,
+            *,
+            fields: tuple[str, ...],
+            stop: StopSignal | None = None,
+        ) -> dict[Security, SecurityFacts | Problem]:
+            facts_calls.append((securities, fields))
+            return super().facts(securities, deadline, fields=fields, stop=stop)
+
+        def capital_changes(
+            self,
+            securities: tuple[Security, ...],
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> dict[Security, CapitalChanges | Problem]:
+            cap_calls.append(securities)
+            return super().capital_changes(securities, deadline, stop=stop)
+
+    cap = _TrackedCap(real_clock)
+    s_step = Security("SZ", "000001")
+    s_fallback = Security("SH", "600519")
+    s_later = Security("SZ", "000002")
+    s_pre_ipo = Security("SH", "688001")
+    s_etf = Security("SH", "510300")
+    s_missing_fin = Security("SH", "600036")
+
+    cap.actions[s_step] = (
+        CorporateAction(
+            ex_date=d1,
+            circulating_shares_after=Decimal(110_000_000),
+            total_shares_after=Decimal(125_000_000),
+        ),
+        CorporateAction(
+            ex_date=d4,
+            circulating_shares_after=Decimal(140_000_000),
+            total_shares_after=Decimal(150_000_000),
+        ),
+    )
+    cap.actions[s_fallback] = (CorporateAction(ex_date=d4, cash_dividend_per_10=Decimal("10.00")),)
+    cap.actions[s_later] = (
+        CorporateAction(
+            ex_date=d4,
+            circulating_shares_after=Decimal(200_000_000),
+            total_shares_after=Decimal(210_000_000),
+        ),
+    )
+    cap.actions[s_pre_ipo] = ()
+    cap.actions[s_etf] = ()
+    cap.actions[s_missing_fin] = ()
+
+    cap.static_facts[s_fallback] = SecurityFacts(
+        s_fallback,
+        cap._stamp(),
+        True,
+        False,
+        False,
+        circulating_shares=Decimal(1_256_197_800),
+        total_shares=Decimal(1_256_197_800),
+        finance_stamp=cap._stamp(),
+        listing_date=d1,
+    )
+    cap.static_facts[s_pre_ipo] = SecurityFacts(
+        s_pre_ipo,
+        cap._stamp(),
+        True,
+        False,
+        False,
+        circulating_shares=Decimal(400_000_000),
+        total_shares=Decimal(440_000_000),
+        finance_stamp=cap._stamp(),
+        listing_date=d3,
+    )
+
+    store = MarketHistoryCacheStore(tmp_path, synchronous="OFF")
+    svc = MarketService(cap.clock, cap, source="mem")
+    cache = HistoricalMarketCache(svc, store, cap.clock)
+    try:
+        t_d2 = datetime.combine(d2, time(10, 30), BEIJING)
+        dl_d2 = t_d2 + timedelta(minutes=1)
+        usage = ApproximationUsageTracker()
+        pit = PointInTimeMarketData(
+            cache,
+            as_of=t_d2,
+            approximations=HistoricalApproximations(static_facts=False),
+            usage=usage,
+        )
+        got_d2 = pit.facts_many(
+            (s_step, s_fallback, s_later, s_pre_ipo, s_etf, s_missing_fin),
+            dl_d2,
+            fields=("circulating_shares", "total_shares"),
+        )
+        step_f, fallback_f, later_f, pre_ipo_f, etf_f, missing_fin_f = (
+            got_d2[s_step],
+            got_d2[s_fallback],
+            got_d2[s_later],
+            got_d2[s_pre_ipo],
+            got_d2[s_etf],
+            got_d2[s_missing_fin],
+        )
+        assert isinstance(step_f, SecurityFacts)
+        assert step_f.circulating_shares == Decimal(110_000_000)
+        assert step_f.total_shares == Decimal(125_000_000)
+
+        assert isinstance(fallback_f, SecurityFacts)
+        assert fallback_f.circulating_shares == Decimal(1_256_197_800)
+        assert fallback_f.total_shares == Decimal(1_256_197_800)
+
+        assert isinstance(later_f, SecurityFacts)
+        assert later_f.circulating_shares is None
+        assert later_f.total_shares is None
+
+        assert isinstance(pre_ipo_f, SecurityFacts)
+        assert pre_ipo_f.circulating_shares is None
+        assert pre_ipo_f.total_shares is None
+
+        assert isinstance(etf_f, SecurityFacts)
+        assert etf_f.circulating_shares is None
+        assert etf_f.total_shares is None
+
+        assert isinstance(missing_fin_f, SecurityFacts)
+        assert missing_fin_f.circulating_shares is None
+        assert missing_fin_f.total_shares is None
+
+        assert not usage.static_facts_used
+        assert facts_calls == [
+            ((s_fallback, s_pre_ipo, s_missing_fin), ("circulating_shares", "total_shares", "listing_date"))
+        ]
+        assert len(cap_calls) == 1
+
+        t_d3 = datetime.combine(d3, time(10, 30), BEIJING)
+        dl_d3 = t_d3 + timedelta(minutes=1)
+        pit.set_as_of(t_d3)
+        got_d3 = pit.facts_many((s_fallback, s_pre_ipo), dl_d3, fields=("circulating_shares", "total_shares"))
+        pre_ipo_d3 = got_d3[s_pre_ipo]
+        assert isinstance(pre_ipo_d3, SecurityFacts)
+        assert pre_ipo_d3.circulating_shares == Decimal(400_000_000)
+        assert pre_ipo_d3.total_shares == Decimal(440_000_000)
+        assert len(facts_calls) == 1
+        assert len(cap_calls) == 1
+
+        pit2 = PointInTimeMarketData(cache, as_of=t_d3, approximations=HistoricalApproximations(static_facts=False))
+        single = pit2.facts(s_fallback, dl_d3, financial=True)
+        assert single.circulating_shares == Decimal(1_256_197_800)
+        assert single.total_shares == Decimal(1_256_197_800)
+        assert len(facts_calls) == 2
+        assert facts_calls[1] == ((s_fallback,), ("name",))
+        assert len(cap_calls) == 1
+        assert cache.get_static_facts(s_fallback) is not None
+
+        cache.clear()
+        assert cache.get_static_facts(s_fallback) is None
+        pit3 = PointInTimeMarketData(cache, as_of=t_d3, approximations=HistoricalApproximations(static_facts=False))
+        got_after_clear = pit3.facts_many((s_fallback,), dl_d3, fields=("circulating_shares", "total_shares"))
+        after_f = got_after_clear[s_fallback]
+        assert isinstance(after_f, SecurityFacts)
+        assert after_f.circulating_shares == Decimal(1_256_197_800)
+        assert len(cap_calls) == 2
+    finally:
+        svc.close()
+        store.close()
