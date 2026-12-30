@@ -6,6 +6,8 @@ import type { Definition } from "@/shared/api/resources";
 import type { components } from "@/shared/api/schema";
 import { getNodeTemplates, getNodeTypes, getSecurityRules, getTradeRules } from "@/shared/lib/field-catalog";
 
+import { runSugiyamaLayout } from "./layout";
+
 type S = components["schemas"];
 
 export type CanvasAnnotation = S["CanvasAnnotation"];
@@ -1201,14 +1203,6 @@ export function entryHasTradePath(g: Graph, entryId: string): boolean {
   return g.nodes.some((n) => covered.has(n.node_id) && n.config.kind === "trade");
 }
 
-const LAYOUT_X0 = 80;
-const LAYOUT_Y0 = 64;
-const LAYOUT_COL_CLEARANCE = 88;
-const LAYOUT_ROW_MIN_STEP = 136;
-const LAYOUT_ROW_CLEARANCE = 36;
-const LAYOUT_COMPONENT_GAP = 64;
-const LAYOUT_GRID = 8;
-
 function resolveNodeBoxSize(
   n: Pick<DraftNode, "node_id" | "config">,
   edges: readonly Edge[],
@@ -1226,10 +1220,6 @@ function resolveNodeBoxSize(
       routeActivity: opts?.routeActivityByNode?.get(n.node_id),
     }),
   };
-}
-
-function snapGrid(value: number): number {
-  return Math.round(value / LAYOUT_GRID) * LAYOUT_GRID;
 }
 
 /** 检测当前节点集合是否存在包围盒重叠或间距小于安全阈值的情况。 */
@@ -1405,12 +1395,6 @@ export function resolveNodeCollisions(
   return result;
 }
 
-function baseStageColumn(kind: NodeKind): number {
-  if (kind === "trigger") return 0;
-  if (isStart(kind)) return 1;
-  return 2;
-}
-
 export interface RunBranch {
   /** 稳定分支标识（末端节点 ID；无数据边退化时为 "__all__"）。 */
   id: string;
@@ -1500,278 +1484,33 @@ export function extractRunBranches(
 }
 
 /**
- * DAG 拓扑分层一键自动排版：
+ * 升级版 Sugiyama DAG 一键自动排版：
  * - 先按弱连通分量分离独立流程（如买入入口链与卖出入口链），各自成块纵向排布，互不穿插；
- * - 组内按 `trigger (0)` → `source / positions (1)` → 下游处理与终端节点按最长路径从左到右分层；
- * - 为跨列长边补虚拟占位节点，先按 DFS 分支聚合初排、再经双向重心扫描减少连线交叉；
- * - 纵坐标左右双遍对齐，让每条分支尽量保持平直水平泳道，并统一对齐 8px 画布网格。
+ * - 拓扑最长路径分层 + 浮动短前置链右拉紧缩长边；
+ * - 端口感知（条件分流多出口 / 集合运算多入口）交叉最小化；
+ * - 连续像素纵坐标分配（PAVA 1D 约束松弛 + 端口锚点对齐 + 窄走线通道），对齐 8px 画布网格，并重算包裹分组框。
  */
 export function autoLayoutGraph(
   g: Graph,
   measuredSizes?: ReadonlyMap<string, NodeDimensions>,
 ): Graph {
-  if (g.nodes.length === 0) return g;
-
-  const byId = new Map(g.nodes.map((n) => [n.node_id, n]));
-  const incoming = new Map<string, string[]>(g.nodes.map((n) => [n.node_id, []]));
-  const outgoing = new Map<string, string[]>(g.nodes.map((n) => [n.node_id, []]));
-
-  for (const e of g.edges) {
-    if (!byId.has(e.source_node_id) || !byId.has(e.target_node_id) || e.source_node_id === e.target_node_id) {
-      continue;
-    }
-    const inc = incoming.get(e.target_node_id)!;
-    if (!inc.includes(e.source_node_id)) {
-      inc.push(e.source_node_id);
-      outgoing.get(e.source_node_id)!.push(e.target_node_id);
-    }
-  }
-
-  const indeg = new Map([...incoming].map(([id, parents]) => [id, parents.length]));
-  const queue = g.nodes.filter((n) => (indeg.get(n.node_id) ?? 0) === 0).map((n) => n.node_id);
-  const depth = new Map<string, number>();
-
-  for (const n of g.nodes) {
-    depth.set(n.node_id, baseStageColumn(n.config.kind));
-  }
-
-  const visited = new Set<string>();
-  while (queue.length > 0) {
-    const id = queue.shift()!;
-    visited.add(id);
-    const d = depth.get(id) ?? 0;
-    for (const childId of outgoing.get(id) ?? []) {
-      const child = byId.get(childId)!;
-      const nextDepth = Math.max(depth.get(childId) ?? 0, d + 1, baseStageColumn(child.config.kind));
-      depth.set(childId, nextDepth);
-      const nextIndeg = (indeg.get(childId) ?? 1) - 1;
-      indeg.set(childId, nextIndeg);
-      if (nextIndeg === 0) queue.push(childId);
-    }
-  }
-
-  for (const n of g.nodes) {
-    if (!visited.has(n.node_id) && !depth.has(n.node_id)) {
-      depth.set(n.node_id, baseStageColumn(n.config.kind));
-    }
-  }
-
-  const uniqueCols = [...new Set(depth.values())].sort((a, b) => a - b);
-  const colIndex = new Map(uniqueCols.map((c, idx) => [c, idx]));
-  const nodeCol = new Map<string, number>();
-  const colMaxWidth = new Map<number, number>();
-  for (const n of g.nodes) {
-    const c = colIndex.get(depth.get(n.node_id) ?? 0) ?? 0;
-    nodeCol.set(n.node_id, c);
-    const w = resolveNodeBoxSize(n, g.edges, measuredSizes, { editable: true }).width;
-    colMaxWidth.set(c, Math.max(colMaxWidth.get(c) ?? NODE_W, w));
-  }
-  const colX = new Map<number, number>();
-  let curColX = LAYOUT_X0;
-  for (let c = 0; c < uniqueCols.length; c += 1) {
-    colX.set(c, snapGrid(curColX));
-    curColX += snapGrid((colMaxWidth.get(c) ?? NODE_W) + LAYOUT_COL_CLEARANCE);
-  }
-
-  // 2. 拆分弱连通分量，按原画布自上而下顺序排列各独立流程
-  const seenComp = new Set<string>();
-  const components: DraftNode[][] = [];
-  for (const n of g.nodes) {
-    if (seenComp.has(n.node_id)) continue;
-    const comp: DraftNode[] = [];
-    const bfs = [n.node_id];
-    seenComp.add(n.node_id);
-    while (bfs.length > 0) {
-      const cur = bfs.shift()!;
-      comp.push(byId.get(cur)!);
-      for (const nb of [...(incoming.get(cur) ?? []), ...(outgoing.get(cur) ?? [])]) {
-        if (!seenComp.has(nb)) {
-          seenComp.add(nb);
-          bfs.push(nb);
-        }
-      }
-    }
-    components.push(comp);
-  }
-
-  components.sort((a, b) => {
-    const minYA = Math.min(...a.map((n) => n.y));
-    const minYB = Math.min(...b.map((n) => n.y));
-    if (minYA !== minYB) return minYA - minYB;
-    return Math.min(...a.map((n) => n.x)) - Math.min(...b.map((n) => n.x));
-  });
-
-  const assignedX = new Map<string, number>();
-  const assignedY = new Map<string, number>();
-  let yOffset = LAYOUT_Y0;
-
-  for (const comp of components) {
-    const compIds = new Set(comp.map((n) => n.node_id));
-    const vLayer = new Map<string, number>();
-    const vIncoming = new Map<string, string[]>();
-    const vOutgoing = new Map<string, string[]>();
-    const origPos = new Map<string, { x: number; y: number }>();
-
-    for (const n of comp) {
-      vLayer.set(n.node_id, nodeCol.get(n.node_id) ?? 0);
-      vIncoming.set(n.node_id, []);
-      vOutgoing.set(n.node_id, []);
-      origPos.set(n.node_id, { x: n.x, y: n.y });
-    }
-
-    // 为跨列边插入虚拟占位节点，防止其他分支穿越长边
-    let dummySeq = 0;
-    for (const n of comp) {
-      const u = n.node_id;
-      const cu = nodeCol.get(u) ?? 0;
-      for (const v of outgoing.get(u) ?? []) {
-        if (!compIds.has(v)) continue;
-        const cv = nodeCol.get(v) ?? 0;
-        if (cv <= cu) continue;
-        if (cv === cu + 1) {
-          vOutgoing.get(u)!.push(v);
-          vIncoming.get(v)!.push(u);
-        } else {
-          let prev = u;
-          const targetOrig = origPos.get(v)!;
-          for (let c = cu + 1; c < cv; c++) {
-            const dummyId = `__dummy_${dummySeq++}`;
-            vLayer.set(dummyId, c);
-            vIncoming.set(dummyId, [prev]);
-            vOutgoing.set(dummyId, []);
-            origPos.set(dummyId, { x: targetOrig.x, y: targetOrig.y });
-            vOutgoing.get(prev)!.push(dummyId);
-            prev = dummyId;
-          }
-          vOutgoing.get(prev)!.push(v);
-          vIncoming.get(v)!.push(prev);
-        }
-      }
-    }
-
-    const cmpOrig = (a: string, b: string) => {
-      const pa = origPos.get(a)!;
-      const pb = origPos.get(b)!;
-      return pa.y - pb.y || pa.x - pb.x || a.localeCompare(b);
-    };
-
-    // 按 DFS 分支聚合初始化同列顺序，使同一条变体分支天然相邻
-    const layerBuckets = new Map<number, string[]>();
-    const dfsVisited = new Set<string>();
-    const pushToLayer = (id: string) => {
-      const c = vLayer.get(id) ?? 0;
-      const arr = layerBuckets.get(c) ?? [];
-      arr.push(id);
-      layerBuckets.set(c, arr);
-    };
-    const dfs = (id: string) => {
-      if (dfsVisited.has(id)) return;
-      dfsVisited.add(id);
-      pushToLayer(id);
-      const children = [...(vOutgoing.get(id) ?? [])].sort(cmpOrig);
-      for (const ch of children) dfs(ch);
-    };
-
-    const roots = [...vLayer.keys()].filter((id) => (vIncoming.get(id)?.length ?? 0) === 0).sort(cmpOrig);
-    for (const r of roots) dfs(r);
-    for (const id of [...vLayer.keys()].sort(cmpOrig)) {
-      if (!dfsVisited.has(id)) dfs(id);
-    }
-
-    const layers = [...layerBuckets.keys()].sort((a, b) => a - b);
-
-    // 双向重心扫描消除合流/分叉处的连线交叉
-    const sortLayerByNeighbors = (layer: number, neighborsOf: (id: string) => string[], refLayer: number) => {
-      const ref = layerBuckets.get(refLayer);
-      const cur = layerBuckets.get(layer);
-      if (!ref || !cur || cur.length <= 1) return;
-      const refPos = new Map(ref.map((id, idx) => [id, idx]));
-      const curPos = new Map(cur.map((id, idx) => [id, idx]));
-      cur.sort((a, b) => {
-        const na = neighborsOf(a).map((id) => refPos.get(id)).filter((v): v is number => v !== undefined);
-        const nb = neighborsOf(b).map((id) => refPos.get(id)).filter((v): v is number => v !== undefined);
-        const ba = na.length > 0 ? na.reduce((s, v) => s + v, 0) / na.length : curPos.get(a)!;
-        const bb = nb.length > 0 ? nb.reduce((s, v) => s + v, 0) / nb.length : curPos.get(b)!;
-        if (ba !== bb) return ba - bb;
-        return curPos.get(a)! - curPos.get(b)!;
-      });
-    };
-
-    for (let pass = 0; pass < 4; pass++) {
-      for (let i = 1; i < layers.length; i++) {
-        sortLayerByNeighbors(layers[i], (id) => vIncoming.get(id) ?? [], layers[i - 1]);
-      }
-      for (let i = layers.length - 2; i >= 0; i--) {
-        sortLayerByNeighbors(layers[i], (id) => vOutgoing.get(id) ?? [], layers[i + 1]);
-      }
-    }
-
-    // 纵坐标双遍分配：左→右承接父节点泳道，右→左回拉对齐分叉后的直链
-    const rowOf = new Map<string, number>();
-    for (const layer of layers) {
-      const bucket = layerBuckets.get(layer)!;
-      let prevRow = -1;
-      for (const id of bucket) {
-        const pRows = (vIncoming.get(id) ?? []).map((p) => rowOf.get(p)).filter((v): v is number => v !== undefined);
-        const ideal = pRows.length > 0 ? Math.round(pRows.reduce((s, v) => s + v, 0) / pRows.length) : prevRow + 1;
-        const row = Math.max(ideal, prevRow + 1);
-        rowOf.set(id, row);
-        prevRow = row;
-      }
-    }
-
-    for (let i = layers.length - 2; i >= 0; i--) {
-      const bucket = layerBuckets.get(layers[i])!;
-      for (let j = bucket.length - 1; j >= 0; j--) {
-        const id = bucket[j];
-        const cRows = (vOutgoing.get(id) ?? []).map((c) => rowOf.get(c)).filter((v): v is number => v !== undefined);
-        if (cRows.length === 0) continue;
-        const target = Math.min(...cRows);
-        const cur = rowOf.get(id) ?? 0;
-        if (target > cur) {
-          const maxAllowed = j < bucket.length - 1 ? (rowOf.get(bucket[j + 1]) ?? Infinity) - 1 : Infinity;
-          rowOf.set(id, Math.min(target, maxAllowed));
-        }
-      }
-    }
-
-    const realRows = comp.map((n) => rowOf.get(n.node_id) ?? 0);
-    const minRow = Math.min(...realRows);
-    const maxRow = Math.max(...realRows);
-
-    const rowHeight = new Map<number, number>();
-    for (const n of comp) {
-      const row = (rowOf.get(n.node_id) ?? 0) - minRow;
-      const cardH = resolveNodeBoxSize(n, g.edges, measuredSizes, { editable: true }).height;
-      const span = Math.max(LAYOUT_ROW_MIN_STEP, snapGrid(cardH + LAYOUT_ROW_CLEARANCE));
-      rowHeight.set(row, Math.max(rowHeight.get(row) ?? LAYOUT_ROW_MIN_STEP, span));
-    }
-
-    const rowY = new Map<number, number>();
-    let curY = yOffset;
-    for (let r = 0; r <= maxRow - minRow; r += 1) {
-      rowY.set(r, snapGrid(curY));
-      curY += rowHeight.get(r) ?? LAYOUT_ROW_MIN_STEP;
-    }
-
-    const defaultColStep = NODE_W + LAYOUT_COL_CLEARANCE;
-    for (const n of comp) {
-      const col = nodeCol.get(n.node_id) ?? 0;
-      const row = (rowOf.get(n.node_id) ?? 0) - minRow;
-      assignedX.set(n.node_id, colX.get(col) ?? snapGrid(LAYOUT_X0 + col * defaultColStep));
-      assignedY.set(n.node_id, rowY.get(row) ?? snapGrid(yOffset + row * LAYOUT_ROW_MIN_STEP));
-    }
-
-    yOffset = snapGrid(curY + LAYOUT_COMPONENT_GAP);
-  }
-
-  return {
-    ...g,
-    nodes: g.nodes.map((n) => ({
-      ...n,
-      x: assignedX.get(n.node_id) ?? n.x,
-      y: assignedY.get(n.node_id) ?? n.y,
-    })),
-  };
+  return runSugiyamaLayout(
+    g,
+    {
+      nodeW: NODE_W,
+      nodeHeaderH: NODE_HEADER_H,
+      routeRowH: ROUTE_ROW_H,
+      routeFooterRowH: ROUTE_FOOTER_ROW_H,
+      routeOtherPortId: ROUTE_OTHER_PORT_ID,
+      routeIncomputablePortId: ROUTE_INCOMPUTABLE_PORT_ID,
+      isStart,
+      inputPorts,
+      outputPorts,
+      isRouteSpecialExitVisible,
+      estimateHeight: (n, edges) => nodeHeight(n, edges, { editable: true }),
+      resolveBoxSize: (n, edges, measured) => resolveNodeBoxSize(n, edges, measured, { editable: true }),
+    },
+    measuredSizes,
+  );
 }
 
