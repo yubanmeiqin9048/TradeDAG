@@ -17,7 +17,7 @@ const CATALOG: SummaryCatalog = {
     {
       unit_id: "u-live",
       environment: "live",
-      config: { name: "主仓", max_holdings: 5, max_single_position_pct: null },
+      config: { name: "主仓", max_holdings: 5, max_single_position_pct: null, base_position_limit_pct: "1" },
       archived: false,
       cash: "100000",
       reserved_cash: "0",
@@ -73,7 +73,14 @@ describe("nodeSummary", () => {
       action: "buy",
       unit_scope: "fixed",
       unit_ids: ["u-live"],
-      sizing: { mode: "fixed_shares", value: constantOperand(200, "shares"), direction: "both", min_delta_unit: "amount" },
+      sizing: {
+        mode: "fixed_shares",
+        value: constantOperand(200, "shares"),
+        direction: "both",
+        min_delta_unit: "amount",
+        scale_with_position_limit: true,
+        reserve_for_remaining_quota: false,
+      },
       rule: {
         priority: 0,
         pricing: { mode: "ask", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
@@ -98,7 +105,14 @@ describe("nodeSummary", () => {
       action: "buy",
       unit_scope: "fixed",
       unit_ids: ["u-live"],
-      sizing: { mode: "fixed_shares", value: constantOperand(300, "shares"), direction: "both", min_delta_unit: "amount" },
+      sizing: {
+        mode: "fixed_shares",
+        value: constantOperand(300, "shares"),
+        direction: "both",
+        min_delta_unit: "amount",
+        scale_with_position_limit: true,
+        reserve_for_remaining_quota: false,
+      },
       rule: {
         priority: 3,
         pricing: { mode: "previous_close", rank: null, price: null, value: null, offset_mode: "pct", offset_value: "0.02", clamp_to_limits: true },
@@ -123,7 +137,14 @@ describe("nodeSummary", () => {
       action: "sell",
       unit_scope: "inherit",
       unit_ids: [],
-      sizing: { mode: "all", value: null, direction: "both", min_delta_unit: "amount" },
+      sizing: {
+        mode: "all",
+        value: null,
+        direction: "both",
+        min_delta_unit: "amount",
+        scale_with_position_limit: true,
+        reserve_for_remaining_quota: false,
+      },
       rule: {
         priority: 2,
         pricing: { mode: "fixed", rank: null, price: "12.50", value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
@@ -147,7 +168,14 @@ describe("nodeSummary", () => {
       action: "rebalance",
       unit_scope: "fixed",
       unit_ids: ["u-live"],
-      sizing: { mode: "target_shares", value: constantOperand(1200, "shares"), direction: "both", min_delta_unit: "amount" },
+      sizing: {
+        mode: "target_shares",
+        value: constantOperand(1200, "shares"),
+        direction: "both",
+        min_delta_unit: "amount",
+        scale_with_position_limit: true,
+        reserve_for_remaining_quota: false,
+      },
       rule: {
         priority: 0,
         pricing: { mode: "counterparty", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
@@ -194,33 +222,44 @@ describe("nodeSummary", () => {
       pre_submit: false,
     };
 
-    const equalBatchBuy: NodeConfig = {
+    const equalBudgetBuy: NodeConfig = {
       kind: "trade",
       action: "buy",
       unit_scope: "fixed",
       unit_ids: ["u-live"],
       sizing: {
-        mode: "equal_batch",
+        mode: "equal_budget",
         value: { kind: "constant", value: 0.8, unit: "percent" },
         direction: "both",
         min_delta_unit: "amount",
+        scale_with_position_limit: true,
+        reserve_for_remaining_quota: true,
       },
       max_buy_count: 3,
       rule: baseRule,
     };
-    const eqText = nodeSummary(equalBatchBuy, CATALOG);
-    expect(eqText).toContain("等额分配可用资金 80%");
+    const eqText = nodeSummary(equalBudgetBuy, CATALOG);
+    expect(eqText).toContain("平分剩余预算 80%");
+    expect(eqText).toContain("按剩余名额留余");
     expect(eqText).toContain("限买 3 只");
 
-    const remainingQuotaBuy: NodeConfig = {
+    const totalAssetsBuy: NodeConfig = {
       kind: "trade",
       action: "buy",
       unit_scope: "fixed",
       unit_ids: ["u-live"],
-      sizing: { mode: "remaining_quota", direction: "both", min_delta_unit: "amount" },
+      sizing: {
+        mode: "total_assets_pct",
+        value: { kind: "constant", value: 0.2, unit: "percent" },
+        direction: "both",
+        min_delta_unit: "amount",
+        scale_with_position_limit: false,
+        reserve_for_remaining_quota: false,
+      },
       rule: baseRule,
     };
-    expect(nodeSummary(remainingQuotaBuy, CATALOG)).toContain("按剩余名额分配");
+    expect(nodeSummary(totalAssetsBuy, CATALOG)).toContain("总资产 20%");
+    expect(nodeSummary(totalAssetsBuy, CATALOG)).toContain("不随总仓位缩放");
 
     const ewRebalance: NodeConfig = {
       kind: "trade",
@@ -233,6 +272,8 @@ describe("nodeSummary", () => {
         direction: "buy_only",
         min_delta: { kind: "constant", value: 0.01, unit: "percent" },
         min_delta_unit: "weight_pct",
+        scale_with_position_limit: true,
+        reserve_for_remaining_quota: false,
       },
       rule: baseRule,
     };
@@ -247,5 +288,34 @@ describe("nodeSummary", () => {
     expect(ewLines.secondary).toContain("卖 1 档");
     expect(ewLines.secondary).not.toContain("自动提交");
     expect(ewLines.secondary).not.toContain("人工确认");
+  });
+
+  it("设置单元仓位节点摘要展示有效期、写入方式、目标比例与单元范围", () => {
+    const posLimitFixed: NodeConfig = {
+      kind: "position_limit",
+      unit_scope: "fixed",
+      unit_ids: ["u-live"],
+      duration: "today",
+      operation: "lower_only",
+      value: { kind: "field", namespace: "advice", field: "position_pct", unit_scope: "current" },
+    };
+    expect(nodeSummary(posLimitFixed, CATALOG)).toContain("仅当日 · 仅下调 外部建议仓位 · 主仓");
+    const lines = nodeSummaryLines(posLimitFixed, CATALOG);
+    expect(lines.primary).toBe("仅当日 · 仅下调 外部建议仓位");
+    expect(lines.secondary).toBe("主仓（实盘）");
+    expect(lines.unconfigured).toBe(false);
+
+    const posLimitUnconfigured: NodeConfig = {
+      kind: "position_limit",
+      unit_scope: "fixed",
+      unit_ids: [],
+      duration: "persistent",
+      operation: "set",
+      value: { kind: "constant", value: 0.5, unit: "percent" },
+    };
+    const emptyLines = nodeSummaryLines(posLimitUnconfigured, CATALOG);
+    expect(emptyLines.primary).toBe("持久基准 · 设为 50%");
+    expect(emptyLines.secondary).toBe("未选交易单元");
+    expect(emptyLines.unconfigured).toBe(true);
   });
 });

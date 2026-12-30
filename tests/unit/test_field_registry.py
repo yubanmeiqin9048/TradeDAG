@@ -10,6 +10,7 @@ from tradedag_sdk import BEIJING, Rejected, Security
 from tradedag.formula.models import FieldRefValue
 from tradedag.watchlist.models import WatchlistMember, WatchlistSnapshotField
 from tradedag.workflow.fields import (
+    ADVICE_FIELD_SPECS,
     EVENT_FIELD_SPECS,
     FIELD_REGISTRY,
     MARKET_FIELD_SPECS,
@@ -48,6 +49,7 @@ def test_field_registry_covers_all_static_namespaces_and_evaluators() -> None:
     all_specs = (
         *MARKET_FIELD_SPECS,
         *SOURCE_FIELD_SPECS,
+        *ADVICE_FIELD_SPECS,
         *WATCHLIST_FIELD_SPECS,
         *UNIT_FIELD_SPECS,
         *POSITION_FIELD_SPECS,
@@ -171,6 +173,6 @@ def test_available_fields_and_catalog_payload_reflect_capabilities() -> None:
     assert {"market", "sort", "unit", "position", "trade", "open_order"} <= namespaces
 
     catalog = field_catalog_payload()
-    assert len(catalog["node_types"]) == 14
+    assert len(catalog["node_types"]) == 15
     assert "fields" in catalog
     assert "language" in catalog

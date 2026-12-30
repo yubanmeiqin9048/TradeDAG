@@ -33,6 +33,7 @@ import {
   type Revision,
   type ServiceStatus,
   type StrategyGroup,
+  type TodayPositionAdvice,
   type TradingEnvironment,
   type Unit,
   type Watchlist,
@@ -56,6 +57,9 @@ export const queryKeys = {
   status: ["status"] as const,
   nodeTypes: ["node-types"] as const,
   strategies: ["strategies"] as const,
+  advice: {
+    today: ["advice", "today"] as const,
+  },
   plugins: {
     overview: ["plugins", "overview"] as const,
     config: (pluginId: string) => ["plugins", pluginId, "config"] as const,
@@ -413,6 +417,15 @@ export function strategiesQueryOptions(options?: { enabled?: boolean }) {
   return workbenchQueryOptions<StrategyGroup[]>({
     queryKey: queryKeys.strategies,
     queryFn: (signal) => api.strategies(signal),
+    ...options,
+  });
+}
+
+export function todayAdviceQueryOptions(options?: { enabled?: boolean }) {
+  return workbenchQueryOptions<TodayPositionAdvice>({
+    queryKey: queryKeys.advice.today,
+    queryFn: (signal) => api.todayAdvice(signal),
+    topics: ["status"],
     ...options,
   });
 }

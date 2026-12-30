@@ -147,7 +147,7 @@ def test_http_source_filter_equal_batch_and_validation(tmp_path: Path) -> None:
                 "action": "buy",
                 "unit_scope": "fixed",
                 "unit_ids": [sim],
-                "sizing": {"mode": "equal_batch", "value": {"kind": "constant", "value": 0.8, "unit": "percent"}},
+                "sizing": {"mode": "equal_budget", "value": {"kind": "constant", "value": 0.8, "unit": "percent"}},
                 "rule": {"priority": 0, "confirmation": "manual", "pricing": {"mode": "fixed", "price": "10"}},
             },
         }

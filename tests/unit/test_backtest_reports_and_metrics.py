@@ -540,7 +540,7 @@ def _edge(
 def test_multi_workflow_async_backtest_preview_immutability_sse_backup_exclusion_and_crud(
     tmp_path: Path,
 ) -> None:
-    assert SCHEMA_VERSION == 24
+    assert SCHEMA_VERSION == 25
     harness = BacktestHarness(tmp_path / "wb_multi")
 
     harness.sources_cap.members_by_strategy_and_day[("morning_pick", D1)] = (STOCK_SH,)

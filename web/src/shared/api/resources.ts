@@ -99,6 +99,12 @@ export type TracePlanningSkip = S["TracePlanningSkip"];
 export type TraceDetailState = S["TraceDetailState"];
 export type UnitConfig = S["UnitConfig-Output"];
 export type UnitConfigInput = S["UnitConfig-Input"];
+export type SetDailyPositionLimit = S["SetDailyPositionLimit"];
+export type TodayPositionAdvice = S["TodayPositionAdvice"];
+export type PositionLimitDuration = S["PositionLimitDuration"];
+export type PositionLimitOperation = S["PositionLimitOperation"];
+export type PositionLimitOutcome = S["PositionLimitOutcome"];
+export type PositionLimitActionRecord = S["PositionLimitActionRecord"];
 export type TradeAction = S["TradeAction"];
 export type TradeUnitScope = S["TradeUnitScope"];
 export type TradeSizing = S["TradeSizing-Output"];
@@ -431,6 +437,7 @@ export const api = {
   fieldCatalog: (signal?: AbortSignal) => openapiCall("GET", "/api/workbench/field-catalog", { signal }),
   nodeTypes: (signal?: AbortSignal) => openapiCall("GET", "/api/workbench/node-types", { signal }),
   strategies: (signal?: AbortSignal) => openapiCall("GET", "/api/workbench/strategies", { signal }),
+  todayAdvice: (signal?: AbortSignal) => openapiCall("GET", "/api/workbench/advice/today", { signal }),
   createWorkflow: (name: string) => openapiCall("POST", "/api/workbench/workflows", { body: { name } }),
   renameWorkflow: (id: string, name: string) =>
     openapiCall("PATCH", "/api/workbench/workflows/{workflow_id}", { path: { workflow_id: id }, body: { name } }),
@@ -910,6 +917,15 @@ export const api = {
   createUnit: (config: S["CreateUnit"]) => openapiCall("POST", "/api/workbench/units", { body: config }),
   updateUnit: (id: string, config: UnitConfigInput) =>
     openapiCall("PUT", "/api/workbench/units/{unit_id}", { path: { unit_id: id }, body: config }),
+  setDailyPositionLimit: (unitId: string, positionLimitPct: number | string) =>
+    openapiCall("PUT", "/api/workbench/units/{unit_id}/daily-position-limit", {
+      path: { unit_id: unitId },
+      body: { position_limit_pct: positionLimitPct },
+    }),
+  clearDailyPositionLimit: (unitId: string) =>
+    openapiCall("DELETE", "/api/workbench/units/{unit_id}/daily-position-limit", {
+      path: { unit_id: unitId },
+    }),
   archiveUnit: (id: string) => openapiCall("POST", "/api/workbench/units/{unit_id}/archive", { path: { unit_id: id } }),
   returnUnitCash: (id: string, amount: string) =>
     openapiCall("POST", "/api/workbench/units/{unit_id}/return-cash", { path: { unit_id: id }, body: { amount } }),

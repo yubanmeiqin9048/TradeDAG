@@ -10,6 +10,7 @@ from typing import Literal, Protocol
 
 from tradedag_sdk.types import BEIJING, PositionKey, Problem, Rejected, Security, Side
 
+from tradedag.advice.models import AdviceResult
 from tradedag.formula.models import ConstantValue, Dependencies, FormulaOutputValue, FormulaSnapshot
 from tradedag.kernel.calendar import closed_session_cutoff
 from tradedag.platform.logging import logger
@@ -36,6 +37,10 @@ from .models import (
     OpenOrdersNode,
     OrderScope,
     PortResult,
+    PositionLimitActionRecord,
+    PositionLimitDuration,
+    PositionLimitNode,
+    PositionLimitOperation,
     PositionsNode,
     ResultStatus,
     RouteNode,
@@ -51,6 +56,7 @@ from .models import (
     WatchlistWriteNode,
 )
 from .nodes import (
+    AdvicePending,
     Evidence,
     NodeEvalEnv,
     NodeExecution,
@@ -64,6 +70,7 @@ from .nodes import (
     evaluate_cancel_node,
     evaluate_event_trigger,
     evaluate_open_orders,
+    evaluate_position_limit_node,
     evaluate_positions,
     evaluate_securities,
     evaluate_set,
@@ -149,6 +156,18 @@ class RoundEnvironment(NodeEvalEnv, Protocol):
         wait_seconds: float,
     ) -> tuple[CancelActionOutcome, str | None]: ...
 
+    def apply_position_limit(
+        self,
+        node_id: str,
+        unit_id: str,
+        *,
+        target_pct: Decimal,
+        duration: PositionLimitDuration,
+        operation: PositionLimitOperation,
+        trading_date: date,
+        now: datetime,
+    ) -> PositionLimitActionRecord: ...
+
     def classify_rejected(self, step: Step, exc: Rejected) -> ResultStatus: ...
 
     def on_step_running(self, step: Step, state: NodeResult) -> None: ...
@@ -157,7 +176,7 @@ class RoundEnvironment(NodeEvalEnv, Protocol):
         self,
         step: Step,
         state: NodeResult,
-        outcome: SourceResult,
+        outcome: SourceResult | AdviceResult,
         wait_until: datetime,
         wait_reason: str,
     ) -> tuple[NodeResult, bool]: ...
@@ -234,9 +253,9 @@ def trade_first_steps(steps: tuple[Step, ...], required: set[str]) -> list[Step]
     return sorted(steps, key=lambda step: step.node.node_id not in required)
 
 
-def next_source_read_at(wait_until: datetime, outcome: SourceResult) -> datetime:
+def next_source_read_at(wait_until: datetime, outcome: SourceResult | AdviceResult) -> datetime:
     """
-    计算待就绪选股来源节点的下一次轮询读取时刻。
+    计算待就绪选股来源或仓位建议节点的下一次轮询读取时刻。
     """
     return min(wait_until, outcome.next_check_at or wait_until)
 
@@ -413,7 +432,7 @@ class RoundPlans:
 class WorkflowEngine:
     """
     单一增量 DAG 步进执行内核：统一驱动实盘轮次、草稿/修订试运行与历史回测。
-    负责拓扑就绪判定、交易优先推进、上游阻断传播、同轮纯计划复用、全部 14 类节点求值、
+    负责拓扑就绪判定、交易优先推进、上游阻断传播、同轮纯计划复用、全部 15 类节点求值、
     来源等待重试委派、交易批次收拢与轮次终态汇总。
     """
 
@@ -442,9 +461,20 @@ class WorkflowEngine:
         self._deliveries_by_node: dict[str, tuple[PortDelivery, ...]] = {}
         self._plans = RoundPlans(self.steps) if env.use_round_plans else None
         self._next_read: dict[str, datetime] = {}
+        self._position_limits = {s.node.node_id for s in steps if isinstance(s.node.config, PositionLimitNode)}
+        self._position_limit_required = trade_dependencies(steps, self._position_limits)
         self._trades = {s.node.node_id for s in steps if isinstance(s.node.config, TradeNode)}
-        self._required = trade_dependencies(steps, self._trades)
-        self._remaining = trade_first_steps(steps, self._required)
+        self._required = trade_dependencies(steps, self._trades) | self._position_limit_required
+        self._remaining = sorted(
+            steps,
+            key=lambda step: (
+                0
+                if step.node.node_id in self._position_limit_required
+                else 1
+                if step.node.node_id in self._required
+                else 2
+            ),
+        )
         self._outcome: RoundOutcome | None = None
 
     def _port_status(self, node_id: str, port_id: str) -> ResultStatus:
@@ -682,6 +712,41 @@ class WorkflowEngine:
             self._check(evidence)
             return outcome
 
+        if isinstance(c, PositionLimitNode):
+            has_in = bool(step.inputs)
+            incoming = rows[step.inputs[0].source_node_id, step.inputs[0].source_port_id] if has_in else ()
+            rank_backed = (
+                self._rank_backed.get((step.inputs[0].source_node_id, step.inputs[0].source_port_id), True)
+                if has_in
+                else True
+            )
+            outcome = evaluate_position_limit_node(
+                env,
+                node_id=nid,
+                config=c,
+                has_in_edge=has_in,
+                incoming=incoming,
+                snapshots=self.snapshots,
+                cache=self.cache,
+                evidence=evidence,
+                ttl=env.result_seconds,
+                check=lambda: self._check(evidence),
+                now=now,
+                day=day,
+                apply_limit=lambda n_id, uid, tgt, dur, op, td, at: env.apply_position_limit(
+                    n_id,
+                    uid,
+                    target_pct=tgt,
+                    duration=dur,
+                    operation=op,
+                    trading_date=td,
+                    now=at,
+                ),
+                rank_data_backed=rank_backed,
+            )
+            self._check(evidence)
+            return outcome
+
         if isinstance(c, TradeNode):
             inp = step.inputs[0]
             members = rows[inp.source_node_id, inp.source_port_id]
@@ -902,6 +967,12 @@ class WorkflowEngine:
                 remaining_ids = {s.node.node_id for s in remaining}
                 for step in remaining.copy():
                     nid = step.node.node_id
+                    if (
+                        self._position_limits
+                        and nid not in self._position_limit_required
+                        and not isinstance(step.node.config, SourceNode)
+                    ):
+                        continue
                     if trades and nid not in required:
                         break
                     if any(i in remaining_ids for i in step.parents):
@@ -927,7 +998,7 @@ class WorkflowEngine:
                     phase = "节点状态写入"
                     deliveries_by_port: dict[str, PortDelivery] | None = None
                     plan_key = None
-                    outcome: NodeExecution | SourceResult | None = None
+                    outcome: NodeExecution | SourceResult | AdviceResult | None = None
 
                     if not step.node.enabled:
                         state = replace(
@@ -982,11 +1053,19 @@ class WorkflowEngine:
                             if shared is not None:
                                 outcome = shared.replay(step, evidence)
                             else:
-                                with logger.bind(node_id=nid):
-                                    outcome = self._execute_node(step, rows, evidence)
-                            if isinstance(outcome, SourceResult):
+                                if not isinstance(step.node.config, SourceNode) and nid in self._source_deadlines:
+                                    wait_dl, wait_rsn = self._source_deadlines[nid]
+                                    if env.clock.now() >= wait_dl:
+                                        raise Rejected(Problem("timeout", f"已到{wait_rsn}"))
+                                try:
+                                    with logger.bind(node_id=nid):
+                                        outcome = self._execute_node(step, rows, evidence)
+                                except AdvicePending as pending:
+                                    self._source_deadlines[nid] = (pending.wait_deadline, pending.wait_reason)
+                                    outcome = pending.result
+                            if isinstance(outcome, (SourceResult, AdviceResult)):
                                 wait_until, wait_reason = self._source_deadlines[nid]
-                                phase = "来源等待状态写入"
+                                phase = "等待状态写入"
                                 waiting_state = replace(
                                     state,
                                     status="waiting",
@@ -1006,14 +1085,17 @@ class WorkflowEngine:
                                 if keep_waiting:
                                     next_read[nid] = next_source_read_at(wait_until, outcome)
                                     continue
+                                self._source_deadlines.pop(nid, None)
                                 remaining.remove(step)
                                 remaining_ids.discard(nid)
+                                self._position_limits.discard(nid)
                                 if nid in trades:
                                     trades.remove(nid)
                                     if not trades and env.clock.now() < env.deadline:
                                         self._handoff_trades(rows)
                                 progress = True
                                 continue
+                            self._source_deadlines.pop(nid, None)
                             self._check(evidence)
                             deliveries_by_port = {d.port_id: d for d in outcome.deliveries}
                             if step.output_ports:
@@ -1054,6 +1136,7 @@ class WorkflowEngine:
                                 ports=next_ports,
                                 watchlist_diff=outcome.watchlist_diff,
                                 set_stats=outcome.set_stats,
+                                position_limit_actions=outcome.position_limit_actions,
                             )
                         except Rejected as exc:
                             p = replace(exc.problem, workflow_id=env.workflow_id, node_id=nid)
@@ -1141,6 +1224,12 @@ class WorkflowEngine:
 
                     remaining.remove(step)
                     remaining_ids.discard(nid)
+                    if nid in self._position_limits:
+                        self._position_limits.discard(nid)
+                        self.cache.invalidate_units()
+                        if plans is not None:
+                            plans.published.clear()
+                            plans.origins.clear()
                     if nid in trades:
                         trades.remove(nid)
                         if not trades and env.clock.now() < env.deadline:

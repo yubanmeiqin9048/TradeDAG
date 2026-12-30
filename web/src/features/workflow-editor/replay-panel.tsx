@@ -26,6 +26,7 @@ import {
   type UnitTradeTrace,
 } from "@/shared/api/resources";
 import { EnvironmentPill } from "@/shared/components/environment-pill";
+import { PositionLimitActionsList } from "@/shared/components/position-limit-actions";
 import { SecurityLabel } from "@/shared/components/security-label";
 import { Badge } from "@/shared/ui/badge";
 import { Banner, ErrorBanner } from "@/shared/ui/banner";
@@ -874,11 +875,16 @@ export function ReplayWorkspacePanel({
     [units, summary.units],
   );
 
+  const roundPositionLimitActions = useMemo(
+    () => (runDetail?.node_results ?? []).flatMap((nr) => nr.position_limit_actions ?? []),
+    [runDetail?.node_results],
+  );
   const roundActionCount =
     (runDetail?.plans.length ?? 0) +
     (runDetail?.skips.length ?? 0) +
     (runDetail?.cancels.length ?? 0) +
-    (runDetail?.watchlist_diffs.length ?? 0);
+    (runDetail?.watchlist_diffs.length ?? 0) +
+    roundPositionLimitActions.length;
 
   return (
     <section
@@ -1159,6 +1165,14 @@ export function ReplayWorkspacePanel({
                         </Banner>
                       )}
 
+                      {(activeNodeResult.position_limit_actions?.length ?? 0) > 0 && (
+                        <PositionLimitActionsList
+                          title="单元总仓位上限变更"
+                          actions={activeNodeResult.position_limit_actions}
+                          unitNameOf={(uid) => units.find((u) => u.unit_id === uid)?.config.name ?? uid}
+                        />
+                      )}
+
                       {portMembersQuery.isLoading ? (
                         <Skeleton className="h-20 w-full rounded-lg" />
                       ) : (portMembersQuery.data?.items.length ?? 0) === 0 ? (
@@ -1349,6 +1363,14 @@ export function ReplayWorkspacePanel({
               <p className="py-4 text-2xs text-faint">请选择左侧触发轮次查看当轮交易与跳过依据。</p>
             ) : (
               <div className="flex flex-col gap-2.5">
+                {roundPositionLimitActions.length > 0 && (
+                  <PositionLimitActionsList
+                    title="单元总仓位上限变更"
+                    actions={roundPositionLimitActions}
+                    unitNameOf={(uid) => units.find((u) => u.unit_id === uid)?.config.name ?? uid}
+                  />
+                )}
+
                 {runDetail.plans.map((p) => {
                   const sec = p.position.security;
                   const linkedOrd = runDetail.orders.find((o) => o.plan_id === p.plan_id);

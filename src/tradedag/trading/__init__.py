@@ -50,6 +50,7 @@ from tradedag.trading.ledger import (
     external_identity,
     split_integer,
 )
+from tradedag.trading.models import compute_open_budget, resolve_manual_limit_trading_date
 from tradedag.trading.planning import EXPIRED_REASON, MISSING_VALUATION, PLANNED_REASON, Planner
 from tradedag.trading.venues import DispatchOutcome, ExecutionVenue, TerminalDispatchHooks
 from tradedag.trading.venues.sim_historical import (
@@ -147,6 +148,7 @@ __all__ = [
     "build_overview_core",
     "build_overview_view",
     "classify_board",
+    "compute_open_budget",
     "consume_auction_update",
     "consume_continuous_update",
     "consume_market_update",
@@ -161,5 +163,6 @@ __all__ = [
     "query_overview_closed_trades",
     "query_overview_positions",
     "recover_simulated_orders",
+    "resolve_manual_limit_trading_date",
     "split_integer",
 ]

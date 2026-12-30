@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from pathlib import Path
 from threading import RLock
 from typing import Literal
@@ -9,14 +10,16 @@ from typing import Literal
 from pydantic import TypeAdapter
 from tradedag_sdk.types import Security
 
+from tradedag.advice.models import AdviceProgress, CachedAdviceSnapshot
 from tradedag.platform.db.cluster import SOURCE_HISTORY_DATABASE_NAME
 
 from .models import CachedSourceSnapshot, Publication
 
 _PUBLICATION = TypeAdapter(Publication)
 _MEMBERS = TypeAdapter(tuple[Security, ...])
+_ADVICE_PROGRESS = TypeAdapter(AdviceProgress)
 _BUSY_TIMEOUT_MS = 5000
-_CACHE_SCHEMA_VERSION = 1
+_CACHE_SCHEMA_VERSION = 2
 
 _CACHE_DDL = (
     """
@@ -39,6 +42,26 @@ _CACHE_DDL = (
         data TEXT NOT NULL,
         stored_at TEXT NOT NULL,
         PRIMARY KEY (plugin_id, strategy_id, trading_date)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS advice_snapshots (
+        plugin_id TEXT NOT NULL,
+        trading_date TEXT NOT NULL,
+        snapshot_id TEXT NOT NULL,
+        available_at TEXT NOT NULL,
+        position_pct TEXT NOT NULL,
+        stored_at TEXT NOT NULL,
+        PRIMARY KEY (plugin_id, trading_date)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS advice_progress (
+        plugin_id TEXT NOT NULL,
+        trading_date TEXT NOT NULL,
+        data TEXT NOT NULL,
+        stored_at TEXT NOT NULL,
+        PRIMARY KEY (plugin_id, trading_date)
     )
     """,
 )
@@ -75,6 +98,8 @@ class SourceHistoryCacheStore:
             if version != _CACHE_SCHEMA_VERSION:
                 conn.execute("DROP TABLE IF EXISTS source_snapshots")
                 conn.execute("DROP TABLE IF EXISTS source_progress")
+                conn.execute("DROP TABLE IF EXISTS advice_snapshots")
+                conn.execute("DROP TABLE IF EXISTS advice_progress")
                 conn.execute(f"PRAGMA user_version={_CACHE_SCHEMA_VERSION}")
             for statement in _CACHE_DDL:
                 conn.execute(statement)
@@ -191,9 +216,94 @@ class SourceHistoryCacheStore:
                 (plugin_id, strategy_id, trading_date.isoformat(), payload, stored_at),
             )
 
+    def get_advice_snapshot(self, plugin_id: str, trading_date: date) -> CachedAdviceSnapshot | None:
+        """
+        查询指定插件与交易日的已归档时点仓位建议快照，未命中时返回 None。
+        """
+        with self._lock:
+            conn = self._require_conn()
+            row = conn.execute(
+                """
+                SELECT snapshot_id, available_at, position_pct FROM advice_snapshots
+                WHERE plugin_id=? AND trading_date=?
+                """,
+                (plugin_id, trading_date.isoformat()),
+            ).fetchone()
+        if row is None:
+            return None
+        return CachedAdviceSnapshot(
+            plugin_id=plugin_id,
+            trading_date=trading_date,
+            snapshot_id=row[0],
+            available_at=datetime.fromisoformat(row[1]),
+            position_pct=Decimal(row[2]),
+        )
+
+    def put_advice_snapshot(self, snapshot: CachedAdviceSnapshot) -> None:
+        """
+        保存或覆盖单条已确认的时点仓位建议快照。
+        """
+        stored_at = datetime.now(UTC).isoformat()
+        with self._lock:
+            conn = self._require_conn()
+            conn.execute(
+                """
+                INSERT INTO advice_snapshots
+                    (plugin_id, trading_date, snapshot_id, available_at, position_pct, stored_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(plugin_id, trading_date)
+                DO UPDATE SET
+                    snapshot_id=excluded.snapshot_id,
+                    available_at=excluded.available_at,
+                    position_pct=excluded.position_pct,
+                    stored_at=excluded.stored_at
+                """,
+                (
+                    snapshot.plugin_id,
+                    snapshot.trading_date.isoformat(),
+                    snapshot.snapshot_id,
+                    snapshot.available_at.isoformat(),
+                    str(snapshot.position_pct),
+                    stored_at,
+                ),
+            )
+
+    def get_advice_progress(self, plugin_id: str, trading_date: date) -> AdviceProgress | None:
+        """
+        查询当日运行态仓位建议进度或非时点快照，不存在时返回 None。
+        """
+        with self._lock:
+            conn = self._require_conn()
+            row = conn.execute(
+                """
+                SELECT data FROM advice_progress
+                WHERE plugin_id=? AND trading_date=?
+                """,
+                (plugin_id, trading_date.isoformat()),
+            ).fetchone()
+        return _ADVICE_PROGRESS.validate_json(row[0]) if row is not None else None
+
+    def save_advice_progress(self, plugin_id: str, trading_date: date, value: AdviceProgress) -> None:
+        """
+        保存或更新当日运行态仓位建议进度或非时点快照。
+        """
+        payload = _ADVICE_PROGRESS.dump_json(value).decode("utf-8")
+        stored_at = datetime.now(UTC).isoformat()
+        with self._lock:
+            conn = self._require_conn()
+            conn.execute(
+                """
+                INSERT INTO advice_progress (plugin_id, trading_date, data, stored_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(plugin_id, trading_date)
+                DO UPDATE SET data=excluded.data, stored_at=excluded.stored_at
+                """,
+                (plugin_id, trading_date.isoformat(), payload, stored_at),
+            )
+
     def clear(self) -> None:
         """
-        清空全部已保存的选股响应与运行态进度并回收磁盘空间。
+        清空全部已保存的选股与仓位建议响应及运行态进度并回收磁盘空间。
         """
         with self._lock:
             conn = self._require_conn()
@@ -201,6 +311,8 @@ class SourceHistoryCacheStore:
             try:
                 conn.execute("DELETE FROM source_snapshots")
                 conn.execute("DELETE FROM source_progress")
+                conn.execute("DELETE FROM advice_snapshots")
+                conn.execute("DELETE FROM advice_progress")
                 conn.execute("COMMIT")
             except BaseException:
                 if conn.in_transaction:

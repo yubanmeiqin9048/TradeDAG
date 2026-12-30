@@ -13,6 +13,9 @@ import type {
   OrderEventKind,
   OrderScope,
   Plan,
+  PositionLimitDuration,
+  PositionLimitOperation,
+  PositionLimitOutcome,
   Pricing,
   PricingSourceKind,
   ReferenceIndexItem,
@@ -20,6 +23,7 @@ import type {
   RouteStopReason,
   Run,
   ServiceStatus,
+  TodayPositionAdvice,
   TradeAction,
   TradingEnvironment,
   ValueUnit,
@@ -43,13 +47,38 @@ export const ENVIRONMENT_TRADE_LABEL: Record<TradingEnvironment, string> = {
   simulated: "模拟交易",
 };
 
-export const SERVICE: Record<ServiceStatus["service"], string> = {
+export const SERVICE: Record<ServiceStatus["service"] | "advice", string> = {
   sources: "选股来源",
   market: "行情",
   terminal: "终端",
+  advice: "仓位建议",
   calendar: "日历",
   scheduler: "调度",
   reconciliation: "核对",
+};
+
+export const ADVICE_READ_STATUS_LABEL: Record<TodayPositionAdvice["read_status"], [string, Tone]> = {
+  unselected: ["未选用插件", "mute"],
+  unavailable: ["插件不可用", "warn"],
+  complete: ["已就绪", "ok"],
+  pending: ["等待发布", "live"],
+  failed: ["读取失败", "fail"],
+};
+
+export const POSITION_LIMIT_DURATION_LABEL: Record<PositionLimitDuration, string> = {
+  today: "仅当日",
+  persistent: "持久基准",
+};
+
+export const POSITION_LIMIT_OPERATION_LABEL: Record<PositionLimitOperation, string> = {
+  set: "设为",
+  lower_only: "仅下调",
+};
+
+export const POSITION_LIMIT_OUTCOME_LABEL: Record<PositionLimitOutcome, [string, Tone]> = {
+  applied: ["已生效", "ok"],
+  unchanged: ["无变化", "mute"],
+  preview: ["仅预览", "warn"],
 };
 
 export const SERVICE_STATE: Record<ServiceStatus["state"], [string, Tone]> = {
@@ -257,6 +286,7 @@ const RESULT_NOUN: Record<NodeKind, string> = {
   sort: "已排序",
   take: "保留",
   watchlist_write: "写入股票池",
+  position_limit: "设置仓位",
   trade: "交易意图",
   cancel: "撤单",
 };
@@ -445,6 +475,7 @@ const PIPELINE_STEP_NOUN: Record<NodeKind, string> = {
   sort: "已排序",
   take: "保留",
   watchlist_write: "写入股票池",
+  position_limit: "设置仓位",
   trade: "交易意图",
   cancel: "撤单",
 };

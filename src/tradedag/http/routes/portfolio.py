@@ -9,7 +9,15 @@ from typing import Annotated, Literal, Protocol
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
-from tradedag.http.forms import AdjustCash, CopyUnit, CreateUnit, CurrentCycle, ResetSimulation, ReturnCash
+from tradedag.http.forms import (
+    AdjustCash,
+    CopyUnit,
+    CreateUnit,
+    CurrentCycle,
+    ResetSimulation,
+    ReturnCash,
+    SetDailyPositionLimit,
+)
 from tradedag.kernel.tx import ReadTx
 from tradedag.kernel.types import Page, SortOrder
 from tradedag.trading.ledger.service import WorkbenchLedger
@@ -23,6 +31,7 @@ from tradedag.trading.models import (
     TradingEnvironment,
     Unit,
     UnitConfig,
+    resolve_manual_limit_trading_date,
 )
 
 type Offset = Annotated[int, Query(ge=0)]
@@ -95,7 +104,12 @@ def create_unit(ledger: LedgerDep, body: CreateUnit) -> Unit:
     """
     创建新的实盘或模拟交易单元。
     """
-    config = UnitConfig(body.name, body.max_holdings, body.max_single_position_pct)
+    config = UnitConfig(
+        body.name,
+        body.max_holdings,
+        body.max_single_position_pct,
+        body.base_position_limit_pct,
+    )
     return ledger.create_unit(
         config, environment=body.environment, initial_cash=body.initial_cash, fee_rule=body.fee_rule
     )
@@ -121,9 +135,26 @@ def get_unit(ledger: LedgerDep, unit_id: str) -> Unit:
 @router.put("/units/{unit_id}", operation_id="edit_unit")
 def edit_unit(ledger: LedgerDep, unit_id: str, body: UnitConfig) -> Unit:
     """
-    编辑交易单元名称、最大持股数与单股仓位上限。
+    编辑交易单元名称、最大持股数、单股仓位上限与持久基准总仓位上限。
     """
     return ledger.edit_unit(unit_id, body)
+
+
+@router.put("/units/{unit_id}/daily-position-limit", operation_id="set_daily_position_limit")
+def set_daily_position_limit(ledger: LedgerDep, unit_id: str, body: SetDailyPositionLimit) -> Unit:
+    """
+    手动设置交易单元单交易日临时总仓位上限；开市日 15:00 前绑定当日，盘后或休市绑定下一交易日。
+    """
+    effective_date = resolve_manual_limit_trading_date(ledger.clock.now(), ledger.market.trading_day)
+    return ledger.set_daily_position_limit(unit_id, body.position_limit_pct, effective_date=effective_date)
+
+
+@router.delete("/units/{unit_id}/daily-position-limit", operation_id="clear_daily_position_limit")
+def clear_daily_position_limit(ledger: LedgerDep, unit_id: str) -> Unit:
+    """
+    清除交易单元的单交易日临时总仓位覆盖，恢复为持久基准总仓位上限。
+    """
+    return ledger.clear_daily_position_limit(unit_id)
 
 
 @router.delete("/units/{unit_id}", operation_id="delete_unit", status_code=204)

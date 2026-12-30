@@ -29,7 +29,12 @@ import { cn } from "@/shared/lib/utils";
 import { ExternalTrades, FeeCard, UnassignedDetail } from "./account-panels";
 import { AccountStrip } from "./account-strip";
 import { AllocationSheet } from "./allocation-sheet";
-import { NEW_LOT, type AllocationPreset } from "./shared";
+import {
+  NEW_LOT,
+  formatPositionLimitPct,
+  resolveUnitPositionLimit,
+  type AllocationPreset,
+} from "./shared";
 import { UnitConfigDialog, UnitDetail } from "./unit-detail";
 
 function isListOrPageShortcutTarget(target: Element | null, list: HTMLElement | null): boolean {
@@ -301,6 +306,7 @@ export function UnitsPage({
                     const ratio =
                       u.config.max_holdings > 0 ? Math.min(1, u.occupied_holding_quota / u.config.max_holdings) : 0;
                     const hasReserved = isPositiveDecimal(u.reserved_cash);
+                    const limit = resolveUnitPositionLimit(u);
                     return (
                       <li key={u.unit_id}>
                         <button
@@ -336,7 +342,7 @@ export function UnitsPage({
                               u.archived ? "bg-faint/50" : u.blockers.length ? "bg-warn" : "bg-primary"
                             }
                           />
-                          <div className="mt-2 flex items-center justify-between text-2xs text-faint">
+                          <div className="mt-2 flex items-center justify-between gap-2 text-2xs text-faint">
                             <span>
                               现金 <b className="font-mono font-semibold text-foreground">{yuan(u.cash)}</b>
                             </span>
@@ -351,6 +357,36 @@ export function UnitsPage({
                                 {yuan(u.reserved_cash)}
                               </b>
                             </span>
+                          </div>
+                          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 text-2xs">
+                            <span className="text-faint">
+                              总仓位上限{" "}
+                              <b className="font-mono font-medium text-body">
+                                {formatPositionLimitPct(limit.effectivePct)}
+                              </b>
+                            </span>
+                            <div className="flex items-center gap-1">
+                              {limit.isZero && (
+                                <Badge tone="warn" className="h-4 px-1.5 text-[10px]">
+                                  仅允许卖出
+                                </Badge>
+                              )}
+                              {limit.isDailyOverride ? (
+                                <Tip
+                                  content={`单日临时 ${formatPositionLimitPct(limit.effectivePct)} · 目标交易日 ${limit.dailyDate}（持久基准 ${formatPositionLimitPct(limit.basePct)}）`}
+                                >
+                                  <span>
+                                    <Badge tone="live" className="h-4 px-1.5 text-[10px]">
+                                      单日临时 {limit.dailyDate?.slice(5)}
+                                    </Badge>
+                                  </span>
+                                </Tip>
+                              ) : (
+                                <span className="text-[10.5px] text-faint">
+                                  持久基准
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </button>
                       </li>

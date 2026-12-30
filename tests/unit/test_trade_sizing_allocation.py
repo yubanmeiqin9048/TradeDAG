@@ -154,7 +154,7 @@ def test_buy_fixed_amount_fee_inclusive_and_budget_immutable_on_suspension() -> 
     assert "预算" in skips[intents[2].intent_id] or "不足" in skips[intents[2].intent_id]
 
 
-def test_buy_available_cash_pct_and_total_assets_pct_use_unified_batch_baseline() -> None:
+def test_buy_equal_budget_and_total_assets_pct_use_unified_batch_baseline() -> None:
     scene = _SizingScene(zero_fee=True)
     scene.books.cash = D(100_000)
     scene.books.config = UnitConfig("主仓", max_holdings=5)
@@ -163,13 +163,13 @@ def test_buy_available_cash_pct_and_total_assets_pct_use_unified_batch_baseline(
         _intent(
             scene,
             code,
-            "n_pct",
-            sizing=TradeSizing("available_cash_pct", value=ConstantValue(0.2, "percent")),
+            "n_eq_pool",
+            sizing=TradeSizing("equal_budget", value=ConstantValue(0.6, "percent")),
             sequence=idx,
         )
         for idx, code in enumerate(("600001", "600002", "600003"), 1)
     )
-    plans = scene.execution.plan_batch(Batch("b-cash-pct", "w", "r1", intents))
+    plans = scene.execution.plan_batch(Batch("b-eq-pool", "w", "r1", intents))
     assert len(plans) == 3
     assert [p.shares for p in plans] == [2000, 2000, 2000]
     assert [p.planned_budget for p in plans] == [D(20_000), D(20_000), D(20_000)]
@@ -196,6 +196,56 @@ def test_buy_available_cash_pct_and_total_assets_pct_use_unified_batch_baseline(
     )
     assert plan_assets.shares == 2500
     assert plan_assets.planned_budget == D(25_000)
+    scene.execution.cancel_plan(plan_assets.plan_id)
+
+    scene.books.config = UnitConfig("主仓", max_holdings=5, base_position_limit_pct=D("0.60"))
+    (plan_scaled,) = scene.execution.plan_batch(
+        Batch(
+            "b-assets-pct-scaled",
+            "w",
+            "r3",
+            (
+                _intent(
+                    scene,
+                    "600001",
+                    "n_assets",
+                    sizing=TradeSizing(
+                        "total_assets_pct",
+                        value=ConstantValue(0.25, "percent"),
+                        scale_with_position_limit=True,
+                    ),
+                    sequence=1,
+                ),
+            ),
+        )
+    )
+    assert plan_scaled.shares == 1500
+    assert plan_scaled.planned_budget == D(15_000)
+    scene.execution.cancel_plan(plan_scaled.plan_id)
+
+    (plan_unscaled,) = scene.execution.plan_batch(
+        Batch(
+            "b-assets-pct-unscaled",
+            "w",
+            "r4",
+            (
+                _intent(
+                    scene,
+                    "600001",
+                    "n_assets",
+                    sizing=TradeSizing(
+                        "total_assets_pct",
+                        value=ConstantValue(0.25, "percent"),
+                        scale_with_position_limit=False,
+                    ),
+                    sequence=1,
+                ),
+            ),
+        )
+    )
+    assert plan_unscaled.shares == 2000
+    assert plan_unscaled.planned_budget == D(25_000)
+    assert plan_unscaled.shortage_note and "总仓位上限" in plan_unscaled.shortage_note
 
 
 def test_missing_holding_valuation_blocks_total_asset_planning_instead_of_using_cost_price() -> None:
@@ -262,7 +312,7 @@ def test_missing_valuation_blocks_capped_increases_but_not_independent_sales() -
     assert {skip.intent_id for skip in skips if "缺少有效估值" in skip.reason} == {buy.intent_id, increase.intent_id}
 
 
-def test_buy_equal_batch_and_remaining_quota_new_opening_only() -> None:
+def test_buy_equal_budget_batch_and_reserve_for_remaining_quota_new_opening_only() -> None:
     scene = _SizingScene(zero_fee=True)
     scene.books.cash = D(100_000)
     scene.books.config = UnitConfig("主仓", max_holdings=5)
@@ -272,14 +322,14 @@ def test_buy_equal_batch_and_remaining_quota_new_opening_only() -> None:
             scene,
             "600001",
             "n_eq",
-            sizing=TradeSizing("equal_batch", value=ConstantValue(0.8, "percent")),
+            sizing=TradeSizing("equal_budget", value=ConstantValue(0.8, "percent")),
             sequence=1,
         ),
         _intent(
             scene,
             "600002",
             "n_eq",
-            sizing=TradeSizing("equal_batch", value=ConstantValue(0.8, "percent")),
+            sizing=TradeSizing("equal_budget", value=ConstantValue(0.8, "percent")),
             sequence=2,
         ),
     )
@@ -292,10 +342,15 @@ def test_buy_equal_batch_and_remaining_quota_new_opening_only() -> None:
         scene.execution.cancel_plan(p.plan_id)
 
     scene.books.holdings = (Position(PositionKey("u", Security("SH", "600001")), 500, 500, 0, D(10)),)
+    rq_sizing = TradeSizing(
+        "equal_budget",
+        value=ConstantValue(1.0, "percent"),
+        reserve_for_remaining_quota=True,
+    )
     rq_intents = (
-        _intent(scene, "600001", "n_rq", sizing=TradeSizing("remaining_quota"), sequence=1),
-        _intent(scene, "600002", "n_rq", sizing=TradeSizing("remaining_quota"), sequence=2),
-        _intent(scene, "600003", "n_rq", sizing=TradeSizing("remaining_quota"), sequence=3),
+        _intent(scene, "600001", "n_rq", sizing=rq_sizing, sequence=1),
+        _intent(scene, "600002", "n_rq", sizing=rq_sizing, sequence=2),
+        _intent(scene, "600003", "n_rq", sizing=rq_sizing, sequence=3),
     )
     rq_plans = scene.execution.plan_batch(Batch("b-rq", "w", "r2", rq_intents))
     assert [(p.position.security.code, p.shares, p.planned_budget) for p in rq_plans] == [
@@ -305,6 +360,34 @@ def test_buy_equal_batch_and_remaining_quota_new_opening_only() -> None:
     with scene.db.read() as tx:
         skips = {s.intent_id: s.reason for s in scene.execution.batch_skips_in_tx(tx, "b-rq")}
     assert "新开仓" in skips[rq_intents[0].intent_id]
+    for p in rq_plans:
+        scene.execution.cancel_plan(p.plan_id)
+
+    scene.books.config = UnitConfig("主仓", max_holdings=5, base_position_limit_pct=D("0.50"))
+    scene.books.cash = D(95_000)
+    capped_rq_plans = scene.execution.plan_batch(
+        Batch(
+            "b-rq-capped",
+            "w",
+            "r3",
+            (
+                _intent(
+                    scene,
+                    "600002",
+                    "n_rq",
+                    sizing=TradeSizing(
+                        "equal_budget",
+                        value=ConstantValue(0.8, "percent"),
+                        reserve_for_remaining_quota=True,
+                    ),
+                    sequence=1,
+                ),
+            ),
+        )
+    )
+    assert [(p.position.security.code, p.shares, p.planned_budget) for p in capped_rq_plans] == [
+        ("600002", 900, D("9000.00")),
+    ]
 
 
 def test_sell_fixed_amount_position_pct_sellable_pct_and_oddlot() -> None:

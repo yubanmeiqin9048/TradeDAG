@@ -33,6 +33,7 @@ from tradedag.workflow.models import (
     NodeConfig,
     OpenOrdersNode,
     OrderEventSchedule,
+    PositionLimitNode,
     PositionsNode,
     PricingMode,
     RouteNode,
@@ -61,6 +62,7 @@ from tradedag.workflow.models import (
 type FieldCategory = Literal[
     "market",
     "source",
+    "advice",
     "watchlist",
     "unit",
     "position",
@@ -109,6 +111,7 @@ _INVALID_FIELD_PREFIX: dict[str, str] = {
     "trade": "不支持的交易事实字段",
     "open_order": "不支持的在途委托字段",
     "source": "不支持的来源字段",
+    "advice": "不支持的仓位建议字段",
     "sort": "不支持的排序字段",
 }
 
@@ -213,6 +216,8 @@ class FieldEvalContext(Protocol):
     def get_unit_trade_fills(self, unit_id: str, subject: Subject) -> tuple[FillRecord, ...]: ...
 
     def get_unit_open_orders(self, unit_id: str, subject: Subject) -> tuple[OpenOrderSnapshot, ...]: ...
+
+    def get_position_advice(self) -> tuple[Decimal, Stamp]: ...
 
 
 type FieldEvaluator = Callable[
@@ -376,6 +381,7 @@ def lookup_computed_value(
 FIELD_REGISTRY: dict[tuple[FieldNamespace, str], FieldSpec] = {}
 MARKET_FIELD_SPECS: tuple[FieldSpec, ...] = ()
 SOURCE_FIELD_SPECS: tuple[FieldSpec, ...] = ()
+ADVICE_FIELD_SPECS: tuple[FieldSpec, ...] = ()
 WATCHLIST_FIELD_SPECS: tuple[FieldSpec, ...] = ()
 UNIT_FIELD_SPECS: tuple[FieldSpec, ...] = ()
 POSITION_FIELD_SPECS: tuple[FieldSpec, ...] = ()
@@ -388,6 +394,7 @@ EVENT_FIELD_SPECS: tuple[FieldSpec, ...] = ()
 
 MARKET_FIELDS_BY_NAME: dict[str, FieldSpec] = {}
 SOURCE_FIELDS_BY_NAME: dict[str, FieldSpec] = {}
+ADVICE_FIELDS_BY_NAME: dict[str, FieldSpec] = {}
 WATCHLIST_FIELDS_BY_NAME: dict[str, FieldSpec] = {}
 UNIT_FIELDS_BY_NAME: dict[str, FieldSpec] = {}
 POSITION_FIELDS_BY_NAME: dict[str, FieldSpec] = {}
@@ -406,6 +413,7 @@ def _register_builtin_fields(
     *,
     market_specs: tuple[FieldSpec, ...],
     source_specs: tuple[FieldSpec, ...],
+    advice_specs: tuple[FieldSpec, ...],
     watchlist_specs: tuple[FieldSpec, ...],
     unit_specs: tuple[FieldSpec, ...],
     position_specs: tuple[FieldSpec, ...],
@@ -418,6 +426,7 @@ def _register_builtin_fields(
 ) -> None:
     global MARKET_FIELD_SPECS
     global SOURCE_FIELD_SPECS
+    global ADVICE_FIELD_SPECS
     global WATCHLIST_FIELD_SPECS
     global UNIT_FIELD_SPECS
     global POSITION_FIELD_SPECS
@@ -431,6 +440,7 @@ def _register_builtin_fields(
 
     MARKET_FIELD_SPECS = market_specs
     SOURCE_FIELD_SPECS = source_specs
+    ADVICE_FIELD_SPECS = advice_specs
     WATCHLIST_FIELD_SPECS = watchlist_specs
     UNIT_FIELD_SPECS = unit_specs
     POSITION_FIELD_SPECS = position_specs
@@ -445,6 +455,8 @@ def _register_builtin_fields(
     MARKET_FIELDS_BY_NAME.update({spec.field: spec for spec in MARKET_FIELD_SPECS})
     SOURCE_FIELDS_BY_NAME.clear()
     SOURCE_FIELDS_BY_NAME.update({spec.field: spec for spec in SOURCE_FIELD_SPECS})
+    ADVICE_FIELDS_BY_NAME.clear()
+    ADVICE_FIELDS_BY_NAME.update({spec.field: spec for spec in ADVICE_FIELD_SPECS})
     WATCHLIST_FIELDS_BY_NAME.clear()
     WATCHLIST_FIELDS_BY_NAME.update({spec.field: spec for spec in WATCHLIST_FIELD_SPECS})
     UNIT_FIELDS_BY_NAME.clear()
@@ -464,6 +476,7 @@ def _register_builtin_fields(
     all_specs = (
         *MARKET_FIELD_SPECS,
         *SOURCE_FIELD_SPECS,
+        *ADVICE_FIELD_SPECS,
         *WATCHLIST_FIELD_SPECS,
         *UNIT_FIELD_SPECS,
         *POSITION_FIELD_SPECS,
@@ -483,6 +496,7 @@ def _register_builtin_fields(
     BUILTIN_EXPRESSION_FIELD_MAP.update(
         {
             **{spec.expression_token: (spec.namespace, spec.field) for spec in SOURCE_FIELD_SPECS},
+            **{spec.expression_token: (spec.namespace, spec.field) for spec in ADVICE_FIELD_SPECS},
             **{spec.expression_token: (spec.namespace, spec.field) for spec in WATCHLIST_FIELD_SPECS},
             **{spec.expression_token: (spec.namespace, spec.field) for spec in SORT_FIELD_SPECS},
             **{spec.expression_token: (spec.namespace, spec.field) for spec in UNIT_FIELD_SPECS},
@@ -604,7 +618,7 @@ def builtin_expression_tokens(
     """
     按当前节点上游能力从静态字段表推导可用内联表达式内置变量名，避免在校验器中硬编码中文字段名。
     """
-    tokens: set[str] = set()
+    tokens: set[str] = {spec.expression_token for spec in ADVICE_FIELD_SPECS}
     if has_strategy_hit_count:
         tokens.update(spec.expression_token for spec in SOURCE_FIELD_SPECS)
     if has_watchlist:
@@ -646,6 +660,7 @@ def static_field_catalog() -> dict[str, list[dict[str, Any]]]:
     return {
         "market": _serialize_static_specs(MARKET_FIELD_SPECS),
         "source": _serialize_static_specs(SOURCE_FIELD_SPECS),
+        "advice": _serialize_static_specs(ADVICE_FIELD_SPECS),
         "watchlist": _serialize_static_specs(WATCHLIST_FIELD_SPECS),
         "unit": _serialize_static_specs(UNIT_FIELD_SPECS),
         "position": _serialize_static_specs(POSITION_FIELD_SPECS),
@@ -880,7 +895,7 @@ def available_fields(
     if (
         isinstance(target.config, RouteNode)
         and target.config.unit_ids
-        or isinstance(target.config, (TradeNode, CancelNode))
+        or isinstance(target.config, (TradeNode, CancelNode, PositionLimitNode))
         and target.config.unit_scope == "fixed"
         and target.config.unit_ids
     ):
@@ -905,60 +920,69 @@ def available_fields(
             description=spec.description,
         )
 
-    fields: list[AvailableFieldInfo] = [_static_info(spec) for spec in MARKET_FIELD_SPECS]
-    if has_source:
-        fields.extend(_static_info(spec) for spec in SOURCE_FIELD_SPECS)
-    if has_watchlist:
-        fields.extend(_static_info(spec) for spec in WATCHLIST_FIELD_SPECS)
-        if watchlist_snapshot_fields:
-            seen_wl_fields: set[str] = set()
-            for wid in wl_ids:
-                for wf in watchlist_snapshot_fields.get(wid, ()):
-                    if wf.name in seen_wl_fields:
-                        continue
-                    seen_wl_fields.add(wf.name)
-                    fields.append(
-                        AvailableFieldInfo(
-                            namespace="watchlist_field",
-                            field=wf.name,
-                            label=wf.name,
-                            display_label=wf.name,
-                            category="watchlist",
-                            unit=wf.unit,
-                            expression_token=wf.name,
-                            description=wf.description or f"入池快照命名字段「{wf.name}」",
+    fields: list[AvailableFieldInfo] = [
+        *(_static_info(spec) for spec in MARKET_FIELD_SPECS),
+        *(_static_info(spec) for spec in ADVICE_FIELD_SPECS),
+    ]
+    if isinstance(target.config, PositionLimitNode) and not incoming.get(node_id):
+        if has_units:
+            fields.extend(_static_info(spec) for spec in UNIT_FIELD_SPECS)
+    else:
+        if has_source:
+            fields.extend(_static_info(spec) for spec in SOURCE_FIELD_SPECS)
+        if has_watchlist:
+            fields.extend(_static_info(spec) for spec in WATCHLIST_FIELD_SPECS)
+            if watchlist_snapshot_fields:
+                seen_wl_fields: set[str] = set()
+                for wid in wl_ids:
+                    for wf in watchlist_snapshot_fields.get(wid, ()):
+                        if wf.name in seen_wl_fields:
+                            continue
+                        seen_wl_fields.add(wf.name)
+                        fields.append(
+                            AvailableFieldInfo(
+                                namespace="watchlist_field",
+                                field=wf.name,
+                                label=wf.name,
+                                display_label=wf.name,
+                                category="watchlist",
+                                unit=wf.unit,
+                                expression_token=wf.name,
+                                description=wf.description or f"入池快照命名字段「{wf.name}」",
+                            )
                         )
-                    )
-    if has_units:
-        fields.extend(_static_info(spec) for spec in UNIT_FIELD_SPECS)
-        fields.extend(_static_info(spec) for spec in POSITION_FIELD_SPECS)
-        fields.extend(_static_info(spec) for spec in TRADE_FIELD_SPECS)
-        fields.extend(_static_info(spec) for spec in OPEN_ORDER_SUMMARY_FIELD_SPECS)
-    if has_open_orders:
-        fields.extend(_static_info(spec) for spec in OPEN_ORDER_DETAIL_FIELD_SPECS)
-    if ranked:
-        fields.extend(_static_info(spec) for spec in SORT_FIELD_SPECS if spec.field != "score" or scored)
-    if has_order_event:
-        fields.extend(_static_info(spec) for spec in EVENT_FIELD_SPECS)
-    for meta in all_computed:
-        collision = name_counts[meta.name] > 1
-        source_label = meta.source_node_name if collision else None
-        display = f"{meta.name}（{source_label}）" if collision and source_label else meta.name
-        fields.append(
-            AvailableFieldInfo(
-                namespace="computed",
-                field=meta.name,
-                label=meta.name,
-                display_label=display,
-                category="computed",
-                unit=meta.unit,
-                expression_token=meta.name,
-                source_node_id=meta.source_node_id,
-                source_label=source_label,
-                disambiguate_source=collision,
-                description=f"来自计算节点「{meta.source_node_name}」的命名字段" if collision else "上游命名计算字段",
+        if has_units:
+            fields.extend(_static_info(spec) for spec in UNIT_FIELD_SPECS)
+            fields.extend(_static_info(spec) for spec in POSITION_FIELD_SPECS)
+            fields.extend(_static_info(spec) for spec in TRADE_FIELD_SPECS)
+            fields.extend(_static_info(spec) for spec in OPEN_ORDER_SUMMARY_FIELD_SPECS)
+        if has_open_orders:
+            fields.extend(_static_info(spec) for spec in OPEN_ORDER_DETAIL_FIELD_SPECS)
+        if ranked:
+            fields.extend(_static_info(spec) for spec in SORT_FIELD_SPECS if spec.field != "score" or scored)
+        if has_order_event:
+            fields.extend(_static_info(spec) for spec in EVENT_FIELD_SPECS)
+        for meta in all_computed:
+            collision = name_counts[meta.name] > 1
+            source_label = meta.source_node_name if collision else None
+            display = f"{meta.name}（{source_label}）" if collision and source_label else meta.name
+            fields.append(
+                AvailableFieldInfo(
+                    namespace="computed",
+                    field=meta.name,
+                    label=meta.name,
+                    display_label=display,
+                    category="computed",
+                    unit=meta.unit,
+                    expression_token=meta.name,
+                    source_node_id=meta.source_node_id,
+                    source_label=source_label,
+                    disambiguate_source=collision,
+                    description=f"来自计算节点「{meta.source_node_name}」的命名字段"
+                    if collision
+                    else "上游命名计算字段",
+                )
             )
-        )
 
     needle = query.strip().lower()
     if needle:
@@ -982,7 +1006,7 @@ collect_available_fields = available_fields
 
 def node_types_catalog() -> tuple[dict[str, Any], ...]:
     """
-    导出 14 类原生工作流节点的分类、输入集合类型、默认端口契约及默认配置模板。
+    导出 15 类原生工作流节点的分类、输入集合类型、默认端口契约及默认配置模板。
     """
     stocks = ("stocks",)
     samples: tuple[
@@ -1009,6 +1033,7 @@ def node_types_catalog() -> tuple[dict[str, Any], ...]:
         ("watchlist_write", "写入股票池", "action", stocks, WatchlistWriteNode("watchlist_write", "", "add")),
         ("trade", "交易", "action", stocks, default_trade_node("buy")),
         ("cancel", "撤单", "action", stocks, CancelNode("cancel", "inherit", (), None, "current_workflow")),
+        ("position_limit", "设置单元仓位", "action", stocks, PositionLimitNode()),
     )
     return tuple(
         {
@@ -1081,6 +1106,8 @@ def field_catalog_payload() -> dict[str, Any]:
 
 
 __all__ = [
+    "ADVICE_FIELDS_BY_NAME",
+    "ADVICE_FIELD_SPECS",
     "BUILTIN_EXPRESSION_FIELD_MAP",
     "DEFAULT_EXPRESSION_INPUT_SPEC",
     "EVENT_FIELDS_BY_NAME",

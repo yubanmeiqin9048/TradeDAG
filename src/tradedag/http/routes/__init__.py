@@ -5,6 +5,7 @@
 from fastapi import APIRouter
 
 from tradedag.http.routes.account import router as account_router
+from tradedag.http.routes.advice import router as advice_router
 from tradedag.http.routes.backtests import router as backtests_router
 from tradedag.http.routes.backups import router as backups_router
 from tradedag.http.routes.events import router as events_router
@@ -29,6 +30,7 @@ ALL_ROUTERS: tuple[APIRouter, ...] = (
     overview_router,
     pending_router,
     sources_router,
+    advice_router,
     market_router,
     formulas_router,
     watchlists_router,
@@ -43,6 +45,7 @@ ALL_ROUTERS: tuple[APIRouter, ...] = (
 __all__ = [
     "ALL_ROUTERS",
     "account_router",
+    "advice_router",
     "backtests_router",
     "backups_router",
     "events_router",

@@ -16,6 +16,7 @@ export type DatePresetKey = "5d" | "10d" | "1m" | "3m" | "1y" | "ytd";
 
 export interface UnitOverrideDraftState {
   initialCapital: string;
+  basePositionLimitPct?: string;
   customFeeEnabled: boolean;
   feeRule: FeeRule;
 }
@@ -255,21 +256,37 @@ export function isValidPositiveAmount(raw: string): boolean {
 
 export function buildUnitOverrideEntry(
   draft: UnitOverrideDraftState | undefined,
-  options?: { defaultInitialCapital?: string; validateFee?: boolean },
+  options?: {
+    defaultInitialCapital?: string;
+    defaultBasePositionLimitPct?: string;
+    validateFee?: boolean;
+  },
 ): BacktestUnitOverride | null {
   if (!draft) return null;
   const capTrimmed = draft.initialCapital.trim();
   const capChanged =
     capTrimmed !== "" &&
     (options?.defaultInitialCapital === undefined || capTrimmed !== options.defaultInitialCapital);
+  const limitRaw = draft.basePositionLimitPct?.trim() ?? "";
+  const limitRatio = limitRaw !== "" ? percentToRatioString(limitRaw) : null;
+  const defaultLimitNum =
+    options?.defaultBasePositionLimitPct !== undefined
+      ? Number(options.defaultBasePositionLimitPct)
+      : undefined;
+  const limitChanged =
+    limitRatio !== null &&
+    (defaultLimitNum === undefined ||
+      !Number.isFinite(defaultLimitNum) ||
+      Number(limitRatio) !== defaultLimitNum);
   const fee = draft.customFeeEnabled
     ? options?.validateFee
       ? (parseFeeRule(draft.feeRule) ?? null)
       : draft.feeRule
     : null;
-  if (!capChanged && !fee) return null;
+  if (!capChanged && !limitChanged && !fee) return null;
   return {
     ...(capChanged ? { initial_capital: capTrimmed } : {}),
+    ...(limitChanged ? { base_position_limit_pct: limitRatio } : {}),
     ...(fee ? { fee_rule: fee } : {}),
   };
 }

@@ -10,7 +10,6 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Body, Depends, Query, Request
 from tradedag_sdk.types import BEIJING, PositionKey, Security, Side
 
-from tradedag.backtest._sql import BacktestReportSortKey
 from tradedag.backtest.models import (
     BacktestComparisonResponse,
     BacktestConfigPreview,
@@ -19,6 +18,7 @@ from tradedag.backtest.models import (
     BacktestDividendRecord,
     BacktestOrderRecord,
     BacktestReportDetail,
+    BacktestReportSortKey,
     BacktestReportSummary,
     BacktestRoundSummary,
     BacktestRunDetail,

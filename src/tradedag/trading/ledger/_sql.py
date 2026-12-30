@@ -108,6 +108,8 @@ class UnitRecord:
     fee_rule: FeeRule | None = None
     cycle_id: str | None = None
     submission_paused: bool = False
+    daily_position_limit_pct: Decimal | None = None
+    daily_limit_date: date | None = None
 
 
 @dataclass(frozen=True)
@@ -135,7 +137,9 @@ def install_portfolio_tables(conn: Connection) -> None:
         """CREATE TABLE wb_unit (
             id TEXT PRIMARY KEY, config TEXT NOT NULL, archived INTEGER NOT NULL, cash TEXT NOT NULL,
             environment TEXT NOT NULL CHECK(environment IN ('live','simulated')), fee_rule TEXT,
-            CHECK((environment='simulated') = (fee_rule IS NOT NULL)))""",
+            daily_position_limit_pct TEXT, daily_limit_date TEXT,
+            CHECK((environment='simulated') = (fee_rule IS NOT NULL)),
+            CHECK((daily_position_limit_pct IS NULL) = (daily_limit_date IS NULL)))""",
         """CREATE TABLE wb_cycle (
             id TEXT PRIMARY KEY, unit_id TEXT NOT NULL REFERENCES wb_unit(id), started TEXT NOT NULL,
             initial_cash TEXT NOT NULL, paused INTEGER NOT NULL, ended TEXT, closing_cash TEXT)""",
@@ -208,7 +212,11 @@ PORTFOLIO_SCHEMA = SchemaComponent(
     change_rules=(
         ChangeRule("wb_cycle", ("unit_id", "started", "initial_cash", "paused", "ended", "closing_cash"), ("account",)),
         ChangeRule("wb_adjustment", ("cycle_id", "adjusted", "amount", "balance"), ("account",)),
-        ChangeRule("wb_unit", ("config", "archived", "cash", "environment", "fee_rule"), ("account",)),
+        ChangeRule(
+            "wb_unit",
+            ("config", "archived", "cash", "environment", "fee_rule", "daily_position_limit_pct", "daily_limit_date"),
+            ("account",),
+        ),
         ChangeRule(
             "wb_lot",
             (
@@ -291,9 +299,12 @@ class PortfolioStore:
                 _FEE_RULE.validate_json(fee) if fee else None,
                 cycle_id,
                 bool(paused),
+                Decimal(daily_pct) if daily_pct is not None else None,
+                date.fromisoformat(daily_date) if daily_date is not None else None,
             )
-            for uid, config, archived, cash, unit_env, fee, cycle_id, paused in conn.execute(
-                "SELECT u.id,u.config,u.archived,u.cash,u.environment,u.fee_rule,c.id,c.paused FROM wb_unit u "
+            for uid, config, archived, cash, unit_env, fee, cycle_id, paused, daily_pct, daily_date in conn.execute(
+                "SELECT u.id,u.config,u.archived,u.cash,u.environment,u.fee_rule,c.id,c.paused,"
+                "u.daily_position_limit_pct,u.daily_limit_date FROM wb_unit u "
                 "LEFT JOIN wb_cycle c ON c.unit_id=u.id AND c.ended IS NULL ORDER BY u.rowid"
             )
             if (not unit_ids or uid in unit_ids) and (environment is None or unit_env == environment)
@@ -325,7 +336,7 @@ class PortfolioStore:
         fee_rule: FeeRule | None = None,
     ) -> None:
         write_conn(tx).execute(
-            "INSERT INTO wb_unit VALUES(?,?,0,?,?,?)",
+            "INSERT INTO wb_unit VALUES(?,?,0,?,?,?,NULL,NULL)",
             (
                 unit_id,
                 canonical_json(config, adapter=_UNIT_CONFIG),
@@ -432,6 +443,22 @@ class PortfolioStore:
     def update_unit_config(self, tx: WriteTx, unit_id: str, config: UnitConfig) -> None:
         write_conn(tx).execute(
             "UPDATE wb_unit SET config=? WHERE id=?", (canonical_json(config, adapter=_UNIT_CONFIG), unit_id)
+        )
+
+    def update_daily_position_limit(
+        self,
+        tx: WriteTx,
+        unit_id: str,
+        position_limit_pct: Decimal | None,
+        effective_date: date | None,
+    ) -> None:
+        write_conn(tx).execute(
+            "UPDATE wb_unit SET daily_position_limit_pct=?,daily_limit_date=? WHERE id=?",
+            (
+                str(position_limit_pct) if position_limit_pct is not None else None,
+                effective_date.isoformat() if effective_date is not None else None,
+                unit_id,
+            ),
         )
 
     def archive_unit(self, tx: WriteTx, unit_id: str) -> None:

@@ -43,7 +43,7 @@ def _edge(edge_id: str, src: str, src_port: str, dst: str, dst_port: str, kind: 
 
 
 def test_retention_settings_default_validation_and_persistence_across_reopen(tmp_path: Path) -> None:
-    assert SCHEMA_VERSION == 24
+    assert SCHEMA_VERSION == 25
     assert "wb_settings" in expected_tables(ALL_SCHEMA_COMPONENTS)
 
     scene = Scene(tmp_path / "retention_settings")

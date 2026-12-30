@@ -8,6 +8,7 @@ from unittest.mock import Mock
 from tradedag_sdk import BEIJING, Problem, Quote, Rejected, Security, Stamp
 
 from tests.support.scenes import Clock
+from tradedag.advice.models import AdviceResult
 from tradedag.formula.models import (
     ConstantValue,
     FieldRefValue,
@@ -51,6 +52,9 @@ from tradedag.workflow.models import (
     Node,
     NodeResult,
     OrderScope,
+    PositionLimitActionRecord,
+    PositionLimitDuration,
+    PositionLimitOperation,
     ResultStatus,
     RouteNode,
     RouteRule,
@@ -149,6 +153,10 @@ class _PureMemoryRoundEnv:
         del unit
         return ()
 
+    def read_position_advice(self, day: date, deadline: datetime) -> AdviceResult:
+        del day, deadline
+        raise Rejected(Problem("missing_input", "未选用仓位建议插件"))
+
     def check_interrupt(self) -> None:
         return None
 
@@ -216,6 +224,29 @@ class _PureMemoryRoundEnv:
         del node_id, scope, order, perms, now, wait_seconds
         return "confirmed", None
 
+    def apply_position_limit(
+        self,
+        node_id: str,
+        unit_id: str,
+        *,
+        target_pct: Decimal,
+        duration: PositionLimitDuration,
+        operation: PositionLimitOperation,
+        trading_date: date,
+        now: datetime,
+    ) -> PositionLimitActionRecord:
+        del node_id, now
+        return PositionLimitActionRecord(
+            unit_id=unit_id,
+            environment="simulated",
+            duration=duration,
+            operation=operation,
+            previous_effective_pct=Decimal(1),
+            target_pct=target_pct,
+            applied_effective_pct=target_pct,
+            outcome="applied",
+        )
+
     def classify_rejected(self, step: Step, exc: Rejected) -> ResultStatus:
         del step
         if exc.problem.code == "timeout":
@@ -231,7 +262,7 @@ class _PureMemoryRoundEnv:
         self,
         step: Step,
         state: NodeResult,
-        outcome: SourceResult,
+        outcome: SourceResult | AdviceResult,
         wait_until: datetime,
         wait_reason: str,
     ) -> tuple[NodeResult, bool]:

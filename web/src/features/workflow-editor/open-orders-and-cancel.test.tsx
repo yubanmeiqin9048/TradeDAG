@@ -12,7 +12,7 @@ import { NodeForm, type Catalog } from "./node-form";
 
 const UNIT_LIVE: Unit = {
   unit_id: "u-live",
-  config: { name: "实盘主单元", max_holdings: 5, max_single_position_pct: null },
+  config: { name: "实盘主单元", max_holdings: 5, max_single_position_pct: null, base_position_limit_pct: "1" },
   archived: false,
   cash: "50000",
   reserved_cash: "0",
@@ -26,7 +26,7 @@ const UNIT_LIVE: Unit = {
 
 const UNIT_SIM: Unit = {
   unit_id: "u-sim",
-  config: { name: "模拟对照单元", max_holdings: 3, max_single_position_pct: null },
+  config: { name: "模拟对照单元", max_holdings: 3, max_single_position_pct: null, base_position_limit_pct: "1" },
   archived: false,
   cash: "100000",
   reserved_cash: "0",

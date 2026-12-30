@@ -21,6 +21,7 @@ from tradedag.backtest.models import (
     BacktestLedgerTotals,
     BacktestOrderRecord,
     BacktestReportOrigin,
+    BacktestReportSortKey,
     BacktestReportSummary,
     BacktestRoundSummary,
     BacktestTaskProgress,
@@ -41,16 +42,6 @@ from tradedag.workflow.models import Member, NodeResult, Run, TracePlanningSkip
 _BACKTEST_SCHEMA_VERSION = 3
 _BUSY_TIMEOUT_MS = 5000
 _PCT_QUANT = Decimal("0.01")
-
-type BacktestReportSortKey = Literal[
-    "created_at",
-    "start_date",
-    "total_return",
-    "cagr",
-    "max_drawdown",
-    "sharpe_ratio",
-    "ending_equity",
-]
 
 _SQL_SORT_DIR: dict[SortOrder, Literal["ASC", "DESC"]] = {"asc": "ASC", "desc": "DESC"}
 _BACKTEST_NUMERIC_SORT_COLS: dict[str, str] = {

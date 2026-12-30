@@ -127,6 +127,8 @@ const REV: Revision = {
             value: { kind: "constant", value: 1000, unit: "shares" },
             direction: "both",
             min_delta_unit: "amount",
+            scale_with_position_limit: true,
+            reserve_for_remaining_quota: false,
           },
           rule: {
             priority: 0,
@@ -194,7 +196,7 @@ function stubEditorApi() {
     items: [
       {
         unit_id: "u-1",
-        config: { name: "模拟一", max_holdings: 5, max_single_position_pct: "0.5" },
+        config: { name: "模拟一", max_holdings: 5, max_single_position_pct: "0.5", base_position_limit_pct: "1" },
         environment: "simulated",
         archived: false,
         cash: "100000.00",
@@ -826,6 +828,7 @@ describe("GraphEditor 画布回放交互", () => {
           deadline_reason: null,
           watchlist_diff: null,
           set_stats: [],
+          position_limit_actions: [],
         },
         {
           result_id: `${runId}-route`,
@@ -856,6 +859,7 @@ describe("GraphEditor 画布回放交互", () => {
           deadline_reason: null,
           watchlist_diff: null,
           set_stats: [],
+          position_limit_actions: [],
         },
         {
           result_id: `${runId}-trade`,
@@ -874,6 +878,7 @@ describe("GraphEditor 画布回放交互", () => {
           deadline_reason: null,
           watchlist_diff: null,
           set_stats: [],
+          position_limit_actions: [],
         },
       ],
       skips:
@@ -1074,6 +1079,7 @@ describe("GraphEditor 画布回放交互", () => {
           deadline_reason: null,
           watchlist_diff: null,
           set_stats: [],
+          position_limit_actions: [],
         },
         {
           result_id: "r-route",
@@ -1104,6 +1110,7 @@ describe("GraphEditor 画布回放交互", () => {
           deadline_reason: null,
           watchlist_diff: null,
           set_stats: [],
+          position_limit_actions: [],
         },
       ],
     });
@@ -1463,6 +1470,7 @@ describe("GraphEditor 画布回放交互", () => {
           deadline_reason: null,
           watchlist_diff: null,
           set_stats: [],
+          position_limit_actions: [],
         },
       ],
     });

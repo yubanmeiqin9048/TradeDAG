@@ -5,15 +5,23 @@ import {
   ArrowUpFromLine,
   Check,
   Edit3,
+  Gauge,
   MoreHorizontal,
   PackageOpen,
   RefreshCw,
+  RotateCcw,
   Search,
+  Sparkles,
   X,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 
-import { ACCOUNT_TOPICS, RESOURCE_TOPICS, queryKeys } from "@/shared/api/queries";
+import {
+  ACCOUNT_TOPICS,
+  RESOURCE_TOPICS,
+  queryKeys,
+  todayAdviceQueryOptions,
+} from "@/shared/api/queries";
 import {
   api,
   type FeeRule,
@@ -92,10 +100,20 @@ import {
   Field,
   Figure,
   TableSkeleton,
+  formatPositionLimitPct,
   formatSinglePositionPct,
+  resolveUnitPositionLimit,
   type BasicQuery,
   type Unassigned,
 } from "./shared";
+
+const DAILY_LIMIT_PRESETS: readonly { label: string; ratio: string; pct: number }[] = [
+  { label: "0% 仅卖", ratio: "0", pct: 0 },
+  { label: "30%", ratio: "0.3", pct: 30 },
+  { label: "50%", ratio: "0.5", pct: 50 },
+  { label: "80%", ratio: "0.8", pct: 80 },
+  { label: "100%", ratio: "1", pct: 100 },
+];
 
 const RESERVATION: Record<ReservationStatus, [string, Tone]> = {
   active: ["占用中", "live"],
@@ -169,9 +187,14 @@ function ConfigForm({
     base?.max_single_position_pct != null && Number.isFinite(Number(base.max_single_position_pct))
       ? String(Number((Number(base.max_single_position_pct) * 100).toFixed(2)))
       : "";
+  const initialBaseLimitText =
+    base?.base_position_limit_pct != null && Number.isFinite(Number(base.base_position_limit_pct))
+      ? String(Number((Number(base.base_position_limit_pct) * 100).toFixed(2)))
+      : "100";
   const [name, setName] = useState(copyFrom ? copyFrom.config.name + " 副本" : initial?.name ?? "");
   const [max, setMax] = useState(String(base?.max_holdings ?? 5));
   const [maxPctText, setMaxPctText] = useState(initialPctText);
+  const [baseLimitText, setBaseLimitText] = useState(initialBaseLimitText);
   const [environment, setEnvironment] = useState<Unit["environment"] | "">("");
   const [cash, setCash] = useState("1000000");
   const [feeDraft, setFeeDraft] = useState<FeeRule>(DEFAULT_SIMULATION_FEE);
@@ -192,14 +215,23 @@ function ConfigForm({
   const parsedPct = trimmedPct === "" ? null : Number(trimmedPct);
   const pctValid = parsedPct === null || (Number.isFinite(parsedPct) && parsedPct > 0 && parsedPct <= 100);
   const normalizedPct = parsedPct === null ? null : String(Number((parsedPct / 100).toFixed(4)));
-  const valid = name.trim() !== "" && Number.isInteger(maxN) && maxN >= 1 && pctValid && feeValid;
+  const trimmedBaseLimit = baseLimitText.trim();
+  const parsedBaseLimit = trimmedBaseLimit === "" ? NaN : Number(trimmedBaseLimit);
+  const baseLimitValid =
+    Number.isFinite(parsedBaseLimit) && parsedBaseLimit >= 0 && parsedBaseLimit <= 100;
+  const normalizedBaseLimit = baseLimitValid ? String(Number((parsedBaseLimit / 100).toFixed(4))) : "1";
+  const valid =
+    name.trim() !== "" && Number.isInteger(maxN) && maxN >= 1 && pctValid && baseLimitValid && feeValid;
   const initialNormalizedPct =
     initial?.max_single_position_pct != null ? String(Number(initial.max_single_position_pct)) : null;
+  const initialNormalizedBaseLimit =
+    initial?.base_position_limit_pct != null ? String(Number(initial.base_position_limit_pct)) : "1";
   const dirty =
     !initial ||
     name.trim() !== initial.name ||
     maxN !== initial.max_holdings ||
-    normalizedPct !== initialNormalizedPct;
+    normalizedPct !== initialNormalizedPct ||
+    normalizedBaseLimit !== initialNormalizedBaseLimit;
 
   return (
     <form
@@ -210,6 +242,7 @@ function ConfigForm({
           name: name.trim(),
           max_holdings: maxN,
           max_single_position_pct: normalizedPct,
+          base_position_limit_pct: normalizedBaseLimit,
         });
         if (unit) onDone(unit);
       }}
@@ -277,22 +310,36 @@ function ConfigForm({
         </Field>
       </div>
 
-      <Field label="单股最大仓位上限（%，选填）">
-        <Input
-          aria-label="单股最大仓位上限"
-          inputMode="decimal"
-          disabled={!!copyFrom}
-          value={maxPctText}
-          onChange={(e) => setMaxPctText(e.target.value)}
-          placeholder="留空表示不限，例如 30 表示 30%"
-          className="font-mono"
-        />
-        <p className="text-2xs text-faint">仅约束主动增持；资金分配方式在工作流的交易节点内设置。</p>
-      </Field>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <Field label="单股最大仓位上限（%，选填）">
+          <Input
+            aria-label="单股最大仓位上限"
+            inputMode="decimal"
+            disabled={!!copyFrom}
+            value={maxPctText}
+            onChange={(e) => setMaxPctText(e.target.value)}
+            placeholder="留空不限，如 30"
+            className="font-mono"
+          />
+          <p className="text-2xs text-faint">仅约束主动增持；资金分配在交易节点设置。</p>
+        </Field>
+        <Field label="基准总仓位上限（%，0–100）">
+          <Input
+            aria-label="基准总仓位上限"
+            inputMode="decimal"
+            disabled={!!copyFrom}
+            value={baseLimitText}
+            onChange={(e) => setBaseLimitText(e.target.value)}
+            placeholder="默认 100"
+            className="font-mono"
+          />
+          <p className="text-2xs text-faint">持久基准上限；0% 表示仅允许卖出，禁止买入或增持。</p>
+        </Field>
+      </div>
 
-      {!valid && (name !== "" || max !== "" || trimmedPct !== "") && (
+      {!valid && (name !== "" || max !== "" || trimmedPct !== "" || trimmedBaseLimit !== "") && (
         <p className="text-2xs text-body">
-          单元名称不能为空，持股名额上限需为大于等于 1 的整数，单股最大仓位需留空或填 0 到 100 之间的数值。
+          单元名称不能为空，持股名额上限需为大于等于 1 的整数，单股最大仓位需留空或填 0 到 100 之间的数值，基准总仓位上限需填 0 到 100 之间的数值。
         </p>
       )}
 
@@ -426,12 +473,49 @@ export function UnitDetail({
     placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[1] === id ? prev : undefined),
   });
   const archive = useAction(api.archiveUnit);
+  const setDailyLimit = useAction((pct: string) => api.setDailyPositionLimit(id, pct));
+  const clearDailyLimit = useAction(() => api.clearDailyPositionLimit(id));
+  const todayAdvice = useQuery(todayAdviceQueryOptions({ enabled: !unit.archived }));
 
   const [editOpen, setEditOpen] = useState(false);
   const [returnOpen, setReturnOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [posSearch, setPosSearch] = useState("");
   const [onlyActiveRes, setOnlyActiveRes] = useState(false);
+  const [customLimitText, setCustomLimitText] = useState("");
+
+  const limitInfo = resolveUnitPositionLimit(unit);
+  const advice = todayAdvice.data;
+  const hasCompleteAdvice = Boolean(
+    advice?.status?.selected && advice.read_status === "complete" && advice.position_pct != null,
+  );
+  const parsedCustomLimit = customLimitText.trim() === "" ? NaN : Number(customLimitText.trim());
+  const customLimitValid =
+    Number.isFinite(parsedCustomLimit) && parsedCustomLimit >= 0 && parsedCustomLimit <= 100;
+  const limitBusy = setDailyLimit.pending || clearDailyLimit.pending;
+
+  const applyDailyLimitRatio = async (ratio: string, sourceLabel?: string) => {
+    const updated = await setDailyLimit.run(ratio);
+    if (updated) {
+      setCustomLimitText("");
+      toast.success(
+        "已更新单日临时总仓位上限",
+        `${unit.config.name} · ${formatPositionLimitPct(ratio)}${sourceLabel ? `（${sourceLabel}）` : ""}`,
+      );
+      onChanged();
+    }
+  };
+
+  const handleClearDailyLimit = async () => {
+    const updated = await clearDailyLimit.run();
+    if (updated) {
+      toast.success(
+        "已恢复持久基准总仓位上限",
+        `${unit.config.name} · 持久基准 ${formatPositionLimitPct(updated.config.base_position_limit_pct)}`,
+      );
+      onChanged();
+    }
+  };
 
   const update = (config: UnitConfigInput) => api.updateUnit(id, config);
   const max = unit.config.max_holdings;
@@ -576,6 +660,147 @@ export function UnitDetail({
               />
             )}
           </div>
+        </div>
+
+        <div
+          aria-label="总仓位上限控制"
+          className="flex flex-col gap-2.5 border-t border-border-soft bg-inset/25 px-[18px] py-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-2xs font-medium text-muted-foreground">
+                <Gauge aria-hidden className="size-3.5 text-faint" />
+                当前生效总仓位上限
+              </span>
+              <span
+                className={cn(
+                  "font-mono text-sm font-semibold tabular-nums",
+                  limitInfo.isZero ? "text-warn-fg" : "text-foreground",
+                )}
+              >
+                {formatPositionLimitPct(limitInfo.effectivePct)}
+              </span>
+              {limitInfo.isZero && <Badge tone="warn">仅允许卖出</Badge>}
+              {limitInfo.isDailyOverride ? (
+                <>
+                  <Badge tone="live">
+                    单日临时 {formatPositionLimitPct(limitInfo.effectivePct)} · 目标交易日 {limitInfo.dailyDate}
+                  </Badge>
+                  <span className="text-2xs text-faint">
+                    持久基准 {formatPositionLimitPct(limitInfo.basePct)}
+                  </span>
+                </>
+              ) : (
+                <Badge tone="mute">
+                  持久基准 {formatPositionLimitPct(limitInfo.basePct)}
+                </Badge>
+              )}
+            </div>
+
+            {!unit.archived && limitInfo.isDailyOverride && (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={limitBusy}
+                pending={clearDailyLimit.pending}
+                pendingText="恢复中…"
+                onClick={() => void handleClearDailyLimit()}
+              >
+                {!clearDailyLimit.pending && <RotateCcw />}
+                恢复基准
+              </Button>
+            )}
+          </div>
+
+          {!unit.archived && (
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1" role="group" aria-label="单日总仓位快捷挡位">
+                {DAILY_LIMIT_PRESETS.map((preset) => {
+                  const isCurrent =
+                    limitInfo.isDailyOverride &&
+                    Math.abs(Number(limitInfo.effectivePct) - preset.pct / 100) < 1e-6;
+                  return (
+                    <Button
+                      key={preset.ratio}
+                      type="button"
+                      size="sm"
+                      variant={isCurrent ? "primary" : "secondary"}
+                      className="h-7 px-2 font-mono text-2xs"
+                      disabled={limitBusy}
+                      onClick={() => void applyDailyLimitRatio(preset.ratio)}
+                    >
+                      {preset.label}
+                    </Button>
+                  );
+                })}
+              </div>
+
+              <form
+                className="flex items-center gap-1.5"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!customLimitValid || limitBusy) return;
+                  const ratio = String(Number((parsedCustomLimit / 100).toFixed(4)));
+                  void applyDailyLimitRatio(ratio);
+                }}
+              >
+                <div className="relative w-24">
+                  <Input
+                    aria-label="自定义单日总仓位上限（%）"
+                    inputMode="decimal"
+                    placeholder="自定义"
+                    value={customLimitText}
+                    onChange={(e) => setCustomLimitText(e.target.value)}
+                    className="h-7 bg-card pr-6 font-mono text-2xs tabular-nums"
+                  />
+                  <span className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 font-mono text-2xs text-faint">
+                    %
+                  </span>
+                </div>
+                <Button
+                  type="submit"
+                  size="sm"
+                  variant="secondary"
+                  className="h-7 px-2.5 text-2xs"
+                  disabled={!customLimitValid || limitBusy}
+                  pending={setDailyLimit.pending}
+                >
+                  设为单日临时
+                </Button>
+              </form>
+            </div>
+          )}
+
+          {!unit.archived && hasCompleteAdvice && advice && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-soft bg-card/85 px-3 py-2 text-2xs">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Sparkles aria-hidden className="size-3.5 text-info-fg" />
+                <span className="font-medium text-foreground">
+                  外部仓位建议：{formatPositionLimitPct(advice.position_pct)}
+                </span>
+                {advice.status.plugin_name && (
+                  <span className="text-muted-foreground">
+                    （{advice.status.plugin_name} · {advice.trading_date}）
+                  </span>
+                )}
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                className="h-6 px-2 text-2xs"
+                disabled={limitBusy}
+                onClick={() => void applyDailyLimitRatio(advice.position_pct!, "外部仓位建议")}
+              >
+                套用为单日临时仓位
+              </Button>
+            </div>
+          )}
+
+          {(setDailyLimit.error || clearDailyLimit.error) && (
+            <ErrorBanner error={setDailyLimit.error ?? clearDailyLimit.error} />
+          )}
         </div>
 
         {!!unit.blockers.length && (

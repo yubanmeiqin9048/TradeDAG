@@ -43,7 +43,7 @@ const UNASSIGNED_DATA: Unassigned = {
 
 const UNIT_A: Unit = {
   unit_id: "unit-alpha-01",
-  config: { name: "动量主仓", max_holdings: 5, max_single_position_pct: null },
+  config: { name: "动量主仓", max_holdings: 5, max_single_position_pct: null, base_position_limit_pct: "1" },
   archived: false,
   cash: "50000.00",
   reserved_cash: "1000.00",
@@ -425,6 +425,7 @@ it("新建虚拟交易单元弹窗预填默认费用并支持独立提交 ETF �
             name: body.name,
             max_holdings: body.max_holdings,
             max_single_position_pct: body.max_single_position_pct ?? null,
+            base_position_limit_pct: String(body.base_position_limit_pct ?? "1"),
           },
           cash: body.initial_cash ?? "1000000",
           fee_rule: body.fee_rule,
@@ -458,6 +459,7 @@ it("新建虚拟交易单元弹窗预填默认费用并支持独立提交 ETF �
         initial_cash: "1000000",
         max_holdings: 5,
         max_single_position_pct: null,
+        base_position_limit_pct: "1",
         fee_rule: {
           commission_rate: "0.00025",
           minimum_commission: "5",
@@ -543,7 +545,15 @@ it("通过 Dialog 新建与修改交易单元，并通过 ConfirmDialog 归档�
   fireEvent.click(createDialog.getByRole("button", { name: "创建单元" }));
 
   await waitFor(() =>
-    expect(createdPayloads).toEqual([{ name: "趋势轮动", environment: "live", max_holdings: 8, max_single_position_pct: "0.3" }]),
+    expect(createdPayloads).toEqual([
+      {
+        name: "趋势轮动",
+        environment: "live",
+        max_holdings: 8,
+        max_single_position_pct: "0.3",
+        base_position_limit_pct: "1",
+      },
+    ]),
   );
   expect(await screen.findByRole("heading", { name: "趋势轮动" })).toBeInTheDocument();
 
@@ -553,7 +563,14 @@ it("通过 Dialog 新建与修改交易单元，并通过 ConfirmDialog 归档�
   fireEvent.click(editDialog.getByRole("button", { name: "保存配置" }));
 
   await waitFor(() =>
-    expect(updatedPayloads).toEqual([{ name: "趋势轮动二期", max_holdings: 8, max_single_position_pct: "0.3" }]),
+    expect(updatedPayloads).toEqual([
+      {
+        name: "趋势轮动二期",
+        max_holdings: 8,
+        max_single_position_pct: "0.3",
+        base_position_limit_pct: "1",
+      },
+    ]),
   );
   expect(await screen.findByRole("heading", { name: "趋势轮动二期" })).toBeInTheDocument();
 
@@ -751,7 +768,7 @@ it("部分账户核对显示失败范围和实测时间，不提示完整成功"
 it("展示大额现金同步差额醒目提示，并在亏空受阻时允许将单元未预占现金转回未分配", async () => {
   const unit: Unit = {
     unit_id: "u-blocked-01",
-    config: { name: "零缓冲单元", max_holdings: 3, max_single_position_pct: null },
+    config: { name: "零缓冲单元", max_holdings: 3, max_single_position_pct: null, base_position_limit_pct: "1" },
     archived: false,
     cash: "60000.00",
     reserved_cash: "10000.00",
@@ -1151,4 +1168,106 @@ it("单元明细持仓、批次、预占各自独立分页并展示服务端总�
     ),
   );
   expect(resCashHeader).toHaveAttribute("aria-sort", "descending");
+});
+
+it("交易单元支持配置基准总仓位上限、快捷/自定义单日临时覆盖、恢复基准及一键套用外部仓位建议", async () => {
+  let unit: Unit = {
+    ...UNIT_A,
+    config: { ...UNIT_A.config, base_position_limit_pct: "0.8" },
+    daily_position_limit_pct: null,
+    daily_limit_date: null,
+  };
+  const limitRequests: { method: string; body?: unknown }[] = [];
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, init?: RequestInit) => {
+      const path = new URL(input, "http://localhost").pathname;
+      const method = init?.method ?? "GET";
+      if (path.endsWith("/units") && method === "GET") {
+        return Response.json({ items: [unit], total: 1, refreshed_at: NOW });
+      }
+      if (path.endsWith("/advice/today") && method === "GET") {
+        return Response.json({
+          status: {
+            selected: true,
+            available: true,
+            plugin_id: "demo-advice",
+            plugin_name: "宏观仓位建议",
+            reason: null,
+          },
+          trading_date: "2026-12-04",
+          read_status: "complete",
+          position_pct: "0.6",
+          snapshot_id: "adv-1",
+          available_at: NOW,
+          received_at: NOW,
+          next_check_at: null,
+          deadline: null,
+          problem: null,
+        });
+      }
+      if (path.endsWith(`/units/${unit.unit_id}/daily-position-limit`) && method === "PUT") {
+        const body = JSON.parse(init?.body as string);
+        limitRequests.push({ method, body });
+        unit = {
+          ...unit,
+          daily_position_limit_pct: String(body.position_limit_pct),
+          daily_limit_date: "2026-12-04",
+        };
+        return Response.json(unit);
+      }
+      if (path.endsWith(`/units/${unit.unit_id}/daily-position-limit`) && method === "DELETE") {
+        limitRequests.push({ method });
+        unit = { ...unit, daily_position_limit_pct: null, daily_limit_date: null };
+        return Response.json(unit);
+      }
+      if (path.endsWith(`/units/${unit.unit_id}`) && method === "PUT") {
+        const body = JSON.parse(init?.body as string);
+        unit = { ...unit, config: { ...body, base_position_limit_pct: String(body.base_position_limit_pct) } };
+        return Response.json(unit);
+      }
+      if (path.includes("/account")) return Response.json({ code: "not_found", message: "无账户" }, { status: 404 });
+      return Response.json({ items: [], total: 0, refreshed_at: NOW });
+    }),
+  );
+
+  render(<UnitsPage embedded />);
+  expect(await screen.findByText("持久基准 80%")).toBeInTheDocument();
+  expect(await screen.findByText("外部仓位建议：60%")).toBeInTheDocument();
+
+  // 一键套用外部仓位建议
+  fireEvent.click(screen.getByRole("button", { name: "套用为单日临时仓位" }));
+  expect(await screen.findByText("单日临时 60% · 目标交易日 2026-12-04")).toBeInTheDocument();
+
+  // 点击 0% 仅卖挡位，醒目展示仅允许卖出
+  fireEvent.click(screen.getByRole("button", { name: "0% 仅卖" }));
+  expect(await screen.findByText("单日临时 0% · 目标交易日 2026-12-04")).toBeInTheDocument();
+  expect(screen.getAllByText("仅允许卖出").length).toBeGreaterThan(0);
+
+  // 自定义百分比提交
+  fireEvent.change(screen.getByLabelText("自定义单日总仓位上限（%）"), { target: { value: "45" } });
+  fireEvent.click(screen.getByRole("button", { name: "设为单日临时" }));
+  expect(await screen.findByText("单日临时 45% · 目标交易日 2026-12-04")).toBeInTheDocument();
+
+  // 恢复基准
+  fireEvent.click(screen.getByRole("button", { name: "恢复基准" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "恢复基准" })).not.toBeInTheDocument());
+  expect(screen.getByText("持久基准 80%")).toBeInTheDocument();
+
+  expect(limitRequests).toEqual([
+    { method: "PUT", body: { position_limit_pct: "0.6" } },
+    { method: "PUT", body: { position_limit_pct: "0" } },
+    { method: "PUT", body: { position_limit_pct: "0.45" } },
+    { method: "DELETE" },
+  ]);
+
+  // 编辑基准总仓位上限
+  fireEvent.click(screen.getByRole("button", { name: "修改配置" }));
+  const editDialog = within(await screen.findByRole("dialog"));
+  const baseLimitInput = editDialog.getByLabelText("基准总仓位上限");
+  expect(baseLimitInput).toHaveValue("80");
+  fireEvent.change(baseLimitInput, { target: { value: "70" } });
+  fireEvent.click(editDialog.getByRole("button", { name: "保存配置" }));
+  expect(await screen.findByText("持久基准 70%")).toBeInTheDocument();
 });

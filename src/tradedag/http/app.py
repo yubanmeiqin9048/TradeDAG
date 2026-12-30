@@ -9,6 +9,7 @@ from collections.abc import Callable
 from fastapi import FastAPI
 from tradedag_sdk.types import Clock
 
+from tradedag.advice import AdviceRouter, AdviceService
 from tradedag.backtest.replay import CanvasReplayManager
 from tradedag.backtest.service import BacktestService
 from tradedag.formula.service import FormulaService
@@ -42,6 +43,7 @@ def create_app(
     coordinator: TradingCoordinator | None = None,
     sources: Sources,
     market: MarketData,
+    advice: AdviceService | AdviceRouter | None = None,
     backups: Backups,
     calendar: XshgCalendar,
     clock: Clock,
@@ -71,6 +73,7 @@ def create_app(
         app.state.orchestrator = coordinator
     app.state.sources = sources
     app.state.market = market
+    app.state.advice = advice
     resolved_replay = (
         canvas_replay
         if canvas_replay is not None
@@ -83,6 +86,7 @@ def create_app(
             market_history_cache=market_history_cache,
             clock=clock,
             calendar=calendar,
+            advice=advice,
         )
     )
     resolved_backtests = (
@@ -97,6 +101,7 @@ def create_app(
             market_history_cache=market_history_cache,
             clock=clock,
             calendar=calendar,
+            advice=advice,
             on_change=feed.publish,
         )
     )

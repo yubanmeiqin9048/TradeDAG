@@ -8,6 +8,7 @@ from typing import Literal
 
 from tradedag_sdk.types import BEIJING, Clock, PositionKey, Problem, Rejected, Security, Side
 
+from tradedag.advice import AdviceResult, AdviceRouter, AdviceService, EphemeralAdviceProgress
 from tradedag.formula.models import Formulas, PositionContext
 from tradedag.market import MarketData
 from tradedag.sources import EphemeralPublications, SourceResult, Sources
@@ -39,6 +40,9 @@ from ..models import (
     ConditionHistoryRecord,
     NodeResult,
     OrderScope,
+    PositionLimitActionRecord,
+    PositionLimitDuration,
+    PositionLimitOperation,
     ResultStatus,
     RouteNode,
     WatchlistEventFacts,
@@ -92,6 +96,9 @@ class BacktestRoundEnv:
         on_trade_batch: Callable[[tuple[Intent, ...], int], Problem | None] | None = None,
         on_watchlist_diff: Callable[[str, WatchlistDiff], None] | None = None,
         held_days_fn: Callable[[date, date], int] | None = None,
+        advice: AdviceService | AdviceRouter | None = None,
+        advice_progress: EphemeralAdviceProgress | None = None,
+        advice_reader: Callable[[date, datetime], AdviceResult] | None = None,
     ) -> None:
         self.workflow_id = workflow_id
         self.run_id = run_id
@@ -117,6 +124,9 @@ class BacktestRoundEnv:
         self._on_trade_batch = on_trade_batch
         self._on_watchlist_diff = on_watchlist_diff
         self._held_days_fn = held_days_fn if held_days_fn is not None else market.held_days
+        self._advice = advice
+        self._advice_progress = advice_progress if advice_progress is not None else EphemeralAdviceProgress()
+        self._advice_reader = advice_reader
         self.watchlist_diffs: list[WatchlistDiff] = []
         self.trade_intents: list[Intent] = []
 
@@ -203,6 +213,23 @@ class BacktestRoundEnv:
             return result
         return self.sources.candidates(plugin_id, strategy_id, day, deadline)
 
+    def read_position_advice(self, day: date, deadline: datetime) -> AdviceResult:
+        """
+        从历史时点仓位建议通道读取当前虚拟时刻可见的外部建议仓位。
+        """
+        if self._advice_reader is not None:
+            return self._advice_reader(day, deadline)
+        if self._advice is None:
+            raise Rejected(Problem("missing_input", "未选用仓位建议插件"))
+        as_of = self.clock.now()
+        real_dl_fn = getattr(self.market, "real_deadline", None)
+        io_deadline = real_dl_fn(deadline) if callable(real_dl_fn) else deadline
+        result = self._advice.read_at(day, as_of, io_deadline, self._advice_progress)
+        virtual_received = (
+            result.available_at if result.status == "complete" and result.available_at is not None else as_of
+        )
+        return replace(result, received_at=virtual_received)
+
     def read_watchlist_members(self, watchlist_id: str, *, now: datetime) -> tuple[WatchlistMember, ...]:
         """
         从纯内存 WatchlistState 读取股票池在虚拟时刻的有效成员。
@@ -285,6 +312,43 @@ class BacktestRoundEnv:
             return self._on_cancel_order(node_id, scope, order, now, wait_seconds)
         return "confirmed", None
 
+    def apply_position_limit(
+        self,
+        node_id: str,
+        unit_id: str,
+        *,
+        target_pct: Decimal,
+        duration: PositionLimitDuration,
+        operation: PositionLimitOperation,
+        trading_date: date,
+        now: datetime,
+    ) -> PositionLimitActionRecord:
+        """
+        在回测沙箱纯内存 LedgerState 上直接生效总仓位上限调整并返回执行记录。
+        """
+        del now
+        unit = self.read_unit(unit_id)
+        if unit is None:
+            raise Rejected(Problem("not_found", f"交易单元 {unit_id} 不存在", node_id=node_id))
+        prev, applied, changed = self.ledger_state.apply_position_limit_action(
+            unit_id,
+            target_pct=target_pct,
+            duration=duration,
+            operation=operation,
+            trading_date=trading_date,
+        )
+        return PositionLimitActionRecord(
+            unit_id=unit.unit_id,
+            environment=unit.environment,
+            duration=duration,
+            operation=operation,
+            previous_effective_pct=prev,
+            target_pct=target_pct,
+            applied_effective_pct=applied,
+            outcome="applied" if changed else "unchanged",
+            reason=None,
+        )
+
     def classify_rejected(self, step: Step, exc: Rejected) -> ResultStatus:
         """
         将回测执行中捕获的业务拒绝映射为节点状态。
@@ -309,12 +373,12 @@ class BacktestRoundEnv:
         self,
         step: Step,
         state: NodeResult,
-        outcome: SourceResult,
+        outcome: SourceResult | AdviceResult,
         wait_until: datetime,
         wait_reason: str,
     ) -> tuple[NodeResult, bool]:
         """
-        来源未就绪时若具备合法的后续检查时刻且未越过截止与当日收盘则挂起等待，否则立即结算为 waiting。
+        来源或仓位建议未就绪时若具备合法的后续检查时刻且未越过截止与当日收盘则挂起等待，否则立即结算为 waiting。
         """
         del wait_reason
         if outcome.problem is None and outcome.next_check_at is not None:
@@ -323,11 +387,11 @@ class BacktestRoundEnv:
             day_end = datetime.combine(self.trading_day_date, time(15, 0), BEIJING)
             if now < next_at < wait_until and next_at <= day_end:
                 return state, True
-        prob = outcome.problem or Problem(
-            "timeout",
-            f"来源 {outcome.plugin_id}/{outcome.strategy_id} 在当前虚拟时刻尚未发布就绪",
-            node_id=step.node.node_id,
-        )
+        if isinstance(outcome, AdviceResult):
+            default_msg = f"仓位建议 {outcome.plugin_id} 在当前虚拟时刻尚未发布就绪"
+        else:
+            default_msg = f"来源 {outcome.plugin_id}/{outcome.strategy_id} 在当前虚拟时刻尚未发布就绪"
+        prob = outcome.problem or Problem("timeout", default_msg, node_id=step.node.node_id)
         settled = replace(state, status="waiting", problem=prob, ports=sync_ports(state, "waiting"))
         return settled, False
 

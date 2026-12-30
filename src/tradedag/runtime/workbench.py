@@ -14,6 +14,7 @@ from typing import Literal
 from fastapi import FastAPI
 from tradedag_sdk import Clock, PluginDescriptor, SystemClock
 
+from tradedag.advice import AdviceRouter, AdviceService
 from tradedag.backtest import BacktestService
 from tradedag.formula import FormulaService
 from tradedag.kernel.tx import UnitOfWork
@@ -59,6 +60,7 @@ class Workbench:
     coordinator: TradingCoordinator
     sources: Sources
     market: MarketData
+    advice: AdviceService | AdviceRouter | None = None
 
 
 def assemble_workbench(
@@ -68,6 +70,7 @@ def assemble_workbench(
     market: MarketData,
     terminal: WorkbenchTerminal,
     *,
+    advice: AdviceService | AdviceRouter | None = None,
     on_authorized_plans: Callable[[], None] | None = None,
 ) -> Workbench:
     """
@@ -103,12 +106,13 @@ def assemble_workbench(
         execution,
         clock,
         watchlists=watchlists,
+        advice=advice,
         read_setting=get_workbench_setting,
         write_setting=set_workbench_setting,
         cancel_order=coordinator.cancel_order,
     )
     return Workbench(
-        workflows, watchlists, formulas, ledger, account, execution, collection, coordinator, sources, market
+        workflows, watchlists, formulas, ledger, account, execution, collection, coordinator, sources, market, advice
     )
 
 
@@ -163,6 +167,7 @@ def open_workbench(
             feed,
             reconciliation_wake,
             source_store=storage.source_history_store,
+            advice_store=storage.source_history_store,
         )
         history_cache = HistoricalMarketCache(bound.market, storage.history_store, resolved_clock)
         services = assemble_workbench(
@@ -171,6 +176,7 @@ def open_workbench(
             bound.sources,
             bound.market,
             bound.terminal,
+            advice=bound.advice,
             on_authorized_plans=reconciliation_wake.set,
         )
         bound.bind_collection(services.collection)

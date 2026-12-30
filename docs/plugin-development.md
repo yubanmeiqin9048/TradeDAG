@@ -7,6 +7,7 @@
 | `terminal` | 终端接入 | `2` | 单选 | `tradedag_sdk.terminal` |
 | `sources` | 选股来源 | `3` | 多选 | `tradedag_sdk.sources` |
 | `market` | 行情来源 | `6` | 单选 | `tradedag_sdk.market` |
+| `advice` | 仓位建议 | `1` | 单选 | `tradedag_sdk.advice` |
 
 外部插件均作为标准 Python 包独立维护，工作台通过 `importlib.metadata.entry_points(group="tradedag.plugins")` 自动发现当前虚拟环境中已安装的插件包，不要求固定目录名，也不读写任何 `.git` 目录。本仓库不内置也不绑定任何外部接入实现；未安装任何插件时工作台仍可启动，对应能力显示为“未选择/不可用”。架构边界见 [ADR-0012](adr/0012-generic-plugin-framework.md)、[ADR-0032](adr/0032-plugin-hot-reload.md) 与 [ADR-0036](adr/0036-v3-modular-architecture.md)。
 
@@ -135,8 +136,8 @@ python -m pytest -q
 
 - **整体切换与回滚**：宿主通过 `CapabilitySlot` 与 `CapabilitySlotCoordinator` 统一编排全部能力的代次租约与原子切换。同一插件的全部已选能力共享一个配置与运行实例，保存配置或切换能力时先构建、启动并接入候选实例的所有已选能力，全部通过后再原子切换运行态代理并持久化；验证、启动或能力接入失败时清理候选实例并保留原配置与旧实例，其他插件继续正常服务。并发或重复提交会串行化处理，避免重复启动或旧写入覆盖新状态。
 - **敏感项清空优先**：显式清空敏感项（`DELETE /api/workbench/plugins/{plugin_id}/secrets/{field_key}`）立即持久化删除并撤销旧实例后续调用权限，优先于失败回退与旧轮次复用；日志与响应严格脱敏，不回显凭据值。若缺少必需凭据，已选插件保持选中并进入 `pending_config`，补全保存后自动恢复。
-- **轮次固定与独立缓存**：正式工作流轮次、试运行与试算在开始时固定行情与选股来源实例，旧轮次继续沿用原实例和缓存，新轮次立即使用新实例；新行情实例独立建立行情与历史 K 线缓存，宿主本地 `XshgCalendar` 在未选用或切换期间保持可用。
-- **来源响应归档**：`point_in_time=True` 策略的已确认完整响应按 `(plugin_id, strategy_id, trading_date)` 统一归档在独立库 `source_history_cache.sqlite3`（不随工作台备份导出、不绑定插件版本或配置摘要），正式运行、试运行与历史回测/画布回放共用同一请求-响应通道按 `as_of` 与 `available_at` 回答；当日未完成观测进度与 `point_in_time=False` 当日快照亦存放在该独立库中，不占用交易主库。
+- **轮次固定与独立缓存**：正式工作流轮次、试运行与试算在开始时固定行情、选股来源与仓位建议来源实例，旧轮次继续沿用原实例和缓存，新轮次立即使用新实例；新行情实例独立建立行情与历史 K 线缓存，宿主本地 `XshgCalendar` 在未选用或切换期间保持可用。
+- **来源响应归档**：`point_in_time=True` 的选股策略按 `(plugin_id, strategy_id, trading_date)`、仓位建议来源按 `(plugin_id, trading_date)` 将已确认完整响应统一归档在独立库 `source_history_cache.sqlite3`（不随工作台备份导出、不绑定插件版本或配置摘要），正式运行、试运行与历史回测/画布回放共用同一请求-响应通道按 `as_of` 与 `available_at` 回答；当日未完成观测进度与 `point_in_time=False` 当日快照亦存放在该独立库中，不占用交易主库。
 - **排空与延迟释放**：旧实例在全部固定轮次与在途读取结束后才执行排空并调用一次 `close()`；迟到读取或旧实例关闭失败不会污染新实例或阻塞其他业务。临时模块前缀仅在关联实例全部退役关闭且不再被引用时清理。
 
 ### 离线检查工具说明
@@ -152,18 +153,19 @@ python -m pytest -q
 5. `[tool.tradedag.capabilities]` 中全部能力标识均已注册且接口主版本与宿主匹配；
 6. `[project].dependencies` 每项均为合法 PEP 508 规范（含可选环境标记）；
 7. 入口点导出的 `Plugin` 是 `tradedag_sdk.Plugin` 的非抽象子类，且 `config_fields()` 返回合法字段定义；
-8. 已导入的能力子类（`TerminalCapability`、`SourcesCapability`、`MarketCapability`）须非抽象且方法签名与当前版本契约兼容；
+8. 已导入的能力子类（`TerminalCapability`、`SourcesCapability`、`MarketCapability`、`AdviceCapability`）须非抽象且方法签名与当前版本契约兼容；
 9. 提供 `--config` 时，调用基础类型校验与插件的 `validate_config()`。
 
 检查失败时只输出固定的脱敏诊断信息，不在终端输出中回显配置值、底层异常文本或敏感凭据。
 
 ## 插件容器与生命周期
 
-插件只能从 `tradedag_sdk` 及其子包（`tradedag_sdk.terminal`、`tradedag_sdk.sources`、`tradedag_sdk.market`）导入契约、日志与公共数据模型（含 `Security`、`Problem`、`Rejected`、`Quote`、`History` 等），不得导入任何宿主内部包（`tradedag.*`）。可从对应能力的最小离线示例起步：
+插件只能从 `tradedag_sdk` 及其子包（`tradedag_sdk.terminal`、`tradedag_sdk.sources`、`tradedag_sdk.market`、`tradedag_sdk.advice`）导入契约、日志与公共数据模型（含 `Security`、`Problem`、`Rejected`、`Quote`、`History` 等），不得导入任何宿主内部包（`tradedag.*`）。可从对应能力的最小离线示例起步：
 
 - 终端接入：[pyproject.toml](../examples/terminal_plugins/demo/pyproject.toml) / [__init__.py](../examples/terminal_plugins/demo/__init__.py)
 - 选股来源：[pyproject.toml](../examples/source_plugins/demo/pyproject.toml) / [__init__.py](../examples/source_plugins/demo/__init__.py)
 - 行情来源：[pyproject.toml](../examples/market_plugins/demo/pyproject.toml) / [__init__.py](../examples/market_plugins/demo/__init__.py)
+- 仓位建议：[pyproject.toml](../examples/advice_plugins/demo/pyproject.toml) / [__init__.py](../examples/advice_plugins/demo/__init__.py)
 
 ### 导入插件与加载依赖
 
@@ -206,7 +208,7 @@ python -m pytest -q
 
 #### 终端热切换、重连与原单核对
 
-- **暂停与在途交易保护**：修改终端配置或切换涉及 `terminal` 的插件（包括同时提供 `sources` 或 `market` 的多能力插件）时，宿主先暂停接收新的终端调用，并在内部期限内等待原生调用结束；若仍有未完成的原生下单或撤单调用，整次切换会被拒绝（返回 `409`），保留原有配置、旧实例及该插件全部能力并恢复接单。显式清空必需凭据仍立即撤销旧实例使用权限，不等待在途交易调用。
+- **暂停与在途交易保护**：修改终端配置或切换涉及 `terminal` 的插件（包括同时提供 `sources`、`market` 或 `advice` 的多能力插件）时，宿主先暂停接收新的终端调用，并在内部期限内等待原生调用结束；若仍有未完成的原生下单或撤单调用，整次切换会被拒绝（返回 `409`），保留原有配置、旧实例及该插件全部能力并恢复接单。显式清空必需凭据仍立即撤销旧实例使用权限，不等待在途交易调用。
 - **事实、预占与迟到回报保留**：切换不改变已保存的原单身份、委托与成交账本、资金/持仓预占、工作流交易许可及计划期限。超时前已跨发送点的迟到下单/撤单回报存入宿主共享缓存，在切换后的同账户会话上仍按原请求键至多关联一次，禁止自动补发结果未知的委托。
 - **按原连接状态恢复与核验**：切换前已连接时自动尝试重连，切换前离线或已被拒绝时保持离线等待用户发起连接。连接或重连后重置账户绑定与核对代次，分别在 `GET /api/workbench/plugins`、`GET /status`、`POST /api/workbench/terminal/connect` 与插件页展示 `人工登录`、`账户身份` 与 `完整核对` 三项结果及下一步恢复操作：
   - 未登录或终端不可用：显示登录失败并阻止新委托，提示检查登录后重试；绝不将终端不可用视为空账户。
@@ -234,6 +236,14 @@ python -m pytest -q
   - `capital_changes(securities, deadline, *, stop=None)`：批量读取除权除息与股本变动记录（`CapitalChanges`）。
 - 可选的 `historical_trades` 返回单日历史分笔成交明细（`HistoricalTrades`，通过 `timestamp_precision` 区分秒级精确时间 `"second"` 与分钟桶起点加升序 `index` 的 `"minute"`，缺失或不支持时抛出标准 `Rejected(Problem("missing_input", ...))`）；可选的 `historical_day_facts` 批量返回历史逐日涨跌停边界、可选风险警示状态 `st`、每日股本、`09:25` 开盘竞价与已收盘日度主力净流入（`HistoricalDayFacts`，不支持时返回空字典）。历史缓存与 `as_of` 时点合成边界见 [ADR-0035](adr/0035-historical-market-and-source-contracts.md)。
 - 覆盖沪深普通 A 股、场内 ETF 及参考指数；价格单位为 **元**（普通股票 `0.01` 元步长、场内 ETF `0.001` 元步长），数量单位为 **股**（场内 ETF 为 **份**），缺失字段用 `None` 或 `Problem` 表达，不补零。交易日历（`trading_day`、`held_days`）固定由宿主本地 `XshgCalendar` 提供。
+
+### 仓位建议能力（`advice` v1）
+
+- 能力标识：`ADVICE_CAPABILITY_ID = "advice"`，接口主版本：`1`（单选）。
+- 插件通过 `Plugin.capability("advice")` 返回 `tradedag_sdk.advice.AdviceCapability` 子类实例，实现 `read(trading_date, as_of, deadline, *, mode="live", stop=None)` 并可选重写 `point_in_time: bool = True` 属性（仅提供当前最新建议、无法按历史日期还原时须声明 `point_in_time = False`）。
+- `mode: AdviceReadMode` 统一区分 `"live"`（实时与试运行）与 `"replay"`（历史回测与画布回放）；插件保持无状态、不访问本地存储或数据库。
+- `read()` 显式接收业务评估时点 `as_of`（带时区北京时间，与真实墙钟截止 `deadline` 解耦），返回 `PositionAdviceObservation(status, position_pct, received_at, available_at, next_check_at, cutoff, problem)`：`status` 明确区分 `"complete"`（`position_pct` 须为 `[0, 1]` 闭区间有限 `Decimal`，如 `Decimal("0.6")` 表示六成仓位；`available_at` 须为带时区时间且按北京时间解释的日期不晚于 `trading_date`）、`"pending"`（由宿主按 `next_check_at` 推进重试）与 `"failed"`（记录脱敏 `problem`）。
+- 宿主通过受管边界统一执行范围校验、异常脱敏与排空撤销，并在独立响应库 `source_history_cache.sqlite3` 中归档 `point_in_time=True` 的完整响应与当日观测进度；工作流以只读字段 `外部建议仓位`（`advice.position_pct`）消费，插件不直接修改交易单元配置。参见 [ADR-0037](adr/0037-unit-position-limits-and-sizing.md)。
 
 ## 独立插件测试与验证
 

@@ -111,6 +111,8 @@ const REV: Revision = {
             value: { kind: "constant", value: 100, unit: "shares" },
             direction: "both",
             min_delta_unit: "amount",
+            scale_with_position_limit: true,
+            reserve_for_remaining_quota: false,
           },
           rule: {
             priority: 0,
@@ -159,7 +161,7 @@ function stubCatalog() {
     items: [
       {
         unit_id: "u-1",
-        config: { name: "模拟一", max_holdings: 5, max_single_position_pct: null },
+        config: { name: "模拟一", max_holdings: 5, max_single_position_pct: null, base_position_limit_pct: "1" },
         environment: "simulated",
         archived: false,
         cash: "100000",
@@ -259,6 +261,7 @@ describe("GraphEditor 试运行交互", () => {
                   deadline_reason: "本轮最长时长",
                   watchlist_diff: null,
                   set_stats: [],
+                  position_limit_actions: [],
                 },
               ],
               port_members: {

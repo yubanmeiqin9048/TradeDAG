@@ -9,6 +9,7 @@ from tradedag_sdk.types import PositionKey, Problem, Rejected, Subject
 
 from tradedag.formula.holding import holding_peak
 from tradedag.formula.models import FieldRefValue
+from tradedag.trading.models import compute_open_budget
 from tradedag.workflow.models import ComputedValue, Member, MemberOpenOrder
 
 from .registry import (
@@ -76,6 +77,69 @@ def _eval_unit_field(
         elif op.field == "remaining_holding_quota":
             rem = max(0, unit.config.max_holdings - unit.occupied_holding_quota)
             out[member.subject] = FieldResult(updated, value=float(rem), data_backed=True)
+        elif op.field == "position_limit_pct":
+            out[member.subject] = FieldResult(
+                updated,
+                value=float(unit.effective_position_limit_pct(ctx.day)),
+                data_backed=True,
+            )
+        elif op.field == "open_budget":
+            limit_pct = unit.effective_position_limit_pct(ctx.day)
+            avail_cash = max(Decimal(0), unit.cash - unit.reserved_cash)
+            if limit_pct <= Decimal(0) or limit_pct >= Decimal(1):
+                budget = compute_open_budget(avail_cash, None, limit_pct)
+                assert budget is not None
+                out[member.subject] = FieldResult(updated, value=float(budget), data_backed=True)
+            else:
+                _mv, total_assets, prob = ctx.compute_unit_valuation(unit.unit_id, member.subject)
+                if prob is not None or total_assets is None:
+                    out[member.subject] = FieldResult(
+                        updated,
+                        problem=replace(prob, subject=member.subject, field=op.field)
+                        if prob is not None
+                        else Problem(
+                            "missing_input",
+                            "无法计算单元可增持预算",
+                            node_id=ctx.node_id,
+                            subject=member.subject,
+                            field=op.field,
+                        ),
+                    )
+                else:
+                    budget = compute_open_budget(avail_cash, total_assets, limit_pct)
+                    if budget is None:
+                        out[member.subject] = FieldResult(
+                            updated,
+                            problem=Problem(
+                                "missing_input",
+                                "无法计算单元可增持预算",
+                                node_id=ctx.node_id,
+                                subject=member.subject,
+                                field=op.field,
+                            ),
+                        )
+                    else:
+                        out[member.subject] = FieldResult(updated, value=float(budget), data_backed=True)
+        elif op.field == "position_ratio":
+            mv, total_assets, prob = ctx.compute_unit_valuation(unit.unit_id, member.subject)
+            if prob is not None or mv is None or total_assets is None:
+                out[member.subject] = FieldResult(
+                    updated,
+                    problem=replace(prob, subject=member.subject, field=op.field)
+                    if prob is not None
+                    else Problem(
+                        "missing_input",
+                        "无法计算单元当前总仓位",
+                        node_id=ctx.node_id,
+                        subject=member.subject,
+                        field=op.field,
+                    ),
+                )
+            elif total_assets == 0:
+                out[member.subject] = FieldResult(updated, value=0.0, data_backed=True)
+            else:
+                ratio = (mv + unit.reserved_cash) / total_assets
+                out[member.subject] = FieldResult(updated, value=float(ratio), data_backed=True)
         else:
             mv, total_assets, prob = ctx.compute_unit_valuation(unit.unit_id, member.subject)
             val_dec = mv if op.field == "market_value" else total_assets
@@ -486,6 +550,45 @@ UNIT_FIELD_SPECS: tuple[FieldSpec, ...] = (
         "单元剩余持股名额",
         False,
         "交易单元最大持股数扣除持仓及在途买单占名额后的剩余名额",
+        prefetch=FieldPrefetchSpec(needs_unit=True),
+        evaluate=_eval_unit_field,
+    ),
+    FieldSpec(
+        "unit",
+        "position_limit_pct",
+        "单元总仓位上限",
+        "unit",
+        "percent",
+        "单元总仓位上限",
+        False,
+        "交易单元当日生效的总仓位比例上限（比例口径，0.6 表示 60%），免行情读取",
+        keywords=("总仓位上限", "仓位上限", "单元仓位上限"),
+        prefetch=FieldPrefetchSpec(needs_unit=True),
+        evaluate=_eval_unit_field,
+    ),
+    FieldSpec(
+        "unit",
+        "position_ratio",
+        "单元当前总仓位",
+        "unit",
+        "percent",
+        "单元当前总仓位",
+        False,
+        "交易单元当前持仓市值与买入预占资金之和占单元总资产比例（总资产为 0 时为 0）",
+        keywords=("当前总仓位", "单元总仓位", "总仓位"),
+        prefetch=FieldPrefetchSpec(needs_unit=True, needs_positions=True, live_quote=True),
+        evaluate=_eval_unit_field,
+    ),
+    FieldSpec(
+        "unit",
+        "open_budget",
+        "单元可增持预算",
+        "unit",
+        "yuan",
+        "单元可增持预算",
+        False,
+        "交易单元在当前生效总仓位上限下的可开仓总资金预算（元）；上限为 0% 或 100% 时免行情",
+        keywords=("可增持预算", "可开仓预算", "单元预算"),
         prefetch=FieldPrefetchSpec(needs_unit=True),
         evaluate=_eval_unit_field,
     ),

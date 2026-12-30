@@ -19,6 +19,7 @@ import {
   type NodeResult,
   type Subject,
 } from "@/shared/api/resources";
+import { PositionLimitActionsList } from "@/shared/components/position-limit-actions";
 import { SecurityLabel, securityText } from "@/shared/components/security-label";
 import { formatPrice, shares, shortId } from "@/shared/lib/format";
 import {
@@ -101,6 +102,7 @@ export function memberTabLabel(
     sort: "已排序",
     take: "保留",
     watchlist_write: "写入股票池",
+    position_limit: "设置仓位",
     trade: "交易意图",
     cancel: "撤单",
   };
@@ -575,6 +577,15 @@ export function Members({
           {!isSwimlaneScoped && routeConfig?.match_mode === "independent" && (
             <span className="text-2xs text-faint">· 独立匹配允许多路命中</span>
           )}
+        </div>
+      )}
+      {!traceExpanded && (result.position_limit_actions?.length ?? 0) > 0 && (
+        <div className="flex-none border-b border-border-soft bg-inset/30 px-3 py-2 sm:px-5">
+          <PositionLimitActionsList
+            title="单元总仓位上限变更"
+            actions={result.position_limit_actions}
+            unitNameOf={(uid) => unitLabelWithType(uid, catalog)}
+          />
         </div>
       )}
       {!traceExpanded && result.watchlist_diff && (

@@ -17,6 +17,7 @@ from uuid import uuid4
 
 from tradedag_sdk.types import BEIJING, Clock, PositionKey, Problem, Rejected, Security, Side, Subject, price_tick
 
+from tradedag.advice import AdviceResult, AdviceRouter, AdviceService, EphemeralAdviceProgress
 from tradedag.backtest.clock import (
     CLOSE_AUCTION_TIME,
     OPEN_AUCTION_TIME,
@@ -134,6 +135,7 @@ from tradedag.workflow.models import (
     OrderEventSchedule,
     OrderScope,
     PortResult,
+    PositionLimitNode,
     PositionsNode,
     Run,
     RunStockTrace,
@@ -480,6 +482,18 @@ def prepare_backtest_config(
                     field="unit_overrides",
                 )
             )
+        if ov.base_position_limit_pct is not None and (
+            not ov.base_position_limit_pct.is_finite()
+            or ov.base_position_limit_pct < Decimal(0)
+            or ov.base_position_limit_pct > Decimal(1)
+        ):
+            raise Rejected(
+                Problem(
+                    "invalid",
+                    f"回测单元 {uid} 基准总仓位上限须在 0% 到 100% 之间",
+                    field="unit_overrides",
+                )
+            )
 
     referenced_uids: list[str] = []
     referenced_wls: list[str] = []
@@ -505,7 +519,7 @@ def prepare_backtest_config(
 
             for step in steps:
                 n = step.node
-                if n.enabled and isinstance(n.config, (TradeNode, CancelNode)):
+                if n.enabled and isinstance(n.config, (TradeNode, CancelNode, PositionLimitNode)):
                     has_trade_or_cancel = True
                 ids = tuple(u for u in unit_ids(n.config) if u.strip())
                 if ids:
@@ -610,6 +624,11 @@ def prepare_backtest_config(
                 else default_cap.quantize(CENT)
             )
             final_fee = ov.fee_rule if ov is not None and ov.fee_rule is not None else default_fee
+            final_limit = (
+                ov.base_position_limit_pct
+                if ov is not None and ov.base_position_limit_pct is not None
+                else u.config.base_position_limit_pct
+            )
             unit_configs.append(
                 BacktestUnitConfig(
                     unit_id=uid,
@@ -619,6 +638,7 @@ def prepare_backtest_config(
                     max_single_position_pct=u.config.max_single_position_pct,
                     initial_capital=final_cap,
                     fee_rule=final_fee,
+                    base_position_limit_pct=final_limit,
                 )
             )
 
@@ -938,6 +958,7 @@ class BacktestRunner:
         retain_all_node_traces: bool = True,
         should_stop: Callable[[], bool] | None = None,
         on_day_completed: Callable[[date, int, int, int, int, int], None] | None = None,
+        advice: AdviceService | AdviceRouter | None = None,
     ) -> None:
         self.prepared = prepared
         self._calendar = calendar if calendar is not None else XshgCalendar()
@@ -967,6 +988,8 @@ class BacktestRunner:
             calendar=self._calendar,
         )
         self._source_publications = EphemeralPublications()
+        self._advice = advice
+        self._advice_progress = EphemeralAdviceProgress()
         self.pit_sources = PointInTimeSources(
             sources_backend,
             self.pit_market,
@@ -982,6 +1005,7 @@ class BacktestRunner:
                     name=cfg.name,
                     max_holdings=cfg.max_holdings,
                     max_single_position_pct=cfg.max_single_position_pct,
+                    base_position_limit_pct=cfg.base_position_limit_pct,
                 ),
                 unit_id=cfg.unit_id,
                 environment="simulated",
@@ -2041,6 +2065,21 @@ class BacktestRunner:
                 self._day_orders_submitted[(trade_day, sub_plan.position.unit_id)] += 1
             return None
 
+        def read_position_advice(day: date, dl: datetime) -> AdviceResult:
+            if self._advice is None:
+                raise Rejected(Problem("missing_input", "未选用仓位建议插件"))
+            as_of = self.pit_market.as_of
+            result = self._advice.read_at(
+                day,
+                as_of,
+                self.pit_market.real_deadline(dl),
+                self._advice_progress,
+            )
+            virtual_received = (
+                result.available_at if result.status == "complete" and result.available_at is not None else as_of
+            )
+            return replace(result, received_at=virtual_received)
+
         env = BacktestRoundEnv(
             workflow_id=workflow_id,
             run_id=run_id,
@@ -2066,6 +2105,7 @@ class BacktestRunner:
             on_trade_batch=on_trade_batch,
             on_watchlist_diff=on_watchlist_diff,
             held_days_fn=self.pit_market.held_days,
+            advice_reader=read_position_advice,
         )
         engine = WorkflowEngine(env, steps, used_snapshots, initial_states)
         active = _ActiveBacktestRound(

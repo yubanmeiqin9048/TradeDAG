@@ -7,12 +7,14 @@ import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
+from decimal import Decimal
 from functools import partial
 from pathlib import Path
 from threading import Condition, Event, Lock, RLock, Thread
 from typing import Any, Literal, Protocol, TypedDict, Unpack
 
 from tradedag_sdk import (
+    BEIJING,
     Clock,
     ConfigField,
     ConfigValue,
@@ -39,6 +41,13 @@ from tradedag_sdk import (
     validate_capability_signature,
     validate_config_fields,
     validate_manifest,
+)
+from tradedag_sdk.advice import (
+    ADVICE_API_VERSION,
+    ADVICE_CAPABILITY_ID,
+    AdviceCapability,
+    AdviceReadMode,
+    PositionAdviceObservation,
 )
 from tradedag_sdk.market import (
     MARKET_API_VERSION,
@@ -811,11 +820,233 @@ def market_capability_spec() -> CapabilitySpec[ManagedMarketReader]:
     )
 
 
+_ADVICE_PCT_MIN = Decimal(0)
+_ADVICE_PCT_MAX = Decimal(1)
+
+
+class ManagedAdviceReader(AdviceCapability):
+    """
+    仓位建议能力受管包装：登记在途外部读取、捕获非信任异常并脱敏、校验完整响应边界，
+    并在关闭阶段协作通知并等待排空，不关闭插件容器。
+    """
+
+    def __init__(self, plugin_id: str, capability: AdviceCapability, clock: Clock) -> None:
+        self.plugin_id = plugin_id
+        self._capability = capability
+        self._clock = clock
+        self._cond = Condition()
+        self._in_flight = 0
+        self._closed = False
+        self._stop = Event()
+
+    @property
+    def has_in_flight(self) -> bool:
+        with self._cond:
+            return self._in_flight > 0
+
+    @property
+    def point_in_time(self) -> bool:
+        outcome = capture_untrusted(
+            lambda: self._capability.point_in_time,
+            on_failure=_exception_recorder("advice.point_in_time_failed", plugin_id=self.plugin_id),
+        )
+        if outcome.failure is not None or type(outcome.value) is not bool:
+            return False
+        return outcome.value
+
+    def _sanitize_observation(
+        self,
+        raw: object,
+        trading_date: date,
+        now: datetime,
+    ) -> PositionAdviceObservation:
+        if not isinstance(raw, PositionAdviceObservation):
+            return PositionAdviceObservation(
+                status="failed",
+                received_at=now,
+                problem=Problem("invalid", "仓位建议响应格式无效"),
+            )
+        if raw.status not in ("complete", "pending", "failed"):
+            return PositionAdviceObservation(
+                status="failed",
+                received_at=now,
+                problem=Problem("invalid", "仓位建议响应状态无效"),
+            )
+        if raw.received_at is not None and (
+            not isinstance(raw.received_at, datetime) or raw.received_at.tzinfo is None
+        ):
+            return PositionAdviceObservation(
+                status="failed",
+                received_at=now,
+                problem=Problem("invalid", "仓位建议接收时刻须包含时区"),
+            )
+        if raw.next_check_at is not None and (
+            not isinstance(raw.next_check_at, datetime) or raw.next_check_at.tzinfo is None
+        ):
+            return PositionAdviceObservation(
+                status="failed",
+                received_at=now,
+                problem=Problem("invalid", "仓位建议下次检查时刻须包含时区"),
+            )
+        if raw.cutoff is not None and (not isinstance(raw.cutoff, datetime) or raw.cutoff.tzinfo is None):
+            return PositionAdviceObservation(
+                status="failed",
+                received_at=now,
+                problem=Problem("invalid", "仓位建议截止时刻须包含时区"),
+            )
+        if raw.problem is not None and not isinstance(raw.problem, Problem):
+            return PositionAdviceObservation(
+                status="failed",
+                received_at=now,
+                problem=Problem("invalid", "仓位建议错误信息格式无效"),
+            )
+        if raw.status == "complete":
+            pct = raw.position_pct
+            if not isinstance(pct, Decimal) or not pct.is_finite() or not (_ADVICE_PCT_MIN <= pct <= _ADVICE_PCT_MAX):
+                return PositionAdviceObservation(
+                    status="failed",
+                    received_at=now,
+                    next_check_at=raw.next_check_at,
+                    cutoff=raw.cutoff,
+                    problem=Problem("invalid", "仓位建议比例须为 0 至 1 之间的有限十进制数"),
+                )
+            avail = raw.available_at
+            if (
+                not isinstance(avail, datetime)
+                or avail.tzinfo is None
+                or avail.astimezone(BEIJING).date() > trading_date
+            ):
+                return PositionAdviceObservation(
+                    status="failed",
+                    received_at=now,
+                    next_check_at=raw.next_check_at,
+                    cutoff=raw.cutoff,
+                    problem=Problem("invalid", "仓位建议生效时刻须包含时区且不晚于交易日"),
+                )
+            return raw
+        if raw.status == "failed" and raw.problem is None:
+            return PositionAdviceObservation(
+                status="failed",
+                received_at=raw.received_at or now,
+                next_check_at=raw.next_check_at,
+                cutoff=raw.cutoff,
+                problem=Problem("read_failed", "仓位建议读取失败"),
+            )
+        return raw
+
+    def read(
+        self,
+        trading_date: date,
+        as_of: datetime,
+        deadline: datetime,
+        *,
+        mode: AdviceReadMode = "live",
+        stop: StopSignal | None = None,
+    ) -> PositionAdviceObservation:
+        """
+        在受管计数与异常脱敏边界内转发一次仓位建议读取；已排空或撤销时立即拒绝。
+
+        :param trading_date: 本次交易日（北京时间自然日）。
+        :param as_of: 业务评估时点（带时区北京时间）。
+        :param deadline: 宿主允许本次读取的最晚墙钟截止时刻。
+        :param mode: 读取模式，`"live"` 为实时/试运行，`"replay"` 为回测/画布回放。
+        :param stop: 可选协作停止信号。
+        :return: 经宿主边界校验与脱敏的单次仓位建议观测。
+        :raises Rejected: 受管包装已关闭或凭据已清空时抛出。
+        """
+        with self._cond:
+            if self._closed:
+                raise Rejected(Problem("read_failed", "仓位建议插件已关闭或凭据已清空。"))
+            self._in_flight += 1
+        combined: StopSignal = _CompositeStop(self._stop, stop) if stop is not None else self._stop
+        try:
+            outcome = capture_untrusted(
+                lambda: self._capability.read(
+                    trading_date,
+                    as_of,
+                    deadline,
+                    mode=mode,
+                    stop=combined,
+                ),
+                on_failure=_exception_recorder("advice.read_failed", plugin_id=self.plugin_id),
+            )
+            now = self._clock.now()
+            if outcome.failure is not None:
+                return PositionAdviceObservation(
+                    status="failed",
+                    received_at=now,
+                    problem=Problem("read_failed", "仓位建议读取失败"),
+                )
+            return self._sanitize_observation(outcome.value, trading_date, now)
+        finally:
+            with self._cond:
+                self._in_flight -= 1
+                if self._in_flight == 0:
+                    self._cond.notify_all()
+
+    def revoke(self) -> None:
+        """
+        立即阻止新读取并置位协作停止信号，不阻塞等待在途调用结束。
+        """
+        with self._cond:
+            self._closed = True
+            self._stop.set()
+
+    def request_stop(self) -> None:
+        """
+        阻止新读取并置位协作停止信号，不阻塞等待在途调用结束。
+        """
+        self.revoke()
+
+    def drain(self) -> None:
+        """
+        阻止新读取、置位协作停止信号并等待全部在途读取结束；不调用插件容器的 `close()`。
+        """
+        with self._cond:
+            self._closed = True
+            self._stop.set()
+            while self._in_flight > 0:
+                self._cond.wait()
+
+
+def advice_capability_spec() -> CapabilitySpec[ManagedAdviceReader]:
+    """
+    构造仓位建议能力 v1 的标准注册定义；受管包装排空仅等待在途调用，不关闭插件实例。
+
+    :return: 单选仓位建议能力类型定义。
+    """
+
+    def wrap(plugin_id: str, capability: AdviceCapability, clock: Clock) -> ManagedCapability[ManagedAdviceReader]:
+        reader = ManagedAdviceReader(plugin_id, capability, clock)
+        return ManagedCapability(
+            value=reader,
+            drain=reader.drain,
+            revoke=reader.revoke,
+            has_in_flight=lambda: reader.has_in_flight,
+        )
+
+    return CapabilitySpec(
+        capability_id=ADVICE_CAPABILITY_ID,
+        name="仓位建议",
+        api_version=ADVICE_API_VERSION,
+        selection="single",
+        interface=AdviceCapability,
+        wrap=wrap,
+    )
+
+
 def default_capability_registry() -> CapabilityRegistry:
     """
-    返回宿主默认能力注册表，注册终端接入 v2、选股来源 v2 与行情来源 v5。
+    返回宿主默认能力注册表，注册终端接入 v2、选股来源 v3、行情来源 v6 与仓位建议 v1。
     """
-    return CapabilityRegistry((terminal_capability_spec(), sources_capability_spec(), market_capability_spec()))
+    return CapabilityRegistry(
+        (
+            terminal_capability_spec(),
+            sources_capability_spec(),
+            market_capability_spec(),
+            advice_capability_spec(),
+        )
+    )
 
 
 def _is_valid_public_field_value(field: ConfigField, value: Any) -> bool:
@@ -3240,6 +3471,7 @@ __all__ = [
     "CapabilitySpec",
     "CapabilityState",
     "CapabilityStatus",
+    "ManagedAdviceReader",
     "ManagedCapability",
     "ManagedMarketReader",
     "ManagedSourceReader",
@@ -3252,6 +3484,7 @@ __all__ = [
     "PluginState",
     "PluginSwitchPlan",
     "SelectionPolicy",
+    "advice_capability_spec",
     "default_capability_registry",
     "market_capability_spec",
     "sources_capability_spec",

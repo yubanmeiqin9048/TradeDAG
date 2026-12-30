@@ -1217,7 +1217,7 @@ it("买入节点与持仓节点支持同时勾选实盘与模拟单元并展示�
   const mixedUnits: Catalog["units"] = [
     {
       unit_id: "u-live",
-      config: { name: "实盘主仓", max_holdings: 3, max_single_position_pct: null },
+      config: { name: "实盘主仓", max_holdings: 3, max_single_position_pct: null, base_position_limit_pct: "1" },
       archived: false,
       cash: "30000",
       reserved_cash: "0",
@@ -1228,7 +1228,7 @@ it("买入节点与持仓节点支持同时勾选实盘与模拟单元并展示�
     },
     {
       unit_id: "u-sim",
-      config: { name: "模拟对照", max_holdings: 3, max_single_position_pct: null },
+      config: { name: "模拟对照", max_holdings: 3, max_single_position_pct: null, base_position_limit_pct: "1" },
       archived: false,
       cash: "50000",
       reserved_cash: "0",
@@ -1245,7 +1245,14 @@ it("买入节点与持仓节点支持同时勾选实盘与模拟单元并展示�
     action: "buy",
     unit_scope: "fixed",
     unit_ids: [],
-    sizing: { mode: "fixed_shares", value: constantOperand(200, "shares"), direction: "both", min_delta_unit: "amount" },
+    sizing: {
+      mode: "fixed_shares",
+      value: constantOperand(200, "shares"),
+      direction: "both",
+      min_delta_unit: "amount",
+      scale_with_position_limit: true,
+      reserve_for_remaining_quota: false,
+    },
     rule: {
       priority: 0,
       pricing: { mode: "ask", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
@@ -1313,7 +1320,14 @@ it("交易节点支持切换全部数量方式、调仓方向与最小差额，�
     action: "buy",
     unit_scope: "fixed",
     unit_ids: ["u1"],
-    sizing: { mode: "fixed_shares", value: { kind: "constant", value: 200, unit: "shares" }, direction: "both", min_delta_unit: "amount" },
+    sizing: {
+      mode: "fixed_shares",
+      value: { kind: "constant", value: 200, unit: "shares" },
+      direction: "both",
+      min_delta_unit: "amount",
+      scale_with_position_limit: true,
+      reserve_for_remaining_quota: false,
+    },
     max_buy_count: null,
     rule: {
       priority: 0,
@@ -1340,18 +1354,42 @@ it("交易节点支持切换全部数量方式、调仓方向与最小差额，�
   fireEvent.click(screen.getByRole("button", { name: "改为固定值" }));
   expect(screen.queryByRole("combobox", { name: "交易数量 值来源" })).not.toBeInTheDocument();
 
-  await selectOption(screen.getByRole("combobox", { name: "买入方式" }), "本批等额分配");
+  await selectOption(screen.getByRole("combobox", { name: "买入方式" }), "占总资产比例");
   expect(latest).toMatchObject({
     kind: "trade",
     action: "buy",
-    sizing: { mode: "equal_batch", value: { kind: "constant", unit: "percent" } },
+    sizing: {
+      mode: "total_assets_pct",
+      value: { kind: "constant", unit: "percent" },
+      scale_with_position_limit: true,
+    },
+  });
+  const scaleCheckbox = screen.getByRole("checkbox", { name: "随总仓位上限缩放" });
+  expect(scaleCheckbox).toBeChecked();
+  fireEvent.click(scaleCheckbox);
+  expect(latest).toMatchObject({
+    kind: "trade",
+    action: "buy",
+    sizing: { mode: "total_assets_pct", scale_with_position_limit: false },
   });
 
-  await selectOption(screen.getByRole("combobox", { name: "买入方式" }), "按剩余名额分配");
+  await selectOption(screen.getByRole("combobox", { name: "买入方式" }), "平分剩余预算");
   expect(latest).toMatchObject({
     kind: "trade",
     action: "buy",
-    sizing: { mode: "remaining_quota", value: null },
+    sizing: {
+      mode: "equal_budget",
+      value: { kind: "constant", value: 1, unit: "percent" },
+      reserve_for_remaining_quota: false,
+    },
+  });
+  const reserveCheckbox = screen.getByRole("checkbox", { name: "按剩余持股名额留余" });
+  expect(reserveCheckbox).not.toBeChecked();
+  fireEvent.click(reserveCheckbox);
+  expect(latest).toMatchObject({
+    kind: "trade",
+    action: "buy",
+    sizing: { mode: "equal_budget", reserve_for_remaining_quota: true },
   });
 
   const moreTrigger = screen.getByRole("button", { name: /更多设置/ });
@@ -1558,7 +1596,14 @@ it("定价规则支持对手/同侧/最新/字段/公式与金额比例偏移，
     action: "buy",
     unit_scope: "fixed",
     unit_ids: ["u1"],
-    sizing: { mode: "fixed_shares", value: constantOperand(200, "shares"), direction: "both", min_delta_unit: "amount" },
+    sizing: {
+      mode: "fixed_shares",
+      value: constantOperand(200, "shares"),
+      direction: "both",
+      min_delta_unit: "amount",
+      scale_with_position_limit: true,
+      reserve_for_remaining_quota: false,
+    },
     rule: {
       priority: 0,
       pricing: { mode: "previous_close", rank: null, price: null, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
@@ -1604,7 +1649,14 @@ it("交易节点价格偏移说明体现按品种最小报价单位四舍五入�
     action: "buy",
     unit_scope: "fixed",
     unit_ids: ["u1"],
-    sizing: { mode: "fixed_shares", value: constantOperand(100, "shares"), direction: "both", min_delta_unit: "amount" },
+    sizing: {
+      mode: "fixed_shares",
+      value: constantOperand(100, "shares"),
+      direction: "both",
+      min_delta_unit: "amount",
+      scale_with_position_limit: true,
+      reserve_for_remaining_quota: false,
+    },
     rule: {
       priority: 0,
       pricing: { mode: "fixed", rank: null, price: "1.235", value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
@@ -1651,6 +1703,8 @@ it("交易节点将优先级收纳进更多设置，并根据工作流启用交�
       value: constantOperand(0.2, "percent"),
       direction: "both",
       min_delta_unit: "amount",
+      scale_with_position_limit: true,
+      reserve_for_remaining_quota: false,
     },
     rule: {
       priority: 0,
@@ -1728,7 +1782,14 @@ it("交易节点价格基准按动作裁剪冗余买价/卖价并标注盘口方
     action: "buy",
     unit_scope: "fixed",
     unit_ids: ["u1"],
-    sizing: { mode: "fixed_shares", value: constantOperand(100, "shares"), direction: "both", min_delta_unit: "amount" },
+    sizing: {
+      mode: "fixed_shares",
+      value: constantOperand(100, "shares"),
+      direction: "both",
+      min_delta_unit: "amount",
+      scale_with_position_limit: true,
+      reserve_for_remaining_quota: false,
+    },
     rule: {
       priority: 0,
       pricing: { mode: "previous_close", rank: null, price: null, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
@@ -1780,7 +1841,14 @@ it("交易节点价格基准按动作裁剪冗余买价/卖价并标注盘口方
     action: "buy",
     unit_scope: "fixed",
     unit_ids: ["u1"],
-    sizing: { mode: "fixed_shares", value: constantOperand(100, "shares"), direction: "both", min_delta_unit: "amount" },
+    sizing: {
+      mode: "fixed_shares",
+      value: constantOperand(100, "shares"),
+      direction: "both",
+      min_delta_unit: "amount",
+      scale_with_position_limit: true,
+      reserve_for_remaining_quota: false,
+    },
     rule: {
       priority: 0,
       pricing: { mode: "ask", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
@@ -1829,4 +1897,80 @@ it("参考证券选择器支持选择场内 ETF 作为行情参考基准并拒�
     market: "SZ",
     code: "159915",
   });
+});
+
+it("设置单元仓位节点按端口连接控制单元范围与集合统计，并支持外部建议仓位字段", async () => {
+  const unitCatalog: Catalog = {
+    ...catalog,
+    units: [
+      {
+        unit_id: "u-main",
+        config: { name: "主仓", max_holdings: 5, max_single_position_pct: null, base_position_limit_pct: "1" },
+        archived: false,
+        cash: "100000",
+        reserved_cash: "0",
+        environment: "live",
+        submission_paused: false,
+        occupied_holding_quota: 1,
+        blockers: [],
+      },
+    ],
+  };
+
+  let latest: NodeConfig = {
+    kind: "position_limit",
+    unit_scope: "fixed",
+    unit_ids: [],
+    duration: "today",
+    operation: "set",
+    value: { kind: "constant", value: 0.5, unit: "percent" },
+  };
+
+  function Harness({ connectedPort }: { connectedPort: "start" | "in" }) {
+    const [config, setConfig] = useState<NodeConfig>(latest);
+    latest = config;
+    const inputs =
+      connectedPort === "start"
+        ? [{ edgeId: "e1", sourceNodeId: "trg", sourcePortId: "start", targetPortId: "start", label: "开盘入口", targetPortLabel: "启动" }]
+        : [{ edgeId: "e2", sourceNodeId: "src", sourcePortId: "out", targetPortId: "in", label: "强势池", targetPortLabel: "触发集合" }];
+    return <NodeForm config={config} catalog={unitCatalog} inputs={inputs} onChange={setConfig} />;
+  }
+
+  const { rerender, unmount } = render(<Harness connectedPort="start" />);
+  // 连 start 时不支持沿用输入归属，固定显示指定单元列表
+  expect(screen.queryByRole("radio", { name: "沿用输入归属" })).not.toBeInTheDocument();
+  expect(screen.getByText(/不可同时连接「触发集合」端口/)).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("checkbox", { name: /主仓/ }));
+  fireEvent.click(screen.getByRole("radio", { name: "持久基准" }));
+  fireEvent.click(screen.getByRole("radio", { name: "仅下调" }));
+  expect(latest).toMatchObject({
+    kind: "position_limit",
+    unit_scope: "fixed",
+    unit_ids: ["u-main"],
+    duration: "persistent",
+    operation: "lower_only",
+  });
+
+  // 切换到引用字段并选择外部建议仓位
+  await selectOption(screen.getByRole("combobox", { name: "目标总仓位上限 值来源" }), "引用字段");
+  expect(latest).toMatchObject({
+    kind: "position_limit",
+    value: { kind: "field", namespace: "advice", field: "position_pct" },
+  });
+
+  // 切换为连 in（触发集合）：开放沿用输入归属与集合统计
+  rerender(<Harness connectedPort="in" />);
+  fireEvent.click(screen.getByRole("radio", { name: "沿用输入归属" }));
+  expect(latest).toMatchObject({
+    kind: "position_limit",
+    unit_scope: "inherit",
+    unit_ids: [],
+  });
+  await selectOption(screen.getByRole("combobox", { name: "目标总仓位上限 值来源" }), "集合统计");
+  expect(latest).toMatchObject({
+    kind: "position_limit",
+    value: { kind: "set_stat", stat: "count" },
+  });
+  unmount();
 });

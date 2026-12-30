@@ -6,10 +6,11 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import Decimal
 from threading import Lock
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol, cast
 
 from tradedag_sdk.types import BEIJING, Clock, PositionKey, Problem, Rejected, Security, Side
 
+from tradedag.advice import AdviceResult, AdviceRouter, AdviceService, EphemeralAdviceProgress
 from tradedag.formula.models import Formulas, FormulaSnapshot, PositionContext
 from tradedag.kernel import ReadTx, UnitOfWork, deadline_after
 from tradedag.market import MarketData
@@ -18,6 +19,7 @@ from tradedag.trading.models import (
     Batch,
     DryRunPreviewSkip,
     Execution,
+    FeeRule,
     FillRecord,
     Intent,
     Ledger,
@@ -28,8 +30,10 @@ from tradedag.trading.models import (
     Plan,
     Position,
     SubmissionPermissions,
+    TradingEnvironment,
     Unit,
 )
+from tradedag.trading.planning.planner import Planner
 from tradedag.watchlist import (
     WatchlistDiff,
     WatchlistMember,
@@ -62,6 +66,9 @@ from ..models import (
     NodeResult,
     OrderEventSchedule,
     OrderScope,
+    PositionLimitActionRecord,
+    PositionLimitDuration,
+    PositionLimitOperation,
     ResultStatus,
     RouteNode,
     TriggerNode,
@@ -101,6 +108,7 @@ class DryRunHost(Protocol):
     execution: Execution
     clock: Clock
     watchlists: WatchlistService | None
+    advice: AdviceService | AdviceRouter | None
 
     def require_workflow_in_tx(self, tx: ReadTx, workflow_id: str) -> Workflow: ...
 
@@ -127,24 +135,94 @@ class DryRunEventInput:
 @dataclass
 class DryRunSession:
     """
-    单个试运行会话的内存隔离态；保存临时股票池、来源快照与条件历史，不写入正式存储。
+    单个试运行会话的内存隔离态；保存临时股票池、来源快照、仓位建议进度、单元仓位覆盖与条件历史，不写入正式存储。
     """
 
     watchlists: dict[tuple[str, str], tuple[WatchlistMember, ...]] = field(default_factory=dict)
     source_publications: EphemeralPublications = field(default_factory=EphemeralPublications)
+    advice_progress: EphemeralAdviceProgress = field(default_factory=EphemeralAdviceProgress)
+    unit_limits: dict[str, tuple[Decimal, Decimal | None, date | None]] = field(default_factory=dict)
     condition_history: dict[tuple[str, str, str, date], dict[tuple[str, Security], ConditionHistoryRecord]] = field(
         default_factory=dict
     )
 
     def clone(self) -> DryRunSession:
         """
-        深拷贝当前内存会话的临时股票池、来源进度与条件历史，供全入口独立预览使用。
+        深拷贝当前内存会话的临时股票池、来源与仓位建议进度、单元仓位覆盖与条件历史，供全入口独立预览使用。
         """
         return DryRunSession(
             watchlists=dict(self.watchlists),
             source_publications=self.source_publications.clone(),
+            advice_progress=self.advice_progress.clone(),
+            unit_limits=dict(self.unit_limits),
             condition_history={k: dict(v) for k, v in self.condition_history.items()},
         )
+
+
+def _apply_unit_limit_overlay(
+    unit: Unit,
+    overrides: Mapping[str, tuple[Decimal, Decimal | None, date | None]],
+) -> Unit:
+    ov = overrides.get(unit.unit_id)
+    if ov is None:
+        return unit
+    base_pct, daily_pct, daily_dt = ov
+    return replace(
+        unit,
+        config=replace(unit.config, base_position_limit_pct=base_pct),
+        daily_position_limit_pct=daily_pct,
+        daily_limit_date=daily_dt,
+    )
+
+
+class _DryRunLedgerOverlay:
+    def __init__(
+        self,
+        base: Ledger,
+        overrides: Mapping[str, tuple[Decimal, Decimal | None, date | None]],
+    ) -> None:
+        self._base = base
+        self._overrides = overrides
+
+    def units(
+        self,
+        tx: ReadTx,
+        unit_ids: tuple[str, ...],
+    ) -> tuple[Unit, ...]:
+        return tuple(_apply_unit_limit_overlay(u, self._overrides) for u in self._base.units(tx, unit_ids))
+
+    def positions(
+        self,
+        tx: ReadTx,
+        unit_ids: tuple[str, ...],
+    ) -> tuple[Position, ...]:
+        return self._base.positions(tx, unit_ids)
+
+    def fee_rule(self, tx: ReadTx) -> FeeRule:
+        return self._base.fee_rule(tx)
+
+    def cumulative_fee(self, rule: FeeRule, side: Side, amount: Decimal, security: Security) -> Decimal:
+        return self._base.cumulative_fee(rule, side, amount, security)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._base, name)
+
+
+class _DryRunPreviewGate:
+    def require_planning(self, tx: ReadTx, workflow_id: str, run_id: str, now: datetime) -> SubmissionPermissions:
+        del tx, workflow_id, run_id, now
+        return SubmissionPermissions(live=False, simulated=False)
+
+    def require_submission(
+        self,
+        tx: ReadTx,
+        workflow_id: str,
+        run_id: str,
+        now: datetime,
+        *,
+        environment: TradingEnvironment = "live",
+    ) -> None:
+        del tx, workflow_id, run_id, now, environment
 
 
 class DryRunManager:
@@ -677,11 +755,13 @@ class DryRunRoundEnv:
         session: DryRunSession,
         fetched_at: datetime,
         event_sample: DryRunEventSample | None = None,
+        advice: AdviceService | AdviceRouter | None = None,
     ) -> None:
         self._uow = uow
         self._store = store
         self.sources = sources
         self.market = market
+        self.advice = advice
         self.formulas = formulas
         self._ledger = ledger
         self._execution = execution
@@ -746,11 +826,11 @@ class DryRunRoundEnv:
 
     def read_unit(self, unit_id: str) -> Unit | None:
         """
-        只读读取正式账本中指定交易单元。
+        只读读取正式账本中指定交易单元并叠加当前试运行会话的内存总仓位上限覆写。
         """
         with self._uow.read() as tx:
             found = self._ledger.units(tx, (unit_id,))
-            return found[0] if found else None
+            return _apply_unit_limit_overlay(found[0], self.session.unit_limits) if found else None
 
     def read_unit_day_start(self, unit_id: str, *, as_of: date) -> dict[PositionKey, int]:
         """
@@ -800,6 +880,14 @@ class DryRunRoundEnv:
             return result
         return self.sources.candidates(plugin_id, strategy_id, day, deadline)
 
+    def read_position_advice(self, day: date, deadline: datetime) -> AdviceResult:
+        """
+        在会话级 EphemeralAdviceProgress 隔离层读取当日外部建议仓位，不污染正式进度表。
+        """
+        if self.advice is None:
+            raise Rejected(Problem("missing_input", "未选用仓位建议插件"))
+        return self.advice.read_ephemeral(day, deadline, self.session.advice_progress)
+
     def read_watchlist_members(self, watchlist_id: str, *, now: datetime) -> tuple[WatchlistMember, ...]:
         """
         优先从试运行内存写时复制层读取股票池成员，未覆盖时回退到正式股票池快照。
@@ -818,10 +906,12 @@ class DryRunRoundEnv:
 
     def read_units(self, unit_ids: tuple[str, ...]) -> tuple[Unit, ...]:
         """
-        只读读取正式账本中指定单元列表的定义。
+        只读读取正式账本中指定单元列表的定义并叠加试运行内存仓位上限覆写。
         """
         with self._uow.read() as tx:
-            return self._ledger.units(tx, unit_ids)
+            return tuple(
+                _apply_unit_limit_overlay(u, self.session.unit_limits) for u in self._ledger.units(tx, unit_ids)
+            )
 
     def list_open_orders(
         self, unit_ids: tuple[str, ...], *, workflow_id: str | None, side: Side | None
@@ -912,6 +1002,64 @@ class DryRunRoundEnv:
         )
         return "preview", msg
 
+    def apply_position_limit(
+        self,
+        node_id: str,
+        unit_id: str,
+        *,
+        target_pct: Decimal,
+        duration: PositionLimitDuration,
+        operation: PositionLimitOperation,
+        trading_date: date,
+        now: datetime,
+    ) -> PositionLimitActionRecord:
+        """
+        在试运行会话内存层更新单元总仓位上限覆写（供同轮及连续试运行读取），不修改正式账本，记录 preview。
+        """
+        del now
+        unit = self.read_unit(unit_id)
+        if unit is None:
+            raise Rejected(Problem("not_found", f"交易单元 {unit_id} 不存在", node_id=node_id))
+        if unit.archived:
+            raise Rejected(Problem("blocked", "已归档交易单元不可修改总仓位上限", node_id=node_id))
+        prev = unit.effective_position_limit_pct(trading_date)
+        has_daily_for_date = unit.daily_position_limit_pct is not None and unit.daily_limit_date == trading_date
+        if duration == "today":
+            new_daily = target_pct if operation == "set" else min(prev, target_pct)
+            if not (operation == "lower_only" and new_daily >= prev and not has_daily_for_date):
+                self.session.unit_limits[unit_id] = (unit.config.base_position_limit_pct, new_daily, trading_date)
+            applied = new_daily
+        else:
+            old_base = unit.config.base_position_limit_pct
+            if operation == "set":
+                self.session.unit_limits[unit_id] = (target_pct, None, None)
+                applied = target_pct
+            else:
+                new_base = min(old_base, target_pct)
+                if has_daily_for_date:
+                    assert unit.daily_position_limit_pct is not None
+                    new_daily = min(unit.daily_position_limit_pct, target_pct)
+                    self.session.unit_limits[unit_id] = (new_base, new_daily, trading_date)
+                    applied = new_daily
+                else:
+                    self.session.unit_limits[unit_id] = (
+                        new_base,
+                        unit.daily_position_limit_pct,
+                        unit.daily_limit_date,
+                    )
+                    applied = new_base
+        return PositionLimitActionRecord(
+            unit_id=unit.unit_id,
+            environment=unit.environment,
+            duration=duration,
+            operation=operation,
+            previous_effective_pct=prev,
+            target_pct=target_pct,
+            applied_effective_pct=applied,
+            outcome="preview",
+            reason="试运行预览调整，不修改正式账本",
+        )
+
     def classify_rejected(self, step: Step, exc: Rejected) -> ResultStatus:
         """
         将试运行阶段捕获的业务拒绝映射为节点状态。
@@ -936,18 +1084,19 @@ class DryRunRoundEnv:
         self,
         step: Step,
         state: NodeResult,
-        outcome: SourceResult,
+        outcome: SourceResult | AdviceResult,
         wait_until: datetime,
         wait_reason: str,
     ) -> tuple[NodeResult, bool]:
         """
-        来源未就绪时在试运行中确定性结算为 waiting，不阻塞等待。
+        来源或仓位建议未就绪时在试运行中确定性结算为 waiting，不阻塞等待。
         """
-        prob = outcome.problem or Problem(
-            "timeout",
-            f"来源 {outcome.plugin_id}/{outcome.strategy_id} 尚未就绪（已累计更新临时观测进度）",
-            node_id=step.node.node_id,
-        )
+        del wait_until, wait_reason
+        if isinstance(outcome, AdviceResult):
+            default_msg = f"仓位建议 {outcome.plugin_id} 尚未就绪（已累计更新临时观测进度）"
+        else:
+            default_msg = f"来源 {outcome.plugin_id}/{outcome.strategy_id} 尚未就绪（已累计更新临时观测进度）"
+        prob = outcome.problem or Problem("timeout", default_msg, node_id=step.node.node_id)
         settled = replace(state, status="waiting", problem=prob, ports=sync_ports(state, "waiting"))
         return settled, False
 
@@ -1052,6 +1201,21 @@ class DryRunRoundEnv:
             typed_intents,
             plan_seconds,
         )
+        if self.session.unit_limits:
+            planning_store = getattr(self._execution, "store", None)
+            if planning_store is not None:
+                planner = Planner(
+                    self._uow,
+                    _DryRunPreviewGate(),
+                    cast(Ledger, _DryRunLedgerOverlay(self._ledger, self.session.unit_limits)),
+                    self.market,
+                    self.clock,
+                    planning_store=planning_store,
+                )
+                plans, skips = planner.preview_plan(batch)
+                self.preview_plans = tuple(plans)
+                self.preview_skips = tuple(skips)
+                return None
         preview_fn = getattr(self._execution, "preview_batch", None)
         if callable(preview_fn):
             plans, skips = preview_fn(batch)
@@ -1252,7 +1416,7 @@ def execute_dry_run(
     continuous_session = manager.get_or_create(workflow_id, session_id) if mode == "single" else None
     reports: list[DryRunEntryReport] = []
 
-    pinned_sources, pinned_market, release_pins = pin_providers(host.sources, host.market)
+    pinned_sources, pinned_market, pinned_advice, release_pins = pin_providers(host.sources, host.market, host.advice)
     try:
         all_mode_baseline = (
             _capture_formal_watchlist_baseline(host.watchlists, graph, fetched_at) if mode == "all" else DryRunSession()
@@ -1330,6 +1494,7 @@ def execute_dry_run(
                 session=run_session,
                 fetched_at=fetched_at,
                 event_sample=sample_for_entry,
+                advice=pinned_advice,
             )
             states = build_initial_states(
                 entry_steps_tuple,

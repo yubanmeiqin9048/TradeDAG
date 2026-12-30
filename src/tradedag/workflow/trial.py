@@ -9,6 +9,7 @@ from typing import Literal
 from tradedag_sdk.data import Stamp
 from tradedag_sdk.types import BEIJING, Clock, PositionKey, Problem, Rejected, Security, Subject, is_market_reference
 
+from tradedag.advice import AdviceResult, AdviceRouter, AdviceService, EphemeralAdviceProgress
 from tradedag.formula import (
     Definition,
     ExpressionValue,
@@ -50,6 +51,7 @@ from .models import (
     WatchlistNode,
 )
 from .nodes import (
+    AdvicePending,
     BatchEvaluator,
     Evidence,
     RoundCache,
@@ -101,6 +103,7 @@ class _TrialEvalEnv:
         execution: Execution | None = None,
         sources: Sources | None = None,
         watchlists: WatchlistService | None = None,
+        advice: AdviceService | AdviceRouter | None = None,
     ) -> None:
         self._uow = uow
         self.clock = clock
@@ -110,6 +113,8 @@ class _TrialEvalEnv:
         self._execution = execution
         self.sources = sources
         self.watchlists = watchlists
+        self.advice = advice
+        self._advice_progress = EphemeralAdviceProgress()
 
     def read_position_context(
         self, pos_key: PositionKey, day: date, last: Decimal | None, *, need_held_days: bool
@@ -158,6 +163,11 @@ class _TrialEvalEnv:
                 unit_ids=(unit.unit_id,),
                 active_cycles={unit.unit_id: unit.cycle_id},
             )
+
+    def read_position_advice(self, day: date, deadline: datetime) -> AdviceResult:
+        if self.advice is None:
+            raise Rejected(Problem("missing_input", "未选用仓位建议插件"))
+        return self.advice.read_ephemeral(day, deadline, self._advice_progress)
 
 
 def _resolve_uow(formulas: FormulaService, workflows: WorkflowService | None, uow: UnitOfWork | None) -> UnitOfWork:
@@ -480,7 +490,8 @@ def run_batch_trial(
     """
     resolved_uow = _resolve_uow(formulas, workflows, uow)
     raw_sources = workflows.sources if workflows is not None else None
-    pinned_sources, pinned_market, release_pins = pin_providers(raw_sources, market)
+    raw_advice = workflows.advice if workflows is not None else None
+    pinned_sources, pinned_market, pinned_advice, release_pins = pin_providers(raw_sources, market, raw_advice)
     try:
         eval_env = _TrialEvalEnv(
             uow=resolved_uow,
@@ -491,22 +502,28 @@ def run_batch_trial(
             execution=workflows.execution if workflows is not None else None,
             sources=pinned_sources,
             watchlists=workflows.watchlists if workflows is not None else None,
+            advice=pinned_advice,
         )
-        return _run_batch_trial_pinned(
-            eval_env,
-            mode=mode,
-            security=security,
-            position=position,
-            securities=securities,
-            positions=positions,
-            graph=graph,
-            node_id=node_id,
-            field_index=field_index,
-            definition=definition,
-            use=use,
-            expression=expression,
-            value_spec=value_spec,
-        )
+        try:
+            return _run_batch_trial_pinned(
+                eval_env,
+                mode=mode,
+                security=security,
+                position=position,
+                securities=securities,
+                positions=positions,
+                graph=graph,
+                node_id=node_id,
+                field_index=field_index,
+                definition=definition,
+                use=use,
+                expression=expression,
+                value_spec=value_spec,
+            )
+        except AdvicePending as pending:
+            raise Rejected(
+                pending.result.problem or Problem("missing_input", "仓位建议尚未完成发布，请稍后重试", node_id=node_id)
+            ) from None
     finally:
         release_pins()
 

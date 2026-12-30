@@ -521,4 +521,30 @@ describe("工作流图端口、连线与布局纯逻辑", () => {
     });
     expect(cycle.ok).toBe(false);
   });
+
+  it("position_limit 节点的 start 与 in 端口严格互斥，已连其一时拒绝连另一端口", () => {
+    const trg = node("trg", defaultConfig("trigger"));
+    const src = node("src", { kind: "source", plugin_id: "niulai", strategy_id: "s1" });
+    const pos = node("pos", defaultConfig("position_limit"));
+
+    const empty: Graph = { nodes: [trg, src, pos], edges: [] };
+    expect(canConnectPorts(empty, "trg", "start", "pos", "start")).toEqual({ ok: true, kind: "start" });
+    expect(canConnectPorts(empty, "src", "out", "pos", "in")).toEqual({ ok: true, kind: "data" });
+
+    const withStart: Graph = {
+      nodes: [trg, src, pos],
+      edges: [edge("trg", "pos", "start", "start", "start")],
+    };
+    const blockedIn = canConnectPorts(withStart, "src", "out", "pos", "in");
+    expect(blockedIn.ok).toBe(false);
+    if (!blockedIn.ok) expect(blockedIn.reason).toContain("二选一");
+
+    const withIn: Graph = {
+      nodes: [trg, src, pos],
+      edges: [edge("src", "pos", "data", "out", "in")],
+    };
+    const blockedStart = canConnectPorts(withIn, "trg", "start", "pos", "start");
+    expect(blockedStart.ok).toBe(false);
+    if (!blockedStart.ok) expect(blockedStart.reason).toContain("二选一");
+  });
 });

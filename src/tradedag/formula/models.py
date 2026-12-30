@@ -19,6 +19,7 @@ type SetStatKind = Literal["count", "match_count", "match_ratio", "sum", "avg", 
 type FieldNamespace = Literal[
     "market",
     "source",
+    "advice",
     "watchlist",
     "watchlist_field",
     "unit",

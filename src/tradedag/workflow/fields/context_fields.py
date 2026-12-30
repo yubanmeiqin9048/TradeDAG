@@ -19,6 +19,26 @@ from .registry import (
 )
 
 
+def _eval_advice_field(
+    ctx: FieldEvalContext,
+    op: FieldRefValue,
+    members: Sequence[Member],
+    _spec: FieldSpec,
+    _rank_data_backed: bool,
+    _local_computed: Mapping[Subject, Mapping[str, ComputedValue]],
+) -> dict[Subject, FieldResult]:
+    if not members:
+        return {}
+    pct, stamp = ctx.get_position_advice()
+    val = float(pct)
+    out: dict[Subject, FieldResult] = {}
+    for member in members:
+        updated = ctx.resolved_member(member)
+        ctx.add_member_evidence(member.subject, stamp)
+        out[member.subject] = FieldResult(updated, value=val, data_backed=True)
+    return out
+
+
 def _eval_source_field(
     ctx: FieldEvalContext,
     op: FieldRefValue,
@@ -292,6 +312,22 @@ def evaluate_computed_field(
     return out
 
 
+ADVICE_FIELD_SPECS: tuple[FieldSpec, ...] = (
+    FieldSpec(
+        "advice",
+        "position_pct",
+        "外部建议仓位",
+        "advice",
+        "percent",
+        "外部建议仓位",
+        False,
+        "来自外部仓位建议插件的当日目标总仓位比例（比例口径，0.6 表示 60%）",
+        keywords=("外部建议仓位", "建议仓位", "总仓位建议", "仓位建议"),
+        prefetch=FieldPrefetchSpec(),
+        evaluate=_eval_advice_field,
+    ),
+)
+
 SOURCE_FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec(
         "source",
@@ -449,6 +485,7 @@ EVENT_FIELD_SPECS: tuple[FieldSpec, ...] = (
 )
 
 __all__ = [
+    "ADVICE_FIELD_SPECS",
     "EVENT_FIELD_SPECS",
     "SORT_FIELD_SPECS",
     "SOURCE_FIELD_SPECS",

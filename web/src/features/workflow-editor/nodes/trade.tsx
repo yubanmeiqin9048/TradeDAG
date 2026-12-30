@@ -160,11 +160,13 @@ function tradeSizingSummaryParts(
   const val = sizing?.value ?? null;
   if (action === "buy") {
     if (mode === "fixed_amount") parts.push(`买入 ${shortValueSpecLabel(val, "yuan")}`);
-    else if (mode === "available_cash_pct") parts.push(`可用资金 ${shortValueSpecLabel(val, "percent")}`);
-    else if (mode === "total_assets_pct") parts.push(`总资产 ${shortValueSpecLabel(val, "percent")}`);
-    else if (mode === "equal_batch") parts.push(`等额分配可用资金 ${shortValueSpecLabel(val, "percent")}`);
-    else if (mode === "remaining_quota") parts.push("按剩余名额分配");
-    else parts.push(`买 ${shortValueSpecLabel(val, "shares")}`);
+    else if (mode === "total_assets_pct") {
+      parts.push(`总资产 ${shortValueSpecLabel(val, "percent")}`);
+      if (sizing?.scale_with_position_limit === false) parts.push("不随总仓位缩放");
+    } else if (mode === "equal_budget") {
+      parts.push(`平分剩余预算 ${shortValueSpecLabel(val, "percent")}`);
+      if (sizing?.reserve_for_remaining_quota) parts.push("按剩余名额留余");
+    } else parts.push(`买 ${shortValueSpecLabel(val, "shares")}`);
     if (maxBuyCount != null) parts.push(`限买 ${maxBuyCount} 只`);
   } else if (action === "sell") {
     if (mode === "all") parts.push("全部卖出");
@@ -174,9 +176,13 @@ function tradeSizingSummaryParts(
     else parts.push(`卖 ${shortValueSpecLabel(val, "shares")}`);
   } else {
     if (mode === "target_value") parts.push(`目标市值 ${shortValueSpecLabel(val, "yuan")}`);
-    else if (mode === "target_weight_pct") parts.push(`目标仓位 ${shortValueSpecLabel(val, "percent")}`);
-    else if (mode === "equal_weight_batch") parts.push(`本批等权 ${shortValueSpecLabel(val, "percent")}`);
-    else parts.push(`目标 ${shortValueSpecLabel(val, "shares")}`);
+    else if (mode === "target_weight_pct") {
+      parts.push(`目标仓位 ${shortValueSpecLabel(val, "percent")}`);
+      if (sizing?.scale_with_position_limit === false) parts.push("不随总仓位缩放");
+    } else if (mode === "equal_weight_batch") {
+      parts.push(`本批等权 ${shortValueSpecLabel(val, "percent")}`);
+      if (sizing?.scale_with_position_limit === false) parts.push("不随总仓位缩放");
+    } else parts.push(`目标 ${shortValueSpecLabel(val, "shares")}`);
     if (sizing?.direction === "buy_only") parts.push("仅买入");
     else if (sizing?.direction === "sell_only") parts.push("仅卖出");
     if (sizing?.min_delta) {
@@ -219,10 +225,8 @@ function tradeRuleSummaryParts(
 const SIZING_MODE_LABEL: Record<TradeSizing["mode"], string> = {
   fixed_shares: "固定股数",
   fixed_amount: "固定金额",
-  available_cash_pct: "可用资金比例",
-  total_assets_pct: "总资产比例",
-  equal_batch: "本批等额分配",
-  remaining_quota: "按剩余名额分配",
+  total_assets_pct: "占总资产比例",
+  equal_budget: "平分剩余预算",
   all: "全部卖出",
   position_pct: "持仓比例",
   sellable_pct: "可卖比例",
@@ -255,12 +259,10 @@ function sizingValueMeta(mode: TradeSizing["mode"]): { label: string; hint: stri
       return { label: "买入股数", hint: "在当前持仓基础上增量买入，允许给已有持仓加仓。" };
     case "fixed_amount":
       return { label: "买入预算", hint: "含预计买入费用，按委托限价换算股数；停牌股票不重分预算。" };
-    case "available_cash_pct":
-      return { label: "可用资金比例", hint: "同批次按同一可用资金基准逐股计算预算。" };
     case "total_assets_pct":
-      return { label: "总资产比例", hint: "同批次按同一单元总资产基准逐股计算预算。" };
-    case "equal_batch":
-      return { label: "分配可用资金比例", hint: "平分指定比例的可用资金给本批可买入股票。" };
+      return { label: "占总资产比例", hint: "同批次按同一单元总资产基准逐股计算预算，默认随单元生效总仓位上限等比缩放。" };
+    case "equal_budget":
+      return { label: "使用剩余预算比例", hint: "在单元总仓位上限约束的可增持预算内，按该比例（默认 100%）平分给本批股票。" };
     case "position_pct":
       return { label: "持仓比例", hint: "按当前实际持仓股数比例减持，受可卖量约束。" };
     case "sellable_pct":
@@ -305,7 +307,12 @@ function TradeForm({
 
   const modeOptions = sizingOptionsForAction(c.action);
   const modeLabel = c.action === "buy" ? "买入方式" : c.action === "sell" ? "卖出方式" : "调仓方式";
-  const needsValue = sizing.mode !== "all" && sizing.mode !== "remaining_quota";
+  const needsValue = sizing.mode !== "all";
+  const supportsPositionLimitScale =
+    (c.action === "buy" && sizing.mode === "total_assets_pct") ||
+    (c.action === "rebalance" &&
+      (sizing.mode === "target_weight_pct" || sizing.mode === "equal_weight_batch"));
+  const supportsReserveQuota = c.action === "buy" && sizing.mode === "equal_budget";
   const sizingUnit = sizingDefaultUnit(sizing.mode);
   const currentValue = sizing.value ?? constantOperand(0, sizingUnit);
   const valueMeta =
@@ -499,14 +506,7 @@ function TradeForm({
             needsValue && !isSizingDynamic && "grid-cols-2 items-start",
           )}
         >
-          <Field
-            label={modeLabel}
-            tip={
-              sizing.mode === "remaining_quota"
-                ? "按单元可用资金除以剩余持股名额计算预算，仅为新开仓股票分配，已有持仓跳过。"
-                : undefined
-            }
-          >
+          <Field label={modeLabel}>
             <Select
               ariaLabel={modeLabel}
               value={sizing.mode}
@@ -575,6 +575,50 @@ function TradeForm({
             </Field>
           )}
         </div>
+        {supportsPositionLimitScale && (
+          <Label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-border-soft bg-inset/45 px-2.5 py-2 text-xs font-normal text-foreground transition-colors hover:bg-inset/70">
+            <span className="inline-flex min-w-0 items-center gap-1">
+              <span className="truncate font-medium">随总仓位上限缩放</span>
+              <HelpTip
+                label="随总仓位上限缩放说明"
+                content="默认开启。按比例计算的目标仓位或预算会乘以交易单元当前生效的总仓位上限（例如上限 50% 时，原 20% 缩放为 10%）。"
+              />
+            </span>
+            <Checkbox
+              aria-label="随总仓位上限缩放"
+              className="size-3.5 shrink-0"
+              checked={sizing.scale_with_position_limit ?? true}
+              onCheckedChange={(checked) =>
+                onChange({
+                  ...c,
+                  sizing: { ...sizing, scale_with_position_limit: !!checked },
+                })
+              }
+            />
+          </Label>
+        )}
+        {supportsReserveQuota && (
+          <Label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-border-soft bg-inset/45 px-2.5 py-2 text-xs font-normal text-foreground transition-colors hover:bg-inset/70">
+            <span className="inline-flex min-w-0 items-center gap-1">
+              <span className="truncate font-medium">按剩余持股名额留余</span>
+              <HelpTip
+                label="按剩余持股名额留余说明"
+                content="开启后仅用于新开仓（已有持仓跳过），并按「本批新开仓只数与剩余持股名额中的较大值」平分剩余预算，为后续标的留余。"
+              />
+            </span>
+            <Checkbox
+              aria-label="按剩余持股名额留余"
+              className="size-3.5 shrink-0"
+              checked={sizing.reserve_for_remaining_quota ?? false}
+              onCheckedChange={(checked) =>
+                onChange({
+                  ...c,
+                  sizing: { ...sizing, reserve_for_remaining_quota: !!checked },
+                })
+              }
+            />
+          </Label>
+        )}
         {c.action === "rebalance" && (
           <Field label="调仓方向" tip="仅处理输入名单内的证券，名单外持仓保持不动。">
             <Segmented

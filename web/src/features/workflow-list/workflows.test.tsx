@@ -61,7 +61,7 @@ const CATALOG: NodeCatalog = {
   units: [
     {
       unit_id: "u1",
-      config: { name: "主板单元", max_holdings: 5, max_single_position_pct: null },
+      config: { name: "主板单元", max_holdings: 5, max_single_position_pct: null, base_position_limit_pct: "1" },
       archived: false,
       cash: "100000",
       reserved_cash: "0",
@@ -235,6 +235,7 @@ function historyPage() {
       result_id: id + "-result", run_id: id, node_id: "shared", port_id: "out", status: "succeeded",
       total: id === old.run_id ? 3 : 7, skipped_total: 0, input_total: 0,
     }],
+    position_limit_actions: [],
   }]));
   HTMLElement.prototype.scrollTo = vi.fn();
   window.location.hash = "#/workflows/wf-1/runs/run-0001";
@@ -472,6 +473,7 @@ it("事件连接可用且轮次仍在运行时刷新已完成的分支", async (
         { result_id: "part", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "rule-1", status: "waiting", total: 0, skipped_total: 0 , input_total: 0},
         { result_id: "part", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "other", status: "waiting", total: 0, skipped_total: 0 , input_total: 0},
       ],
+      position_limit_actions: [],
     };
     const load = vi.spyOn(api, "runResults").mockImplementation(async () => ({
       items: [{...result}], total: 1, refreshed_at: NOW,
@@ -513,6 +515,7 @@ it("轮次结果面板按节点条件差异化展示，并以名称和带市场�
         { result_id: "res-filter", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "rule-1", status: "succeeded", total: 1, skipped_total: 0 , input_total: 0},
         { result_id: "res-filter", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "other", status: "succeeded", total: 1, skipped_total: 0 , input_total: 0},
       ],
+      position_limit_actions: [],
     },
     {
       result_id: "res-sort",
@@ -531,6 +534,7 @@ it("轮次结果面板按节点条件差异化展示，并以名称和带市场�
         result_id: "res-sort", run_id: RUN.run_id, node_id: SORT_NODE.node_id, port_id: "out",
         status: "succeeded", total: 1, skipped_total: 0, input_total: 0,
       }],
+      position_limit_actions: [],
     },
   ];
   const filterMembers: Member[] = [
@@ -624,6 +628,7 @@ it("历史公式快照读取失败时保留原始原因及成员数值", async (
       { result_id: "filter", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "rule-1", status: "succeeded", total: 1, skipped_total: 0 , input_total: 0},
       { result_id: "filter", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "other", status: "succeeded", total: 0, skipped_total: 0 , input_total: 0},
     ],
+    position_limit_actions: [],
   };
   vi.spyOn(api, "runResults").mockResolvedValue({ items: [result], total: 1, refreshed_at: NOW });
   vi.spyOn(api, "portMembers").mockResolvedValue({ items: [{
@@ -654,6 +659,7 @@ it("翻页读取所选节点的成员，切换出口或结果类别从第一页�
       { result_id: "filter-page", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "rule-1", status: "succeeded", total: 101, skipped_total: 0 , input_total: 0},
       { result_id: "filter-page", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "other", status: "succeeded", total: 1, skipped_total: 0 , input_total: 0},
     ],
+    position_limit_actions: [],
   };
   vi.spyOn(api, "runResults").mockResolvedValue({ items: [result], total: 1, refreshed_at: NOW });
   const stock = (i: number): Member => ({
@@ -742,6 +748,7 @@ it("轮次详情按实际截止显示来源超时原因和本轮固定期限", a
       problem: {code: "timeout", message: "已到来源等待截止时间", workflow_id: run.workflow_id, node_id: node.node_id,
         entry_id: run.entry_id, revision_id: run.revision_id, current_run_id: null, expected_revision_id: null, current_revision_id: null, edge_id: null,
         field: null, formula_id: null, output: null, subject: null, line: null, column: null, function: null, parameter: null},
+      position_limit_actions: [],
     }], total: 1, refreshed_at: NOW,
   });
   render(<RunDetail run={run} graph={{nodes: [node], edges: []}} kindName={k => k} catalog={CATALOG} />);
@@ -756,7 +763,7 @@ it("轮次详情按实际截止显示来源超时原因和本轮固定期限", a
 
 it("未授权时买入节点显示没有提交及其原因", async () => {
   const node: GraphNode = {
-    node_id: "buy", x: 0, y: 0, enabled: true, name: "", config: { kind: "trade", action: "buy", unit_scope: "fixed", unit_ids: ["u1"], sizing: { mode: "fixed_shares", value: constantOperand(100, "shares"), direction: "both", min_delta_unit: "amount" }, rule: RULE },
+    node_id: "buy", x: 0, y: 0, enabled: true, name: "", config: { kind: "trade", action: "buy", unit_scope: "fixed", unit_ids: ["u1"], sizing: { mode: "fixed_shares", value: constantOperand(100, "shares"), direction: "both", min_delta_unit: "amount", scale_with_position_limit: true, reserve_for_remaining_quota: false }, rule: RULE },
   };
   vi.spyOn(api, "runResults").mockResolvedValue({
     items: [{
@@ -768,6 +775,7 @@ it("未授权时买入节点显示没有提交及其原因", async () => {
         expected_revision_id: null, current_revision_id: null, revision_id: null, edge_id: null, field: null, formula_id: null,
         output: null, subject: null, line: null, column: null, function: null, parameter: null,
       },
+      position_limit_actions: [],
     }],
     total: 1,
     refreshed_at: NOW,
@@ -785,9 +793,9 @@ it("未授权时买入节点显示没有提交及其原因", async () => {
 
 it("买卖节点区分计算和执行，合并计划也显示在参与节点上", async () => {
   const nodes: GraphNode[] = [
-    { node_id: "buy", x: 0, y: 0, enabled: true, name: "", config: { kind: "trade", action: "buy", unit_scope: "fixed", unit_ids: ["u1"], sizing: { mode: "fixed_shares", value: constantOperand(100, "shares"), direction: "both", min_delta_unit: "amount" }, rule: RULE } },
-    { node_id: "buy-merged", x: 0, y: 0, enabled: true, name: "", config: { kind: "trade", action: "buy", unit_scope: "fixed", unit_ids: ["u1"], sizing: { mode: "fixed_shares", value: constantOperand(100, "shares"), direction: "both", min_delta_unit: "amount" }, rule: RULE } },
-    { node_id: "sell", x: 0, y: 0, enabled: true, name: "", config: { kind: "trade", action: "sell", unit_scope: "inherit", unit_ids: [], sizing: { mode: "all", value: null, direction: "both", min_delta_unit: "amount" }, rule: RULE } },
+    { node_id: "buy", x: 0, y: 0, enabled: true, name: "", config: { kind: "trade", action: "buy", unit_scope: "fixed", unit_ids: ["u1"], sizing: { mode: "fixed_shares", value: constantOperand(100, "shares"), direction: "both", min_delta_unit: "amount", scale_with_position_limit: true, reserve_for_remaining_quota: false }, rule: RULE } },
+    { node_id: "buy-merged", x: 0, y: 0, enabled: true, name: "", config: { kind: "trade", action: "buy", unit_scope: "fixed", unit_ids: ["u1"], sizing: { mode: "fixed_shares", value: constantOperand(100, "shares"), direction: "both", min_delta_unit: "amount", scale_with_position_limit: true, reserve_for_remaining_quota: false }, rule: RULE } },
+    { node_id: "sell", x: 0, y: 0, enabled: true, name: "", config: { kind: "trade", action: "sell", unit_scope: "inherit", unit_ids: [], sizing: { mode: "all", value: null, direction: "both", min_delta_unit: "amount", scale_with_position_limit: true, reserve_for_remaining_quota: false }, rule: RULE } },
   ];
   const results: NodeResult[] = nodes.map(({ node_id }) => ({
     result_id: `res-${node_id}`,
@@ -803,6 +811,7 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
     problem: null,
     submission_problem: null,
     ports: [],
+    position_limit_actions: [],
   }));
   const position: Plan["position"] = { unit_id: "u1", security: { market: "SH", code: "600000" } };
   const plans: Plan[] = [
@@ -853,7 +862,9 @@ it("买卖节点区分计算和执行，合并计划也显示在参与节点上"
         result_id: r.result_id, node_id: r.node_id, sequence: i,
         position,
         action: r.node_id === "sell" ? ("sell" as const) : ("buy" as const),
-        sizing: r.node_id === "sell" ? { mode: "all" as const, value: null, direction: "both" as const, min_delta_unit: "amount" as const } : { mode: "fixed_shares" as const, value: constantOperand(100, "shares"), direction: "both" as const, min_delta_unit: "amount" as const },
+        sizing: r.node_id === "sell"
+          ? { mode: "all" as const, value: null, direction: "both" as const, min_delta_unit: "amount" as const, scale_with_position_limit: true, reserve_for_remaining_quota: false }
+          : { mode: "fixed_shares" as const, value: constantOperand(100, "shares"), direction: "both" as const, min_delta_unit: "amount" as const, scale_with_position_limit: true, reserve_for_remaining_quota: false },
         rule: RULE, deadline: RUN.deadline, environment: "live" as const, pricing_input_ids: [],
       })),
     }],
@@ -1129,6 +1140,7 @@ it("节点结果支持在右侧抽屉中宽屏查看成员明细", async () => {
           result_id: "res-drawer", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "rule-1",
           status: "succeeded", total: 1, skipped_total: 0, input_total: 0,
         }],
+        position_limit_actions: [],
       },
     ],
     total: 1,
@@ -1184,7 +1196,7 @@ it("结果抽屉步骤条显示各节点计数口径，且表头在自身滚动�
     { ...SORT_NODE, node_id: "n-sort" },
     { node_id: "n-take", x: 200, y: 0, enabled: true, name: "", config: { kind: "take", count: 2 } },
     { ...FILTER_NODE, node_id: "n-filter-2" },
-    { node_id: "n-buy", x: 300, y: 0, enabled: true, name: "", config: { kind: "trade", action: "buy", unit_scope: "fixed", unit_ids: ["u1"], sizing: { mode: "fixed_shares", value: constantOperand(100, "shares"), direction: "both", min_delta_unit: "amount" }, rule: RULE } },
+    { node_id: "n-buy", x: 300, y: 0, enabled: true, name: "", config: { kind: "trade", action: "buy", unit_scope: "fixed", unit_ids: ["u1"], sizing: { mode: "fixed_shares", value: constantOperand(100, "shares"), direction: "both", min_delta_unit: "amount", scale_with_position_limit: true, reserve_for_remaining_quota: false }, rule: RULE } },
     { ...FILTER_NODE, node_id: "n-filter-pending" },
   ];
   const counts = [8, 8, 8, 2, 2, 2, 0];
@@ -1211,6 +1223,7 @@ it("结果抽屉步骤条显示各节点计数口径，且表头在自身滚动�
       skipped_total: 0,
       input_total: counts[idx],
     }],
+    position_limit_actions: [],
   }));
   const sortMembers: Member[] = [
     {
@@ -1281,7 +1294,7 @@ it("多分支运行结果按分支链路展示步骤条，并支持在底栏与�
   const nodes: GraphNode[] = [
     { node_id: "n-source", x: 0, y: 0, enabled: true, name: "", config: { kind: "source", plugin_id: "niulai", strategy_id: "auction_long" } },
     { ...FILTER_NODE, node_id: "n-main-flt" },
-    { node_id: "n-buy", x: 300, y: 0, enabled: true, name: "", config: { kind: "trade", action: "buy", unit_scope: "fixed", unit_ids: ["u1"], sizing: { mode: "fixed_shares", value: constantOperand(100, "shares"), direction: "both", min_delta_unit: "amount" }, rule: RULE } },
+    { node_id: "n-buy", x: 300, y: 0, enabled: true, name: "", config: { kind: "trade", action: "buy", unit_scope: "fixed", unit_ids: ["u1"], sizing: { mode: "fixed_shares", value: constantOperand(100, "shares"), direction: "both", min_delta_unit: "amount", scale_with_position_limit: true, reserve_for_remaining_quota: false }, rule: RULE } },
     { ...SORT_NODE, node_id: "n-var-sort" },
     { node_id: "n-var-take", x: 300, y: 120, enabled: true, name: "", config: { kind: "take", count: 2 } },
   ];
@@ -1306,6 +1319,7 @@ it("多分支运行结果按分支链路展示步骤条，并支持在底栏与�
     snapshot_ids: [SNAP.snapshot_id], set_stats: [],
     problem: null,
     submission_problem: null,
+    position_limit_actions: [],
     ports: node_id === "n-buy" ? [] : [{
       result_id: `res-${node_id}`,
       run_id: RUN.run_id,
@@ -1407,6 +1421,7 @@ it("多出口条件分流泳道按出口命名分支、展示对应出口计数�
       result_id: "res-src", run_id: RUN.run_id, node_id: "src", status: "succeeded", total: 8, skipped_total: 0, input_total: 8,
       deadline: NOW, inputs: [], snapshot_ids: [], set_stats: [], problem: null, submission_problem: null,
       ports: [{ result_id: "res-src", run_id: RUN.run_id, node_id: "src", port_id: "out", status: "succeeded", total: 8, skipped_total: 0 , input_total: 0}],
+      position_limit_actions: [],
     },
     {
       result_id: "res-rt", run_id: RUN.run_id, node_id: "rt", status: "succeeded", total: 5, skipped_total: 0, input_total: 8,
@@ -1417,16 +1432,19 @@ it("多出口条件分流泳道按出口命名分支、展示对应出口计数�
         { result_id: "res-rt", run_id: RUN.run_id, node_id: "rt", port_id: "other", status: "succeeded", total: 3, skipped_total: 0 , input_total: 0},
         { result_id: "res-rt", run_id: RUN.run_id, node_id: "rt", port_id: "incomputable", status: "succeeded", total: 0, skipped_total: 0 , input_total: 0},
       ],
+      position_limit_actions: [],
     },
     {
       result_id: "res-tk1", run_id: RUN.run_id, node_id: "tk1", status: "succeeded", total: 2, skipped_total: 0, input_total: 3,
       deadline: NOW, inputs: [], snapshot_ids: [], set_stats: [], problem: null, submission_problem: null,
       ports: [{ result_id: "res-tk1", run_id: RUN.run_id, node_id: "tk1", port_id: "out", status: "succeeded", total: 2, skipped_total: 0 , input_total: 0}],
+      position_limit_actions: [],
     },
     {
       result_id: "res-tk2", run_id: RUN.run_id, node_id: "tk2", status: "succeeded", total: 1, skipped_total: 0, input_total: 2,
       deadline: NOW, inputs: [], snapshot_ids: [], set_stats: [], problem: null, submission_problem: null,
       ports: [{ result_id: "res-tk2", run_id: RUN.run_id, node_id: "tk2", port_id: "out", status: "succeeded", total: 1, skipped_total: 0 , input_total: 0}],
+      position_limit_actions: [],
     },
   ];
   vi.spyOn(api, "runResults").mockResolvedValue({ items: results, total: results.length, refreshed_at: NOW });
@@ -1781,7 +1799,7 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
     y: 0,
     enabled: true,
     name: "",
-    config: { kind: "trade", action: "buy", unit_scope: "fixed", unit_ids: ["u1"], sizing: { mode: "fixed_shares", value: constantOperand(100, "shares"), direction: "both", min_delta_unit: "amount" }, rule: RULE },
+    config: { kind: "trade", action: "buy", unit_scope: "fixed", unit_ids: ["u1"], sizing: { mode: "fixed_shares", value: constantOperand(100, "shares"), direction: "both", min_delta_unit: "amount", scale_with_position_limit: true, reserve_for_remaining_quota: false }, rule: RULE },
   };
   const results: NodeResult[] = [
     {
@@ -1801,6 +1819,7 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
         result_id: "res-filter-mix", run_id: RUN.run_id, node_id: filterNode.node_id, port_id: "rule-1",
         status: "succeeded", total: 2, skipped_total: 0, input_total: 0,
       }],
+      position_limit_actions: [],
     },
     {
       result_id: "res-buy-clean",
@@ -1816,6 +1835,7 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
       problem: null,
       submission_problem: null,
       ports: [],
+      position_limit_actions: [],
     },
   ];
   const filterMembers: Member[] = [
@@ -1911,7 +1931,7 @@ it("节点结果面板收敛通过态绿色噪点，仅对未满足条件标红�
         sequence: 0,
         position,
         action: "buy",
-        sizing: { mode: "fixed_shares", value: constantOperand(100, "shares"), direction: "both", min_delta_unit: "amount" },
+        sizing: { mode: "fixed_shares", value: constantOperand(100, "shares"), direction: "both", min_delta_unit: "amount", scale_with_position_limit: true, reserve_for_remaining_quota: false },
         rule: RULE,
         deadline: RUN.deadline,
         environment: "live",
@@ -1997,6 +2017,7 @@ it("多出口结果展示全部出口（含零命中与未连接）并按出口�
       { result_id: "res-multi", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "low", status: "succeeded", total: 0, skipped_total: 0 , input_total: 0},
       { result_id: "res-multi", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "unconnected", status: "succeeded", total: 1, skipped_total: 0 , input_total: 0},
     ],
+    position_limit_actions: [],
   };
   const takeResult: NodeResult = {
     result_id: "res-take",
@@ -2014,6 +2035,7 @@ it("多出口结果展示全部出口（含零命中与未连接）并按出口�
     ports: [
       { result_id: "res-take", run_id: RUN.run_id, node_id: targetTake.node_id, port_id: "out", status: "succeeded", total: 1, skipped_total: 0 , input_total: 0},
     ],
+    position_limit_actions: [],
   };
   vi.spyOn(api, "runResults").mockResolvedValue({ items: [multiResult, takeResult], total: 2, refreshed_at: NOW });
   const portMembers = vi.spyOn(api, "portMembers").mockImplementation(async (_runId, _nodeId, portId) => {
@@ -2133,6 +2155,7 @@ it("运行查看器支持直接下钻未连接的不可计算出口并展示成�
       { result_id: "res-route-inc", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "other", status: "partial", total: 0, skipped_total: 2 , input_total: 0},
       { result_id: "res-route-inc", run_id: RUN.run_id, node_id: FILTER_NODE.node_id, port_id: "incomputable", status: "succeeded", total: 2, skipped_total: 0 , input_total: 0},
     ],
+    position_limit_actions: [],
   };
   vi.spyOn(api, "runResults").mockResolvedValue({ items: [routeResult], total: 1, refreshed_at: NOW });
   vi.spyOn(api, "portMembers").mockImplementation(async (_runId, _nodeId, portId) => {
@@ -2267,6 +2290,7 @@ it("跨因子比较成员明细展示两侧实测值（含双均线与动态区�
       { result_id: "res-cross", run_id: RUN.run_id, node_id: "n-cross", port_id: "other", status: "succeeded", total: 0, skipped_total: 0 , input_total: 0},
       { result_id: "res-cross", run_id: RUN.run_id, node_id: "n-cross", port_id: "incomputable", status: "succeeded", total: 0, skipped_total: 0 , input_total: 0},
     ],
+    position_limit_actions: [],
   };
 
   vi.spyOn(api, "runResults").mockResolvedValue({ items: [crossResult], total: 1, refreshed_at: NOW });
@@ -2481,6 +2505,7 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
       result_id: "res-src", run_id: RUN.run_id, node_id: "src", status: "succeeded",
       total: 4, skipped_total: 0, input_total: 4, deadline: NOW, inputs: [], snapshot_ids: [], set_stats: [], problem: null, submission_problem: null,
       ports: [{ result_id: "res-src", run_id: RUN.run_id, node_id: "src", port_id: "out", status: "succeeded", total: 4, skipped_total: 0 , input_total: 0}],
+      position_limit_actions: [],
     },
     {
       result_id: "res-rt", run_id: RUN.run_id, node_id: "rt", status: "partial",
@@ -2491,11 +2516,13 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
         { result_id: "res-rt", run_id: RUN.run_id, node_id: "rt", port_id: "other", status: "partial", total: 1, skipped_total: 1 , input_total: 0},
         { result_id: "res-rt", run_id: RUN.run_id, node_id: "rt", port_id: "incomputable", status: "succeeded", total: 1, skipped_total: 0 , input_total: 0},
       ],
+      position_limit_actions: [],
     },
     {
       result_id: "res-take", run_id: RUN.run_id, node_id: "take_1", status: "succeeded",
       total: 2, skipped_total: 0, input_total: 2, deadline: NOW, inputs: [], snapshot_ids: [], set_stats: [], problem: null, submission_problem: null,
       ports: [{ result_id: "res-take", run_id: RUN.run_id, node_id: "take_1", port_id: "out", status: "succeeded", total: 2, skipped_total: 0 , input_total: 0}],
+      position_limit_actions: [],
     },
     {
       result_id: "res-empty", run_id: RUN.run_id, node_id: "rt_empty", status: "succeeded",
@@ -2505,6 +2532,7 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
         { result_id: "res-empty", run_id: RUN.run_id, node_id: "rt_empty", port_id: "other", status: "succeeded", total: 0, skipped_total: 0 , input_total: 0},
         { result_id: "res-empty", run_id: RUN.run_id, node_id: "rt_empty", port_id: "incomputable", status: "succeeded", total: 0, skipped_total: 0 , input_total: 0},
       ],
+      position_limit_actions: [],
     },
     {
       result_id: "res-fail", run_id: RUN.run_id, node_id: "n_fail", status: "read_failed",
@@ -2517,6 +2545,7 @@ it("点击运行画布出口下钻成员，选中成员高亮实际路径并展�
       },
       submission_problem: null,
       ports: [{ result_id: "res-fail", run_id: RUN.run_id, node_id: "n_fail", port_id: "out", status: "read_failed", total: 0, skipped_total: 0 , input_total: 0}],
+      position_limit_actions: [],
     },
   ];
 
@@ -2840,6 +2869,7 @@ it.each([false, true])("修改匹配模式、公式与规则后按原修订回�
           { result_id: "res-old-rt", run_id: "run-old", node_id: "rt", port_id: "other", status: "succeeded", total: 0, skipped_total: 0 , input_total: 0},
           { result_id: "res-old-rt", run_id: "run-old", node_id: "rt", port_id: "incomputable", status: "succeeded", total: 0, skipped_total: 0 , input_total: 0},
         ],
+        position_limit_actions: [],
       },
     ]),
   );
@@ -2990,7 +3020,7 @@ it("同轮实盘与模拟混合买入时在节点总览与抽屉明细分别显�
     units: [
       {
         unit_id: "u-live",
-        config: { name: "实盘主仓", max_holdings: 2, max_single_position_pct: null },
+        config: { name: "实盘主仓", max_holdings: 2, max_single_position_pct: null, base_position_limit_pct: "1" },
         archived: false,
         cash: "10000",
         reserved_cash: "0",
@@ -3001,7 +3031,7 @@ it("同轮实盘与模拟混合买入时在节点总览与抽屉明细分别显�
       },
       {
         unit_id: "u-sim",
-        config: { name: "模拟对照", max_holdings: 2, max_single_position_pct: null },
+        config: { name: "模拟对照", max_holdings: 2, max_single_position_pct: null, base_position_limit_pct: "1" },
         archived: false,
         cash: "20000",
         reserved_cash: "0",
@@ -3018,7 +3048,7 @@ it("同轮实盘与模拟混合买入时在节点总览与抽屉明细分别显�
     y: 0,
     enabled: true,
     name: "",
-    config: { kind: "trade", action: "buy", unit_scope: "fixed", unit_ids: ["u-live", "u-sim"], sizing: { mode: "fixed_shares", value: constantOperand(200, "shares"), direction: "both", min_delta_unit: "amount" }, rule: RULE },
+    config: { kind: "trade", action: "buy", unit_scope: "fixed", unit_ids: ["u-live", "u-sim"], sizing: { mode: "fixed_shares", value: constantOperand(200, "shares"), direction: "both", min_delta_unit: "amount", scale_with_position_limit: true, reserve_for_remaining_quota: false }, rule: RULE },
   };
   const result: NodeResult = {
     result_id: "res-buy-mixed",
@@ -3034,6 +3064,7 @@ it("同轮实盘与模拟混合买入时在节点总览与抽屉明细分别显�
     problem: null,
     submission_problem: null,
     ports: [],
+    position_limit_actions: [],
   };
   const livePlan: Plan = {
     plan_id: "plan-live-1",
@@ -3088,7 +3119,7 @@ it("同轮实盘与模拟混合买入时在节点总览与抽屉明细分别显�
             sequence: 0,
             position: livePlan.position,
             action: "buy",
-            sizing: { mode: "fixed_shares", value: constantOperand(200, "shares"), direction: "both", min_delta_unit: "amount" },
+            sizing: { mode: "fixed_shares", value: constantOperand(200, "shares"), direction: "both", min_delta_unit: "amount", scale_with_position_limit: true, reserve_for_remaining_quota: false },
             rule: RULE,
             deadline: RUN.deadline,
             environment: "live",
@@ -3101,7 +3132,7 @@ it("同轮实盘与模拟混合买入时在节点总览与抽屉明细分别显�
             sequence: 0,
             position: simPlan.position,
             action: "buy",
-            sizing: { mode: "fixed_shares", value: constantOperand(500, "shares"), direction: "both", min_delta_unit: "amount" },
+            sizing: { mode: "fixed_shares", value: constantOperand(500, "shares"), direction: "both", min_delta_unit: "amount", scale_with_position_limit: true, reserve_for_remaining_quota: false },
             rule: RULE,
             deadline: RUN.deadline,
             environment: "simulated",
@@ -3291,7 +3322,7 @@ it("统一编排工作室点击节点直开检查器，双击展开三栏节点�
   };
   const unit: NodeCatalog["units"][number] = {
     unit_id: "u-main",
-    config: { name: "实盘主仓", max_holdings: 4, max_single_position_pct: "0.3" },
+    config: { name: "实盘主仓", max_holdings: 4, max_single_position_pct: "0.3", base_position_limit_pct: "1" },
     archived: false,
     cash: "100000.00",
     reserved_cash: "20000.00",
@@ -3354,7 +3385,7 @@ it("统一编排工作室点击节点直开检查器，双击展开三栏节点�
             action: "buy",
             unit_scope: "fixed",
             unit_ids: ["u-main"],
-            sizing: { mode: "remaining_quota", direction: "both", min_delta_unit: "amount" },
+            sizing: { mode: "equal_budget", value: { kind: "constant", value: 1, unit: "percent" }, direction: "both", min_delta_unit: "amount", scale_with_position_limit: true, reserve_for_remaining_quota: true },
             max_buy_count: 2,
             rule: RULE,
           },

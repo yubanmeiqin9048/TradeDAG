@@ -60,6 +60,7 @@ export type TradeUnitScope = S["TradeUnitScope"];
 export type TradeSizing = S["TradeSizing-Input"];
 export type ShortagePolicy = S["ShortagePolicy"];
 export type TradeNodeConfig = Extract<NodeConfig, { kind: "trade" }>;
+export type PositionLimitNodeConfig = Extract<NodeConfig, { kind: "position_limit" }>;
 
 export const ROUTE_OTHER_PORT_ID = "other";
 export const ROUTE_INCOMPUTABLE_PORT_ID = "incomputable";
@@ -501,7 +502,7 @@ export function defaultConfig(
 }
 
 export function isTerminal(kind: NodeKind): boolean {
-  return kind === "trade" || kind === "cancel" || kind === "watchlist_write";
+  return kind === "trade" || kind === "cancel" || kind === "watchlist_write" || kind === "position_limit";
 }
 
 export function isStart(kind: NodeKind): boolean {
@@ -642,6 +643,15 @@ export function compatibleInputPorts(
     return true;
   });
   return candidates.filter((p) => {
+    if (targetNode.config.kind === "position_limit") {
+      const otherPort = p.port_id === "start" ? "in" : p.port_id === "in" ? "start" : null;
+      if (
+        otherPort &&
+        g.edges.some((e) => e.target_node_id === targetNode.node_id && e.target_port_id === otherPort)
+      ) {
+        return false;
+      }
+    }
     const count = g.edges.filter(
       (e) => e.target_node_id === targetNode.node_id && e.target_port_id === p.port_id,
     ).length;
@@ -734,6 +744,19 @@ export function canConnectPorts(
     )
   ) {
     return { ok: false, reason: "同一对端口不能重复连线" };
+  }
+
+  if (targetNode.config.kind === "position_limit") {
+    const otherPort = targetPortId === "start" ? "in" : targetPortId === "in" ? "start" : null;
+    if (
+      otherPort &&
+      activeEdges.some((e) => e.target_node_id === targetNodeId && e.target_port_id === otherPort)
+    ) {
+      return {
+        ok: false,
+        reason: "「设置单元仓位」的启动端口与触发集合端口二选一，不可同时连接",
+      };
+    }
   }
 
   const incomingCount = activeEdges.filter(
@@ -911,7 +934,7 @@ export function nodeHeight(
     return NODE_HEADER_H + 48 + outCount * ROUTE_FOOTER_ROW_H + 10;
   }
   if (inCount > 1) {
-    return NODE_HEADER_H + inCount * 32 + 10;
+    return NODE_HEADER_H + inCount * 32 + (n.config.kind === "position_limit" ? 56 : 10);
   }
   return NODE_H;
 }

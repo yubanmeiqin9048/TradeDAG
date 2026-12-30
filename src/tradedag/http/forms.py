@@ -12,6 +12,7 @@ from pydantic import Field, StrictBool, StrictInt, StrictStr
 from tradedag_sdk.data import InputSpec, Stamp
 from tradedag_sdk.types import PositionKey, Problem, Security, Subject
 
+from tradedag.advice.models import AdviceCapabilityStatus
 from tradedag.backtest.models import (
     BacktestApproximations,
     BacktestMatchingConfig,
@@ -363,7 +364,17 @@ class AvailableField(Form):
     label: str = Field(description="字段业务名称（无冲突时不带来源前缀）")
     display_label: str = Field(description="展示名称；存在异源同名冲突时附加来源节点名称")
     category: Literal[
-        "market", "source", "watchlist", "unit", "position", "trade", "open_order", "sort", "event", "computed"
+        "market",
+        "source",
+        "advice",
+        "watchlist",
+        "unit",
+        "position",
+        "trade",
+        "open_order",
+        "sort",
+        "event",
+        "computed",
     ] = Field(description="业务分组")
     unit: ValueUnit = Field(description="展示与输入单位提示")
     expression_token: str = Field(description="可直接插入内联表达式的标识文本")
@@ -392,7 +403,17 @@ class StaticFieldItem(Form):
     field: str = Field(description="字段标识")
     label: str = Field(description="字段中文展示名称")
     category: Literal[
-        "market", "source", "watchlist", "unit", "position", "trade", "open_order", "sort", "event", "computed"
+        "market",
+        "source",
+        "advice",
+        "watchlist",
+        "unit",
+        "position",
+        "trade",
+        "open_order",
+        "sort",
+        "event",
+        "computed",
     ] = Field(description="业务分组")
     unit: ValueUnit = Field(description="展示与输入单位提示")
     expression_token: str = Field(description="可直接插入内联表达式的标识文本")
@@ -408,6 +429,7 @@ class FieldCatalogGroups(Form):
 
     market: tuple[StaticFieldItem, ...] = Field(description="行情与证券资料字段")
     source: tuple[StaticFieldItem, ...] = Field(description="选股来源字段")
+    advice: tuple[StaticFieldItem, ...] = Field(description="外部仓位建议字段")
     watchlist: tuple[StaticFieldItem, ...] = Field(description="股票池入池快照字段")
     unit: tuple[StaticFieldItem, ...] = Field(description="交易单元字段")
     position: tuple[StaticFieldItem, ...] = Field(description="持仓字段")
@@ -552,7 +574,7 @@ class FieldCatalogResponse(Form):
     change_topics: tuple[ChangeTopic, ...] = Field(description="SSE 变更事件流支持的全部主题")
     security_rules: SecurityRulesCatalog = Field(description="沪深普通 A 股、场内 ETF 与参考指数代码识别规则")
     trade_rules: TradeRulesCatalog = Field(description="交易数量、盘口定价与分流保留规则")
-    node_types: tuple[NodeType, ...] = Field(description="14 类原生工作流节点目录（含端口契约与默认配置）")
+    node_types: tuple[NodeType, ...] = Field(description="15 类原生工作流节点目录（含端口契约与默认配置）")
     node_templates: NodeTemplatesCatalog = Field(description="节点模式切换模板与动态端口变体")
 
 
@@ -599,7 +621,7 @@ class CopyUnit(Name):
 
 class CreateUnit(CopyUnit):
     """
-    新建单元时指定最大持股数与可选单股最大仓位上限。
+    新建单元时指定最大持股数、可选单股最大仓位上限与单元持久基准总仓位上限。
     """
 
     max_holdings: int = Field(ge=1, description="最大持股数")
@@ -609,9 +631,49 @@ class CreateUnit(CopyUnit):
         le=1,
         description="可选单股最大仓位比例（0 < pct <= 1，如 0.30 表示 30%）；为空表示不限",
     )
+    base_position_limit_pct: Decimal = Field(
+        default=Decimal(1),
+        ge=0,
+        le=1,
+        description="单元持久基准总仓位比例上限（0 <= pct <= 1，默认 1 表示 100% 满仓，0 表示仅允许卖出）",
+    )
     fee_rule: FeeRule | None = Field(
         default=None, description="可选虚拟单元初始费用规则；为空时采用默认模拟费用规则，实盘单元不可指定"
     )
+
+
+class SetDailyPositionLimit(Form):
+    """
+    手动设置交易单元单交易日临时总仓位比例上限的请求正文。
+    """
+
+    position_limit_pct: Decimal = Field(
+        ge=0,
+        le=1,
+        description="单交易日临时总仓位比例上限（0 <= pct <= 1，如 0.5 表示 50%，0 表示仅允许卖出）",
+    )
+
+
+class TodayPositionAdvice(Form):
+    """
+    当前仓位建议能力选用状态与目标北京交易日建议仓位只读快照。
+    """
+
+    status: AdviceCapabilityStatus = Field(description="当前仓位建议插件选用与运行状态")
+    trading_date: date = Field(description="本次查询对应的目标北京交易日")
+    read_status: Literal["unselected", "unavailable", "complete", "pending", "failed"] = Field(
+        description="当日仓位建议读取状态：unselected 未选用、unavailable 不可用、complete 已就绪、pending 等待发布、failed 读取失败"
+    )
+    position_pct: Decimal | None = Field(
+        default=None,
+        description="已就绪时的外部建议总仓位比例（0..1）；未就绪或未选用时为空",
+    )
+    snapshot_id: str | None = Field(default=None, description="已确认仓位建议快照标识")
+    available_at: datetime | None = Field(default=None, description="外部建议生效可见时刻")
+    received_at: datetime | None = Field(default=None, description="最近一次外部观测完成时刻")
+    next_check_at: datetime | None = Field(default=None, description="等待发布时的建议下次检查时刻")
+    deadline: datetime | None = Field(default=None, description="本次或来源声明的读取截止时刻")
+    problem: Problem | None = Field(default=None, description="等待重试或失败时的脱敏原因说明")
 
 
 class CurrentCycle(Form):
@@ -780,9 +842,11 @@ __all__ = [
     "SaveDraft",
     "SaveGraph",
     "SecurityRulesCatalog",
+    "SetDailyPositionLimit",
     "Stamp",
     "StaticFieldItem",
     "Subject",
+    "TodayPositionAdvice",
     "TradeRulesCatalog",
     "Trigger",
     "TriggerDefaultsCatalog",

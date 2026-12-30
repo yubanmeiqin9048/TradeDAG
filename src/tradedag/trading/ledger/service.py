@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Literal
 from uuid import uuid4
 
 from tradedag_sdk.types import (
@@ -243,22 +244,33 @@ class WorkbenchLedger(ExternalSettlementMixin):
             if r.cash:
                 holdings[r.position.unit_id].add(r.position.security)
                 reserved[r.position.unit_id] += r.cash
-        return tuple(
-            Unit(
-                record.unit_id,
-                record.config,
-                record.archived,
-                record.cash,
-                reserved[record.unit_id],
-                len(holdings[record.unit_id]),
-                blockers.get(record.unit_id, ()),
-                record.environment,
-                record.fee_rule,
-                record.cycle_id,
-                record.submission_paused,
+        today = self.clock.now().astimezone(BEIJING).date()
+        result: list[Unit] = []
+        for record in records:
+            if record.daily_limit_date is not None and record.daily_limit_date < today:
+                daily_pct: Decimal | None = None
+                daily_date: date | None = None
+            else:
+                daily_pct = record.daily_position_limit_pct
+                daily_date = record.daily_limit_date
+            result.append(
+                Unit(
+                    record.unit_id,
+                    record.config,
+                    record.archived,
+                    record.cash,
+                    reserved[record.unit_id],
+                    len(holdings[record.unit_id]),
+                    blockers.get(record.unit_id, ()),
+                    record.environment,
+                    record.fee_rule,
+                    record.cycle_id,
+                    record.submission_paused,
+                    daily_position_limit_pct=daily_pct,
+                    daily_limit_date=daily_date,
+                )
             )
-            for record in records
-        )
+        return tuple(result)
 
     def fill_fees_in_tx(self, tx: ReadTx, fill_ids: Sequence[str] = ()) -> dict[str, Decimal]:
         """
@@ -396,6 +408,7 @@ class WorkbenchLedger(ExternalSettlementMixin):
             if reservation.status == "active":
                 self.release_remainder(tx, reservation.order_id)
         self.store.end_cycle(tx, cycle_id, now, unit.cash)
+        self.store.update_daily_position_limit(tx, unit_id, None, None)
         self.store.start_cycle(tx, unit_id, uuid4().hex, now, initial_cash, paused=True)
         return self.get_unit(tx, unit_id)
 
@@ -457,6 +470,108 @@ class WorkbenchLedger(ExternalSettlementMixin):
                 raise Rejected(Problem("blocked", "单元已归档或名额小于已有占用"))
             self.store.update_unit_config(tx, unit_id, config)
             return self.get_unit(tx, unit_id)
+
+    def set_daily_position_limit_in_tx(
+        self,
+        tx: WriteTx,
+        unit_id: str,
+        position_limit_pct: Decimal,
+        *,
+        effective_date: date,
+    ) -> Unit:
+        """
+        在调用方写事务内设置单元指定北京交易日的临时总仓位比例上限。
+        """
+        if not position_limit_pct.is_finite() or position_limit_pct < ZERO or position_limit_pct > Decimal(1):
+            raise Rejected(Problem("invalid", "单元总仓位上限须在 0% 到 100% 之间"))
+        unit = self.get_unit(tx, unit_id)
+        if unit.archived:
+            raise Rejected(Problem("blocked", "已归档交易单元不可修改总仓位上限"))
+        self.store.update_daily_position_limit(tx, unit_id, position_limit_pct, effective_date)
+        return self.get_unit(tx, unit_id)
+
+    def set_daily_position_limit(
+        self,
+        unit_id: str,
+        position_limit_pct: Decimal,
+        *,
+        effective_date: date,
+    ) -> Unit:
+        """
+        设置单元指定北京交易日的临时总仓位比例上限。
+        """
+        with self.uow.write() as tx:
+            return self.set_daily_position_limit_in_tx(tx, unit_id, position_limit_pct, effective_date=effective_date)
+
+    def clear_daily_position_limit_in_tx(self, tx: WriteTx, unit_id: str) -> Unit:
+        """
+        在调用方写事务内清除单元的单交易日临时总仓位覆盖，恢复为持久基准上限。
+        """
+        unit = self.get_unit(tx, unit_id)
+        if unit.archived:
+            raise Rejected(Problem("blocked", "已归档交易单元不可修改总仓位上限"))
+        self.store.update_daily_position_limit(tx, unit_id, None, None)
+        return self.get_unit(tx, unit_id)
+
+    def clear_daily_position_limit(self, unit_id: str) -> Unit:
+        """
+        清除单元的单交易日临时总仓位覆盖，恢复为持久基准上限。
+        """
+        with self.uow.write() as tx:
+            return self.clear_daily_position_limit_in_tx(tx, unit_id)
+
+    def apply_position_limit_action_in_tx(
+        self,
+        tx: WriteTx,
+        unit_id: str,
+        *,
+        target_pct: Decimal,
+        duration: Literal["today", "persistent"],
+        operation: Literal["set", "lower_only"],
+        trading_date: date,
+    ) -> tuple[Decimal, Decimal, bool]:
+        """
+        在调用方写事务内按目标比例、生效范围与更新模式调整单元总仓位上限，返回 (原生效比例, 新生效比例, 是否产生变更)。
+        """
+        if not target_pct.is_finite() or target_pct < ZERO or target_pct > Decimal(1):
+            raise Rejected(Problem("invalid", "单元总仓位上限须在 0% 到 100% 之间"))
+        unit = self.get_unit(tx, unit_id)
+        if unit.archived:
+            raise Rejected(Problem("blocked", "已归档交易单元不可修改总仓位上限"))
+        prev = unit.effective_position_limit_pct(trading_date)
+        has_daily_for_date = unit.daily_position_limit_pct is not None and unit.daily_limit_date == trading_date
+        if duration == "today":
+            new_daily = target_pct if operation == "set" else min(prev, target_pct)
+            if operation == "lower_only" and new_daily >= prev and not has_daily_for_date:
+                return prev, prev, False
+            changed = unit.daily_position_limit_pct != new_daily or unit.daily_limit_date != trading_date
+            if changed:
+                self.store.update_daily_position_limit(tx, unit_id, new_daily, trading_date)
+            return prev, new_daily, changed
+        old_base = unit.config.base_position_limit_pct
+        if operation == "set":
+            changed = (
+                target_pct != old_base or unit.daily_position_limit_pct is not None or unit.daily_limit_date is not None
+            )
+            if target_pct != old_base:
+                self.store.update_unit_config(tx, unit_id, replace(unit.config, base_position_limit_pct=target_pct))
+            self.store.update_daily_position_limit(tx, unit_id, None, None)
+            return prev, target_pct, changed
+        new_base = min(old_base, target_pct)
+        base_changed = new_base != old_base
+        if base_changed:
+            self.store.update_unit_config(tx, unit_id, replace(unit.config, base_position_limit_pct=new_base))
+        daily_changed = False
+        if has_daily_for_date:
+            assert unit.daily_position_limit_pct is not None
+            new_daily = min(unit.daily_position_limit_pct, target_pct)
+            daily_changed = new_daily != unit.daily_position_limit_pct
+            if daily_changed:
+                self.store.update_daily_position_limit(tx, unit_id, new_daily, trading_date)
+            new_effective = new_daily
+        else:
+            new_effective = new_base
+        return prev, new_effective, base_changed or daily_changed
 
     def _unit_removal_blockers(self, tx: ReadTx, unit: Unit, *, external_references: Sequence[str] = ()) -> list[str]:
         reasons = [b.message for b in unit.blockers]

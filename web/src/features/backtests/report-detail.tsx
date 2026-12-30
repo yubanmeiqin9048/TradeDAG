@@ -42,6 +42,7 @@ import {
 import { refetchAll } from "@/shared/lib/query";
 import { cn } from "@/shared/lib/utils";
 
+import { formatPositionLimitPct } from "@/features/units-account/shared";
 import { BacktestDrawdownChart, BacktestNavChart } from "./charts";
 import { EditBacktestDialog } from "./edit-dialog";
 import { BacktestLedgersCard, type BacktestExtraTab } from "./ledgers";
@@ -380,6 +381,14 @@ export function BacktestKpiGrid({
             rows={[
               { label: "起始本金", value: `${yuan(scope.initial_capital)} 元` },
               { label: "期末总资产", value: `${yuan(scope.ending_equity)} 元` },
+              ...(scope.unit_config
+                ? [
+                    {
+                      label: "起始总仓位上限",
+                      value: formatPositionLimitPct(scope.unit_config.base_position_limit_pct),
+                    },
+                  ]
+                : []),
             ]}
           />
 
@@ -711,6 +720,12 @@ export function BacktestReportDetailView({
                   锁定公式快照 {locked.formula_snapshots.length} 项
                 </Badge>
               )}
+
+              {locked.units.map((u) => (
+                <Badge key={u.unit_id} tone="mute" className="font-mono tabular-nums">
+                  {u.name} · 起始总仓位 {formatPositionLimitPct(u.base_position_limit_pct)}
+                </Badge>
+              ))}
             </div>
           </div>
 

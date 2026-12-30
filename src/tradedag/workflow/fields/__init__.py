@@ -5,6 +5,7 @@ from . import context_fields, holding_fields, market_fields, registry
 registry._register_builtin_fields(
     market_specs=market_fields.MARKET_FIELD_SPECS,
     source_specs=context_fields.SOURCE_FIELD_SPECS,
+    advice_specs=context_fields.ADVICE_FIELD_SPECS,
     watchlist_specs=context_fields.WATCHLIST_FIELD_SPECS,
     unit_specs=holding_fields.UNIT_FIELD_SPECS,
     position_specs=holding_fields.POSITION_FIELD_SPECS,
@@ -19,6 +20,8 @@ registry._register_builtin_fields(
     },
 )
 
+ADVICE_FIELD_SPECS = registry.ADVICE_FIELD_SPECS
+ADVICE_FIELDS_BY_NAME = registry.ADVICE_FIELDS_BY_NAME
 BUILTIN_EXPRESSION_FIELD_MAP = registry.BUILTIN_EXPRESSION_FIELD_MAP
 DEFAULT_EXPRESSION_INPUT_SPEC = registry.DEFAULT_EXPRESSION_INPUT_SPEC
 EVENT_FIELD_SPECS = registry.EVENT_FIELD_SPECS
@@ -79,6 +82,8 @@ position_subject = registry.position_subject
 static_field_catalog = registry.static_field_catalog
 
 __all__ = [
+    "ADVICE_FIELDS_BY_NAME",
+    "ADVICE_FIELD_SPECS",
     "BUILTIN_EXPRESSION_FIELD_MAP",
     "DEFAULT_EXPRESSION_INPUT_SPEC",
     "EVENT_FIELDS_BY_NAME",

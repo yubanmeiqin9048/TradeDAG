@@ -11,6 +11,7 @@ from uuid import uuid4
 from tradedag_sdk.data import DragonBoard, History, InputSpec, LimitEvents, Quote, SecurityFacts, Stamp
 from tradedag_sdk.types import BEIJING, Clock, PositionKey, Problem, Rejected, Security, Subject
 
+from tradedag.advice.models import AdviceResult
 from tradedag.formula.engine import evaluate_expression
 from tradedag.formula.holding import holding_peak
 from tradedag.formula.models import (
@@ -60,8 +61,21 @@ from ..models import (
     Member,
     MemberHolding,
     MemberOpenOrder,
+    PositionLimitActionRecord,
     iter_conditions,
 )
+
+
+class AdvicePending(Exception):
+    """
+    节点读取外部仓位建议尚处于 pending 状态时向 WorkflowEngine 上抛的内部等待控制异常。
+    """
+
+    def __init__(self, result: AdviceResult, wait_deadline: datetime, wait_reason: str) -> None:
+        super().__init__("advice pending")
+        self.result = result
+        self.wait_deadline = wait_deadline
+        self.wait_reason = wait_reason
 
 
 def identity() -> str:
@@ -100,6 +114,8 @@ class NodeEvalEnv(Protocol):
     def read_unit_trade_fills(self, unit: Unit) -> tuple[FillRecord, ...]: ...
 
     def read_unit_open_orders(self, unit: Unit) -> tuple[OpenOrderSnapshot, ...]: ...
+
+    def read_position_advice(self, day: date, deadline: datetime) -> AdviceResult: ...
 
 
 class _FieldSubsetStore[V]:
@@ -164,6 +180,7 @@ class RoundCache:
         self._unit_day_start: dict[tuple[str, date], tuple[dict[Security, int], Stamp]] = {}
         self._unit_trade_fills: dict[str, tuple[tuple[FillRecord, ...], Stamp]] = {}
         self._unit_open_orders: dict[str, tuple[tuple[OpenOrderSnapshot, ...], Stamp]] = {}
+        self._position_advice: dict[date, tuple[Decimal, Stamp]] = {}
 
     def formula_key(self, snap: FormulaSnapshot) -> tuple[str, tuple[tuple[str, float | str], ...]]:
         """
@@ -424,6 +441,28 @@ class RoundCache:
             self._unit_open_orders[unit_id] = cached
         return cached
 
+    def invalidate_units(self, unit_ids: Iterable[str] | None = None) -> None:
+        """
+        清除本轮缓存的交易单元快照，使设置单元仓位节点生效后的下游节点读取最新上限。
+        """
+        if unit_ids is None:
+            self._units.clear()
+            return
+        for uid in unit_ids:
+            self._units.pop(uid, None)
+
+    def lookup_position_advice(self, trading_date: date) -> tuple[Decimal, Stamp] | None:
+        """
+        查找本轮已确认缓存的当日外部建议仓位比例及采集依据。
+        """
+        return self._position_advice.get(trading_date)
+
+    def store_position_advice(self, trading_date: date, position_pct: Decimal, stamp: Stamp) -> None:
+        """
+        缓存本轮已确认的当日外部建议仓位比例及采集依据。
+        """
+        self._position_advice[trading_date] = (position_pct, stamp)
+
     def get_or_compute_signal(self, key: tuple[object, ...], compute: Callable[[], bool]) -> bool:
         """
         复用本轮筛选信号公式的布尔判定结果。
@@ -509,6 +548,7 @@ class NodeExecution:
     gating: RouteGatingInput | None = None
     watchlist_diff: WatchlistDiff | None = None
     set_stats: tuple[SetStatSummary, ...] = ()
+    position_limit_actions: tuple[PositionLimitActionRecord, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -966,6 +1006,39 @@ class BatchEvaluator:
         orders, stamp = self.round_cache.get_unit_open_orders(unit_id, load)
         proof.add(stamp, self.ttl)
         return orders
+
+    def get_position_advice(self) -> tuple[Decimal, Stamp]:
+        """
+        读取并按本轮缓存复用当日外部仓位建议；尚未发布完成时抛出 AdvicePending 触发挂起重试。
+        """
+        cached = self.round_cache.lookup_position_advice(self.day)
+        if cached is not None:
+            return cached
+        self.check()
+        try:
+            result = self.env.read_position_advice(self.day, self.evidence.deadline)
+        except Rejected as exc:
+            raise Rejected(replace(exc.problem, node_id=self.node_id)) from exc
+        wait_deadline = self.evidence.deadline
+        wait_reason = self.evidence.deadline_reason
+        if result.deadline is not None and result.deadline < wait_deadline:
+            wait_deadline = result.deadline
+            wait_reason = "仓位建议发布截止"
+        if self.env.clock.now() >= wait_deadline or result.received_at >= wait_deadline:
+            raise Rejected(Problem("timeout", f"仓位建议响应晚于{wait_reason}", node_id=self.node_id))
+        if result.status == "pending":
+            raise AdvicePending(result, wait_deadline, wait_reason)
+        if result.position_pct is None:
+            raise Rejected(Problem("missing_input", "仓位建议缺少有效目标比例", node_id=self.node_id))
+        stamp = Stamp(
+            result.snapshot_id or identity(),
+            result.received_at,
+            result.available_at,
+            self.day,
+            f"advice:{result.plugin_id}",
+        )
+        self.round_cache.store_position_advice(self.day, result.position_pct, stamp)
+        return result.position_pct, stamp
 
     def compute_unit_valuation(
         self, unit_id: str, subject: Subject
@@ -2048,7 +2121,7 @@ def evaluate_set_stat(
             fallback_codes=frozenset({"missing_input", "division_by_zero"}),
         )
 
-    base_rows = evaluator.raw_input_rows if evaluator.per_unit else evaluator.all_rows
+    base_rows = evaluator.raw_input_rows
     summary, target_map, any_real = _compute_set_stat_slice(
         op,
         base_rows,

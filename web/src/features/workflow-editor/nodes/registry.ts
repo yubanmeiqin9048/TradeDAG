@@ -4,6 +4,7 @@ import type { NodeKind } from "../lib/graph";
 import { cancelDescriptor } from "./cancel";
 import { computeDescriptor } from "./compute";
 import { openOrdersDescriptor } from "./open-orders";
+import { positionLimitDescriptor } from "./position-limit";
 import { positionsDescriptor } from "./positions";
 import { routeDescriptor } from "./route";
 import { securitiesDescriptor } from "./securities";
@@ -32,6 +33,7 @@ export const NODE_REGISTRY: NodeRegistry = {
   sort: sortDescriptor,
   take: takeDescriptor,
   set: setDescriptor,
+  position_limit: positionLimitDescriptor,
   trade: tradeDescriptor,
   cancel: cancelDescriptor,
 };

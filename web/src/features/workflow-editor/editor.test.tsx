@@ -526,7 +526,7 @@ it("编辑器按端口接线、即时拒绝非法方向/类型/循环，并支�
             action: "sell",
             unit_scope: "inherit",
             unit_ids: [],
-            sizing: { mode: "all", value: null, direction: "both", min_delta_unit: "amount" },
+            sizing: { mode: "all", value: null, direction: "both", min_delta_unit: "amount", scale_with_position_limit: true, reserve_for_remaining_quota: false },
             rule: {
               priority: 0,
               pricing: { mode: "previous_close", rank: null, price: null, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
@@ -950,7 +950,7 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
     items: [
       {
         unit_id: "u1",
-        config: { name: "主单元", max_holdings: 10, max_single_position_pct: null },
+        config: { name: "主单元", max_holdings: 10, max_single_position_pct: null, base_position_limit_pct: "1" },
         archived: false,
         cash: "50000",
         reserved_cash: "0",
@@ -1127,7 +1127,7 @@ it("展开不可计算出口、阻止直连或经排序绕行交易，接入持�
             action: "sell",
             unit_scope: "inherit",
             unit_ids: [],
-            sizing: { mode: "all", value: null, direction: "both", min_delta_unit: "amount" },
+            sizing: { mode: "all", value: null, direction: "both", min_delta_unit: "amount", scale_with_position_limit: true, reserve_for_remaining_quota: false },
             rule: {
               priority: 0,
               pricing: { mode: "previous_close", rank: null, price: null, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
@@ -1253,7 +1253,7 @@ it("页面可将同一条件分流的两个出口连到同一并集与差集并�
     items: [
       {
         unit_id: "u1",
-        config: { name: "主单元", max_holdings: 10, max_single_position_pct: null },
+        config: { name: "主单元", max_holdings: 10, max_single_position_pct: null, base_position_limit_pct: "1" },
         archived: false,
         cash: "100000",
         reserved_cash: "0",
@@ -1897,7 +1897,7 @@ it("按触发、获取、处理、执行组织四类菜单，支持出口加号�
       {
         unit_id: "u-live",
         environment: "live",
-        config: { name: "主仓", max_holdings: 5, max_single_position_pct: null },
+        config: { name: "主仓", max_holdings: 5, max_single_position_pct: null, base_position_limit_pct: "1" },
         archived: false,
         cash: "100000",
         reserved_cash: "0",

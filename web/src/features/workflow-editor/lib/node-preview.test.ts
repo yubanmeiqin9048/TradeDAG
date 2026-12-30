@@ -226,11 +226,50 @@ describe("node-preview helpers", () => {
 
   it("完整格式化买入、卖出与调仓的仓位/数量配置", () => {
     expect(
-      formatTradeSizingDetail("buy", { mode: "remaining_quota", direction: "both", min_delta_unit: "amount" }, 2, FORMULAS),
-    ).toEqual(["按剩余持股名额分配可用资金", "本次买入上限：最多 2 只"]);
+      formatTradeSizingDetail(
+        "buy",
+        {
+          mode: "equal_budget",
+          value: { kind: "constant", value: 1, unit: "percent" },
+          direction: "both",
+          min_delta_unit: "amount",
+          scale_with_position_limit: true,
+          reserve_for_remaining_quota: true,
+        },
+        2,
+        FORMULAS,
+      ),
+    ).toEqual(["平分剩余预算：100%（按剩余持股名额留余）", "本次买入上限：最多 2 只"]);
 
     expect(
-      formatTradeSizingDetail("sell", { mode: "all", direction: "both", min_delta_unit: "amount" }, null, FORMULAS),
+      formatTradeSizingDetail(
+        "buy",
+        {
+          mode: "total_assets_pct",
+          value: { kind: "constant", value: 0.2, unit: "percent" },
+          direction: "both",
+          min_delta_unit: "amount",
+          scale_with_position_limit: false,
+          reserve_for_remaining_quota: false,
+        },
+        null,
+        FORMULAS,
+      ),
+    ).toEqual(["按单元总资产比例：20%（不随总仓位上限缩放）"]);
+
+    expect(
+      formatTradeSizingDetail(
+        "sell",
+        {
+          mode: "all",
+          direction: "both",
+          min_delta_unit: "amount",
+          scale_with_position_limit: true,
+          reserve_for_remaining_quota: false,
+        },
+        null,
+        FORMULAS,
+      ),
     ).toEqual(["全部可卖持仓卖出"]);
 
     expect(
@@ -242,15 +281,38 @@ describe("node-preview helpers", () => {
           direction: "buy_only",
           min_delta_unit: "amount",
           min_delta: { kind: "constant", value: 5000, unit: "yuan" },
+          scale_with_position_limit: true,
+          reserve_for_remaining_quota: false,
         },
         null,
         FORMULAS,
       ),
     ).toEqual([
-      "目标仓位比例：25%",
+      "目标仓位比例：25%（随总仓位上限缩放）",
       "调仓方向：仅允许买入增仓",
       "最小调整差额：≥ 5000 元",
     ]);
+  });
+
+  it("提取设置单元仓位节点引用的公式 ID", () => {
+    const limitCfg: GraphNode["config"] = {
+      kind: "position_limit",
+      unit_scope: "fixed",
+      unit_ids: ["u1"],
+      duration: "today",
+      operation: "set",
+      value: {
+        kind: "formula",
+        use: {
+          formula_id: "f-pos",
+          outputs: ["LIMIT"],
+          parameters: {},
+          inputs: { period: "day", adjustment: "forward", include_in_progress: false, window: 20 },
+        },
+        output: "LIMIT",
+      },
+    };
+    expect(extractNodeFormulaIds(limitCfg)).toEqual(["f-pos"]);
   });
 
   it("仅匹配当前修订且覆盖该节点的最近一轮", () => {

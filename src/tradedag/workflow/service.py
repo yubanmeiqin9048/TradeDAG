@@ -12,6 +12,7 @@ from typing import Literal
 from pydantic import ValidationError
 from tradedag_sdk.types import BEIJING, Clock, Problem, Rejected, Security, Side, Subject
 
+from tradedag.advice import AdviceRouter, AdviceService
 from tradedag.formula.models import Dependencies, Formulas, FormulaSnapshot, Reference
 from tradedag.kernel import EntryImpact, Page, ReadTx, UnitOfWork, UntrustedBoundary, WriteTx, deadline_after
 from tradedag.kernel.types import SortOrder
@@ -278,6 +279,7 @@ class WorkflowService:
         clock: Clock,
         *,
         watchlists: WatchlistService | None = None,
+        advice: AdviceService | AdviceRouter | None = None,
         read_setting: Callable[[ReadTx, str], str | None] | None = None,
         write_setting: Callable[[WriteTx, str, str], None] | None = None,
         cancel_order: Callable[[str, str], Order] | None = None,
@@ -293,6 +295,7 @@ class WorkflowService:
         self.execution = execution
         self.clock = clock
         self.watchlists = watchlists
+        self.advice = advice
         self._store = WorkflowStore()
         self._gate = WorkflowSubmissionGate(_store=self._store)
         self._read_setting = read_setting
@@ -1195,7 +1198,9 @@ class WorkflowService:
             )
             states[n] = state
             self._store.insert_result(tx, state)
-        pinned_sources, pinned_market, release_pins = pin_providers(self.sources, self.market)
+        pinned_sources, pinned_market, pinned_advice, release_pins = pin_providers(
+            self.sources, self.market, self.advice
+        )
         stop_event = Event()
         wake_event = Event()
         env = LiveRoundEnv(
@@ -1215,6 +1220,7 @@ class WorkflowService:
             require_planning=self._gate.require_planning,
             on_end=self._end,
             cancel_order_fn=self._cancel_order,
+            advice=pinned_advice,
         )
         return LiveRound(
             env=env,

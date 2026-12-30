@@ -12,6 +12,7 @@ from tradedag.http.routes.overview import _FIFO_TOPICS, _FUNNEL_TOPICS
 from tradedag.http.routes.workflows import field_catalog
 from tradedag.kernel.types import CHANGE_TOPICS, security_rules_catalog
 from tradedag.workflow.fields import (
+    ADVICE_FIELD_SPECS,
     BUILTIN_EXPRESSION_FIELD_MAP,
     EVENT_FIELD_SPECS,
     FIELD_REGISTRY,
@@ -63,7 +64,7 @@ def test_field_catalog_exports_complete_language_rules_and_registry() -> None:
     assert tuple(payload["change_topics"]) == CHANGE_TOPICS
     assert payload["security_rules"] == security_rules_catalog()
     assert payload["trade_rules"] == trade_rules_catalog()
-    assert len(payload["node_types"]) == 14
+    assert len(payload["node_types"]) == 15
     assert all("default_config" in item for item in payload["node_types"])
     assert "schedules" in payload["node_templates"]
     assert all(f.builtin for f in BUILTIN_FORMULAS)
@@ -71,6 +72,7 @@ def test_field_catalog_exports_complete_language_rules_and_registry() -> None:
     all_static_specs = (
         *MARKET_FIELD_SPECS,
         *SOURCE_FIELD_SPECS,
+        *ADVICE_FIELD_SPECS,
         *WATCHLIST_FIELD_SPECS,
         *UNIT_FIELD_SPECS,
         *POSITION_FIELD_SPECS,
@@ -96,6 +98,7 @@ def test_market_field_tokens_exist_in_formula_language() -> None:
 def test_non_market_static_fields_registered_for_expressions() -> None:
     non_market = (
         *SOURCE_FIELD_SPECS,
+        *ADVICE_FIELD_SPECS,
         *WATCHLIST_FIELD_SPECS,
         *UNIT_FIELD_SPECS,
         *POSITION_FIELD_SPECS,

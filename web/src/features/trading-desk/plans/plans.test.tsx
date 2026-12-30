@@ -380,7 +380,7 @@ it("支持键盘上下键切换计划、全部/实盘/模拟环境筛选以及�
   const units: Unit[] = [
     {
       unit_id: "u1",
-      config: { name: "实盘主仓", max_holdings: 2, max_single_position_pct: null },
+      config: { name: "实盘主仓", max_holdings: 2, max_single_position_pct: null, base_position_limit_pct: "1" },
       archived: false,
       cash: "50000.00",
       reserved_cash: "0.00",
@@ -391,7 +391,7 @@ it("支持键盘上下键切换计划、全部/实盘/模拟环境筛选以及�
     },
     {
       unit_id: "u-sim",
-      config: { name: "模拟策略仓", max_holdings: 2, max_single_position_pct: null },
+      config: { name: "模拟策略仓", max_holdings: 2, max_single_position_pct: null, base_position_limit_pct: "1" },
       archived: false,
       cash: "120000.00",
       reserved_cash: "0.00",
@@ -458,7 +458,7 @@ it("全局速览抽屉支持在任意页面原地确认或取消待确认计划�
   };
   const simUnit: Unit = {
     unit_id: "u1",
-    config: { name: "模拟快测仓", max_holdings: 3, max_single_position_pct: null },
+    config: { name: "模拟快测仓", max_holdings: 3, max_single_position_pct: null, base_position_limit_pct: "1" },
     archived: false,
     cash: "100000.00",
     reserved_cash: "0.00",

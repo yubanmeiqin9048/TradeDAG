@@ -8,6 +8,7 @@ const EMPTY_FIELD_CATALOG: FieldCatalog = {
   fields: {
     market: [],
     source: [],
+    advice: [],
     watchlist: [],
     unit: [],
     position: [],

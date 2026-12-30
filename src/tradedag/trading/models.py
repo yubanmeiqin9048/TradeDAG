@@ -4,14 +4,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Annotated, Any, Literal, Protocol, cast
 
 from pydantic import ConfigDict, Field, model_validator, with_config
-from tradedag_sdk import InputSpec, Problem, Rejected, Security
+from tradedag_sdk import BEIJING, InputSpec, Problem, Rejected, Security
 from tradedag_sdk.terminal import ExternalOrderRef
 from tradedag_sdk.types import PositionKey, Side
 
@@ -62,10 +62,8 @@ type TradeUnitScope = Literal["inherit", "fixed"]
 type BuySizingMode = Literal[
     "fixed_shares",
     "fixed_amount",
-    "available_cash_pct",
     "total_assets_pct",
-    "equal_batch",
-    "remaining_quota",
+    "equal_budget",
 ]
 type SellSizingMode = Literal[
     "all",
@@ -104,10 +102,8 @@ CASH_DIFFERENCES: frozenset[DifferenceCode] = frozenset(("cash_unavailable", "ca
 BUY_SIZING_MODES: tuple[BuySizingMode, ...] = (
     "fixed_shares",
     "fixed_amount",
-    "available_cash_pct",
     "total_assets_pct",
-    "equal_batch",
-    "remaining_quota",
+    "equal_budget",
 )
 SELL_SIZING_MODES: tuple[SellSizingMode, ...] = (
     "all",
@@ -207,7 +203,8 @@ DEFAULT_SIMULATION_FEE = FeeRule(
 @dataclass(frozen=True)
 class UnitConfig:
     """
-    持股名额按不同证券计；可选单股最大仓位上限（0 到 1 之间比例，如 0.30 表示 30%）仅约束主动增持。
+    持股名额按不同证券计；可选单股最大仓位上限（0 到 1 之间比例，如 0.30 表示 30%）与单元持久基准总仓位上限
+    （0 到 1 之间比例，默认 1 表示 100% 满仓，0 表示仅允许卖出）仅约束主动增持。
     """
 
     name: str
@@ -216,6 +213,15 @@ class UnitConfig:
         Decimal | None,
         Field(description="可选单股最大仓位比例（0 < pct <= 1，例如 0.30 表示 30%）；为空表示不限"),
     ] = None
+    base_position_limit_pct: Annotated[
+        Decimal,
+        Field(
+            default=Decimal(1),
+            ge=0,
+            le=1,
+            description="单元持久基准总仓位比例上限（0 <= pct <= 1，默认 1 表示 100% 满仓，0 表示仅允许卖出）",
+        ),
+    ] = Decimal(1)
 
 
 @dataclass(frozen=True)
@@ -235,6 +241,65 @@ class Unit:
     fee_rule: Annotated[FeeRule | None, Field(description="虚拟单元独立费用规则，实盘统一使用账户规则")] = None
     cycle_id: Annotated[str | None, Field(description="当前模拟周期身份，实盘为空")] = None
     submission_paused: Annotated[bool, Field(description="重置后暂停本单元新委托，直至主动恢复")] = False
+    daily_position_limit_pct: Annotated[
+        Decimal | None,
+        Field(description="单交易日临时总仓位比例上限（0 <= pct <= 1）；为空表示无临时覆盖"),
+    ] = None
+    daily_limit_date: Annotated[
+        date | None,
+        Field(description="单交易日临时总仓位上限对应的北京交易日；为空表示无临时覆盖"),
+    ] = None
+
+    def effective_position_limit_pct(self, on_date: date) -> Decimal:
+        """
+        返回单元在指定北京交易日生效的总仓位比例上限；仅当单交易日临时覆盖日期匹配时生效，否则使用持久基准上限。
+        """
+        if self.daily_position_limit_pct is not None and self.daily_limit_date == on_date:
+            return self.daily_position_limit_pct
+        return self.config.base_position_limit_pct
+
+
+def resolve_manual_limit_trading_date(
+    now: datetime,
+    trading_day_fn: Callable[[date], Literal["open", "closed", "unknown"]],
+) -> date:
+    """
+    解析手动设置单交易日总仓位上限的目标北京交易日。
+
+    当日为开市交易日且北京时刻早于 15:00:00 时作用于当日；否则从次日起向后查找 30 个自然日内首个开市交易日，
+    仍无法确定时抛出 blocked 拒绝。
+    """
+    local = now.astimezone(BEIJING)
+    current_day = local.date()
+    if trading_day_fn(current_day) == "open" and local.time() < time(15, 0, 0):
+        return current_day
+    for offset in range(1, 31):
+        candidate = current_day + timedelta(days=offset)
+        if trading_day_fn(candidate) == "open":
+            return candidate
+    raise Rejected(Problem("blocked", "无法从交易日历确定下一交易日"))
+
+
+def compute_open_budget(
+    available_cash: Decimal,
+    total_assets: Decimal | None,
+    effective_limit_pct: Decimal,
+) -> Decimal | None:
+    """
+    计算交易单元在当前生效总仓位上限下的可开仓总资金预算（元）。
+
+    上限为 0% 时直接返回 0（免行情）；上限为 100% 时直接返回当前可用现金（免行情）；
+    上限位于 (0%, 100%) 区间时须保留至少 (1 - effective_limit_pct) * total_assets 的现金底线，缺少总资产估值时返回 None。
+    """
+    if effective_limit_pct <= _ZERO:
+        return _ZERO
+    cash = max(_ZERO, available_cash)
+    if effective_limit_pct >= Decimal(1):
+        return cash
+    if total_assets is None:
+        return None
+    floor_cash = (Decimal(1) - effective_limit_pct) * total_assets
+    return min(cash, max(_ZERO, cash - floor_cash))
 
 
 @dataclass(frozen=True)
@@ -644,15 +709,15 @@ class TradeSizing:
         TradeSizingMode,
         Field(
             description=(
-                "数量方式：买入支持 fixed_shares/fixed_amount/available_cash_pct/total_assets_pct/"
-                "equal_batch/remaining_quota；卖出支持 all/fixed_shares/fixed_amount/position_pct/sellable_pct；"
+                "数量方式：买入支持 fixed_shares/fixed_amount/total_assets_pct/equal_budget；"
+                "卖出支持 all/fixed_shares/fixed_amount/position_pct/sellable_pct；"
                 "调仓支持 target_shares/target_value/target_weight_pct/equal_weight_batch"
             )
         ),
     ]
     value: Annotated[
         ValueSpec | None,
-        Field(description="数量、金额或比例值来源（固定值、字段、表达式或公式输出）；all 与 remaining_quota 为空"),
+        Field(description="数量、金额或比例值来源（固定值、字段、表达式或公式输出）；all 为空"),
     ] = None
     direction: Annotated[
         RebalanceDirection,
@@ -666,6 +731,20 @@ class TradeSizing:
         MinDeltaUnit,
         Field(description="调仓最小调整差额单位：shares（股）、amount（元）、weight_pct（仓位比例，如 0.01 表示 1%）"),
     ] = "amount"
+    scale_with_position_limit: Annotated[
+        bool,
+        Field(
+            default=True,
+            description="比例模式是否乘以单元当前生效总仓位上限等比缩放（适用于 total_assets_pct、target_weight_pct、equal_weight_batch）",
+        ),
+    ] = True
+    reserve_for_remaining_quota: Annotated[
+        bool,
+        Field(
+            default=False,
+            description="仅 equal_budget 有效：是否按单元剩余持股名额留余（仅用于新开仓）",
+        ),
+    ] = False
 
 
 @dataclass(frozen=True)
@@ -706,18 +785,14 @@ def default_trade_sizing(action: TradeAction, mode: TradeSizingMode | None = Non
         resolved = mode
     if resolved == "all":
         return TradeSizing("all")
-    if resolved == "remaining_quota":
-        return TradeSizing("remaining_quota")
     if resolved == "fixed_shares":
         return TradeSizing("fixed_shares", value=ConstantValue(100.0, "shares"))
     if resolved == "fixed_amount":
         return TradeSizing("fixed_amount", value=ConstantValue(10000.0, "yuan"))
-    if resolved == "available_cash_pct":
-        return TradeSizing("available_cash_pct", value=ConstantValue(0.2, "percent"))
     if resolved == "total_assets_pct":
         return TradeSizing("total_assets_pct", value=ConstantValue(0.1, "percent"))
-    if resolved == "equal_batch":
-        return TradeSizing("equal_batch", value=ConstantValue(1.0, "percent"))
+    if resolved == "equal_budget":
+        return TradeSizing("equal_budget", value=ConstantValue(1.0, "percent"))
     if resolved == "position_pct":
         return TradeSizing("position_pct", value=ConstantValue(0.5, "percent"))
     if resolved == "sellable_pct":
@@ -1938,6 +2013,31 @@ class Ledger(Protocol):
         self, tx: WriteTx, plan: Plan, fill: Fill, previous_shares: int, previous_amount: Decimal
     ) -> Decimal | None: ...
     def release_remainder(self, tx: WriteTx, order_id: str) -> None: ...
+    def set_daily_position_limit_in_tx(
+        self, tx: WriteTx, unit_id: str, position_limit_pct: Decimal, *, effective_date: date
+    ) -> Unit:
+        raise Rejected(Problem("unsupported", "当前账本实现不支持单日总仓位上限设置"))
+
+    def set_daily_position_limit(self, unit_id: str, position_limit_pct: Decimal, *, effective_date: date) -> Unit:
+        raise Rejected(Problem("unsupported", "当前账本实现不支持单日总仓位上限设置"))
+
+    def clear_daily_position_limit_in_tx(self, tx: WriteTx, unit_id: str) -> Unit:
+        raise Rejected(Problem("unsupported", "当前账本实现不支持单日总仓位上限清除"))
+
+    def clear_daily_position_limit(self, unit_id: str) -> Unit:
+        raise Rejected(Problem("unsupported", "当前账本实现不支持单日总仓位上限清除"))
+
+    def apply_position_limit_action_in_tx(
+        self,
+        tx: WriteTx,
+        unit_id: str,
+        *,
+        target_pct: Decimal,
+        duration: Literal["today", "persistent"],
+        operation: Literal["set", "lower_only"],
+        trading_date: date,
+    ) -> tuple[Decimal, Decimal, bool]:
+        raise Rejected(Problem("unsupported", "当前账本实现不支持总仓位上限风控动作"))
 
 
 class PlanningStore(Protocol):
@@ -2137,10 +2237,12 @@ __all__ = [
     "UnitBlocker",
     "UnitConfig",
     "WorkflowGate",
+    "compute_open_budget",
     "default_pricing_for_mode",
     "default_trade_pricing",
     "default_trade_sizing",
     "difference_blocker",
     "lot_is_sellable",
+    "resolve_manual_limit_trading_date",
     "submission_blockers",
 ]

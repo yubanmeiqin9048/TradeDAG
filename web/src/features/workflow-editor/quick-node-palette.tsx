@@ -29,6 +29,7 @@ const KIND_DESC: Record<string, string> = {
   sort: "按单指标或加权综合评分排序并附名次",
   take: "按当前顺序截取前 N 只股票",
   watchlist_write: "将输入股票添加、覆盖或移出股票池",
+  position_limit: "按常量、外部建议或公式调整单元总仓位上限",
   trade: "生成买入、卖出或调仓交易意图",
   cancel: "对匹配条件的未决委托发起撤单",
 };

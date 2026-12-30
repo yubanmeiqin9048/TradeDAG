@@ -15,6 +15,7 @@ from tradedag.runtime.workbench import open_workbench
 from tradedag.trading.models import Fill
 
 CONFIG = {"name": "试验", "max_holdings": 3, "max_single_position_pct": None}
+EXPECTED_CONFIG = {**CONFIG, "base_position_limit_pct": "1"}
 SIM = {**CONFIG, "environment": "simulated"}
 
 
@@ -36,7 +37,7 @@ def test_create_multiple_simulated_units_without_terminal_and_keep_environment_f
         created = http.post("units", json=SIM)
         assert created.is_success, created.text
         first = created.json()
-        assert first["environment"] == "simulated" and first["config"] == CONFIG
+        assert first["environment"] == "simulated" and first["config"] == EXPECTED_CONFIG
         assert Decimal(first["cash"]) == 1_000_000 and first["occupied_holding_quota"] == 0
         second = http.post("units", json={**SIM, "initial_cash": "100.50"}).json()
         assert Decimal(second["cash"]) == Decimal("100.50") and first["unit_id"] != second["unit_id"]
@@ -76,7 +77,7 @@ def test_copy_across_environments_and_archive_without_moving_cash(tmp_path: Path
         sim = http.post("units", json={**SIM, "initial_cash": "321"}).json()
         path = "units/" + sim["unit_id"]
         live = http.post(path + "/copy", json={"environment": "live", "name": "实盘副本"}).json()
-        assert live["config"] == {**CONFIG, "name": "实盘副本"}
+        assert live["config"] == {**EXPECTED_CONFIG, "name": "实盘副本"}
         assert live["environment"] == "live" and live["cash"] == "0" and live["fee_rule"] is None
         target = {"environment": "simulated", "name": "新实验"}
         copied = http.post(f"units/{live['unit_id']}/copy", json=target).json()

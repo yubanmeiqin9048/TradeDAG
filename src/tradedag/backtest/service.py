@@ -18,6 +18,7 @@ from uuid import uuid4
 
 from tradedag_sdk.types import BEIJING, Clock, Problem, Rejected, Security, Side, Subject
 
+from tradedag.advice import AdviceRouter, AdviceService
 from tradedag.backtest._sql import (
     BacktestReportSortKey,
     BacktestStore,
@@ -103,6 +104,7 @@ from tradedag.workflow.models import (
     Member,
     MemberTrace,
     PortResult,
+    PositionLimitNode,
     RunStockTrace,
     SourceNode,
     TraceNodeSummary,
@@ -141,6 +143,7 @@ class BacktestService:
         market_history_cache: HistoricalMarketCache | None,
         clock: Clock,
         calendar: XshgCalendar | None = None,
+        advice: AdviceService | AdviceRouter | None = None,
         on_change: Callable[[tuple[ChangeTopic, ...]], None] | None = None,
         max_workers: int = 2,
         matcher_factory: Callable[[BacktestMatchingConfig], HistoricalTickMatcher | None] | None = None,
@@ -152,6 +155,7 @@ class BacktestService:
         self._formulas = formulas
         self._ledger = ledger
         self._sources = sources
+        self._advice = advice
         self._market_cache = market_history_cache
         self._clock = clock
         self._calendar = calendar if calendar is not None else XshgCalendar()
@@ -393,7 +397,7 @@ class BacktestService:
                 has_trade_or_cancel = False
                 for step in steps:
                     n = step.node
-                    if n.enabled and isinstance(n.config, (TradeNode, CancelNode)):
+                    if n.enabled and isinstance(n.config, (TradeNode, CancelNode, PositionLimitNode)):
                         has_trade_or_cancel = True
                     ids = tuple(u for u in unit_ids(n.config) if u.strip())
                     if ids:
@@ -458,6 +462,7 @@ class BacktestService:
                         max_single_position_pct=u.config.max_single_position_pct,
                         initial_capital=default_cap.quantize(CENT),
                         fee_rule=default_fee,
+                        base_position_limit_pct=u.config.base_position_limit_pct,
                     )
                 )
 
@@ -635,7 +640,9 @@ class BacktestService:
                 return
             self._notify_change()
 
-            pinned_sources, pinned_market, release_pins = pin_providers(self._sources, market_cache.market)
+            pinned_sources, pinned_market, pinned_advice, release_pins = pin_providers(
+                self._sources, market_cache.market, self._advice
+            )
             try:
                 market_cache = market_cache.bound_to(pinned_market)
                 sources_backend: PointInTimeSourceBackend = SourcesBackendAdapter(pinned_sources)
@@ -675,6 +682,7 @@ class BacktestService:
                     retain_all_node_traces=locked_config.retain_all_node_traces,
                     should_stop=_should_stop,
                     on_day_completed=_on_day_completed,
+                    advice=pinned_advice,
                 )
                 artifact = runner.run()
                 if self._shutdown_event.is_set():

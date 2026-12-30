@@ -21,6 +21,7 @@ import {
 } from "@/shared/api/resources";
 import { EnvironmentPill } from "@/shared/components/environment-pill";
 import { PeekLink } from "@/shared/components/quick-peek";
+import { PositionLimitActionsList } from "@/shared/components/position-limit-actions";
 import { SecurityLabel } from "@/shared/components/security-label";
 import { beijingTime, formatPrice, shares, shortId, yuan } from "@/shared/lib/format";
 import {
@@ -372,6 +373,15 @@ export function RunDetailDrawer({
                                   </button>
                                 );
                               })}
+                            </div>
+                          )}
+
+                          {(r.position_limit_actions?.length ?? 0) > 0 && (
+                            <div className="pl-8.5">
+                              <PositionLimitActionsList
+                                actions={r.position_limit_actions}
+                                unitNameOf={(uid) => unitLabel(uid, catalog)}
+                              />
                             </div>
                           )}
 

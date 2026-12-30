@@ -9,9 +9,9 @@ from decimal import Decimal
 from typing import Literal
 
 from tradedag_sdk.data import Stamp
-from tradedag_sdk.types import PositionKey, Problem, Security, Subject
+from tradedag_sdk.types import PositionKey, Problem, Rejected, Security, Subject
 
-from tradedag.formula.models import FormulaSnapshot
+from tradedag.formula.models import FormulaSnapshot, SetStatSummary
 from tradedag.trading.models import Intent, OpenOrderSnapshot, SubmissionPermissions
 from tradedag.watchlist.models import (
     WatchlistDiff,
@@ -29,6 +29,10 @@ from ..models import (
     Node,
     NodeResult,
     OrderScope,
+    PositionLimitActionRecord,
+    PositionLimitDuration,
+    PositionLimitNode,
+    PositionLimitOperation,
     TradeNode,
     WatchlistWriteNode,
 )
@@ -655,10 +659,188 @@ def evaluate_cancel_node(
     )
 
 
+def evaluate_position_limit_node(
+    env: NodeEvalEnv,
+    *,
+    node_id: str,
+    config: PositionLimitNode,
+    has_in_edge: bool,
+    incoming: tuple[Member, ...],
+    snapshots: Mapping[str, FormulaSnapshot],
+    cache: RoundCache,
+    evidence: Evidence,
+    ttl: int,
+    check: Callable[[], None],
+    now: datetime,
+    day: date,
+    apply_limit: Callable[
+        [str, str, Decimal, PositionLimitDuration, PositionLimitOperation, date, datetime],
+        PositionLimitActionRecord,
+    ],
+    rank_data_backed: bool = True,
+) -> NodeExecution:
+    """
+    评估设置单元仓位节点：按触发模式确定目标单元集合、逐目标单元求值并校验目标比例（[0, 1]），
+    随后通过环境回调写入或预览总仓位上限。
+    """
+    valid_members: list[Member] = []
+    skipped: list[Member] = []
+    if has_in_edge:
+        inherit_units = config.unit_scope == "inherit"
+        for m in incoming:
+            if m.problem is not None:
+                skipped.append(m)
+            elif m.trade_restricted:
+                skipped.append(
+                    replace(
+                        m,
+                        problem=Problem(
+                            "blocked",
+                            "成员来自不可计算出口且未经有效替代判断，不得调整单元总仓位上限",
+                            node_id=node_id,
+                            subject=m.subject,
+                        ),
+                    )
+                )
+            elif inherit_units and not (
+                m.unit_ids or m.holdings or m.open_orders or isinstance(m.subject, PositionKey)
+            ):
+                skipped.append(
+                    replace(
+                        m,
+                        problem=Problem(
+                            "missing_input",
+                            "该证券无交易单元归属，无法沿用输入归属调整单元总仓位上限",
+                            node_id=node_id,
+                            subject=m.subject,
+                        ),
+                    )
+                )
+            else:
+                valid_members.append(m)
+        if not valid_members:
+            status: Literal["succeeded", "partial", "not_computable", "failed"] = (
+                "not_computable" if skipped else "succeeded"
+            )
+            return NodeExecution(
+                status,
+                (PortDelivery("", (), tuple(skipped)),),
+                skipped[0].problem if skipped else None,
+                total=0,
+                skipped_total=len(skipped),
+                position_limit_actions=(),
+            )
+        if inherit_units:
+            seen_uids: list[str] = []
+            for m in valid_members:
+                uids = (
+                    m.unit_ids
+                    or tuple(dict.fromkeys([*(h.unit_id for h in m.holdings), *(o.unit_id for o in m.open_orders)]))
+                    or ((m.subject.unit_id,) if isinstance(m.subject, PositionKey) else ())
+                )
+                for uid in uids:
+                    if uid not in seen_uids:
+                        seen_uids.append(uid)
+            target_units = tuple(seen_uids)
+        else:
+            target_units = config.unit_ids
+    else:
+        target_units = config.unit_ids
+
+    if not target_units:
+        return NodeExecution(
+            "succeeded",
+            (PortDelivery("", tuple(valid_members), tuple(skipped)),),
+            None,
+            total=len(valid_members),
+            skipped_total=len(skipped),
+            position_limit_actions=(),
+        )
+
+    probe_security = Security("SH", "000000")
+    uses_pos = has_in_edge and value_spec_uses_position(config.value)
+    set_stats: list[SetStatSummary] = []
+    targets: list[tuple[str, Decimal]] = []
+    for uid in target_units:
+        probe = Member(
+            PositionKey(uid, probe_security),
+            (),
+            {},
+            (),
+            None,
+            None,
+            None,
+            None,
+            unit_ids=(uid,),
+        )
+        if has_in_edge:
+            if uses_pos:
+                raw_rows = tuple(
+                    replace(
+                        m,
+                        subject=PositionKey(uid, m.security),
+                        unit_ids=(uid,),
+                        holdings=tuple(h for h in m.holdings if h.unit_id == uid),
+                        open_orders=tuple(o for o in m.open_orders if o.unit_id == uid),
+                    )
+                    for m in incoming
+                )
+            else:
+                raw_rows = incoming
+        else:
+            raw_rows = (probe,)
+        evaluator = BatchEvaluator(
+            env,
+            node_id,
+            (probe,),
+            cache,
+            evidence,
+            ttl,
+            check,
+            raw_input_rows=raw_rows,
+            per_unit=False,
+        )
+        evaluated = evaluate_operand(
+            config.value,
+            [probe],
+            evaluator,
+            snapshots,
+            rank_data_backed=rank_data_backed,
+        )
+        set_stats.extend(evaluator.set_stat_summaries())
+        res = evaluated[probe.subject]
+        if res.problem is not None or res.value is None:
+            prob = res.problem or Problem("missing_input", "无法求值目标总仓位比例", node_id=node_id)
+            raise Rejected(replace(prob, node_id=node_id))
+        if isinstance(res.value, bool) or not math.isfinite(res.value) or res.value < 0.0 or res.value > 1.0:
+            raise Rejected(Problem("invalid", "目标总仓位比例须在 0% 到 100% 之间", node_id=node_id))
+        target_pct = Decimal(str(res.value))
+        if not target_pct.is_finite() or target_pct < Decimal(0) or target_pct > Decimal(1):
+            raise Rejected(Problem("invalid", "目标总仓位比例须在 0% 到 100% 之间", node_id=node_id))
+        evaluator.finalize_evidence((probe.subject,))
+        targets.append((uid, target_pct))
+
+    actions = tuple(
+        apply_limit(node_id, uid, target_pct, config.duration, config.operation, day, now)
+        for uid, target_pct in targets
+    )
+    evidence.add(Stamp(identity(), now, None, day, "ledger.position_limit"))
+    return NodeExecution(
+        "partial" if skipped else "succeeded",
+        (PortDelivery("", tuple(valid_members), tuple(skipped)),),
+        None,
+        total=len(valid_members) if has_in_edge else len(actions),
+        skipped_total=len(skipped),
+        set_stats=tuple(set_stats),
+        position_limit_actions=actions,
+    )
+
+
 __all__ = [
     "build_trade_intents",
     "calculate_trade_pricing",
     "evaluate_cancel_node",
+    "evaluate_position_limit_node",
     "evaluate_trade_node",
     "evaluate_trade_sizing",
     "evaluate_watchlist_write",

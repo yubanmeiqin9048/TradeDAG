@@ -29,7 +29,7 @@ const CATALOG: Catalog = {
     {
       unit_id: "u1",
       environment: "live",
-      config: { name: "主仓", max_holdings: 5, max_single_position_pct: null },
+      config: { name: "主仓", max_holdings: 5, max_single_position_pct: null, base_position_limit_pct: "1" },
       archived: false,
       cash: "100000",
       reserved_cash: "0",
@@ -40,7 +40,7 @@ const CATALOG: Catalog = {
     {
       unit_id: "u2",
       environment: "live",
-      config: { name: "辅仓", max_holdings: 5, max_single_position_pct: null },
+      config: { name: "辅仓", max_holdings: 5, max_single_position_pct: null, base_position_limit_pct: "1" },
       archived: false,
       cash: "100000",
       reserved_cash: "0",

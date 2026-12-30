@@ -20,6 +20,7 @@ from types import MappingProxyType, TracebackType
 from typing import Any, Self
 from uuid import uuid4
 
+from .advice import ADVICE_API_VERSION, ADVICE_CAPABILITY_ID, AdviceCapability
 from .manifest import (
     PLUGIN_ENTRY_POINT_GROUP,
     PLUGIN_MANIFEST_NAME,
@@ -49,12 +50,14 @@ KNOWN_CAPABILITY_VERSIONS: Mapping[str, int] = MappingProxyType(
         TERMINAL_CAPABILITY_ID: TERMINAL_API_VERSION,
         SOURCES_CAPABILITY_ID: SOURCES_API_VERSION,
         MARKET_CAPABILITY_ID: MARKET_API_VERSION,
+        ADVICE_CAPABILITY_ID: ADVICE_API_VERSION,
     }
 )
 _CAPABILITY_INTERFACES: Mapping[str, type[Any]] = MappingProxyType(
     {
         SOURCES_CAPABILITY_ID: SourcesCapability,
         MARKET_CAPABILITY_ID: MarketCapability,
+        ADVICE_CAPABILITY_ID: AdviceCapability,
     }
 )
 _LOAD_DIAGNOSTICS: Mapping[str, str] = MappingProxyType(

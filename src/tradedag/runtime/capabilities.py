@@ -12,11 +12,13 @@ from threading import Event
 from typing import Any, Literal
 
 from fastapi import FastAPI
+from tradedag_sdk.advice import ADVICE_CAPABILITY_ID
 from tradedag_sdk.market import MARKET_CAPABILITY_ID, MarketCapability
 from tradedag_sdk.sources import SOURCES_CAPABILITY_ID
 from tradedag_sdk.terminal import TERMINAL_CAPABILITY_ID
 from tradedag_sdk.types import Clock
 
+from tradedag.advice import AdviceResponseStore, AdviceRouter, AdviceService
 from tradedag.backtest import BacktestService, CanvasReplayManager
 from tradedag.http import create_app, mount_web
 from tradedag.kernel.errors import FormatError
@@ -59,6 +61,7 @@ class BoundCapabilities:
 
     sources: SourcesRouter
     market: MarketRouter
+    advice: AdviceRouter
     terminal: WorkbenchTerminal
     coordinator: CapabilitySlotCoordinator
     bind_collection: Callable[[AccountCollection], None]
@@ -116,14 +119,21 @@ def bind_capability_slots(
     reconciliation_wake: Event,
     *,
     source_store: SourceResponseStore | None = None,
+    advice_store: AdviceResponseStore | None = None,
 ) -> BoundCapabilities:
     """
-    基于通用单选/多选能力槽位构造选股来源、行情与实盘终端路由，并登记释放顺序到 ExitStack。
+    基于通用单选/多选能力槽位构造选股来源、行情、仓位建议与实盘终端路由，并登记释放顺序到 ExitStack。
     """
     sources_ref: list[SourcesRouter] = []
     market_ref: list[MarketRouter] = []
+    advice_ref: list[AdviceRouter] = []
     terminal_ref: list[WorkbenchTerminal] = []
     collection_ref: list[AccountCollection] = []
+    resolved_advice_store: AdviceResponseStore | None = (
+        advice_store
+        if advice_store is not None
+        else (source_store if isinstance(source_store, SourceHistoryCacheStore) else None)
+    )
 
     def _build_source_entry(pid: str, name: str, cap: Any, _gen: PluginGenerationHandle) -> SourcePublicationService:
         return SourcePublicationService(
@@ -160,6 +170,43 @@ def bind_capability_slots(
     def _on_market_swap(res: SingleSwapResult[MarketService]) -> None:
         if market_ref:
             market_ref[0].swap(res.current, acquire=res.acquire, revoke_previous=res.revoke_previous)
+
+    def _build_advice(pid: str, cap: Any, _gen: PluginGenerationHandle | None) -> AdviceService:
+        record = plugin_manager.record(pid)
+        plugin_name = record.name if record is not None else pid
+        return AdviceService(
+            clock,
+            cap,
+            plugin_id=pid,
+            plugin_name=plugin_name,
+            store=resolved_advice_store,
+        )
+
+    def _build_empty_advice() -> AdviceService:
+        selected = plugin_manager.active_selection(ADVICE_CAPABILITY_ID)
+        selected_id = selected if isinstance(selected, str) and selected else None
+        if selected_id is None:
+            return AdviceService(clock, reader=None, store=resolved_advice_store)
+        record = plugin_manager.record(selected_id)
+        plugin_name = record.name if record is not None else selected_id
+        cap_status = record.capabilities.get(ADVICE_CAPABILITY_ID) if record is not None else None
+        reason = (
+            (cap_status.reason if cap_status is not None and cap_status.reason else None)
+            or (record.reason if record is not None and record.reason else None)
+            or "仓位建议插件不可用"
+        )
+        return AdviceService(
+            clock,
+            reader=None,
+            plugin_id=selected_id,
+            plugin_name=plugin_name,
+            reason=reason,
+            store=resolved_advice_store,
+        )
+
+    def _on_advice_swap(res: SingleSwapResult[AdviceService]) -> None:
+        if advice_ref:
+            advice_ref[0].swap(res.current, acquire=res.acquire, revoke_previous=res.revoke_previous)
 
     def _on_terminal_swap(res: SingleSwapResult[TerminalSession | None]) -> None:
         if not terminal_ref:
@@ -206,6 +253,25 @@ def bind_capability_slots(
     market_ref.append(market)
     stack.callback(market.drain)
 
+    advice_slot = SingleCapabilitySlot[AdviceService](
+        plugin_manager,
+        ADVICE_CAPABILITY_ID,
+        build=_build_advice,
+        build_empty=_build_empty_advice,
+        resource_hooks=SlotResourceHooks(
+            drain=lambda s: s.close(),
+            has_in_flight=lambda s: s.has_in_flight,
+            revoke=lambda s: s.revoke(),
+        ),
+        observation_getter=lambda _: advice_ref[0].observation if advice_ref else None,
+        on_swap=_on_advice_swap,
+        switch_lock=sources.switch_lock,
+    )
+    advice = AdviceRouter(advice_slot.current, acquire=advice_slot.acquire_fn)
+    advice_ref.append(advice)
+    stack.callback(advice.close)
+    stack.callback(advice.stop_accepting)
+
     terminal_slot = SingleCapabilitySlot[TerminalSession | None](
         plugin_manager,
         TERMINAL_CAPABILITY_ID,
@@ -229,11 +295,12 @@ def bind_capability_slots(
     stack.callback(terminal.close)
 
     coordinator = CapabilitySlotCoordinator(
-        plugin_manager, (sources_slot, market_slot, terminal_slot), shared_lock=sources.switch_lock
+        plugin_manager, (sources_slot, market_slot, advice_slot, terminal_slot), shared_lock=sources.switch_lock
     )
     return BoundCapabilities(
         sources=sources,
         market=market,
+        advice=advice,
         terminal=terminal,
         coordinator=coordinator,
         bind_collection=collection_ref.append,
@@ -265,6 +332,7 @@ def mount_workbench_app(
         market_history_cache=history_cache,
         clock=clock,
         calendar=bound.market,
+        advice=bound.advice,
     )
     backtests = BacktestService(
         directory=storage.directory,
@@ -277,6 +345,7 @@ def mount_workbench_app(
         market_history_cache=history_cache,
         clock=clock,
         calendar=bound.market,
+        advice=bound.advice,
         on_change=feed.publish,
     )
     app = create_app(
@@ -289,6 +358,7 @@ def mount_workbench_app(
         coordinator=services.coordinator,
         sources=bound.sources,
         market=bound.market,
+        advice=bound.advice,
         backups=Backups(storage.cluster.workbench, storage.cluster.settings),
         calendar=bound.market,
         clock=clock,

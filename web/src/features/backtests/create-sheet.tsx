@@ -38,7 +38,12 @@ import { ToggleGroup, ToggleGroupItem } from "@/shared/ui/toggle-group";
 import { HelpTip } from "@/shared/ui/tooltip";
 import { useAction } from "@/shared/hooks/use-command";
 import { shortId, yuan } from "@/shared/lib/format";
-import { FEE_FIELDS, formatSinglePositionPct, parseFeeRule } from "@/features/units-account/shared";
+import {
+  FEE_FIELDS,
+  formatPositionLimitPct,
+  formatSinglePositionPct,
+  parseFeeRule,
+} from "@/features/units-account/shared";
 
 import {
   APPROXIMATION_SWITCH_ITEMS,
@@ -110,11 +115,17 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
   );
   const preview = previewQuery.data;
 
+  const defaultBaseLimitDisplay = (unit: BacktestUnitConfig): string => {
+    const num = Number(unit.base_position_limit_pct ?? "1");
+    return Number.isFinite(num) ? String(Number((num * 100).toFixed(2))) : "100";
+  };
+
   const getUnitDraft = (unit: BacktestUnitConfig): UnitOverrideDraftState => {
     const existing = unitDrafts[unit.unit_id];
     if (existing) return existing;
     return {
       initialCapital: unit.initial_capital,
+      basePositionLimitPct: defaultBaseLimitDisplay(unit),
       customFeeEnabled: false,
       feeRule: { ...unit.fee_rule },
     };
@@ -124,6 +135,7 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
     setUnitDrafts((prev) => {
       const base = prev[unit.unit_id] ?? {
         initialCapital: unit.initial_capital,
+        basePositionLimitPct: defaultBaseLimitDisplay(unit),
         customFeeEnabled: false,
         feeRule: { ...unit.fee_rule },
       };
@@ -206,6 +218,13 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
         if (draft.initialCapital.trim() !== "" && !isValidPositiveAmount(draft.initialCapital)) {
           errors.push(`回测单元「${unit.name}」的初始资金须为大于 0 的有效金额`);
         }
+        const limitRaw = draft.basePositionLimitPct?.trim() ?? "";
+        if (limitRaw !== "") {
+          const limitNum = Number(limitRaw);
+          if (!Number.isFinite(limitNum) || limitNum < 0 || limitNum > 100) {
+            errors.push(`回测单元「${unit.name}」的起始总仓位上限须在 0 到 100 之间`);
+          }
+        }
         if (draft.customFeeEnabled && !parseFeeRule(draft.feeRule)) {
           errors.push(`回测单元「${unit.name}」存在格式无效的覆写费率字段`);
         }
@@ -268,6 +287,7 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
     for (const unit of preview?.units ?? []) {
       const entry = buildUnitOverrideEntry(unitDrafts[unit.unit_id], {
         defaultInitialCapital: unit.initial_capital,
+        defaultBasePositionLimitPct: unit.base_position_limit_pct,
         validateFee: true,
       });
       if (entry) {
@@ -573,7 +593,7 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
                           <EnvironmentPill environment={unit.source_environment} />
                         </div>
                         <span className="font-mono text-[11px] text-faint tabular-nums">
-                          上限 {unit.max_holdings} 只 · {formatSinglePositionPct(unit.max_single_position_pct)}
+                          上限 {unit.max_holdings} 只 · {formatSinglePositionPct(unit.max_single_position_pct)} · 基准总仓位 {formatPositionLimitPct(unit.base_position_limit_pct)}
                         </span>
                       </div>
 
@@ -586,8 +606,24 @@ export function CreateBacktestSheet({ open, onOpenChange, onCreated }: CreateBac
                           value={draft.initialCapital}
                           onChange={(e) => patchUnitDraft(unit, { initialCapital: e.target.value })}
                           placeholder={`默认 ${yuan(unit.initial_capital)} 元`}
-                          className="h-7 max-w-56 flex-1 font-mono tabular-nums"
+                          className="h-7 max-w-44 flex-1 font-mono tabular-nums"
                         />
+                        <span className="shrink-0 text-[11px] text-muted-foreground">
+                          起始总仓位（%）
+                        </span>
+                        <div className="relative w-24">
+                          <Input
+                            aria-label={`起始总仓位上限 ${unit.name}`}
+                            inputMode="decimal"
+                            value={draft.basePositionLimitPct ?? defaultBaseLimitDisplay(unit)}
+                            onChange={(e) => patchUnitDraft(unit, { basePositionLimitPct: e.target.value })}
+                            placeholder={defaultBaseLimitDisplay(unit)}
+                            className="h-7 pr-6 font-mono tabular-nums"
+                          />
+                          <span className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 font-mono text-2xs text-faint">
+                            %
+                          </span>
+                        </div>
                         <div className="ml-auto flex items-center gap-2">
                           <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
                             <span>自定义费率</span>

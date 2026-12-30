@@ -5,7 +5,7 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
 import type { ApiError } from "@/shared/api/client";
-import { api, type FeeRule } from "@/shared/api/resources";
+import { api, type FeeRule, type Unit } from "@/shared/api/resources";
 import { Skeleton } from "@/shared/ui/skeleton";
 import { DataTable, DataTableBody, DataTableHead, DataTableHeader, DataTableRow } from "@/shared/ui/table";
 import { Label } from "@/shared/ui/label";
@@ -113,6 +113,39 @@ export function formatSinglePositionPct(ratio: string | number | null | undefine
   if (!Number.isFinite(num) || num <= 0) return "单股仓位不限";
   const pct = Number((num * 100).toFixed(2));
   return `单股上限 ${pct}%`;
+}
+
+export function formatPositionLimitPct(ratio: string | number | null | undefined): string {
+  if (ratio == null || ratio === "") return "100%";
+  const num = Number(ratio);
+  if (!Number.isFinite(num)) return "100%";
+  const pct = Number((num * 100).toFixed(2));
+  return `${pct}%`;
+}
+
+export function isZeroPositionLimit(ratio: string | number | null | undefined): boolean {
+  if (ratio == null || ratio === "") return false;
+  const num = Number(ratio);
+  return Number.isFinite(num) && num <= 0;
+}
+
+export function resolveUnitPositionLimit(unit: Pick<Unit, "config" | "daily_position_limit_pct" | "daily_limit_date">): {
+  basePct: string;
+  effectivePct: string;
+  isDailyOverride: boolean;
+  dailyDate: string | null;
+  isZero: boolean;
+} {
+  const basePct = unit.config.base_position_limit_pct ?? "1";
+  const isDailyOverride = unit.daily_position_limit_pct != null && unit.daily_limit_date != null;
+  const effectivePct = isDailyOverride ? unit.daily_position_limit_pct! : basePct;
+  return {
+    basePct,
+    effectivePct,
+    isDailyOverride,
+    dailyDate: isDailyOverride ? unit.daily_limit_date! : null,
+    isZero: isZeroPositionLimit(effectivePct),
+  };
 }
 
 const RECONCILIATION_LABELS = {

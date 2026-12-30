@@ -34,7 +34,7 @@ const WATCHLISTS: Watchlist[] = [
 const UNITS: Unit[] = [
   {
     unit_id: "u-live",
-    config: { name: "实盘主单元", max_holdings: 5, max_single_position_pct: null },
+    config: { name: "实盘主单元", max_holdings: 5, max_single_position_pct: null, base_position_limit_pct: "1" },
     environment: "live",
     archived: false,
     cash: "100000",

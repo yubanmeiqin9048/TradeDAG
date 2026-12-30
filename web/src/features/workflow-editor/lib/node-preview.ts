@@ -213,6 +213,9 @@ export function extractNodeFormulaIds(config: NodeConfig | GraphNode["config"]):
         collectFormulaIdsFromOperand(term.value, out);
       }
       break;
+    case "position_limit":
+      collectFormulaIdsFromOperand(config.value, out);
+      break;
     case "trade": {
       const sizing = config.sizing;
       collectFormulaIdsFromOperand(sizing?.value, out);
@@ -254,14 +257,18 @@ export function formatTradeSizingDetail(
   if (action === "buy") {
     if (mode === "fixed_amount") {
       lines.push(`固定金额买入：${formatSpecWithFallbackUnit(val, "yuan", formulas)}`);
-    } else if (mode === "available_cash_pct") {
-      lines.push(`按单元可用资金比例：${formatSpecWithFallbackUnit(val, "percent", formulas)}`);
     } else if (mode === "total_assets_pct") {
-      lines.push(`按单元总资产比例：${formatSpecWithFallbackUnit(val, "percent", formulas)}`);
-    } else if (mode === "equal_batch") {
-      lines.push(`本批等额分配可用资金：${formatSpecWithFallbackUnit(val, "percent", formulas)}`);
-    } else if (mode === "remaining_quota") {
-      lines.push("按剩余持股名额分配可用资金");
+      lines.push(
+        `按单元总资产比例：${formatSpecWithFallbackUnit(val, "percent", formulas)}${
+          sizing?.scale_with_position_limit === false ? "（不随总仓位上限缩放）" : "（随总仓位上限缩放）"
+        }`,
+      );
+    } else if (mode === "equal_budget") {
+      lines.push(
+        `平分剩余预算：${formatSpecWithFallbackUnit(val, "percent", formulas)}${
+          sizing?.reserve_for_remaining_quota ? "（按剩余持股名额留余）" : ""
+        }`,
+      );
     } else {
       lines.push(`固定买入：${formatSpecWithFallbackUnit(val, "shares", formulas)}`);
     }
@@ -284,9 +291,17 @@ export function formatTradeSizingDetail(
     if (mode === "target_value") {
       lines.push(`目标市值：${formatSpecWithFallbackUnit(val, "yuan", formulas)}`);
     } else if (mode === "target_weight_pct") {
-      lines.push(`目标仓位比例：${formatSpecWithFallbackUnit(val, "percent", formulas)}`);
+      lines.push(
+        `目标仓位比例：${formatSpecWithFallbackUnit(val, "percent", formulas)}${
+          sizing?.scale_with_position_limit === false ? "（不随总仓位上限缩放）" : "（随总仓位上限缩放）"
+        }`,
+      );
     } else if (mode === "equal_weight_batch") {
-      lines.push(`本批等权目标总仓位：${formatSpecWithFallbackUnit(val, "percent", formulas)}`);
+      lines.push(
+        `本批等权目标总仓位：${formatSpecWithFallbackUnit(val, "percent", formulas)}${
+          sizing?.scale_with_position_limit === false ? "（不随总仓位上限缩放）" : "（随总仓位上限缩放）"
+        }`,
+      );
     } else {
       lines.push(`目标持仓股数：${formatSpecWithFallbackUnit(val, "shares", formulas)}`);
     }

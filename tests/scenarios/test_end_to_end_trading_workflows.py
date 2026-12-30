@@ -183,7 +183,7 @@ def test_e2e_five_step_shortest_selection_flow(tmp_path: Path, monkeypatch: pyte
                         "action": "buy",
                         "unit_scope": "fixed",
                         "unit_ids": [sim_uid],
-                        "sizing": {"mode": "equal_batch", "value": {"kind": "constant", "value": 0.5}},
+                        "sizing": {"mode": "equal_budget", "value": {"kind": "constant", "value": 0.5}},
                         "rule": {
                             "priority": 0,
                             "pricing": {"mode": "counterparty", "rank": 1},

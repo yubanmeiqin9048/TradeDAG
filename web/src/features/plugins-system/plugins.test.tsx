@@ -1755,3 +1755,103 @@ it("开发者模式下安装弹窗展示本地源码切页（无复制安装分�
   await waitFor(() => expect(loadedDir).toBe("C:\\workspace\\tradedag-dev-demo"));
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
+
+it("仓位建议（advice）单选能力正常展示、切换插件并保存生效", async () => {
+  const advicePlugin: PluginView = {
+    plugin_id: "demo_advice",
+    name: "宏观仓位建议",
+    version: "1.0.0",
+    framework_version: 3,
+    state: "unselected",
+    reason: null,
+    dependencies: [],
+    configurable: true,
+    source_kind: "local",
+    editable: false,
+    can_rollback: false,
+    can_reload: false,
+    reload_epoch: 0,
+    is_managed: true,
+    capabilities: [
+      { capability_id: "advice", declared_version: 1, state: "unselected", selected: false, reason: null },
+    ],
+  };
+  let selectedId: string | null = null;
+  const savedSelections: unknown[] = [];
+
+  vi.spyOn(api, "status").mockResolvedValue([]);
+  vi.spyOn(api, "getPluginConfig").mockResolvedValue({
+    plugin_id: "demo_advice",
+    name: "宏观仓位建议",
+    fields: [],
+    values: {},
+    secrets: {},
+  });
+  vi.spyOn(api, "listPlugins").mockImplementation(async () => ({
+    plugins: [
+      {
+        ...advicePlugin,
+        state: selectedId ? "available" : "unselected",
+        capabilities: [
+          {
+            capability_id: "advice",
+            declared_version: 1,
+            state: selectedId ? "available" : "unselected",
+            selected: Boolean(selectedId),
+            reason: null,
+          },
+        ],
+      },
+    ],
+    capabilities: [
+      {
+        capability_id: "advice",
+        name: "仓位建议",
+        api_version: 1,
+        selection: "single",
+        configured_selection: selectedId ? [selectedId] : [],
+        active_selection: selectedId ? [selectedId] : [],
+        plugin_state: selectedId ? "available" : "unselected",
+        service_state: selectedId ? "available" : "unknown",
+        checked_at: null,
+        reason: null,
+        terminal_session: null,
+      },
+    ],
+    directory_error: null,
+    developer_mode: false,
+    pending_upgrades: [],
+    upgrade_notices: [],
+  }));
+  vi.spyOn(api, "selectCapabilityPlugins").mockImplementation(async (capId, body) => {
+    savedSelections.push([capId, body]);
+    selectedId = "plugin_id" in body ? body.plugin_id : null;
+    return {
+      capability_id: "advice",
+      name: "仓位建议",
+      api_version: 1,
+      selection: "single",
+      configured_selection: selectedId ? [selectedId] : [],
+      active_selection: selectedId ? [selectedId] : [],
+      plugin_state: selectedId ? "available" : "unselected",
+      service_state: selectedId ? "available" : "unknown",
+      checked_at: null,
+      reason: null,
+      terminal_session: null,
+    };
+  });
+
+  render(
+    <TooltipProvider>
+      <PluginsPage embedded />
+    </TooltipProvider>,
+  );
+
+  const section = await screen.findByRole("region", { name: "仓位建议能力选用" });
+  expect(within(section).getByText("advice · v1")).toBeInTheDocument();
+  await selectOption(within(section).getByRole("combobox", { name: "仓位建议选用插件" }), /宏观仓位建议/);
+  fireEvent.click(within(section).getByRole("button", { name: "保存选用" }));
+
+  await waitFor(() => expect(savedSelections).toEqual([["advice", { plugin_id: "demo_advice" }]]));
+  expect(await within(section).findByText("插件已启动")).toBeInTheDocument();
+});

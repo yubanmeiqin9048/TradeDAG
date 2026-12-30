@@ -29,6 +29,7 @@ from tradedag.kernel.types import EntryImpact
 
 from .diagnostics import diagnose_graph, diagnose_route_rules
 from .fields import (
+    ADVICE_FIELDS_BY_NAME,
     BUILTIN_EXPRESSION_FIELD_MAP,
     DEFAULT_EXPRESSION_INPUT_SPEC,
     EVENT_FIELDS_BY_NAME,
@@ -73,6 +74,7 @@ from .models import (
     OpenOrdersNode,
     OrderEventSchedule,
     PortDescriptor,
+    PositionLimitNode,
     PositionsNode,
     RouteNode,
     RouteRule,
@@ -403,6 +405,8 @@ def uses(config: NodeConfig) -> tuple[FormulaUse, ...]:
         if config.rule.pricing.value is not None:
             found.extend(iter_value_spec_uses(config.rule.pricing.value))
         return tuple(found)
+    if isinstance(config, PositionLimitNode):
+        return tuple(iter_value_spec_uses(config.value))
     return ()
 
 
@@ -451,6 +455,10 @@ def unit_ids(config: NodeConfig) -> tuple[str, ...]:
         return config.unit_ids
     if isinstance(config, CancelNode):
         return config.unit_ids if config.unit_scope == "fixed" else ()
+    if isinstance(config, PositionLimitNode):
+        found_pl: list[str] = list(config.unit_ids) if config.unit_scope == "fixed" else []
+        found_pl.extend(_iter_value_spec_unit_ids(config.value))
+        return tuple(dict.fromkeys(found_pl))
     if isinstance(config, TradeNode):
         found: list[str] = list(config.unit_ids) if config.unit_scope == "fixed" else []
         if config.rule.pricing.value is not None:
@@ -666,6 +674,13 @@ def _validate_operand(
                 invalid("来源字段不支持指定固定单元", "comparisons", node_id, port=port_id)
             if not has_strategy_hit_count:
                 invalid("当前输入缺少来源策略命中数字段，须先接入选股来源", "value", node_id, port=port_id)
+        elif op.namespace == "advice":
+            if op.field not in ADVICE_FIELDS_BY_NAME:
+                invalid(f"不支持的仓位建议字段 {op.field}", "field", node_id, port=port_id)
+            if op.unit_scope != "current" or op.unit_id is not None:
+                invalid("仓位建议字段不支持指定固定单元", "comparisons", node_id, port=port_id)
+            if op.security is not None:
+                invalid("仓位建议字段不支持指定参考证券", "security", node_id, port=port_id)
         elif op.namespace == "watchlist":
             if op.field not in WATCHLIST_FIELDS_BY_NAME:
                 invalid(f"不支持的股票池字段 {op.field}", "field", node_id, port=port_id)
@@ -1010,6 +1025,74 @@ def _validate_condition_group(
                 signal_outputs=signal_outputs,
                 reject_unscoped_position=reject_unscoped_position,
             )
+
+
+def _validate_position_limit_scalar(
+    op: ValueSpec,
+    node_id: str,
+    *,
+    allow_set_stat: bool,
+    computed_fields: tuple[ComputedFieldMeta, ...],
+) -> None:
+    if isinstance(op, ConstantValue):
+        return
+    if isinstance(op, SetStatValue):
+        if not allow_set_stat:
+            invalid("未连接触发集合时，设置单元仓位节点不能使用集合统计", "value", node_id)
+        if op.stat == "share_of_sum":
+            invalid("设置单元仓位节点顶层不支持逐股占比统计，请改用标量集合统计", "value", node_id)
+        if op.fallback is not None:
+            _validate_position_limit_scalar(
+                op.fallback, node_id, allow_set_stat=allow_set_stat, computed_fields=computed_fields
+            )
+        return
+    if isinstance(op, FieldRefValue):
+        if op.namespace in ("advice", "unit"):
+            pass
+        elif op.namespace == "market":
+            if op.security is None:
+                invalid("设置单元仓位节点顶层行情字段必须指定参考证券或指数", "value", node_id)
+        else:
+            invalid(
+                "设置单元仓位节点顶层不能直接引用逐股字段，请指定参考证券或改用集合统计",
+                "value",
+                node_id,
+            )
+        if op.fallback is not None:
+            _validate_position_limit_scalar(
+                op.fallback, node_id, allow_set_stat=allow_set_stat, computed_fields=computed_fields
+            )
+        return
+    if isinstance(op, ExpressionValue):
+        ext = {m.name for m in computed_fields} | set(BUILTIN_EXPRESSION_FIELD_MAP)
+        sel = compile_expression(op.text, op.input_spec or DEFAULT_EXPRESSION_INPUT_SPEC, external_variables=ext)
+        if sel.deps.position_fields:
+            invalid("设置单元仓位节点顶层表达式不能直接引用逐股持仓字段", "value", node_id)
+        for var in sel.deps.variable_fields:
+            mapped = BUILTIN_EXPRESSION_FIELD_MAP.get(var)
+            if mapped is None or mapped[0] not in ("advice", "unit"):
+                invalid(
+                    "设置单元仓位节点顶层表达式不能直接引用逐股字段，请改用集合统计",
+                    "value",
+                    node_id,
+                )
+        if op.security is None and _expression_has_non_variable_data(sel):
+            invalid("设置单元仓位节点顶层表达式引用行情时必须指定参考证券或指数", "value", node_id)
+        if op.fallback is not None:
+            _validate_position_limit_scalar(
+                op.fallback, node_id, allow_set_stat=allow_set_stat, computed_fields=computed_fields
+            )
+        return
+    if op.use.security is None:
+        invalid("设置单元仓位节点顶层公式引用必须指定参考证券或指数", "value", node_id)
+    for param_val in op.use.parameters.values():
+        _validate_position_limit_scalar(
+            param_val, node_id, allow_set_stat=allow_set_stat, computed_fields=computed_fields
+        )
+    if op.fallback is not None:
+        _validate_position_limit_scalar(
+            op.fallback, node_id, allow_set_stat=allow_set_stat, computed_fields=computed_fields
+        )
 
 
 def _ports_by_id(node: Node) -> dict[str, PortDescriptor]:
@@ -1582,9 +1665,9 @@ def _analyze_impl(
                         invalid("调仓节点不支持当前数量方式", "sizing", k)
 
                     val_spec = s.value
-                    if s.mode in ("all", "remaining_quota"):
+                    if s.mode == "all":
                         if val_spec is not None:
-                            invalid("全部卖出与按剩余名额分配无需填写数值", "sizing", k)
+                            invalid("全部卖出无需填写数值", "sizing", k)
                     else:
                         if val_spec is None:
                             invalid("请填写交易数量、金额或比例", "sizing", k)
@@ -1612,9 +1695,8 @@ def _analyze_impl(
                             elif s.mode == "fixed_amount" and v <= 0:
                                 invalid("固定金额须大于 0", "sizing", k)
                             elif s.mode in (
-                                "available_cash_pct",
                                 "total_assets_pct",
-                                "equal_batch",
+                                "equal_budget",
                                 "position_pct",
                                 "sellable_pct",
                                 "equal_weight_batch",
@@ -1626,6 +1708,15 @@ def _analyze_impl(
                                 invalid("调仓目标市值不能为负", "sizing", k)
                             elif s.mode == "target_weight_pct" and (v < 0 or v > 1):
                                 invalid("目标仓位比例须在 0% 到 100% 之间", "sizing", k)
+
+                    if s.reserve_for_remaining_quota and s.mode != "equal_budget":
+                        invalid("仅按可开仓预算等分模式可开启按剩余名额留余", "sizing", k)
+                    if not s.scale_with_position_limit and s.mode not in (
+                        "total_assets_pct",
+                        "target_weight_pct",
+                        "equal_weight_batch",
+                    ):
+                        invalid("仅按总资产或目标仓位比例模式可关闭按单元总仓位上限缩放", "sizing", k)
 
                     if c.action != "rebalance":
                         if s.direction != "both":
@@ -1764,6 +1855,77 @@ def _analyze_impl(
                         or any(not u.strip() for u in c.unit_ids)
                     ):
                         invalid("须明确选择不同的交易单元", "unit_ids", k)
+                elif isinstance(c, PositionLimitNode):
+                    start_edges = incoming_by_port.get((k, "start"), [])
+                    in_edges = incoming_by_port.get((k, "in"), [])
+                    if start_edges and in_edges:
+                        invalid("设置单元仓位节点不能同时连接启动连线和触发集合连线", "edges", k)
+                    has_in = bool(in_edges)
+                    if has_in:
+                        if prev_binding is not None and trade_eligibility == "restricted":
+                            invalid(
+                                "不可计算出口成员未经有效替代判断，不能直接连接设置单元仓位节点",
+                                "edges",
+                                k,
+                                prev_binding.edge_id,
+                                target_port.port_id,
+                            )
+                        if c.unit_scope == "inherit":
+                            if not has_holdings and not holding_unit_ids:
+                                invalid(
+                                    "当前输入缺少交易单元归属，请改为指定交易单元或从持仓路径接入",
+                                    "edges",
+                                    k,
+                                    prev_binding.edge_id if prev_binding is not None else None,
+                                    target_port.port_id,
+                                )
+                            if c.unit_ids:
+                                invalid("沿用输入归属时不能同时指定交易单元列表", "unit_ids", k)
+                        elif (
+                            not c.unit_ids
+                            or len(c.unit_ids) != len(set(c.unit_ids))
+                            or any(not u.strip() for u in c.unit_ids)
+                        ):
+                            invalid("须明确选择不同的交易单元", "unit_ids", k)
+                    else:
+                        if c.unit_scope != "fixed":
+                            invalid("未连接触发集合时，设置单元仓位节点必须指定固定交易单元", "unit_scope", k)
+                        if (
+                            not c.unit_ids
+                            or len(c.unit_ids) != len(set(c.unit_ids))
+                            or any(not u.strip() for u in c.unit_ids)
+                        ):
+                            invalid("须明确选择不同的交易单元", "unit_ids", k)
+                    pl_has_unit_scope = (
+                        True
+                        if (not has_in or (c.unit_scope == "fixed" and bool(c.unit_ids)))
+                        else has_holdings or bool(holding_unit_ids)
+                    )
+                    _validate_operand(
+                        c.value,
+                        k,
+                        None,
+                        ranked=ranked if has_in else False,
+                        scored=scored if has_in else False,
+                        has_holdings=has_holdings if has_in else False,
+                        has_strategy_hit_count=has_strategy_hit_count if has_in else False,
+                        has_watchlist=has_watchlist if has_in else False,
+                        has_order_event=has_order_event if has_in else False,
+                        computed_fields=computed_fields if has_in else (),
+                        has_unit_scope=pl_has_unit_scope,
+                        signal_outputs=signal_outputs,
+                        allow_signal=False,
+                    )
+                    _validate_position_limit_scalar(
+                        c.value,
+                        k,
+                        allow_set_stat=has_in,
+                        computed_fields=computed_fields if has_in else (),
+                    )
+                    if isinstance(c.value, ConstantValue):
+                        v = c.value.value
+                        if isinstance(v, bool) or not isfinite(v) or v < 0 or v > 1:
+                            invalid("目标总仓位比例须在 0% 到 100% 之间", "value", k)
         except Rejected as exc:
             _record(exc.problem)
 

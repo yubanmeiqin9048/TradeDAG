@@ -65,7 +65,7 @@ it("五步最短选股流程可在画布中按出口加号依次搭建，单路�
     items: [
       {
         unit_id: "u1",
-        config: { name: "模拟主仓", max_holdings: 10, max_single_position_pct: null },
+        config: { name: "模拟主仓", max_holdings: 10, max_single_position_pct: null, base_position_limit_pct: "1" },
         environment: "simulated",
         archived: false,
         cash: "100000",

@@ -20,6 +20,8 @@ import { formatPrice, shares, shortId, yuan } from "@/shared/lib/format";
 import {
   ORDER_SCOPE_LABEL,
   orderTerminationLabel,
+  POSITION_LIMIT_DURATION_LABEL,
+  POSITION_LIMIT_OPERATION_LABEL,
   pricingText,
   ROUTE_STOP_REASON,
   sessionsText,
@@ -619,6 +621,23 @@ export function nodeConfigDetails(
           `方式：${c.operation === "add" ? (c.update_existing ? "添加（更新已有快照）" : "添加（保留已有快照）") : c.operation === "replace" ? "覆盖" : "移除"}`,
         ],
       };
+    case "position_limit": {
+      const unitDesc =
+        (c.unit_scope ?? "fixed") === "inherit"
+          ? "沿用输入归属"
+          : (c.unit_ids ?? []).length
+            ? (c.unit_ids ?? []).map((id) => unitLabelWithType(id, catalog)).join("、")
+            : "未选单元";
+      return {
+        heading: "设置单元仓位",
+        items: [
+          `单元：${unitDesc}`,
+          `有效期：${POSITION_LIMIT_DURATION_LABEL[c.duration]}`,
+          `方式：${POSITION_LIMIT_OPERATION_LABEL[c.operation]}`,
+          `目标：${operandText(c.value as NumericOperand, defs)}`,
+        ],
+      };
+    }
     case "trade": {
       const actionLabel = TRADE_ACTION_LABEL[c.action];
       const unitDesc =

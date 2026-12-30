@@ -38,6 +38,15 @@ type HoldingValuationStatus = Literal["normal", "suspended", "delisted", "no_sub
 type BacktestTaskStatus = Literal["queued", "running", "completed", "cancelled", "failed", "interrupted"]
 type BacktestReportOrigin = Literal["formal", "canvas_replay"]
 type BacktestTraceDetailState = Literal["available", "summary_only"]
+type BacktestReportSortKey = Literal[
+    "created_at",
+    "start_date",
+    "total_return",
+    "cagr",
+    "max_drawdown",
+    "sharpe_ratio",
+    "ending_equity",
+]
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -77,6 +86,15 @@ class BacktestUnitOverride:
         FeeRule | None,
         Field(default=None, description="覆写回测单元普通股票与场内 ETF 差异化费用规则；为空时继承原单元适用规则"),
     ] = None
+    base_position_limit_pct: Annotated[
+        Decimal | None,
+        Field(
+            default=None,
+            ge=0,
+            le=1,
+            description="覆写回测单元持久基准总仓位比例上限（0 <= pct <= 1）；为空时继承原单元持久基准上限",
+        ),
+    ] = None
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -99,6 +117,15 @@ class BacktestUnitConfig:
     ]
     initial_capital: Annotated[Decimal, Field(description="回测起始本金（元，精确到分）")]
     fee_rule: Annotated[FeeRule, Field(description="锁定的普通股票与场内 ETF 费用规则")]
+    base_position_limit_pct: Annotated[
+        Decimal,
+        Field(
+            default=Decimal(1),
+            ge=0,
+            le=1,
+            description="锁定的回测单元持久基准总仓位比例上限（0 <= pct <= 1，默认继承原单元持久基准，绝不带入现实当日临时覆盖）",
+        ),
+    ] = Decimal(1)
 
 
 @with_config(ConfigDict(extra="forbid"))

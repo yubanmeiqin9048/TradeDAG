@@ -20,6 +20,7 @@ import {
   type Subject,
   type Unit,
 } from "@/shared/api/resources";
+import { PositionLimitActionsList } from "@/shared/components/position-limit-actions";
 import { SecurityLabel } from "@/shared/components/security-label";
 import { Badge } from "@/shared/ui/badge";
 import { Banner, ErrorBanner } from "@/shared/ui/banner";
@@ -264,6 +265,7 @@ export function BacktestRoundTracePanel({
           name: u.name,
           max_holdings: u.max_holdings,
           max_single_position_pct: u.max_single_position_pct,
+          base_position_limit_pct: u.base_position_limit_pct,
         },
         archived: false,
         cash: u.initial_capital,
@@ -506,11 +508,22 @@ export function BacktestRoundTracePanel({
     return map;
   }, [filteredEntryOptions, multiWorkflow]);
 
+  const unitNameOf = useCallback(
+    (unitId: string) => lockedUnits.find((u) => u.unit_id === unitId)?.config.name ?? unitId,
+    [lockedUnits],
+  );
+
+  const roundPositionLimitActions = useMemo(
+    () => (runDetail?.node_results ?? []).flatMap((nr) => nr.position_limit_actions ?? []),
+    [runDetail?.node_results],
+  );
+
   const roundActionCount =
     (runDetail?.plans.length ?? 0) +
     (runDetail?.skips.length ?? 0) +
     (runDetail?.cancels.length ?? 0) +
-    (runDetail?.watchlist_diffs.length ?? 0);
+    (runDetail?.watchlist_diffs.length ?? 0) +
+    roundPositionLimitActions.length;
 
   const canvasSelection: Selection = useMemo(
     () =>
@@ -945,6 +958,14 @@ export function BacktestRoundTracePanel({
                                 </span>
                               </div>
 
+                              {(activeNodeResult.position_limit_actions?.length ?? 0) > 0 && (
+                                <PositionLimitActionsList
+                                  title="单元总仓位上限变更"
+                                  actions={activeNodeResult.position_limit_actions}
+                                  unitNameOf={unitNameOf}
+                                />
+                              )}
+
                               {activeNodeResult.ports.length > 0 ? (
                                 <div className="divide-y divide-border-soft/80 overflow-hidden rounded-lg border border-border-soft bg-inset/30">
                                   {activeNodeResult.ports.map((p) => {
@@ -1074,6 +1095,14 @@ export function BacktestRoundTracePanel({
                                 <Banner tone="fail" variant="inline">
                                   {activeNodeResult.problem.message}
                                 </Banner>
+                              )}
+
+                              {(activeNodeResult.position_limit_actions?.length ?? 0) > 0 && (
+                                <PositionLimitActionsList
+                                  title="单元总仓位上限变更"
+                                  actions={activeNodeResult.position_limit_actions}
+                                  unitNameOf={unitNameOf}
+                                />
                               )}
 
                               {portMembersQuery.isError ? (
@@ -1263,6 +1292,14 @@ export function BacktestRoundTracePanel({
 
                   {inspectorTab === "round-actions" && (
                     <div className="flex flex-col gap-2.5">
+                      {roundPositionLimitActions.length > 0 && (
+                        <PositionLimitActionsList
+                          title="单元总仓位上限变更"
+                          actions={roundPositionLimitActions}
+                          unitNameOf={unitNameOf}
+                        />
+                      )}
+
                       {runDetail.plans.map((p) => {
                         const sec = p.position.security;
                         const linkedOrd = runDetail.orders.find((o) => o.plan_id === p.plan_id);
@@ -1374,7 +1411,7 @@ export function BacktestRoundTracePanel({
 
                       {roundActionCount === 0 && (
                         <p className="py-3 text-2xs text-faint">
-                          本轮未产生交易计划、规划跳过、撤单或股票池变更。
+                          本轮未产生交易计划、规划跳过、撤单、仓位上限调整或股票池变更。
                         </p>
                       )}
                     </div>

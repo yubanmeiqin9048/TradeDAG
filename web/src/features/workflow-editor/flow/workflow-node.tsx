@@ -712,6 +712,10 @@ export const WorkflowNode = memo(function WorkflowNode({
         <div className="flex flex-col pb-2">
           {ins.map((port) => {
             const isConnected = connectedIn.has(port.port_id);
+            const mutedByExclusive =
+              kind === "position_limit" &&
+              !isConnected &&
+              connectedIn.size > 0;
             return (
               <div
                 key={port.port_id}
@@ -727,12 +731,46 @@ export const WorkflowNode = memo(function WorkflowNode({
                   data-port-direction="in"
                   className={handleStateClass({ isConnected })}
                 />
-                <div className="flex h-7 min-w-0 flex-1 items-center rounded-lg bg-inset px-2.5 text-[11.5px] font-medium text-foreground">
+                <div
+                  className={cn(
+                    "flex h-7 min-w-0 flex-1 items-center justify-between gap-2 rounded-lg bg-inset px-2.5 text-[11.5px] font-medium text-foreground",
+                    mutedByExclusive && "opacity-45",
+                  )}
+                >
                   <span className="truncate">{port.label}</span>
+                  {kind === "position_limit" && (
+                    <span className="shrink-0 text-[10px] font-normal text-faint">
+                      {isConnected ? "已连接" : "二选一"}
+                    </span>
+                  )}
                 </div>
               </div>
             );
           })}
+          {kind === "position_limit" && (
+            <div className="mx-2 mt-1 rounded-lg bg-inset px-2.5 py-1.5">
+              <div
+                className={cn(
+                  "flex items-center gap-1.5 truncate text-[11.5px] leading-snug",
+                  unconfigured ? "font-normal text-faint" : "font-medium text-foreground",
+                )}
+                title={primaryText}
+              >
+                {unconfigured && (
+                  <span aria-hidden className="size-1.5 flex-none rounded-full border border-input" />
+                )}
+                <span className="truncate">{primaryText}</span>
+              </div>
+              {secondaryText && (
+                <div
+                  className="mt-0.5 truncate text-[10.5px] leading-snug text-muted-foreground"
+                  title={secondaryText}
+                >
+                  {secondaryText}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       ) : outs.length > 1 ? (
         <div className="flex flex-col pb-2">

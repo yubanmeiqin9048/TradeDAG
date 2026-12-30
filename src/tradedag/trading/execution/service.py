@@ -13,7 +13,7 @@ from typing import Literal, Protocol
 from uuid import uuid4
 
 from tradedag_sdk.data import Quote, SecurityFacts
-from tradedag_sdk.types import BEIJING, Clock, Problem, Rejected, Side
+from tradedag_sdk.types import BEIJING, Clock, Problem, Rejected, Security, Side
 
 from tradedag.kernel.errors import capture_untrusted
 from tradedag.kernel.rules import (
@@ -67,8 +67,9 @@ from tradedag.trading.models import (
     SimulatedMatch,
     SubmissionGate,
     TradingEnvironment,
+    compute_open_budget,
 )
-from tradedag.trading.planning.planner import EXPIRED_REASON, PLANNED_REASON, Planner
+from tradedag.trading.planning.planner import EXPIRED_REASON, MISSING_VALUATION, PLANNED_REASON, Planner
 from tradedag.trading.rules import phase_end, verify_plan_submission_price
 from tradedag.trading.venues import ExecutionVenue, TerminalDispatchHooks
 from tradedag.trading.venues.sim_realtime import (
@@ -94,6 +95,16 @@ def create_execution_origin_store() -> TerminalOriginStore:
 def _submitted_plan(plan: Plan, facts: SecurityFacts) -> Plan:
     same_day_sellable = plan.side == "buy" and allows_same_day_sale(plan.position.security, facts)
     return replace(plan, status="submitted", reason=None, same_day_sellable=same_day_sellable)
+
+
+def _valuation_price(quote: Quote | None) -> Decimal | None:
+    if quote is None:
+        return None
+    if quote.last is not None and quote.last.is_finite() and quote.last > 0:
+        return quote.last
+    if quote.previous_close is not None and quote.previous_close.is_finite() and quote.previous_close > 0:
+        return quote.previous_close
+    return None
 
 
 class SubmissionResources(Protocol):
@@ -1198,10 +1209,12 @@ class WorkbenchExecution(Planner):
             if retry_at is not None and self.clock.now() < retry_at:
                 raise Rejected(Problem("read_failed", "等待按需账户证据重试"))
             waiting_for_account = False
+            self._precheck_zero_position_limit(p)
             data = self._market_inputs(p.position.security, p.deadline)
+            valuation_quotes = self._prepare_submission_valuation_quotes(p, data[0])
             waiting_for_account = True
             try:
-                order, p, staged = self._stage(plan_id, data)
+                order, p, staged = self._stage(plan_id, data, valuation_quotes)
             except Rejected as exc:
                 if allow_refresh and (
                     exc.problem.code == "insufficient_assets" or isinstance(exc, AccountRefreshNeeded)
@@ -1215,6 +1228,98 @@ class WorkbenchExecution(Planner):
             with self._retry_lock:
                 self._retry_resources_at.pop(plan_id, None)
         return StagedOrder(order, p, staged)
+
+    def _precheck_zero_position_limit(self, p: Plan) -> None:
+        if p.side != "buy":
+            return
+        with self.uow.read() as tx:
+            units = self.ledger.units(tx, (p.position.unit_id,))
+        unit = next((u for u in units if u.unit_id == p.position.unit_id), None)
+        if unit is not None and unit.effective_position_limit_pct(self.clock.now().astimezone(BEIJING).date()) <= 0:
+            raise Rejected(Problem("blocked", "单元当前生效总仓位上限为 0%，禁止提交买入委托"))
+
+    def _prepare_submission_valuation_quotes(self, p: Plan, target_quote: Quote) -> dict[Security, Quote]:
+        if p.side != "buy":
+            return {}
+        valuation_quotes: dict[Security, Quote] = {p.position.security: target_quote}
+        extra_secs: tuple[Security, ...] = ()
+        with self.uow.read() as tx:
+            units = self.ledger.units(tx, (p.position.unit_id,))
+            unit = next((u for u in units if u.unit_id == p.position.unit_id), None)
+            if unit is None:
+                return valuation_quotes
+            eff_limit = unit.effective_position_limit_pct(self.clock.now().astimezone(BEIJING).date())
+            if eff_limit <= 0:
+                raise Rejected(Problem("blocked", "单元当前生效总仓位上限为 0%，禁止提交买入委托"))
+            if Decimal(0) < eff_limit < Decimal(1) or unit.config.max_single_position_pct is not None:
+                extra_secs = tuple(
+                    dict.fromkeys(
+                        pos.position.security
+                        for pos in self.ledger.positions(tx, (unit.unit_id,))
+                        if pos.shares > 0 and pos.position.security != p.position.security
+                    )
+                )
+        if extra_secs:
+            try:
+                batch_quotes = self.market.quote_many(extra_secs, p.deadline, fields=("last", "previous_close"))
+                valuation_quotes.update({sec: item for sec, item in batch_quotes.items() if isinstance(item, Quote)})
+            except Rejected:
+                for sec in extra_secs:
+                    if sec in valuation_quotes:
+                        continue
+                    try:
+                        valuation_quotes[sec] = self.market.quote(sec, p.deadline)
+                    except Rejected:
+                        continue
+        return valuation_quotes
+
+    def _check_buy_position_limits_in_tx(
+        self,
+        tx: ReadTx,
+        p: Plan,
+        valuation_quotes: Mapping[Security, Quote],
+        now: datetime,
+    ) -> None:
+        if p.side != "buy":
+            return
+        units = self.ledger.units(tx, (p.position.unit_id,))
+        unit = next((u for u in units if u.unit_id == p.position.unit_id), None)
+        if unit is None:
+            return
+        eff_limit = unit.effective_position_limit_pct(now.astimezone(BEIJING).date())
+        if eff_limit <= 0:
+            raise Rejected(Problem("blocked", "单元当前生效总仓位上限为 0%，禁止提交买入委托"))
+        max_single_pct = unit.config.max_single_position_pct
+        check_total_limit = Decimal(0) < eff_limit < Decimal(1)
+        if not check_total_limit and max_single_pct is None:
+            return
+        positions = self.ledger.positions(tx, (unit.unit_id,))
+        total_assets: Decimal | None = unit.cash
+        current_shares = 0
+        for held in positions:
+            if held.position == p.position:
+                current_shares = held.shares
+            if held.shares == 0:
+                continue
+            if total_assets is not None:
+                val_px = _valuation_price(valuation_quotes.get(held.position.security))
+                if val_px is None:
+                    total_assets = None
+                else:
+                    total_assets += val_px * held.shares
+        if check_total_limit:
+            available_cash = max(Decimal(0), unit.cash - unit.reserved_cash)
+            open_budget = compute_open_budget(available_cash, total_assets, eff_limit)
+            if open_budget is None:
+                raise Rejected(Problem("blocked", MISSING_VALUATION))
+            if p.limit_price * p.shares + p.estimated_fee > open_budget:
+                raise Rejected(Problem("blocked", "提交前复核超过单元总仓位上限"))
+        if max_single_pct is not None:
+            if total_assets is None:
+                raise Rejected(Problem("blocked", MISSING_VALUATION))
+            target_val_px = _valuation_price(valuation_quotes.get(p.position.security)) or p.limit_price
+            if Decimal(current_shares) * target_val_px + p.limit_price * p.shares > total_assets * max_single_pct:
+                raise Rejected(Problem("blocked", "提交前复核超过单元单股最大仓位上限"))
 
     def _attempt_stage_simulated(self, plan_id: str, p: Plan) -> StagedOrder:
         try:
@@ -1236,14 +1341,25 @@ class WorkbenchExecution(Planner):
                     raise Rejected(Problem("blocked", "计划交易环境或模拟周期与单元不符"))
                 if units[0].submission_paused:
                     raise Rejected(Problem("blocked", "模拟单元重置后尚未恢复提交"))
+                if (
+                    p.side == "buy"
+                    and units[0].effective_position_limit_pct(self.clock.now().astimezone(BEIJING).date()) <= 0
+                ):
+                    raise Rejected(Problem("blocked", "单元当前生效总仓位上限为 0%，禁止提交买入委托"))
             data = self._market_inputs(p.position.security, p.deadline)
-            order, saved_plan = self._stage_simulated(plan_id, data)
+            valuation_quotes = self._prepare_submission_valuation_quotes(p, data[0])
+            order, saved_plan = self._stage_simulated(plan_id, data, valuation_quotes)
             return StagedOrder(order, saved_plan, False)
         except (Rejected, TimeoutError, OSError) as exc:
             existing_order = self.finalize_confirm_failure(plan_id, exc, waiting_for_account=False)
             return StagedOrder(existing_order, p, False)
 
-    def _stage_simulated(self, plan_id: str, data: tuple[Quote, SecurityFacts]) -> tuple[Order, Plan]:
+    def _stage_simulated(
+        self,
+        plan_id: str,
+        data: tuple[Quote, SecurityFacts],
+        valuation_quotes: Mapping[Security, Quote] | None = None,
+    ) -> tuple[Order, Plan]:
         try:
             with self.uow.write() as tx:
                 p = self.store.get_plan(tx, plan_id)
@@ -1266,6 +1382,9 @@ class WorkbenchExecution(Planner):
                     minimum, step, maximum = quantity_rule(sec)
                     if not minimum <= p.shares <= maximum or p.shares % step:
                         raise Rejected(Problem("blocked", "原计划买量不符合单笔申报规则"))
+                    self._check_buy_position_limits_in_tx(
+                        tx, p, valuation_quotes if valuation_quotes is not None else {sec: data[0]}, now
+                    )
                 else:
                     holding = next(
                         (h for h in self.ledger.positions(tx, (p.position.unit_id,)) if h.position == p.position),
@@ -1387,7 +1506,12 @@ class WorkbenchExecution(Planner):
     def _reserve_live_submission(self, tx: WriteTx, order_id: str, plan: Plan, account: AccountResources) -> None:
         self.ledger.reserve(tx, order_id, plan, account)
 
-    def _stage(self, plan_id: str, data: tuple[Quote, SecurityFacts]) -> tuple[Order, Plan, bool]:
+    def _stage(
+        self,
+        plan_id: str,
+        data: tuple[Quote, SecurityFacts],
+        valuation_quotes: Mapping[Security, Quote] | None = None,
+    ) -> tuple[Order, Plan, bool]:
         staged = False
         order: Order | None = None
         try:
@@ -1401,6 +1525,13 @@ class WorkbenchExecution(Planner):
                 self._require(tx, p, account, data, now)
                 if p.side == "buy" and account.available_cash is None:
                     raise Rejected(Problem("read_failed", "买入等待有效现金证据"))
+                if p.side == "buy":
+                    self._check_buy_position_limits_in_tx(
+                        tx,
+                        p,
+                        valuation_quotes if valuation_quotes is not None else {p.position.security: data[0]},
+                        now,
+                    )
                 order = Order(
                     uuid4().hex,
                     p.plan_id,
@@ -1449,6 +1580,11 @@ class WorkbenchExecution(Planner):
                 self.gate.require_submission(tx, batch.workflow_id, batch.run_id, now, environment=plan.environment)
                 self.account_submission_check(tx, plan)
                 phase_end(now, plan.rule)
+                if plan.side == "buy":
+                    units = self.ledger.units(tx, (plan.position.unit_id,))
+                    unit = next((u for u in units if u.unit_id == plan.position.unit_id), None)
+                    if unit is not None and unit.effective_position_limit_pct(now.astimezone(BEIJING).date()) <= 0:
+                        raise Rejected(Problem("blocked", "单元当前生效总仓位上限为 0%，禁止提交买入委托"))
                 account = self.submission_resources(tx, exclude_order_id=order_id)
                 account = self.ledger.check_reserved_submission(tx, order_id, plan, account)
                 self._require_execution_quantity_rule(plan, account)

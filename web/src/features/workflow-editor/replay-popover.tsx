@@ -103,6 +103,9 @@ export function extractReferencedUnitIds(graph: Graph): string[] {
       addIds(cfg.unit_ids);
     } else if (cfg.kind === "cancel") {
       if (cfg.unit_scope === "fixed") addIds(cfg.unit_ids);
+    } else if (cfg.kind === "position_limit") {
+      if (cfg.unit_scope === "fixed") addIds(cfg.unit_ids);
+      collectValueSpecUnitIds(cfg.value, out);
     } else if (cfg.kind === "trade") {
       if (cfg.unit_scope === "fixed") addIds(cfg.unit_ids);
       collectValueSpecUnitIds(cfg.rule.pricing.value, out);

@@ -10,6 +10,7 @@ from typing import Any, Literal
 
 from tradedag_sdk.types import BEIJING, Clock, PositionKey, Problem, Rejected, Side
 
+from tradedag.advice import AdviceResult, AdviceRouter, AdviceService
 from tradedag.formula.models import Formulas, FormulaSnapshot, PositionContext
 from tradedag.kernel import ReadTx, UnitOfWork, WriteTx
 from tradedag.market import MarketData, MarketRouter
@@ -49,6 +50,9 @@ from ..models import (
     EntryEvent,
     NodeResult,
     OrderScope,
+    PositionLimitActionRecord,
+    PositionLimitDuration,
+    PositionLimitOperation,
     PositionsNode,
     ResultStatus,
     RouteNode,
@@ -79,9 +83,30 @@ class PinnedServiceView:
         return getattr(self._target, name)
 
 
-def pin_providers(sources: Any, market: Any) -> tuple[Any, Any, Callable[[], None]]:
+def _preview_effective_position_limit(
+    unit: Unit,
+    *,
+    target_pct: Decimal,
+    duration: PositionLimitDuration,
+    operation: PositionLimitOperation,
+    trading_date: date,
+) -> tuple[Decimal, Decimal]:
+    prev = unit.effective_position_limit_pct(trading_date)
+    if duration == "today":
+        applied = target_pct if operation == "set" else min(prev, target_pct)
+        return prev, applied
+    if operation == "set":
+        return prev, target_pct
+    has_daily_for_date = unit.daily_position_limit_pct is not None and unit.daily_limit_date == trading_date
+    if has_daily_for_date:
+        assert unit.daily_position_limit_pct is not None
+        return prev, min(unit.daily_position_limit_pct, target_pct)
+    return prev, min(unit.config.base_position_limit_pct, target_pct)
+
+
+def pin_providers(sources: Any, market: Any, advice: Any = None) -> tuple[Any, Any, Any, Callable[[], None]]:
     """
-    若来源或行情对象为路由器实例，固定当前代次实例并返回幂等释放回调。
+    若来源、行情或仓位建议对象为路由器实例，固定当前代次实例并返回幂等释放回调。
     """
     with sources.switch_lock if isinstance(sources, SourcesRouter) else nullcontext():
         sources_lease = sources.pin() if isinstance(sources, SourcesRouter) else None
@@ -92,7 +117,16 @@ def pin_providers(sources: Any, market: Any) -> tuple[Any, Any, Callable[[], Non
             if sources_lease is not None:
                 sources_lease.release()
             raise
+        try:
+            advice_lease = advice.pin() if isinstance(advice, AdviceRouter) else None
+        except BaseException:
+            if market_lease is not None:
+                market_lease.release()
+            if sources_lease is not None:
+                sources_lease.release()
+            raise
     pinned_market = market_lease.value if market_lease is not None else market
+    pinned_advice = advice_lease.value if advice_lease is not None else advice
     released = False
     lock = Lock()
 
@@ -102,12 +136,14 @@ def pin_providers(sources: Any, market: Any) -> tuple[Any, Any, Callable[[], Non
             if released:
                 return
             released = True
+        if advice_lease is not None:
+            advice_lease.release()
         if market_lease is not None:
             market_lease.release()
         if sources_lease is not None:
             sources_lease.release()
 
-    return pinned_sources, pinned_market, release
+    return pinned_sources, pinned_market, pinned_advice, release
 
 
 class LiveRoundEnv:
@@ -141,11 +177,13 @@ class LiveRoundEnv:
             None,
         ],
         cancel_order_fn: Callable[[str, str], Order] | None = None,
+        advice: AdviceService | AdviceRouter | None = None,
     ) -> None:
         self._uow = uow
         self._store = store
         self.sources = sources
         self.market = market
+        self.advice = advice
         self.formulas = formulas
         self._ledger = ledger
         self._execution = execution
@@ -261,6 +299,14 @@ class LiveRoundEnv:
         从已固定的选股来源服务读取指定策略在交易日的候选股票集。
         """
         return self.sources.candidates(plugin_id, strategy_id, day, deadline)
+
+    def read_position_advice(self, day: date, deadline: datetime) -> AdviceResult:
+        """
+        从已固定的仓位建议服务读取指定交易日的正式外部建议仓位。
+        """
+        if self.advice is None:
+            raise Rejected(Problem("missing_input", "未选用仓位建议插件"))
+        return self.advice.read(day, deadline)
 
     def read_watchlist_members(self, watchlist_id: str, *, now: datetime) -> tuple[WatchlistMember, ...]:
         """
@@ -382,6 +428,70 @@ class LiveRoundEnv:
             return "rejected", "终端拒绝撤单"
         return "unknown", "撤单结果未知，继续核对"
 
+    def apply_position_limit(
+        self,
+        node_id: str,
+        unit_id: str,
+        *,
+        target_pct: Decimal,
+        duration: PositionLimitDuration,
+        operation: PositionLimitOperation,
+        trading_date: date,
+        now: datetime,
+    ) -> PositionLimitActionRecord:
+        """
+        按触发入口对应目标单元环境的交易许可落盘或预览总仓位上限调整，无需人工确认。
+        """
+        with self._uow.write() as tx:
+            if self.stop.is_set() or not self._store.is_run_active(tx, self.run.run_id):
+                raise RoundInterrupted
+            perms = self._require_planning(tx, self.run.workflow_id, self.run.run_id, now)
+            found = self._ledger.units(tx, (unit_id,))
+            if not found:
+                raise Rejected(Problem("not_found", f"交易单元 {unit_id} 不存在", node_id=node_id))
+            unit = found[0]
+            if unit.archived:
+                raise Rejected(Problem("blocked", "已归档交易单元不可修改总仓位上限", node_id=node_id))
+            if not perms.allows(unit.environment):
+                env_name = "实盘" if unit.environment == "live" else "模拟"
+                prev, applied = _preview_effective_position_limit(
+                    unit,
+                    target_pct=target_pct,
+                    duration=duration,
+                    operation=operation,
+                    trading_date=trading_date,
+                )
+                return PositionLimitActionRecord(
+                    unit_id=unit.unit_id,
+                    environment=unit.environment,
+                    duration=duration,
+                    operation=operation,
+                    previous_effective_pct=prev,
+                    target_pct=target_pct,
+                    applied_effective_pct=applied,
+                    outcome="preview",
+                    reason=f"未获{env_name}交易许可，仅供预览",
+                )
+            prev, applied, changed = self._ledger.apply_position_limit_action_in_tx(
+                tx,
+                unit_id,
+                target_pct=target_pct,
+                duration=duration,
+                operation=operation,
+                trading_date=trading_date,
+            )
+            return PositionLimitActionRecord(
+                unit_id=unit.unit_id,
+                environment=unit.environment,
+                duration=duration,
+                operation=operation,
+                previous_effective_pct=prev,
+                target_pct=target_pct,
+                applied_effective_pct=applied,
+                outcome="applied" if changed else "unchanged",
+                reason=None,
+            )
+
     def classify_rejected(self, step: Step, exc: Rejected) -> ResultStatus:
         """
         将节点执行期间捕获的业务拒绝映射为实盘节点终态。
@@ -405,7 +515,7 @@ class LiveRoundEnv:
         self,
         step: Step,
         state: NodeResult,
-        outcome: SourceResult,
+        outcome: SourceResult | AdviceResult,
         wait_until: datetime,
         wait_reason: str,
     ) -> tuple[NodeResult, bool]:

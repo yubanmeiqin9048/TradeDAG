@@ -180,6 +180,8 @@ const LOCKED_REVISION: Revision = {
             value: { kind: "constant", value: 1000, unit: "shares" },
             direction: "both",
             min_delta_unit: "amount",
+            scale_with_position_limit: true,
+            reserve_for_remaining_quota: false,
           },
           rule: {
             priority: 0,
@@ -257,6 +259,7 @@ function makePromotedSummary(overrides?: Partial<BacktestReportSummary>): Backte
         max_single_position_pct: "0.5",
         initial_capital: "200000.00",
         fee_rule: DEFAULT_FEE,
+        base_position_limit_pct: "1",
       },
     ],
     start_date: "2026-11-18",
@@ -489,7 +492,7 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
       items: [
         {
           unit_id: "u-1",
-          config: { name: "主攻模拟单元", max_holdings: 5, max_single_position_pct: "0.5" },
+          config: { name: "主攻模拟单元", max_holdings: 5, max_single_position_pct: "0.5", base_position_limit_pct: "1" },
           environment: "simulated",
           archived: false,
           cash: "200000.00",
@@ -925,6 +928,7 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
           deadline_reason: null,
           watchlist_diff: null,
           set_stats: [],
+          position_limit_actions: [],
         },
         {
           result_id: "res-route",
@@ -966,6 +970,7 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
           deadline_reason: null,
           watchlist_diff: null,
           set_stats: [],
+          position_limit_actions: [],
         },
         {
           result_id: "res-trade",
@@ -984,6 +989,7 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
           deadline_reason: null,
           watchlist_diff: null,
           set_stats: [],
+          position_limit_actions: [],
         },
       ],
       plans: [
@@ -1450,6 +1456,7 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
           deadline_reason: null,
           watchlist_diff: null,
           set_stats: [],
+          position_limit_actions: [],
         },
         {
           result_id: "res-idle-route",
@@ -1491,6 +1498,7 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
           deadline_reason: null,
           watchlist_diff: null,
           set_stats: [],
+          position_limit_actions: [],
         },
       ],
       plans: [],
@@ -2081,6 +2089,7 @@ describe("画布回放与历史回测中心双向联动及多报告对比", () =
           deadline_reason: null,
           watchlist_diff: null,
           set_stats: [],
+          position_limit_actions: [],
         },
       ],
       plans: [],

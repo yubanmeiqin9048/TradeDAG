@@ -62,13 +62,21 @@ class FillSettlement:
 
 def validate_unit_config(config: UnitConfig) -> None:
     """
-    校验交易单元名称、持股名额与单股最大仓位上限约束。
+    校验交易单元名称、持股名额、单股最大仓位上限与持久基准总仓位上限约束。
     """
     if not config.name.strip() or config.max_holdings < 1:
         raise Rejected(Problem("invalid", "单元名称或持股名额无效"))
     pct = config.max_single_position_pct
     if pct is not None and (not pct.is_finite() or pct <= ZERO or pct > Decimal(1)):
         raise Rejected(Problem("invalid", "单股最大仓位上限须在 0 到 100% 之间（不含 0%）"))
+    base_pct = config.base_position_limit_pct
+    if not base_pct.is_finite() or base_pct < ZERO or base_pct > Decimal(1):
+        raise Rejected(Problem("invalid", "单元基准总仓位上限须在 0% 到 100% 之间"))
+
+
+def _validate_position_limit_pct(pct: Decimal) -> None:
+    if not pct.is_finite() or pct < ZERO or pct > Decimal(1):
+        raise Rejected(Problem("invalid", "单元总仓位上限须在 0% 到 100% 之间"))
 
 
 def compute_positions(
@@ -369,6 +377,8 @@ class _UnitEntry:
     fee_rule: FeeRule | None
     archived: bool = False
     blockers: tuple[UnitBlocker, ...] = ()
+    daily_position_limit_pct: Decimal | None = None
+    daily_limit_date: date | None = None
     lots: list[Lot] = field(default_factory=list)
     reservations: dict[str, Reservation] = field(default_factory=dict)
     reservation_plans: dict[str, Plan] = field(default_factory=dict)
@@ -503,6 +513,13 @@ class LedgerState:
             if res.status == "active" and res.cash > ZERO:
                 occupied.add(res.position.security)
                 reserved_cash += res.cash
+        today = self._clock.now().astimezone(BEIJING).date()
+        if entry.daily_limit_date is not None and entry.daily_limit_date < today:
+            daily_pct: Decimal | None = None
+            daily_date: date | None = None
+        else:
+            daily_pct = entry.daily_position_limit_pct
+            daily_date = entry.daily_limit_date
         return Unit(
             unit_id=entry.unit_id,
             config=entry.config,
@@ -515,6 +532,8 @@ class LedgerState:
             fee_rule=entry.fee_rule,
             cycle_id=entry.cycle_id,
             submission_paused=entry.submission_paused,
+            daily_position_limit_pct=daily_pct,
+            daily_limit_date=daily_date,
         )
 
     def get_unit(self, unit_id: str) -> Unit:
@@ -554,6 +573,89 @@ class LedgerState:
             raise Rejected(Problem("blocked", "单元已归档或名额小于已有占用"))
         entry.config = config
         return self._project_unit(entry)
+
+    def set_daily_position_limit(
+        self,
+        unit_id: str,
+        position_limit_pct: Decimal,
+        *,
+        effective_date: date,
+    ) -> Unit:
+        """
+        设置单元在指定北京交易日生效的单日临时总仓位比例上限。
+        """
+        _validate_position_limit_pct(position_limit_pct)
+        entry = self._require_entry(unit_id)
+        if entry.archived:
+            raise Rejected(Problem("blocked", "已归档交易单元不可修改总仓位上限"))
+        entry.daily_position_limit_pct = position_limit_pct
+        entry.daily_limit_date = effective_date
+        return self._project_unit(entry)
+
+    def clear_daily_position_limit(self, unit_id: str) -> Unit:
+        """
+        清除单元的单交易日临时总仓位覆盖，恢复为持久基准总仓位上限。
+        """
+        entry = self._require_entry(unit_id)
+        if entry.archived:
+            raise Rejected(Problem("blocked", "已归档交易单元不可修改总仓位上限"))
+        entry.daily_position_limit_pct = None
+        entry.daily_limit_date = None
+        return self._project_unit(entry)
+
+    def apply_position_limit_action(
+        self,
+        unit_id: str,
+        *,
+        target_pct: Decimal,
+        duration: Literal["today", "persistent"],
+        operation: Literal["set", "lower_only"],
+        trading_date: date,
+    ) -> tuple[Decimal, Decimal, bool]:
+        """
+        按目标比例、生效范围与更新模式调整单元总仓位上限，返回 (原生效比例, 新生效比例, 是否产生变更)。
+        """
+        _validate_position_limit_pct(target_pct)
+        entry = self._require_entry(unit_id)
+        if entry.archived:
+            raise Rejected(Problem("blocked", "已归档交易单元不可修改总仓位上限"))
+        unit = self._project_unit(entry)
+        prev = unit.effective_position_limit_pct(trading_date)
+        has_daily_for_date = unit.daily_position_limit_pct is not None and unit.daily_limit_date == trading_date
+        if duration == "today":
+            new_daily = target_pct if operation == "set" else min(prev, target_pct)
+            if operation == "lower_only" and new_daily >= prev and not has_daily_for_date:
+                return prev, prev, False
+            changed = unit.daily_position_limit_pct != new_daily or unit.daily_limit_date != trading_date
+            if changed:
+                entry.daily_position_limit_pct = new_daily
+                entry.daily_limit_date = trading_date
+            return prev, new_daily, changed
+        old_base = unit.config.base_position_limit_pct
+        if operation == "set":
+            changed = (
+                target_pct != old_base or unit.daily_position_limit_pct is not None or unit.daily_limit_date is not None
+            )
+            entry.config = replace(entry.config, base_position_limit_pct=target_pct)
+            entry.daily_position_limit_pct = None
+            entry.daily_limit_date = None
+            return prev, target_pct, changed
+        new_base = min(old_base, target_pct)
+        base_changed = new_base != old_base
+        if base_changed:
+            entry.config = replace(entry.config, base_position_limit_pct=new_base)
+        daily_changed = False
+        if has_daily_for_date:
+            assert unit.daily_position_limit_pct is not None
+            new_daily = min(unit.daily_position_limit_pct, target_pct)
+            daily_changed = new_daily != unit.daily_position_limit_pct
+            if daily_changed:
+                entry.daily_position_limit_pct = new_daily
+                entry.daily_limit_date = trading_date
+            new_effective = new_daily
+        else:
+            new_effective = new_base
+        return prev, new_effective, base_changed or daily_changed
 
     def set_unit_fee(self, unit_id: str, rule: FeeRule) -> Unit:
         """
@@ -767,6 +869,8 @@ class LedgerState:
             old_cycle.closing_cash = entry.cash
         entry.lots.clear()
         entry.cash = initial_cash
+        entry.daily_position_limit_pct = None
+        entry.daily_limit_date = None
         entry.cycles.append(
             _CycleRecord(
                 cycle_id=next_cycle_id or uuid4().hex,

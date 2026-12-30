@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from tradedag_sdk.types import Clock, Problem, Rejected, Subject
 
+from tradedag.advice import AdviceRouter, AdviceService
 from tradedag.backtest.models import (
     BacktestApproximations,
     BacktestMatchingConfig,
@@ -82,6 +83,7 @@ class CanvasReplayManager:
         market_history_cache: HistoricalMarketCache | None,
         clock: Clock,
         calendar: XshgCalendar | None = None,
+        advice: AdviceService | AdviceRouter | None = None,
         max_sessions: int = _DEFAULT_MAX_REPLAY_SESSIONS,
         ttl_seconds: float | None = _DEFAULT_REPLAY_TTL_SECONDS,
         matcher_factory: Callable[[BacktestMatchingConfig], HistoricalTickMatcher | None] | None = None,
@@ -92,6 +94,7 @@ class CanvasReplayManager:
         self._formulas = formulas
         self._ledger = ledger
         self._sources = sources
+        self._advice = advice
         self._market_cache = market_history_cache
         self._clock = clock
         self._calendar = calendar if calendar is not None else XshgCalendar()
@@ -198,7 +201,9 @@ class CanvasReplayManager:
 
         release_pins = None
         try:
-            pinned_sources, pinned_market, release_pins = pin_providers(self._sources, market_cache.market)
+            pinned_sources, pinned_market, pinned_advice, release_pins = pin_providers(
+                self._sources, market_cache.market, self._advice
+            )
             if cancel_event.is_set():
                 raise Rejected(Problem("blocked", "画布回放已由用户取消", workflow_id=workflow_id))
             sources_backend: PointInTimeSourceBackend = SourcesBackendAdapter(pinned_sources)
@@ -236,6 +241,7 @@ class CanvasReplayManager:
                 matcher=matcher,
                 pre_open_hook=self._pre_open_hook,
                 should_stop=cancel_event.is_set,
+                advice=pinned_advice,
             )
             try:
                 artifact = runner.run()

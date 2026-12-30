@@ -104,6 +104,8 @@ const GRAPH: Revision["graph"] = {
           value: { kind: "constant", value: 100, unit: "number" },
           direction: "both",
           min_delta_unit: "amount",
+          scale_with_position_limit: true,
+          reserve_for_remaining_quota: false,
         },
         rule: {
           priority: 10,
@@ -138,7 +140,7 @@ const CATALOG = {
   units: [
     {
       unit_id: "u-sim",
-      config: { name: "模拟单元甲", max_holdings: 10, max_single_position_pct: null },
+      config: { name: "模拟单元甲", max_holdings: 10, max_single_position_pct: null, base_position_limit_pct: "1" },
       environment: "simulated" as const,
       archived: false,
       cash: "100000",
@@ -448,6 +450,7 @@ it("工作流运行追溯对场内 ETF 入池价、计划限价与在途委托�
     ports: [{ result_id: "res-buy-etf", run_id: BASE_RUN.run_id, node_id: "buy", port_id: "out", status: "succeeded", total: 2, skipped_total: 0, input_total: 2, hit_ratio: null }],
     watchlist_diff: null,
     set_stats: [],
+    position_limit_actions: [],
   };
   const etfPlan: Plan = {
     plan_id: "plan-etf-run",
@@ -687,4 +690,108 @@ it("工作流运行追溯对场内 ETF 入池价、计划限价与在途委托�
   const panel = await screen.findByTestId("stock-trace-panel");
   expect(await within(panel).findByText(/入池价 1\.220/)).toBeInTheDocument();
   expect(within(panel).getByText(/@ 1\.230/)).toBeInTheDocument();
+});
+
+it("运行详情与节点抽屉展示 position_limit 节点的仓位上限调整记录", async () => {
+  const posLimitGraph: Revision["graph"] = {
+    nodes: [
+      {
+        node_id: "n-trig",
+        x: 0,
+        y: 0,
+        enabled: true,
+        name: "",
+        config: {
+          kind: "trigger",
+          name: "开盘风控",
+          schedule: { mode: "daily", times: ["09:25:00"] },
+          run_seconds: 300,
+          result_seconds: 60,
+          plan_seconds: 60,
+        },
+      },
+      {
+        node_id: "n-limit",
+        x: 280,
+        y: 0,
+        enabled: true,
+        name: "风控降仓",
+        config: {
+          kind: "position_limit",
+          unit_scope: "fixed",
+          unit_ids: ["u-sim"],
+          duration: "today",
+          operation: "lower_only",
+          value: { kind: "field", namespace: "advice", field: "position_pct", unit_scope: "current" },
+        },
+      },
+    ],
+    edges: [
+      {
+        edge_id: "e1",
+        kind: "start",
+        source_node_id: "n-trig",
+        source_port_id: "start",
+        target_node_id: "n-limit",
+        target_port_id: "start",
+      },
+    ],
+    annotations: [],
+  };
+
+  vi.spyOn(api, "runResults").mockResolvedValue({
+    items: [
+      {
+        result_id: "res-limit",
+        run_id: BASE_RUN.run_id,
+        node_id: "n-limit",
+        status: "succeeded",
+        total: 1,
+        skipped_total: 0,
+        input_total: 0,
+        deadline: BASE_RUN.deadline,
+        inputs: [],
+        snapshot_ids: [],
+        set_stats: [],
+        problem: null,
+        submission_problem: null,
+        ports: [],
+        position_limit_actions: [
+          {
+            unit_id: "u-sim",
+            environment: "simulated",
+            duration: "today",
+            operation: "lower_only",
+            previous_effective_pct: "1",
+            target_pct: "0.4",
+            applied_effective_pct: "0.4",
+            outcome: "applied",
+            reason: null,
+          },
+        ],
+      },
+    ],
+    total: 1,
+    refreshed_at: NOW,
+  });
+  vi.spyOn(api, "portMembers").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+
+  render(
+    <TooltipProvider>
+      <RunDetail
+        run={{ ...BASE_RUN, entry_id: "n-trig", node_ids: ["n-limit"] }}
+        graph={posLimitGraph}
+        kindName={(k) => (k === "position_limit" ? "设置单元仓位" : k)}
+        catalog={CATALOG}
+      />
+    </TooltipProvider>,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "节点总览" }));
+  const drawer = within(await screen.findByRole("dialog"));
+  const actionsBlock = await drawer.findByTestId("position-limit-actions");
+  expect(within(actionsBlock).getByText("模拟单元甲")).toBeInTheDocument();
+  expect(within(actionsBlock).getByText("仅当日 · 仅下调")).toBeInTheDocument();
+  expect(within(actionsBlock).getByText("40%")).toBeInTheDocument();
+  expect(within(actionsBlock).getByText("已生效")).toBeInTheDocument();
 });

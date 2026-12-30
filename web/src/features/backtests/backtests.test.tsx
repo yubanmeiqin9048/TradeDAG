@@ -158,6 +158,7 @@ function makeReportSummary(overrides?: Partial<BacktestReportSummary>): Backtest
         max_single_position_pct: "0.3",
         initial_capital: "500000.00",
         fee_rule: DEFAULT_FEE,
+        base_position_limit_pct: "1",
       },
       {
         unit_id: "u-sim",
@@ -167,6 +168,7 @@ function makeReportSummary(overrides?: Partial<BacktestReportSummary>): Backtest
         max_single_position_pct: null,
         initial_capital: "1000000.00",
         fee_rule: DEFAULT_FEE,
+        base_position_limit_pct: "1",
       },
     ],
     start_date: "2026-09-01",
@@ -263,6 +265,7 @@ it("新建多工作流多回测单元表单支持前置触发校验、逐单元�
         max_single_position_pct: "0.3",
         initial_capital: "200000.00",
         fee_rule: DEFAULT_FEE,
+        base_position_limit_pct: "1",
       },
       {
         unit_id: "u-sim",
@@ -272,6 +275,7 @@ it("新建多工作流多回测单元表单支持前置触发校验、逐单元�
         max_single_position_pct: null,
         initial_capital: "1000000.00",
         fee_rule: DEFAULT_FEE,
+        base_position_limit_pct: "1",
       },
     ],
     manual_entries: [
@@ -332,6 +336,9 @@ it("新建多工作流多回测单元表单支持前置触发校验、逐单元�
 
   const liveCapInput = screen.getByLabelText("初始资金 主攻实盘单元");
   fireEvent.change(liveCapInput, { target: { value: "500000" } });
+  const livePosLimitInput = screen.getByLabelText("起始总仓位上限 主攻实盘单元");
+  expect(livePosLimitInput).toHaveValue("100");
+  fireEvent.change(livePosLimitInput, { target: { value: "75" } });
 
   await user.click(screen.getByRole("switch", { name: "覆写费率 主攻实盘单元" }));
   const stockCommInput = screen.getByLabelText("普通股佣金费率 主攻实盘单元");
@@ -382,6 +389,7 @@ it("新建多工作流多回测单元表单支持前置触发校验、逐单元�
       unit_overrides: {
         "u-live": {
           initial_capital: "500000",
+          base_position_limit_pct: "0.75",
           fee_rule: {
             commission_rate: "0.00015",
             minimum_commission: "3",
@@ -781,6 +789,7 @@ function makeReportDetailFixture(benchmarkOverride?: "SZ399006"): BacktestReport
       max_single_position_pct: "0.3",
       initial_capital: "500000.00",
       fee_rule: DEFAULT_FEE,
+      base_position_limit_pct: "1",
     },
     holdings: [],
     unsettled_holdings: [],

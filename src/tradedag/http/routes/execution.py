@@ -5,14 +5,13 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Protocol
+from typing import Annotated, Literal, Protocol
 
 from fastapi import APIRouter, Depends, Query, Request
 
 from tradedag.http.core import Key
 from tradedag.kernel.types import Page, SortOrder
 from tradedag.trading.account.service import AccountService
-from tradedag.trading.execution._sql import FillSortKey
 from tradedag.trading.execution.service import WorkbenchExecution
 from tradedag.trading.ledger.service import WorkbenchLedger
 from tradedag.trading.models import (
@@ -33,6 +32,7 @@ from tradedag.trading.models import (
 )
 
 type Offset = Annotated[int, Query(ge=0)]
+type FillSortKey = Literal["time", "price", "shares", "amount"]
 type Limit = Annotated[int, Query(ge=1)]
 
 

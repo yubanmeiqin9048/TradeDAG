@@ -43,6 +43,8 @@ from .environments import (
     pin_providers,
 )
 from .fields import (
+    ADVICE_FIELD_SPECS,
+    ADVICE_FIELDS_BY_NAME,
     BUILTIN_EXPRESSION_FIELD_MAP,
     DEFAULT_EXPRESSION_INPUT_SPEC,
     EVENT_FIELD_SPECS,
@@ -193,6 +195,11 @@ from .models import (
     PortDescriptor,
     PortDirection,
     PortResult,
+    PositionLimitActionRecord,
+    PositionLimitDuration,
+    PositionLimitNode,
+    PositionLimitOperation,
+    PositionLimitOutcome,
     PositionsNode,
     Pricing,
     PricingMode,
@@ -260,6 +267,7 @@ from .models import (
     trade_rules_catalog,
 )
 from .nodes import (
+    AdvicePending,
     BatchEvaluator,
     ComputeCalculation,
     Evidence,
@@ -277,6 +285,8 @@ from .nodes import (
     calculate_sort,
     calculate_trade_pricing,
     collapse_by_security,
+    evaluate_cancel_node,
+    evaluate_position_limit_node,
     evaluate_trade_sizing,
     identity,
     trade_member_units,
@@ -292,6 +302,8 @@ from .service import (
 from .trial import BatchTrialOutcome, TrialItemResult, run_batch_trial
 
 __all__ = [
+    "ADVICE_FIELDS_BY_NAME",
+    "ADVICE_FIELD_SPECS",
     "BOOK_PRICING_MODES",
     "BUILTIN_EXPRESSION_FIELD_MAP",
     "BUY_SIZING_MODES",
@@ -329,6 +341,7 @@ __all__ = [
     "WATCHLIST_FIELDS_BY_NAME",
     "WATCHLIST_FIELD_SPECS",
     "WORKFLOWS_SCHEMA",
+    "AdvicePending",
     "AnnotationColor",
     "AnnotationKind",
     "AvailableFieldInfo",
@@ -429,6 +442,11 @@ __all__ = [
     "PortDescriptor",
     "PortDirection",
     "PortResult",
+    "PositionLimitActionRecord",
+    "PositionLimitDuration",
+    "PositionLimitNode",
+    "PositionLimitOperation",
+    "PositionLimitOutcome",
     "PositionsNode",
     "Pricing",
     "PricingMode",
@@ -531,8 +549,10 @@ __all__ = [
     "dump",
     "entry_scopes",
     "entry_steps",
+    "evaluate_cancel_node",
     "evaluate_computed_field",
     "evaluate_field_ref",
+    "evaluate_position_limit_node",
     "evaluate_trade_sizing",
     "evaluate_watchlist_field",
     "execute_dry_run",

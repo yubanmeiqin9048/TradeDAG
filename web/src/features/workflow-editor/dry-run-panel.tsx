@@ -12,6 +12,7 @@ import {
   type Watchlist,
 } from "@/shared/api/resources";
 import { EnvironmentPill } from "@/shared/components/environment-pill";
+import { PositionLimitActionsList } from "@/shared/components/position-limit-actions";
 import { Badge } from "@/shared/ui/badge";
 import { Banner } from "@/shared/ui/banner";
 import { Button } from "@/shared/ui/button";
@@ -495,6 +496,9 @@ export function DryRunResultDrawer({
     ? graph.nodes.find((n) => n.node_id === report.target_node_id)
     : undefined;
   const activeNode = activeNodeId ? graph.nodes.find((n) => n.node_id === activeNodeId) : undefined;
+  const activeNodeResult = activeNodeId
+    ? report.node_results.find((r) => r.node_id === activeNodeId)
+    : undefined;
   const activePorts = activeNodeId ? (report.port_members ?? {})[activeNodeId] ?? [] : [];
 
   return (
@@ -637,6 +641,13 @@ export function DryRunResultDrawer({
               )}
             </div>
             <div className="space-y-2">
+              {(activeNodeResult?.position_limit_actions?.length ?? 0) > 0 && (
+                <PositionLimitActionsList
+                  title="单元总仓位上限预览"
+                  actions={activeNodeResult!.position_limit_actions}
+                  unitNameOf={(uid) => unitNameById.get(uid) ?? uid}
+                />
+              )}
               {activePorts.map((pm) => {
                 const portDesc = activeNode && pm.port_id ? findPort(activeNode.config, pm.port_id) : undefined;
                 const portTitle = portDesc?.label ?? (pm.port_id || "结果");

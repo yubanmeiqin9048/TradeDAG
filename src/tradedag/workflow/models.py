@@ -75,6 +75,9 @@ type UnitScope = Literal["current", "fixed"]
 type ConfirmationMode = Literal["immediate", "consecutive_count", "duration_seconds"]
 type PassMode = Literal["every_match", "first_match", "rising_edge"]
 type CancelUnitScope = Literal["inherit", "fixed"]
+type PositionLimitDuration = Literal["today", "persistent"]
+type PositionLimitOperation = Literal["set", "lower_only"]
+type PositionLimitOutcome = Literal["applied", "unchanged", "preview"]
 type AnnotationKind = Literal["group", "note"]
 type AnnotationColor = Literal["neutral", "indigo", "amber", "red", "sky", "emerald"]
 type RouteDiagnosticKind = Literal["duplicate", "contradiction", "shadowed"]
@@ -578,6 +581,40 @@ class CancelNode:
     ] = "current_workflow"
 
 
+_DEFAULT_POSITION_LIMIT_VALUE = ConstantValue(0.5, "percent")
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class PositionLimitNode:
+    """
+    调整指定交易单元总仓位比例上限的动作节点；支持从触发入口启动或由上游股票集合触发（互斥），
+    优先于同轮交易节点求值与批次收拢结算。
+    """
+
+    kind: Annotated[Literal["position_limit"], Field(description="设置单元仓位节点类型标记")] = "position_limit"
+    unit_scope: Annotated[
+        TradeUnitScope,
+        Field(description="目标交易单元范围：fixed（指定单元，默认）或 inherit（沿用触发集合归属）"),
+    ] = "fixed"
+    unit_ids: Annotated[
+        tuple[str, ...],
+        Field(description="unit_scope 为 fixed 时待调整总仓位上限的交易单元标识列表"),
+    ] = ()
+    duration: Annotated[
+        PositionLimitDuration,
+        Field(description="生效范围：today（仅当日临时覆盖，默认）或 persistent（更新持久基准上限）"),
+    ] = "today"
+    operation: Annotated[
+        PositionLimitOperation,
+        Field(description="更新方式：set（直接设为目标比例，默认）或 lower_only（仅当目标更低时下调）"),
+    ] = "set"
+    value: Annotated[
+        ValueSpec,
+        Field(description="目标总仓位比例来源（比例口径 0..1，默认 0.5）"),
+    ] = _DEFAULT_POSITION_LIMIT_VALUE
+
+
 type NodeConfig = (
     TriggerNode
     | SourceNode
@@ -593,6 +630,7 @@ type NodeConfig = (
     | WatchlistWriteNode
     | TradeNode
     | CancelNode
+    | PositionLimitNode
 )
 
 
@@ -668,6 +706,11 @@ def node_ports(config: NodeConfig) -> tuple[PortDescriptor, ...]:
         return (
             PortDescriptor("in", "in", "data", "输入", _STOCKS_DATA_TYPES, min_edges=1, max_edges=1),
             PortDescriptor("out", "out", "data", "输出", _STOCKS_DATA_TYPES, min_edges=0, max_edges=None),
+        )
+    if isinstance(config, PositionLimitNode):
+        return (
+            PortDescriptor("start", "in", "start", "启动", (), min_edges=0, max_edges=None),
+            PortDescriptor("in", "in", "data", "触发集合", _STOCKS_DATA_TYPES, min_edges=0, max_edges=1),
         )
     return (PortDescriptor("in", "in", "data", "股票输入", _STOCKS_DATA_TYPES, min_edges=1, max_edges=1),)
 
@@ -994,6 +1037,27 @@ class PortResult:
     ] = None
 
 
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
+class PositionLimitActionRecord:
+    """
+    设置单元仓位节点针对单个交易单元产生的总仓位上限调整或预览记录。
+    """
+
+    unit_id: Annotated[str, Field(description="目标交易单元标识")]
+    environment: Annotated[TradingEnvironment, Field(description="目标交易单元所属交易环境")]
+    duration: Annotated[PositionLimitDuration, Field(description="生效范围：today 或 persistent")]
+    operation: Annotated[PositionLimitOperation, Field(description="更新方式：set 或 lower_only")]
+    previous_effective_pct: Annotated[Decimal, Field(description="执行前当日生效的总仓位比例上限")]
+    target_pct: Annotated[Decimal, Field(description="本次求值得到的目标总仓位比例")]
+    applied_effective_pct: Annotated[Decimal, Field(description="执行后生效的总仓位比例上限")]
+    outcome: Annotated[
+        PositionLimitOutcome,
+        Field(description="执行结果：applied 已生效、unchanged 无变化、preview 仅预览"),
+    ]
+    reason: Annotated[str | None, Field(description="仅预览或未变更的原因说明")] = None
+
+
 @dataclass(frozen=True)
 class NodeResult:
     """
@@ -1032,6 +1096,10 @@ class NodeResult:
     set_stats: Annotated[
         tuple[SetStatSummary, ...],
         Field(description="本节点求值产生的集合统计汇总（含有效样本数、缺失数与分母）"),
+    ] = ()
+    position_limit_actions: Annotated[
+        tuple[PositionLimitActionRecord, ...],
+        Field(description="设置单元仓位节点产生的单元上限调整或预览记录"),
     ] = ()
 
 
@@ -1741,6 +1809,11 @@ __all__ = [
     "PortDescriptor",
     "PortDirection",
     "PortResult",
+    "PositionLimitActionRecord",
+    "PositionLimitDuration",
+    "PositionLimitNode",
+    "PositionLimitOperation",
+    "PositionLimitOutcome",
     "PositionsNode",
     "Pricing",
     "PricingMode",

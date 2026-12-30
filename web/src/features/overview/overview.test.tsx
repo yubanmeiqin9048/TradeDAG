@@ -884,6 +884,7 @@ it("点击顶部脉搏胶囊可直达对应业务页并显示返回总览条，�
       name: "实盘主仓",
       max_holdings: 3,
       max_single_position_pct: null,
+      base_position_limit_pct: "1",
     },
     cash: "54995.00",
     reserved_cash: "0.00",
