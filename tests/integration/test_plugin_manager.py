@@ -115,6 +115,7 @@ def _install_pkg(
     requires_python: str = ">=3.14",
     capabilities: str = "alpha = 1",
     dependencies: str = "",
+    repository_url: str | None = None,
 ) -> Path:
     plugin_dir = root / directory_name
     pid = directory_name if plugin_id is None else plugin_id
@@ -129,6 +130,8 @@ def _install_pkg(
     ]
     if dependencies:
         lines.append(f"dependencies = {dependencies}")
+    if repository_url:
+        lines.extend(["", "[project.urls]", f'Repository = "{repository_url}"'])
     lines.extend(
         [
             "",
@@ -1250,5 +1253,79 @@ def test_repairing_boolean_from_corrupt_int_activates_immediately(
         repaired = manager.record("bool_cfg")
         assert repaired is not None and repaired.state == "available"
         assert manager.single_capability("alpha") is not None
+    finally:
+        manager.close()
+
+
+def test_check_git_updates_logs_rejected_as_warning_and_unexpected_as_error(tmp_path: Path) -> None:
+    from tradedag_sdk._logger import capture_logs
+
+    from tradedag.plugin_host.sources import GitRunner
+
+    backend = IsolatedPackageBackend(tmp_path / "env")
+    _install_pkg(
+        backend,
+        tmp_path / "src",
+        "git_check_demo",
+        """from tradedag_sdk import ConfigField, ConfigValue, Plugin
+
+
+class Plugin(Plugin):
+    @classmethod
+    def config_fields(cls) -> tuple[ConfigField, ...]:
+        return ()
+
+    @classmethod
+    def validate_config(cls, config: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+        return dict(config)
+
+    def start(self) -> None:
+        return None
+
+    def capability(self, capability_id: str) -> object | None:
+        return None
+
+    def close(self) -> None:
+        return None
+""",
+        name="更新检查插件",
+        repository_url="https://example.invalid/git_check_demo.git",
+    )
+
+    class _FailingGitRunner(GitRunner):
+        def __init__(self, exc: BaseException) -> None:
+            self.exc = exc
+
+        def clone(self, repo_url: str, ref: str, destination: Path) -> str:
+            raise AssertionError("not called")
+
+        def ls_remote_tags(self, repo_url: str) -> tuple[tuple[str, str], ...]:
+            raise self.exc
+
+    runner = _FailingGitRunner(Rejected(Problem("timeout", "访问 Git 仓库超时")))
+    manager = PluginManager(
+        _MemorySettings(),
+        SystemClock(),
+        capabilities=_registry(),
+        state_root=tmp_path / "state",
+        package_backend=backend,
+        git_runner=runner,
+    )
+    try:
+        records: list[dict[str, Any]] = []
+        with capture_logs(records.append, debug=False):
+            assert manager.check_git_updates() == {"git_check_demo": None}
+            runner.exc = RuntimeError("unexpected")
+            assert manager.check_git_updates() == {"git_check_demo": None}
+
+        events = [rec for rec in records if rec.get("event") == "plugin.git_update_check_failed"]
+        assert len(events) == 2
+        assert events[0]["level"] == "WARNING"
+        assert events[0]["plugin_id"] == "git_check_demo"
+        assert events[0]["error_code"] == "timeout"
+        assert "stack" not in events[0]
+        assert events[1]["level"] == "ERROR"
+        assert events[1]["plugin_id"] == "git_check_demo"
+        assert events[1]["error_type"] == "RuntimeError"
     finally:
         manager.close()

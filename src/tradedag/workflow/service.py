@@ -1568,6 +1568,50 @@ class WorkflowService:
                         tx, target, evt, incoming_path=(f"order:{order.order_id}",), now=now
                     )
 
+    def _has_queued_event_work(self, tx: ReadTx, current: datetime) -> bool:
+        queued = self._store.list_queued_events(tx)
+        if not queued:
+            return False
+        checked_entries: set[tuple[str, str]] = set()
+        for evt in queued:
+            if evt.expires_at is not None and current >= evt.expires_at:
+                return True
+            key = (evt.workflow_id, evt.entry_id)
+            if key in checked_entries:
+                continue
+            wf = self._store.get_workflow(tx, evt.workflow_id)
+            entry = self._store.get_entry(tx, evt.workflow_id, evt.entry_id) if wf is not None else None
+            if (
+                wf is None
+                or wf.archived
+                or entry is None
+                or entry.paused
+                or not is_event_schedule(entry.config.schedule)
+            ):
+                return True
+            if self._store.find_active_run_id(tx, evt.workflow_id, evt.entry_id) is None:
+                return True
+            checked_entries.add(key)
+        return False
+
+    def _has_tick_work(self, tx: ReadTx, now: datetime, at: datetime) -> bool:
+        if any(now >= run.deadline for run in self._store.list_active_runs(tx)):
+            return True
+        scheduled_iso = at.isoformat()
+        day_checked = False
+        day_open = False
+        for entry in self._store.list_schedulable_entries(tx):
+            if slot_on_day(entry.config.schedule, at) != at:
+                continue
+            if not day_checked:
+                day_open = self.market.trading_day(at.date()) != "closed"
+                day_checked = True
+            if not day_open:
+                return False
+            if not self._store.has_schedule_check(tx, entry.workflow.workflow_id, entry.entry_id, scheduled_iso):
+                return True
+        return False
+
     def dispatch_queued_events(self, now: datetime | None = None) -> None:
         """
         清理过期排队事件，并为当前空闲的未暂停事件入口按先入先出顺序派发下一条事件轮次。
@@ -1577,6 +1621,9 @@ class WorkflowService:
             if self._closed:
                 return
             current = self.clock.now() if now is None else now
+            with self.uow.read() as tx:
+                if not self._has_queued_event_work(tx, current):
+                    return
             with self.uow.write() as tx:
                 self._store.expire_queued_events(
                     tx,
@@ -1667,17 +1714,20 @@ class WorkflowService:
                 runner.wake.set()
             if self._last_tick is None or at > self._last_tick:
                 pending: list[LiveRound] = []
-                with self.uow.write() as tx:
-                    for run in self._store.list_active_runs(tx):
-                        if now >= run.deadline:
-                            self._end(tx, run, "timed_out")
-                            if run.run_id in self._workers:
-                                self._workers[run.run_id][1].request_stop()
+                with self.uow.read() as tx:
+                    needs_write = self._has_tick_work(tx, now, at)
+                if needs_write:
+                    with self.uow.write() as tx:
+                        for run in self._store.list_active_runs(tx):
+                            if now >= run.deadline:
+                                self._end(tx, run, "timed_out")
+                                if run.run_id in self._workers:
+                                    self._workers[run.run_id][1].request_stop()
 
-                    for entry in self._store.list_schedulable_entries(tx):
-                        runner = self._scheduled_round(tx, entry, at)
-                        if runner is not None:
-                            pending.append(runner)
+                        for entry in self._store.list_schedulable_entries(tx):
+                            runner = self._scheduled_round(tx, entry, at)
+                            if runner is not None:
+                                pending.append(runner)
                 self._last_tick = at
                 for runner in pending:
                     self._start(runner)

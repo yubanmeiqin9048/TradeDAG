@@ -53,7 +53,7 @@ from tradedag.trading.models import (
 )
 from tradedag.workflow.service import WorkflowService
 
-_QUOTE_TIMEOUT = timedelta(seconds=2)
+_QUOTE_TIMEOUT = timedelta(seconds=10)
 _FIFO_TOPICS = ("account", "orders", "workflows")
 _FUNNEL_TOPICS = ("account", "orders", "plans", "workflows", "runs")
 

@@ -587,3 +587,42 @@ def test_copy_rewrites_event_trigger_direct_data_edges(workflow_setup) -> None:
     assert copied_rev.graph.edges[0].kind == "data"
     assert copied_rev.graph.edges[0].source_node_id == new_entry_id
     assert copied_rev.graph.edges[0].target_node_id == "route"
+
+
+def test_idle_tick_and_dispatch_do_not_open_write_transaction(workflow_setup, monkeypatch) -> None:
+    service, uow, sources, _market, _formulas, _ledger, _execution, clock = workflow_setup
+    sources.candidates.side_effect = lambda p, s, d, _dl: SourceResult(
+        p, s, d, "ready", (), clock.now(), snapshot_id="s1"
+    )
+
+    wf = service.create("空闲调度不写库")
+    graph = Graph(
+        (
+            Node("e1", 0, 0, True, TriggerNode("trigger", "定时入口", DailySchedule("daily", ("10:30:00",)))),
+            Node("src", 0, 0, True, SourceNode("source", "niulai", "a")),
+        ),
+        (Edge("e1-src", "e1", "start", "src", "start", "start"),),
+    )
+    service.save(wf.workflow_id, wf.revision_id, graph)
+    service.control_entry(wf.workflow_id, "e1", "resume")
+
+    writes = 0
+    original_write = uow.write
+
+    def counted_write():
+        nonlocal writes
+        writes += 1
+        return original_write()
+
+    monkeypatch.setattr(uow, "write", counted_write)
+
+    for second in range(3):
+        clock.now.return_value = datetime(2026, 11, 20, 9, 30, second, tzinfo=BEIJING)
+        service.tick(clock.now())
+        service.dispatch_queued_events(clock.now())
+    assert writes == 0
+
+    clock.now.return_value = datetime(2026, 11, 20, 10, 30, 0, tzinfo=BEIJING)
+    service.tick(clock.now())
+    assert writes >= 1
+    assert service.list_runs(wf.workflow_id).total == 1

@@ -2243,9 +2243,20 @@ class PluginManager:
             if not pkg.repository_url:
                 continue
             current_version = pkg.manifest.version if pkg.manifest is not None else pkg.distribution.version
+
+            def record_failure(failure: UntrustedFailure, *, plugin_id: str = pkg.plugin_id) -> None:
+                if isinstance(failure, Rejected):
+                    logger.warning(
+                        "plugin.git_update_check_failed",
+                        plugin_id=plugin_id,
+                        error_code=failure.problem.code,
+                    )
+                else:
+                    logger.exception("plugin.git_update_check_failed", plugin_id=plugin_id)
+
             outcome = capture_untrusted(
                 lambda url=pkg.repository_url, ver=current_version: find_latest_git_update(self._git_runner, url, ver),
-                on_failure=_exception_recorder("plugin.git_update_check_failed", plugin_id=pkg.plugin_id),
+                on_failure=record_failure,
             )
             if outcome.failure is not None:
                 results[pkg.plugin_id] = None

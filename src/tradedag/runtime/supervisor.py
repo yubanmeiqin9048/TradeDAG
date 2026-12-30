@@ -36,7 +36,6 @@ class WorkflowTickTarget(Protocol):
     """
 
     def tick(self, now: datetime) -> None: ...
-    def dispatch_queued_events(self, now: datetime) -> None: ...
     def prune_expired_details(self, now: datetime) -> object: ...
 
 
@@ -257,7 +256,6 @@ class WorkerSupervisor:
         self._workflows.tick(now)
         self._execution.expire_due_plans(now)
         self._market_updates.tick(now)
-        self._workflows.dispatch_queued_events(now)
         return now
 
     def _tick_reconciliation(self) -> datetime | Literal["idle"] | None:

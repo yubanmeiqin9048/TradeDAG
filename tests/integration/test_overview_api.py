@@ -946,3 +946,50 @@ def test_overview_board_attribution_separates_exchange_traded_etfs_from_stock_bo
         attr_sec = s.call("GET", "overview/attributions?dimension=security&offset=0&limit=20")
         sec_sublabels = {row["security"]["code"]: row["sublabel"] for row in attr_sec["items"]}
         assert sec_sublabels == pos_board
+
+
+def test_overview_quote_fetch_provides_cold_start_budget() -> None:
+    from unittest.mock import create_autospec
+
+    from tradedag.http.routes.overview import _fetch_quotes
+    from tradedag.market.models import MarketData
+
+    now = datetime(2026, 11, 20, 14, 57, 30, tzinfo=BEIJING)
+    etf = Security("SH", "511360")
+    recorded: list[datetime] = []
+    market = create_autospec(MarketData, instance=True)
+
+    def quote_many(
+        securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...]
+    ) -> dict[Security, Quote]:
+        assert securities == (etf,)
+        assert fields == ("last", "previous_close", "change_pct")
+        recorded.append(deadline)
+        stamp = Stamp("s1", now, None, now.date(), "offline_market")
+        return {
+            etf: Quote(
+                security=etf,
+                stamp=stamp,
+                last=Decimal("100.123"),
+                open=Decimal("100.100"),
+                previous_close=Decimal("100.100"),
+                change_pct=Decimal("0.023"),
+                upper_limit=None,
+                lower_limit=None,
+                bids=(),
+                asks=(),
+                book_stamp=None,
+                high=Decimal("100.150"),
+                low=Decimal("100.050"),
+                volume_shares=Decimal(1000),
+                amount=Decimal(100123),
+                problems=(),
+            )
+        }
+
+    market.quote_many.side_effect = quote_many
+    quotes, error = _fetch_quotes(market, (etf,), now)
+    assert error is None
+    assert etf in quotes
+    assert len(recorded) == 1
+    assert recorded[0] - now >= timedelta(seconds=10)
