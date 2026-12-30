@@ -379,11 +379,10 @@ export function BacktestReportListView({
         </Card>
       ) : (
         <Card className="overflow-hidden">
-          <div className="overflow-x-auto">
-            <DataTable>
-              <DataTableHeader>
-                <tr>
-                  {renderSelectionHead && (
+          <DataTable>
+            <DataTableHeader>
+              <tr>
+                {renderSelectionHead && (
                     <DataTableHead className="w-10 px-3">{renderSelectionHead()}</DataTableHead>
                   )}
                   <SortableHead
@@ -640,7 +639,6 @@ export function BacktestReportListView({
                 })}
               </DataTableBody>
             </DataTable>
-          </div>
           {listQuery.data && (
             <PaginationBar
               page={pagination.page}

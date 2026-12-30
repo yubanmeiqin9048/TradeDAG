@@ -30,6 +30,7 @@ import { ConfirmDialog } from "@/shared/ui/alert-dialog";
 import { Badge } from "@/shared/ui/badge";
 import { Banner, ErrorBanner } from "@/shared/ui/banner";
 import { Button } from "@/shared/ui/button";
+import { Card } from "@/shared/ui/card";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -570,7 +571,7 @@ export function WorkflowListPage({
             />
           </div>
         ) : (
-          <div className="overflow-hidden rounded-xl border border-border-soft bg-card shadow-surface">
+          <Card className="overflow-hidden">
             <DataTable>
               <DataTableHeader sticky={false}>
                 <DataTableRow interactive={false} className="bg-inset/60">
@@ -661,7 +662,7 @@ export function WorkflowListPage({
                         </DataTableCell>
 
                         <DataTableCell className="py-3" onClick={(e) => e.stopPropagation()}>
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <div className="flex items-center gap-x-2">
                             <div className="flex items-center gap-1.5">
                               <StatusDot
                                 tone={w.entry_count === 0 && !w.archived ? "mute" : schedTone}
@@ -738,7 +739,7 @@ export function WorkflowListPage({
                           {w.archived ? (
                             <span className="text-2xs text-faint">已归档不可提交</span>
                           ) : (
-                            <div className="flex flex-wrap items-center gap-1.5">
+                            <div className="flex items-center gap-1.5">
                               <Tip
                                 content={
                                   busy
@@ -914,7 +915,7 @@ export function WorkflowListPage({
 
                       {expanded && w.entry_count > 0 && (
                         <DataTableRow interactive={false} className="bg-inset/35 hover:bg-inset/35">
-                          <DataTableCell colSpan={4} className="px-4 py-2.5 sm:pl-12">
+                          <DataTableCell colSpan={4} className="px-4 py-2.5 whitespace-normal sm:pl-12">
                             {entryMeta?.loading && sortedItems.length === 0 ? (
                               <div className="space-y-1.5">
                                 {Array.from({ length: Math.min(w.entry_count, 3) }).map((_, i) => (
@@ -1112,7 +1113,7 @@ export function WorkflowListPage({
                 })}
               </DataTableBody>
             </DataTable>
-          </div>
+          </Card>
         )}
       </div>
 

@@ -196,14 +196,12 @@ export function BacktestLedgersCard({
                 description="工作流产生交易计划并自动提交在途委托后，将在此记录委托限价、数量与终结状态"
               />
             ) : (
-              <>
-                <div className="overflow-x-auto">
-                  <DataTable>
-                    <DataTableHeader>
-                      <tr>
-                        <SortableHead active order={order} onSort={toggleOrder} className="px-4">
-                          提交时间
-                        </SortableHead>
+              <DataTable>
+                <DataTableHeader>
+                  <tr>
+                    <SortableHead active order={order} onSort={toggleOrder} className="px-4">
+                      提交时间
+                    </SortableHead>
                         <DataTableHead className="px-3">工作流 / 单元</DataTableHead>
                         <DataTableHead className="px-3">标的</DataTableHead>
                         <DataTableHead className="px-3">方向</DataTableHead>
@@ -274,8 +272,6 @@ export function BacktestLedgersCard({
                       })}
                     </DataTableBody>
                   </DataTable>
-                </div>
-              </>
             )}
             {ordersQuery.data && (
               <PaginationBar
@@ -309,14 +305,12 @@ export function BacktestLedgersCard({
                 description="在途委托满足历史竞价、分钟包络或分笔条件成交后将在此逐笔入账"
               />
             ) : (
-              <>
-                <div className="overflow-x-auto">
-                  <DataTable>
-                    <DataTableHeader>
-                      <tr>
-                        <SortableHead active order={order} onSort={toggleOrder} className="px-4">
-                          成交时间
-                        </SortableHead>
+              <DataTable>
+                <DataTableHeader>
+                  <tr>
+                    <SortableHead active order={order} onSort={toggleOrder} className="px-4">
+                      成交时间
+                    </SortableHead>
                         <DataTableHead className="px-3">工作流 / 单元</DataTableHead>
                         <DataTableHead className="px-3">标的</DataTableHead>
                         <DataTableHead className="px-3">方向</DataTableHead>
@@ -376,8 +370,6 @@ export function BacktestLedgersCard({
                       })}
                     </DataTableBody>
                   </DataTable>
-                </div>
-              </>
             )}
             {fillsQuery.data && (
               <PaginationBar
@@ -411,14 +403,12 @@ export function BacktestLedgersCard({
                 description="隔夜持仓跨越生效除权除息日时，盘前自动结算税前现金分红与送转股份额"
               />
             ) : (
-              <>
-                <div className="overflow-x-auto">
-                  <DataTable>
-                  <DataTableHeader>
-                    <tr>
-                      <SortableHead active order={order} onSort={toggleOrder} className="px-4">
-                        除权除息日
-                      </SortableHead>
+              <DataTable>
+                <DataTableHeader>
+                  <tr>
+                    <SortableHead active order={order} onSort={toggleOrder} className="px-4">
+                      除权除息日
+                    </SortableHead>
                       <DataTableHead className="px-3">单元</DataTableHead>
                       <DataTableHead className="px-3">标的</DataTableHead>
                       <DataTableHead numeric className="px-3">
@@ -475,8 +465,6 @@ export function BacktestLedgersCard({
                       })}
                     </DataTableBody>
                   </DataTable>
-                </div>
-              </>
             )}
             {dividendsQuery.data && (
               <PaginationBar
@@ -510,14 +498,12 @@ export function BacktestLedgersCard({
                 description="回测交易日收盘持有证券时，将按日记录摊薄成本价、收盘估值价、浮动盈亏与持有交易日数"
               />
             ) : (
-              <>
-                <div className="overflow-x-auto">
-                  <DataTable>
-                    <DataTableHeader>
-                      <tr>
-                        <SortableHead active order={order} onSort={toggleOrder} className="px-4">
-                          交易日
-                        </SortableHead>
+              <DataTable>
+                <DataTableHeader>
+                  <tr>
+                    <SortableHead active order={order} onSort={toggleOrder} className="px-4">
+                      交易日
+                    </SortableHead>
                         <DataTableHead className="px-3">单元</DataTableHead>
                         <DataTableHead className="px-3">标的</DataTableHead>
                         <DataTableHead numeric className="px-3">
@@ -590,8 +576,6 @@ export function BacktestLedgersCard({
                       ))}
                     </DataTableBody>
                   </DataTable>
-                </div>
-              </>
             )}
             {positionsQuery.data && (
               <PaginationBar

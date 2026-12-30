@@ -889,9 +889,8 @@ export function UnitDetail({
             }
           />
         ) : filteredPos.length > 0 ? (
-          <div className="max-h-[340px] overflow-auto">
-            <DataTable>
-              <DataTableHeader>
+          <DataTable containerClassName="max-h-[340px] overflow-auto">
+            <DataTableHeader>
                 <tr>
                   <SortableHead
                     active={posSort.sort === "security"}
@@ -989,7 +988,6 @@ export function UnitDetail({
                 })}
               </DataTableBody>
             </DataTable>
-          </div>
         ) : posSearch ? (
           <EmptyState
             compact
@@ -1069,9 +1067,8 @@ export function UnitDetail({
               }
             />
           ) : lotItems.length > 0 ? (
-            <div className="max-h-[300px] overflow-auto">
-              <DataTable>
-                <DataTableHeader>
+            <DataTable containerClassName="max-h-[300px] overflow-auto">
+              <DataTableHeader>
                   <tr>
                     <SortableHead
                       active={lotSort.sort === "security"}
@@ -1138,7 +1135,6 @@ export function UnitDetail({
                   ))}
                 </DataTableBody>
               </DataTable>
-            </div>
           ) : (
             <EmptyState compact title="暂无持仓批次" description="买入成交入账或归属持仓后按买入日逐批展示" />
           )}
@@ -1192,9 +1188,8 @@ export function UnitDetail({
               }
             />
           ) : shownRes.length > 0 ? (
-            <div className="max-h-[300px] overflow-auto">
-              <DataTable>
-                <DataTableHeader>
+            <DataTable containerClassName="max-h-[300px] overflow-auto">
+              <DataTableHeader>
                   <tr>
                     <DataTableHead className="px-4 first:pl-4 last:pr-4">原单</DataTableHead>
                     <SortableHead
@@ -1263,7 +1258,6 @@ export function UnitDetail({
                   })}
                 </DataTableBody>
               </DataTable>
-            </div>
           ) : (
             <EmptyState
               compact

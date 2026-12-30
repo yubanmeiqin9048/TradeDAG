@@ -179,31 +179,29 @@ export function reportReconciliation(result: Reconciliation) {
 export function Table({ head, rows, maxHeight }: { head: string[]; rows: ReactNode[][]; maxHeight?: string }) {
   if (!rows.length) return null;
   return (
-    <div className={cn("overflow-auto", maxHeight)}>
-      <DataTable>
-        <DataTableHeader>
-          <tr>
-            {head.map((h, i) => (
-              <DataTableHead key={h} numeric={i > 0} className="px-4 first:pl-4 last:pr-4">
-                {h}
-              </DataTableHead>
-            ))}
-          </tr>
-        </DataTableHeader>
-        <DataTableBody>
-          {rows.map((r, i) => (
-            <DataTableRow
-              key={i}
-              className="[&>td]:h-9 [&>td]:px-4 [&>td]:text-right [&>td]:whitespace-nowrap [&>td:first-child]:text-left"
-            >
-              {r.map((c, j) => (
-                <td key={j}>{c}</td>
-              ))}
-            </DataTableRow>
+    <DataTable containerClassName={cn("overflow-auto", maxHeight)}>
+      <DataTableHeader>
+        <tr>
+          {head.map((h, i) => (
+            <DataTableHead key={h} numeric={i > 0} className="px-4 first:pl-4 last:pr-4">
+              {h}
+            </DataTableHead>
           ))}
-        </DataTableBody>
-      </DataTable>
-    </div>
+        </tr>
+      </DataTableHeader>
+      <DataTableBody>
+        {rows.map((r, i) => (
+          <DataTableRow
+            key={i}
+            className="[&>td]:h-9 [&>td]:px-4 [&>td]:text-right [&>td]:whitespace-nowrap [&>td:first-child]:text-left"
+          >
+            {r.map((c, j) => (
+              <td key={j}>{c}</td>
+            ))}
+          </DataTableRow>
+        ))}
+      </DataTableBody>
+    </DataTable>
   );
 }
 

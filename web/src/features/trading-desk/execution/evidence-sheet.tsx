@@ -313,47 +313,51 @@ export function EvidenceSheet({
 
               {fills.length > 0 ? (
                 <div className="mt-3 flex flex-col gap-2">
-                  <div className="grid grid-cols-[1fr_104px_132px_28px] gap-2 px-1 text-[11px] text-faint">
-                    <span>成交编号（原文）</span>
-                    <span>股数</span>
-                    <span>成交金额（元）</span>
-                    <span />
-                  </div>
-                  {fills.map((f, i) => (
-                    <div key={i} className="grid grid-cols-[1fr_104px_132px_28px] items-center gap-2">
-                      <Input
-                        aria-label="成交编号"
-                        placeholder="如 000412"
-                        className="font-mono"
-                        value={f.fill_id}
-                        onChange={(e) => setFill(i, { fill_id: e.target.value })}
-                      />
-                      <Input
-                        aria-label="股数"
-                        placeholder="股数"
-                        inputMode="numeric"
-                        className="font-mono"
-                        value={f.shares}
-                        onChange={(e) => setFill(i, { shares: e.target.value.trim() })}
-                      />
-                      <Input
-                        aria-label="金额"
-                        placeholder="金额（元）"
-                        inputMode="decimal"
-                        className="font-mono"
-                        value={f.amount}
-                        onChange={(e) => setFill(i, { amount: e.target.value })}
-                      />
-                      <button
-                        type="button"
-                        aria-label="移除成交"
-                        className="grid size-7 place-items-center rounded-md text-faint transition-colors hover:bg-overlay/5 hover:text-fail-fg"
-                        onClick={() => setFills(fills.filter((_, j) => j !== i))}
-                      >
-                        <X className="size-3.5" />
-                      </button>
+                  <div className="overflow-x-auto">
+                    <div className="flex min-w-[380px] flex-col gap-2">
+                      <div className="grid grid-cols-[minmax(108px,1fr)_96px_120px_28px] gap-2 px-1 text-[11px] text-faint">
+                        <span>成交编号（原文）</span>
+                        <span>股数</span>
+                        <span>成交金额（元）</span>
+                        <span />
+                      </div>
+                      {fills.map((f, i) => (
+                        <div key={i} className="grid grid-cols-[minmax(108px,1fr)_96px_120px_28px] items-center gap-2">
+                          <Input
+                            aria-label="成交编号"
+                            placeholder="如 000412"
+                            className="font-mono"
+                            value={f.fill_id}
+                            onChange={(e) => setFill(i, { fill_id: e.target.value })}
+                          />
+                          <Input
+                            aria-label="股数"
+                            placeholder="股数"
+                            inputMode="numeric"
+                            className="font-mono"
+                            value={f.shares}
+                            onChange={(e) => setFill(i, { shares: e.target.value.trim() })}
+                          />
+                          <Input
+                            aria-label="金额"
+                            placeholder="金额（元）"
+                            inputMode="decimal"
+                            className="font-mono"
+                            value={f.amount}
+                            onChange={(e) => setFill(i, { amount: e.target.value })}
+                          />
+                          <button
+                            type="button"
+                            aria-label="移除成交"
+                            className="grid size-7 place-items-center rounded-md text-faint transition-colors hover:bg-overlay/5 hover:text-fail-fg"
+                            onClick={() => setFills(fills.filter((_, j) => j !== i))}
+                          >
+                            <X className="size-3.5" />
+                          </button>
+                        </div>
+                      ))}
                     </div>
-                  ))}
+                  </div>
                   {fillsSummary && (
                     <div className="mt-1 flex items-center justify-between rounded-md border border-border-soft bg-inset/60 px-3 py-1.5 text-2xs">
                       <span className="text-muted-foreground">已录入 {fills.length} 笔成交明细</span>

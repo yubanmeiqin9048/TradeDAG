@@ -64,6 +64,39 @@ describe("compareNullable", () => {
   });
 });
 
+describe("DataTable", () => {
+  it("默认自带横向滚动容器，支持通过 containerClassName 切换为双向滚动容器", () => {
+    const { rerender } = render(
+      <DataTable>
+        <tbody>
+          <tr>
+            <td>行</td>
+          </tr>
+        </tbody>
+      </DataTable>,
+    );
+
+    const table = screen.getByRole("table");
+    expect(table.parentElement?.className).toContain("w-full");
+    expect(table.parentElement?.className).toContain("overflow-x-auto");
+
+    rerender(
+      <DataTable containerClassName="max-h-[300px] overflow-auto">
+        <tbody>
+          <tr>
+            <td>行</td>
+          </tr>
+        </tbody>
+      </DataTable>,
+    );
+
+    const mergedContainer = screen.getByRole("table").parentElement!;
+    expect(mergedContainer.className).toContain("max-h-[300px]");
+    expect(mergedContainer.className).toContain("overflow-auto");
+    expect(mergedContainer.className).not.toContain("overflow-x-auto");
+  });
+});
+
 describe("SortableHead", () => {
   it("正确渲染 aria-sort、触发点击、数值右对齐与激活/未激活图标", async () => {
     const user = userEvent.setup();

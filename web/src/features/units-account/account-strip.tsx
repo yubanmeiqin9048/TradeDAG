@@ -149,26 +149,26 @@ export function AccountStrip({
                     </div>
                     <span className="text-2xs text-faint">本地费用规则</span>
                   </div>
-                  <div className="max-h-64 overflow-y-auto border-t border-border-soft pt-2">
+                  <div className="max-h-64 overflow-auto border-t border-border-soft pt-2">
                     {projectedResources.holdings.length ? (
                       <table className="w-full text-right">
                         <thead>
-                          <tr className="text-2xs font-medium text-faint">
-                            <th className="pb-1.5 text-left font-medium">证券</th>
-                            <th className="pb-1.5 font-medium">持有（股）</th>
-                            <th className="pb-1.5 font-medium">可卖（股）</th>
+                          <tr className="text-2xs font-medium whitespace-nowrap text-faint">
+                            <th className="pr-2 pb-1.5 text-left font-medium">证券</th>
+                            <th className="px-2 pb-1.5 font-medium">持有（股）</th>
+                            <th className="pb-1.5 pl-2 font-medium">可卖（股）</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-border-soft">
                           {projectedResources.holdings.map((holding) => (
                             <tr key={`${holding.security.market}${holding.security.code}`}>
-                              <td className="py-1.5 text-left">
+                              <td className="py-1.5 pr-2 text-left whitespace-nowrap">
                                 <SecurityLabel security={holding.security} />
                               </td>
-                              <td className="py-1.5 font-mono text-body">
+                              <td className="px-2 py-1.5 font-mono whitespace-nowrap text-body">
                                 {holding.shares != null ? shares(holding.shares) : "—"}
                               </td>
-                              <td className="py-1.5 font-mono text-body">
+                              <td className="py-1.5 pl-2 font-mono whitespace-nowrap text-body">
                                 {holding.sellable_shares != null ? shares(holding.sellable_shares) : "—"}
                               </td>
                             </tr>

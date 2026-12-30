@@ -1582,6 +1582,8 @@ it("工作流列表总览展示态势指标与筛选，点击进入全屏工作�
 
   renderPage(<WorkflowsPage />);
   expect(await screen.findByRole("region", { name: "工作流态势概览" })).toBeInTheDocument();
+  const listTable = await screen.findByRole("table");
+  expect(listTable.parentElement?.className).toContain("overflow-x-auto");
   fireEvent.click(await screen.findByText("多入口策略"));
 
   const entryTrigger = await screen.findByRole("button", { name: "触发入口" });

@@ -1456,11 +1456,10 @@ function OpenPositionsTable({
   }
 
   return (
-    <div className="overflow-x-auto">
-      <DataTable>
-        <DataTableHeader sticky={false}>
-          <tr>
-            <DataTableHead>证券 / 板块</DataTableHead>
+    <DataTable>
+      <DataTableHeader sticky={false}>
+        <tr>
+          <DataTableHead>证券 / 板块</DataTableHead>
             <DataTableHead>交易单元</DataTableHead>
             <DataTableHead>来源工作流</DataTableHead>
             <DataTableHead numeric>持仓 / 可卖</DataTableHead>
@@ -1600,7 +1599,6 @@ function OpenPositionsTable({
           })}
         </DataTableBody>
       </DataTable>
-    </div>
   );
 }
 
@@ -1627,13 +1625,12 @@ function BuyPerformanceTable({
   }
 
   return (
-    <div className="overflow-x-auto">
-      <DataTable>
-        <DataTableHeader sticky={false}>
-          <tr>
-            <SortableHead active={sort === "date"} order={order} onSort={() => onSort("date")}>
-              买入日期
-            </SortableHead>
+    <DataTable>
+      <DataTableHeader sticky={false}>
+        <tr>
+          <SortableHead active={sort === "date"} order={order} onSort={() => onSort("date")}>
+            买入日期
+          </SortableHead>
             <DataTableHead>证券</DataTableHead>
             <DataTableHead>交易单元</DataTableHead>
             <DataTableHead>来源工作流</DataTableHead>
@@ -1755,7 +1752,6 @@ function BuyPerformanceTable({
           })}
         </DataTableBody>
       </DataTable>
-    </div>
   );
 }
 
@@ -1782,13 +1778,12 @@ function ClosedTradesTable({
   }
 
   return (
-    <div className="overflow-x-auto">
-      <DataTable>
-        <DataTableHeader sticky={false}>
-          <tr>
-            <SortableHead active={sort === "date"} order={order} onSort={() => onSort("date")}>
-              卖出日期
-            </SortableHead>
+    <DataTable>
+      <DataTableHeader sticky={false}>
+        <tr>
+          <SortableHead active={sort === "date"} order={order} onSort={() => onSort("date")}>
+            卖出日期
+          </SortableHead>
             <DataTableHead>证券</DataTableHead>
             <DataTableHead>交易单元</DataTableHead>
             <DataTableHead>买 / 卖来源</DataTableHead>
@@ -1888,7 +1883,6 @@ function ClosedTradesTable({
           ))}
         </DataTableBody>
       </DataTable>
-    </div>
   );
 }
 
@@ -1936,11 +1930,10 @@ function AttributionTable({
             : "市场板块";
 
   return (
-    <div className="overflow-x-auto">
-      <DataTable>
-        <DataTableHeader sticky={false}>
-          <tr>
-            <DataTableHead>{headLabel}</DataTableHead>
+    <DataTable>
+      <DataTableHeader sticky={false}>
+        <tr>
+          <DataTableHead>{headLabel}</DataTableHead>
             <SortableHead numeric active={sort === "trade_count"} order={order} onSort={() => onSort("trade_count")}>
               买/平 (持仓)
             </SortableHead>
@@ -2067,6 +2060,5 @@ function AttributionTable({
           })}
         </DataTableBody>
       </DataTable>
-    </div>
   );
 }

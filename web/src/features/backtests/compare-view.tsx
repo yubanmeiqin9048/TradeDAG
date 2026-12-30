@@ -683,11 +683,10 @@ export function BacktestCompareView({ reportIds, onBack }: BacktestCompareViewPr
               所选报告在全部回测配置维度上完全一致。
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <DataTable>
-                <DataTableHeader>
-                  <tr>
-                    <DataTableHead className="w-44">配置维度</DataTableHead>
+            <DataTable>
+              <DataTableHeader>
+                <tr>
+                  <DataTableHead className="w-44">配置维度</DataTableHead>
                     <DataTableHead className="w-24">比对结论</DataTableHead>
                     {data.reports.map((rep, idx) => {
                       const style = REPORT_SERIES_PALETTE[idx % REPORT_SERIES_PALETTE.length]!;
@@ -739,7 +738,6 @@ export function BacktestCompareView({ reportIds, onBack }: BacktestCompareViewPr
                   ))}
                 </DataTableBody>
               </DataTable>
-            </div>
           )}
         </Card>
       </section>
@@ -771,11 +769,10 @@ export function BacktestCompareView({ reportIds, onBack }: BacktestCompareViewPr
               </span>
             }
           />
-          <div className="overflow-x-auto">
-            <DataTable>
-              <DataTableHeader>
-                <tr>
-                  <DataTableHead className="w-52">绩效指标</DataTableHead>
+          <DataTable>
+            <DataTableHeader>
+              <tr>
+                <DataTableHead className="w-52">绩效指标</DataTableHead>
                   {data.reports.map((rep, idx) => {
                     const style = REPORT_SERIES_PALETTE[idx % REPORT_SERIES_PALETTE.length]!;
                     return (
@@ -852,7 +849,6 @@ export function BacktestCompareView({ reportIds, onBack }: BacktestCompareViewPr
                 ))}
               </DataTableBody>
             </DataTable>
-          </div>
         </Card>
       </section>
     </div>

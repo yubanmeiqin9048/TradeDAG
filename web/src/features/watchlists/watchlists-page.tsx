@@ -342,7 +342,7 @@ export function WatchlistsPage() {
           </div>
         </Card>
 
-        <Card>
+        <Card className="min-w-0 overflow-hidden">
           {!active ? (
             <div className="p-8">
               <EmptyState
@@ -408,11 +408,10 @@ export function WatchlistsPage() {
                   />
                 ) : (
                   <div className="overflow-hidden rounded-lg border border-border-soft">
-                    <div className="overflow-x-auto">
-                      <DataTable>
-                        <DataTableHeader sticky={false} className="bg-inset/60">
-                          <tr>
-                            <SortableHead
+                    <DataTable>
+                      <DataTableHeader sticky={false} className="bg-inset/60">
+                        <tr>
+                          <SortableHead
                               active={memberSort.sort === "security"}
                               order={memberSort.order}
                               onSort={() => setMemberSort((prev) => nextSortState(prev, "security", "asc"))}
@@ -527,7 +526,6 @@ export function WatchlistsPage() {
                           ))}
                         </DataTableBody>
                       </DataTable>
-                    </div>
                     <PaginationBar
                       page={membersPaging.page}
                       pageSize={membersPaging.pageSize}

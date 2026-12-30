@@ -1,5 +1,5 @@
 /**
- * 统一数据表格原语：全站共享同一套表头高度（32px）、吸顶发丝底线、行高（36px）与悬停微底反馈。
+ * 统一数据表格原语：全站共享同一套表头高度（32px）、吸顶发丝底线、行高（36px）、横向滚动容器与悬停微底反馈。
  */
 import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
 import type { ComponentProps } from "react";
@@ -36,8 +36,16 @@ export function compareNullable<T>(
   return order === "asc" ? result : -result;
 }
 
-export function DataTable({ className, ...props }: ComponentProps<"table">) {
-  return <table className={cn("w-full border-collapse text-xs", className)} {...props} />;
+export function DataTable({
+  className,
+  containerClassName,
+  ...props
+}: ComponentProps<"table"> & { containerClassName?: string }) {
+  return (
+    <div className={cn("w-full overflow-x-auto", containerClassName)}>
+      <table className={cn("w-full border-collapse text-xs", className)} {...props} />
+    </div>
+  );
 }
 
 export function DataTableHeader({

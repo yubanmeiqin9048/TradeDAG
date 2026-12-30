@@ -141,41 +141,39 @@ export function DistributionPanel({ distributions }: { distributions: OverviewDi
 
 function MonthlyBreakdownTable({ rows }: { rows: readonly OverviewMonthlyPnl[] }) {
   return (
-    <div className="max-h-[240px] overflow-auto">
-      <DataTable>
-        <DataTableHeader sticky={false}>
-          <tr>
-            <DataTableHead>月份</DataTableHead>
-            <DataTableHead numeric>买/平</DataTableHead>
-            <DataTableHead numeric>胜率</DataTableHead>
-            <DataTableHead numeric>成交额</DataTableHead>
-            <DataTableHead numeric>费用</DataTableHead>
-            <DataTableHead numeric>已实现净收益</DataTableHead>
+    <DataTable containerClassName="max-h-[240px] overflow-auto">
+      <DataTableHeader sticky={false}>
+        <tr>
+          <DataTableHead>月份</DataTableHead>
+          <DataTableHead numeric>买/平</DataTableHead>
+          <DataTableHead numeric>胜率</DataTableHead>
+          <DataTableHead numeric>成交额</DataTableHead>
+          <DataTableHead numeric>费用</DataTableHead>
+          <DataTableHead numeric>已实现净收益</DataTableHead>
+        </tr>
+      </DataTableHeader>
+      <DataTableBody>
+        {[...rows].reverse().map((m) => (
+          <tr
+            key={m.month}
+            className="transition-colors hover:bg-overlay/[.02] [&>td]:h-8 [&>td]:px-3.5 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5"
+          >
+            <td className="font-mono font-medium text-foreground tabular-nums">{m.month}</td>
+            <td className="text-right font-mono text-muted-foreground tabular-nums">
+              {m.buy_count}/{m.sell_count}
+            </td>
+            <td className="text-right font-mono text-muted-foreground tabular-nums">
+              {m.win_rate_pct != null ? `${decimal(m.win_rate_pct, 1)}%` : "—"}
+            </td>
+            <td className="text-right font-mono text-muted-foreground tabular-nums">{yuan(m.turnover)}</td>
+            <td className="text-right font-mono text-faint tabular-nums">{yuan(m.fees)}</td>
+            <td className={cn("text-right font-mono font-semibold tabular-nums", pnlToneClass(m.realized_pnl))}>
+              {signedYuan(m.realized_pnl)}
+            </td>
           </tr>
-        </DataTableHeader>
-        <DataTableBody>
-          {[...rows].reverse().map((m) => (
-            <tr
-              key={m.month}
-              className="transition-colors hover:bg-overlay/[.02] [&>td]:h-8 [&>td]:px-3.5 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5"
-            >
-              <td className="font-mono font-medium text-foreground tabular-nums">{m.month}</td>
-              <td className="text-right font-mono text-muted-foreground tabular-nums">
-                {m.buy_count}/{m.sell_count}
-              </td>
-              <td className="text-right font-mono text-muted-foreground tabular-nums">
-                {m.win_rate_pct != null ? `${decimal(m.win_rate_pct, 1)}%` : "—"}
-              </td>
-              <td className="text-right font-mono text-muted-foreground tabular-nums">{yuan(m.turnover)}</td>
-              <td className="text-right font-mono text-faint tabular-nums">{yuan(m.fees)}</td>
-              <td className={cn("text-right font-mono font-semibold tabular-nums", pnlToneClass(m.realized_pnl))}>
-                {signedYuan(m.realized_pnl)}
-              </td>
-            </tr>
-          ))}
-        </DataTableBody>
-      </DataTable>
-    </div>
+        ))}
+      </DataTableBody>
+    </DataTable>
   );
 }
 
@@ -408,43 +406,41 @@ export function ExecutionFunnelPanel({ funnel }: { funnel: OverviewExecutionFunn
             <span className="font-mono text-faint">{funnel.confirmation_stats.length} 类方式</span>
           </div>
           {funnel.confirmation_stats.length > 0 ? (
-            <div className="overflow-x-auto">
-              <DataTable>
-                <DataTableHeader sticky={false}>
-                  <tr>
-                    <DataTableHead className="px-3">确认方式</DataTableHead>
-                    <DataTableHead numeric className="px-3">计划/提交</DataTableHead>
-                    <DataTableHead numeric className="px-3">有成交单</DataTableHead>
-                    <DataTableHead numeric className="px-3">平仓胜率</DataTableHead>
-                    <DataTableHead numeric className="px-3">已实现净收益</DataTableHead>
+            <DataTable>
+              <DataTableHeader sticky={false}>
+                <tr>
+                  <DataTableHead className="px-3">确认方式</DataTableHead>
+                  <DataTableHead numeric className="px-3">计划/提交</DataTableHead>
+                  <DataTableHead numeric className="px-3">有成交单</DataTableHead>
+                  <DataTableHead numeric className="px-3">平仓胜率</DataTableHead>
+                  <DataTableHead numeric className="px-3">已实现净收益</DataTableHead>
+                </tr>
+              </DataTableHeader>
+              <DataTableBody>
+                {funnel.confirmation_stats.map((row) => (
+                  <tr
+                    key={row.mode}
+                    className="transition-colors hover:bg-overlay/[.02] [&>td]:h-9 [&>td]:px-3 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5"
+                  >
+                    <td className="font-medium text-foreground">
+                      {row.mode === "manual" ? "人工确认" : "自动确认"}
+                    </td>
+                    <td className="text-right font-mono text-muted-foreground tabular-nums">
+                      {row.plan_count}/{row.submitted_count}
+                    </td>
+                    <td className="text-right font-mono text-muted-foreground tabular-nums">
+                      {row.filled_order_count}
+                    </td>
+                    <td className="text-right font-mono text-muted-foreground tabular-nums">
+                      {row.win_rate_pct != null ? `${decimal(row.win_rate_pct, 1)}%` : "—"}
+                    </td>
+                    <td className={cn("text-right font-mono font-semibold tabular-nums", pnlToneClass(row.realized_pnl))}>
+                      {signedYuan(row.realized_pnl)}
+                    </td>
                   </tr>
-                </DataTableHeader>
-                <DataTableBody>
-                  {funnel.confirmation_stats.map((row) => (
-                    <tr
-                      key={row.mode}
-                      className="transition-colors hover:bg-overlay/[.02] [&>td]:h-9 [&>td]:px-3 [&>td:first-child]:pl-5 [&>td:last-child]:pr-5"
-                    >
-                      <td className="font-medium text-foreground">
-                        {row.mode === "manual" ? "人工确认" : "自动确认"}
-                      </td>
-                      <td className="text-right font-mono text-muted-foreground tabular-nums">
-                        {row.plan_count}/{row.submitted_count}
-                      </td>
-                      <td className="text-right font-mono text-muted-foreground tabular-nums">
-                        {row.filled_order_count}
-                      </td>
-                      <td className="text-right font-mono text-muted-foreground tabular-nums">
-                        {row.win_rate_pct != null ? `${decimal(row.win_rate_pct, 1)}%` : "—"}
-                      </td>
-                      <td className={cn("text-right font-mono font-semibold tabular-nums", pnlToneClass(row.realized_pnl))}>
-                        {signedYuan(row.realized_pnl)}
-                      </td>
-                    </tr>
-                  ))}
-                </DataTableBody>
-              </DataTable>
-            </div>
+                ))}
+              </DataTableBody>
+            </DataTable>
           ) : (
             <p className="px-5 py-6 text-center text-xs text-faint">暂无确认方式对比样本</p>
           )}

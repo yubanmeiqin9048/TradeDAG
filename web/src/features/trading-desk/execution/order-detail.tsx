@@ -747,9 +747,8 @@ function BookedFillsCard({
           }
         />
       ) : items.length > 0 ? (
-        <div className="min-h-0 flex-1 overflow-auto">
-          <DataTable>
-            <DataTableHeader>
+        <DataTable containerClassName="min-h-0 flex-1 overflow-auto">
+          <DataTableHeader>
               <tr>
                 <DataTableHead className="first:pl-4">成交编号</DataTableHead>
                 <DataTableHead numeric>交易日</DataTableHead>
@@ -785,7 +784,6 @@ function BookedFillsCard({
               </tfoot>
             )}
           </DataTable>
-        </div>
       ) : (
         <EmptyState
           compact

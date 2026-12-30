@@ -195,16 +195,15 @@ export function FillsPage() {
           </div>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-auto">
-          {fills.isPending && !fills.data ? (
-            <div className="flex flex-col gap-2.5 p-4">
-              <Skeleton className="h-9 w-full" />
-              <Skeleton className="h-9 w-full" />
-              <Skeleton className="h-9 w-full" />
-              <Skeleton className="h-9 w-5/6" />
-            </div>
-          ) : visibleItems.length > 0 ? (
-            <DataTable>
+        {fills.isPending && !fills.data ? (
+          <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-auto p-4">
+            <Skeleton className="h-9 w-full" />
+            <Skeleton className="h-9 w-full" />
+            <Skeleton className="h-9 w-full" />
+            <Skeleton className="h-9 w-5/6" />
+          </div>
+        ) : visibleItems.length > 0 ? (
+          <DataTable containerClassName="min-h-0 flex-1 overflow-auto">
               <DataTableHeader>
                 <tr>
                   <SortableHead
@@ -253,48 +252,51 @@ export function FillsPage() {
                     wfName={wfMap.get(record.workflow_id)?.name ?? shortId(record.workflow_id, "W-")}
                   />
                 ))}
-              </DataTableBody>
-            </DataTable>
-          ) : keyword ? (
-            <EmptyState
-              compact
-              icon={Search}
-              title="没有匹配的成交记录"
-              description={`当前页未找到包含「${search.trim()}」的成交记录`}
-              className="min-h-full"
-              action={
-                <Button size="sm" variant="secondary" onClick={() => setSearch("")}>
-                  清空搜索
-                </Button>
-              }
-            />
-          ) : (
-            <EmptyState
-              icon={Receipt}
-              title="暂无成交记录"
-              description={
-                filter === "simulated"
-                  ? "当前筛选范围内尚无模拟成交；模拟委托按实时盘口或集合竞价撮合后将立即记录于此"
-                  : filter === "live"
-                    ? "当前筛选范围内尚无已核对入账的实盘工作台成交"
-                    : "实盘核对入账或模拟撮合成交后，完整记录与费用将汇总于此"
-              }
-              className="min-h-full"
-              action={
-                hasScopedQuery ? (
-                  <Button size="sm" variant="secondary" onClick={clearScopedQuery}>
-                    查看全部成交
+            </DataTableBody>
+          </DataTable>
+        ) : (
+          <div className="min-h-0 flex-1 overflow-auto">
+            {keyword ? (
+              <EmptyState
+                compact
+                icon={Search}
+                title="没有匹配的成交记录"
+                description={`当前页未找到包含「${search.trim()}」的成交记录`}
+                className="min-h-full"
+                action={
+                  <Button size="sm" variant="secondary" onClick={() => setSearch("")}>
+                    清空搜索
                   </Button>
-                ) : (
-                  <ButtonLink to="/execution" size="sm" variant="secondary" className="gap-1">
-                    查看原单与核对
-                    <ArrowUpRight className="size-3" />
-                  </ButtonLink>
-                )
-              }
-            />
-          )}
-        </div>
+                }
+              />
+            ) : (
+              <EmptyState
+                icon={Receipt}
+                title="暂无成交记录"
+                description={
+                  filter === "simulated"
+                    ? "当前筛选范围内尚无模拟成交；模拟委托按实时盘口或集合竞价撮合后将立即记录于此"
+                    : filter === "live"
+                      ? "当前筛选范围内尚无已核对入账的实盘工作台成交"
+                      : "实盘核对入账或模拟撮合成交后，完整记录与费用将汇总于此"
+                }
+                className="min-h-full"
+                action={
+                  hasScopedQuery ? (
+                    <Button size="sm" variant="secondary" onClick={clearScopedQuery}>
+                      查看全部成交
+                    </Button>
+                  ) : (
+                    <ButtonLink to="/execution" size="sm" variant="secondary" className="gap-1">
+                      查看原单与核对
+                      <ArrowUpRight className="size-3" />
+                    </ButtonLink>
+                  )
+                }
+              />
+            )}
+          </div>
+        )}
 
         {fills.data && (
           <PaginationBar
