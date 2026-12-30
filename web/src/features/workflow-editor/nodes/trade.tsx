@@ -1,4 +1,4 @@
-import { ArrowLeftRight, CircleEqual, CircleMinus, CirclePlus } from "lucide-react";
+import { ArrowLeftRight, CircleEqual, CircleMinus, CirclePlus, UserCheck, Zap } from "lucide-react";
 import { useState } from "react";
 
 import type { GraphNode, Pricing as ResourcePricing, TradeSizing as TradeSizingOutput, ValueSpecOutput } from "@/shared/api/resources";
@@ -188,7 +188,10 @@ function tradeSizingSummaryParts(
   return parts;
 }
 
-function tradeRuleSummaryParts(rule: AnyTradeRule): string[] {
+function tradeRuleSummaryParts(
+  rule: AnyTradeRule,
+  opts?: { includeConfirmation?: boolean },
+): string[] {
   const parts: string[] = [
     pricingShortLabel(
       rule.pricing ?? {
@@ -201,8 +204,10 @@ function tradeRuleSummaryParts(rule: AnyTradeRule): string[] {
         clamp_to_limits: false,
       },
     ),
-    rule.confirmation === "auto" ? "自动提交" : "人工确认",
   ];
+  if (opts?.includeConfirmation ?? true) {
+    parts.push(rule.confirmation === "auto" ? "自动提交" : "人工确认");
+  }
   if ((rule.priority ?? 0) !== 0) parts.push(`优先级 ${rule.priority}`);
   if (rule.shortage_policy === "skip") parts.push("不足跳过");
   if (rule.opening_auction) parts.push("开盘竞价");
@@ -674,6 +679,19 @@ function TradeForm({
                 ["manual", "人工确认"],
                 ["auto", "自动确认"],
               ]}
+              renderIndicator={(mode, active) =>
+                mode === "auto" ? (
+                  <Zap
+                    aria-hidden
+                    className={cn("size-3 shrink-0", active ? "text-info-fg" : "text-faint")}
+                  />
+                ) : (
+                  <UserCheck
+                    aria-hidden
+                    className={cn("size-3 shrink-0", active ? "text-body" : "text-faint")}
+                  />
+                )
+              }
               onChange={(confirmation) => setRule({ ...rule, confirmation })}
             />
           </Field>
@@ -1037,7 +1055,7 @@ export const tradeDescriptor: NodeDescriptor<"trade"> = {
           : ids.slice(0, 2).map((id) => unitLabelWithType(id, catalog)).join("、") +
             (ids.length > 2 ? ` 等 ${ids.length} 个` : "");
     const sizing = tradeSizingSummaryParts(c.action, c.sizing, c.max_buy_count);
-    const rules = tradeRuleSummaryParts(c.rule ?? {});
+    const rules = tradeRuleSummaryParts(c.rule ?? {}, { includeConfirmation: false });
     return {
       primary: `${actionLabel} · ${sizing.join(" · ")}`,
       secondary: `${target} · ${rules.join(" · ")}`,

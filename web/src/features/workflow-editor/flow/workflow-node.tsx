@@ -1,5 +1,5 @@
 import { Handle, Position, useUpdateNodeInternals, type NodeProps } from "@xyflow/react";
-import { AlertTriangle, Play, Plus } from "lucide-react";
+import { AlertTriangle, Play, Plus, UserCheck, Zap } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
 
 import { Badge } from "@/shared/ui/badge";
@@ -121,6 +121,13 @@ export const WorkflowNode = memo(function WorkflowNode({
 
   const kind = n.config.kind;
   const routeConfig = n.config.kind === "route" ? n.config : null;
+  const tradeConfirmation =
+    n.config.kind === "trade"
+      ? n.config.rule?.confirmation === "auto"
+        ? "auto"
+        : "manual"
+      : null;
+  const hasHeaderRightBadge = Boolean(triggerOverlay || tradeConfirmation);
   const isRoute = Boolean(routeConfig);
   const hasRunPorts = Boolean(res?.ports);
   const ins = inputPorts(n.config);
@@ -301,30 +308,84 @@ export const WorkflowNode = memo(function WorkflowNode({
             )}
         </div>
 
-        {triggerOverlay && (
-          <Tip content={triggerOverlay.title}>
-            <span className="inline-flex h-5 flex-none items-center gap-1 rounded-md border border-border-soft bg-inset/85 px-1.5 text-[10px] font-medium text-body">
-              <StatusDot tone={triggerOverlay.tone} pulse={triggerOverlay.pulse} />
-              <span className="max-w-[70px] truncate">{triggerOverlay.statusLabel}</span>
-            </span>
-          </Tip>
-        )}
+        {hasHeaderRightBadge ? (
+          <div className="relative flex flex-none items-center">
+            {editable && onRunToNode && (
+              <Tip content="试运行到此节点">
+                <button
+                  type="button"
+                  aria-label={`试运行到 ${title}`}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onRunToNode(n.node_id);
+                  }}
+                  className="nodrag nopan pointer-events-none absolute top-1/2 -left-7 z-10 grid size-6 -translate-y-1/2 place-items-center rounded-md border border-border-soft bg-card/95 text-muted-foreground opacity-0 shadow-control transition-all hover:border-info/40 hover:bg-accent hover:text-info-fg group-hover/node:pointer-events-auto group-hover/node:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
+                >
+                  <Play className="size-3" />
+                </button>
+              </Tip>
+            )}
 
-        {editable && onRunToNode && (
-          <Tip content="试运行到此节点">
-            <button
-              type="button"
-              aria-label={`试运行到 ${title}`}
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.stopPropagation();
-                onRunToNode(n.node_id);
-              }}
-              className="nodrag nopan absolute top-1/2 right-2 z-10 grid size-6 -translate-y-1/2 place-items-center rounded-md border border-border-soft bg-card/95 text-muted-foreground opacity-0 shadow-control transition-all hover:border-info/40 hover:bg-accent hover:text-info-fg group-hover/node:opacity-100 focus-visible:opacity-100"
-            >
-              <Play className="size-3" />
-            </button>
-          </Tip>
+            {triggerOverlay && (
+              <Tip content={triggerOverlay.title}>
+                <span className="inline-flex h-5 flex-none items-center gap-1 rounded-md border border-border-soft bg-inset/85 px-1.5 text-[10px] font-medium text-body">
+                  <StatusDot tone={triggerOverlay.tone} pulse={triggerOverlay.pulse} />
+                  <span className="max-w-[70px] truncate">{triggerOverlay.statusLabel}</span>
+                </span>
+              </Tip>
+            )}
+
+            {tradeConfirmation && (
+              <Tip
+                content={
+                  tradeConfirmation === "auto"
+                    ? "自动确认：触发入口允许提交时自动发送原单"
+                    : "人工确认：生成固定交易计划，等待人工核对后提交"
+                }
+              >
+                <span
+                  data-trade-confirmation={tradeConfirmation}
+                  className={cn(
+                    "inline-flex h-5 flex-none items-center gap-1 rounded-md border px-1.5 text-[10px] leading-none font-medium transition-colors",
+                    tradeConfirmation === "auto"
+                      ? "border-info/25 bg-info/10 text-info-fg"
+                      : "border-border-soft bg-inset/85 text-body",
+                  )}
+                >
+                  {tradeConfirmation === "auto" ? (
+                    <Zap aria-hidden className="size-[11px] flex-none" strokeWidth={2.1} />
+                  ) : (
+                    <UserCheck
+                      aria-hidden
+                      className="size-[11px] flex-none text-muted-foreground"
+                      strokeWidth={2}
+                    />
+                  )}
+                  <span>{tradeConfirmation === "auto" ? "自动" : "人工"}</span>
+                  <span className="sr-only">确认</span>
+                </span>
+              </Tip>
+            )}
+          </div>
+        ) : (
+          editable &&
+          onRunToNode && (
+            <Tip content="试运行到此节点">
+              <button
+                type="button"
+                aria-label={`试运行到 ${title}`}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onRunToNode(n.node_id);
+                }}
+                className="nodrag nopan pointer-events-none absolute top-1/2 right-2 z-10 grid size-6 -translate-y-1/2 place-items-center rounded-md border border-border-soft bg-card/95 text-muted-foreground opacity-0 shadow-control transition-all hover:border-info/40 hover:bg-accent hover:text-info-fg group-hover/node:pointer-events-auto group-hover/node:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
+              >
+                <Play className="size-3" />
+              </button>
+            </Tip>
+          )
         )}
       </div>
 

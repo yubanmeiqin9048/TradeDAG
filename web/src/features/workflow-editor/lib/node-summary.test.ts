@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import { constantOperand, type DraftNode, type NodeConfig } from "./graph";
-import { nodeDisplayTitle, nodeSummary, type SummaryCatalog } from "./node-summary";
+import { nodeDisplayTitle, nodeSummary, nodeSummaryLines, type SummaryCatalog } from "./node-summary";
 
 const CATALOG: SummaryCatalog = {
   strategies: [
@@ -240,5 +240,12 @@ describe("nodeSummary", () => {
     expect(ewText).toContain("本批等权 60%");
     expect(ewText).toContain("仅买入");
     expect(ewText).toContain("差额≥1%");
+
+    const ewLines = nodeSummaryLines(ewRebalance, CATALOG);
+    expect(ewLines.primary).toContain("本批等权 60%");
+    expect(ewLines.secondary).toContain("主仓（实盘）");
+    expect(ewLines.secondary).toContain("卖 1 档");
+    expect(ewLines.secondary).not.toContain("自动提交");
+    expect(ewLines.secondary).not.toContain("人工确认");
   });
 });

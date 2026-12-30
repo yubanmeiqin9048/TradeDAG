@@ -154,6 +154,86 @@ it("宽节点卡片渲染微凹数据井、低眩光类目语义图标、外框�
   expect(routePortHandle.style.right).toBe("");
 });
 
+it("交易节点在抬头右侧直接区分人工确认与自动确认，且不遮挡悬停试运行按钮", () => {
+  const tradeGraph: Graph = {
+    nodes: [
+      {
+        node_id: "trade-manual",
+        x: 40,
+        y: 80,
+        enabled: true,
+        name: "主仓开仓",
+        config: {
+          kind: "trade",
+          action: "buy",
+          unit_scope: "fixed",
+          unit_ids: ["u-1"],
+          sizing: { mode: "fixed_shares", value: { kind: "constant", value: 200, unit: "shares" }, direction: "both", min_delta_unit: "amount" },
+          rule: {
+            priority: 0,
+            pricing: { mode: "counterparty", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
+            confirmation: "manual",
+            shortage_policy: "best_effort",
+            opening_auction: false,
+            closing_auction: false,
+            pre_submit: false,
+          },
+        },
+      },
+      {
+        node_id: "trade-auto",
+        x: 340,
+        y: 80,
+        enabled: true,
+        name: "止损卖出",
+        config: {
+          kind: "trade",
+          action: "sell",
+          unit_scope: "inherit",
+          unit_ids: [],
+          sizing: { mode: "all", value: null, direction: "both", min_delta_unit: "amount" },
+          rule: {
+            priority: 0,
+            pricing: { mode: "counterparty", rank: 1, price: null, value: null, offset_mode: "none", offset_value: "0", clamp_to_limits: false },
+            confirmation: "auto",
+            shortage_policy: "best_effort",
+            opening_auction: false,
+            closing_auction: false,
+            pre_submit: false,
+          },
+        },
+      },
+    ],
+    edges: [],
+    annotations: [],
+  };
+
+  const onRunToNode = vi.fn();
+  const { container } = renderCanvas({
+    graph: tradeGraph,
+    editable: true,
+    onRunToNode,
+  });
+
+  const manualBadge = container.querySelector(
+    '[data-canvas-node="trade-manual"] [data-trade-confirmation="manual"]',
+  ) as HTMLElement;
+  expect(manualBadge).not.toBeNull();
+  expect(manualBadge).toHaveTextContent("人工确认");
+  expect(manualBadge.className).toContain("bg-inset/85");
+
+  const autoBadge = container.querySelector(
+    '[data-canvas-node="trade-auto"] [data-trade-confirmation="auto"]',
+  ) as HTMLElement;
+  expect(autoBadge).not.toBeNull();
+  expect(autoBadge).toHaveTextContent("自动确认");
+  expect(autoBadge.className).toContain("bg-info/10");
+  expect(autoBadge.className).toContain("text-info-fg");
+
+  fireEvent.click(screen.getByRole("button", { name: "试运行到 止损卖出" }));
+  expect(onRunToNode).toHaveBeenCalledWith("trade-auto");
+});
+
 it("只读回放模式下自动消解密集节点碰撞，且零命中的未连线兜底与不可计算出口不虚撑卡高", () => {
   const stackedGraph: Graph = {
     nodes: [
