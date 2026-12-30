@@ -215,4 +215,40 @@ describe("upgraded Sugiyama autoLayoutGraph", () => {
     expect(empty).toEqual(g.annotations![1]);
     expect(note).toEqual(g.annotations![2]);
   });
+
+  it("事件触发入口直连计算或分流节点时不空出第 1 列，并沿事件股票出口平直对齐", () => {
+    const eventTrigger: NodeConfig = {
+      kind: "trigger",
+      name: "盘前竞价选股入口",
+      schedule: { mode: "watchlist_event", watchlist_id: "wl-1", change: "joined" },
+      run_seconds: 300,
+      result_seconds: 60,
+      plan_seconds: 60,
+    };
+
+    const g: Graph = {
+      nodes: [
+        node("t-daily", defaultConfig("trigger"), 0, 0),
+        node("pos", { kind: "positions", unit_ids: ["u1"] }, 200, 0),
+        node("r-top", defaultConfig("route", "exclusive"), 400, 0),
+        node("t-ev", eventTrigger, 0, 260),
+        node("cmp", defaultConfig("compute"), 300, 260),
+        node("r-ev", defaultConfig("route", "exclusive"), 600, 260),
+      ],
+      edges: [
+        edge("t-daily", "pos", "start"),
+        edge("pos", "r-top"),
+        edge("t-ev", "cmp", "data", "event_out", "in"),
+        edge("cmp", "r-ev"),
+      ],
+    };
+
+    const laid = autoLayoutGraph(g);
+    const byId = new Map(laid.nodes.map((n) => [n.node_id, n]));
+
+    // 事件触发直连的 compute 应紧贴触发列右侧（与上方 positions 同在第 1 列），不留空列
+    expect(byId.get("cmp")!.x).toBe(byId.get("pos")!.x);
+    expect(byId.get("r-ev")!.x).toBe(byId.get("r-top")!.x);
+    expect(hasNodeCollisions(laid.nodes, undefined, { edges: laid.edges, editable: true })).toBe(false);
+  });
 });

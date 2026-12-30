@@ -1503,7 +1503,6 @@ export function autoLayoutGraph(
       routeFooterRowH: ROUTE_FOOTER_ROW_H,
       routeOtherPortId: ROUTE_OTHER_PORT_ID,
       routeIncomputablePortId: ROUTE_INCOMPUTABLE_PORT_ID,
-      isStart,
       inputPorts,
       outputPorts,
       isRouteSpecialExitVisible,

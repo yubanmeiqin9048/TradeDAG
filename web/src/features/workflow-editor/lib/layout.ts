@@ -34,7 +34,6 @@ export interface LayoutGeometry {
   routeFooterRowH: number;
   routeOtherPortId: typeof ROUTE_OTHER_PORT_ID;
   routeIncomputablePortId: typeof ROUTE_INCOMPUTABLE_PORT_ID;
-  isStart: (kind: NodeKind) => boolean;
   inputPorts: (config: NodeConfig) => PortDescriptor[];
   outputPorts: (config: NodeConfig) => PortDescriptor[];
   isRouteSpecialExitVisible: (
@@ -81,10 +80,8 @@ function snapUpGrid(value: number): number {
   return Math.ceil(value / LAYOUT_GRID) * LAYOUT_GRID;
 }
 
-function baseStageColumn(kind: NodeKind, isStart: (k: NodeKind) => boolean): number {
-  if (kind === "trigger") return 0;
-  if (isStart(kind)) return 1;
-  return 2;
+function baseStageColumn(kind: NodeKind): number {
+  return kind === "trigger" ? 0 : 1;
 }
 
 function buildNodePortMetrics(
@@ -169,13 +166,12 @@ function assignTightLayers(
   incoming: ReadonlyMap<string, readonly string[]>,
   outgoing: ReadonlyMap<string, readonly string[]>,
   byId: ReadonlyMap<string, DraftNode>,
-  geo: LayoutGeometry,
 ): Map<string, number> {
   const indeg = new Map<string, number>();
   const depth = new Map<string, number>();
   for (const n of nodes) {
     indeg.set(n.node_id, incoming.get(n.node_id)?.length ?? 0);
-    depth.set(n.node_id, baseStageColumn(n.config.kind, geo.isStart));
+    depth.set(n.node_id, baseStageColumn(n.config.kind));
   }
 
   const queue = nodes.filter((n) => (indeg.get(n.node_id) ?? 0) === 0).map((n) => n.node_id);
@@ -190,7 +186,7 @@ function assignTightLayers(
     const d = depth.get(id) ?? 0;
     for (const childId of outgoing.get(id) ?? []) {
       const child = byId.get(childId)!;
-      const nextDepth = Math.max(depth.get(childId) ?? 0, d + 1, baseStageColumn(child.config.kind, geo.isStart));
+      const nextDepth = Math.max(depth.get(childId) ?? 0, d + 1, baseStageColumn(child.config.kind));
       depth.set(childId, nextDepth);
       const nextIndeg = (indeg.get(childId) ?? 1) - 1;
       indeg.set(childId, nextIndeg);
@@ -484,7 +480,7 @@ export function runSugiyamaLayout(
     }
   }
 
-  const depth = assignTightLayers(g.nodes, incoming, outgoing, byId, geo);
+  const depth = assignTightLayers(g.nodes, incoming, outgoing, byId);
   const uniqueCols = [...new Set(depth.values())].sort((a, b) => a - b);
   const colIndex = new Map(uniqueCols.map((c, idx) => [c, idx]));
   const nodeCol = new Map<string, number>();
@@ -789,7 +785,9 @@ export function runSugiyamaLayout(
       dummyIds.has(e.from) ||
       dummyIds.has(e.to) ||
       (connectedOutPorts.get(e.from)?.size ?? 0) > 1 ||
-      (connectedInPorts.get(e.to)?.size ?? 0) > 1;
+      (connectedInPorts.get(e.to)?.size ?? 0) > 1 ||
+      (metricsById.get(e.from)?.outPorts.size ?? 0) > 1 ||
+      (metricsById.get(e.to)?.inPorts.size ?? 0) > 1;
 
     const desiredChildY = (e: VirtualEdge, parentY: number) =>
       usesPortAnchor(e) ? parentY + e.fromPortOffsetY - e.toPortOffsetY : parentY;
