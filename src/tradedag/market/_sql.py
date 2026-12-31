@@ -308,6 +308,37 @@ def _query_by_securities[T](
     return {Security(market, code): load_json(model, payload) for market, code, payload in rows}
 
 
+def _securities_with_earlier_rows(
+    conn: sqlite3.Connection,
+    table: Literal["daily_bars", "daily_money_flows"],
+    plugin_id: str,
+    api_version: int,
+    securities: tuple[Security, ...],
+    before_iso: str,
+) -> set[Security]:
+    found: set[Security] = set()
+    for start in range(0, len(securities), _SECURITY_BATCH_SIZE):
+        chunk = securities[start : start + _SECURITY_BATCH_SIZE]
+        values_sql = ",".join("(?,?)" for _ in chunk)
+        params: list[object] = []
+        for sec in chunk:
+            params.append(sec.market)
+            params.append(sec.code)
+        params.extend((plugin_id, api_version, before_iso))
+        sql = (
+            f"WITH candidates(market, code) AS (VALUES {values_sql}) "
+            f"SELECT c.market, c.code FROM candidates c "
+            f"WHERE EXISTS ("
+            f"SELECT 1 FROM {table} b "
+            f"WHERE b.plugin_id=? AND b.api_version=? "
+            f"AND b.market=c.market AND b.code=c.code AND b.trading_date < ?"
+            f")"
+        )
+        for market, code in conn.execute(sql, params).fetchall():
+            found.add(Security(market, code))
+    return found
+
+
 def _covering_daily_range_meta(
     range_rows: list[tuple[str, str, str | None, int, str, str]],
     start_date: date,
@@ -614,6 +645,18 @@ class MarketHistoryCacheStore:
                 extra_params=(start_iso, end_iso),
                 order_by="market ASC, code ASC, trading_date ASC",
             )
+            has_earlier: set[Security] = set()
+            if start_date > _MIN_HISTORY_DATE:
+                exhausted_candidates = tuple(sec for sec, meta in covered.items() if meta[3])
+                if exhausted_candidates:
+                    has_earlier = _securities_with_earlier_rows(
+                        conn,
+                        "daily_bars",
+                        plugin_id,
+                        api_version,
+                        exhausted_candidates,
+                        start_iso,
+                    )
         grouped_bars: dict[Security, list[HistoricalDailyBar]] = {sec: [] for sec in covered}
         for market, code, payload in bar_rows:
             grouped_bars[Security(market, code)].append(load_json(HistoricalDailyBar, payload))
@@ -626,7 +669,7 @@ class MarketHistoryCacheStore:
                 stamp=load_json(Stamp, latest_stamp_json),
                 bars=tuple(grouped_bars[sec]),
                 delisted=delisted_flag,
-                exhausted_start=exhausted_flag,
+                exhausted_start=exhausted_flag and sec not in has_earlier,
             )
         return result
 
@@ -818,6 +861,18 @@ class MarketHistoryCacheStore:
                 extra_params=(start_iso, end_iso),
                 order_by="market ASC, code ASC, trading_date ASC",
             )
+            has_earlier: set[Security] = set()
+            if start_date > _MIN_HISTORY_DATE:
+                exhausted_candidates = tuple(sec for sec, meta in covered.items() if meta[1])
+                if exhausted_candidates:
+                    has_earlier = _securities_with_earlier_rows(
+                        conn,
+                        "daily_money_flows",
+                        plugin_id,
+                        api_version,
+                        exhausted_candidates,
+                        start_iso,
+                    )
         grouped_flows: dict[Security, list[HistoricalDailyMoneyFlow]] = {sec: [] for sec in covered}
         for market, code, payload in flow_rows:
             grouped_flows[Security(market, code)].append(load_json(HistoricalDailyMoneyFlow, payload))
@@ -829,7 +884,7 @@ class MarketHistoryCacheStore:
                 end_date=end_date,
                 stamp=load_json(Stamp, latest_stamp_json),
                 flows=tuple(grouped_flows[sec]),
-                exhausted_start=exhausted_flag,
+                exhausted_start=exhausted_flag and sec not in has_earlier,
             )
         return result
 

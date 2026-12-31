@@ -758,6 +758,7 @@ def test_merged_intervals_anti_poisoning_extra_days_and_chunked_persistence(tmp_
         reader.daily_bars_range = wider_daily  # type: ignore[method-assign]
         live_slice = cache.daily_bars_range(SH600519, d3, live_day, dl)
         assert tuple(b.trading_date for b in live_slice.bars) == (d3, d4, live_day)
+        assert live_slice.exhausted_start is False
         assert store.get_daily_bars_range("v9_mkt", MARKET_API_VERSION, SH600519, d4, live_day) is None
 
         cached_earlier = cache.daily_bars_range(SH600519, date(2000, 1, 3), d4, dl)
@@ -806,9 +807,11 @@ def test_merged_intervals_anti_poisoning_extra_days_and_chunked_persistence(tmp_
         reader.daily_money_flows = wider_flows  # type: ignore[method-assign]
         live_flows = cache.daily_money_flows_range(SH600519, d3, live_day, dl)
         assert live_flows is not None and tuple(f.trading_date for f in live_flows.flows) == (d3, d4, live_day)
+        assert live_flows.exhausted_start is False
         assert store.get_daily_money_flows_range("v9_mkt", MARKET_API_VERSION, SH600519, d4, live_day) is None
         cached_flows = cache.daily_money_flows_range(SH600519, date(2005, 1, 4), d4, dl)
         assert cached_flows is not None and tuple(f.trading_date for f in cached_flows.flows) == (d2, d3, d4)
+        assert cached_flows.exhausted_start is True
         assert reader.calls["daily_money_flows"] == 1
 
         def intraday_with_extras(
@@ -1397,3 +1400,91 @@ def test_history_cache_store_roundtrips_trade_precision_and_rebuilds_on_schema_m
         assert persisted.timestamp_precision == "minute"
     finally:
         reopened.close()
+
+
+def test_store_sliced_reads_only_mark_exhausted_start_when_no_earlier_rows(tmp_path: Path) -> None:
+    d1 = date(2026, 9, 11)
+    d2 = date(2026, 9, 14)
+    d3 = date(2026, 9, 15)
+    d4 = date(2026, 9, 16)
+    sec_ipo = Security("SH", "688801")
+    sec_empty = Security("SH", "510300")
+    bars = tuple(
+        HistoricalDailyBar(
+            day, Decimal("10.00"), Decimal("10.20"), Decimal("9.90"), Decimal("10.10"), Decimal(1000), None
+        )
+        for day in (d1, d2, d3, d4)
+    )
+    flows = tuple(HistoricalDailyMoneyFlow(day, Decimal("500.00")) for day in (d2, d3, d4))
+
+    store = MarketHistoryCacheStore(tmp_path, synchronous="OFF")
+    try:
+        store.put_daily_bars_range(
+            "v9_mkt",
+            MARKET_API_VERSION,
+            HistoricalDailyBars(sec_ipo, d1, d4, _stamp(d4, source="v9_mkt"), bars, exhausted_start=True),
+        )
+        store.put_daily_bars_range(
+            "v9_mkt",
+            MARKET_API_VERSION,
+            HistoricalDailyBars(sec_empty, d1, d4, _stamp(d4, source="v9_mkt"), (), exhausted_start=True),
+        )
+        store.put_daily_money_flows_range(
+            "v9_mkt",
+            MARKET_API_VERSION,
+            HistoricalDailyMoneyFlows(sec_ipo, d2, d4, _stamp(d4, source="v9_mkt"), flows, exhausted_start=True),
+        )
+        store.put_daily_money_flows_range(
+            "v9_mkt",
+            MARKET_API_VERSION,
+            HistoricalDailyMoneyFlows(sec_empty, d2, d4, _stamp(d4, source="v9_mkt"), (), exhausted_start=True),
+        )
+
+        single_day = store.get_daily_bars_range("v9_mkt", MARKET_API_VERSION, sec_ipo, d4, d4)
+        assert single_day is not None
+        assert tuple(b.trading_date for b in single_day.bars) == (d4,)
+        assert single_day.exhausted_start is False
+
+        mid_slice = store.get_daily_bars_range("v9_mkt", MARKET_API_VERSION, sec_ipo, d3, d4)
+        assert mid_slice is not None
+        assert tuple(b.trading_date for b in mid_slice.bars) == (d3, d4)
+        assert mid_slice.exhausted_start is False
+
+        at_ipo = store.get_daily_bars_range("v9_mkt", MARKET_API_VERSION, sec_ipo, d1, d3)
+        assert at_ipo is not None
+        assert tuple(b.trading_date for b in at_ipo.bars) == (d1, d2, d3)
+        assert at_ipo.exhausted_start is True
+
+        before_ipo = store.get_daily_bars_range("v9_mkt", MARKET_API_VERSION, sec_ipo, date(2026, 8, 1), d2)
+        assert before_ipo is not None
+        assert tuple(b.trading_date for b in before_ipo.bars) == (d1, d2)
+        assert before_ipo.exhausted_start is True
+
+        pre_listing_empty = store.get_daily_bars_range(
+            "v9_mkt", MARKET_API_VERSION, sec_ipo, date(2026, 7, 1), date(2026, 8, 1)
+        )
+        assert pre_listing_empty is not None
+        assert pre_listing_empty.bars == ()
+        assert pre_listing_empty.exhausted_start is True
+
+        always_empty = store.get_daily_bars_range("v9_mkt", MARKET_API_VERSION, sec_empty, d4, d4)
+        assert always_empty is not None
+        assert always_empty.bars == ()
+        assert always_empty.exhausted_start is True
+
+        flow_single = store.get_daily_money_flows_range("v9_mkt", MARKET_API_VERSION, sec_ipo, d4, d4)
+        assert flow_single is not None
+        assert tuple(f.trading_date for f in flow_single.flows) == (d4,)
+        assert flow_single.exhausted_start is False
+
+        flow_at_start = store.get_daily_money_flows_range("v9_mkt", MARKET_API_VERSION, sec_ipo, d2, d3)
+        assert flow_at_start is not None
+        assert tuple(f.trading_date for f in flow_at_start.flows) == (d2, d3)
+        assert flow_at_start.exhausted_start is True
+
+        flow_empty = store.get_daily_money_flows_range("v9_mkt", MARKET_API_VERSION, sec_empty, d4, d4)
+        assert flow_empty is not None
+        assert flow_empty.flows == ()
+        assert flow_empty.exhausted_start is True
+    finally:
+        store.close()

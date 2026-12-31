@@ -120,9 +120,15 @@ def _chunks[T](items: tuple[T, ...], size: int = _FETCH_CHUNK_SIZE) -> Iterable[
 
 
 def _slice_daily_bars(entry: HistoricalDailyBars, start_date: date, end_date: date) -> HistoricalDailyBars:
+    sliced_exhausted = (
+        entry.exhausted_start
+        and (start_date <= entry.start_date or start_date <= entry.end_date + timedelta(days=1))
+        and not any(bar.trading_date < start_date for bar in entry.bars)
+    )
     if (
         entry.start_date == start_date
         and entry.end_date == end_date
+        and entry.exhausted_start == sliced_exhausted
         and all(start_date <= bar.trading_date <= end_date for bar in entry.bars)
     ):
         return entry
@@ -131,6 +137,7 @@ def _slice_daily_bars(entry: HistoricalDailyBars, start_date: date, end_date: da
         start_date=start_date,
         end_date=end_date,
         bars=tuple(bar for bar in entry.bars if start_date <= bar.trading_date <= end_date),
+        exhausted_start=sliced_exhausted,
     )
 
 
@@ -147,9 +154,15 @@ def _slice_money_flows(
     start_date: date,
     end_date: date,
 ) -> HistoricalDailyMoneyFlows:
+    sliced_exhausted = (
+        entry.exhausted_start
+        and (start_date <= entry.start_date or start_date <= entry.end_date + timedelta(days=1))
+        and not any(flow.trading_date < start_date for flow in entry.flows)
+    )
     if (
         entry.start_date == start_date
         and entry.end_date == end_date
+        and entry.exhausted_start == sliced_exhausted
         and all(start_date <= flow.trading_date <= end_date for flow in entry.flows)
     ):
         return entry
@@ -158,6 +171,7 @@ def _slice_money_flows(
         start_date=start_date,
         end_date=end_date,
         flows=tuple(flow for flow in entry.flows if start_date <= flow.trading_date <= end_date),
+        exhausted_start=sliced_exhausted,
     )
 
 

@@ -2782,3 +2782,166 @@ def test_pit_prefix_cache_and_metrics_eod_daily_and_settlement_batching(
     finally:
         svc.close()
         store.close()
+
+
+def test_pit_hot_start_single_day_read_on_exhausted_ipo_does_not_poison_history(
+    tmp_path: Path, local_sessions: tuple[date, ...]
+) -> None:
+    ipo_sessions = tuple(day for day in local_sessions if date(2026, 9, 1) <= day <= date(2026, 11, 30))[:16]
+    assert len(ipo_sessions) == 16
+    target_day = ipo_sessions[-1]
+    earlier_day = ipo_sessions[3]
+    real_clock = _MutableClock(datetime(2026, 12, 31, 16, 0, tzinfo=BEIJING))
+    sec_ipo = Security("SH", "688801")
+
+    class _ExhaustedIpoCap(_MemoryMarketCapability):
+        def __init__(self, clock: _MutableClock) -> None:
+            super().__init__(clock)
+            self.daily_calls = 0
+            self.flow_calls = 0
+
+        def daily_bars_range(self, securities, start_date, end_date, deadline, *, stop=None):
+            del deadline, stop
+            self.daily_calls += 1
+            out: dict[Security, HistoricalDailyBars | Problem] = {}
+            for sec in securities:
+                all_bars = tuple(self.daily.get(sec, ()))
+                actual_start = min(start_date, all_bars[0].trading_date) if all_bars else start_date
+                actual_end = max(end_date, all_bars[-1].trading_date) if all_bars else end_date
+                out[sec] = HistoricalDailyBars(
+                    sec,
+                    actual_start,
+                    actual_end,
+                    self._stamp(actual_end),
+                    all_bars,
+                    exhausted_start=True,
+                )
+            return out
+
+        def daily_money_flows(self, securities, start_date, end_date, deadline, *, stop=None):
+            del deadline, stop
+            self.flow_calls += 1
+            out: dict[Security, HistoricalDailyMoneyFlows | Problem] = {}
+            for sec in securities:
+                all_flows = tuple(self.money_flows.get(sec, ()))
+                actual_start = min(start_date, all_flows[0].trading_date) if all_flows else start_date
+                actual_end = max(end_date, all_flows[-1].trading_date) if all_flows else end_date
+                out[sec] = HistoricalDailyMoneyFlows(
+                    sec,
+                    actual_start,
+                    actual_end,
+                    self._stamp(actual_end),
+                    all_flows,
+                    exhausted_start=True,
+                )
+            return out
+
+    cap = _ExhaustedIpoCap(real_clock)
+    cap.daily[sec_ipo] = [
+        HistoricalDailyBar(
+            day,
+            Decimal("50.00") + Decimal(idx),
+            Decimal("51.00") + Decimal(idx),
+            Decimal("49.00") + Decimal(idx),
+            Decimal("50.50") + Decimal(idx),
+            Decimal(10000 + idx * 100),
+            Decimal(500000 + idx * 10000),
+        )
+        for idx, day in enumerate(ipo_sessions)
+    ]
+    cap.money_flows[sec_ipo] = [
+        HistoricalDailyMoneyFlow(day, Decimal(1000 + idx * 100)) for idx, day in enumerate(ipo_sessions)
+    ]
+    cap.actions[sec_ipo] = ()
+    cap.intraday[(sec_ipo, target_day)] = HistoricalIntraday(
+        sec_ipo,
+        target_day,
+        cap._stamp(target_day),
+        "ohlc",
+        Decimal("64.50"),
+        Decimal("65.00"),
+        _minute_bars_for_day(target_day, [Decimal("65.00")] * 240, kind="ohlc", vol_per_min=Decimal(100)),
+    )
+    cap.intraday[(sec_ipo, earlier_day)] = HistoricalIntraday(
+        sec_ipo,
+        earlier_day,
+        cap._stamp(earlier_day),
+        "ohlc",
+        Decimal("52.50"),
+        Decimal("53.00"),
+        _minute_bars_for_day(earlier_day, [Decimal("53.00")] * 240, kind="ohlc", vol_per_min=Decimal(100)),
+    )
+    cap.opening_auctions_data[(sec_ipo, target_day)] = HistoricalOpeningAuction(
+        sec_ipo,
+        target_day,
+        cap._stamp(target_day),
+        price=Decimal("65.00"),
+        matched_shares=2000,
+        unmatched_shares=-200,
+    )
+
+    t_pre_open = datetime.combine(target_day, time(9, 29, 1), BEIJING)
+    dl = t_pre_open + timedelta(minutes=1)
+    t_target_eod = datetime.combine(target_day, time(15, 0), BEIJING)
+    t_earlier_eod = datetime.combine(earlier_day, time(15, 0), BEIJING)
+    spec_11 = InputSpec(period="day", adjustment="none", window=11, include_in_progress=False)
+    spec_30 = InputSpec(period="day", adjustment="none", window=30, include_in_progress=False)
+
+    pit_cold, store_cold, svc_cold = _make_pit_market(tmp_path, cap, as_of=t_pre_open)
+    try:
+        facts_cold = pit_cold.facts_many((sec_ipo,), dl, fields=("suspended",))[sec_ipo]
+        assert isinstance(facts_cold, SecurityFacts) and facts_cold.suspended is False
+        hist_cold = pit_cold.history_many((sec_ipo,), spec_11, t_pre_open, dl)[sec_ipo]
+        assert isinstance(hist_cold, History) and len(hist_cold.bars) == 11
+        pit_cold.set_as_of(t_target_eod)
+        q_flow_cold = pit_cold.quote_many((sec_ipo,), t_target_eod + timedelta(minutes=1), fields=("main_net_inflow",))[
+            sec_ipo
+        ]
+        assert isinstance(q_flow_cold, Quote) and q_flow_cold.main_net_inflow == Decimal(2500)
+        pit_cold.set_as_of(t_earlier_eod)
+        q_flow_early_cold = pit_cold.quote_many(
+            (sec_ipo,),
+            t_earlier_eod + timedelta(minutes=1),
+            fields=("main_net_inflow",),
+        )[sec_ipo]
+        assert isinstance(q_flow_early_cold, Quote) and q_flow_early_cold.main_net_inflow == Decimal(1300)
+    finally:
+        svc_cold.close()
+        store_cold.close()
+
+    cap.daily_calls = 0
+    cap.flow_calls = 0
+    pit_hot, store_hot, svc_hot = _make_pit_market(tmp_path, cap, as_of=t_pre_open)
+    try:
+        facts_hot = pit_hot.facts_many((sec_ipo,), dl, fields=("suspended",))[sec_ipo]
+        assert isinstance(facts_hot, SecurityFacts) and facts_hot.suspended is False
+        q_auc_hot = pit_hot.quote_many((sec_ipo,), dl, fields=("open", "auction_amount"))[sec_ipo]
+        assert isinstance(q_auc_hot, Quote)
+        assert q_auc_hot.open == Decimal("65.00")
+
+        hist_hot = pit_hot.history_many((sec_ipo,), spec_11, t_pre_open, dl)[sec_ipo]
+        assert isinstance(hist_hot, History) and len(hist_hot.bars) == 11
+        assert [b.start.date() for b in hist_hot.bars] == list(ipo_sessions[-12:-1])
+
+        short_hot = pit_hot.history_many((sec_ipo,), spec_30, t_pre_open, dl)[sec_ipo]
+        assert isinstance(short_hot, Problem) and short_hot.code == "history_short"
+
+        pit_hot.set_as_of(t_target_eod)
+        q_flow_hot = pit_hot.quote_many((sec_ipo,), t_target_eod + timedelta(minutes=1), fields=("main_net_inflow",))[
+            sec_ipo
+        ]
+        assert isinstance(q_flow_hot, Quote) and q_flow_hot.main_net_inflow == Decimal(2500)
+
+        pit_hot.set_as_of(t_earlier_eod)
+        q_flow_early_hot = pit_hot.quote_many(
+            (sec_ipo,),
+            t_earlier_eod + timedelta(minutes=1),
+            fields=("main_net_inflow",),
+        )[sec_ipo]
+        assert isinstance(q_flow_early_hot, Quote) and q_flow_early_hot.main_net_inflow == Decimal(1300)
+
+        assert cap.daily_calls == 0
+        assert cap.flow_calls == 0
+    finally:
+        svc_hot.close()
+        store_hot.close()
