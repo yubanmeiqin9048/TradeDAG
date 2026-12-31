@@ -51,7 +51,7 @@ export function DistributionPanel({ distributions }: { distributions: OverviewDi
 
   return (
     <div className="flex flex-col">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-soft bg-inset/45 px-4 py-2 sm:px-5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-soft bg-inset/45 px-4 py-1.5">
         <ToggleGroup
           value={[kind]}
           onValueChange={(next) => {
@@ -85,12 +85,12 @@ export function DistributionPanel({ distributions }: { distributions: OverviewDi
           icon={Filter}
           title="选定范围内尚无平仓分布样本"
           description="产生卖出平仓成交后，将按收益率区间、持有交易日、买入时段、星期与月份自动汇总分布"
-          className="min-h-[216px]"
+          className="min-h-[172px]"
         />
       ) : kind === "monthly" ? (
         <MonthlyBreakdownTable rows={distributions.monthly_pnl} />
       ) : (
-        <div className="divide-y divide-border-soft px-4 py-1 sm:px-5">
+        <div className="max-h-[192px] divide-y divide-border-soft overflow-y-auto px-4 py-0.5">
           {buckets.map((b) => {
             const widthPct = b.count > 0 ? Math.max(4, Math.round((b.count / maxCount) * 100)) : 0;
             const winPct = b.count > 0 ? Math.round((b.win_count / b.count) * 100) : 0;
@@ -98,7 +98,7 @@ export function DistributionPanel({ distributions }: { distributions: OverviewDi
             return (
               <div
                 key={b.key}
-                className="grid grid-cols-12 items-center gap-2 py-2 text-xs"
+                className="grid grid-cols-12 items-center gap-2 py-1.5 text-xs"
               >
                 <div className="col-span-4 truncate font-medium text-foreground sm:col-span-3">
                   {b.label}
@@ -141,8 +141,8 @@ export function DistributionPanel({ distributions }: { distributions: OverviewDi
 
 function MonthlyBreakdownTable({ rows }: { rows: readonly OverviewMonthlyPnl[] }) {
   return (
-    <DataTable containerClassName="max-h-[240px] overflow-auto">
-      <DataTableHeader sticky={false}>
+    <DataTable containerClassName="max-h-[192px] overflow-auto">
+      <DataTableHeader>
         <tr>
           <DataTableHead>月份</DataTableHead>
           <DataTableHead numeric>买/平</DataTableHead>
@@ -209,14 +209,14 @@ export function CalendarHeatmapPanel({
         icon={CalendarDays}
         title="暂无交易日历盈亏记录"
         description="产生交易后，这里按交易日呈现实盘/模拟盈亏热力格，点击任意日期可下钻筛选当日明细"
-        className="min-h-[248px]"
+        className="min-h-[200px]"
       />
     );
   }
 
   return (
     <div className="flex flex-col">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-soft bg-inset/45 px-4 py-2 text-2xs text-faint sm:px-5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-soft bg-inset/45 px-4 py-1.5 text-2xs text-faint">
         <span>点击任意交易日格可按单日下钻筛选，再次点击取消</span>
         <div className="flex items-center gap-2 font-mono">
           <span className="inline-flex items-center gap-1">
@@ -231,7 +231,7 @@ export function CalendarHeatmapPanel({
         </div>
       </div>
 
-      <div className="max-h-[228px] space-y-3 overflow-y-auto px-4 py-3 sm:px-5">
+      <div className="max-h-[176px] space-y-2.5 overflow-y-auto px-4 py-2.5">
         {groups.map(([month, days]) => (
           <div key={month} className="space-y-1.5">
             <div className="flex items-center justify-between text-2xs text-muted-foreground">

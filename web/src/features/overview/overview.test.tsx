@@ -528,6 +528,7 @@ afterEach(() => {
   cleanup();
   toast.clear();
   window.location.hash = "";
+  localStorage.removeItem("workbench.overview.analytics.collapsed");
   resetEnvironmentFilter();
   vi.restoreAllMocks();
 });
@@ -1284,4 +1285,36 @@ it("明细四表支持统一列头与排序方向切换、移除旧 best/worst �
     "aria-sort",
     "descending",
   );
+});
+
+it("支持折叠与展开收益曲线及风险剖析面板，并为明细表启用吸顶表头与内部滚动容器", async () => {
+  window.location.hash = "";
+  vi.spyOn(api, "status").mockResolvedValue(HEALTHY_STATUS);
+  vi.spyOn(api, "plans").mockResolvedValue({ items: [], total: 0, refreshed_at: NOW });
+  vi.spyOn(api, "overview").mockResolvedValue(ANALYTICS_OVERVIEW);
+  vi.spyOn(api, "overviewBuys").mockResolvedValue({ items: BUY_RECORDS, total: BUY_RECORDS.length, refreshed_at: NOW });
+
+  renderApp();
+
+  const chartSection = await screen.findByRole("region", { name: "收益曲线与风险剖析" });
+  expect(await within(chartSection).findByRole("img", { name: "累计已实现收益曲线" })).toBeInTheDocument();
+
+  const detailSection = screen.getByRole("region", { name: "交易收益明细分析" });
+  expect(await within(detailSection).findByText("SZ000002")).toBeInTheDocument();
+  const tableHead = detailSection.querySelector("thead");
+  expect(tableHead?.className).toContain("sticky");
+  const tableScrollContainer = detailSection.querySelector("table")?.parentElement;
+  expect(tableScrollContainer?.className).toContain("overflow-auto");
+
+  fireEvent.click(within(chartSection).getByRole("button", { name: "收起收益曲线与风险剖析" }));
+  await waitFor(() =>
+    expect(within(chartSection).queryByRole("img", { name: "累计已实现收益曲线" })).not.toBeInTheDocument(),
+  );
+  expect(localStorage.getItem("workbench.overview.analytics.collapsed")).toBe("1");
+  expect(within(chartSection).getByText("-250.00 元")).toBeInTheDocument();
+  expect(within(chartSection).getByText("36.80 元")).toBeInTheDocument();
+
+  fireEvent.click(within(chartSection).getByRole("button", { name: "展开收益曲线与风险剖析" }));
+  expect(await within(chartSection).findByRole("img", { name: "累计已实现收益曲线" })).toBeInTheDocument();
+  expect(localStorage.getItem("workbench.overview.analytics.collapsed")).toBe("0");
 });

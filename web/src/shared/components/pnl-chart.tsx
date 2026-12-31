@@ -10,11 +10,11 @@ import { cn } from "@/shared/lib/utils";
 export type PnlChartMode = "cumulative" | "daily" | "drawdown";
 
 const VIEW_W = 680;
-const VIEW_H = 224;
+const VIEW_H = 176;
 const PAD_L = 58;
 const PAD_R = 16;
-const PAD_T = 18;
-const PAD_B = 28;
+const PAD_T = 14;
+const PAD_B = 24;
 const PLOT_W = VIEW_W - PAD_L - PAD_R;
 const PLOT_H = VIEW_H - PAD_T - PAD_B;
 
@@ -73,7 +73,7 @@ export function PnlChart({
         icon={BarChart3}
         title="选定范围内尚无成交记录"
         description="产生买入或平仓卖出后，这里会按交易日绘制累计已实现收益曲线、每日盈亏分布与水下回撤"
-        className="min-h-[248px]"
+        className="min-h-[200px]"
       />
     );
   }
@@ -141,7 +141,7 @@ export function PnlChart({
 
   return (
     <div className="flex flex-col">
-      <div className="flex flex-col gap-1 border-b border-border-soft bg-inset/45 px-4 py-2 text-2xs sm:px-5">
+      <div className="flex flex-col gap-0.5 border-b border-border-soft bg-inset/45 px-4 py-1.5 text-2xs">
         <div className="flex h-4 items-center gap-x-4 overflow-hidden whitespace-nowrap font-mono tabular-nums">
           <span className="font-semibold text-foreground">{active.trading_date}</span>
           <span className="text-faint">
@@ -180,12 +180,12 @@ export function PnlChart({
         </div>
       </div>
 
-      <div className="px-2 py-2.5 sm:px-3">
+      <div className="px-2 py-1.5 sm:px-3">
         <svg
           role="img"
           aria-label={ariaLabel}
           viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
-          className="h-[224px] w-full select-none overflow-visible"
+          className="h-[168px] w-full select-none overflow-visible"
           onMouseLeave={() => setHoveredIdx(null)}
         >
           <defs>

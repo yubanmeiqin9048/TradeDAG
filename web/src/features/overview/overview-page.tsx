@@ -6,6 +6,8 @@ import {
   ArrowUpRight,
   BarChart3,
   Briefcase,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Download,
   Filter,
@@ -50,7 +52,8 @@ import { SecurityLabel } from "@/shared/components/security-label";
 import { Badge } from "@/shared/ui/badge";
 import { ErrorBanner } from "@/shared/ui/banner";
 import { Button, ButtonLink } from "@/shared/ui/button";
-import { Card, CardHeader } from "@/shared/ui/card";
+import { Card } from "@/shared/ui/card";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/shared/ui/collapsible";
 import { CountBadge } from "@/shared/ui/count-badge";
 import { EmptyState } from "@/shared/ui/empty-state";
 import { Input } from "@/shared/ui/input";
@@ -62,7 +65,7 @@ import { StatusDot } from "@/shared/ui/status-dot";
 import { DataTable, DataTableBody, DataTableHead, DataTableHeader, nextSortState, SortableHead, type SortOrder } from "@/shared/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/shared/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/shared/ui/toggle-group";
-import { Tip } from "@/shared/ui/tooltip";
+import { HelpTip, Tip } from "@/shared/ui/tooltip";
 import { useEnvironmentFilter } from "@/shared/hooks/use-environment-filter";
 import { isNonZeroDecimal, isPositiveDecimal, signedYuan } from "@/shared/lib/decimal";
 import {
@@ -79,6 +82,16 @@ import {
 import { refetchAll, workbenchQueryOptions } from "@/shared/lib/query";
 import { useOrigin } from "@/shared/lib/return-link";
 import { cn } from "@/shared/lib/utils";
+
+const ANALYTICS_COLLAPSED_KEY = "workbench.overview.analytics.collapsed";
+
+function readStoredAnalyticsOpen(): boolean {
+  try {
+    return localStorage.getItem(ANALYTICS_COLLAPSED_KEY) !== "1";
+  } catch {
+    return true;
+  }
+}
 
 const RANGE_OPTIONS: { value: OverviewRange; label: string }[] = [
   { value: "7d", label: "近 7 天" },
@@ -178,7 +191,17 @@ export function OverviewPage() {
   const [tradingDate, setTradingDate] = useState<string | null>(null);
 
   const [chartView, setChartView] = useState<ChartViewMode>("cumulative");
+  const [analyticsOpen, setAnalyticsOpen] = useState<boolean>(readStoredAnalyticsOpen);
   const [detailTab, setDetailTab] = useState<DetailTab>("buys");
+
+  const handleAnalyticsOpenChange = (open: boolean) => {
+    setAnalyticsOpen(open);
+    try {
+      localStorage.setItem(ANALYTICS_COLLAPSED_KEY, open ? "0" : "1");
+    } catch {
+      // 忽略存储受限环境
+    }
+  };
 
   const [posSort, setPosSort] = useState<PositionSortKey>("market_value");
   const [posOrder, setPosOrder] = useState<SortOrder>("desc");
@@ -508,14 +531,18 @@ export function OverviewPage() {
               ? totals.securities
               : totals.boards;
 
-  return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3 py-3 sm:px-6 sm:py-5">
-      {overview.error && <ErrorBanner error={overview.error} />}
-      {detail.error && <ErrorBanner error={detail.error} />}
+  const tableContainerClass = cn(
+    "min-h-0 flex-1 overflow-auto",
+    analyticsOpen
+      ? "max-h-[min(420px,54vh)] [@media(min-height:800px)]:@[1020px]:max-h-none"
+      : "max-h-[min(480px,62vh)] [@media(min-height:600px)]:@[820px]:max-h-none",
+  );
 
+  return (
+    <div className="flex h-full min-h-0 flex-col overflow-hidden">
       <section
         aria-label="分析筛选与运行脉搏"
-        className="flex flex-wrap items-center justify-between gap-2.5"
+        className="flex flex-none flex-wrap items-center justify-between gap-2 border-b border-border-soft bg-background px-3 py-2 sm:px-5"
       >
         <div className="flex flex-wrap items-center gap-2">
           <EnvironmentFilterControl value={filter} onChange={setFilter} size="compact" />
@@ -633,462 +660,542 @@ export function OverviewPage() {
         </nav>
       </section>
 
-      <section aria-label="核心交易绩效">
-        <Card className="overflow-hidden">
-          {initialLoading ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 divide-border-soft">
-              {Array.from({ length: 6 }, (_, idx) => (
-                <div key={idx} className="space-y-2 border-b border-r border-border-soft px-4 py-3.5 2xl:px-5">
-                  <Skeleton className="h-3.5 w-20" />
-                  <Skeleton className="h-7 w-28" />
-                  <div className="space-y-1 pt-2">
-                    <Skeleton className="h-3 w-full" />
-                    <Skeleton className="h-3 w-full" />
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div
+          className={cn(
+            "flex min-h-full flex-col gap-2.5 px-3 py-2.5 sm:px-5 sm:py-3",
+            analyticsOpen
+              ? "[@media(min-height:800px)]:@[1020px]:h-full"
+              : "[@media(min-height:600px)]:@[820px]:h-full",
+          )}
+        >
+          {overview.error && <ErrorBanner error={overview.error} className="flex-none" />}
+          {detail.error && <ErrorBanner error={detail.error} className="flex-none" />}
+
+          <section aria-label="核心交易绩效" className="flex-none">
+            <Card className="overflow-hidden">
+              {initialLoading ? (
+                <div className="grid grid-cols-2 gap-px bg-border-soft @[560px]:grid-cols-3 @[1020px]:grid-cols-6">
+                  {Array.from({ length: 6 }, (_, idx) => (
+                    <div key={idx} className="space-y-1.5 bg-card px-3.5 py-2.5 2xl:px-4">
+                      <Skeleton className="h-3.5 w-20" />
+                      <Skeleton className="h-6 w-24" />
+                      <div className="space-y-1 pt-1.5">
+                        <Skeleton className="h-3 w-full" />
+                        <Skeleton className="h-3 w-full" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : summary ? (
+                <div className="grid grid-cols-2 gap-px bg-border-soft @[560px]:grid-cols-3 @[1020px]:grid-cols-6">
+                  <div className="flex min-w-0 flex-col bg-card px-3.5 py-2.5 2xl:px-4">
+                    <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
+                      <span>综合净收益</span>
+                      {summary.total_pnl == null ? (
+                        <Badge tone="warn">浮盈未知</Badge>
+                      ) : summary.total_return ? (
+                        <span className={cn("font-mono text-2xs tabular-nums", pnlToneClass(summary.total_return))}>
+                          {signedPct(summary.total_return)}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="mt-1 flex items-baseline gap-1">
+                      <span
+                        className={cn(
+                          "font-mono text-lg leading-none font-semibold tracking-tight tabular-nums",
+                          summary.total_pnl != null ? pnlToneClass(summary.total_pnl) : pnlToneClass(summary.realized_pnl),
+                        )}
+                      >
+                        {summary.total_pnl != null ? signedYuan(summary.total_pnl) : signedYuan(summary.realized_pnl)}
+                      </span>
+                      <span className="text-2xs text-faint">元</span>
+                    </div>
+                    <KpiSubRows
+                      rows={[
+                        { label: "已实现", value: signedYuan(summary.realized_pnl) },
+                        {
+                          label: "浮盈",
+                          value: summary.unrealized_pnl != null ? signedYuan(summary.unrealized_pnl) : "未知",
+                        },
+                      ]}
+                    />
+                  </div>
+
+                  <div className="flex min-w-0 flex-col bg-card px-3.5 py-2.5 2xl:px-4">
+                    <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
+                      <Tip content="今日盈亏 = 今日平仓已实现 + 昨仓按昨收计算的当日涨跌 + 今买按含费成本计算的当日浮盈">
+                        <span>今日盈亏</span>
+                      </Tip>
+                      {summary.today_pnl == null && (
+                        <Tip content={summary.today_pnl_reason ?? "部分持仓缺少有效现价或昨收"}>
+                          <Badge tone="warn">未知</Badge>
+                        </Tip>
+                      )}
+                    </div>
+                    <div className="mt-1 flex items-baseline gap-1">
+                      <span
+                        className={cn(
+                          "font-mono text-lg leading-none font-semibold tracking-tight tabular-nums",
+                          summary.today_pnl != null ? pnlToneClass(summary.today_pnl) : "text-faint",
+                        )}
+                      >
+                        {summary.today_pnl != null ? signedYuan(summary.today_pnl) : "—"}
+                      </span>
+                      {summary.today_pnl != null && <span className="text-2xs text-faint">元</span>}
+                    </div>
+                    <KpiSubRows
+                      rows={[
+                        { label: "今平", value: signedYuan(summary.today_realized_pnl) },
+                        {
+                          label: "持仓",
+                          value: summary.today_holding_pnl != null ? signedYuan(summary.today_holding_pnl) : "未知",
+                        },
+                      ]}
+                    />
+                  </div>
+
+                  <div className="flex min-w-0 flex-col bg-card px-3.5 py-2.5 2xl:px-4">
+                    <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
+                      <span>仓位与资产</span>
+                      {summary.mixed_environments ? (
+                        <Tip content="当前筛选同时包含实盘与模拟活跃单元；切换单一环境查看独立资金">
+                          <span className="font-mono text-2xs text-faint">双环境</span>
+                        </Tip>
+                      ) : (
+                        <span className="font-mono text-2xs text-faint tabular-nums">
+                          名额 {summary.occupied_holding_quota}/{summary.max_holding_quota}
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-1 flex items-baseline gap-1">
+                      <span className="font-mono text-lg leading-none font-semibold tracking-tight text-foreground tabular-nums">
+                        {summary.position_ratio != null ? unsignedRatioPercent(summary.position_ratio) : "—"}
+                      </span>
+                      <span className="text-2xs text-faint">仓位</span>
+                    </div>
+                    <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-muted">
+                      <div className="h-full rounded-full bg-info/80" style={{ width: `${posRatioBar}%` }} />
+                    </div>
+                    <KpiSubRows
+                      className="pt-1.5"
+                      rows={[
+                        {
+                          label: "资产",
+                          value: summary.total_equity != null ? yuan(summary.total_equity) : "未知",
+                        },
+                        { label: "现金", value: yuan(summary.total_cash) },
+                      ]}
+                    />
+                  </div>
+
+                  <div className="flex min-w-0 flex-col bg-card px-3.5 py-2.5 2xl:px-4">
+                    <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
+                      <span>平仓胜率</span>
+                      {summary.sell_count > 0 && (
+                        <span className="font-mono text-2xs text-faint tabular-nums">{summary.sell_count} 笔平仓</span>
+                      )}
+                    </div>
+                    <div className="mt-1 flex items-baseline gap-1">
+                      <span className="font-mono text-lg leading-none font-semibold tracking-tight text-foreground tabular-nums">
+                        {summary.trade_win_rate != null ? unsignedRatioPercent(summary.trade_win_rate) : "—"}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 flex h-1 w-full overflow-hidden rounded-full bg-muted">
+                      {summary.sell_count > 0 && winRatio > 0 && (
+                        <span className="bg-gain" style={{ width: `${winRatio}%` }} />
+                      )}
+                      {summary.sell_count > 0 && lossRatio > 0 && (
+                        <span className="bg-loss" style={{ width: `${lossRatio}%` }} />
+                      )}
+                    </div>
+                    <KpiSubRows
+                      className="pt-1.5"
+                      rows={[
+                        {
+                          label: "盈 / 亏",
+                          value: summary.sell_count > 0 ? `${summary.win_count} / ${summary.loss_count}` : "—",
+                        },
+                        {
+                          label: "当前连势",
+                          value:
+                            summary.sell_count === 0
+                              ? "—"
+                              : summary.current_streak > 0
+                                ? `${summary.current_streak} 连盈`
+                                : summary.current_streak < 0
+                                  ? `${Math.abs(summary.current_streak)} 连亏`
+                                  : "—",
+                        },
+                      ]}
+                    />
+                  </div>
+
+                  <div className="flex min-w-0 flex-col bg-card px-3.5 py-2.5 2xl:px-4">
+                    <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
+                      <span>每笔平均收益</span>
+                      <span className="font-mono text-2xs text-faint tabular-nums">{summary.trade_count} 笔</span>
+                    </div>
+                    <div className="mt-1 flex items-baseline gap-1">
+                      <span
+                        className={cn(
+                          "font-mono text-lg leading-none font-semibold tracking-tight tabular-nums",
+                          summary.avg_trade_pnl != null ? pnlToneClass(summary.avg_trade_pnl) : "text-faint",
+                        )}
+                      >
+                        {summary.avg_trade_pnl != null ? signedYuan(summary.avg_trade_pnl) : "—"}
+                      </span>
+                      {summary.avg_trade_pnl != null && <span className="text-2xs text-faint">元</span>}
+                    </div>
+                    <KpiSubRows
+                      rows={
+                        summary.avg_trade_return != null
+                          ? [
+                              { label: "均收益率", value: signedPct(summary.avg_trade_return) },
+                              { label: "买 / 平", value: `${summary.buy_count} / ${summary.sell_count}` },
+                            ]
+                          : [
+                              { label: "买 / 平", value: `${summary.buy_count} / ${summary.sell_count}` },
+                              { label: "累计费用", value: yuan(summary.total_fees) },
+                            ]
+                      }
+                    />
+                  </div>
+
+                  <div className="flex min-w-0 flex-col bg-card px-3.5 py-2.5 2xl:px-4">
+                    <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
+                      <span>利润因子 / 赔率</span>
+                      <Tip content="利润因子 PF = 总盈利 ÷ |总亏损|；赔率 = 单笔均盈 ÷ |单笔均亏|">
+                        <span className="font-mono text-2xs text-faint">
+                          赔率 {summary.profit_loss_ratio != null ? decimal(summary.profit_loss_ratio, 2) : "—"}
+                        </span>
+                      </Tip>
+                    </div>
+                    <div className="mt-1 flex items-baseline gap-1">
+                      <span className="font-mono text-lg leading-none font-semibold tracking-tight text-foreground tabular-nums">
+                        {summary.profit_factor != null
+                          ? decimal(summary.profit_factor, 2)
+                          : summary.win_count > 0
+                            ? "∞"
+                            : "—"}
+                      </span>
+                      <span className="text-2xs text-faint">PF</span>
+                    </div>
+                    <KpiSubRows
+                      rows={[
+                        { label: "均盈", value: summary.avg_win != null ? signedYuan(summary.avg_win) : "—" },
+                        { label: "均亏", value: summary.avg_loss != null ? signedYuan(summary.avg_loss) : "—" },
+                      ]}
+                    />
                   </div>
                 </div>
-              ))}
-            </div>
-          ) : summary ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 [&>*]:border-border-soft [&>*:nth-child(n+3)]:border-t sm:[&>*:nth-child(3)]:border-t-0 sm:[&>*:nth-child(n+4)]:border-t xl:[&>*:nth-child(n+2)]:border-t-0 [&>*:nth-child(even)]:border-l sm:[&>*:nth-child(even)]:border-l-0 sm:[&>*:nth-child(3n+2)]:border-l sm:[&>*:nth-child(3n+3)]:border-l xl:[&>*:nth-child(n+2)]:border-l">
-              <div className="flex min-w-0 flex-col px-4 py-3.5 2xl:px-5">
-                <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
-                  <span>综合净收益</span>
-                  {summary.total_pnl == null ? (
-                    <Badge tone="warn">浮盈未知</Badge>
-                  ) : summary.total_return ? (
-                    <span className={cn("font-mono text-2xs tabular-nums", pnlToneClass(summary.total_return))}>
-                      {signedPct(summary.total_return)}
-                    </span>
-                  ) : null}
-                </div>
-                <div className="mt-1.5 flex items-baseline gap-1.5">
-                  <span
-                    className={cn(
-                      "font-mono text-xl leading-none font-semibold tracking-tight tabular-nums",
-                      summary.total_pnl != null ? pnlToneClass(summary.total_pnl) : pnlToneClass(summary.realized_pnl),
-                    )}
-                  >
-                    {summary.total_pnl != null ? signedYuan(summary.total_pnl) : signedYuan(summary.realized_pnl)}
-                  </span>
-                  <span className="text-2xs text-faint">元</span>
-                </div>
-                <KpiSubRows
-                  rows={[
-                    { label: "已实现", value: signedYuan(summary.realized_pnl) },
-                    {
-                      label: "浮盈",
-                      value: summary.unrealized_pnl != null ? signedYuan(summary.unrealized_pnl) : "未知",
-                    },
-                  ]}
-                />
-              </div>
+              ) : (
+                <div className="px-4 py-5 text-center text-xs text-muted-foreground">暂无法读取绩效汇总</div>
+              )}
+            </Card>
+          </section>
 
-              <div className="flex min-w-0 flex-col px-4 py-3.5 2xl:px-5">
-                <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
-                  <Tip content="今日盈亏 = 今日平仓已实现 + 昨仓按昨收计算的当日涨跌 + 今买按含费成本计算的当日浮盈">
-                    <span>今日盈亏</span>
-                  </Tip>
-                  {summary.today_pnl == null && (
-                    <Tip content={summary.today_pnl_reason ?? "部分持仓缺少有效现价或昨收"}>
-                      <Badge tone="warn">未知</Badge>
-                    </Tip>
+          <section aria-label="收益曲线与风险剖析" className="flex-none">
+            <Card className="overflow-hidden">
+              <Collapsible open={analyticsOpen} onOpenChange={handleAnalyticsOpenChange}>
+                <header
+                  className={cn(
+                    "flex min-h-9 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-4 py-1.5",
+                    analyticsOpen && "border-b border-border-soft",
                   )}
-                </div>
-                <div className="mt-1.5 flex items-baseline gap-1.5">
-                  <span
-                    className={cn(
-                      "font-mono text-xl leading-none font-semibold tracking-tight tabular-nums",
-                      summary.today_pnl != null ? pnlToneClass(summary.today_pnl) : "text-faint",
+                >
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                    <h2 className="flex items-center gap-1.5 text-[13px] font-semibold tracking-[-0.01em] text-foreground">
+                      <BarChart3 aria-hidden className="size-3.5 text-muted-foreground" />
+                      <span>{analyticsOpen ? chartTitle : "收益曲线与风险剖析"}</span>
+                      {analyticsOpen && <HelpTip content={chartHint} label="图表口径说明" />}
+                    </h2>
+                    {analyticsOpen ? (
+                      <ToggleGroup
+                        value={[chartView]}
+                        onValueChange={(next) => {
+                          const picked = next[0] as ChartViewMode | undefined;
+                          if (picked) setChartView(picked);
+                        }}
+                        aria-label="收益图表模式"
+                      >
+                        <ToggleGroupItem value="cumulative" className="h-6 px-2 text-2xs">
+                          累计曲线
+                        </ToggleGroupItem>
+                        <ToggleGroupItem value="daily" className="h-6 px-2 text-2xs">
+                          每日盈亏
+                        </ToggleGroupItem>
+                        <ToggleGroupItem value="drawdown" className="h-6 px-2 text-2xs">
+                          水下回撤
+                        </ToggleGroupItem>
+                        <ToggleGroupItem value="distributions" className="h-6 px-2 text-2xs">
+                          行为分布
+                        </ToggleGroupItem>
+                        <ToggleGroupItem value="calendar" className="h-6 px-2 text-2xs">
+                          盈亏日历
+                        </ToggleGroupItem>
+                      </ToggleGroup>
+                    ) : (
+                      summary && (
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-2xs text-muted-foreground tabular-nums">
+                          <span>
+                            最大回撤{" "}
+                            <b
+                              className={cn(
+                                "font-medium",
+                                isNonZeroDecimal(summary.max_drawdown_amount) ? "text-loss-fg" : "text-muted-foreground",
+                              )}
+                            >
+                              {isNonZeroDecimal(summary.max_drawdown_amount) ? `-${yuan(summary.max_drawdown_amount)}` : "0.00"} 元
+                            </b>
+                          </span>
+                          <span>
+                            连盈/连亏{" "}
+                            <b className="font-medium text-foreground">
+                              {summary.max_win_streak}/{summary.max_loss_streak}
+                            </b>
+                          </span>
+                          <span>
+                            累计费用 <b className="font-medium text-foreground">{yuan(summary.total_fees)} 元</b>
+                          </span>
+                        </div>
+                      )
                     )}
-                  >
-                    {summary.today_pnl != null ? signedYuan(summary.today_pnl) : "—"}
-                  </span>
-                  {summary.today_pnl != null && <span className="text-2xs text-faint">元</span>}
-                </div>
-                <KpiSubRows
-                  rows={[
-                    { label: "今平", value: signedYuan(summary.today_realized_pnl) },
-                    {
-                      label: "持仓",
-                      value: summary.today_holding_pnl != null ? signedYuan(summary.today_holding_pnl) : "未知",
-                    },
-                  ]}
-                />
-              </div>
+                  </div>
 
-              <div className="flex min-w-0 flex-col px-4 py-3.5 2xl:px-5">
-                <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
-                  <span>仓位与资产</span>
-                  {summary.mixed_environments ? (
-                    <Tip content="当前筛选同时包含实盘与模拟活跃单元；切换单一环境查看独立资金">
-                      <span className="font-mono text-2xs text-faint">双环境</span>
-                    </Tip>
-                  ) : (
-                    <span className="font-mono text-2xs text-faint tabular-nums">
-                      名额 {summary.occupied_holding_quota}/{summary.max_holding_quota}
-                    </span>
-                  )}
-                </div>
-                <div className="mt-1.5 flex items-baseline gap-1.5">
-                  <span className="font-mono text-xl leading-none font-semibold tracking-tight text-foreground tabular-nums">
-                    {summary.position_ratio != null ? unsignedRatioPercent(summary.position_ratio) : "—"}
-                  </span>
-                  <span className="text-2xs text-faint">仓位</span>
-                </div>
-                <div className="mt-2.5 h-1 w-full overflow-hidden rounded-full bg-muted">
-                  <div className="h-full rounded-full bg-info/80" style={{ width: `${posRatioBar}%` }} />
-                </div>
-                <KpiSubRows
-                  className="pt-2"
-                  rows={[
-                    {
-                      label: "资产",
-                      value: summary.total_equity != null ? yuan(summary.total_equity) : "未知",
-                    },
-                    { label: "现金", value: yuan(summary.total_cash) },
-                  ]}
-                />
-              </div>
-
-              <div className="flex min-w-0 flex-col px-4 py-3.5 2xl:px-5">
-                <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
-                  <span>平仓胜率</span>
-                  {summary.sell_count > 0 && (
-                    <span className="font-mono text-2xs text-faint tabular-nums">{summary.sell_count} 笔平仓</span>
-                  )}
-                </div>
-                <div className="mt-1.5 flex items-baseline gap-1.5">
-                  <span className="font-mono text-xl leading-none font-semibold tracking-tight text-foreground tabular-nums">
-                    {summary.trade_win_rate != null ? unsignedRatioPercent(summary.trade_win_rate) : "—"}
-                  </span>
-                </div>
-                <div className="mt-2.5 flex h-1 w-full overflow-hidden rounded-full bg-muted">
-                  {summary.sell_count > 0 && winRatio > 0 && (
-                    <span className="bg-gain" style={{ width: `${winRatio}%` }} />
-                  )}
-                  {summary.sell_count > 0 && lossRatio > 0 && (
-                    <span className="bg-loss" style={{ width: `${lossRatio}%` }} />
-                  )}
-                </div>
-                <KpiSubRows
-                  className="pt-2"
-                  rows={[
-                    {
-                      label: "盈 / 亏",
-                      value: summary.sell_count > 0 ? `${summary.win_count} / ${summary.loss_count}` : "—",
-                    },
-                    {
-                      label: "当前连势",
-                      value:
-                        summary.sell_count === 0
-                          ? "—"
-                          : summary.current_streak > 0
-                            ? `${summary.current_streak} 连盈`
-                            : summary.current_streak < 0
-                              ? `${Math.abs(summary.current_streak)} 连亏`
-                              : "—",
-                    },
-                  ]}
-                />
-              </div>
-
-              <div className="flex min-w-0 flex-col px-4 py-3.5 2xl:px-5">
-                <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
-                  <span>每笔平均收益</span>
-                  <span className="font-mono text-2xs text-faint tabular-nums">{summary.trade_count} 笔</span>
-                </div>
-                <div className="mt-1.5 flex items-baseline gap-1.5">
-                  <span
-                    className={cn(
-                      "font-mono text-xl leading-none font-semibold tracking-tight tabular-nums",
-                      summary.avg_trade_pnl != null ? pnlToneClass(summary.avg_trade_pnl) : "text-faint",
-                    )}
-                  >
-                    {summary.avg_trade_pnl != null ? signedYuan(summary.avg_trade_pnl) : "—"}
-                  </span>
-                  {summary.avg_trade_pnl != null && <span className="text-2xs text-faint">元</span>}
-                </div>
-                <KpiSubRows
-                  rows={
-                    summary.avg_trade_return != null
-                      ? [
-                          { label: "均收益率", value: signedPct(summary.avg_trade_return) },
-                          { label: "买 / 平", value: `${summary.buy_count} / ${summary.sell_count}` },
-                        ]
-                      : [
-                          { label: "买 / 平", value: `${summary.buy_count} / ${summary.sell_count}` },
-                          { label: "累计费用", value: yuan(summary.total_fees) },
-                        ]
-                  }
-                />
-              </div>
-
-              <div className="flex min-w-0 flex-col px-4 py-3.5 2xl:px-5">
-                <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
-                  <span>利润因子 / 赔率</span>
-                  <Tip content="利润因子 PF = 总盈利 ÷ |总亏损|；赔率 = 单笔均盈 ÷ |单笔均亏|">
-                    <span className="font-mono text-2xs text-faint">
-                      赔率 {summary.profit_loss_ratio != null ? decimal(summary.profit_loss_ratio, 2) : "—"}
-                    </span>
-                  </Tip>
-                </div>
-                <div className="mt-1.5 flex items-baseline gap-1.5">
-                  <span className="font-mono text-xl leading-none font-semibold tracking-tight text-foreground tabular-nums">
-                    {summary.profit_factor != null
-                      ? decimal(summary.profit_factor, 2)
-                      : summary.win_count > 0
-                        ? "∞"
-                        : "—"}
-                  </span>
-                  <span className="text-2xs text-faint">PF</span>
-                </div>
-                <KpiSubRows
-                  rows={[
-                    { label: "均盈", value: summary.avg_win != null ? signedYuan(summary.avg_win) : "—" },
-                    { label: "均亏", value: summary.avg_loss != null ? signedYuan(summary.avg_loss) : "—" },
-                  ]}
-                />
-              </div>
-            </div>
-          ) : (
-            <div className="px-4 py-6 text-center text-xs text-muted-foreground">暂无法读取绩效汇总</div>
-          )}
-        </Card>
-      </section>
-
-      <section aria-label="收益曲线与风险剖析" className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-        <Card className="overflow-hidden xl:col-span-8">
-          <CardHeader
-            title={
-              <>
-                <BarChart3 aria-hidden className="size-4 text-muted-foreground" />
-                <span>{chartTitle}</span>
-              </>
-            }
-            hint={chartHint}
-            aside={
-              <ToggleGroup
-                value={[chartView]}
-                onValueChange={(next) => {
-                  const picked = next[0] as ChartViewMode | undefined;
-                  if (picked) setChartView(picked);
-                }}
-                aria-label="收益图表模式"
-              >
-                <ToggleGroupItem value="cumulative" className="h-6 px-2 text-2xs">
-                  累计曲线
-                </ToggleGroupItem>
-                <ToggleGroupItem value="daily" className="h-6 px-2 text-2xs">
-                  每日盈亏
-                </ToggleGroupItem>
-                <ToggleGroupItem value="drawdown" className="h-6 px-2 text-2xs">
-                  水下回撤
-                </ToggleGroupItem>
-                <ToggleGroupItem value="distributions" className="h-6 px-2 text-2xs">
-                  行为分布
-                </ToggleGroupItem>
-                <ToggleGroupItem value="calendar" className="h-6 px-2 text-2xs">
-                  盈亏日历
-                </ToggleGroupItem>
-              </ToggleGroup>
-            }
-          />
-          {initialLoading ? (
-            <div className="space-y-3 p-5">
-              <Skeleton className="h-6 w-2/3" />
-              <Skeleton className="h-[200px] w-full" />
-            </div>
-          ) : chartView === "distributions" && distributions ? (
-            <DistributionPanel distributions={distributions} />
-          ) : chartView === "calendar" ? (
-            <CalendarHeatmapPanel data={curve} selectedDate={tradingDate} onSelectDate={toggleDateFilter} />
-          ) : (
-            <PnlChart
-              data={curve}
-              mode={chartView === "daily" ? "daily" : chartView === "drawdown" ? "drawdown" : "cumulative"}
-              selectedDate={tradingDate}
-              onSelectDate={toggleDateFilter}
-            />
-          )}
-        </Card>
-
-        <Card className="flex flex-col overflow-hidden xl:col-span-4">
-          <CardHeader
-            title={
-              <>
-                <Activity aria-hidden className="size-4 text-muted-foreground" />
-                <span>风险与效率剖析</span>
-              </>
-            }
-            aside={
-              <ButtonLink to="/units" search={{ from }} size="sm" variant="ghost" className="gap-1">
-                账户账本
-                <ArrowUpRight className="size-3" />
-              </ButtonLink>
-            }
-          />
-          {initialLoading ? (
-            <div className="space-y-3 p-4">
-              {Array.from({ length: 7 }, (_, idx) => (
-                <Skeleton key={idx} className="h-6 w-full" />
-              ))}
-            </div>
-          ) : summary ? (
-            <dl className="divide-y divide-border-soft text-xs">
-              <RiskRow
-                label="单笔最大盈利 / 亏损"
-                value={
-                  <span className="inline-flex items-center gap-1.5">
-                    <span className={pnlToneClass(summary.best_trade_pnl)}>
-                      {summary.best_trade_pnl != null ? signedYuan(summary.best_trade_pnl) : "—"}
-                    </span>
-                    <span className="text-faint">/</span>
-                    <span className={pnlToneClass(summary.worst_trade_pnl)}>
-                      {summary.worst_trade_pnl != null ? signedYuan(summary.worst_trade_pnl) : "—"}
-                    </span>
-                  </span>
-                }
-              />
-              <RiskRow
-                label="累计曲线最大回撤"
-                value={
-                  <span className="inline-flex items-baseline gap-1.5">
-                    <span>
-                      {isNonZeroDecimal(summary.max_drawdown_amount) ? `-${yuan(summary.max_drawdown_amount)} 元` : "0.00 元"}
-                    </span>
-                    {summary.max_drawdown && isNonZeroDecimal(summary.max_drawdown) && (
-                      <span className="text-2xs">({maxDrawdownPercent(summary.max_drawdown, 2)})</span>
-                    )}
-                    {summary.max_drawdown_days > 0 && (
-                      <span className="text-2xs text-faint">{summary.max_drawdown_days}日</span>
-                    )}
-                  </span>
-                }
-                toneClass={isNonZeroDecimal(summary.max_drawdown_amount) ? "text-loss-fg" : "text-muted-foreground"}
-              />
-              <RiskRow
-                label="最大连盈 / 最大连亏"
-                value={
-                  <span className="inline-flex items-center gap-1.5">
-                    <span className={summary.max_win_streak > 0 ? "text-gain-fg" : "text-muted-foreground"}>
-                      {summary.max_win_streak} 连盈
-                    </span>
-                    <span className="text-faint">/</span>
-                    <span className={summary.max_loss_streak > 0 ? "text-loss-fg" : "text-muted-foreground"}>
-                      {summary.max_loss_streak} 连亏
-                    </span>
-                  </span>
-                }
-              />
-              <RiskRow
-                label="平仓平均持有周期"
-                value={
-                  summary.avg_holding_trading_days != null
-                    ? `${decimal(summary.avg_holding_trading_days, 1)} 交易日`
-                    : summary.avg_holding_days != null
-                      ? `${decimal(summary.avg_holding_days, 1)} 天`
-                      : "—"
-                }
-              />
-              <RiskRow
-                label={`当前持仓浮盈（${summary.open_holding_count} 只）`}
-                value={
-                  summary.unrealized_pnl != null ? (
-                    <span className="inline-flex items-baseline gap-1.5">
-                      <span>{signedYuan(summary.unrealized_pnl)} 元</span>
-                      {summary.unrealized_return && (
-                        <span className="text-2xs">{signedPct(summary.unrealized_return)}</span>
+                  <div className="flex flex-none items-center gap-1">
+                    <ButtonLink to="/units" search={{ from }} size="sm" variant="ghost" className="h-6 gap-1 px-2 text-2xs">
+                      账户账本
+                      <ArrowUpRight className="size-3" />
+                    </ButtonLink>
+                    <CollapsibleTrigger
+                      render={
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={analyticsOpen ? "收起收益曲线与风险剖析" : "展开收益曲线与风险剖析"}
+                          className="h-6 gap-1 px-2 text-2xs text-muted-foreground hover:text-foreground"
+                        />
+                      }
+                    >
+                      <span>{analyticsOpen ? "收起" : "展开"}</span>
+                      {analyticsOpen ? (
+                        <ChevronUp aria-hidden className="size-3" />
+                      ) : (
+                        <ChevronDown aria-hidden className="size-3" />
                       )}
-                    </span>
-                  ) : (
-                    <Tip content={summary.valuation_reason ?? "部分持仓缺少有效现价"}>
-                      <Badge tone="warn">未知</Badge>
-                    </Tip>
-                  )
-                }
-                toneClass={pnlToneClass(summary.unrealized_pnl)}
-              />
-              <RiskRow
-                label="持仓成本 / 市值 · 前3集中度"
-                value={
-                  <span className="inline-flex items-baseline gap-1.5">
-                    <span>
-                      {summary.open_market_value != null
-                        ? `${yuan(summary.open_cost)} / ${yuan(summary.open_market_value)}`
-                        : `${yuan(summary.open_cost)} / 未知`}
-                    </span>
-                    {summary.top3_concentration && (
-                      <span className="text-2xs text-faint">Top3 {unsignedRatioPercent(summary.top3_concentration, 0)}</span>
-                    )}
-                  </span>
-                }
-              />
-              <RiskRow
-                label="累计费用 · 侵蚀 / 摩擦"
-                value={
-                  <Tip
-                    content={`累计成交额 ${yuan(summary.total_turnover)} 元${
-                      summary.min_commission_ratio != null
-                        ? ` · 触发最低佣金占比 ${unsignedRatioPercent(summary.min_commission_ratio, 1)}`
-                        : ""
-                    }`}
-                  >
-                    <span className="inline-flex items-baseline gap-1.5">
-                      <span>{yuan(summary.total_fees)} 元</span>
-                      {summary.fee_drag_ratio != null && (
-                        <span className="text-2xs text-faint">侵蚀 {unsignedRatioPercent(summary.fee_drag_ratio, 1)}</span>
-                      )}
-                      {summary.fee_turnover_bps != null && (
-                        <span className="text-2xs text-faint">{decimal(summary.fee_turnover_bps, 1)}bps</span>
-                      )}
-                    </span>
-                  </Tip>
-                }
-              />
-            </dl>
-          ) : null}
-        </Card>
-      </section>
+                    </CollapsibleTrigger>
+                  </div>
+                </header>
 
-      <section aria-label="交易收益明细分析">
-        <Card className="overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border-soft px-4 py-2.5 sm:px-5">
-            <Tabs value={detailTab} onValueChange={(next) => setDetailTab(next as DetailTab)} className="max-w-full">
-              <TabsList aria-label="分析明细视图" className="max-w-full flex-wrap">
-                <TabsTrigger value="positions" className="gap-1.5">
-                  当前持仓
-                  {totals && <CountBadge value={totals.open_positions} />}
-                </TabsTrigger>
-                <TabsTrigger value="buys" className="gap-1.5">
-                  历史买入收益
-                  {totals && <CountBadge value={totals.buy_records} />}
-                </TabsTrigger>
-                <TabsTrigger value="closed" className="gap-1.5">
-                  每笔平仓收益
-                  {totals && <CountBadge value={totals.closed_trades} />}
-                </TabsTrigger>
-                <TabsTrigger value="attribution" className="gap-1.5">
-                  多维归因
-                  {attrCountForTab != null && <CountBadge value={attrCountForTab} />}
-                </TabsTrigger>
-                <TabsTrigger value="funnel" className="gap-1.5">
-                  执行漏斗
-                  {funnel && <CountBadge value={funnel.plan_count} />}
-                </TabsTrigger>
-              </TabsList>
-            </Tabs>
+                <CollapsibleContent>
+                  <div className="grid grid-cols-1 divide-y divide-border-soft @[820px]:grid-cols-12 @[820px]:divide-x @[820px]:divide-y-0">
+                    <div className="min-w-0 @[820px]:col-span-7 @[1280px]:col-span-8">
+                      {initialLoading ? (
+                        <div className="space-y-2.5 p-4">
+                          <Skeleton className="h-5 w-2/3" />
+                          <Skeleton className="h-[164px] w-full" />
+                        </div>
+                      ) : chartView === "distributions" && distributions ? (
+                        <DistributionPanel distributions={distributions} />
+                      ) : chartView === "calendar" ? (
+                        <CalendarHeatmapPanel data={curve} selectedDate={tradingDate} onSelectDate={toggleDateFilter} />
+                      ) : (
+                        <PnlChart
+                          data={curve}
+                          mode={chartView === "daily" ? "daily" : chartView === "drawdown" ? "drawdown" : "cumulative"}
+                          selectedDate={tradingDate}
+                          onSelectDate={toggleDateFilter}
+                        />
+                      )}
+                    </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              {detailTab !== "funnel" && (
-                <div className="relative w-40 sm:w-48">
-                  <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-faint" />
-                  <Input
-                    value={searchInput}
-                    onChange={(e) => setSearchInput(e.target.value)}
-                    placeholder="搜索代码 / 名称 / 单元..."
-                    aria-label="搜索明细"
-                    className="h-7 pr-6 pl-7 text-xs"
-                  />
+                    <div className="flex min-w-0 flex-col @[820px]:col-span-5 @[1280px]:col-span-4">
+                      <div className="flex h-7 flex-none items-center justify-between border-b border-border-soft bg-inset/45 px-4 text-2xs font-medium text-muted-foreground">
+                        <span className="inline-flex items-center gap-1.5">
+                          <Activity aria-hidden className="size-3 text-faint" />
+                          风险与效率剖析
+                        </span>
+                        {summary && (
+                          <span className="font-mono text-faint tabular-nums">
+                            {summary.open_holding_count} 只在持
+                          </span>
+                        )}
+                      </div>
+                      {initialLoading ? (
+                        <div className="space-y-2 p-3.5">
+                          {Array.from({ length: 7 }, (_, idx) => (
+                            <Skeleton key={idx} className="h-5 w-full" />
+                          ))}
+                        </div>
+                      ) : summary ? (
+                        <dl className="divide-y divide-border-soft text-xs">
+                          <RiskRow
+                            label="单笔最大盈利 / 亏损"
+                            value={
+                              <span className="inline-flex items-center gap-1.5">
+                                <span className={pnlToneClass(summary.best_trade_pnl)}>
+                                  {summary.best_trade_pnl != null ? signedYuan(summary.best_trade_pnl) : "—"}
+                                </span>
+                                <span className="text-faint">/</span>
+                                <span className={pnlToneClass(summary.worst_trade_pnl)}>
+                                  {summary.worst_trade_pnl != null ? signedYuan(summary.worst_trade_pnl) : "—"}
+                                </span>
+                              </span>
+                            }
+                          />
+                          <RiskRow
+                            label="累计曲线最大回撤"
+                            value={
+                              <span className="inline-flex items-baseline gap-1.5">
+                                <span>
+                                  {isNonZeroDecimal(summary.max_drawdown_amount) ? `-${yuan(summary.max_drawdown_amount)} 元` : "0.00 元"}
+                                </span>
+                                {summary.max_drawdown && isNonZeroDecimal(summary.max_drawdown) && (
+                                  <span className="text-2xs">({maxDrawdownPercent(summary.max_drawdown, 2)})</span>
+                                )}
+                                {summary.max_drawdown_days > 0 && (
+                                  <span className="text-2xs text-faint">{summary.max_drawdown_days}日</span>
+                                )}
+                              </span>
+                            }
+                            toneClass={isNonZeroDecimal(summary.max_drawdown_amount) ? "text-loss-fg" : "text-muted-foreground"}
+                          />
+                          <RiskRow
+                            label="最大连盈 / 最大连亏"
+                            value={
+                              <span className="inline-flex items-center gap-1.5">
+                                <span className={summary.max_win_streak > 0 ? "text-gain-fg" : "text-muted-foreground"}>
+                                  {summary.max_win_streak} 连盈
+                                </span>
+                                <span className="text-faint">/</span>
+                                <span className={summary.max_loss_streak > 0 ? "text-loss-fg" : "text-muted-foreground"}>
+                                  {summary.max_loss_streak} 连亏
+                                </span>
+                              </span>
+                            }
+                          />
+                          <RiskRow
+                            label="平仓平均持有周期"
+                            value={
+                              summary.avg_holding_trading_days != null
+                                ? `${decimal(summary.avg_holding_trading_days, 1)} 交易日`
+                                : summary.avg_holding_days != null
+                                  ? `${decimal(summary.avg_holding_days, 1)} 天`
+                                  : "—"
+                            }
+                          />
+                          <RiskRow
+                            label={`当前持仓浮盈（${summary.open_holding_count} 只）`}
+                            value={
+                              summary.unrealized_pnl != null ? (
+                                <span className="inline-flex items-baseline gap-1.5">
+                                  <span>{signedYuan(summary.unrealized_pnl)} 元</span>
+                                  {summary.unrealized_return && (
+                                    <span className="text-2xs">{signedPct(summary.unrealized_return)}</span>
+                                  )}
+                                </span>
+                              ) : (
+                                <Tip content={summary.valuation_reason ?? "部分持仓缺少有效现价"}>
+                                  <Badge tone="warn">未知</Badge>
+                                </Tip>
+                              )
+                            }
+                            toneClass={pnlToneClass(summary.unrealized_pnl)}
+                          />
+                          <RiskRow
+                            label="持仓成本 / 市值 · 前3集中度"
+                            value={
+                              <span className="inline-flex items-baseline gap-1.5">
+                                <span>
+                                  {summary.open_market_value != null
+                                    ? `${yuan(summary.open_cost)} / ${yuan(summary.open_market_value)}`
+                                    : `${yuan(summary.open_cost)} / 未知`}
+                                </span>
+                                {summary.top3_concentration && (
+                                  <span className="text-2xs text-faint">Top3 {unsignedRatioPercent(summary.top3_concentration, 0)}</span>
+                                )}
+                              </span>
+                            }
+                          />
+                          <RiskRow
+                            label="累计费用 · 侵蚀 / 摩擦"
+                            value={
+                              <Tip
+                                content={`累计成交额 ${yuan(summary.total_turnover)} 元${
+                                  summary.min_commission_ratio != null
+                                    ? ` · 触发最低佣金占比 ${unsignedRatioPercent(summary.min_commission_ratio, 1)}`
+                                    : ""
+                                }`}
+                              >
+                                <span className="inline-flex items-baseline gap-1.5">
+                                  <span>{yuan(summary.total_fees)} 元</span>
+                                  {summary.fee_drag_ratio != null && (
+                                    <span className="text-2xs text-faint">侵蚀 {unsignedRatioPercent(summary.fee_drag_ratio, 1)}</span>
+                                  )}
+                                  {summary.fee_turnover_bps != null && (
+                                    <span className="text-2xs text-faint">{decimal(summary.fee_turnover_bps, 1)}bps</span>
+                                  )}
+                                </span>
+                              </Tip>
+                            }
+                          />
+                        </dl>
+                      ) : null}
+                    </div>
+                  </div>
+                </CollapsibleContent>
+              </Collapsible>
+            </Card>
+          </section>
+
+          <section
+            aria-label="交易收益明细分析"
+            className={cn(
+              "flex flex-1 flex-col",
+              analyticsOpen
+                ? "[@media(min-height:800px)]:@[1020px]:min-h-0"
+                : "[@media(min-height:600px)]:@[820px]:min-h-0",
+            )}
+          >
+            <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
+              <div className="flex flex-none flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-border-soft px-4 py-1.5">
+                <Tabs value={detailTab} onValueChange={(next) => setDetailTab(next as DetailTab)} className="max-w-full">
+                  <TabsList aria-label="分析明细视图" className="max-w-full flex-wrap">
+                    <TabsTrigger value="positions" className="gap-1 px-2">
+                      当前持仓
+                      {totals && <CountBadge value={totals.open_positions} />}
+                    </TabsTrigger>
+                    <TabsTrigger value="buys" className="gap-1 px-2">
+                      历史买入收益
+                      {totals && <CountBadge value={totals.buy_records} />}
+                    </TabsTrigger>
+                    <TabsTrigger value="closed" className="gap-1 px-2">
+                      每笔平仓收益
+                      {totals && <CountBadge value={totals.closed_trades} />}
+                    </TabsTrigger>
+                    <TabsTrigger value="attribution" className="gap-1 px-2">
+                      多维归因
+                      {attrCountForTab != null && <CountBadge value={attrCountForTab} />}
+                    </TabsTrigger>
+                    <TabsTrigger value="funnel" className="gap-1 px-2">
+                      执行漏斗
+                      {funnel && <CountBadge value={funnel.plan_count} />}
+                    </TabsTrigger>
+                  </TabsList>
+                </Tabs>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {detailTab !== "funnel" && (
+                    <div className="relative w-36 @[1360px]:w-44">
+                      <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-faint" />
+                      <Input
+                        value={searchInput}
+                        onChange={(e) => setSearchInput(e.target.value)}
+                        placeholder="搜索代码 / 名称 / 单元..."
+                        aria-label="搜索明细"
+                        className="h-7 pr-6 pl-7 text-xs"
+                      />
                   {searchInput && (
                     <button
                       type="button"
@@ -1230,7 +1337,7 @@ export function OverviewPage() {
           </div>
 
           {detailTab === "attribution" && (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-soft bg-inset/35 px-4 py-2 sm:px-5">
+            <div className="flex flex-none flex-wrap items-center justify-between gap-2 border-b border-border-soft bg-inset/35 px-4 py-1.5">
               <ToggleGroup
                 value={[attrDimension]}
                 onValueChange={(next) => {
@@ -1271,7 +1378,9 @@ export function OverviewPage() {
                 <Skeleton className="h-24 w-full" />
               </div>
             ) : (
-              <ExecutionFunnelPanel funnel={funnel} />
+              <div className={tableContainerClass}>
+                <ExecutionFunnelPanel funnel={funnel} />
+              </div>
             )
           ) : !matchedDetail || matchedDetail.tab === "funnel" ? (
             <div className="space-y-2.5 p-5">
@@ -1284,6 +1393,7 @@ export function OverviewPage() {
               items={matchedDetail.page.items}
               sort={posSort}
               order={posOrder}
+              containerClassName={tableContainerClass}
               onSort={(col) => {
                 const next = nextSortState({ sort: posSort, order: posOrder }, col, "desc");
                 setPosSort(next.sort);
@@ -1295,6 +1405,7 @@ export function OverviewPage() {
               items={matchedDetail.page.items}
               sort={buySort}
               order={buyOrder}
+              containerClassName={tableContainerClass}
               onSort={(col) => {
                 const next = nextSortState({ sort: buySort, order: buyOrder }, col, "desc");
                 setBuySort(next.sort);
@@ -1306,6 +1417,7 @@ export function OverviewPage() {
               items={matchedDetail.page.items}
               sort={closedSort}
               order={closedOrder}
+              containerClassName={tableContainerClass}
               onSort={(col) => {
                 const next = nextSortState({ sort: closedSort, order: closedOrder }, col, "desc");
                 setClosedSort(next.sort);
@@ -1318,6 +1430,7 @@ export function OverviewPage() {
               items={matchedDetail.page.items}
               activeUnitId={unitId}
               activeWorkflowId={workflowId}
+              containerClassName={tableContainerClass}
               onDrillUnit={(id) => setUnitId((prev) => (prev === id ? null : id))}
               onDrillWorkflow={(id) => setWorkflowId((prev) => (prev === id ? null : id))}
               sort={attrSort}
@@ -1332,6 +1445,8 @@ export function OverviewPage() {
 
           {detailTab !== "funnel" && detailPage && (
             <PaginationBar
+              density="compact"
+              className="flex-none px-4 py-1.5"
               page={page}
               pageSize={pageSize}
               total={detailTotal}
@@ -1341,8 +1456,10 @@ export function OverviewPage() {
               pageSizeOptions={[20, 50, 100]}
             />
           )}
-        </Card>
-      </section>
+            </Card>
+          </section>
+        </div>
+      </div>
     </div>
   );
 }
@@ -1383,7 +1500,7 @@ function KpiSubRows({
   className?: string;
 }) {
   return (
-    <dl className={cn("mt-auto space-y-1 pt-2.5 text-2xs leading-4", className)}>
+    <dl className={cn("mt-auto space-y-0.5 pt-1.5 text-2xs leading-4", className)}>
       {rows.map((row) => (
         <div key={row.label} className="flex items-baseline justify-between gap-2">
           <dt className="shrink-0 text-faint">{row.label}</dt>
@@ -1404,9 +1521,11 @@ function RiskRow({
   toneClass?: string;
 }) {
   return (
-    <div className="flex items-center justify-between gap-3 px-4 py-2.5 sm:px-5">
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className={cn("font-mono font-medium text-foreground tabular-nums", toneClass)}>{value}</dd>
+    <div className="flex items-center justify-between gap-2 px-4 py-1.5">
+      <dt className="shrink-0 whitespace-nowrap text-muted-foreground">{label}</dt>
+      <dd className={cn("min-w-0 text-right font-mono font-medium whitespace-nowrap text-foreground tabular-nums", toneClass)}>
+        {value}
+      </dd>
     </div>
   );
 }
@@ -1447,11 +1566,13 @@ function OpenPositionsTable({
   items,
   sort,
   order,
+  containerClassName,
   onSort,
 }: {
   items: readonly OverviewOpenPosition[];
   sort: PositionSortKey;
   order: SortOrder;
+  containerClassName?: string;
   onSort: (col: PositionSortKey) => void;
 }) {
   if (!items.length) {
@@ -1466,8 +1587,8 @@ function OpenPositionsTable({
   }
 
   return (
-    <DataTable>
-      <DataTableHeader sticky={false}>
+    <DataTable containerClassName={containerClassName}>
+      <DataTableHeader>
         <tr>
           <DataTableHead>证券 / 板块</DataTableHead>
             <DataTableHead>交易单元</DataTableHead>
@@ -1616,11 +1737,13 @@ function BuyPerformanceTable({
   items,
   sort,
   order,
+  containerClassName,
   onSort,
 }: {
   items: readonly OverviewBuyPerformance[];
   sort: BuySortKey;
   order: SortOrder;
+  containerClassName?: string;
   onSort: (col: BuySortKey) => void;
 }) {
   if (!items.length) {
@@ -1635,8 +1758,8 @@ function BuyPerformanceTable({
   }
 
   return (
-    <DataTable>
-      <DataTableHeader sticky={false}>
+    <DataTable containerClassName={containerClassName}>
+      <DataTableHeader>
         <tr>
           <SortableHead active={sort === "date"} order={order} onSort={() => onSort("date")}>
             买入日期
@@ -1769,11 +1892,13 @@ function ClosedTradesTable({
   items,
   sort,
   order,
+  containerClassName,
   onSort,
 }: {
   items: readonly OverviewClosedTrade[];
   sort: ClosedSortKey;
   order: SortOrder;
+  containerClassName?: string;
   onSort: (col: ClosedSortKey) => void;
 }) {
   if (!items.length) {
@@ -1788,8 +1913,8 @@ function ClosedTradesTable({
   }
 
   return (
-    <DataTable>
-      <DataTableHeader sticky={false}>
+    <DataTable containerClassName={containerClassName}>
+      <DataTableHeader>
         <tr>
           <SortableHead active={sort === "date"} order={order} onSort={() => onSort("date")}>
             卖出日期
@@ -1901,6 +2026,7 @@ function AttributionTable({
   items,
   activeUnitId,
   activeWorkflowId,
+  containerClassName,
   onDrillUnit,
   onDrillWorkflow,
   sort,
@@ -1911,6 +2037,7 @@ function AttributionTable({
   items: readonly OverviewAttributionRow[];
   activeUnitId: string | null;
   activeWorkflowId: string | null;
+  containerClassName?: string;
   onDrillUnit: (id: string) => void;
   onDrillWorkflow: (id: string) => void;
   sort: AttributionSortKey;
@@ -1940,8 +2067,8 @@ function AttributionTable({
             : "市场板块";
 
   return (
-    <DataTable>
-      <DataTableHeader sticky={false}>
+    <DataTable containerClassName={containerClassName}>
+      <DataTableHeader>
         <tr>
           <DataTableHead>{headLabel}</DataTableHead>
             <SortableHead numeric active={sort === "trade_count"} order={order} onSort={() => onSort("trade_count")}>
