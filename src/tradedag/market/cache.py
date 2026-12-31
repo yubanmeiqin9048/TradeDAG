@@ -388,12 +388,19 @@ class CachedLimitDay:
 @dataclass(frozen=True)
 class CachedClosingLimit:
     """
-    单只证券在指定已收盘交易日经核实的收盘封板补算缓存条目。
+    单只证券在指定已收盘交易日的收盘封板补算缓存条目；无法确认收盘状态时 `event` 与 `basis` 为 None。
     """
 
-    event: LimitEvent
-    basis: LimitBasis
     stamp: Stamp
+    event: LimitEvent | None = None
+    basis: LimitBasis | None = None
+
+    @property
+    def resolvable(self) -> bool:
+        """
+        返回该缓存条目是否包含可确认的收盘封板事件与依据。
+        """
+        return self.event is not None and self.basis is not None
 
 
 class MarketCache:
@@ -1103,11 +1110,20 @@ class MarketCache:
         self,
         security: Security,
         day: date,
-        event: LimitEvent,
-        basis: LimitBasis,
         stamp: Stamp,
+        *,
+        event: LimitEvent | None = None,
+        basis: LimitBasis | None = None,
     ) -> None:
         """
-        缓存通过一致性校验的单股已收盘封板补算结果。
+        缓存单股已收盘封板补算结果或不可解析负缓存；已确认正向结果不会被负缓存覆盖。
         """
-        self._closing_limits.put((_identity(security), day), CachedClosingLimit(event, basis, stamp))
+        key = (_identity(security), day)
+        entry = CachedClosingLimit(stamp=stamp, event=event, basis=basis)
+
+        def merge(current: CachedClosingLimit | None) -> CachedClosingLimit:
+            if current is not None and current.resolvable and not entry.resolvable:
+                return current
+            return entry
+
+        self._closing_limits.update(key, merge)

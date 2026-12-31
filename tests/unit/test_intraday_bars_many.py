@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -10,9 +9,9 @@ from tradedag_sdk.data import (
     CapitalChanges,
     HistoricalDailyBar,
     HistoricalDailyBars,
-    HistoricalDayFacts,
     HistoricalIntraday,
     HistoricalMinuteBar,
+    HistoricalOpeningAuction,
     History,
     InputSpec,
     Quote,
@@ -96,7 +95,9 @@ class _MinimalMarket(MarketCapability):
         *,
         stop: StopSignal | None = None,
     ) -> dict[Security, HistoricalDailyBars | Problem]:
-        raise NotImplementedError
+        del deadline, stop
+        stamp = Stamp("d", self._clock.now(), None, end_date, "mem")
+        return {sec: HistoricalDailyBars(sec, start_date, end_date, stamp, ()) for sec in securities}
 
     def capital_changes(
         self,
@@ -250,22 +251,21 @@ def test_point_in_time_quote_many_matches_quote_and_prefetches_batch(tmp_path: P
                 sec: _intraday(Security(sec.market, sec.code), trading_date, clock, Decimal(10)) for sec in securities
             }
 
-        def historical_day_facts(
+        def opening_auctions(
             self,
             securities: tuple[Security, ...],
             trading_date: date,
             deadline: datetime,
             *,
             stop: StopSignal | None = None,
-        ) -> dict[Security, HistoricalDayFacts | Problem]:
+        ) -> dict[Security, HistoricalOpeningAuction | Problem]:
             return {
-                sec: HistoricalDayFacts(
+                sec: HistoricalOpeningAuction(
                     security=Security(sec.market, sec.code),
                     trading_date=trading_date,
                     stamp=Stamp("f", clock.now(), None, trading_date, "mem"),
-                    opening_auction_price=Decimal("10.00"),
-                    opening_auction_shares=5000,
-                    st=False,
+                    price=Decimal("10.00"),
+                    matched_shares=5000,
                 )
                 for sec in securities
             }
@@ -287,8 +287,9 @@ def test_point_in_time_quote_many_matches_quote_and_prefetches_batch(tmp_path: P
         m1 = got_many[sec1]
         m2 = got_many[sec2]
         assert isinstance(m1, Quote) and isinstance(m2, Quote)
-        assert replace(m1, stamp=q1.stamp) == q1
-        assert replace(m2, stamp=q2.stamp) == q2
+        assert m1.last == q1.last
+        assert m2.last == q2.last
+        assert m1.auction_amount is None and q1.auction_amount == Decimal("50000.00")
         assert batch_calls == [(sec1, sec2)]
     finally:
         svc.close()
@@ -348,7 +349,7 @@ def test_point_in_time_quote_many_isolates_member_read_failed_and_raises_timeout
     sec1 = Security("SH", "600000")
     sec2 = Security("SZ", "000001")
     preload_error: dict[Security, Problem] = {sec2: Problem("read_failed", "单只分时失败", subject=sec2)}
-    day_facts_calls: list[tuple[Security, ...]] = []
+    auction_calls: list[tuple[Security, ...]] = []
 
     class _BatchMarket(_MinimalMarket):
         def intraday_bars(
@@ -365,22 +366,22 @@ def test_point_in_time_quote_many_isolates_member_read_failed_and_raises_timeout
                 out[sec] = problem if problem is not None else _intraday(sec, trading_date, clock, Decimal(10))
             return out
 
-        def historical_day_facts(
+        def opening_auctions(
             self,
             securities: tuple[Security, ...],
             trading_date: date,
             deadline: datetime,
             *,
             stop: StopSignal | None = None,
-        ) -> dict[Security, HistoricalDayFacts | Problem]:
-            day_facts_calls.append(securities)
+        ) -> dict[Security, HistoricalOpeningAuction | Problem]:
+            auction_calls.append(securities)
             return {
-                sec: HistoricalDayFacts(
+                sec: HistoricalOpeningAuction(
                     security=sec,
                     trading_date=trading_date,
                     stamp=Stamp("f", clock.now(), None, trading_date, "mem"),
-                    upper_limit=Decimal("11.00"),
-                    lower_limit=Decimal("9.00"),
+                    price=Decimal("10.00"),
+                    matched_shares=5000,
                 )
                 for sec in securities
             }
@@ -397,7 +398,7 @@ def test_point_in_time_quote_many_isolates_member_read_failed_and_raises_timeout
         assert isinstance(err, Problem)
         assert err.code == "read_failed"
         assert err.subject == sec2
-        assert len(day_facts_calls) == 1
+        assert auction_calls == []
 
         preload_error[sec2] = Problem("timeout", "公共超时", subject=sec2)
         with pytest.raises(Rejected) as exc_info:
@@ -412,7 +413,6 @@ def test_point_in_time_facts_many_suspended_uses_intraday_batch(tmp_path: Path) 
     day = date(2026, 6, 9)
     real_now = datetime(2026, 6, 10, 10, 0, tzinfo=BEIJING)
     clock = _FixedClock(real_now)
-    sec_auction = Security("SH", "600000")
     sec_daily = Security("SH", "600004")
     sec_open = Security("SZ", "000001")
     sec_susp = Security("SZ", "000002")
@@ -444,45 +444,29 @@ def test_point_in_time_facts_many_suspended_uses_intraday_batch(tmp_path: Path) 
             batch_calls.append(securities)
             return {sec: intraday_override[sec] for sec in securities}
 
-        def historical_day_facts(
-            self,
-            securities: tuple[Security, ...],
-            trading_date: date,
-            deadline: datetime,
-            *,
-            stop: StopSignal | None = None,
-        ) -> dict[Security, HistoricalDayFacts | Problem]:
-            return {
-                sec_auction: HistoricalDayFacts(
-                    security=sec_auction,
-                    trading_date=trading_date,
-                    stamp=Stamp("f", clock.now(), None, trading_date, "mem"),
-                    opening_auction_price=Decimal("10.00"),
-                    opening_auction_shares=0,
-                )
-            }
-
     store = MarketHistoryCacheStore(tmp_path)
-    store.put_daily_bars_range(
+    store.put_daily_bars_range_many(
         "demo_mkt",
-        8,
-        HistoricalDailyBars(
-            security=sec_daily,
-            start_date=day,
-            end_date=day,
-            stamp=Stamp("d", clock.now(), None, day, "mem"),
-            bars=(
-                HistoricalDailyBar(
-                    day,
-                    Decimal("10.00"),
-                    Decimal("10.20"),
-                    Decimal("9.90"),
-                    Decimal("10.10"),
-                    Decimal(1000),
-                    Decimal(10000),
+        9,
+        [
+            HistoricalDailyBars(
+                security=sec_daily,
+                start_date=day,
+                end_date=day,
+                stamp=Stamp("d", clock.now(), None, day, "mem"),
+                bars=(
+                    HistoricalDailyBar(
+                        day,
+                        Decimal("10.00"),
+                        Decimal("10.20"),
+                        Decimal("9.90"),
+                        Decimal("10.10"),
+                        Decimal(1000),
+                        Decimal(10000),
+                    ),
                 ),
-            ),
-        ),
+            )
+        ],
     )
     svc = MarketService(clock, _BatchMarket(clock), source="demo_mkt")
     cache = HistoricalMarketCache(svc, store, clock)
@@ -490,13 +474,12 @@ def test_point_in_time_facts_many_suspended_uses_intraday_batch(tmp_path: Path) 
     pit = PointInTimeMarketData(cache, as_of=t_at, calendar=XshgCalendar())
     try:
         got = pit.facts_many(
-            (sec_auction, sec_daily, sec_open, sec_susp, sec_miss),
+            (sec_daily, sec_open, sec_susp, sec_miss),
             t_at + timedelta(seconds=10),
             fields=("suspended",),
         )
         assert batch_calls == [(sec_open, sec_susp, sec_miss)]
         for sec, expected in (
-            (sec_auction, False),
             (sec_daily, False),
             (sec_open, False),
             (sec_susp, True),
@@ -517,12 +500,11 @@ def test_point_in_time_facts_many_suspended_uses_intraday_batch(tmp_path: Path) 
 
 
 def test_point_in_time_quote_many_prefetches_limit_static_facts_batch(tmp_path: Path) -> None:
-    day = date(2026, 6, 9)
-    real_now = datetime(2026, 6, 9, 16, 0, tzinfo=BEIJING)
+    day = date(2026, 7, 7)
+    real_now = datetime(2026, 7, 7, 16, 0, tzinfo=BEIJING)
     clock = _FixedClock(real_now)
     sec1 = Security("SH", "600000")
     sec2 = Security("SZ", "000001")
-    sec_has_limit = Security("SH", "600004")
     facts_calls: list[tuple[tuple[Security, ...], tuple[str, ...]]] = []
     facts_error: Problem | None = None
 
@@ -536,36 +518,6 @@ def test_point_in_time_quote_many_prefetches_limit_static_facts_batch(tmp_path: 
             stop: StopSignal | None = None,
         ) -> dict[Security, HistoricalIntraday | Problem]:
             return {sec: _intraday(sec, trading_date, clock, Decimal("10.00")) for sec in securities}
-
-        def historical_day_facts(
-            self,
-            securities: tuple[Security, ...],
-            trading_date: date,
-            deadline: datetime,
-            *,
-            stop: StopSignal | None = None,
-        ) -> dict[Security, HistoricalDayFacts | Problem]:
-            return {
-                sec1: HistoricalDayFacts(
-                    security=sec1,
-                    trading_date=trading_date,
-                    stamp=Stamp("f", clock.now(), None, trading_date, "mem"),
-                    st=False,
-                ),
-                sec2: HistoricalDayFacts(
-                    security=sec2,
-                    trading_date=trading_date,
-                    stamp=Stamp("f", clock.now(), None, trading_date, "mem"),
-                    st=False,
-                ),
-                sec_has_limit: HistoricalDayFacts(
-                    security=sec_has_limit,
-                    trading_date=trading_date,
-                    stamp=Stamp("f", clock.now(), None, trading_date, "mem"),
-                    upper_limit=Decimal("11.00"),
-                    lower_limit=Decimal("9.00"),
-                ),
-            }
 
         def facts(
             self,
@@ -602,14 +554,11 @@ def test_point_in_time_quote_many_prefetches_limit_static_facts_batch(tmp_path: 
         calendar=XshgCalendar(),
     )
     try:
-        got = pit.facts_many(
-            (sec1, sec2, sec_has_limit), t_at + timedelta(seconds=10), fields=("upper_limit", "lower_limit")
-        )
+        got = pit.facts_many((sec1, sec2), t_at + timedelta(seconds=10), fields=("upper_limit", "lower_limit"))
         assert facts_calls == [((sec1, sec2), ("listing_date",))]
-        f1, f2, f3 = got[sec1], got[sec2], got[sec_has_limit]
+        f1, f2 = got[sec1], got[sec2]
         assert isinstance(f1, SecurityFacts) and f1.upper_limit == Decimal("11.00")
         assert isinstance(f2, SecurityFacts) and f2.lower_limit == Decimal("9.00")
-        assert isinstance(f3, SecurityFacts) and f3.upper_limit == Decimal("11.00")
     finally:
         svc.close()
         store.close()

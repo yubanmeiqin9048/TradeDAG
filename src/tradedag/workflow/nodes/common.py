@@ -355,6 +355,18 @@ class RoundCache:
             self._closing_events[key] = events
         return events
 
+    def has_closing_events(self, sec: Security, days: tuple[date, ...]) -> bool:
+        """
+        判断本轮缓存是否已存有指定证券与交易日序列的补充收盘封板事件。
+        """
+        return (sec, days) in self._closing_events
+
+    def store_closing_events(self, sec: Security, days: tuple[date, ...], events: LimitEvents) -> None:
+        """
+        将批量补算得到的收盘封板事件写入本轮缓存。
+        """
+        self._closing_events[(sec, days)] = events
+
     def get_boards(
         self, days: tuple[date, ...], loader: Callable[[tuple[date, ...]], tuple[DragonBoard, ...]]
     ) -> tuple[DragonBoard, ...]:
@@ -1221,6 +1233,48 @@ class BatchEvaluator:
         for sec, q_val in collected.items():
             self.round_cache.store_quote(sec, need_field_set, q_val)
 
+    def fetch_closing_events_batch(
+        self,
+        rows: Sequence[Member],
+        dep: Dependencies,
+        *,
+        formula_id: str | None = None,
+        security_override: Security | None = None,
+    ) -> None:
+        """
+        当底层行情实现支持批量收盘封板补算时，在逐成员求值前一次性预取并写入本轮缓存。
+        """
+        if not (dep.event_days and dep.needs_sealed and rows):
+            return
+        batch_fn = getattr(self.env.market, "supplement_limit_events_many", None)
+        if not callable(batch_fn):
+            return
+        cutoff = closed_session_cutoff(self.now.astimezone(BEIJING))
+        days = self.env.market.previous_trading_days(cutoff, dep.event_days)
+        missing_secs: list[Security] = []
+        seen: set[Security] = set()
+        for m in rows:
+            sub = m.subject
+            sec = security_override or (sub.security if isinstance(sub, PositionKey) else sub)
+            if sec not in seen and not self.round_cache.has_closing_events(sec, days):
+                seen.add(sec)
+                missing_secs.append(sec)
+        if not missing_secs:
+            return
+        self.check()
+        try:
+            base_events = self.round_cache.get_limit_events(
+                days, lambda: self.env.market.limit_events(days, self.now, self.evidence.deadline)
+            )
+            supplemented = cast(
+                Mapping[Security, LimitEvents],
+                batch_fn(tuple(missing_secs), base_events, self.now, self.evidence.deadline),
+            )
+        except Rejected as exc:
+            raise Rejected(replace(exc.problem, node_id=self.node_id, formula_id=formula_id)) from exc
+        for sec, ev in supplemented.items():
+            self.round_cache.store_closing_events(sec, days, ev)
+
     def acquire_static_inputs(
         self,
         m: Member,
@@ -1403,6 +1457,7 @@ class BatchEvaluator:
             history_errors = self.fetch_history_batch(
                 rows, market_spec, formula_id=snap.use.formula_id, security_override=effective_security
             )
+        self.fetch_closing_events_batch(rows, dep, formula_id=snap.use.formula_id, security_override=effective_security)
         for m in rows:
             try:
                 fixed[m.subject] = self.acquire_static_inputs(
@@ -1525,6 +1580,7 @@ class BatchEvaluator:
             history_errors = self.fetch_history_batch(
                 rows, market_spec, formula_id=snap.use.formula_id, security_override=effective_security
             )
+        self.fetch_closing_events_batch(rows, dep, formula_id=snap.use.formula_id, security_override=effective_security)
         for m in rows:
             try:
                 fixed[m.subject] = self.acquire_static_inputs(
@@ -1768,6 +1824,7 @@ def evaluate_expression_value(
     history_errors: dict[Security, Problem] = {}
     if market_spec is not None:
         history_errors = evaluator.fetch_history_batch(members, market_spec, security_override=op.security)
+    evaluator.fetch_closing_events_batch(members, dep, security_override=op.security)
     for m in members:
         try:
             fixed[m.subject] = evaluator.acquire_static_inputs(

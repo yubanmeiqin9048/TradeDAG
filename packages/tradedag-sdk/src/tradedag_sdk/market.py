@@ -1,5 +1,5 @@
 """
-行情来源能力 v8 公开契约；全量采用纯批量原语，当日涨跌停价统一归入辅助事实（`SecurityFacts`），插件自行处理分批、分页、串行与重试，返回标准数据模型。
+行情来源能力 v9 公开契约；全量采用纯批量原语，支持历史日线/分时整页无损回传、日度主力资金净流入及 09:25 开盘竞价批量读取，插件自行处理分批、分页、串行与重试，返回标准数据模型。
 """
 
 from __future__ import annotations
@@ -15,10 +15,12 @@ from .data import (
     DragonBoard,
     HistoricalDailyBar,
     HistoricalDailyBars,
-    HistoricalDayFacts,
+    HistoricalDailyMoneyFlow,
+    HistoricalDailyMoneyFlows,
     HistoricalIntraday,
     HistoricalMinuteBar,
     HistoricalMinuteKind,
+    HistoricalOpeningAuction,
     HistoricalTradeKind,
     HistoricalTrades,
     HistoricalTradeSide,
@@ -36,12 +38,12 @@ from .plugin import StopSignal
 from .types import Problem, Rejected, Security
 
 MARKET_CAPABILITY_ID = "market"
-MARKET_API_VERSION = 8
+MARKET_API_VERSION = 9
 
 
 class MarketCapability(ABC):
     """
-    由插件 `Plugin.capability("market")` 返回的行情能力对象契约（v8 纯批量原语）。
+    由插件 `Plugin.capability("market")` 返回的行情能力对象契约（v9 纯批量原语）。
 
     仅承担原生批量读取，不包含交易日历、缓存或宿主新鲜度策略；
     不承担插件级资源关闭，释放由宿主排空宿主行情服务后调用 `Plugin.close()` 完成。
@@ -76,21 +78,6 @@ class MarketCapability(ABC):
         批量读取市场逐日事件。仅声明有完整性依据的交易日；无法读取时整体拒绝。
         """
         raise Rejected(Problem("read_failed", "行情来源未提供逐日涨停事件。"))
-
-    def closing_limits(
-        self,
-        security: Security,
-        days: tuple[date, ...],
-        sessions: tuple[date, ...],
-        as_of: datetime,
-        deadline: datetime,
-        *,
-        stop: StopSignal | None = None,
-    ) -> LimitEvents | None:
-        """
-        可选。仅返回指定证券缺失日期的收盘状态及推算依据。sessions 为含前五个交易日的连续日历。
-        """
-        return None
 
     @abstractmethod
     def quotes(
@@ -180,6 +167,8 @@ class MarketCapability(ABC):
     ) -> dict[Security, HistoricalIntraday | Problem]:
         """
         批量读取指定历史交易日的升序 1 分钟分时或 K 线序列；停牌无交易日返回合法空序列。
+        当同一上游分页顺带取回相邻完整历史交易日时，可通过 `HistoricalIntraday.extra_days` 无损附带返回，
+        供宿主拆日落库缓存（宿主存库时会剥离 `extra_days=()`）。
         成员级缺失或单只读取失败以 Problem 返回，公共超时或传输故障整体抛出 Rejected。
 
         :param securities: 去重后的目标证券列表。
@@ -203,6 +192,8 @@ class MarketCapability(ABC):
     ) -> dict[Security, HistoricalDailyBars | Problem]:
         """
         批量读取指定证券在 `[start_date, end_date]` 区间（含起止日）的不复权历史日线，升序返回。
+        插件可无损返回宽于请求区间的实际覆盖 `[start_date, end_date]`（含同一上游分页顺带取回的相邻已收盘交易日），
+        并在上游触及该证券最早可用历史时置 `exhausted_start=True`。
         无可交易日线时允许 `bars` 为空；成员级故障以 Problem 返回，区间非法、公共超时或传输故障整体抛出 Rejected。
 
         :param securities: 去重后的目标证券列表。
@@ -250,16 +241,33 @@ class MarketCapability(ABC):
         """
         raise Rejected(Problem("missing_input", "当前行情来源未提供历史分笔成交明细。", subject=security))
 
-    def historical_day_facts(
+    def daily_money_flows(
+        self,
+        securities: tuple[Security, ...],
+        start_date: date,
+        end_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> dict[Security, HistoricalDailyMoneyFlows | Problem]:
+        """
+        可选能力：批量读取指定证券在 `[start_date, end_date]` 区间（含起止日）的日度主力资金净流入序列（单位元），
+        按交易日升序返回。插件可无损返回宽于请求区间的实际覆盖范围，并在触及最早可用历史时置 `exhausted_start=True`。
+
+        当前行情来源未提供时默认返回空字典；单个成员缺失逐项返回 Problem，区间非法或公共故障整体抛出 Rejected。
+        """
+        return {}
+
+    def opening_auctions(
         self,
         securities: tuple[Security, ...],
         trading_date: date,
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> dict[Security, HistoricalDayFacts | Problem]:
+    ) -> dict[Security, HistoricalOpeningAuction | Problem]:
         """
-        可选能力：批量读取指定历史交易日的涨跌停边界、每日股本、09:25 开盘竞价及已收盘日度主力净流入。
+        可选能力：批量读取指定历史交易日 09:25 开盘集合竞价价格、匹配股数及未匹配净量/净额。
 
         当前行情来源未提供时默认返回空字典；单个成员缺失逐项返回 Problem，公共故障整体抛出 Rejected。
         """
@@ -276,10 +284,12 @@ __all__ = [
     "DragonBoard",
     "HistoricalDailyBar",
     "HistoricalDailyBars",
-    "HistoricalDayFacts",
+    "HistoricalDailyMoneyFlow",
+    "HistoricalDailyMoneyFlows",
     "HistoricalIntraday",
     "HistoricalMinuteBar",
     "HistoricalMinuteKind",
+    "HistoricalOpeningAuction",
     "HistoricalTradeKind",
     "HistoricalTradeSide",
     "HistoricalTradeTick",

@@ -185,7 +185,7 @@ def test_sources_v3_contract_version_strategy_point_in_time_and_as_of_forwarding
         ]
 
 
-def test_market_v5_historical_models_capability_managed_reader_and_service() -> None:
+def test_market_v9_historical_models_capability_managed_reader_and_service() -> None:
     from decimal import Decimal
 
     import tradedag_sdk as plugin_api
@@ -199,10 +199,12 @@ def test_market_v5_historical_models_capability_managed_reader_and_service() -> 
         CorporateAction,
         HistoricalDailyBar,
         HistoricalDailyBars,
-        HistoricalDayFacts,
+        HistoricalDailyMoneyFlow,
+        HistoricalDailyMoneyFlows,
         HistoricalIntraday,
         HistoricalMinuteBar,
         HistoricalMinuteKind,
+        HistoricalOpeningAuction,
         HistoricalTradeKind,
         HistoricalTrades,
         HistoricalTradeSide,
@@ -214,10 +216,10 @@ def test_market_v5_historical_models_capability_managed_reader_and_service() -> 
     from tradedag.market.service import MarketRouter, MarketService
     from tradedag.plugin_host import ManagedMarketReader
 
-    assert MARKET_API_VERSION == 8
+    assert MARKET_API_VERSION == 9
     spec = default_capability_registry().get(MARKET_CAPABILITY_ID)
     assert spec is not None
-    assert spec.api_version == 8
+    assert spec.api_version == 9
     assert set(MarketCapability.__abstractmethods__) == {
         "quotes",
         "facts",
@@ -227,7 +229,14 @@ def test_market_v5_historical_models_capability_managed_reader_and_service() -> 
         "capital_changes",
     }
     assert "historical_trades" not in MarketCapability.__abstractmethods__
-    assert "historical_day_facts" not in MarketCapability.__abstractmethods__
+    assert "daily_money_flows" not in MarketCapability.__abstractmethods__
+    assert "opening_auctions" not in MarketCapability.__abstractmethods__
+    assert not hasattr(MarketCapability, "historical_day_facts")
+    assert not hasattr(MarketCapability, "closing_limits")
+    assert not hasattr(ManagedMarketReader, "historical_day_facts")
+    assert not hasattr(ManagedMarketReader, "closing_limits")
+    assert not hasattr(market_api, "HistoricalDayFacts")
+    assert not hasattr(plugin_api, "HistoricalDayFacts")
 
     for symbol in (
         "HistoricalMinuteKind",
@@ -240,14 +249,17 @@ def test_market_v5_historical_models_capability_managed_reader_and_service() -> 
         "HistoricalTrades",
         "HistoricalDailyBar",
         "HistoricalDailyBars",
+        "HistoricalDailyMoneyFlow",
+        "HistoricalDailyMoneyFlows",
+        "HistoricalOpeningAuction",
         "CorporateAction",
         "CapitalChanges",
-        "HistoricalDayFacts",
     ):
         assert hasattr(market_api, symbol), f"market_api missing {symbol}"
         assert hasattr(plugin_api, symbol), f"plugin_api missing {symbol}"
 
     sec = Security("SH", "600000")
+    prev_day = date(2026, 6, 8)
     day = date(2026, 6, 9)
     now = datetime(2026, 6, 10, 10, 0, tzinfo=BJ)
     deadline = now + timedelta(seconds=30)
@@ -257,6 +269,16 @@ def test_market_v5_historical_models_capability_managed_reader_and_service() -> 
     trade_side: HistoricalTradeSide = "buy"
     trade_kind: HistoricalTradeKind = "opening_match"
     minute_precision: HistoricalTradeTimePrecision = "minute"
+    extra_intraday = HistoricalIntraday(
+        security=sec,
+        trading_date=prev_day,
+        stamp=raw_stamp,
+        series_kind=minute_kind,
+        previous_close=Decimal("9.90"),
+        open_price=Decimal("9.95"),
+        bars=(),
+    )
+    assert extra_intraday.extra_days == ()
     intraday = HistoricalIntraday(
         security=sec,
         trading_date=day,
@@ -276,7 +298,9 @@ def test_market_v5_historical_models_capability_managed_reader_and_service() -> 
                 amount=Decimal("121500.00"),
             ),
         ),
+        extra_days=(extra_intraday,),
     )
+    assert intraday.extra_days == (extra_intraday,)
     daily = HistoricalDailyBars(
         security=sec,
         start_date=date(2026, 6, 1),
@@ -294,7 +318,9 @@ def test_market_v5_historical_models_capability_managed_reader_and_service() -> 
             ),
         ),
         delisted=False,
+        exhausted_start=True,
     )
+    assert daily.exhausted_start is True
     changes = CapitalChanges(
         security=sec,
         stamp=raw_stamp,
@@ -332,21 +358,25 @@ def test_market_v5_historical_models_capability_managed_reader_and_service() -> 
         timestamp_precision=minute_precision,
     )
     assert minute_trades.timestamp_precision == "minute"
-    day_facts = HistoricalDayFacts(
+    money_flows = HistoricalDailyMoneyFlows(
+        security=sec,
+        start_date=date(2026, 6, 1),
+        end_date=day,
+        stamp=raw_stamp,
+        flows=(HistoricalDailyMoneyFlow(trading_date=day, main_net_inflow=Decimal("500000.00")),),
+        exhausted_start=True,
+    )
+    opening_auction = HistoricalOpeningAuction(
         security=sec,
         trading_date=day,
         stamp=raw_stamp,
-        upper_limit=Decimal("11.00"),
-        lower_limit=Decimal("9.00"),
-        total_shares=Decimal(1000000000),
-        circulating_shares=Decimal(800000000),
-        opening_auction_price=Decimal("10.10"),
-        opening_auction_shares=5000,
-        opening_auction_unmatched_shares=200,
-        daily_main_net_inflow=Decimal("500000.00"),
+        price=Decimal("10.10"),
+        matched_shares=5000,
+        unmatched_shares=200,
+        unmatched_amount=Decimal("2020.00"),
     )
 
-    class _BaseV6Market(MarketCapability):
+    class _BaseV9Market(MarketCapability):
         def quotes(
             self,
             securities: tuple[Security, ...],
@@ -411,13 +441,14 @@ def test_market_v5_historical_models_capability_managed_reader_and_service() -> 
             del deadline, stop
             return {security: changes for security in securities}
 
-    base_cap = _BaseV6Market()
+    base_cap = _BaseV9Market()
     with pytest.raises(Rejected) as missing_trades:
         base_cap.historical_trades(sec, day, deadline)
     assert missing_trades.value.problem.code == "missing_input"
-    assert base_cap.historical_day_facts((sec,), day, deadline) == {}
+    assert base_cap.daily_money_flows((sec,), date(2026, 6, 1), day, deadline) == {}
+    assert base_cap.opening_auctions((sec,), day, deadline) == {}
 
-    class _FullV6Market(_BaseV6Market):
+    class _FullV9Market(_BaseV9Market):
         def historical_trades(
             self,
             security: Security,
@@ -429,19 +460,36 @@ def test_market_v5_historical_models_capability_managed_reader_and_service() -> 
             del security, trading_date, deadline, stop
             return trades
 
-        def historical_day_facts(
+        def daily_money_flows(
+            self,
+            securities: tuple[Security, ...],
+            start_date: date,
+            end_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> dict[Security, HistoricalDailyMoneyFlows | Problem]:
+            del start_date, end_date, deadline, stop
+            return {sec: money_flows} if sec in securities else {}
+
+        def opening_auctions(
             self,
             securities: tuple[Security, ...],
             trading_date: date,
             deadline: datetime,
             *,
             stop: StopSignal | None = None,
-        ) -> dict[Security, HistoricalDayFacts | Problem]:
+        ) -> dict[Security, HistoricalOpeningAuction | Problem]:
             del trading_date, deadline, stop
-            return {sec: day_facts} if sec in securities else {}
+            return {sec: opening_auction} if sec in securities else {}
 
     clock = _FixedClock(now)
-    managed = ManagedMarketReader("demo_mkt", _FullV6Market())
+    managed = ManagedMarketReader("demo_mkt", _FullV9Market())
+    got_managed_flows = managed.daily_money_flows((sec,), date(2026, 6, 1), day, deadline)
+    assert got_managed_flows == {sec: money_flows}
+    got_managed_auctions = managed.opening_auctions((sec,), day, deadline)
+    assert got_managed_auctions == {sec: opening_auction}
+
     service = MarketService(clock, managed, source="demo_mkt")
     router = MarketRouter(service)
     try:
@@ -452,6 +500,7 @@ def test_market_v5_historical_models_capability_managed_reader_and_service() -> 
 
         got_daily = router.daily_bars_range(sec, date(2026, 6, 1), day, deadline)
         assert got_daily.stamp.source == "demo_mkt"
+        assert got_daily.exhausted_start is True
         assert len(got_daily.bars) == 1
 
         got_changes = router.capital_changes(sec, deadline)
@@ -461,13 +510,6 @@ def test_market_v5_historical_models_capability_managed_reader_and_service() -> 
         got_trades = router.historical_trades(sec, day, deadline)
         assert got_trades.stamp.source == "demo_mkt"
         assert got_trades.ticks[0].kind == "opening_match"
-
-        got_facts = router.historical_day_facts((sec,), day, deadline)
-        assert sec in got_facts
-        fact_entry = got_facts[sec]
-        assert isinstance(fact_entry, HistoricalDayFacts)
-        assert fact_entry.stamp.source == "demo_mkt"
-        assert fact_entry.upper_limit == Decimal("11.00")
 
         with pytest.raises(Rejected) as bad_range:
             router.daily_bars_range(sec, date(2026, 6, 10), date(2026, 6, 1), deadline)
@@ -479,6 +521,12 @@ def test_market_v5_historical_models_capability_managed_reader_and_service() -> 
     with pytest.raises(Rejected) as closed_err:
         managed.intraday_bars((sec,), day, deadline)
     assert closed_err.value.problem.code == "read_failed"
+    with pytest.raises(Rejected) as closed_flows_err:
+        managed.daily_money_flows((sec,), date(2026, 6, 1), day, deadline)
+    assert closed_flows_err.value.problem.code == "read_failed"
+    with pytest.raises(Rejected) as closed_auction_err:
+        managed.opening_auctions((sec,), day, deadline)
+    assert closed_auction_err.value.problem.code == "read_failed"
 
 
 def _write_pkg_plugin(root: Path, plugin_id: str, capabilities: str, source: str) -> Path:
@@ -534,7 +582,7 @@ def test_offline_check_rejects_old_versions_and_mismatched_capability_signatures
     old_mkt_dir = _write_pkg_plugin(
         tmp_path,
         "old_mkt",
-        "market = 4",
+        "market = 8",
         f'from pathlib import Path\nPath({str(old_mkt_marker)!r}).write_text("imported", encoding="utf-8")\n',
     )
     ok_old_mkt, msg_old_mkt = check_plugin(old_mkt_dir)
@@ -593,7 +641,7 @@ class Plugin(Plugin):
     abstract_mkt_dir = _write_pkg_plugin(
         tmp_path,
         "abstract_mkt",
-        "market = 8",
+        "market = 9",
         """from datetime import datetime
 from tradedag_sdk import ConfigField, ConfigValue, History, InputSpec, Plugin, Problem, Quote, Security, SecurityFacts, StopSignal
 from tradedag_sdk.market import MarketCapability
@@ -684,7 +732,7 @@ class Plugin(Plugin):
     bad_mkt_sig_dir = _write_pkg_plugin(
         tmp_path,
         "bad_mkt_sig",
-        "market = 8",
+        "market = 9",
         """from datetime import date, datetime
 from tradedag_sdk import ConfigField, ConfigValue, History, InputSpec, Plugin, Problem, Quote, Security, SecurityFacts, StopSignal
 from tradedag_sdk.market import CapitalChanges, HistoricalDailyBars, HistoricalIntraday, MarketCapability
@@ -738,7 +786,7 @@ class Plugin(Plugin):
 
     ok_demo_mkt, msg_demo_mkt = check_plugin(repo_root / "examples" / "market_plugins" / "demo")
     assert ok_demo_mkt is True, msg_demo_mkt
-    assert "market:v8" in msg_demo_mkt
+    assert "market:v9" in msg_demo_mkt
 
 
 def test_plugin_manager_rejects_runtime_capability_with_mismatched_v2_signature(tmp_path: Path) -> None:

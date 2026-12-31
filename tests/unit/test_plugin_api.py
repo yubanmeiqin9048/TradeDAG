@@ -533,12 +533,26 @@ class Plugin(Plugin):
 
 def test_market_capability_exports_and_cli_check(tmp_path: Path) -> None:
     from tradedag_sdk.__main__ import main as cli_main
-    from tradedag_sdk.market import MARKET_API_VERSION, MARKET_CAPABILITY_ID, MarketCapability
+    from tradedag_sdk.market import (
+        MARKET_API_VERSION,
+        MARKET_CAPABILITY_ID,
+        HistoricalDailyMoneyFlow,
+        HistoricalDailyMoneyFlows,
+        HistoricalOpeningAuction,
+        MarketCapability,
+    )
     from tradedag_sdk.market import StopSignal as MarketStopSignal
 
     assert MARKET_CAPABILITY_ID == "market"
-    assert MARKET_API_VERSION == 8
+    assert MARKET_API_VERSION == 9
     assert callable(MarketCapability.auction)
+    assert callable(MarketCapability.daily_money_flows)
+    assert callable(MarketCapability.opening_auctions)
+    assert not hasattr(MarketCapability, "closing_limits")
+    assert not hasattr(MarketCapability, "historical_day_facts")
+    assert HistoricalDailyMoneyFlow is not None
+    assert HistoricalDailyMoneyFlows is not None
+    assert HistoricalOpeningAuction is not None
     assert MarketStopSignal is StopSignal
     assert set(MarketCapability.__abstractmethods__) == {
         "quotes",

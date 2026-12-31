@@ -16,9 +16,11 @@ from tradedag_sdk.data import (
     DragonBoard,
     HistoricalDailyBar,
     HistoricalDailyBars,
-    HistoricalDayFacts,
+    HistoricalDailyMoneyFlow,
+    HistoricalDailyMoneyFlows,
     HistoricalIntraday,
     HistoricalMinuteBar,
+    HistoricalOpeningAuction,
     HistoricalTrades,
     HistoricalTradeTick,
     History,
@@ -48,6 +50,7 @@ from tradedag.runtime.workbench import open_workbench
 SH600519 = Security("SH", "600519", "贵州茅台")
 SZ000001 = Security("SZ", "000001", "平安银行")
 SH510300 = Security("SH", "510300", "沪深300ETF")
+SH688001 = Security("SH", "688001", "华兴源创")
 
 
 def _stamp(day: date, *, source: str = "demo_market", hour: int = 15, minute: int = 10) -> Stamp:
@@ -64,6 +67,7 @@ def test_history_cache_store_is_independent_wal_db_and_roundtrips_all_entities(t
         assert db_path.exists()
         with closing(sqlite3.connect(db_path)) as check_conn:
             assert check_conn.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+            assert check_conn.execute("PRAGMA user_version").fetchone() == (2,)
 
         empty_status = store.status()
         assert empty_status.security_count == 0
@@ -72,9 +76,9 @@ def test_history_cache_store_is_independent_wal_db_and_roundtrips_all_entities(t
         assert empty_status.max_trading_date is None
         assert empty_status.size_bytes > 0
 
-        d1 = date(2026, 5, 18)
-        d2 = date(2026, 5, 19)
-        d3 = date(2026, 5, 20)
+        d1 = date(2026, 7, 13)
+        d2 = date(2026, 7, 14)
+        d3 = date(2026, 7, 15)
 
         intraday = HistoricalIntraday(
             security=SH600519,
@@ -85,8 +89,8 @@ def test_history_cache_store_is_independent_wal_db_and_roundtrips_all_entities(t
             open_price=Decimal("1505.00"),
             bars=(
                 HistoricalMinuteBar(
-                    start=datetime(2026, 5, 18, 9, 30, tzinfo=BEIJING),
-                    end=datetime(2026, 5, 18, 9, 31, tzinfo=BEIJING),
+                    start=datetime(2026, 7, 13, 9, 30, tzinfo=BEIJING),
+                    end=datetime(2026, 7, 13, 9, 31, tzinfo=BEIJING),
                     open=Decimal("1505.00"),
                     high=Decimal("1510.00"),
                     low=Decimal("1504.00"),
@@ -96,10 +100,10 @@ def test_history_cache_store_is_independent_wal_db_and_roundtrips_all_entities(t
                 ),
             ),
         )
-        store.put_intraday_bars("demo_market", 5, intraday)
-        assert store.get_intraday_bars("demo_market", 5, Security("SH", "600519"), d1) == intraday
-        assert store.get_intraday_bars("other_market", 5, SH600519, d1) is None
-        assert store.get_intraday_bars("demo_market", 6, SH600519, d1) is None
+        store.put_intraday_bars("demo_market", MARKET_API_VERSION, intraday)
+        assert store.get_intraday_bars("demo_market", MARKET_API_VERSION, Security("SH", "600519"), d1) == intraday
+        assert store.get_intraday_bars("other_market", MARKET_API_VERSION, SH600519, d1) is None
+        assert store.get_intraday_bars("demo_market", MARKET_API_VERSION + 1, SH600519, d1) is None
 
         daily = HistoricalDailyBars(
             security=SH510300,
@@ -119,28 +123,61 @@ def test_history_cache_store_is_independent_wal_db_and_roundtrips_all_entities(t
             ),
             delisted=False,
         )
-        store.put_daily_bars_range("demo_market", 5, daily)
-        assert store.get_daily_bars_range("demo_market", 5, Security("SH", "510300"), d1, d3) == daily
-        sub = store.get_daily_bars_range("demo_market", 5, Security("SH", "510300"), d2, d3)
+        store.put_daily_bars_range("demo_market", MARKET_API_VERSION, daily)
+        assert store.get_daily_bars_range("demo_market", MARKET_API_VERSION, Security("SH", "510300"), d1, d3) == daily
+        sub = store.get_daily_bars_range("demo_market", MARKET_API_VERSION, Security("SH", "510300"), d2, d3)
         assert sub is not None
         assert sub.start_date == d2
         assert sub.end_date == d3
         assert tuple(b.trading_date for b in sub.bars) == (d2, d3)
-        assert store.get_daily_bars_range("demo_market", 5, SH510300, date(2026, 5, 15), d3) is None
+        assert store.get_daily_bars_range("demo_market", MARKET_API_VERSION, SH510300, date(2026, 7, 10), d3) is None
+
+        money_flows = HistoricalDailyMoneyFlows(
+            security=Security("SZ", "000001"),
+            start_date=d1,
+            end_date=d3,
+            stamp=_stamp(d3),
+            flows=(
+                HistoricalDailyMoneyFlow(d1, Decimal("123456.78")),
+                HistoricalDailyMoneyFlow(d3, Decimal("-98765.43")),
+            ),
+        )
+        store.put_daily_money_flows_range("demo_market", MARKET_API_VERSION, money_flows)
+        assert store.get_daily_money_flows_range("demo_market", MARKET_API_VERSION, SZ000001, d1, d3) == money_flows
+        sub_flows = store.get_daily_money_flows_range("demo_market", MARKET_API_VERSION, SZ000001, d2, d3)
+        assert sub_flows is not None and tuple(f.trading_date for f in sub_flows.flows) == (d3,)
+
+        auction = HistoricalOpeningAuction(
+            security=Security("SZ", "000001"),
+            trading_date=d2,
+            stamp=_stamp(d2),
+            price=Decimal("10.55"),
+            matched_shares=5000,
+            unmatched_shares=200,
+            unmatched_amount=Decimal("2110.00"),
+        )
+        empty_auction = HistoricalOpeningAuction(security=Security("SH", "510300"), trading_date=d2, stamp=_stamp(d2))
+        store.put_opening_auctions_many("demo_market", MARKET_API_VERSION, (auction, empty_auction))
+        assert store.get_opening_auctions_many(
+            "demo_market", MARKET_API_VERSION, (SZ000001, SH510300, SH600519), d2
+        ) == {
+            Security("SZ", "000001"): auction,
+            Security("SH", "510300"): empty_auction,
+        }
 
         cap = CapitalChanges(
             security=SH600519,
             stamp=_stamp(d3),
             actions=(
                 CorporateAction(
-                    ex_date=date(2026, 5, 10),
+                    ex_date=date(2026, 7, 10),
                     cash_dividend_per_10=Decimal("25.00"),
                     bonus_shares_per_10=Decimal(0),
                 ),
             ),
         )
-        store.put_capital_changes("demo_market", 5, cap, covered_through=d3)
-        stored_cap = store.get_capital_changes("demo_market", 5, Security("SH", "600519"))
+        store.put_capital_changes("demo_market", MARKET_API_VERSION, cap, covered_through=d3)
+        stored_cap = store.get_capital_changes("demo_market", MARKET_API_VERSION, Security("SH", "600519"))
         assert stored_cap is not None
         assert stored_cap.value == cap
         assert stored_cap.covered_through == d3
@@ -153,7 +190,7 @@ def test_history_cache_store_is_independent_wal_db_and_roundtrips_all_entities(t
             ticks=(
                 HistoricalTradeTick(
                     index=0,
-                    timestamp=datetime(2026, 5, 19, 9, 25, tzinfo=BEIJING),
+                    timestamp=datetime(2026, 7, 14, 9, 25, tzinfo=BEIJING),
                     price=Decimal("10.55"),
                     shares=5000,
                     side="neutral",
@@ -161,26 +198,8 @@ def test_history_cache_store_is_independent_wal_db_and_roundtrips_all_entities(t
                 ),
             ),
         )
-        store.put_historical_trades("demo_market", 5, trades)
-        assert store.get_historical_trades("demo_market", 5, Security("SZ", "000001"), d2) == trades
-
-        day_fact = HistoricalDayFacts(
-            security=SZ000001,
-            trading_date=d2,
-            stamp=_stamp(d2),
-            upper_limit=Decimal("11.55"),
-            lower_limit=Decimal("9.45"),
-            total_shares=Decimal(19405918198),
-            circulating_shares=Decimal(19405600653),
-            opening_auction_price=Decimal("10.55"),
-            opening_auction_shares=5000,
-            opening_auction_unmatched_shares=200,
-            daily_main_net_inflow=Decimal("1234567.89"),
-        )
-        store.put_historical_day_facts("demo_market", 5, (day_fact,))
-        assert store.get_historical_day_facts("demo_market", 5, (Security("SZ", "000001"), SH600519), d2) == {
-            Security("SZ", "000001"): day_fact
-        }
+        store.put_historical_trades("demo_market", MARKET_API_VERSION, trades)
+        assert store.get_historical_trades("demo_market", MARKET_API_VERSION, Security("SZ", "000001"), d2) == trades
 
         limit_day = StoredLimitDay(
             trading_date=d2,
@@ -188,15 +207,16 @@ def test_history_cache_store_is_independent_wal_db_and_roundtrips_all_entities(t
             complete=True,
             events=(LimitEvent(SZ000001, d2, "sealed", Decimal(50000000), 0),),
         )
-        store.put_limit_day("demo_market", 5, limit_day)
-        assert store.get_limit_days("demo_market", 5, (d1, d2)) == {d2: limit_day}
+        store.put_limit_day("demo_market", MARKET_API_VERSION, limit_day)
+        assert store.get_limit_days("demo_market", MARKET_API_VERSION, (d1, d2)) == {d2: limit_day}
 
         closing_limit = StoredClosingLimit(
+            trading_date=d1,
             event=LimitEvent(SH600519, d1, "unsealed"),
             basis=LimitBasis(
                 security=SH600519,
                 trading_date=d1,
-                previous_date=date(2026, 5, 15),
+                previous_date=date(2026, 7, 10),
                 reference=Decimal("1500.00"),
                 ratio=Decimal("0.10"),
                 upper_limit=Decimal("1650.00"),
@@ -205,12 +225,21 @@ def test_history_cache_store_is_independent_wal_db_and_roundtrips_all_entities(t
             ),
             stamp=_stamp(d1),
         )
-        store.put_closing_limit("demo_market", 5, SH600519, closing_limit)
-        assert store.get_closing_limits("demo_market", 5, Security("SH", "600519"), (d1, d2)) == {d1: closing_limit}
+        negative_closing = StoredClosingLimit(trading_date=d2)
+        store.put_closing_limits_many(
+            "demo_market",
+            MARKET_API_VERSION,
+            ((SH600519, closing_limit), (SH600519, negative_closing)),
+        )
+        store.put_closing_limit("demo_market", MARKET_API_VERSION, SH600519, StoredClosingLimit(trading_date=d1))
+        assert store.get_closing_limits("demo_market", MARKET_API_VERSION, Security("SH", "600519"), (d1, d2)) == {
+            d1: closing_limit,
+            d2: negative_closing,
+        }
 
         board = DragonBoard(stamp=_stamp(d3), trading_date=d3, members=frozenset({SZ000001}))
-        store.put_dragon_board("demo_market", 5, board)
-        assert store.get_dragon_boards("demo_market", 5, (d2, d3)) == {d3: board}
+        store.put_dragon_board("demo_market", MARKET_API_VERSION, board)
+        assert store.get_dragon_boards("demo_market", MARKET_API_VERSION, (d2, d3)) == {d3: board}
 
         populated = store.status()
         assert populated.security_count == 3
@@ -224,14 +253,15 @@ def test_history_cache_store_is_independent_wal_db_and_roundtrips_all_entities(t
         assert cleared.day_count == 0
         assert cleared.min_trading_date is None
         assert cleared.max_trading_date is None
-        assert store.get_intraday_bars("demo_market", 5, SH600519, d1) is None
-        assert store.get_daily_bars_range("demo_market", 5, SH510300, d1, d3) is None
-        assert store.get_capital_changes("demo_market", 5, SH600519) is None
-        assert store.get_historical_trades("demo_market", 5, SZ000001, d2) is None
-        assert store.get_historical_day_facts("demo_market", 5, (SZ000001,), d2) == {}
-        assert store.get_limit_days("demo_market", 5, (d2,)) == {}
-        assert store.get_closing_limits("demo_market", 5, SH600519, (d1,)) == {}
-        assert store.get_dragon_boards("demo_market", 5, (d3,)) == {}
+        assert store.get_intraday_bars("demo_market", MARKET_API_VERSION, SH600519, d1) is None
+        assert store.get_daily_bars_range("demo_market", MARKET_API_VERSION, SH510300, d1, d3) is None
+        assert store.get_daily_money_flows_range("demo_market", MARKET_API_VERSION, SZ000001, d1, d3) is None
+        assert store.get_opening_auctions_many("demo_market", MARKET_API_VERSION, (SZ000001,), d2) == {}
+        assert store.get_capital_changes("demo_market", MARKET_API_VERSION, SH600519) is None
+        assert store.get_historical_trades("demo_market", MARKET_API_VERSION, SZ000001, d2) is None
+        assert store.get_limit_days("demo_market", MARKET_API_VERSION, (d2,)) == {}
+        assert store.get_closing_limits("demo_market", MARKET_API_VERSION, SH600519, (d1, d2)) == {}
+        assert store.get_dragon_boards("demo_market", MARKET_API_VERSION, (d3,)) == {}
     finally:
         store.close()
 
@@ -255,18 +285,23 @@ class _CountingMarketCapability(MarketCapability):
         self.clock = clock
         self.source = source
         self.calls: dict[str, int] = {
+            "facts": 0,
             "intraday_bars": 0,
             "daily_bars_range": 0,
+            "daily_money_flows": 0,
+            "opening_auctions": 0,
             "capital_changes": 0,
             "historical_trades": 0,
-            "historical_day_facts": 0,
             "limit_events": 0,
-            "closing_limits": 0,
             "dragon_board": 0,
         }
         self.fail_with: dict[str, Problem] = {}
         self.suspended_intraday_days: set[tuple[Security, date]] = set()
-        self.day_facts_problems: dict[tuple[Security, date], Problem] = {}
+        self.opening_auction_problems: dict[tuple[Security, date], Problem] = {}
+        self.money_flow_problems: dict[Security, Problem] = {}
+        self.facts_problems: dict[Security, Problem] = {}
+        self.listing_dates: dict[Security, date | None] = {}
+        self.daily_close_override: dict[tuple[Security, date], Decimal] = {}
 
     def _stamp(self, day: date) -> Stamp:
         now = self.clock.now()
@@ -295,7 +330,31 @@ class _CountingMarketCapability(MarketCapability):
         fields: tuple[str, ...],
         stop: StopSignal | None = None,
     ) -> dict[Security, SecurityFacts | Problem]:
-        raise NotImplementedError
+        del deadline, fields, stop
+        self.calls["facts"] += 1
+        self._maybe_fail("facts")
+        today = self.clock.now().astimezone(BEIJING).date()
+        out: dict[Security, SecurityFacts | Problem] = {}
+        for sec in securities:
+            ident = Security(sec.market, sec.code)
+            problem = self.facts_problems.get(ident)
+            if problem is not None:
+                out[sec] = problem
+                continue
+            is_etf = sec.code.startswith(("51", "15"))
+            listing = self.listing_dates.get(ident, date(2020, 1, 2))
+            stamp = self._stamp(today)
+            out[sec] = SecurityFacts(
+                security=Security(sec.market, sec.code, "沪深300ETF" if is_etf else "普通股"),
+                stamp=stamp,
+                ordinary_a_share=not is_etf,
+                st=False,
+                suspended=False,
+                finance_stamp=stamp,
+                listing_date=listing,
+                exchange_traded_etf=is_etf,
+            )
+        return out
 
     def histories(
         self,
@@ -316,6 +375,7 @@ class _CountingMarketCapability(MarketCapability):
         *,
         stop: StopSignal | None = None,
     ) -> dict[Security, HistoricalIntraday | Problem]:
+        del deadline, stop
         self.calls["intraday_bars"] += 1
         self._maybe_fail("intraday_bars")
         out: dict[Security, HistoricalIntraday | Problem] = {}
@@ -363,36 +423,97 @@ class _CountingMarketCapability(MarketCapability):
         *,
         stop: StopSignal | None = None,
     ) -> dict[Security, HistoricalDailyBars | Problem]:
+        del deadline, stop
         self.calls["daily_bars_range"] += 1
         self._maybe_fail("daily_bars_range")
-        bars: list[HistoricalDailyBar] = []
-        cursor = start_date
-        while cursor <= end_date:
-            if cursor.weekday() < 5:
-                bars.append(
-                    HistoricalDailyBar(
-                        trading_date=cursor,
-                        open=Decimal("10.00"),
-                        high=Decimal("10.50"),
-                        low=Decimal("9.90"),
-                        close=Decimal("10.20"),
-                        volume_shares=Decimal(50000),
-                        amount=Decimal("510000.00"),
+        result: dict[Security, HistoricalDailyBars | Problem] = {}
+        for security in securities:
+            ident = Security(security.market, security.code)
+            bars: list[HistoricalDailyBar] = []
+            cursor = start_date
+            while cursor <= end_date:
+                if cursor.weekday() < 5:
+                    close = self.daily_close_override.get((ident, cursor), Decimal("10.00"))
+                    high = max(close, Decimal("10.20"))
+                    low = min(close, Decimal("9.90"))
+                    bars.append(
+                        HistoricalDailyBar(
+                            trading_date=cursor,
+                            open=Decimal("10.00"),
+                            high=high,
+                            low=low,
+                            close=close,
+                            volume_shares=Decimal(50000),
+                            amount=Decimal("510000.00"),
+                        )
                     )
-                )
-            cursor += timedelta(days=1)
-        bar_tuple = tuple(bars)
-        return {
-            security: HistoricalDailyBars(
+                cursor += timedelta(days=1)
+            result[security] = HistoricalDailyBars(
                 security=security,
                 start_date=start_date,
                 end_date=end_date,
                 stamp=self._stamp(end_date),
-                bars=bar_tuple,
+                bars=tuple(bars),
                 delisted=False,
             )
-            for security in securities
-        }
+        return result
+
+    def daily_money_flows(
+        self,
+        securities: tuple[Security, ...],
+        start_date: date,
+        end_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> dict[Security, HistoricalDailyMoneyFlows | Problem]:
+        del deadline, stop
+        self.calls["daily_money_flows"] += 1
+        self._maybe_fail("daily_money_flows")
+        result: dict[Security, HistoricalDailyMoneyFlows | Problem] = {}
+        for sec in securities:
+            ident = Security(sec.market, sec.code)
+            problem = self.money_flow_problems.get(ident)
+            if problem is not None:
+                result[sec] = problem
+                continue
+            flows: list[HistoricalDailyMoneyFlow] = []
+            cursor = start_date
+            while cursor <= end_date:
+                if cursor.weekday() < 5:
+                    flows.append(HistoricalDailyMoneyFlow(cursor, Decimal("50000.00")))
+                cursor += timedelta(days=1)
+            result[sec] = HistoricalDailyMoneyFlows(sec, start_date, end_date, self._stamp(end_date), tuple(flows))
+        return result
+
+    def opening_auctions(
+        self,
+        securities: tuple[Security, ...],
+        trading_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> dict[Security, HistoricalOpeningAuction | Problem]:
+        del deadline, stop
+        self.calls["opening_auctions"] += 1
+        self._maybe_fail("opening_auctions")
+        result: dict[Security, HistoricalOpeningAuction | Problem] = {}
+        for sec in securities:
+            ident = Security(sec.market, sec.code)
+            problem = self.opening_auction_problems.get((ident, trading_date))
+            if problem is not None:
+                result[sec] = problem
+                continue
+            result[sec] = HistoricalOpeningAuction(
+                security=sec,
+                trading_date=trading_date,
+                stamp=self._stamp(trading_date),
+                price=Decimal("10.10"),
+                matched_shares=2000,
+                unmatched_shares=100,
+                unmatched_amount=Decimal("1010.00"),
+            )
+        return result
 
     def capital_changes(
         self,
@@ -401,6 +522,7 @@ class _CountingMarketCapability(MarketCapability):
         *,
         stop: StopSignal | None = None,
     ) -> dict[Security, CapitalChanges | Problem]:
+        del deadline, stop
         self.calls["capital_changes"] += 1
         self._maybe_fail("capital_changes")
         today = self.clock.now().astimezone(BEIJING).date()
@@ -421,6 +543,7 @@ class _CountingMarketCapability(MarketCapability):
         *,
         stop: StopSignal | None = None,
     ) -> HistoricalTrades:
+        del deadline, stop
         self.calls["historical_trades"] += 1
         self._maybe_fail("historical_trades")
         return HistoricalTrades(
@@ -440,32 +563,6 @@ class _CountingMarketCapability(MarketCapability):
             ),
         )
 
-    def historical_day_facts(
-        self,
-        securities: tuple[Security, ...],
-        trading_date: date,
-        deadline: datetime,
-        *,
-        stop: StopSignal | None = None,
-    ) -> dict[Security, HistoricalDayFacts | Problem]:
-        self.calls["historical_day_facts"] += 1
-        self._maybe_fail("historical_day_facts")
-        result: dict[Security, HistoricalDayFacts | Problem] = {}
-        for sec in securities:
-            ident = Security(sec.market, sec.code)
-            problem = self.day_facts_problems.get((ident, trading_date))
-            if problem is not None:
-                result[sec] = problem
-                continue
-            result[sec] = HistoricalDayFacts(
-                security=sec,
-                trading_date=trading_date,
-                stamp=self._stamp(trading_date),
-                upper_limit=Decimal("11.00"),
-                lower_limit=Decimal("9.00"),
-            )
-        return result
-
     def limit_events(
         self,
         days: tuple[date, ...],
@@ -474,49 +571,11 @@ class _CountingMarketCapability(MarketCapability):
         *,
         stop: StopSignal | None = None,
     ) -> LimitEvents:
+        del as_of, deadline, stop
         self.calls["limit_events"] += 1
         self._maybe_fail("limit_events")
         events = tuple(LimitEvent(SZ000001, day, "sealed", Decimal(10000000), 0) for day in days)
         return LimitEvents(self._stamp(days[-1]), frozenset(days), events, days)
-
-    def closing_limits(
-        self,
-        security: Security,
-        days: tuple[date, ...],
-        sessions: tuple[date, ...],
-        as_of: datetime,
-        deadline: datetime,
-        *,
-        stop: StopSignal | None = None,
-    ) -> LimitEvents | None:
-        self.calls["closing_limits"] += 1
-        self._maybe_fail("closing_limits")
-        prev_map = dict(zip(sessions[1:], sessions[:-1], strict=True))
-        events: list[LimitEvent] = []
-        bases: list[LimitBasis] = []
-        for day in days:
-            events.append(LimitEvent(security, day, "unsealed"))
-            bases.append(
-                LimitBasis(
-                    security=security,
-                    trading_date=day,
-                    previous_date=prev_map[day],
-                    reference=Decimal("10.00"),
-                    ratio=Decimal("0.10"),
-                    upper_limit=Decimal("11.00"),
-                    close=Decimal("10.20"),
-                    adjusted=False,
-                )
-            )
-        stamp = Stamp(
-            f"cl-{self.source}-{days[-1].isoformat()}",
-            self.clock.now(),
-            self.clock.now(),
-            days[-1],
-            self.source,
-            limit_basis=tuple(bases),
-        )
-        return LimitEvents(stamp, frozenset(), tuple(events), days)
 
     def dragon_board(
         self,
@@ -526,24 +585,25 @@ class _CountingMarketCapability(MarketCapability):
         *,
         stop: StopSignal | None = None,
     ) -> DragonBoard:
+        del as_of, deadline, stop
         self.calls["dragon_board"] += 1
         self._maybe_fail("dragon_board")
         return DragonBoard(stamp=self._stamp(day), trading_date=day, members=frozenset({SZ000001}))
 
 
 def test_historical_market_cache_closed_day_gate_zero_repeat_and_no_error_caching(tmp_path: Path) -> None:
-    live_day = date(2026, 5, 20)
-    closed_day = date(2026, 5, 19)
-    earlier_day = date(2026, 5, 18)
-    clock = _MutableClock(datetime(2026, 5, 20, 15, 4, 59, tzinfo=BEIJING))
+    live_day = date(2026, 7, 15)
+    closed_day = date(2026, 7, 14)
+    earlier_day = date(2026, 7, 13)
+    clock = _MutableClock(datetime(2026, 7, 15, 15, 4, 59, tzinfo=BEIJING))
 
     assert is_closed_trading_day(closed_day, clock.now()) is True
     assert is_closed_trading_day(live_day, clock.now()) is False
-    assert is_closed_trading_day(live_day, datetime(2026, 5, 20, 15, 5, 0, tzinfo=BEIJING)) is True
+    assert is_closed_trading_day(live_day, datetime(2026, 7, 15, 15, 5, 0, tzinfo=BEIJING)) is True
 
     reader = _CountingMarketCapability(clock, source="plugin_a")
     reader.suspended_intraday_days.add((Security("SH", "510300"), closed_day))
-    reader.day_facts_problems[(Security("SH", "510300"), closed_day)] = Problem("missing_input", "无数据")
+    reader.opening_auction_problems[(Security("SH", "510300"), closed_day)] = Problem("missing_input", "无数据")
 
     store = MarketHistoryCacheStore(tmp_path)
     try:
@@ -564,7 +624,7 @@ def test_historical_market_cache_closed_day_gate_zero_repeat_and_no_error_cachin
         cache.intraday_bars(SH600519, live_day, deadline)
         assert reader.calls["intraday_bars"] == 4
 
-        clock.set(datetime(2026, 5, 20, 15, 5, 0, tzinfo=BEIJING))
+        clock.set(datetime(2026, 7, 15, 15, 5, 0, tzinfo=BEIJING))
         deadline = clock.now() + timedelta(seconds=30)
         cache.intraday_bars(SH600519, live_day, deadline)
         assert reader.calls["intraday_bars"] == 5
@@ -576,6 +636,16 @@ def test_historical_market_cache_closed_day_gate_zero_repeat_and_no_error_cachin
         sub_daily = cache.daily_bars_range(SH600519, closed_day, closed_day, deadline)
         assert tuple(b.trading_date for b in sub_daily.bars) == (closed_day,)
         assert reader.calls["daily_bars_range"] == 1
+        assert (
+            cache.cached_daily_bars_for((SH600519,), earlier_day, closed_day)[Security("SH", "600519")].bars
+            == first_daily.bars
+        )
+
+        first_flows = cache.daily_money_flows_range(SH600519, earlier_day, closed_day, deadline)
+        assert first_flows is not None and len(first_flows.flows) == 2
+        assert reader.calls["daily_money_flows"] == 1
+        assert cache.daily_money_flows_range(SH600519, closed_day, closed_day, deadline) is not None
+        assert reader.calls["daily_money_flows"] == 1
 
         first_cap = cache.capital_changes(SH600519, deadline)
         assert reader.calls["capital_changes"] == 1
@@ -587,17 +657,17 @@ def test_historical_market_cache_closed_day_gate_zero_repeat_and_no_error_cachin
         assert cache.historical_trades(SZ000001, closed_day, deadline) == first_trades
         assert reader.calls["historical_trades"] == 1
 
-        facts_first = cache.historical_day_facts((SH600519, SH510300), closed_day, deadline)
-        assert isinstance(facts_first[Security("SH", "600519")], HistoricalDayFacts)
-        assert isinstance(facts_first[Security("SH", "510300")], Problem)
-        assert reader.calls["historical_day_facts"] == 1
-        facts_second = cache.historical_day_facts((SH600519,), closed_day, deadline)
-        assert isinstance(facts_second[Security("SH", "600519")], HistoricalDayFacts)
-        assert reader.calls["historical_day_facts"] == 1
-        reader.day_facts_problems.pop((Security("SH", "510300"), closed_day))
-        facts_retry = cache.historical_day_facts((SH510300,), closed_day, deadline)
-        assert isinstance(facts_retry[Security("SH", "510300")], HistoricalDayFacts)
-        assert reader.calls["historical_day_facts"] == 2
+        auctions_first = cache.opening_auctions_many((SH600519, SH510300), closed_day, deadline)
+        assert isinstance(auctions_first[Security("SH", "600519")], HistoricalOpeningAuction)
+        assert isinstance(auctions_first[Security("SH", "510300")], Problem)
+        assert reader.calls["opening_auctions"] == 1
+        auctions_second = cache.opening_auctions_many((SH600519,), closed_day, deadline)
+        assert isinstance(auctions_second[Security("SH", "600519")], HistoricalOpeningAuction)
+        assert reader.calls["opening_auctions"] == 1
+        reader.opening_auction_problems.pop((Security("SH", "510300"), closed_day))
+        auctions_retry = cache.opening_auctions_many((SH510300,), closed_day, deadline)
+        assert isinstance(auctions_retry[Security("SH", "510300")], HistoricalOpeningAuction)
+        assert reader.calls["opening_auctions"] == 2
 
         as_of = clock.now()
         limits_first = cache.limit_events((earlier_day, closed_day), as_of, deadline)
@@ -605,7 +675,7 @@ def test_historical_market_cache_closed_day_gate_zero_repeat_and_no_error_cachin
         empty_limits = LimitEvents(_stamp(closed_day, source="plugin_a"), frozenset(), (), (earlier_day, closed_day))
         supp_first = cache.supplement_limit_events(SH600519, empty_limits, as_of, deadline)
         assert len(supp_first.events) == 2
-        assert reader.calls["closing_limits"] == 1
+        assert len(supp_first.stamp.limit_basis) == 2
         boards_first = cache.dragon_boards((closed_day,), as_of, deadline)
         assert len(boards_first) == 1
         assert reader.calls["dragon_board"] == 1
@@ -624,9 +694,10 @@ def test_historical_market_cache_closed_day_gate_zero_repeat_and_no_error_cachin
         assert fresh_cache.intraday_bars(SH600519, closed_day, deadline) == first_intraday
         assert fresh_cache.intraday_bars(SH510300, closed_day, deadline).bars == ()
         assert fresh_cache.daily_bars_range(SH600519, earlier_day, closed_day, deadline) == first_daily
+        assert fresh_cache.daily_money_flows_range(SH600519, earlier_day, closed_day, deadline) == first_flows
         assert fresh_cache.capital_changes(SH600519, deadline) == first_cap
         assert fresh_cache.historical_trades(SZ000001, closed_day, deadline) == first_trades
-        assert fresh_cache.historical_day_facts((SH600519, SH510300), closed_day, deadline)
+        assert fresh_cache.opening_auctions_many((SH600519, SH510300), closed_day, deadline)
         assert (
             fresh_cache.limit_events((earlier_day, closed_day), as_of, deadline).complete_days
             == limits_first.complete_days
@@ -641,6 +712,238 @@ def test_historical_market_cache_closed_day_gate_zero_repeat_and_no_error_cachin
         router.swap(MarketService(clock, other_reader, source="plugin_b"))
         cache.intraday_bars(SH600519, closed_day, deadline)
         assert other_reader.calls["intraday_bars"] == 1
+    finally:
+        store.close()
+
+
+def test_merged_intervals_anti_poisoning_extra_days_and_chunked_persistence(tmp_path: Path) -> None:
+    d1, d2, d3, d4, live_day = (
+        date(2026, 7, 13),
+        date(2026, 7, 14),
+        date(2026, 7, 15),
+        date(2026, 7, 16),
+        date(2026, 7, 17),
+    )
+    clock = _MutableClock(datetime(2026, 7, 17, 10, 30, tzinfo=BEIJING))
+    reader = _CountingMarketCapability(clock, source="v9_mkt")
+    store = MarketHistoryCacheStore(tmp_path)
+    try:
+        svc = MarketService(clock, reader, source="v9_mkt")
+        cache = HistoricalMarketCache(svc, store, clock)
+        dl = clock.now() + timedelta(seconds=30)
+
+        def wider_daily(
+            securities: tuple[Security, ...],
+            start_date: date,
+            end_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> dict[Security, HistoricalDailyBars | Problem]:
+            del start_date, end_date, deadline, stop
+            reader.calls["daily_bars_range"] += 1
+            bars = tuple(
+                HistoricalDailyBar(
+                    day, Decimal("10.00"), Decimal("10.20"), Decimal("9.90"), Decimal("10.10"), Decimal(1000), None
+                )
+                for day in (d1, d2, d3, d4, live_day)
+            )
+            return {
+                sec: HistoricalDailyBars(
+                    sec, d1, live_day, _stamp(live_day, source="v9_mkt"), bars, exhausted_start=True
+                )
+                for sec in securities
+            }
+
+        reader.daily_bars_range = wider_daily  # type: ignore[method-assign]
+        live_slice = cache.daily_bars_range(SH600519, d3, live_day, dl)
+        assert tuple(b.trading_date for b in live_slice.bars) == (d3, d4, live_day)
+        assert store.get_daily_bars_range("v9_mkt", MARKET_API_VERSION, SH600519, d4, live_day) is None
+
+        cached_earlier = cache.daily_bars_range(SH600519, date(2000, 1, 3), d4, dl)
+        assert cached_earlier.exhausted_start is True
+        assert tuple(b.trading_date for b in cached_earlier.bars) == (d1, d2, d3, d4)
+        assert reader.calls["daily_bars_range"] == 1
+
+        with closing(sqlite3.connect(tmp_path / HISTORY_CACHE_DATABASE_NAME)) as raw_conn:
+            rows = raw_conn.execute("SELECT start_date, end_date FROM daily_bars_ranges WHERE code='600519'").fetchall()
+            assert rows == [("1990-12-19", d4.isoformat())]
+
+        store.put_daily_bars_range(
+            "v9_mkt",
+            MARKET_API_VERSION,
+            HistoricalDailyBars(SZ000001, d1, d2, _stamp(d2), (), delisted=False),
+        )
+        store.put_daily_bars_range(
+            "v9_mkt",
+            MARKET_API_VERSION,
+            HistoricalDailyBars(SZ000001, d3, d4, _stamp(d4), (), delisted=True),
+        )
+        with closing(sqlite3.connect(tmp_path / HISTORY_CACHE_DATABASE_NAME)) as raw_conn:
+            merged_rows = raw_conn.execute(
+                "SELECT start_date, end_date, delisted FROM daily_bars_ranges WHERE code='000001'"
+            ).fetchall()
+            assert merged_rows == [(d1.isoformat(), d4.isoformat(), 1)]
+
+        def wider_flows(
+            securities: tuple[Security, ...],
+            start_date: date,
+            end_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> dict[Security, HistoricalDailyMoneyFlows | Problem]:
+            del start_date, end_date, deadline, stop
+            reader.calls["daily_money_flows"] += 1
+            flows = tuple(HistoricalDailyMoneyFlow(day, Decimal("100.00")) for day in (d2, d3, d4, live_day))
+            return {
+                sec: HistoricalDailyMoneyFlows(
+                    sec, d2, live_day, _stamp(live_day, source="v9_mkt"), flows, exhausted_start=True
+                )
+                for sec in securities
+            }
+
+        reader.daily_money_flows = wider_flows  # type: ignore[method-assign]
+        live_flows = cache.daily_money_flows_range(SH600519, d3, live_day, dl)
+        assert live_flows is not None and tuple(f.trading_date for f in live_flows.flows) == (d3, d4, live_day)
+        assert store.get_daily_money_flows_range("v9_mkt", MARKET_API_VERSION, SH600519, d4, live_day) is None
+        cached_flows = cache.daily_money_flows_range(SH600519, date(2005, 1, 4), d4, dl)
+        assert cached_flows is not None and tuple(f.trading_date for f in cached_flows.flows) == (d2, d3, d4)
+        assert reader.calls["daily_money_flows"] == 1
+
+        def intraday_with_extras(
+            securities: tuple[Security, ...],
+            trading_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> dict[Security, HistoricalIntraday | Problem]:
+            del deadline, stop
+            reader.calls["intraday_bars"] += 1
+            out: dict[Security, HistoricalIntraday | Problem] = {}
+            for sec in securities:
+                extra_closed = HistoricalIntraday(
+                    sec, d3, _stamp(d3, source="v9_mkt"), "ohlc", Decimal("10.00"), Decimal("10.05"), ()
+                )
+                extra_today = HistoricalIntraday(
+                    sec, live_day, _stamp(live_day, source="v9_mkt"), "ohlc", Decimal("10.10"), Decimal("10.20"), ()
+                )
+                out[sec] = HistoricalIntraday(
+                    sec,
+                    trading_date,
+                    _stamp(trading_date, source="v9_mkt"),
+                    "ohlc",
+                    Decimal("10.05"),
+                    Decimal("10.10"),
+                    (),
+                    extra_days=(extra_closed, extra_today),
+                )
+            return out
+
+        reader.intraday_bars = intraday_with_extras  # type: ignore[method-assign]
+        primary = cache.intraday_bars(SH600519, d4, dl)
+        assert primary.extra_days == ()
+        assert store.get_intraday_bars("v9_mkt", MARKET_API_VERSION, SH600519, d3) is not None
+        assert store.get_intraday_bars("v9_mkt", MARKET_API_VERSION, SH600519, live_day) is None
+        assert cache.intraday_bars(SH600519, d3, dl).trading_date == d3
+        assert reader.calls["intraday_bars"] == 1
+
+        chunk_secs = tuple(Security("SH", f"601{i:03d}") for i in range(100))
+        chunk_calls = 0
+
+        def fail_second_chunk(
+            securities: tuple[Security, ...],
+            trading_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> dict[Security, HistoricalOpeningAuction | Problem]:
+            nonlocal chunk_calls
+            del deadline, stop
+            chunk_calls += 1
+            if chunk_calls == 2:
+                raise Rejected(Problem("timeout", "第二片超时"))
+            return {
+                sec: HistoricalOpeningAuction(sec, trading_date, _stamp(trading_date, source="v9_mkt"))
+                for sec in securities
+            }
+
+        reader.opening_auctions = fail_second_chunk  # type: ignore[method-assign]
+        with pytest.raises(Rejected) as timeout_err:
+            cache.opening_auctions_many(chunk_secs, d4, dl)
+        assert timeout_err.value.problem.code == "timeout"
+
+        persisted_first_chunk = store.get_opening_auctions_many("v9_mkt", MARKET_API_VERSION, chunk_secs, d4)
+        assert len(persisted_first_chunk) == 80
+
+        retry_batches: list[int] = []
+
+        def recover_second_chunk(
+            securities: tuple[Security, ...],
+            trading_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> dict[Security, HistoricalOpeningAuction | Problem]:
+            del deadline, stop
+            retry_batches.append(len(securities))
+            return {
+                sec: HistoricalOpeningAuction(sec, trading_date, _stamp(trading_date, source="v9_mkt"))
+                for sec in securities
+            }
+
+        reader.opening_auctions = recover_second_chunk  # type: ignore[method-assign]
+        recovered = cache.opening_auctions_many(chunk_secs, d4, dl)
+        assert len(recovered) == 100
+        assert retry_batches == [20]
+    finally:
+        store.close()
+
+
+def test_closing_limits_host_derivation_and_negative_cache_in_sqlite(tmp_path: Path) -> None:
+    d_target = date(2026, 7, 15)
+    clock = _MutableClock(datetime(2026, 7, 16, 10, 0, tzinfo=BEIJING))
+    reader = _CountingMarketCapability(clock, source="cl_mkt")
+    ipo_stock = Security("SH", "600001")
+    reader.listing_dates[ipo_stock] = date(2026, 7, 13)
+    reader.daily_close_override[(Security("SH", "688001"), d_target)] = Decimal("12.00")
+    reader.facts_problems[Security("SZ", "000001")] = Problem("read_failed", "临时目录失败")
+
+    store = MarketHistoryCacheStore(tmp_path)
+    try:
+        svc = MarketService(clock, reader, source="cl_mkt")
+        cache = HistoricalMarketCache(svc, store, clock)
+        dl = clock.now() + timedelta(seconds=30)
+        as_of = clock.now()
+        events = LimitEvents(_stamp(d_target, source="cl_mkt"), frozenset(), (), (d_target,))
+
+        batch = cache.supplement_limit_events_many((SH688001, SH510300, ipo_stock, SZ000001), events, as_of, dl)
+        star_res = batch[Security("SH", "688001")]
+        assert len(star_res.events) == 1 and star_res.events[0].status == "sealed"
+        assert star_res.stamp.limit_basis[0].ratio == Decimal("0.20")
+        assert batch[Security("SH", "510300")] is events
+        assert batch[ipo_stock] is events
+        assert batch[Security("SZ", "000001")] is events
+
+        assert (
+            store.get_closing_limits("cl_mkt", MARKET_API_VERSION, SH510300, (d_target,))[d_target].resolvable is False
+        )
+        assert (
+            store.get_closing_limits("cl_mkt", MARKET_API_VERSION, ipo_stock, (d_target,))[d_target].resolvable is False
+        )
+        assert store.get_closing_limits("cl_mkt", MARKET_API_VERSION, SZ000001, (d_target,)) == {}
+
+        fresh_cache = HistoricalMarketCache(MarketService(clock, reader, source="cl_mkt"), store, clock)
+        before = dict(reader.calls)
+        cached_batch = fresh_cache.supplement_limit_events_many((SH688001, SH510300, ipo_stock), events, as_of, dl)
+        assert cached_batch[Security("SH", "688001")].events == star_res.events
+        assert cached_batch[Security("SH", "510300")] is events
+        assert cached_batch[ipo_stock] is events
+        assert reader.calls == before
+
+        reader.facts_problems.pop(Security("SZ", "000001"))
+        recovered_sz = fresh_cache.supplement_limit_events(SZ000001, events, as_of, dl)
+        assert len(recovered_sz.events) == 1 and recovered_sz.events[0].status == "unsealed"
     finally:
         store.close()
 
@@ -688,10 +991,10 @@ def _http_client(app, *, port: int = 9001) -> TestClient:
 
 
 def test_host_http_history_cache_status_clear_and_zero_repeat_across_restart(tmp_path: Path) -> None:
-    d1 = date(2026, 5, 18)
-    d2 = date(2026, 5, 19)
-    d3 = date(2026, 5, 20)
-    clock = _MutableClock(datetime(2026, 5, 21, 10, 0, tzinfo=BEIJING))
+    d1 = date(2026, 7, 13)
+    d2 = date(2026, 7, 14)
+    d3 = date(2026, 7, 15)
+    clock = _MutableClock(datetime(2026, 7, 16, 10, 0, tzinfo=BEIJING))
     reader1 = _CountingMarketCapability(clock, source="hist_market")
     plugin1 = _make_market_plugin_descriptor("hist_market", reader1)
 
@@ -719,9 +1022,10 @@ def test_host_http_history_cache_status_clear_and_zero_repeat_across_restart(tmp
         as_of = clock.now()
         cache.intraday_bars(SH600519, d1, deadline)
         cache.daily_bars_range(SH510300, d1, d3, deadline)
+        cache.daily_money_flows_range(SH600519, d1, d3, deadline)
+        cache.opening_auctions_many((SH600519, SZ000001), d2, deadline)
         cache.capital_changes(SH600519, deadline)
         cache.historical_trades(SZ000001, d2, deadline)
-        cache.historical_day_facts((SH600519, SZ000001), d2, deadline)
         cache.limit_events((d1, d2), as_of, deadline)
         cache.dragon_boards((d3,), as_of, deadline)
 
@@ -730,8 +1034,8 @@ def test_host_http_history_cache_status_clear_and_zero_repeat_across_restart(tmp
         pop_body = populated.json()
         assert pop_body["security_count"] == 3
         assert pop_body["day_count"] == 3
-        assert pop_body["min_trading_date"] == "2026-05-18"
-        assert pop_body["max_trading_date"] == "2026-05-20"
+        assert pop_body["min_trading_date"] == "2026-07-13"
+        assert pop_body["max_trading_date"] == "2026-07-15"
         assert pop_body["size_bytes"] > 0
 
     reader2 = _CountingMarketCapability(clock, source="hist_market")
@@ -745,9 +1049,11 @@ def test_host_http_history_cache_status_clear_and_zero_repeat_across_restart(tmp
         as_of = clock.now()
         assert cache.intraday_bars(SH600519, d1, deadline).trading_date == d1
         assert len(cache.daily_bars_range(SH510300, d1, d3, deadline).bars) == 3
+        flows = cache.daily_money_flows_range(SH600519, d1, d3, deadline)
+        assert flows is not None and len(flows.flows) == 3
+        assert Security("SH", "600519") in cache.opening_auctions_many((SH600519, SZ000001), d2, deadline)
         assert len(cache.capital_changes(SH600519, deadline).actions) == 1
         assert len(cache.historical_trades(SZ000001, d2, deadline).ticks) == 1
-        assert Security("SH", "600519") in cache.historical_day_facts((SH600519, SZ000001), d2, deadline)
         assert cache.limit_events((d1, d2), as_of, deadline).complete_days == frozenset({d1, d2})
         assert len(cache.dragon_boards((d3,), as_of, deadline)) == 1
         assert all(count == 0 for count in reader2.calls.values())
@@ -792,7 +1098,7 @@ def test_host_http_history_cache_status_clear_and_zero_repeat_across_restart(tmp
 def test_backups_exclude_history_cache_and_restore_auto_recreates_it(tmp_path: Path) -> None:
     live_dir = tmp_path / "live"
     restored_dir = tmp_path / "restored"
-    clock = _MutableClock(datetime(2026, 5, 21, 10, 0, tzinfo=BEIJING))
+    clock = _MutableClock(datetime(2026, 7, 16, 10, 0, tzinfo=BEIJING))
     reader = _CountingMarketCapability(clock, source="hist_market")
     plugin = _make_market_plugin_descriptor("hist_market", reader)
 
@@ -804,7 +1110,7 @@ def test_backups_exclude_history_cache_and_restore_auto_recreates_it(tmp_path: P
             http.put("/api/workbench/plugins/capabilities/market", json={"plugin_id": "hist_market"}).status_code == 200
         )
         cache: HistoricalMarketCache = app.state.market_history_cache
-        cache.intraday_bars(SH600519, date(2026, 5, 19), clock.now() + timedelta(seconds=30))
+        cache.intraday_bars(SH600519, date(2026, 7, 14), clock.now() + timedelta(seconds=30))
         assert (live_dir / HISTORY_CACHE_DATABASE_NAME).exists()
 
         created = http.post("/api/workbench/backups")
@@ -851,8 +1157,8 @@ def test_open_workbench_does_not_create_history_cache_when_main_db_invalid(tmp_p
 
 
 def test_history_cache_store_batch_queries_across_chunk_boundary(tmp_path: Path) -> None:
-    day = date(2026, 5, 19)
-    other_day = date(2026, 5, 18)
+    day = date(2026, 7, 14)
+    other_day = date(2026, 7, 13)
     securities = tuple(Security("SH", f"600{i:03d}") for i in range(455))
     missing = tuple(Security("SZ", f"000{i:03d}") for i in range(5))
     intraday_values = [
@@ -867,23 +1173,23 @@ def test_history_cache_store_batch_queries_across_chunk_boundary(tmp_path: Path)
         )
         for sec in securities
     ]
-    facts_values = [
-        HistoricalDayFacts(
+    auction_values = [
+        HistoricalOpeningAuction(
             security=sec,
             trading_date=day,
             stamp=_stamp(day),
-            upper_limit=Decimal(f"{11 + (idx % 5)}.00"),
-            lower_limit=Decimal("9.00"),
+            price=Decimal(f"{11 + (idx % 5)}.00"),
+            matched_shares=1000,
         )
         for idx, sec in enumerate(securities)
     ]
 
     store = MarketHistoryCacheStore(tmp_path)
     try:
-        store.put_intraday_bars_many("demo_market", 5, intraday_values)
+        store.put_intraday_bars_many("demo_market", MARKET_API_VERSION, intraday_values)
         store.put_intraday_bars_many(
             "demo_market",
-            5,
+            MARKET_API_VERSION,
             (
                 HistoricalIntraday(
                     security=missing[0],
@@ -898,7 +1204,7 @@ def test_history_cache_store_batch_queries_across_chunk_boundary(tmp_path: Path)
         )
         store.put_intraday_bars_many(
             "other_market",
-            5,
+            MARKET_API_VERSION,
             (
                 HistoricalIntraday(
                     security=missing[1],
@@ -911,28 +1217,28 @@ def test_history_cache_store_batch_queries_across_chunk_boundary(tmp_path: Path)
                 ),
             ),
         )
-        store.put_historical_day_facts("demo_market", 5, facts_values)
+        store.put_opening_auctions_many("demo_market", MARKET_API_VERSION, auction_values)
 
         query = (*securities, securities[0], *missing)
-        got_intraday = store.get_intraday_bars_many("demo_market", 5, query, day)
+        got_intraday = store.get_intraday_bars_many("demo_market", MARKET_API_VERSION, query, day)
         assert got_intraday == {item.security: item for item in intraday_values}
 
-        got_facts = store.get_historical_day_facts("demo_market", 5, query, day)
-        assert got_facts == {item.security: item for item in facts_values}
+        got_auctions = store.get_opening_auctions_many("demo_market", MARKET_API_VERSION, query, day)
+        assert got_auctions == {item.security: item for item in auction_values}
 
-        assert store.get_intraday_bars_many("demo_market", 5, (securities[0],), day) == {
+        assert store.get_intraday_bars_many("demo_market", MARKET_API_VERSION, (securities[0],), day) == {
             securities[0]: intraday_values[0]
         }
-        assert store.get_historical_day_facts("demo_market", 5, (securities[-1],), day) == {
-            securities[-1]: facts_values[-1]
+        assert store.get_opening_auctions_many("demo_market", MARKET_API_VERSION, (securities[-1],), day) == {
+            securities[-1]: auction_values[-1]
         }
     finally:
         store.close()
 
 
 def test_historical_cache_daily_bars_range_many_and_capital_changes_many(tmp_path: Path) -> None:
-    d1, d2 = date(2026, 5, 18), date(2026, 5, 19)
-    clock = _MutableClock(datetime(2026, 5, 20, 10, 0, tzinfo=BEIJING))
+    d1, d2 = date(2026, 7, 13), date(2026, 7, 14)
+    clock = _MutableClock(datetime(2026, 7, 15, 10, 0, tzinfo=BEIJING))
     reader = _CountingMarketCapability(clock, source="batch_mkt")
     daily_batches: list[tuple[Security, ...]] = []
     cap_batches: list[tuple[Security, ...]] = []
@@ -1010,9 +1316,9 @@ def test_historical_cache_daily_bars_range_many_and_capital_changes_many(tmp_pat
         store.close()
 
 
-def test_history_cache_store_roundtrips_trade_precision_and_migrates_user_version_zero(tmp_path: Path) -> None:
-    d1 = date(2026, 5, 18)
-    d2 = date(2026, 5, 19)
+def test_history_cache_store_roundtrips_trade_precision_and_rebuilds_on_schema_mismatch(tmp_path: Path) -> None:
+    d1 = date(2026, 7, 13)
+    d2 = date(2026, 7, 14)
     intraday = HistoricalIntraday(
         security=SH600519,
         trading_date=d1,
@@ -1022,8 +1328,8 @@ def test_history_cache_store_roundtrips_trade_precision_and_migrates_user_versio
         open_price=Decimal("1505.00"),
         bars=(
             HistoricalMinuteBar(
-                start=datetime(2026, 5, 18, 9, 30, tzinfo=BEIJING),
-                end=datetime(2026, 5, 18, 9, 31, tzinfo=BEIJING),
+                start=datetime(2026, 7, 13, 9, 30, tzinfo=BEIJING),
+                end=datetime(2026, 7, 13, 9, 31, tzinfo=BEIJING),
                 open=Decimal("1505.00"),
                 high=Decimal("1510.00"),
                 low=Decimal("1504.00"),
@@ -1041,7 +1347,7 @@ def test_history_cache_store_roundtrips_trade_precision_and_migrates_user_versio
         ticks=(
             HistoricalTradeTick(
                 index=0,
-                timestamp=datetime(2026, 5, 19, 9, 30, tzinfo=BEIJING),
+                timestamp=datetime(2026, 7, 14, 9, 30, tzinfo=BEIJING),
                 price=Decimal("10.55"),
                 shares=5000,
                 side="buy",
@@ -1064,20 +1370,24 @@ def test_history_cache_store_roundtrips_trade_precision_and_migrates_user_versio
 
     db_path = tmp_path / HISTORY_CACHE_DATABASE_NAME
     with closing(sqlite3.connect(db_path)) as raw_conn:
-        assert raw_conn.execute("PRAGMA user_version").fetchone() == (1,)
-        raw_conn.execute("PRAGMA user_version=0")
+        assert raw_conn.execute("PRAGMA user_version").fetchone() == (2,)
+        raw_conn.execute("CREATE TABLE historical_day_facts (id INTEGER PRIMARY KEY)")
+        raw_conn.execute("PRAGMA user_version=1")
         raw_conn.commit()
 
-    migrated = MarketHistoryCacheStore(tmp_path)
+    rebuilt = MarketHistoryCacheStore(tmp_path)
     try:
-        assert migrated.get_historical_trades("demo_market", MARKET_API_VERSION, SZ000001, d2) is None
-        assert migrated.get_intraday_bars("demo_market", MARKET_API_VERSION, SH600519, d1) == intraday
-        migrated.put_historical_trades("demo_market", MARKET_API_VERSION, minute_trades)
+        assert rebuilt.get_historical_trades("demo_market", MARKET_API_VERSION, SZ000001, d2) is None
+        assert rebuilt.get_intraday_bars("demo_market", MARKET_API_VERSION, SH600519, d1) is None
+        rebuilt.put_historical_trades("demo_market", MARKET_API_VERSION, minute_trades)
     finally:
-        migrated.close()
+        rebuilt.close()
 
     with closing(sqlite3.connect(db_path)) as check_conn:
-        assert check_conn.execute("PRAGMA user_version").fetchone() == (1,)
+        assert check_conn.execute("PRAGMA user_version").fetchone() == (2,)
+        tables = {row[0] for row in check_conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        assert "historical_day_facts" not in tables
+        assert {"daily_money_flows", "daily_money_flows_ranges", "opening_auctions", "closing_limits"} <= tables
 
     reopened = MarketHistoryCacheStore(tmp_path)
     try:

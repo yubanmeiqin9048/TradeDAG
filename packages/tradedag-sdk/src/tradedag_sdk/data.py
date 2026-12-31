@@ -240,6 +240,8 @@ class HistoricalMinuteBar:
 class HistoricalIntraday:
     """
     单只证券单个历史交易日的升序 1 分钟序列；区分原生 OHLC 与 240 点历史分时包络，停牌无交易日 `bars` 为空。
+
+    `extra_days` 可选附带同一上游分页顺带取回的相邻完整历史交易日（不含冗余嵌套），供宿主直接落库缓存。
     """
 
     security: Security
@@ -249,6 +251,7 @@ class HistoricalIntraday:
     previous_close: Decimal | None
     open_price: Decimal | None
     bars: tuple[HistoricalMinuteBar, ...]
+    extra_days: tuple[HistoricalIntraday, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -301,7 +304,9 @@ class HistoricalDailyBar:
 @dataclass(frozen=True)
 class HistoricalDailyBars:
     """
-    单只证券在 `[start_date, end_date]` 区间（含起止日）的升序不复权历史日线；`delisted` 标记是否取自退市历史数据。
+    单只证券在 `[start_date, end_date]` 区间（含起止日）的升序不复权历史日线；
+    `delisted` 标记是否取自退市历史数据；`exhausted_start` 为 True 表示上游已触及该证券最早可用历史，
+    `start_date` 之前不存在更早日线。
     """
 
     security: Security
@@ -310,6 +315,7 @@ class HistoricalDailyBars:
     stamp: Stamp
     bars: tuple[HistoricalDailyBar, ...]
     delisted: bool = False
+    exhausted_start: bool = False
 
 
 @dataclass(frozen=True)
@@ -339,26 +345,46 @@ class CapitalChanges:
 
 
 @dataclass(frozen=True)
-class HistoricalDayFacts:
+class HistoricalDailyMoneyFlow:
     """
-    单个历史交易日的可选逐日增强事实；未知或上游未覆盖的字段保持 None，绝不虚构补值。
+    单个历史交易日的主力资金净流入记录；`main_net_inflow` 单位为元（净流入为正、净流出为负）。
+    """
 
-    涨跌停与开盘竞价价格单位为元，股本与竞价成交/未匹配量单位为股（或份），竞价未匹配净额与日度主力净流入单位为元。
+    trading_date: date
+    main_net_inflow: Decimal
+
+
+@dataclass(frozen=True)
+class HistoricalDailyMoneyFlows:
+    """
+    单只证券在 `[start_date, end_date]` 区间（含起止日）按交易日升序排列的日度主力资金净流入序列；
+    支持插件无损返回宽于请求区间的实际覆盖范围，`exhausted_start` 为 True 表示已触及最早可用历史。
+    """
+
+    security: Security
+    start_date: date
+    end_date: date
+    stamp: Stamp
+    flows: tuple[HistoricalDailyMoneyFlow, ...]
+    exhausted_start: bool = False
+
+
+@dataclass(frozen=True)
+class HistoricalOpeningAuction:
+    """
+    单只证券单个历史交易日 09:25 开盘集合竞价快照。
+
+    `price` 单位为元，`matched_shares` 与 `unmatched_shares` 单位为股（或份），
+    `unmatched_amount` 单位为元（带符号，买余为正、卖余为负）；停牌、指数或上游不可用时对应字段保持 None。
     """
 
     security: Security
     trading_date: date
     stamp: Stamp
-    upper_limit: Decimal | None = None
-    lower_limit: Decimal | None = None
-    total_shares: Decimal | None = None
-    circulating_shares: Decimal | None = None
-    opening_auction_price: Decimal | None = None
-    opening_auction_shares: int | None = None
-    opening_auction_unmatched_shares: int | None = None
-    opening_auction_unmatched_amount: Decimal | None = None
-    daily_main_net_inflow: Decimal | None = None
-    st: bool | None = None
+    price: Decimal | None = None
+    matched_shares: int | None = None
+    unmatched_shares: int | None = None
+    unmatched_amount: Decimal | None = None
 
 
 __all__ = [
@@ -371,10 +397,12 @@ __all__ = [
     "DragonBoard",
     "HistoricalDailyBar",
     "HistoricalDailyBars",
-    "HistoricalDayFacts",
+    "HistoricalDailyMoneyFlow",
+    "HistoricalDailyMoneyFlows",
     "HistoricalIntraday",
     "HistoricalMinuteBar",
     "HistoricalMinuteKind",
+    "HistoricalOpeningAuction",
     "HistoricalTradeKind",
     "HistoricalTradeSide",
     "HistoricalTradeTick",

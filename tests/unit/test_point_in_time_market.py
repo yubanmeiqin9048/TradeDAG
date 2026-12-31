@@ -14,13 +14,14 @@ from tradedag_sdk.data import (
     DragonBoard,
     HistoricalDailyBar,
     HistoricalDailyBars,
-    HistoricalDayFacts,
+    HistoricalDailyMoneyFlow,
+    HistoricalDailyMoneyFlows,
     HistoricalIntraday,
     HistoricalMinuteBar,
     HistoricalMinuteKind,
+    HistoricalOpeningAuction,
     History,
     InputSpec,
-    LimitBasis,
     LimitEvent,
     LimitEvents,
     Quote,
@@ -165,12 +166,12 @@ class _MemoryMarketCapability(MarketCapability):
         self.intraday: dict[tuple[Security, date], HistoricalIntraday] = {}
         self.daily: dict[Security, list[HistoricalDailyBar]] = {}
         self.actions: dict[Security, tuple[CorporateAction, ...]] = {}
-        self.day_facts: dict[tuple[Security, date], HistoricalDayFacts] = {}
+        self.opening_auctions_data: dict[tuple[Security, date], HistoricalOpeningAuction] = {}
+        self.money_flows: dict[Security, list[HistoricalDailyMoneyFlow]] = {}
         self.static_facts: dict[Security, SecurityFacts] = {}
         self.live_quotes: dict[Security, Quote] = {}
         self.boards: dict[date, frozenset[Security] | None] = {}
         self.limits: dict[date, tuple[bool, tuple[LimitEvent, ...]]] = {}
-        self.closing_limits_data: dict[tuple[Security, date], tuple[LimitEvent, LimitBasis]] = {}
 
     def _ident(self, sec: Security) -> Security:
         return Security(sec.market, sec.code)
@@ -251,29 +252,6 @@ class _MemoryMarketCapability(MarketCapability):
             events.extend(day_events)
         return LimitEvents(self._stamp(), frozenset(complete), tuple(events), days)
 
-    def closing_limits(
-        self,
-        security: Security,
-        days: tuple[date, ...],
-        sessions: tuple[date, ...],
-        as_of: datetime,
-        deadline: datetime,
-        *,
-        stop: StopSignal | None = None,
-    ) -> LimitEvents | None:
-        ident = self._ident(security)
-        events: list[LimitEvent] = []
-        basis: list[LimitBasis] = []
-        for day in days:
-            entry = self.closing_limits_data.get((ident, day))
-            if entry is not None:
-                events.append(entry[0])
-                basis.append(entry[1])
-        if not events:
-            return None
-        stamp = Stamp(f"cl-{ident.code}", self.clock.now(), self.clock.now(), days[-1], self.source, tuple(basis))
-        return LimitEvents(stamp, frozenset(), tuple(events), days)
-
     def intraday_bars(
         self,
         securities: tuple[Security, ...],
@@ -327,19 +305,41 @@ class _MemoryMarketCapability(MarketCapability):
             for security in securities
         }
 
-    def historical_day_facts(
+    def opening_auctions(
         self,
         securities: tuple[Security, ...],
         trading_date: date,
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> dict[Security, HistoricalDayFacts | Problem]:
-        out: dict[Security, HistoricalDayFacts | Problem] = {}
+    ) -> dict[Security, HistoricalOpeningAuction | Problem]:
+        del deadline, stop
+        out: dict[Security, HistoricalOpeningAuction | Problem] = {}
         for sec in securities:
-            found = self.day_facts.get((self._ident(sec), trading_date))
+            found = self.opening_auctions_data.get((self._ident(sec), trading_date))
             if found is not None:
                 out[self._ident(sec)] = found
+        return out
+
+    def daily_money_flows(
+        self,
+        securities: tuple[Security, ...],
+        start_date: date,
+        end_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> dict[Security, HistoricalDailyMoneyFlows | Problem]:
+        del deadline, stop
+        out: dict[Security, HistoricalDailyMoneyFlows | Problem] = {}
+        for sec in securities:
+            ident = self._ident(sec)
+            rows = tuple(
+                flow
+                for flow in sorted(self.money_flows.get(ident, ()), key=lambda f: f.trading_date)
+                if start_date <= flow.trading_date <= end_date
+            )
+            out[ident] = HistoricalDailyMoneyFlows(ident, start_date, end_date, self._stamp(end_date), rows)
         return out
 
 
@@ -527,18 +527,25 @@ def test_cross_sectional_quote_pre_auction_auction_intraday_and_no_lookahead(
         )
     ]
     cap.actions[ident] = (CorporateAction(ex_date=D3, bonus_shares_per_10=Decimal(10)),)
-    cap.day_facts[(ident, D3)] = HistoricalDayFacts(
+    cap.static_facts[ident] = SecurityFacts(
+        STOCK_SH, cap._stamp(), True, False, False, finance_stamp=cap._stamp(), listing_date=date(2001, 8, 27)
+    )
+    cap.opening_auctions_data[(ident, D3)] = HistoricalOpeningAuction(
         security=STOCK_SH,
         trading_date=D3,
         stamp=cap._stamp(D3),
-        opening_auction_price=Decimal("10.40"),
-        st=False,
-        opening_auction_shares=5000,
-        opening_auction_unmatched_shares=500,
-        daily_main_net_inflow=Decimal(880000),
+        price=Decimal("10.40"),
+        matched_shares=5000,
+        unmatched_shares=500,
     )
+    cap.money_flows[ident] = [HistoricalDailyMoneyFlow(D3, Decimal(880000))]
 
-    pit, store, svc = _make_pit_market(tmp_path, cap, as_of=datetime.combine(D3, time(9, 20), BEIJING))
+    pit, store, svc = _make_pit_market(
+        tmp_path,
+        cap,
+        as_of=datetime.combine(D3, time(9, 20), BEIJING),
+        approximations=HistoricalApproximations(static_facts=True),
+    )
     try:
         dl = datetime.combine(D3, time(9, 21), BEIJING)
         q_pre = pit.quote(STOCK_SH, dl)
@@ -710,13 +717,6 @@ def test_historical_price_limits_rules_for_boards_ipo_st_and_etf(
             bars=_minute_bars_for_day(day, [Decimal("10.00")] * 240, kind="ohlc")[:2],
         )
 
-    cap.day_facts[(Security("SH", "510300"), D3)] = HistoricalDayFacts(
-        security=ETF_SH,
-        trading_date=D3,
-        stamp=cap._stamp(D3),
-        upper_limit=Decimal("2.200"),
-        lower_limit=Decimal("1.800"),
-    )
     cap.static_facts[Security("SH", "688981")] = SecurityFacts(
         STOCK_STAR, cap._stamp(), True, False, False, finance_stamp=cap._stamp(), listing_date=star_ipo_day1
     )
@@ -814,7 +814,7 @@ def test_historical_price_limits_rules_for_boards_ipo_st_and_etf(
                 allow_optional_limits=False,
             )
         f_etf_facts = pit_off.facts(ETF_SH, datetime.combine(D3, time(10, 1), BEIJING))
-        assert (f_etf_facts.upper_limit, f_etf_facts.lower_limit) == (Decimal("2.200"), Decimal("1.800"))
+        assert (f_etf_facts.upper_limit, f_etf_facts.lower_limit) == (None, None)
 
         f_etf_none = pit_off.facts(ETF_STAR, datetime.combine(D3, time(10, 1), BEIJING))
         assert (f_etf_none.upper_limit, f_etf_none.lower_limit) == (None, None)
@@ -841,6 +841,8 @@ def test_historical_price_limits_rules_for_boards_ipo_st_and_etf(
         assert (f_st_post.upper_limit, f_st_post.lower_limit) == (Decimal("11.00"), Decimal("9.00"))
 
         pit_on.set_as_of(datetime.combine(D3, time(10, 0), BEIJING))
+        f_etf_on = pit_on.facts(ETF_SH, datetime.combine(D3, time(10, 1), BEIJING))
+        assert (f_etf_on.upper_limit, f_etf_on.lower_limit) == (Decimal("2.200"), Decimal("1.800"))
         f_etf_approx = pit_on.facts(ETF_STAR, datetime.combine(D3, time(10, 1), BEIJING))
         assert (f_etf_approx.upper_limit, f_etf_approx.lower_limit) == (Decimal("2.400"), Decimal("1.600"))
     finally:
@@ -873,13 +875,15 @@ def test_ex_right_previous_close_overrides_unadjusted_1m_prev_close_and_zero_auc
         )
     ]
     cap.actions[ident_stock] = (CorporateAction(ex_date=D3, bonus_shares_per_10=Decimal(10)),)
-    cap.day_facts[(ident_stock, D3)] = HistoricalDayFacts(
+    cap.static_facts[ident_stock] = SecurityFacts(
+        STOCK_SH, cap._stamp(), True, False, False, finance_stamp=cap._stamp(), listing_date=date(2001, 8, 27)
+    )
+    cap.opening_auctions_data[(ident_stock, D3)] = HistoricalOpeningAuction(
         security=STOCK_SH,
         trading_date=D3,
         stamp=cap._stamp(D3),
-        st=False,
-        opening_auction_price=None,
-        opening_auction_shares=0,
+        price=None,
+        matched_shares=0,
     )
 
     cap.intraday[(ident_etf_no_live, D3)] = HistoricalIntraday(
@@ -986,8 +990,8 @@ def test_dynamic_anchor_history_forward_backward_in_progress_and_multi_minute_ag
         bars=_minute_bars_for_day(D3, d3_prices, kind="ohlc", vol_per_min=Decimal(200)),
     )
 
-    cap.day_facts[(ident, D3)] = HistoricalDayFacts(
-        STOCK_SH, D3, cap._stamp(D3), opening_auction_price=Decimal("10.00"), opening_auction_shares=200
+    cap.opening_auctions_data[(ident, D3)] = HistoricalOpeningAuction(
+        STOCK_SH, D3, cap._stamp(D3), price=Decimal("10.00"), matched_shares=200
     )
     t_1015 = datetime.combine(D3, time(10, 15), BEIJING)
     pit, store, svc = _make_pit_market(tmp_path, cap, as_of=t_1015)
@@ -1072,12 +1076,12 @@ def test_dynamic_anchor_history_forward_backward_in_progress_and_multi_minute_ag
             open_price=Decimal("10.00"),
             bars=_minute_bars_for_day(D3, d3_prices, kind="ohlc", vol_per_min=Decimal(200)),
         )
-        cap.day_facts[(zero_auc_sec, D3)] = HistoricalDayFacts(
+        cap.opening_auctions_data[(zero_auc_sec, D3)] = HistoricalOpeningAuction(
             security=zero_auc_sec,
             trading_date=D3,
             stamp=cap._stamp(D3),
-            opening_auction_price=Decimal("10.00"),
-            opening_auction_shares=0,
+            price=Decimal("10.00"),
+            matched_shares=0,
         )
         t_0926 = datetime.combine(D3, time(9, 26), BEIJING)
         pit.set_as_of(t_0926)
@@ -1096,6 +1100,7 @@ def test_closed_day_events_flow_alignment_and_static_facts_gating_with_execution
     real_clock = _MutableClock(datetime(2026, 12, 26, 16, 0, tzinfo=BEIJING))
     cap = _MemoryMarketCapability(real_clock)
     ident_stock = Security("SH", "600519")
+    ident_star = Security("SH", "688981")
     ident_etf = Security("SH", "510300")
 
     for sec, ident, px in ((STOCK_SH, ident_stock, Decimal("10.00")), (ETF_SH, ident_etf, Decimal("3.500"))):
@@ -1117,24 +1122,22 @@ def test_closed_day_events_flow_alignment_and_static_facts_gating_with_execution
         True,
         (LimitEvent(ident_stock, D3, "sealed", seal_amount=Decimal(50000000), broken_count=1),),
     )
-    cap.closing_limits_data[(ident_stock, D2)] = (
-        LimitEvent(ident_stock, D2, "sealed", seal_amount=None, broken_count=None),
-        LimitBasis(ident_stock, D2, D1, Decimal("10.00"), Decimal("0.10"), Decimal("11.00"), Decimal("11.00"), False),
-    )
-    cap.closing_limits_data[(ident_stock, D3)] = (
-        LimitEvent(ident_stock, D3, "sealed", seal_amount=None, broken_count=None),
-        LimitBasis(ident_stock, D3, D2, Decimal("10.00"), Decimal("0.10"), Decimal("11.00"), Decimal("11.00"), False),
+    cap.daily[ident_star] = [
+        HistoricalDailyBar(
+            D1, Decimal("40.00"), Decimal("41.00"), Decimal("39.50"), Decimal("40.00"), Decimal(30000), Decimal(1200000)
+        ),
+        HistoricalDailyBar(
+            D2, Decimal("40.20"), Decimal("48.00"), Decimal("40.00"), Decimal("48.00"), Decimal(35000), Decimal(1680000)
+        ),
+    ]
+    cap.static_facts[ident_star] = SecurityFacts(
+        STOCK_STAR, cap._stamp(), True, False, False, finance_stamp=cap._stamp(), listing_date=date(2020, 7, 16)
     )
 
-    cap.day_facts[(ident_stock, D2)] = HistoricalDayFacts(
-        STOCK_SH, D2, cap._stamp(D2), daily_main_net_inflow=Decimal(1200000)
-    )
-    cap.day_facts[(ident_stock, D3)] = HistoricalDayFacts(
-        STOCK_SH, D3, cap._stamp(D3), st=False, daily_main_net_inflow=Decimal(-9500000)
-    )
-    cap.day_facts[(ident_etf, D3)] = HistoricalDayFacts(
-        ETF_SH, D3, cap._stamp(D3), upper_limit=Decimal("3.850"), lower_limit=Decimal("3.150")
-    )
+    cap.money_flows[ident_stock] = [
+        HistoricalDailyMoneyFlow(D2, Decimal(1200000)),
+        HistoricalDailyMoneyFlow(D3, Decimal(-9500000)),
+    ]
 
     cap.actions[ident_stock] = (
         CorporateAction(
@@ -1195,7 +1198,7 @@ def test_closed_day_events_flow_alignment_and_static_facts_gating_with_execution
         lim = pit_off.limit_events((D1, D2, D3), t_1030, dl)
         assert lim.complete_days == frozenset({D1})
         assert all(ev.trading_date <= D2 for ev in lim.events)
-        supp = pit_off.supplement_limit_events(ident_stock, lim, t_1030, dl)
+        supp = pit_off.supplement_limit_events(ident_star, lim, t_1030, dl)
         assert [(ev.trading_date, ev.status, ev.seal_amount, ev.broken_count) for ev in supp.events] == [
             (D2, "sealed", None, None)
         ]
@@ -1209,7 +1212,12 @@ def test_closed_day_events_flow_alignment_and_static_facts_gating_with_execution
         assert f_stock.total_shares == Decimal(120000000)
         q_stock = pit_off.quote(STOCK_SH, dl)
         res_px = price_at(
-            STOCK_SH, TradeRule(0, Pricing("value", value=FieldRefValue("market", "last"))), q_stock, f_stock, t_1030
+            STOCK_SH,
+            TradeRule(0, Pricing("value", value=FieldRefValue("market", "last"))),
+            q_stock,
+            f_stock,
+            t_1030,
+            allow_optional_limits=True,
         )
         assert res_px.price == q_stock.last
 
@@ -1465,7 +1473,7 @@ def test_workflow_calculation_routing_and_formula_engine_integration_no_lookahea
             D1, Decimal("40.00"), Decimal("41.00"), Decimal("39.50"), Decimal("40.00"), Decimal(30000), Decimal(1200000)
         ),
         HistoricalDailyBar(
-            D2, Decimal("40.20"), Decimal("42.00"), Decimal("40.00"), Decimal("41.00"), Decimal(35000), Decimal(1400000)
+            D2, Decimal("40.20"), Decimal("48.00"), Decimal("40.00"), Decimal("48.00"), Decimal(35000), Decimal(1680000)
         ),
     ]
 
@@ -1511,14 +1519,7 @@ def test_workflow_calculation_routing_and_formula_engine_integration_no_lookahea
     cap.boards[D3] = frozenset({ident_star})
 
     cap.limits[D2] = (False, ())
-    cap.closing_limits_data[(ident_star, D2)] = (
-        LimitEvent(ident_star, D2, "sealed", seal_amount=None, broken_count=None),
-        LimitBasis(ident_star, D2, D1, Decimal("40.00"), Decimal("0.20"), Decimal("48.00"), Decimal("48.00"), False),
-    )
-
-    cap.day_facts[(ident_sh, D3)] = HistoricalDayFacts(
-        STOCK_SH, D3, cap._stamp(D3), daily_main_net_inflow=Decimal(880000)
-    )
+    cap.money_flows[ident_sh] = [HistoricalDailyMoneyFlow(D3, Decimal(880000))]
 
     cap.static_facts[ident_sh] = SecurityFacts(
         STOCK_SH,
@@ -1536,6 +1537,7 @@ def test_workflow_calculation_routing_and_formula_engine_integration_no_lookahea
         True,
         False,
         False,
+        finance_stamp=cap._stamp(),
         listing_date=date(2020, 7, 16),
         industry="半导体",
         blocks=frozenset({"半导体"}),
@@ -1981,20 +1983,6 @@ def test_pre_open_quote_and_suspended_facts_skip_redundant_intraday_calls(
         svc.close()
         store.close()
 
-    cap.day_facts[(ident, D3)] = HistoricalDayFacts(
-        security=STOCK_SH,
-        trading_date=D3,
-        stamp=cap._stamp(D3),
-        opening_auction_shares=300,
-    )
-    pit_auc, store_auc, svc_auc = _make_pit_market(tmp_path / "auction_ok", cap, as_of=t_pre)
-    try:
-        assert pit_auc.facts(STOCK_SH, t_pre + timedelta(minutes=1)).suspended is False
-        assert intraday_calls == []
-    finally:
-        svc_auc.close()
-        store_auc.close()
-
     no_daily_sec = Security("SZ", "000001")
     cap.intraday[(no_daily_sec, D3)] = HistoricalIntraday(
         security=no_daily_sec,
@@ -2076,12 +2064,16 @@ def test_shared_static_facts_cache_reuses_across_instances_and_clears(
         industry="银行",
         blocks=frozenset({"深证成指"}),
     )
-    cap.day_facts[(ident_sh, D3)] = HistoricalDayFacts(
-        STOCK_SH, D3, cap._stamp(D3), st=False, opening_auction_shares=100
-    )
-    cap.day_facts[(ident_sz, D3)] = HistoricalDayFacts(
-        Security("SZ", "000001"), D3, cap._stamp(D3), st=None, opening_auction_shares=100
-    )
+    cap.daily[ident_sh] = [
+        HistoricalDailyBar(
+            D3, Decimal("10.00"), Decimal("10.20"), Decimal("9.90"), Decimal("10.10"), Decimal(10000), Decimal(101000)
+        )
+    ]
+    cap.daily[ident_sz] = [
+        HistoricalDailyBar(
+            D3, Decimal("10.00"), Decimal("10.20"), Decimal("9.90"), Decimal("10.10"), Decimal(10000), Decimal(101000)
+        )
+    ]
 
     store = MarketHistoryCacheStore(tmp_path)
     svc = MarketService(cap.clock, cap, source=cap.source)
@@ -2096,26 +2088,27 @@ def test_shared_static_facts_cache_reuses_across_instances_and_clears(
         f_sh = pit1.facts(STOCK_SH, dl, financial=False)
         assert f_sh.st is False
         assert f_sh.industry == "酿酒行业"
-        assert len(facts_calls) == 1
+        assert len(facts_calls) == 2
+        assert facts_calls[1] == ((ident_sh,), ("st",))
 
         f_many_st = pit1.facts_many((ident_sh, ident_sz), dl, fields=("st", "industry"))
         f_sz = f_many_st[ident_sz]
         assert isinstance(f_sz, SecurityFacts)
         assert f_sz.st is False
         assert f_sz.industry == "银行"
-        assert facts_calls[1:] == [((ident_sz,), ("industry", "st"))]
+        assert facts_calls[2:] == [((ident_sz,), ("industry", "st"))]
 
         cache2 = HistoricalMarketCache(svc, store, cap.clock)
         pit2 = PointInTimeMarketData(cache2, as_of=t, approximations=HistoricalApproximations(static_facts=True))
         pit2.facts_many((STOCK_SH,), dl, fields=("name", "listing_date", "industry", "blocks"))
         f_sz2 = pit2.facts(Security("SZ", "000001"), dl, financial=False)
         assert f_sz2.st is False
-        assert facts_calls[2:] == [((ident_sz,), ("name", "listing_date"))]
+        assert facts_calls[3:] == [((ident_sz,), ("name", "listing_date"))]
 
         cache2.clear()
         pit3 = PointInTimeMarketData(cache2, as_of=t, approximations=HistoricalApproximations(static_facts=True))
         pit3.facts_many((STOCK_SH,), dl, fields=("name", "listing_date", "industry", "blocks"))
-        assert len(facts_calls) == 4
+        assert len(facts_calls) == 5
     finally:
         svc.close()
         store.close()
@@ -2396,6 +2389,396 @@ def test_point_in_time_shares_fallback_and_host_cache_clear(tmp_path: Path, loca
         assert isinstance(after_f, SecurityFacts)
         assert after_f.circulating_shares == Decimal(1_256_197_800)
         assert len(cap_calls) == 2
+    finally:
+        svc.close()
+        store.close()
+
+
+def test_pit_interval_daily_cache_slices_in_memory_and_fetches_only_uncovered_tail(
+    tmp_path: Path, local_sessions: tuple[date, ...]
+) -> None:
+    del local_sessions
+    real_clock = _MutableClock(datetime(2026, 12, 26, 16, 0, tzinfo=BEIJING))
+    daily_calls: list[tuple[tuple[Security, ...], date, date]] = []
+
+    class _TrackedDailyCap(_MemoryMarketCapability):
+        def daily_bars_range(
+            self,
+            securities: tuple[Security, ...],
+            start_date: date,
+            end_date: date,
+            deadline: datetime,
+            *,
+            stop: StopSignal | None = None,
+        ) -> dict[Security, HistoricalDailyBars | Problem]:
+            daily_calls.append((securities, start_date, end_date))
+            return super().daily_bars_range(securities, start_date, end_date, deadline, stop=stop)
+
+    cap = _TrackedDailyCap(real_clock)
+    ident = Security("SH", "600519")
+    cap.daily[ident] = [
+        HistoricalDailyBar(
+            D1, Decimal("10.00"), Decimal("10.50"), Decimal("9.90"), Decimal("10.20"), Decimal(1000), Decimal(10200)
+        ),
+        HistoricalDailyBar(
+            D2, Decimal("10.20"), Decimal("10.80"), Decimal("10.10"), Decimal("10.50"), Decimal(1200), Decimal(12600)
+        ),
+        HistoricalDailyBar(
+            D3, Decimal("10.50"), Decimal("11.00"), Decimal("10.40"), Decimal("10.90"), Decimal(1500), Decimal(16350)
+        ),
+    ]
+    t = datetime.combine(D3, time(15, 0), BEIJING)
+    dl = t + timedelta(minutes=1)
+    pit, store, svc = _make_pit_market(tmp_path, cap, as_of=t)
+    try:
+        r1 = pit.daily_bars_range(ident, D1, D2, dl)
+        assert [b.trading_date for b in r1] == [D1, D2]
+        assert daily_calls == [((ident,), D1, D2)]
+
+        r2 = pit.daily_bars_range(ident, D2, D2, dl)
+        assert [b.trading_date for b in r2] == [D2]
+        assert len(daily_calls) == 1
+
+        r3 = pit.daily_bars_range(ident, D1, D3, dl)
+        assert [b.trading_date for b in r3] == [D1, D2, D3]
+        assert daily_calls == [((ident,), D1, D2), ((ident,), D3, D3)]
+
+        r4 = pit.daily_bars_range(ident, D1, D3, dl)
+        assert [b.trading_date for b in r4] == [D1, D2, D3]
+        assert len(daily_calls) == 2
+    finally:
+        svc.close()
+        store.close()
+
+
+def test_pit_quote_many_strict_field_pruning_eod_fast_path_and_route_a_open(
+    tmp_path: Path, local_sessions: tuple[date, ...]
+) -> None:
+    del local_sessions
+    real_clock = _MutableClock(datetime(2026, 12, 26, 16, 0, tzinfo=BEIJING))
+    calls: dict[str, list[tuple[Security, ...]]] = {
+        "intraday": [],
+        "daily": [],
+        "capital": [],
+        "auction": [],
+        "flow": [],
+    }
+
+    class _TrackedCap(_MemoryMarketCapability):
+        def intraday_bars(self, securities, trading_date, deadline, *, stop=None):
+            calls["intraday"].append(securities)
+            return super().intraday_bars(securities, trading_date, deadline, stop=stop)
+
+        def daily_bars_range(self, securities, start_date, end_date, deadline, *, stop=None):
+            calls["daily"].append(securities)
+            return super().daily_bars_range(securities, start_date, end_date, deadline, stop=stop)
+
+        def capital_changes(self, securities, deadline, *, stop=None):
+            calls["capital"].append(securities)
+            return super().capital_changes(securities, deadline, stop=stop)
+
+        def opening_auctions(self, securities, trading_date, deadline, *, stop=None):
+            calls["auction"].append(securities)
+            return super().opening_auctions(securities, trading_date, deadline, stop=stop)
+
+        def daily_money_flows(self, securities, start_date, end_date, deadline, *, stop=None):
+            calls["flow"].append(securities)
+            return super().daily_money_flows(securities, start_date, end_date, deadline, stop=stop)
+
+    cap = _TrackedCap(real_clock)
+    sec_old_div = Security("SH", "600519")
+    sec_ex_today = Security("SZ", "000001")
+    for sec in (sec_old_div, sec_ex_today):
+        cap.intraday[(sec, D3)] = HistoricalIntraday(
+            sec,
+            D3,
+            cap._stamp(D3),
+            "ohlc",
+            Decimal("20.00"),
+            Decimal("10.40"),
+            _minute_bars_for_day(D3, [Decimal("10.40")] * 240, kind="ohlc", vol_per_min=Decimal(100)),
+        )
+        cap.daily[sec] = [
+            HistoricalDailyBar(
+                D2,
+                Decimal("19.80"),
+                Decimal("20.50"),
+                Decimal("19.50"),
+                Decimal("20.00"),
+                Decimal(50000),
+                Decimal(1000000),
+            ),
+            HistoricalDailyBar(
+                D3,
+                Decimal("10.40"),
+                Decimal("10.80"),
+                Decimal("10.20"),
+                Decimal("10.75"),
+                Decimal(60000),
+                Decimal(645000),
+            ),
+        ]
+    cap.actions[sec_old_div] = (CorporateAction(ex_date=date(2022, 6, 1), cash_dividend_per_10=Decimal("5.00")),)
+    cap.actions[sec_ex_today] = (CorporateAction(ex_date=D3, bonus_shares_per_10=Decimal(10)),)
+    cap.opening_auctions_data[(sec_old_div, D3)] = HistoricalOpeningAuction(
+        sec_old_div,
+        D3,
+        cap._stamp(D3),
+        price=Decimal("10.39"),
+        matched_shares=5000,
+        unmatched_shares=-1500,
+    )
+    cap.money_flows[sec_old_div] = [HistoricalDailyMoneyFlow(D3, Decimal(550000))]
+
+    t_1015 = datetime.combine(D3, time(10, 15), BEIJING)
+    dl = t_1015 + timedelta(minutes=1)
+    pit, store, svc = _make_pit_market(tmp_path, cap, as_of=t_1015)
+    try:
+        q_last = pit.quote_many((sec_old_div, sec_ex_today), dl, fields=("last",))
+        q_last_old = q_last[sec_old_div]
+        assert isinstance(q_last_old, Quote) and q_last_old.last == Decimal("10.42")
+        assert calls["auction"] == []
+        assert calls["flow"] == []
+        assert calls["capital"] == []
+        assert calls["daily"] == []
+
+        q_prev = pit.quote_many((sec_old_div, sec_ex_today), dl, fields=("last", "previous_close"))
+        q_prev_old = q_prev[sec_old_div]
+        q_prev_ex = q_prev[sec_ex_today]
+        assert isinstance(q_prev_old, Quote) and q_prev_old.previous_close == Decimal("20.00")
+        assert isinstance(q_prev_ex, Quote) and q_prev_ex.previous_close == Decimal("10.00")
+        assert calls["daily"] == [(sec_ex_today,)]
+        assert calls["auction"] == []
+        assert calls["flow"] == []
+
+        q_auc = pit.quote_many(
+            (sec_old_div,),
+            dl,
+            fields=("open", "auction_amount", "auction_unmatched_amount", "auction_unmatched_ratio"),
+        )[sec_old_div]
+        assert isinstance(q_auc, Quote)
+        assert q_auc.open == Decimal("10.40")
+        assert q_auc.auction_amount == Decimal("52000.00")
+        assert q_auc.auction_unmatched_amount == Decimal("-15585.00")
+        assert q_auc.auction_unmatched_ratio == Decimal("-0.3")
+    finally:
+        svc.close()
+        store.close()
+
+    for bucket in calls.values():
+        bucket.clear()
+    t_1500 = datetime.combine(D3, time(15, 0), BEIJING)
+    pit_eod, store_eod, svc_eod = _make_pit_market(tmp_path / "eod", cap, as_of=t_1500)
+    try:
+        q_eod = pit_eod.quote_many(
+            (sec_old_div, sec_ex_today),
+            t_1500 + timedelta(minutes=1),
+            fields=("last", "open", "high", "low", "volume_shares"),
+        )
+        q_eod_old = q_eod[sec_old_div]
+        assert isinstance(q_eod_old, Quote)
+        assert q_eod_old.last == Decimal("10.75")
+        assert q_eod_old.volume_shares == Decimal(60000)
+        assert calls["intraday"] == []
+        assert calls["auction"] == []
+        assert calls["flow"] == []
+        assert calls["capital"] == []
+    finally:
+        svc_eod.close()
+        store_eod.close()
+
+
+def test_pit_facts_many_zero_auctions_and_batches_etf_limit_ratios(
+    tmp_path: Path, local_sessions: tuple[date, ...]
+) -> None:
+    del local_sessions
+    real_clock = _MutableClock(datetime(2026, 12, 26, 16, 0, tzinfo=BEIJING))
+    quote_calls: list[tuple[tuple[Security, ...], tuple[str, ...]]] = []
+    facts_calls: list[tuple[tuple[Security, ...], tuple[str, ...]]] = []
+    auction_calls: list[tuple[Security, ...]] = []
+    intraday_calls: list[tuple[Security, ...]] = []
+
+    class _TrackedEtfCap(_MemoryMarketCapability):
+        def quotes(self, securities, deadline, *, fields, stop=None):
+            quote_calls.append((securities, fields))
+            return super().quotes(securities, deadline, fields=fields, stop=stop)
+
+        def facts(self, securities, deadline, *, fields, stop=None):
+            facts_calls.append((securities, fields))
+            return super().facts(securities, deadline, fields=fields, stop=stop)
+
+        def opening_auctions(self, securities, trading_date, deadline, *, stop=None):
+            auction_calls.append(securities)
+            return super().opening_auctions(securities, trading_date, deadline, stop=stop)
+
+        def intraday_bars(self, securities, trading_date, deadline, *, stop=None):
+            intraday_calls.append(securities)
+            return super().intraday_bars(securities, trading_date, deadline, stop=stop)
+
+    cap = _TrackedEtfCap(real_clock)
+    for etf, upper, lower, prev_c in (
+        (ETF_SH, Decimal("2.200"), Decimal("1.800"), Decimal("2.000")),
+        (ETF_STAR, Decimal("1.200"), Decimal("0.800"), Decimal("1.000")),
+    ):
+        ident = Security(etf.market, etf.code)
+        cap.daily[ident] = [
+            HistoricalDailyBar(D2, prev_c, prev_c, prev_c, prev_c, Decimal(10000), prev_c * Decimal(10000)),
+            HistoricalDailyBar(D3, prev_c, prev_c, prev_c, prev_c, Decimal(10000), prev_c * Decimal(10000)),
+        ]
+        cap.static_facts[ident] = SecurityFacts(
+            etf,
+            cap._stamp(),
+            False,
+            False,
+            False,
+            exchange_traded_etf=True,
+            upper_limit=upper,
+            lower_limit=lower,
+        )
+        cap.live_quotes[ident] = Quote(
+            etf,
+            cap._stamp(),
+            prev_c,
+            prev_c,
+            prev_c,
+            Decimal(0),
+            (),
+            (),
+            None,
+            prev_c,
+            Decimal(1000),
+            prev_c * Decimal(1000),
+            prev_c,
+            (),
+        )
+
+    t = datetime.combine(D3, time(10, 0), BEIJING)
+    pit, store, svc = _make_pit_market(
+        tmp_path,
+        cap,
+        as_of=t,
+        approximations=HistoricalApproximations(static_facts=True),
+    )
+    try:
+        got = pit.facts_many(
+            (ETF_SH, ETF_STAR),
+            t + timedelta(minutes=1),
+            fields=("upper_limit", "lower_limit", "suspended"),
+        )
+        f_sh = got[Security("SH", "510300")]
+        f_star = got[Security("SH", "588000")]
+        assert isinstance(f_sh, SecurityFacts) and (f_sh.upper_limit, f_sh.lower_limit) == (
+            Decimal("2.200"),
+            Decimal("1.800"),
+        )
+        assert isinstance(f_star, SecurityFacts) and (f_star.upper_limit, f_star.lower_limit) == (
+            Decimal("1.200"),
+            Decimal("0.800"),
+        )
+        assert f_sh.suspended is False and f_star.suspended is False
+        assert auction_calls == []
+        assert intraday_calls == []
+        assert len(facts_calls) == 1 and len(facts_calls[0][0]) == 2
+        assert len(quote_calls) == 1 and len(quote_calls[0][0]) == 2
+    finally:
+        svc.close()
+        store.close()
+
+
+def test_pit_prefix_cache_and_metrics_eod_daily_and_settlement_batching(
+    tmp_path: Path, local_sessions: tuple[date, ...]
+) -> None:
+    del local_sessions
+    from tradedag.backtest.metrics import BacktestValuationTracker, settle_pre_open_corporate_actions
+    from tradedag.trading.ledger.state import LedgerState
+    from tradedag.trading.models import FeeRule, Lot, UnitConfig
+
+    real_clock = _MutableClock(datetime(2026, 12, 26, 16, 0, tzinfo=BEIJING))
+    cap_calls: list[tuple[Security, ...]] = []
+    intraday_calls: list[tuple[Security, ...]] = []
+    auction_calls: list[tuple[Security, ...]] = []
+
+    class _TrackedCap(_MemoryMarketCapability):
+        def capital_changes(self, securities, deadline, *, stop=None):
+            cap_calls.append(securities)
+            return super().capital_changes(securities, deadline, stop=stop)
+
+        def intraday_bars(self, securities, trading_date, deadline, *, stop=None):
+            intraday_calls.append(securities)
+            return super().intraday_bars(securities, trading_date, deadline, stop=stop)
+
+        def opening_auctions(self, securities, trading_date, deadline, *, stop=None):
+            auction_calls.append(securities)
+            return super().opening_auctions(securities, trading_date, deadline, stop=stop)
+
+    cap = _TrackedCap(real_clock)
+    sec1 = Security("SH", "600519")
+    sec2 = Security("SZ", "000001")
+    prices = [Decimal("10.00") + Decimal((i * 7) % 19 - 9) * Decimal("0.01") for i in range(240)]
+    bars = _minute_bars_for_day(D3, prices, kind="ohlc", vol_per_min=Decimal(500))
+    cap.intraday[(sec1, D3)] = HistoricalIntraday(
+        sec1, D3, cap._stamp(D3), "ohlc", Decimal("10.00"), Decimal("10.00"), bars
+    )
+    cap.daily[sec1] = [
+        HistoricalDailyBar(
+            D2, Decimal("10.00"), Decimal("10.10"), Decimal("9.90"), Decimal("10.00"), Decimal(10000), Decimal(100000)
+        ),
+        HistoricalDailyBar(
+            D3, Decimal("10.00"), Decimal("10.50"), Decimal("9.80"), Decimal("10.35"), Decimal(20000), Decimal(207000)
+        ),
+    ]
+    cap.daily[sec2] = [
+        HistoricalDailyBar(
+            D2, Decimal("20.00"), Decimal("20.10"), Decimal("19.90"), Decimal("20.00"), Decimal(10000), Decimal(200000)
+        ),
+        HistoricalDailyBar(
+            D3, Decimal("20.00"), Decimal("20.50"), Decimal("19.80"), Decimal("20.40"), Decimal(20000), Decimal(408000)
+        ),
+    ]
+    cap.actions[sec1] = (CorporateAction(ex_date=D3, cash_dividend_per_10=Decimal("2.00")),)
+    cap.actions[sec2] = ()
+
+    pit, store, svc = _make_pit_market(tmp_path, cap, as_of=datetime.combine(D3, time(9, 0), BEIJING))
+    try:
+        ledger = LedgerState(
+            real_clock,
+            account_fee_rule=FeeRule(
+                Decimal("0.0003"), Decimal(5), Decimal("0.0005"), Decimal("0.00001"), Decimal("0.0003"), Decimal(5)
+            ),
+        )
+        ledger.add_unit(UnitConfig("u1", 5), unit_id="u1", initial_cash=Decimal(100000))
+        ledger.add_lot(Lot("lot-1", PositionKey("u1", sec1), D2, 1000, Decimal("10000.00"), Decimal("5.00"), None))
+        ledger.add_lot(Lot("lot-2", PositionKey("u1", sec2), D2, 500, Decimal("10000.00"), Decimal("5.00"), None))
+
+        divs = settle_pre_open_corporate_actions(ledger, pit, D3)
+        assert len(divs) == 1 and divs[0].cash_payout == Decimal("200.00")
+        assert cap_calls == [(sec1, sec2)]
+
+        tracker = BacktestValuationTracker()
+        px1 = tracker.resolve_eod_valuation_price(
+            ledger=ledger, pit_market=pit, unit_id="u1", security=sec1, trading_date=D3
+        )
+        px2 = tracker.resolve_eod_valuation_price(
+            ledger=ledger, pit_market=pit, unit_id="u1", security=sec2, trading_date=D3
+        )
+        assert px1 == Decimal("10.35") and px2 == Decimal("20.40")
+        assert intraday_calls == []
+        assert auction_calls == []
+
+        for minute_offset in (1, 2, 10, 60, 120):
+            t_check = datetime.combine(D3, time(9, 30), BEIJING) + timedelta(minutes=minute_offset)
+            pit.set_as_of(t_check)
+            q = pit.quote_many(
+                (sec1,), t_check + timedelta(minutes=1), fields=("last", "high", "low", "volume_shares")
+            )[sec1]
+            assert isinstance(q, Quote)
+            expected_slice = bars[:minute_offset]
+            assert q.last == expected_slice[-1].close
+            assert q.high == max(max(b.high for b in expected_slice), expected_slice[0].open)
+            assert q.low == min(min(b.low for b in expected_slice), expected_slice[0].open)
+            assert q.volume_shares == sum(
+                (b.volume_shares for b in expected_slice if b.volume_shares is not None), Decimal(0)
+            )
     finally:
         svc.close()
         store.close()

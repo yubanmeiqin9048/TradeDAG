@@ -19,9 +19,9 @@ from tradedag_sdk.data import (
     DragonBoard,
     HistoricalDailyBar,
     HistoricalDailyBars,
-    HistoricalDayFacts,
     HistoricalIntraday,
     HistoricalMinuteBar,
+    HistoricalOpeningAuction,
     History,
     InputSpec,
     LimitEvents,
@@ -125,7 +125,7 @@ class _BacktestMarketDouble(MarketCapability):
         self._lock = Lock()
         self.intraday_by_key: dict[tuple[Security, date], HistoricalIntraday] = {}
         self.daily_by_sec: dict[Security, list[HistoricalDailyBar]] = {}
-        self.day_facts_by_key: dict[tuple[Security, date], HistoricalDayFacts] = {}
+        self.opening_auctions_by_key: dict[tuple[Security, date], HistoricalOpeningAuction] = {}
         self.actions_by_sec: dict[Security, tuple[CorporateAction, ...]] = {}
         self.static_by_sec: dict[Security, SecurityFacts] = {}
         self.day_enter_events: dict[date, Event] = {}
@@ -284,6 +284,28 @@ class _BacktestMarketDouble(MarketCapability):
             cursor = max(start_date, end_date - timedelta(days=260))
             while cursor <= end_date:
                 if cursor.weekday() < 5:
+                    configured = self.intraday_by_key.get((ident, cursor))
+                    if configured is not None:
+                        if configured.bars:
+                            open_px = configured.open_price or configured.bars[0].open
+                            high_px = max(bar.high for bar in configured.bars)
+                            low_px = min(bar.low for bar in configured.bars)
+                            close_px = configured.bars[-1].close
+                            vol = sum((bar.volume_shares or Decimal(0) for bar in configured.bars), Decimal(0))
+                            amt = sum((bar.amount or Decimal(0) for bar in configured.bars), Decimal(0))
+                            generated.append(
+                                HistoricalDailyBar(
+                                    trading_date=cursor,
+                                    open=open_px,
+                                    high=max(high_px, open_px),
+                                    low=min(low_px, open_px),
+                                    close=close_px,
+                                    volume_shares=vol,
+                                    amount=amt,
+                                )
+                            )
+                        cursor += timedelta(days=1)
+                        continue
                     generated.append(
                         HistoricalDailyBar(
                             trading_date=cursor,
@@ -313,23 +335,21 @@ class _BacktestMarketDouble(MarketCapability):
             out[ident] = CapitalChanges(ident, self._stamp(), self.actions_by_sec.get(ident, ()))
         return out
 
-    def historical_day_facts(
+    def opening_auctions(
         self,
         securities: tuple[Security, ...],
         trading_date: date,
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> dict[Security, HistoricalDayFacts | Problem]:
+    ) -> dict[Security, HistoricalOpeningAuction | Problem]:
         del deadline, stop
-        out: dict[Security, HistoricalDayFacts | Problem] = {}
+        out: dict[Security, HistoricalOpeningAuction | Problem] = {}
         for sec in securities:
             ident = self._ident(sec)
-            entry = self.day_facts_by_key.get((ident, trading_date))
+            entry = self.opening_auctions_by_key.get((ident, trading_date))
             if entry is not None:
                 out[ident] = entry
-            elif is_ordinary_stock(ident):
-                out[ident] = HistoricalDayFacts(ident, trading_date, self._stamp(), st=False)
         return out
 
     def dragon_board(
@@ -1535,13 +1555,6 @@ def test_dual_layer_nav_switchable_benchmark_exact_kpi_math_and_multi_report_com
             open_price=px,
             bars=_make_uniform_minute_bars(day, price=px, low_offset=Decimal("0.50"), high_offset=Decimal("0.50")),
         )
-        harness.market_cap.day_facts_by_key[(Security("SH", "600519"), day)] = HistoricalDayFacts(
-            security=Security("SH", "600519"),
-            trading_date=day,
-            stamp=Stamp(f"df-stk-{day}", harness.clock.now(), harness.clock.now(), day, "mem_market"),
-            upper_limit=Decimal("200.00"),
-            lower_limit=Decimal("50.00"),
-        )
 
     etf_prices = {
         D1: (Decimal("4.000"), Decimal("4.000")),
@@ -1558,13 +1571,6 @@ def test_dual_layer_nav_switchable_benchmark_exact_kpi_math_and_multi_report_com
             previous_close=prev_c,
             open_price=px,
             bars=_make_uniform_minute_bars(day, price=px, low_offset=Decimal("0.010"), high_offset=Decimal("0.010")),
-        )
-        harness.market_cap.day_facts_by_key[(Security("SH", "510300"), day)] = HistoricalDayFacts(
-            security=Security("SH", "510300"),
-            trading_date=day,
-            stamp=Stamp(f"df-etf-{day}", harness.clock.now(), harness.clock.now(), day, "mem_market"),
-            upper_limit=Decimal("5.000"),
-            lower_limit=Decimal("3.000"),
         )
 
     harness.market_cap.daily_by_sec[Security("SH", "000300")] = [

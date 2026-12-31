@@ -13,7 +13,15 @@ from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
 from typing import Literal
 from uuid import uuid4
 
-from tradedag_sdk.data import CorporateAction, HistoricalDailyBar, HistoricalDayFacts
+from tradedag_sdk.data import (
+    CapitalChanges,
+    CorporateAction,
+    HistoricalDailyBar,
+    HistoricalDailyBars,
+    HistoricalIntraday,
+    HistoricalOpeningAuction,
+    Quote,
+)
 from tradedag_sdk.types import (
     BEIJING,
     Problem,
@@ -858,16 +866,20 @@ def settle_pre_open_corporate_actions(
     if not overnight_keys:
         return ()
 
+    overnight_idents = tuple(Security("SH" if m == "SH" else "SZ", code) for m, code in overnight_keys)
+    fetched = pit_market.capital_changes_many(overnight_idents, deadline)
     actions_by_sec: dict[tuple[str, str], tuple[CorporateAction, ...]] = {}
-    for sec_key in overnight_keys:
-        ident = Security("SH" if sec_key[0] == "SH" else "SZ", sec_key[1])
-        try:
-            actions_by_sec[sec_key] = pit_market.capital_changes(ident, deadline).actions
-        except Rejected as exc:
-            if exc.problem.code in ("missing_input", "unsupported"):
+    for sec_key, ident in zip(overnight_keys, overnight_idents, strict=True):
+        entry = fetched.get(ident)
+        if isinstance(entry, CapitalChanges):
+            actions_by_sec[sec_key] = entry.actions
+        elif isinstance(entry, Problem):
+            if entry.code in ("missing_input", "unsupported"):
                 actions_by_sec[sec_key] = ()
             else:
-                raise
+                raise Rejected(entry)
+        else:
+            actions_by_sec[sec_key] = ()
 
     settlements = ledger.apply_corporate_actions(
         trading_date,
@@ -927,23 +939,20 @@ class BacktestValuationTracker:
         pit_market: PointInTimeMarketData,
         ident: Security,
         before_day: date,
-        real_dl: datetime,
+        deadline: datetime,
     ) -> HistoricalDailyBar | None:
         end_date = before_day - timedelta(days=1)
         if end_date < _MIN_HISTORY_DATE:
             return None
-        for lookback_days in (30, 365):
+        for lookback_days in (35, 365):
             start_date = max(_MIN_HISTORY_DATE, end_date - timedelta(days=lookback_days))
             try:
-                fetched = pit_market.cache.daily_bars_range(ident, start_date, end_date, real_dl)
+                bars = pit_market.daily_bars_range(ident, start_date, end_date, deadline)
             except Rejected as exc:
                 if exc.problem.code not in ("missing_input", "unsupported", "not_found", "history_short"):
                     raise
                 return None
-            candidates = sorted(
-                (bar for bar in fetched.bars if start_date <= bar.trading_date <= end_date and bar.close > Decimal(0)),
-                key=lambda bar: bar.trading_date,
-            )
+            candidates = [bar for bar in bars if start_date <= bar.trading_date <= end_date and bar.close > Decimal(0)]
             if candidates:
                 return candidates[-1]
             if start_date == _MIN_HISTORY_DATE:
@@ -982,26 +991,57 @@ class BacktestValuationTracker:
             close_at = virtual_ceiling
         deadline = close_at + _READ_DEADLINE_BUFFER
         prev_as_of = pit_market.as_of
+        direct_close: Decimal | None = None
+        quote: Quote | None = None
+        actions: tuple[CorporateAction, ...] = ()
+        prior_bar: HistoricalDailyBar | None = None
         try:
             pit_market.set_as_of(close_at)
-            real_dl = pit_market.real_deadline(deadline)
-            try:
-                quote = pit_market.quote(ident, deadline)
-            except Rejected as exc:
-                if exc.problem.code not in ("missing_input", "unsupported", "not_found", "history_short"):
-                    raise
-                quote = None
-            try:
-                actions = pit_market.capital_changes(ident, deadline).actions
-            except Rejected as exc:
-                if exc.problem.code not in ("missing_input", "unsupported", "not_found", "history_short"):
-                    raise
-                actions = ()
+            if close_at.time() >= CLOSE_AUCTION_TIME:
+                try:
+                    today_bars = pit_market.daily_bars_range(ident, trading_date, trading_date, deadline)
+                except Rejected as exc:
+                    if exc.problem.code not in ("missing_input", "unsupported", "not_found", "history_short"):
+                        raise
+                    today_bars = ()
+                for bar in today_bars:
+                    if bar.trading_date == trading_date and bar.close.is_finite() and bar.close > Decimal(0):
+                        direct_close = bar.close
+                        break
+
+            if direct_close is None:
+                try:
+                    q_entry = pit_market.quote_many((ident,), deadline, fields=("last", "previous_close")).get(ident)
+                except Rejected as exc:
+                    if exc.problem.code not in ("missing_input", "unsupported", "not_found", "history_short"):
+                        raise
+                    q_entry = None
+                if isinstance(q_entry, Quote):
+                    quote = q_entry
+                    if quote.last is not None and quote.last.is_finite() and quote.last > Decimal(0):
+                        direct_close = quote.last
+                elif isinstance(q_entry, Problem) and q_entry.code not in (
+                    "missing_input",
+                    "unsupported",
+                    "not_found",
+                    "history_short",
+                ):
+                    raise Rejected(q_entry)
+
+            if direct_close is None:
+                try:
+                    actions = pit_market.capital_changes(ident, deadline).actions
+                except Rejected as exc:
+                    if exc.problem.code not in ("missing_input", "unsupported", "not_found", "history_short"):
+                        raise
+                    actions = ()
+                if existing is None and self._unit_last_close.get(unit_sec_key) is None:
+                    prior_bar = self._latest_daily_bar_before(pit_market, ident, trading_date, deadline)
         finally:
             pit_market.set_as_of(prev_as_of)
 
-        if quote is not None and quote.last is not None and quote.last.is_finite() and quote.last > Decimal(0):
-            close_px = quote.last.quantize(tick, rounding=ROUND_HALF_UP)
+        if direct_close is not None:
+            close_px = direct_close.quantize(tick, rounding=ROUND_HALF_UP)
             self._states[sec_key] = _CarriedCloseState(
                 valuation_price=close_px,
                 last_traded_date=trading_date,
@@ -1019,52 +1059,48 @@ class BacktestValuationTracker:
                     last_traded_date=unit_prior[1],
                     adjusted_through=unit_prior[1],
                 )
+            elif prior_bar is not None:
+                base_state = _CarriedCloseState(
+                    valuation_price=prior_bar.close.quantize(tick, rounding=ROUND_HALF_UP),
+                    last_traded_date=prior_bar.trading_date,
+                    adjusted_through=prior_bar.trading_date,
+                )
+            elif (
+                quote is not None
+                and quote.previous_close is not None
+                and quote.previous_close.is_finite()
+                and quote.previous_close > Decimal(0)
+            ):
+                base_state = _CarriedCloseState(
+                    valuation_price=quote.previous_close.quantize(tick, rounding=ROUND_HALF_UP),
+                    last_traded_date=None,
+                    adjusted_through=trading_date,
+                )
             else:
-                prior_bar = self._latest_daily_bar_before(pit_market, ident, trading_date, real_dl)
-                if prior_bar is not None:
-                    base_state = _CarriedCloseState(
-                        valuation_price=prior_bar.close.quantize(tick, rounding=ROUND_HALF_UP),
-                        last_traded_date=prior_bar.trading_date,
-                        adjusted_through=prior_bar.trading_date,
-                    )
-                elif (
-                    quote is not None
-                    and quote.previous_close is not None
-                    and quote.previous_close.is_finite()
-                    and quote.previous_close > Decimal(0)
-                ):
-                    base_state = _CarriedCloseState(
-                        valuation_price=quote.previous_close.quantize(tick, rounding=ROUND_HALF_UP),
-                        last_traded_date=None,
-                        adjusted_through=trading_date,
-                    )
-                else:
-                    pos = next(
-                        (
-                            p
-                            for p in ledger.positions((unit_id,), as_of=trading_date)
-                            if p.position.security.market == ident.market and p.position.security.code == ident.code
-                        ),
-                        None,
-                    )
-                    fallback_px = (
-                        pos.cost_price.quantize(tick, rounding=ROUND_HALF_UP) if pos is not None else Decimal(0)
-                    )
-                    earliest_lot_day = min(
-                        (
-                            lot.trading_date
-                            for lot in ledger.lots((unit_id,))
-                            if lot.remaining_shares > 0
-                            and lot.position.security.market == ident.market
-                            and lot.position.security.code == ident.code
-                        ),
-                        default=None,
-                    )
-                    base_state = _CarriedCloseState(
-                        valuation_price=fallback_px,
-                        last_traded_date=earliest_lot_day,
-                        adjusted_through=earliest_lot_day or (trading_date - timedelta(days=1)),
-                    )
+                pos = next(
+                    (
+                        p
+                        for p in ledger.positions((unit_id,), as_of=trading_date)
+                        if p.position.security.market == ident.market and p.position.security.code == ident.code
+                    ),
+                    None,
+                )
+                fallback_px = pos.cost_price.quantize(tick, rounding=ROUND_HALF_UP) if pos is not None else Decimal(0)
+                earliest_lot_day = min(
+                    (
+                        lot.trading_date
+                        for lot in ledger.lots((unit_id,))
+                        if lot.remaining_shares > 0
+                        and lot.position.security.market == ident.market
+                        and lot.position.security.code == ident.code
+                    ),
+                    default=None,
+                )
+                base_state = _CarriedCloseState(
+                    valuation_price=fallback_px,
+                    last_traded_date=earliest_lot_day,
+                    adjusted_through=earliest_lot_day or (trading_date - timedelta(days=1)),
+                )
 
         carried = base_state.valuation_price
         if base_state.adjusted_through < trading_date and actions and carried > Decimal(0):
@@ -1084,6 +1120,16 @@ class BacktestValuationTracker:
         self._unit_last_close[unit_sec_key] = (carried, updated_state.last_traded_date or trading_date)
         return carried
 
+    @staticmethod
+    def _auction_has_trade(auction: HistoricalOpeningAuction | Problem | None) -> bool:
+        if not isinstance(auction, HistoricalOpeningAuction):
+            return False
+        if auction.matched_shares == 0:
+            return False
+        return (auction.matched_shares is not None and auction.matched_shares > 0) or (
+            auction.price is not None and auction.price.is_finite() and auction.price > Decimal(0)
+        )
+
     def _classify_terminal_security(
         self,
         pit_market: PointInTimeMarketData,
@@ -1094,32 +1140,53 @@ class BacktestValuationTracker:
         real_dl: datetime,
         *,
         mark_at: datetime | None = None,
+        preloaded_intraday: Mapping[Security, HistoricalIntraday | Problem] | None = None,
+        preloaded_auctions: Mapping[Security, HistoricalOpeningAuction | Problem] | None = None,
+        preloaded_daily: Mapping[Security, HistoricalDailyBars | Problem] | None = None,
     ) -> _TerminalSecurityStatus:
         intraday_missing = False
         has_trade = False
-        try:
-            intraday = pit_market.cache.intraday_bars(ident, last_day, real_dl)
-        except Rejected as exc:
-            if exc.problem.code in ("missing_input", "unsupported", "not_found", "history_short"):
+        intraday: HistoricalIntraday | None = None
+        if preloaded_intraday is not None and ident in preloaded_intraday:
+            entry = preloaded_intraday[ident]
+            if isinstance(entry, HistoricalIntraday):
+                intraday = entry
+            elif entry.code in ("missing_input", "unsupported", "not_found", "history_short"):
                 intraday_missing = True
             else:
-                raise
+                raise Rejected(entry)
         else:
-            day_facts_map = pit_market.cache.historical_day_facts((ident,), last_day, real_dl)
-            df = day_facts_map.get(ident)
+            try:
+                intraday = pit_market.cache.intraday_bars(ident, last_day, real_dl)
+            except Rejected as exc:
+                if exc.problem.code in ("missing_input", "unsupported", "not_found", "history_short"):
+                    intraday_missing = True
+                else:
+                    raise
+
+        if intraday is not None:
             bars_in_window = (
                 any(bar.end.astimezone(BEIJING) <= mark_at for bar in intraday.bars)
                 if mark_at is not None
                 else bool(intraday.bars)
             )
             auction_reached = mark_at is None or mark_at.astimezone(BEIJING).time() >= OPEN_AUCTION_TIME
-            has_trade = bars_in_window or (
-                auction_reached
-                and isinstance(df, HistoricalDayFacts)
-                and df.opening_auction_price is not None
-                and df.opening_auction_price > Decimal(0)
-                and df.opening_auction_shares != 0
-            )
+            if bars_in_window:
+                has_trade = True
+            elif auction_reached:
+                if preloaded_auctions is not None:
+                    auc_entry = preloaded_auctions.get(ident)
+                else:
+                    auc_entry = pit_market.cache.opening_auctions_many((ident,), last_day, real_dl).get(ident)
+                if isinstance(auc_entry, Problem) and auc_entry.code not in (
+                    "missing_input",
+                    "unsupported",
+                    "not_found",
+                    "history_short",
+                    "read_failed",
+                ):
+                    raise Rejected(auc_entry)
+                has_trade = self._auction_has_trade(auc_entry)
 
         if has_trade:
             return _TerminalSecurityStatus(
@@ -1130,15 +1197,24 @@ class BacktestValuationTracker:
 
         daily_missing = False
         is_delisted = False
-        lookup_start = min(first_day, earliest_buy_date)
-        try:
-            daily_bars = pit_market.cache.daily_bars_range(ident, lookup_start, last_day, real_dl)
-            is_delisted = daily_bars.delisted
-        except Rejected as exc:
-            if exc.problem.code in ("missing_input", "unsupported", "not_found", "history_short"):
+        if preloaded_daily is not None and ident in preloaded_daily:
+            d_entry = preloaded_daily[ident]
+            if isinstance(d_entry, HistoricalDailyBars):
+                is_delisted = d_entry.delisted
+            elif d_entry.code in ("missing_input", "unsupported", "not_found", "history_short"):
                 daily_missing = True
             else:
-                raise
+                raise Rejected(d_entry)
+        else:
+            lookup_start = min(first_day, earliest_buy_date)
+            try:
+                daily_bars = pit_market.cache.daily_bars_range(ident, lookup_start, last_day, real_dl)
+                is_delisted = daily_bars.delisted
+            except Rejected as exc:
+                if exc.problem.code in ("missing_input", "unsupported", "not_found", "history_short"):
+                    daily_missing = True
+                else:
+                    raise
 
         if is_delisted:
             return _TerminalSecurityStatus(
@@ -1193,6 +1269,46 @@ class BacktestValuationTracker:
         for pos in all_positions:
             by_unit_pos[pos.position.unit_id].append(pos)
 
+        held_idents = tuple(
+            dict.fromkeys(
+                Security(pos.position.security.market, pos.position.security.code)
+                for cfg in units
+                for pos in by_unit_pos.get(cfg.unit_id, ())
+            )
+        )
+        preloaded_intraday: dict[Security, HistoricalIntraday | Problem] = {}
+        preloaded_auctions: dict[Security, HistoricalOpeningAuction | Problem] = {}
+        preloaded_daily: dict[Security, HistoricalDailyBars | Problem] = {}
+        if held_idents:
+            preloaded_intraday = pit_market.cache.intraday_bars_many(held_idents, last_day, real_dl)
+            auction_reached = close_at.astimezone(BEIJING).time() >= OPEN_AUCTION_TIME
+            need_auction: list[Security] = []
+            for ident in held_idents:
+                entry = preloaded_intraday.get(ident)
+                if isinstance(entry, HistoricalIntraday):
+                    bars_in_window = any(bar.end.astimezone(BEIJING) <= close_at for bar in entry.bars)
+                    if not bars_in_window and auction_reached:
+                        need_auction.append(ident)
+            if need_auction:
+                preloaded_auctions = pit_market.cache.opening_auctions_many(tuple(need_auction), last_day, real_dl)
+            need_daily: list[Security] = []
+            for ident in held_idents:
+                entry = preloaded_intraday.get(ident)
+                if isinstance(entry, HistoricalIntraday):
+                    bars_in_window = any(bar.end.astimezone(BEIJING) <= close_at for bar in entry.bars)
+                    if bars_in_window or (auction_reached and self._auction_has_trade(preloaded_auctions.get(ident))):
+                        continue
+                need_daily.append(ident)
+            if need_daily:
+                earliest_buy_all = min(
+                    (lot.trading_date for lot in ledger.lots() if lot.remaining_shares > 0),
+                    default=last_day,
+                )
+                lookup_start = min(first_day, earliest_buy_all)
+                preloaded_daily = pit_market.cache.daily_bars_range_many(
+                    tuple(need_daily), lookup_start, last_day, real_dl
+                )
+
         status_cache: dict[tuple[str, str], _TerminalSecurityStatus] = {}
         holdings_by_unit: dict[str, tuple[BacktestHoldingSummary, ...]] = {}
         warnings_by_unit: dict[str, tuple[UnsettledHoldingWarning, ...]] = {}
@@ -1243,6 +1359,9 @@ class BacktestValuationTracker:
                         earliest_buy,
                         real_dl,
                         mark_at=close_at,
+                        preloaded_intraday=preloaded_intraday,
+                        preloaded_auctions=preloaded_auctions,
+                        preloaded_daily=preloaded_daily,
                     )
                     status_cache[sec_key] = term_status
 

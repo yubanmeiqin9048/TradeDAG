@@ -1,5 +1,5 @@
 """
-最小离线插件示例（行情来源能力 v8 纯批量契约）；不连接外部行情节点，可复制后替换为实际行情接入。
+最小离线插件示例（行情来源能力 v9 纯批量契约）；不连接外部行情节点，可复制后替换为实际行情接入。
 """
 
 from datetime import date, datetime
@@ -26,7 +26,7 @@ from tradedag_sdk.market import MarketCapability
 
 class _DemoMarket(MarketCapability):
     """
-    只演示行情来源能力 v8 纯批量契约；未实现的读取明确抛出 Rejected，避免返回伪造或补零数据。
+    只演示行情来源能力 v9 纯批量契约；未实现的读取明确抛出 Rejected，避免返回伪造或补零数据。
     """
 
     def __init__(self, server: str, timeout_seconds: int) -> None:
@@ -114,7 +114,8 @@ class _DemoMarket(MarketCapability):
         stop: StopSignal | None = None,
     ) -> dict[Security, HistoricalIntraday | Problem]:
         """
-        批量读取单日 1 分钟历史分时或 K 线序列；停牌无交易日返回合法空序列。
+        批量读取单日 1 分钟历史分时或 K 线序列；停牌无交易日返回合法空序列，
+        同一上游分页顺带取回的相邻完整历史交易日可通过 `extra_days` 无损附带返回。
 
         :param securities: 去重后的目标证券列表。
         :param trading_date: 目标历史交易日（北京时间自然日）。
@@ -137,7 +138,8 @@ class _DemoMarket(MarketCapability):
         stop: StopSignal | None = None,
     ) -> dict[Security, HistoricalDailyBars | Problem]:
         """
-        批量读取指定日期区间内的不复权历史日线，升序返回。
+        批量读取指定日期区间内的不复权历史日线，升序返回；可无损返回宽于请求区间的实际覆盖范围，
+        触及最早可用历史时置 `exhausted_start=True`。
 
         :param securities: 去重后的目标证券列表。
         :param start_date: 区间起始交易日（含）。

@@ -17,9 +17,9 @@ from tradedag_sdk.data import (
     DragonBoard,
     HistoricalDailyBar,
     HistoricalDailyBars,
-    HistoricalDayFacts,
     HistoricalIntraday,
     HistoricalMinuteBar,
+    HistoricalOpeningAuction,
     History,
     InputSpec,
     LimitEvents,
@@ -65,7 +65,7 @@ class _SettlementMarketCap(MarketCapability):
         self.clock = clock
         self.intraday_by_key: dict[tuple[Security, date], HistoricalIntraday | Problem] = {}
         self.daily_by_sec: dict[Security, tuple[tuple[HistoricalDailyBar, ...], bool]] = {}
-        self.day_facts_by_key: dict[tuple[Security, date], HistoricalDayFacts] = {}
+        self.opening_auctions_by_key: dict[tuple[Security, date], HistoricalOpeningAuction] = {}
         self.actions_by_sec: dict[Security, tuple[CorporateAction, ...]] = {}
         self.static_by_sec: dict[Security, SecurityFacts] = {}
 
@@ -214,6 +214,31 @@ class _SettlementMarketCap(MarketCapability):
             cursor = max(start_date, end_date - timedelta(days=260))
             while cursor <= end_date:
                 if cursor.weekday() < 5:
+                    configured = self.intraday_by_key.get((ident, cursor))
+                    if isinstance(configured, Problem):
+                        cursor += timedelta(days=1)
+                        continue
+                    if isinstance(configured, HistoricalIntraday):
+                        if configured.bars:
+                            open_px = configured.open_price or configured.bars[0].open
+                            high_px = max(bar.high for bar in configured.bars)
+                            low_px = min(bar.low for bar in configured.bars)
+                            close_px = configured.bars[-1].close
+                            vol = sum((bar.volume_shares or Decimal(0) for bar in configured.bars), Decimal(0))
+                            amt = sum((bar.amount or Decimal(0) for bar in configured.bars), Decimal(0))
+                            generated.append(
+                                HistoricalDailyBar(
+                                    trading_date=cursor,
+                                    open=open_px,
+                                    high=max(high_px, open_px),
+                                    low=min(low_px, open_px),
+                                    close=close_px,
+                                    volume_shares=vol,
+                                    amount=amt,
+                                )
+                            )
+                        cursor += timedelta(days=1)
+                        continue
                     generated.append(
                         HistoricalDailyBar(
                             trading_date=cursor,
@@ -243,23 +268,21 @@ class _SettlementMarketCap(MarketCapability):
             out[ident] = CapitalChanges(ident, self._stamp(), self.actions_by_sec.get(ident, ()))
         return out
 
-    def historical_day_facts(
+    def opening_auctions(
         self,
         securities: tuple[Security, ...],
         trading_date: date,
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> dict[Security, HistoricalDayFacts | Problem]:
+    ) -> dict[Security, HistoricalOpeningAuction | Problem]:
         del deadline, stop
-        out: dict[Security, HistoricalDayFacts | Problem] = {}
+        out: dict[Security, HistoricalOpeningAuction | Problem] = {}
         for sec in securities:
             ident = self._ident(sec)
-            entry = self.day_facts_by_key.get((ident, trading_date))
+            entry = self.opening_auctions_by_key.get((ident, trading_date))
             if entry is not None:
                 out[ident] = entry
-            elif is_ordinary_stock(ident):
-                out[ident] = HistoricalDayFacts(ident, trading_date, self._stamp(), st=False)
         return out
 
     def dragon_board(

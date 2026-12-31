@@ -13,9 +13,15 @@ from tradedag_sdk.data import (
     Bar,
     BookLevel,
     CapitalChanges,
+    CorporateAction,
     DragonBoard,
+    HistoricalDailyBar,
     HistoricalDailyBars,
+    HistoricalDailyMoneyFlow,
+    HistoricalDailyMoneyFlows,
     HistoricalIntraday,
+    HistoricalMinuteBar,
+    HistoricalOpeningAuction,
     History,
     InputSpec,
     LimitBasis,
@@ -134,35 +140,156 @@ def test_board_cache_reuses_published_days_and_retries_unknown() -> None:
     assert reader.dragon_board.call_count == 3
 
 
-def test_only_uncovered_security_days_are_supplemented_and_checked():
+def test_only_uncovered_security_days_are_supplemented_and_cached() -> None:
     clock = Clock()
-    reader = Mock(spec=MarketCapability)
+    reader = FakeReader(clock)
     market = MarketService(clock, reader, source="sample")
     days = market.previous_trading_days(START.date() - timedelta(days=1), 4)
     sealed = LimitEvent(STOCK, days[0], "sealed", Decimal(500), 2)
     broken = LimitEvent(STOCK, days[1], "broken", None, 1)
     other = LimitEvent(Security("SH", "600000"), days[3], "sealed")
     original = LimitEvents(_stamp(clock), frozenset({days[2]}), (sealed, broken, other), days)
-    basis = LimitBasis(STOCK, days[3], days[2], Decimal(10), Decimal("0.10"), Decimal(11), Decimal(10), False)
-    supplement = LimitEvent(STOCK, days[3], "unsealed")
-    extra = LimitEvents(replace(_stamp(clock), limit_basis=(basis,)), frozenset(), (supplement,))
-    reader.closing_limits.return_value = extra
+    etf = Security("SH", "510300")
+    star = Security("SH", "688001")
+
+    def read_facts(
+        secs: tuple[Security, ...], dl: datetime, *, fields: tuple[str, ...], stop: StopSignal | None = None
+    ) -> dict[Security, SecurityFacts | Problem]:
+        del dl, fields, stop
+        out: dict[Security, SecurityFacts | Problem] = {}
+        for sec in secs:
+            out[sec] = SecurityFacts(
+                security=replace(sec, name="科创龙头" if sec == star else "普通股"),
+                stamp=_stamp(clock),
+                ordinary_a_share=True,
+                st=False,
+                suspended=False,
+                finance_stamp=_stamp(clock),
+                listing_date=date(2020, 1, 2),
+            )
+        return out
+
+    def read_daily(
+        secs: tuple[Security, ...],
+        start_date: date,
+        end_date: date,
+        dl: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> dict[Security, HistoricalDailyBars | Problem]:
+        del dl, stop
+        out: dict[Security, HistoricalDailyBars | Problem] = {}
+        for sec in secs:
+            if sec == STOCK:
+                bars = (
+                    HistoricalDailyBar(
+                        days[2],
+                        Decimal("10.00"),
+                        Decimal("10.20"),
+                        Decimal("9.90"),
+                        Decimal("10.00"),
+                        Decimal(10000),
+                        Decimal(100000),
+                    ),
+                    HistoricalDailyBar(
+                        days[3],
+                        Decimal("10.00"),
+                        Decimal("10.50"),
+                        Decimal("9.80"),
+                        Decimal("10.00"),
+                        Decimal(10000),
+                        Decimal(100000),
+                    ),
+                )
+            else:
+                bars = (
+                    HistoricalDailyBar(
+                        days[2],
+                        Decimal("10.00"),
+                        Decimal("10.00"),
+                        Decimal("10.00"),
+                        Decimal("10.00"),
+                        Decimal(10000),
+                        Decimal(100000),
+                    ),
+                    HistoricalDailyBar(
+                        days[3],
+                        Decimal("11.00"),
+                        Decimal("11.40"),
+                        Decimal("10.50"),
+                        Decimal("11.40"),
+                        Decimal(10000),
+                        Decimal(110000),
+                    ),
+                )
+            out[sec] = HistoricalDailyBars(sec, start_date, end_date, _stamp(clock), bars)
+        return out
+
+    def read_caps(
+        secs: tuple[Security, ...], dl: datetime, *, stop: StopSignal | None = None
+    ) -> dict[Security, CapitalChanges | Problem]:
+        del dl, stop
+        return {
+            sec: CapitalChanges(
+                sec,
+                _stamp(clock),
+                (CorporateAction(ex_date=days[3], cash_dividend_per_10=Decimal("5.00")),) if sec == star else (),
+            )
+            for sec in secs
+        }
+
+    reader.facts_fn = read_facts
+    reader.daily_bars_range_fn = read_daily
+    reader.capital_changes_fn = read_caps
+
     result = market.supplement_limit_events(STOCK, original, START, END)
-    assert reader.closing_limits.call_args.args[1] == (days[3],)
-    assert reader.closing_limits.call_args.args[2][5:] == days
-    assert result.events == (sealed, broken, supplement)
-    assert result.stamp.source == "sample" and result.stamp.limit_basis == (basis,)
+    expected_basis = LimitBasis(
+        replace(STOCK, name="普通股"),
+        days[3],
+        days[2],
+        Decimal("10.00"),
+        Decimal("0.10"),
+        Decimal("11.00"),
+        Decimal("10.00"),
+        False,
+    )
+    expected_event = LimitEvent(replace(STOCK, name="普通股"), days[3], "unsealed")
+    assert result.events == (sealed, broken, expected_event)
+    assert result.stamp.source == "sample" and result.stamp.limit_basis == (expected_basis,)
     assert result.complete_days == original.complete_days
     assert market.supplement_limit_events(STOCK, result, START, END) is result
+
+    calls_before = len(reader.calls)
     reused = market.supplement_limit_events(STOCK, original, START, END)
-    assert reused.events == (sealed, broken, supplement)
-    assert reused.stamp.limit_basis == (basis,)
-    reader.closing_limits.assert_called_once()
-    for invalid in [other, replace(supplement, status="sealed"), replace(supplement, broken_count=0), sealed]:
-        fresh_market = MarketService(clock, reader, source="sample")
-        reader.closing_limits.return_value = replace(extra, events=(invalid,))
-        with pytest.raises(Rejected, match="补充收盘状态"):
-            fresh_market.supplement_limit_events(STOCK, original, START, END)
+    assert reused.events == (sealed, broken, expected_event)
+    assert reused.stamp.limit_basis == (expected_basis,)
+    assert len(reader.calls) == calls_before
+
+    batch = market.supplement_limit_events_many((STOCK, star, etf), original, START, END)
+    assert batch[etf] is original
+    star_res = batch[star]
+    assert len(star_res.events) == 1
+    assert star_res.events[0].status == "sealed"
+    assert star_res.stamp.limit_basis[0].reference == Decimal("9.50")
+    assert star_res.stamp.limit_basis[0].upper_limit == Decimal("11.40")
+    assert star_res.stamp.limit_basis[0].adjusted is True
+
+    calls_after_batch = len(reader.calls)
+    assert market.supplement_limit_events(etf, original, START, END) is original
+    assert market.supplement_limit_events(star, original, START, END).events == star_res.events
+    assert len(reader.calls) == calls_after_batch
+
+    pre_reform_days = market.previous_trading_days(date(2026, 6, 12), 2)
+    pre_events = LimitEvents(_stamp(clock), frozenset(), (), pre_reform_days)
+    pre_res = market.supplement_limit_events(STOCK, pre_events, START, END)
+    assert pre_res is pre_events
+    calls_after_pre = len(reader.calls)
+    assert market.supplement_limit_events(STOCK, pre_events, START, END) is pre_events
+    assert len(reader.calls) == calls_after_pre
+
+    bad_calendar = LimitEvents(_stamp(clock), frozenset(), (), (days[0], days[3]))
+    with pytest.raises(Rejected, match="交易日历不一致"):
+        market.supplement_limit_events(STOCK, bad_calendar, START, END)
 
 
 class FakeReader(MarketCapability):
@@ -173,8 +300,11 @@ class FakeReader(MarketCapability):
         self.quotes_fn = None
         self.facts_fn = None
         self.histories_fn = None
+        self.intraday_bars_fn = None
         self.daily_bars_range_fn = None
         self.capital_changes_fn = None
+        self.daily_money_flows_fn = None
+        self.opening_auctions_fn = None
 
     def close(self) -> None:
         self.closed = True
@@ -254,7 +384,9 @@ class FakeReader(MarketCapability):
         *,
         stop: StopSignal | None = None,
     ) -> dict[Security, HistoricalIntraday | Problem]:
-        del deadline, stop
+        self.calls.append(("intraday_bars", (securities, trading_date)))
+        if self.intraday_bars_fn is not None:
+            return self.intraday_bars_fn(securities, trading_date, deadline, stop=stop)
         return {
             sec: HistoricalIntraday(sec, trading_date, _stamp(self.clock), "ohlc", None, None, ()) for sec in securities
         }
@@ -284,6 +416,33 @@ class FakeReader(MarketCapability):
         if self.capital_changes_fn is not None:
             return self.capital_changes_fn(securities, deadline, stop=stop)
         return {sec: CapitalChanges(sec, _stamp(self.clock), ()) for sec in securities}
+
+    def daily_money_flows(
+        self,
+        securities: tuple[Security, ...],
+        start_date: date,
+        end_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> dict[Security, HistoricalDailyMoneyFlows | Problem]:
+        self.calls.append(("daily_money_flows", (securities, start_date, end_date)))
+        if self.daily_money_flows_fn is not None:
+            return self.daily_money_flows_fn(securities, start_date, end_date, deadline, stop=stop)
+        return {}
+
+    def opening_auctions(
+        self,
+        securities: tuple[Security, ...],
+        trading_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> dict[Security, HistoricalOpeningAuction | Problem]:
+        self.calls.append(("opening_auctions", (securities, trading_date)))
+        if self.opening_auctions_fn is not None:
+            return self.opening_auctions_fn(securities, trading_date, deadline, stop=stop)
+        return {}
 
 
 def test_calendar_comes_from_cached_xshg_sessions_without_reader(local_sessions: tuple[date, ...]) -> None:
@@ -1366,3 +1525,112 @@ def test_market_service_v6_batch_primitives_history_many_facts_and_ranges() -> N
     caps_b = caps_got[sec_b]
     assert set(caps_got) == {sec_a, sec_b}
     assert isinstance(caps_b, CapitalChanges) and caps_b.stamp.source == "v6_src"
+
+
+def test_market_service_v9_historical_coalescing_validation_and_optional_primitives() -> None:
+    clock = Clock()
+    clock.at = START.replace(hour=10, minute=0)
+    reader = FakeReader(clock)
+    service = MarketService(clock, reader, source="v9_src")
+    sec_a = STOCK
+    sec_b = Security("SZ", "000002")
+    sec_c = Security("SH", "600000")
+    d1, d2 = date(2026, 11, 18), date(2026, 11, 19)
+    dl = clock.at + timedelta(minutes=1)
+
+    assert service.daily_money_flows_range_many((sec_a,), d1, d2, dl) == {}
+    assert service.daily_money_flows_range(sec_a, d1, d2, dl) is None
+    assert service.opening_auctions_many((sec_a,), d2, dl) == {}
+    assert service.opening_auction(sec_a, d2, dl) is None
+
+    reader.daily_money_flows_fn = lambda secs, s, e, _dl, *, stop=None: {
+        sec: HistoricalDailyMoneyFlows(
+            sec,
+            s - timedelta(days=1),
+            e,
+            _stamp(clock),
+            (HistoricalDailyMoneyFlow(d2, Decimal("12345.67")),),
+            exhausted_start=True,
+        )
+        for sec in secs
+    }
+    flows = service.daily_money_flows_range_many((sec_a,), d1, d2, dl)
+    flow_a = flows[sec_a]
+    assert isinstance(flow_a, HistoricalDailyMoneyFlows)
+    assert flow_a.stamp.source == "v9_src" and flow_a.exhausted_start is True
+
+    reader.daily_bars_range_fn = lambda secs, s, e, _dl, *, stop=None: {
+        sec: HistoricalDailyBars(sec, e, e, _stamp(clock), ()) for sec in secs
+    }
+    with pytest.raises(Rejected) as invalid_range:
+        service.daily_bars_range_many((sec_a,), d1, d2, dl)
+    assert invalid_range.value.problem.code == "invalid"
+
+    reader.opening_auctions_fn = lambda secs, day, _dl, *, stop=None: {
+        sec: HistoricalOpeningAuction(sec, day, _stamp(clock), Decimal("10.10"), 5000, -100, Decimal("-1010.00"))
+        for sec in secs
+    }
+    auction_a = service.opening_auction(sec_a, d2, dl)
+    assert auction_a is not None and auction_a.stamp.source == "v9_src" and auction_a.matched_shares == 5000
+
+    entered = Event()
+    release = Event()
+    seen_intraday: list[tuple[Security, ...]] = []
+
+    def staged_intraday(
+        secs: tuple[Security, ...], day: date, _dl: datetime, *, stop: StopSignal | None = None
+    ) -> dict[Security, HistoricalIntraday | Problem]:
+        del stop
+        seen_intraday.append(secs)
+        if sec_a in secs:
+            entered.set()
+            assert release.wait(timeout=5)
+        extra = HistoricalIntraday(
+            sec_b,
+            d1,
+            _stamp(clock),
+            "ohlc",
+            Decimal("10.00"),
+            Decimal("10.10"),
+            (
+                HistoricalMinuteBar(
+                    datetime(2026, 11, 18, 9, 30, tzinfo=BEIJING),
+                    datetime(2026, 11, 18, 9, 31, tzinfo=BEIJING),
+                    Decimal("10.10"),
+                    Decimal("10.20"),
+                    Decimal("10.00"),
+                    Decimal("10.15"),
+                    Decimal(1000),
+                    Decimal(10150),
+                ),
+            ),
+        )
+        return {
+            sec: HistoricalIntraday(
+                sec,
+                day,
+                _stamp(clock),
+                "ohlc",
+                Decimal("10.15"),
+                Decimal("10.20"),
+                (),
+                extra_days=(extra,) if sec == sec_b else (),
+            )
+            for sec in secs
+        }
+
+    reader.intraday_bars_fn = staged_intraday
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f1 = pool.submit(service.intraday_bars_many, (sec_a, sec_b), d2, dl)
+        assert entered.wait(timeout=5)
+        f2 = pool.submit(service.intraday_bars_many, (sec_b, sec_c), d2, dl)
+        release.set()
+        r1 = f1.result(timeout=5)
+        r2 = f2.result(timeout=5)
+
+    assert sum(1 for batch in seen_intraday for sec in batch if sec == sec_b) == 1
+    entry_b1, entry_b2 = r1[sec_b], r2[sec_b]
+    assert isinstance(entry_b1, HistoricalIntraday) and isinstance(entry_b2, HistoricalIntraday)
+    assert entry_b1 is entry_b2
+    assert entry_b1.stamp.source == "v9_src"
+    assert len(entry_b1.extra_days) == 1 and entry_b1.extra_days[0].stamp.source == "v9_src"

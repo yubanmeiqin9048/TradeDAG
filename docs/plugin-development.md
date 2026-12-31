@@ -6,7 +6,7 @@
 | --- | --- | --- | --- | --- |
 | `terminal` | 终端接入 | `2` | 单选 | `tradedag_sdk.terminal` |
 | `sources` | 选股来源 | `3` | 多选 | `tradedag_sdk.sources` |
-| `market` | 行情来源 | `8` | 单选 | `tradedag_sdk.market` |
+| `market` | 行情来源 | `9` | 单选 | `tradedag_sdk.market` |
 | `advice` | 仓位建议 | `1` | 单选 | `tradedag_sdk.advice` |
 
 外部插件均作为标准 Python 包独立维护，工作台通过 `importlib.metadata.entry_points(group="tradedag.plugins")` 自动发现当前虚拟环境中已安装的插件包，不要求固定目录名，也不读写任何 `.git` 目录。本仓库不内置也不绑定任何外部接入实现；未安装任何插件时工作台仍可启动，对应能力显示为“未选择/不可用”。架构边界见 [ADR-0012](adr/0012-generic-plugin-framework.md)、[ADR-0032](adr/0032-plugin-hot-reload.md) 与 [ADR-0036](adr/0036-v3-modular-architecture.md)。
@@ -49,7 +49,7 @@ name = "示例插件"
 framework_version = 3
 
 [tool.tradedag.capabilities]
-market = 8
+market = 9
 ```
 
 字段约束（`[tool.tradedag]` 拒绝未定义的键）：
@@ -223,18 +223,22 @@ python -m pytest -q
 - `SourceStrategy` 包含 `point_in_time: bool = True` 属性，标记策略是否支持按 `trading_date` 与 `as_of` 还原历史当日候选；仅提供当前最新证券目录或板块成分的策略须显式声明 `point_in_time = False`。
 - `read()` 显式接收业务评估时点 `as_of`（带时区北京时间，与真实网络墙钟截止 `deadline` 解耦）；插件须依据 `as_of` 判断当日发布窗口、截止时刻 `cutoff` 与建议下次检查时刻 `next_check_at`。`SourceObservation.status` 明确区分 `"complete"`（允许合法空名单，并须通过 `available_at` 显式声明当日可见起始时刻）、`"pending"` 与 `"failed"`（含上游缺少该历史交易日数据的情形）。宿主在独立响应库 `source_history_cache.sqlite3` 中统一归档已确认的 `point_in_time=True` 完整响应，正式运行、试运行与回测共用同一 `as_of` 请求-响应通道。参见 [ADR-0006](adr/0006-shared-source-publications.md)、[ADR-0032](adr/0032-plugin-hot-reload.md) 与 [ADR-0035](adr/0035-historical-market-and-source-contracts.md)。
 
-### 行情来源能力（`market` v8）
+### 行情来源能力（`market` v9）
 
-- 能力标识：`MARKET_CAPABILITY_ID = "market"`，接口主版本：`8`（单选）。
-- 插件通过 `Plugin.capability("market")` 返回 `tradedag_sdk.market.MarketCapability` 子类实例，实现 6 个必需的纯批量原语方法：`quotes`、`facts`、`histories`、`intraday_bars`、`daily_bars_range`、`capital_changes`，以及可选的 `auction`、`dragon_board`、`limit_events`、`closing_limits`、`historical_trades`、`historical_day_facts`。
+- 能力标识：`MARKET_CAPABILITY_ID = "market"`，接口主版本：`9`（单选）。
+- 插件通过 `Plugin.capability("market")` 返回 `tradedag_sdk.market.MarketCapability` 子类实例，实现 6 个必需的纯批量原语方法：`quotes`、`facts`、`histories`、`intraday_bars`、`daily_bars_range`、`capital_changes`，以及可选的 `auction`、`dragon_board`、`limit_events`、`historical_trades`、`daily_money_flows`、`opening_auctions`。
 - 6 个必需原语均为纯批量接口，单个成员缺失、根数不足或单只读取失败以返回字典中的成员级 `Problem` 表达，公共超时、传输断连或非法区间等整体故障抛出 `Rejected`：
   - `quotes(securities, deadline, *, fields, stop=None)`：批量读取实时报价（`Quote`）；当 `fields` 包含 `"book"` 时同步读取五档盘口（保留独立 `book_stamp`，参考指数跳过盘口），否则不读取盘口。开盘价统一由 `open` 表达（不再提供 `auction_price`）；涨跌幅字段 `change_rate` 统一采用 `0..1` 比例口径（`last / previous_close - 1`，如 `Decimal("0.05")` 表示 `5%`）；支持按需请求 `"iopv"`（场内 ETF 实时参考净值，精确至 `0.0001` 元）、`"auction_amount"`（当日 09:25 开盘集合竞价成交额，单位元）、`"auction_unmatched_amount"`（当日 09:25 开盘集合竞价末点未匹配净额，单位元，买余为正、卖余为负，未匹配量为 0 时为 `Decimal(0)`，指数或缺价格时为 `None`）与 `"auction_unmatched_ratio"`（同一竞价末点未匹配净量与已匹配量之比，比例口径，`-0.03` 表示 `-3%`，已匹配量为零或指数不适用时为 `None`）。实时报价不再承载当日涨跌停价。
   - `facts(securities, deadline, *, fields, stop=None)`：统一批量读取辅助事实，支持 `name`、`ordinary_a_share`、`exchange_traded_etf`、`t_plus_zero`、`st`、`suspended`、`upper_limit`、`lower_limit`、`circulating_shares`、`total_shares`、`listing_date`、`industry`、`blocks`；仅 `"suspended"` 在 `fields` 中时查询停牌位，仅 `"st"` 在 `fields` 中时填充风险警示状态，仅 `"upper_limit"` 或 `"lower_limit"` 在 `fields` 中时读取当日涨跌停价（无涨跌幅限制或参考指数为 `None`，字段级软失败记录在 `SecurityFacts.problems` 中，宿主按交易日缓存且不缓存失败字段）；未知字段保持 `None`。
   - `histories(securities, spec, as_of, deadline, *, stop=None)`：按相同窗口与截止时刻批量读取升序实际 K 线，单只根数不足返回成员级 `Problem("history_short", ...)`。
-  - `intraday_bars(securities, trading_date, deadline, *, stop=None)`：批量读取单日升序 1 分钟历史分时或 K 线序列（`HistoricalIntraday`，区分 `ohlc` 与 `tick_series` 并在停牌日返回空序列）。
-  - `daily_bars_range(securities, start_date, end_date, deadline, *, stop=None)`：批量读取 `[start_date, end_date]` 区间不复权历史日线（`HistoricalDailyBars`）。
+  - `intraday_bars(securities, trading_date, deadline, *, stop=None)`：批量读取单日升序 1 分钟历史分时或 K 线序列（`HistoricalIntraday`，区分 `ohlc` 与 `tick_series` 并在停牌日返回空序列）；若同一上游分页顺带取回相邻完整历史交易日，可通过 `HistoricalIntraday.extra_days` 无损附带返回，供宿主剥离 `extra_days=()` 后拆日落库缓存。
+  - `daily_bars_range(securities, start_date, end_date, deadline, *, stop=None)`：批量读取 `[start_date, end_date]` 区间不复权历史日线（`HistoricalDailyBars`）；插件可无损返回宽于请求区间的实际覆盖 `[start_date, end_date]`（含同一分页顺带取回的相邻已收盘交易日），并在上游触及该证券最早可用历史时置 `exhausted_start=True`。
   - `capital_changes(securities, deadline, *, stop=None)`：批量读取除权除息与股本变动记录（`CapitalChanges`）。
-- 封板推算依据 `LimitBasis.ratio` 统一使用 `0..1` 比例口径的 `Decimal`（如 `Decimal("0.10")` 表示 `10%`）。可选的 `historical_trades` 返回单日历史分笔成交明细（`HistoricalTrades`，通过 `timestamp_precision` 区分秒级精确时间 `"second"` 与分钟桶起点加升序 `index` 的 `"minute"`，缺失或不支持时抛出标准 `Rejected(Problem("missing_input", ...))`）；可选的 `historical_day_facts` 批量返回历史逐日涨跌停边界、可选风险警示状态 `st`、每日股本、`09:25` 开盘竞价（含 `opening_auction_price`、`opening_auction_shares`、`opening_auction_unmatched_shares` 与可选 `opening_auction_unmatched_amount`（元））及已收盘日度主力净流入（`HistoricalDayFacts`，不支持时返回空字典）。历史缓存与 `as_of` 时点合成边界见 [ADR-0035](adr/0035-historical-market-and-source-contracts.md)。
+- 封板推算依据 `LimitBasis.ratio` 统一使用 `0..1` 比例口径的 `Decimal`（如 `Decimal("0.10")` 表示 `10%`）；收盘封板状态补算由宿主基于已缓存的历史日线、除权除息与辅助事实统一完成。可选原语包括：
+  - `historical_trades(security, trading_date, deadline, *, stop=None)`：返回单日历史分笔成交明细（`HistoricalTrades`，通过 `timestamp_precision` 区分秒级精确时间 `"second"` 与分钟桶起点加升序 `index` 的 `"minute"`，缺失或不支持时抛出标准 `Rejected(Problem("missing_input", ...))`）；
+  - `daily_money_flows(securities, start_date, end_date, deadline, *, stop=None)`：批量读取 `[start_date, end_date]` 区间按交易日升序排列的日度主力资金净流入序列（`HistoricalDailyMoneyFlows` 与 `HistoricalDailyMoneyFlow`，单位元，支持无损返回宽于请求区间的覆盖范围及 `exhausted_start` 标记，不支持时默认返回空字典）；
+  - `opening_auctions(securities, trading_date, deadline, *, stop=None)`：批量读取指定历史交易日 `09:25` 开盘集合竞价快照（`HistoricalOpeningAuction`，包含价格 `price`（元）、已匹配股数 `matched_shares`（股/份）、未匹配净股数 `unmatched_shares`（股/份）及带符号未匹配净额 `unmatched_amount`（元，买余为正、卖余为负），停牌、指数或不可用时保持 `None`，不支持时默认返回空字典）。
+  历史缓存与 `as_of` 时点合成边界见 [ADR-0035](adr/0035-historical-market-and-source-contracts.md)。
 - 覆盖沪深普通 A 股、场内 ETF 及参考指数；价格单位为 **元**（普通股票 `0.01` 元步长、场内 ETF `0.001` 元步长），数量单位为 **股**（场内 ETF 为 **份**），比例类字段（如 `Quote.change_rate`、`Quote.auction_unmatched_ratio`、`LimitBasis.ratio`）统一采用 `0..1` 比例口径，缺失字段用 `None` 或 `Problem` 表达，不补零。交易日历（`trading_day`、`held_days`）固定由宿主本地 `XshgCalendar` 提供。
 
 ### 仓位建议能力（`advice` v1）

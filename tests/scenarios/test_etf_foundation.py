@@ -189,8 +189,8 @@ def test_field_catalog_http_exports_etf_security_rules(tmp_path: Path) -> None:
         assert tuple(rules["sz_etf_prefixes"]) == EXPECTED_SZ_ETF_PREFIXES
 
 
-def test_market_v8_contract_models_and_cli_check(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert MARKET_API_VERSION == 8
+def test_market_v9_contract_models_and_cli_check(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert MARKET_API_VERSION == 9
 
     now = datetime(2026, 11, 20, 10, 0, tzinfo=BEIJING)
     stamp = Stamp("s1", now, now, date(2026, 11, 20), "test")
@@ -241,7 +241,7 @@ def test_market_v8_contract_models_and_cli_check(tmp_path: Path, capsys: pytest.
 
     demo_dir = Path(__file__).resolve().parents[2] / "examples" / "market_plugins" / "demo"
     assert cli_main(["check", str(demo_dir)]) == 0
-    assert "market:v8" in capsys.readouterr().out
+    assert "market:v9" in capsys.readouterr().out
 
     v3_dir = tmp_path / "old_market_v3"
     pkg_dir = v3_dir / "old_market_v3"

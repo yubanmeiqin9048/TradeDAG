@@ -57,8 +57,9 @@ from tradedag_sdk.market import (
     CapitalChanges,
     DragonBoard,
     HistoricalDailyBars,
-    HistoricalDayFacts,
+    HistoricalDailyMoneyFlows,
     HistoricalIntraday,
+    HistoricalOpeningAuction,
     HistoricalTrades,
     LimitEvents,
     MarketCapability,
@@ -655,21 +656,6 @@ class ManagedMarketReader(MarketCapability):
     ) -> LimitEvents:
         return self._run(stop, lambda signal: self._capability.limit_events(days, as_of, deadline, stop=signal))
 
-    def closing_limits(
-        self,
-        security: Security,
-        days: tuple[date, ...],
-        sessions: tuple[date, ...],
-        as_of: datetime,
-        deadline: datetime,
-        *,
-        stop: StopSignal | None = None,
-    ) -> LimitEvents | None:
-        return self._run(
-            stop,
-            lambda signal: self._capability.closing_limits(security, days, sessions, as_of, deadline, stop=signal),
-        )
-
     def quotes(
         self,
         securities: tuple[Security, ...],
@@ -762,17 +748,31 @@ class ManagedMarketReader(MarketCapability):
             lambda signal: self._capability.historical_trades(security, trading_date, deadline, stop=signal),
         )
 
-    def historical_day_facts(
+    def daily_money_flows(
+        self,
+        securities: tuple[Security, ...],
+        start_date: date,
+        end_date: date,
+        deadline: datetime,
+        *,
+        stop: StopSignal | None = None,
+    ) -> dict[Security, HistoricalDailyMoneyFlows | Problem]:
+        return self._run(
+            stop,
+            lambda signal: self._capability.daily_money_flows(securities, start_date, end_date, deadline, stop=signal),
+        )
+
+    def opening_auctions(
         self,
         securities: tuple[Security, ...],
         trading_date: date,
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> dict[Security, HistoricalDayFacts | Problem]:
+    ) -> dict[Security, HistoricalOpeningAuction | Problem]:
         return self._run(
             stop,
-            lambda signal: self._capability.historical_day_facts(securities, trading_date, deadline, stop=signal),
+            lambda signal: self._capability.opening_auctions(securities, trading_date, deadline, stop=signal),
         )
 
     def revoke(self) -> None:
@@ -796,7 +796,7 @@ class ManagedMarketReader(MarketCapability):
 
 def market_capability_spec() -> CapabilitySpec[ManagedMarketReader]:
     """
-    构造行情来源能力 v8 的标准注册定义；受管包装排空仅等待在途调用，不关闭插件实例。
+    构造行情来源能力 v9 的标准注册定义；受管包装排空仅等待在途调用，不关闭插件实例。
 
     :return: 单选行情能力类型定义。
     """

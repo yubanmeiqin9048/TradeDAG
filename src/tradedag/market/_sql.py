@@ -16,8 +16,10 @@ from tradedag_sdk.data import (
     DragonBoard,
     HistoricalDailyBar,
     HistoricalDailyBars,
-    HistoricalDayFacts,
+    HistoricalDailyMoneyFlow,
+    HistoricalDailyMoneyFlows,
     HistoricalIntraday,
+    HistoricalOpeningAuction,
     HistoricalTrades,
     LimitBasis,
     LimitEvent,
@@ -33,9 +35,10 @@ from tradedag.platform.db.tx_runtime import read_conn, write_conn
 from .models import MarketHistoryCacheStatus, MarketUpdate
 
 HISTORY_CACHE_DATABASE_NAME = "market_history_cache.sqlite3"
-_CACHE_SCHEMA_VERSION = 1
+_CACHE_SCHEMA_VERSION = 2
 _BUSY_TIMEOUT_MS = 5000
 _SECURITY_BATCH_SIZE = 400
+_MIN_HISTORY_DATE = date(1990, 12, 19)
 
 _CACHE_TABLES = (
     "intraday_bars",
@@ -43,10 +46,17 @@ _CACHE_TABLES = (
     "daily_bars_ranges",
     "capital_changes",
     "historical_trades",
-    "historical_day_facts",
+    "daily_money_flows",
+    "daily_money_flows_ranges",
+    "opening_auctions",
     "limit_events",
     "closing_limits",
     "dragon_boards",
+)
+
+_DROP_TABLES_ON_REBUILD = (
+    *_CACHE_TABLES,
+    "historical_day_facts",
 )
 
 _SCHEMA_DDL = (
@@ -114,7 +124,32 @@ _SCHEMA_DDL = (
     )
     """,
     """
-    CREATE TABLE IF NOT EXISTS historical_day_facts (
+    CREATE TABLE IF NOT EXISTS daily_money_flows (
+        plugin_id TEXT NOT NULL,
+        api_version INTEGER NOT NULL,
+        market TEXT NOT NULL,
+        code TEXT NOT NULL,
+        trading_date TEXT NOT NULL,
+        data TEXT NOT NULL,
+        stored_at TEXT NOT NULL,
+        PRIMARY KEY (plugin_id, api_version, market, code, trading_date)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS daily_money_flows_ranges (
+        plugin_id TEXT NOT NULL,
+        api_version INTEGER NOT NULL,
+        market TEXT NOT NULL,
+        code TEXT NOT NULL,
+        start_date TEXT NOT NULL,
+        end_date TEXT NOT NULL,
+        stamp_json TEXT NOT NULL,
+        stored_at TEXT NOT NULL,
+        PRIMARY KEY (plugin_id, api_version, market, code, start_date, end_date)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS opening_auctions (
         plugin_id TEXT NOT NULL,
         api_version INTEGER NOT NULL,
         market TEXT NOT NULL,
@@ -143,7 +178,8 @@ _SCHEMA_DDL = (
         market TEXT NOT NULL,
         code TEXT NOT NULL,
         trading_date TEXT NOT NULL,
-        data TEXT NOT NULL,
+        resolvable INTEGER NOT NULL,
+        data TEXT,
         stored_at TEXT NOT NULL,
         PRIMARY KEY (plugin_id, api_version, market, code, trading_date)
     )
@@ -207,7 +243,16 @@ def _identity(security: Security) -> Security:
 
 def _query_rows_by_securities(
     conn: sqlite3.Connection,
-    table: Literal["intraday_bars", "historical_day_facts", "capital_changes", "daily_bars_ranges", "daily_bars"],
+    table: Literal[
+        "intraday_bars",
+        "opening_auctions",
+        "capital_changes",
+        "daily_bars_ranges",
+        "daily_bars",
+        "daily_money_flows_ranges",
+        "daily_money_flows",
+        "closing_limits",
+    ],
     columns: str,
     plugin_id: str,
     api_version: int,
@@ -244,7 +289,7 @@ def _query_rows_by_securities(
 
 def _query_by_securities[T](
     conn: sqlite3.Connection,
-    table: Literal["intraday_bars", "historical_day_facts"],
+    table: Literal["intraday_bars", "opening_auctions"],
     plugin_id: str,
     api_version: int,
     securities: tuple[Security, ...],
@@ -263,12 +308,13 @@ def _query_by_securities[T](
     return {Security(market, code): load_json(model, payload) for market, code, payload in rows}
 
 
-def _covering_range_meta(
+def _covering_daily_range_meta(
     range_rows: list[tuple[str, str, str | None, int, str, str]],
     start_date: date,
     end_date: date,
-) -> tuple[str | None, str, bool] | None:
+) -> tuple[str | None, str, bool, bool] | None:
     covered_end: date | None = None
+    first_start: date | None = None
     covering_meta: list[tuple[str | None, int, str, str]] = []
     for row_start_s, row_end_s, sec_name, delisted, stamp_json, stored_at in range_rows:
         row_start = date.fromisoformat(row_start_s)
@@ -276,6 +322,7 @@ def _covering_range_meta(
         if covered_end is None:
             if row_start > start_date:
                 return None
+            first_start = row_start
             covered_end = row_end
             covering_meta.append((sec_name, delisted, stamp_json, stored_at))
         elif row_start <= covered_end + timedelta(days=1):
@@ -285,10 +332,49 @@ def _covering_range_meta(
             break
         if covered_end >= end_date:
             break
-    if covered_end is None or covered_end < end_date:
+    if covered_end is None or covered_end < end_date or first_start is None:
         return None
     latest_name, _, latest_stamp_json, _ = max(covering_meta, key=lambda item: item[3])
-    return latest_name, latest_stamp_json, any(bool(item[1]) for item in covering_meta)
+    if latest_name is None:
+        named = [item for item in covering_meta if item[0] is not None]
+        if named:
+            latest_name = max(named, key=lambda item: item[3])[0]
+    return (
+        latest_name,
+        latest_stamp_json,
+        any(bool(item[1]) for item in covering_meta),
+        first_start <= _MIN_HISTORY_DATE,
+    )
+
+
+def _covering_flow_range_meta(
+    range_rows: list[tuple[str, str, str, str]],
+    start_date: date,
+    end_date: date,
+) -> tuple[str, bool] | None:
+    covered_end: date | None = None
+    first_start: date | None = None
+    covering_meta: list[tuple[str, str]] = []
+    for row_start_s, row_end_s, stamp_json, stored_at in range_rows:
+        row_start = date.fromisoformat(row_start_s)
+        row_end = date.fromisoformat(row_end_s)
+        if covered_end is None:
+            if row_start > start_date:
+                return None
+            first_start = row_start
+            covered_end = row_end
+            covering_meta.append((stamp_json, stored_at))
+        elif row_start <= covered_end + timedelta(days=1):
+            covered_end = max(covered_end, row_end)
+            covering_meta.append((stamp_json, stored_at))
+        else:
+            break
+        if covered_end >= end_date:
+            break
+    if covered_end is None or covered_end < end_date or first_start is None:
+        return None
+    latest_stamp_json, _ = max(covering_meta, key=lambda item: item[1])
+    return latest_stamp_json, first_start <= _MIN_HISTORY_DATE
 
 
 @dataclass(frozen=True)
@@ -301,9 +387,14 @@ class StoredLimitDay:
 
 @dataclass(frozen=True)
 class StoredClosingLimit:
-    event: LimitEvent
-    basis: LimitBasis
-    stamp: Stamp
+    trading_date: date
+    event: LimitEvent | None = None
+    basis: LimitBasis | None = None
+    stamp: Stamp | None = None
+
+    @property
+    def resolvable(self) -> bool:
+        return self.event is not None and self.basis is not None and self.stamp is not None
 
 
 @dataclass(frozen=True)
@@ -334,7 +425,8 @@ class MarketHistoryCacheStore:
             conn.execute("BEGIN IMMEDIATE")
             (version,) = conn.execute("PRAGMA user_version").fetchone()
             if version != _CACHE_SCHEMA_VERSION:
-                conn.execute("DROP TABLE IF EXISTS historical_trades")
+                for table in _DROP_TABLES_ON_REBUILD:
+                    conn.execute(f"DROP TABLE IF EXISTS {table}")
                 conn.execute(f"PRAGMA user_version={_CACHE_SCHEMA_VERSION}")
             for statement in _SCHEMA_DDL:
                 conn.execute(statement)
@@ -436,9 +528,10 @@ class MarketHistoryCacheStore:
                     """,
                     params,
                 )
-                conn.commit()
-            except Exception:
-                conn.rollback()
+                conn.execute("COMMIT")
+            except BaseException:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
                 raise
 
     def get_daily_bars_range(
@@ -461,6 +554,7 @@ class MarketHistoryCacheStore:
                 stamp=found.stamp,
                 bars=found.bars,
                 delisted=found.delisted,
+                exhausted_start=found.exhausted_start,
             )
         return found
 
@@ -499,12 +593,12 @@ class MarketHistoryCacheStore:
                 grouped_ranges.setdefault(Security(market, code), []).append(
                     (r_start, r_end, sec_name, delisted, stamp_json, stored_at)
                 )
-            covered: dict[Security, tuple[str | None, str, bool]] = {}
+            covered: dict[Security, tuple[str | None, str, bool, bool]] = {}
             for sec in unique:
                 sec_rows = grouped_ranges.get(sec)
                 if not sec_rows:
                     continue
-                meta = _covering_range_meta(sec_rows, start_date, end_date)
+                meta = _covering_daily_range_meta(sec_rows, start_date, end_date)
                 if meta is not None:
                     covered[sec] = meta
             if not covered:
@@ -524,7 +618,7 @@ class MarketHistoryCacheStore:
         for market, code, payload in bar_rows:
             grouped_bars[Security(market, code)].append(load_json(HistoricalDailyBar, payload))
         result: dict[Security, HistoricalDailyBars] = {}
-        for sec, (latest_name, latest_stamp_json, delisted_flag) in covered.items():
+        for sec, (latest_name, latest_stamp_json, delisted_flag, exhausted_flag) in covered.items():
             result[sec] = HistoricalDailyBars(
                 security=Security(sec.market, sec.code, latest_name),
                 start_date=start_date,
@@ -532,6 +626,7 @@ class MarketHistoryCacheStore:
                 stamp=load_json(Stamp, latest_stamp_json),
                 bars=tuple(grouped_bars[sec]),
                 delisted=delisted_flag,
+                exhausted_start=exhausted_flag,
             )
         return result
 
@@ -549,9 +644,14 @@ class MarketHistoryCacheStore:
             return
         stored_at = _now_iso()
         bar_params: list[tuple[object, ...]] = []
-        range_params: list[tuple[object, ...]] = []
+        valid_items: list[tuple[HistoricalDailyBars, date, date, str]] = []
         for value in items:
+            eff_start = min(value.start_date, _MIN_HISTORY_DATE) if value.exhausted_start else value.start_date
+            eff_end = value.end_date
+            if eff_start > eff_end:
+                continue
             stamp_json = canonical_json(value.stamp)
+            valid_items.append((value, eff_start, eff_end, stamp_json))
             bar_params.extend(
                 (
                     plugin_id,
@@ -564,20 +664,8 @@ class MarketHistoryCacheStore:
                 )
                 for bar in value.bars
             )
-            range_params.append(
-                (
-                    plugin_id,
-                    api_version,
-                    value.security.market,
-                    value.security.code,
-                    value.start_date.isoformat(),
-                    value.end_date.isoformat(),
-                    value.security.name,
-                    int(value.delisted),
-                    stamp_json,
-                    stored_at,
-                )
-            )
+        if not valid_items:
+            return
         with self._lock:
             conn = self._require_conn()
             conn.execute("BEGIN IMMEDIATE")
@@ -592,21 +680,338 @@ class MarketHistoryCacheStore:
                         """,
                         bar_params,
                     )
+                for value, eff_start, eff_end, stamp_json in valid_items:
+                    lower_bound = (eff_start - timedelta(days=1)).isoformat()
+                    upper_bound = (eff_end + timedelta(days=1)).isoformat()
+                    existing = conn.execute(
+                        """
+                        SELECT start_date, end_date, security_name, delisted, stored_at
+                        FROM daily_bars_ranges
+                        WHERE plugin_id=? AND api_version=? AND market=? AND code=?
+                          AND start_date <= ? AND end_date >= ?
+                        """,
+                        (
+                            plugin_id,
+                            api_version,
+                            value.security.market,
+                            value.security.code,
+                            upper_bound,
+                            lower_bound,
+                        ),
+                    ).fetchall()
+                    merged_start = eff_start
+                    merged_end = eff_end
+                    merged_delisted = bool(value.delisted)
+                    merged_name = value.security.name
+                    if existing:
+                        merged_start = min(eff_start, *(date.fromisoformat(row[0]) for row in existing))
+                        merged_end = max(eff_end, *(date.fromisoformat(row[1]) for row in existing))
+                        merged_delisted = merged_delisted or any(bool(row[3]) for row in existing)
+                        if merged_name is None:
+                            named = [row for row in existing if row[2] is not None]
+                            if named:
+                                merged_name = max(named, key=lambda row: row[4])[2]
+                        conn.execute(
+                            """
+                            DELETE FROM daily_bars_ranges
+                            WHERE plugin_id=? AND api_version=? AND market=? AND code=?
+                              AND start_date <= ? AND end_date >= ?
+                            """,
+                            (
+                                plugin_id,
+                                api_version,
+                                value.security.market,
+                                value.security.code,
+                                upper_bound,
+                                lower_bound,
+                            ),
+                        )
+                    conn.execute(
+                        """
+                        INSERT INTO daily_bars_ranges (
+                            plugin_id, api_version, market, code, start_date, end_date,
+                            security_name, delisted, stamp_json, stored_at
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            plugin_id,
+                            api_version,
+                            value.security.market,
+                            value.security.code,
+                            merged_start.isoformat(),
+                            merged_end.isoformat(),
+                            merged_name,
+                            int(merged_delisted),
+                            stamp_json,
+                            stored_at,
+                        ),
+                    )
+                conn.execute("COMMIT")
+            except BaseException:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                raise
+
+    def get_daily_money_flows_range(
+        self,
+        plugin_id: str,
+        api_version: int,
+        security: Security,
+        start_date: date,
+        end_date: date,
+    ) -> HistoricalDailyMoneyFlows | None:
+        ident = _identity(security)
+        return self.get_daily_money_flows_range_many(plugin_id, api_version, (ident,), start_date, end_date).get(ident)
+
+    def get_daily_money_flows_range_many(
+        self,
+        plugin_id: str,
+        api_version: int,
+        securities: tuple[Security, ...],
+        start_date: date,
+        end_date: date,
+    ) -> dict[Security, HistoricalDailyMoneyFlows]:
+        if start_date > end_date:
+            return {}
+        unique = tuple(dict.fromkeys(_identity(sec) for sec in securities))
+        if not unique:
+            return {}
+        start_iso = start_date.isoformat()
+        end_iso = end_date.isoformat()
+        with self._lock:
+            conn = self._require_conn()
+            range_rows = _query_rows_by_securities(
+                conn,
+                "daily_money_flows_ranges",
+                "market, code, start_date, end_date, stamp_json, stored_at",
+                plugin_id,
+                api_version,
+                unique,
+                extra_where="start_date <= ? AND end_date >= ?",
+                extra_params=(end_iso, start_iso),
+                order_by="market ASC, code ASC, start_date ASC, end_date DESC",
+            )
+            if not range_rows:
+                return {}
+            grouped_ranges: dict[Security, list[tuple[str, str, str, str]]] = {}
+            for market, code, r_start, r_end, stamp_json, stored_at in range_rows:
+                grouped_ranges.setdefault(Security(market, code), []).append((r_start, r_end, stamp_json, stored_at))
+            covered: dict[Security, tuple[str, bool]] = {}
+            for sec in unique:
+                sec_rows = grouped_ranges.get(sec)
+                if not sec_rows:
+                    continue
+                meta = _covering_flow_range_meta(sec_rows, start_date, end_date)
+                if meta is not None:
+                    covered[sec] = meta
+            if not covered:
+                return {}
+            flow_rows = _query_rows_by_securities(
+                conn,
+                "daily_money_flows",
+                "market, code, data",
+                plugin_id,
+                api_version,
+                tuple(covered),
+                extra_where="trading_date >= ? AND trading_date <= ?",
+                extra_params=(start_iso, end_iso),
+                order_by="market ASC, code ASC, trading_date ASC",
+            )
+        grouped_flows: dict[Security, list[HistoricalDailyMoneyFlow]] = {sec: [] for sec in covered}
+        for market, code, payload in flow_rows:
+            grouped_flows[Security(market, code)].append(load_json(HistoricalDailyMoneyFlow, payload))
+        result: dict[Security, HistoricalDailyMoneyFlows] = {}
+        for sec, (latest_stamp_json, exhausted_flag) in covered.items():
+            result[sec] = HistoricalDailyMoneyFlows(
+                security=sec,
+                start_date=start_date,
+                end_date=end_date,
+                stamp=load_json(Stamp, latest_stamp_json),
+                flows=tuple(grouped_flows[sec]),
+                exhausted_start=exhausted_flag,
+            )
+        return result
+
+    def put_daily_money_flows_range(self, plugin_id: str, api_version: int, value: HistoricalDailyMoneyFlows) -> None:
+        self.put_daily_money_flows_range_many(plugin_id, api_version, (value,))
+
+    def put_daily_money_flows_range_many(
+        self,
+        plugin_id: str,
+        api_version: int,
+        values: Iterable[HistoricalDailyMoneyFlows],
+    ) -> None:
+        items = tuple(values)
+        if not items:
+            return
+        stored_at = _now_iso()
+        flow_params: list[tuple[object, ...]] = []
+        valid_items: list[tuple[HistoricalDailyMoneyFlows, date, date, str]] = []
+        for value in items:
+            eff_start = min(value.start_date, _MIN_HISTORY_DATE) if value.exhausted_start else value.start_date
+            eff_end = value.end_date
+            if eff_start > eff_end:
+                continue
+            stamp_json = canonical_json(value.stamp)
+            valid_items.append((value, eff_start, eff_end, stamp_json))
+            flow_params.extend(
+                (
+                    plugin_id,
+                    api_version,
+                    value.security.market,
+                    value.security.code,
+                    flow.trading_date.isoformat(),
+                    canonical_json(flow),
+                    stored_at,
+                )
+                for flow in value.flows
+            )
+        if not valid_items:
+            return
+        with self._lock:
+            conn = self._require_conn()
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                if flow_params:
+                    conn.executemany(
+                        """
+                        INSERT INTO daily_money_flows (
+                            plugin_id, api_version, market, code, trading_date, data, stored_at
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(plugin_id, api_version, market, code, trading_date)
+                        DO UPDATE SET data=excluded.data, stored_at=excluded.stored_at
+                        """,
+                        flow_params,
+                    )
+                for value, eff_start, eff_end, stamp_json in valid_items:
+                    lower_bound = (eff_start - timedelta(days=1)).isoformat()
+                    upper_bound = (eff_end + timedelta(days=1)).isoformat()
+                    existing = conn.execute(
+                        """
+                        SELECT start_date, end_date
+                        FROM daily_money_flows_ranges
+                        WHERE plugin_id=? AND api_version=? AND market=? AND code=?
+                          AND start_date <= ? AND end_date >= ?
+                        """,
+                        (
+                            plugin_id,
+                            api_version,
+                            value.security.market,
+                            value.security.code,
+                            upper_bound,
+                            lower_bound,
+                        ),
+                    ).fetchall()
+                    merged_start = eff_start
+                    merged_end = eff_end
+                    if existing:
+                        merged_start = min(eff_start, *(date.fromisoformat(row[0]) for row in existing))
+                        merged_end = max(eff_end, *(date.fromisoformat(row[1]) for row in existing))
+                        conn.execute(
+                            """
+                            DELETE FROM daily_money_flows_ranges
+                            WHERE plugin_id=? AND api_version=? AND market=? AND code=?
+                              AND start_date <= ? AND end_date >= ?
+                            """,
+                            (
+                                plugin_id,
+                                api_version,
+                                value.security.market,
+                                value.security.code,
+                                upper_bound,
+                                lower_bound,
+                            ),
+                        )
+                    conn.execute(
+                        """
+                        INSERT INTO daily_money_flows_ranges (
+                            plugin_id, api_version, market, code, start_date, end_date, stamp_json, stored_at
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            plugin_id,
+                            api_version,
+                            value.security.market,
+                            value.security.code,
+                            merged_start.isoformat(),
+                            merged_end.isoformat(),
+                            stamp_json,
+                            stored_at,
+                        ),
+                    )
+                conn.execute("COMMIT")
+            except BaseException:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                raise
+
+    def get_opening_auction(
+        self,
+        plugin_id: str,
+        api_version: int,
+        security: Security,
+        trading_date: date,
+    ) -> HistoricalOpeningAuction | None:
+        ident = _identity(security)
+        return self.get_opening_auctions_many(plugin_id, api_version, (ident,), trading_date).get(ident)
+
+    def get_opening_auctions_many(
+        self,
+        plugin_id: str,
+        api_version: int,
+        securities: tuple[Security, ...],
+        trading_date: date,
+    ) -> dict[Security, HistoricalOpeningAuction]:
+        unique = tuple(dict.fromkeys(_identity(sec) for sec in securities))
+        if not unique:
+            return {}
+        with self._lock:
+            return _query_by_securities(
+                self._require_conn(),
+                "opening_auctions",
+                plugin_id,
+                api_version,
+                unique,
+                trading_date,
+                HistoricalOpeningAuction,
+            )
+
+    def put_opening_auctions_many(
+        self,
+        plugin_id: str,
+        api_version: int,
+        values: Iterable[HistoricalOpeningAuction],
+    ) -> None:
+        stored_at = _now_iso()
+        params = [
+            (
+                plugin_id,
+                api_version,
+                item.security.market,
+                item.security.code,
+                item.trading_date.isoformat(),
+                canonical_json(item),
+                stored_at,
+            )
+            for item in values
+        ]
+        if not params:
+            return
+        with self._lock:
+            conn = self._require_conn()
+            conn.execute("BEGIN IMMEDIATE")
+            try:
                 conn.executemany(
                     """
-                    INSERT INTO daily_bars_ranges (
-                        plugin_id, api_version, market, code, start_date, end_date,
-                        security_name, delisted, stamp_json, stored_at
-                    )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(plugin_id, api_version, market, code, start_date, end_date)
-                    DO UPDATE SET
-                        security_name=excluded.security_name,
-                        delisted=excluded.delisted,
-                        stamp_json=excluded.stamp_json,
-                        stored_at=excluded.stored_at
+                    INSERT INTO opening_auctions (plugin_id, api_version, market, code, trading_date, data, stored_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(plugin_id, api_version, market, code, trading_date)
+                    DO UPDATE SET data=excluded.data, stored_at=excluded.stored_at
                     """,
-                    range_params,
+                    params,
                 )
                 conn.execute("COMMIT")
             except BaseException:
@@ -745,69 +1150,6 @@ class MarketHistoryCacheStore:
                 ),
             )
 
-    def get_historical_day_facts(
-        self,
-        plugin_id: str,
-        api_version: int,
-        securities: tuple[Security, ...],
-        trading_date: date,
-    ) -> dict[Security, HistoricalDayFacts]:
-        unique = tuple(dict.fromkeys(_identity(sec) for sec in securities))
-        if not unique:
-            return {}
-        with self._lock:
-            return _query_by_securities(
-                self._require_conn(),
-                "historical_day_facts",
-                plugin_id,
-                api_version,
-                unique,
-                trading_date,
-                HistoricalDayFacts,
-            )
-
-    def put_historical_day_facts(
-        self,
-        plugin_id: str,
-        api_version: int,
-        values: Iterable[HistoricalDayFacts],
-    ) -> None:
-        stored_at = _now_iso()
-        params = [
-            (
-                plugin_id,
-                api_version,
-                item.security.market,
-                item.security.code,
-                item.trading_date.isoformat(),
-                canonical_json(item),
-                stored_at,
-            )
-            for item in values
-        ]
-        if not params:
-            return
-        with self._lock:
-            conn = self._require_conn()
-            conn.execute("BEGIN IMMEDIATE")
-            try:
-                conn.executemany(
-                    """
-                    INSERT INTO historical_day_facts (
-                        plugin_id, api_version, market, code, trading_date, data, stored_at
-                    )
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(plugin_id, api_version, market, code, trading_date)
-                    DO UPDATE SET data=excluded.data, stored_at=excluded.stored_at
-                    """,
-                    params,
-                )
-                conn.execute("COMMIT")
-            except BaseException:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK")
-                raise
-
     def get_limit_days(
         self,
         plugin_id: str,
@@ -861,27 +1203,43 @@ class MarketHistoryCacheStore:
         security: Security,
         days: tuple[date, ...],
     ) -> dict[date, StoredClosingLimit]:
+        ident = _identity(security)
+        batch = self.get_closing_limits_many(plugin_id, api_version, (ident,), days)
+        return {day: value for (sec, day), value in batch.items() if sec == ident}
+
+    def get_closing_limits_many(
+        self,
+        plugin_id: str,
+        api_version: int,
+        securities: tuple[Security, ...],
+        days: tuple[date, ...],
+    ) -> dict[tuple[Security, date], StoredClosingLimit]:
+        unique_secs = tuple(dict.fromkeys(_identity(sec) for sec in securities))
         unique_days = tuple(dict.fromkeys(days))
-        if not unique_days:
+        if not unique_secs or not unique_days:
             return {}
         placeholders = ",".join("?" for _ in unique_days)
+        day_params = tuple(day.isoformat() for day in unique_days)
         with self._lock:
-            conn = self._require_conn()
-            rows = conn.execute(
-                f"""
-                SELECT trading_date, data FROM closing_limits
-                WHERE plugin_id=? AND api_version=? AND market=? AND code=?
-                  AND trading_date IN ({placeholders})
-                """,
-                (
-                    plugin_id,
-                    api_version,
-                    security.market,
-                    security.code,
-                    *(day.isoformat() for day in unique_days),
-                ),
-            ).fetchall()
-        return {date.fromisoformat(day_s): load_json(StoredClosingLimit, payload) for day_s, payload in rows}
+            rows = _query_rows_by_securities(
+                self._require_conn(),
+                "closing_limits",
+                "market, code, trading_date, resolvable, data",
+                plugin_id,
+                api_version,
+                unique_secs,
+                extra_where=f"trading_date IN ({placeholders})",
+                extra_params=day_params,
+            )
+        result: dict[tuple[Security, date], StoredClosingLimit] = {}
+        for market, code, day_s, resolvable, payload in rows:
+            sec = Security(market, code)
+            day = date.fromisoformat(day_s)
+            if resolvable and payload is not None:
+                result[(sec, day)] = load_json(StoredClosingLimit, payload)
+            else:
+                result[(sec, day)] = StoredClosingLimit(trading_date=day)
+        return result
 
     def put_closing_limit(
         self,
@@ -890,27 +1248,62 @@ class MarketHistoryCacheStore:
         security: Security,
         value: StoredClosingLimit,
     ) -> None:
-        payload = canonical_json(value)
+        self.put_closing_limits_many(plugin_id, api_version, ((security, value),))
+
+    def put_closing_limits_many(
+        self,
+        plugin_id: str,
+        api_version: int,
+        items: Iterable[tuple[Security, StoredClosingLimit]],
+    ) -> None:
         stored_at = _now_iso()
+        params = [
+            (
+                plugin_id,
+                api_version,
+                sec.market,
+                sec.code,
+                value.trading_date.isoformat(),
+                int(value.resolvable),
+                canonical_json(value) if value.resolvable else None,
+                stored_at,
+            )
+            for sec, value in items
+        ]
+        if not params:
+            return
         with self._lock:
             conn = self._require_conn()
-            conn.execute(
-                """
-                INSERT INTO closing_limits (plugin_id, api_version, market, code, trading_date, data, stored_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(plugin_id, api_version, market, code, trading_date)
-                DO UPDATE SET data=excluded.data, stored_at=excluded.stored_at
-                """,
-                (
-                    plugin_id,
-                    api_version,
-                    security.market,
-                    security.code,
-                    value.event.trading_date.isoformat(),
-                    payload,
-                    stored_at,
-                ),
-            )
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                conn.executemany(
+                    """
+                    INSERT INTO closing_limits (
+                        plugin_id, api_version, market, code, trading_date, resolvable, data, stored_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(plugin_id, api_version, market, code, trading_date)
+                    DO UPDATE SET
+                        resolvable=CASE
+                            WHEN closing_limits.resolvable = 1 AND excluded.resolvable = 0 THEN 1
+                            ELSE excluded.resolvable
+                        END,
+                        data=CASE
+                            WHEN closing_limits.resolvable = 1 AND excluded.resolvable = 0 THEN closing_limits.data
+                            ELSE excluded.data
+                        END,
+                        stored_at=CASE
+                            WHEN closing_limits.resolvable = 1 AND excluded.resolvable = 0 THEN closing_limits.stored_at
+                            ELSE excluded.stored_at
+                        END
+                    """,
+                    params,
+                )
+                conn.execute("COMMIT")
+            except BaseException:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                raise
 
     def get_dragon_boards(
         self,
@@ -968,7 +1361,9 @@ class MarketHistoryCacheStore:
                     UNION SELECT market, code FROM daily_bars_ranges
                     UNION SELECT market, code FROM capital_changes
                     UNION SELECT market, code FROM historical_trades
-                    UNION SELECT market, code FROM historical_day_facts
+                    UNION SELECT market, code FROM daily_money_flows
+                    UNION SELECT market, code FROM daily_money_flows_ranges
+                    UNION SELECT market, code FROM opening_auctions
                     UNION SELECT market, code FROM closing_limits
                 )
                 """
@@ -979,7 +1374,8 @@ class MarketHistoryCacheStore:
                     SELECT trading_date FROM intraday_bars
                     UNION SELECT trading_date FROM daily_bars
                     UNION SELECT trading_date FROM historical_trades
-                    UNION SELECT trading_date FROM historical_day_facts
+                    UNION SELECT trading_date FROM daily_money_flows
+                    UNION SELECT trading_date FROM opening_auctions
                     UNION SELECT trading_date FROM limit_events
                     UNION SELECT trading_date FROM closing_limits
                     UNION SELECT trading_date FROM dragon_boards

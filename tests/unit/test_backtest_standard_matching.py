@@ -15,8 +15,8 @@ from tradedag_sdk.data import (
     DragonBoard,
     HistoricalDailyBar,
     HistoricalDailyBars,
-    HistoricalDayFacts,
     HistoricalIntraday,
+    HistoricalOpeningAuction,
     History,
     InputSpec,
     LimitEvents,
@@ -50,7 +50,7 @@ class _MatchingMarketCap(MarketCapability):
         self.clock = clock
         self.intraday_by_key: dict[tuple[Security, date], HistoricalIntraday] = {}
         self.daily_by_sec: dict[Security, list[HistoricalDailyBar]] = {}
-        self.day_facts_by_key: dict[tuple[Security, date], HistoricalDayFacts] = {}
+        self.opening_auctions_by_key: dict[tuple[Security, date], HistoricalOpeningAuction] = {}
         self.actions_by_sec: dict[Security, tuple[CorporateAction, ...]] = {}
         self.static_by_sec: dict[Security, SecurityFacts] = {}
 
@@ -193,6 +193,28 @@ class _MatchingMarketCap(MarketCapability):
             cursor = max(start_date, end_date - timedelta(days=260))
             while cursor <= end_date:
                 if cursor.weekday() < 5:
+                    configured = self.intraday_by_key.get((ident, cursor))
+                    if configured is not None:
+                        if configured.bars:
+                            open_px = configured.open_price or configured.bars[0].open
+                            high_px = max(bar.high for bar in configured.bars)
+                            low_px = min(bar.low for bar in configured.bars)
+                            close_px = configured.bars[-1].close
+                            vol = sum((bar.volume_shares or Decimal(0) for bar in configured.bars), Decimal(0))
+                            amt = sum((bar.amount or Decimal(0) for bar in configured.bars), Decimal(0))
+                            generated.append(
+                                HistoricalDailyBar(
+                                    trading_date=cursor,
+                                    open=open_px,
+                                    high=max(high_px, open_px),
+                                    low=min(low_px, open_px),
+                                    close=close_px,
+                                    volume_shares=vol,
+                                    amount=amt,
+                                )
+                            )
+                        cursor += timedelta(days=1)
+                        continue
                     generated.append(
                         HistoricalDailyBar(
                             trading_date=cursor,
@@ -222,23 +244,21 @@ class _MatchingMarketCap(MarketCapability):
             out[ident] = CapitalChanges(ident, self._stamp(), self.actions_by_sec.get(ident, ()))
         return out
 
-    def historical_day_facts(
+    def opening_auctions(
         self,
         securities: tuple[Security, ...],
         trading_date: date,
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> dict[Security, HistoricalDayFacts | Problem]:
+    ) -> dict[Security, HistoricalOpeningAuction | Problem]:
         del deadline, stop
-        out: dict[Security, HistoricalDayFacts | Problem] = {}
+        out: dict[Security, HistoricalOpeningAuction | Problem] = {}
         for sec in securities:
             ident = self._ident(sec)
-            entry = self.day_facts_by_key.get((ident, trading_date))
+            entry = self.opening_auctions_by_key.get((ident, trading_date))
             if entry is not None:
                 out[ident] = entry
-            elif is_ordinary_stock(ident):
-                out[ident] = HistoricalDayFacts(ident, trading_date, self._stamp(), st=False)
         return out
 
     def dragon_board(
@@ -669,6 +689,13 @@ def test_tick_series_envelope_zero_volume_and_one_word_limit_seal_protection(
                     Decimal("9.95"),
                     Decimal(10000),
                 ),
+                time(15, 0): (
+                    Decimal("10.00"),
+                    Decimal("10.00"),
+                    Decimal("10.00"),
+                    Decimal("10.00"),
+                    Decimal(10000),
+                ),
             },
         ),
     )
@@ -705,6 +732,13 @@ def test_tick_series_envelope_zero_volume_and_one_word_limit_seal_protection(
                     Decimal("9.92"),
                     Decimal(8000),
                 ),
+                time(15, 0): (
+                    Decimal("10.00"),
+                    Decimal("10.00"),
+                    Decimal("10.00"),
+                    Decimal("10.00"),
+                    Decimal(10000),
+                ),
             },
         ),
     )
@@ -740,14 +774,6 @@ def test_tick_series_envelope_zero_volume_and_one_word_limit_seal_protection(
             overrides=d2_sh_overrides,
         ),
     )
-    bench.market_cap.day_facts_by_key[(sec_sh, D2)] = HistoricalDayFacts(
-        security=sec_sh,
-        trading_date=D2,
-        stamp=bench.market_cap._stamp(D2),
-        upper_limit=Decimal("11.00"),
-        lower_limit=Decimal("9.00"),
-    )
-
     bench.market_cap.intraday_by_key[(sec_sz, D2)] = HistoricalIntraday(
         security=sec_sz,
         trading_date=D2,
@@ -761,14 +787,6 @@ def test_tick_series_envelope_zero_volume_and_one_word_limit_seal_protection(
             default_volume=Decimal(10000),
         ),
     )
-    bench.market_cap.day_facts_by_key[(sec_sz, D2)] = HistoricalDayFacts(
-        security=sec_sz,
-        trading_date=D2,
-        stamp=bench.market_cap._stamp(D2),
-        upper_limit=Decimal("11.00"),
-        lower_limit=Decimal("9.00"),
-    )
-
     bench.market_cap.intraday_by_key[(sec_sh, D3)] = HistoricalIntraday(
         security=sec_sh,
         trading_date=D3,
@@ -1061,6 +1079,7 @@ def test_tick_series_envelope_zero_volume_and_one_word_limit_seal_protection(
                 "graph": graph,
                 "start_date": "2024-06-03",
                 "end_date": "2024-06-05",
+                "approximations": {"book_pricing": True, "static_facts": True, "non_pit_sources": False},
             },
         )
         assert resp.status_code == 200, resp.text
@@ -1116,14 +1135,12 @@ def test_open_and_close_auctions_no_cancel_window_deferral_immediate_cancel_and_
     sec_sh = Security("SH", "600519")
     sec_sz = Security("SZ", "000001")
 
-    bench.market_cap.day_facts_by_key[(sec_sh, D1)] = HistoricalDayFacts(
+    bench.market_cap.opening_auctions_by_key[(sec_sh, D1)] = HistoricalOpeningAuction(
         security=sec_sh,
         trading_date=D1,
         stamp=bench.market_cap._stamp(D1),
-        upper_limit=Decimal("11.00"),
-        lower_limit=Decimal("9.00"),
-        opening_auction_price=Decimal("10.10"),
-        opening_auction_shares=1200,
+        price=Decimal("10.10"),
+        matched_shares=1200,
     )
     bench.market_cap.intraday_by_key[(sec_sh, D1)] = HistoricalIntraday(
         security=sec_sh,
@@ -1178,15 +1195,13 @@ def test_open_and_close_auctions_no_cancel_window_deferral_immediate_cancel_and_
         ),
     )
 
-    bench.market_cap.day_facts_by_key[(sec_sh, D2)] = HistoricalDayFacts(
+    bench.market_cap.opening_auctions_by_key[(sec_sh, D2)] = HistoricalOpeningAuction(
         security=sec_sh,
         trading_date=D2,
         stamp=bench.market_cap._stamp(D2),
-        upper_limit=Decimal("11.39"),
-        lower_limit=Decimal("9.32"),
-        opening_auction_price=Decimal("11.39"),
-        opening_auction_shares=8000,
-        opening_auction_unmatched_shares=25000,
+        price=Decimal("11.39"),
+        matched_shares=8000,
+        unmatched_shares=25000,
     )
     bench.market_cap.intraday_by_key[(sec_sh, D2)] = HistoricalIntraday(
         security=sec_sh,
@@ -1887,6 +1902,7 @@ def test_open_and_close_auctions_no_cancel_window_deferral_immediate_cancel_and_
                 "graph": d2_seal_graph,
                 "start_date": "2024-06-03",
                 "end_date": "2024-06-04",
+                "approximations": {"book_pricing": True, "static_facts": True, "non_pit_sources": False},
             },
         )
         assert seal_resp.status_code == 200, seal_resp.text
@@ -2007,13 +2023,6 @@ def test_slippage_ticks_and_bps_stock_vs_etf_volume_cap_lot_rules_and_cumulative
             },
         ),
     )
-    bench.market_cap.day_facts_by_key[(sec_etf, D1)] = HistoricalDayFacts(
-        security=sec_etf,
-        trading_date=D1,
-        stamp=bench.market_cap._stamp(D1),
-        upper_limit=Decimal("3.795"),
-        lower_limit=Decimal("3.105"),
-    )
     bench.market_cap.intraday_by_key[(sec_etf, D2)] = HistoricalIntraday(
         security=sec_etf,
         trading_date=D2,
@@ -2036,14 +2045,6 @@ def test_slippage_ticks_and_bps_stock_vs_etf_volume_cap_lot_rules_and_cumulative
             },
         ),
     )
-    bench.market_cap.day_facts_by_key[(sec_etf, D2)] = HistoricalDayFacts(
-        security=sec_etf,
-        trading_date=D2,
-        stamp=bench.market_cap._stamp(D2),
-        upper_limit=Decimal("3.797"),
-        lower_limit=Decimal("3.107"),
-    )
-
     bench.market_cap.intraday_by_key[(sec_star, D1)] = HistoricalIntraday(
         security=sec_star,
         trading_date=D1,
@@ -2402,6 +2403,7 @@ def test_slippage_ticks_and_bps_stock_vs_etf_volume_cap_lot_rules_and_cumulative
                     "slippage_value": "5",
                     "volume_participation_cap": "0.25",
                 },
+                "approximations": {"book_pricing": True, "static_facts": True, "non_pit_sources": False},
             },
         )
         assert bps_resp.status_code == 200, bps_resp.text
@@ -2491,6 +2493,7 @@ def test_slippage_ticks_and_bps_stock_vs_etf_volume_cap_lot_rules_and_cumulative
                     "slippage_value": "2",
                     "volume_participation_cap": None,
                 },
+                "approximations": {"book_pricing": True, "static_facts": True, "non_pit_sources": False},
             },
         )
         assert ticks_uncapped_resp.status_code == 200, ticks_uncapped_resp.text
@@ -2554,14 +2557,6 @@ def test_same_unit_liquidity_sharing_and_odd_lot_sell_cent_rounding(
             },
         ),
     )
-    bench.market_cap.day_facts_by_key[(sec_etf, D1)] = HistoricalDayFacts(
-        security=sec_etf,
-        trading_date=D1,
-        stamp=bench.market_cap._stamp(D1),
-        upper_limit=Decimal("3.796"),
-        lower_limit=Decimal("3.106"),
-    )
-
     with bench.open() as http:
         u1 = http.post(
             "units",

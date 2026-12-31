@@ -15,8 +15,8 @@ from tradedag_sdk.data import (
     DragonBoard,
     HistoricalDailyBar,
     HistoricalDailyBars,
-    HistoricalDayFacts,
     HistoricalIntraday,
+    HistoricalOpeningAuction,
     HistoricalTrades,
     HistoricalTradeTick,
     History,
@@ -51,7 +51,7 @@ class _FineMarketCap(MarketCapability):
         self.intraday_by_key: dict[tuple[Security, date], HistoricalIntraday | Problem] = {}
         self.trades_by_key: dict[tuple[Security, date], HistoricalTrades | Problem] = {}
         self.daily_by_sec: dict[Security, list[HistoricalDailyBar]] = {}
-        self.day_facts_by_key: dict[tuple[Security, date], HistoricalDayFacts] = {}
+        self.opening_auctions_by_key: dict[tuple[Security, date], HistoricalOpeningAuction] = {}
         self.actions_by_sec: dict[Security, tuple[CorporateAction, ...]] = {}
         self.static_by_sec: dict[Security, SecurityFacts] = {}
         self.historical_trades_calls: list[tuple[Security, date]] = []
@@ -216,6 +216,31 @@ class _FineMarketCap(MarketCapability):
             cursor = max(start_date, end_date - timedelta(days=260))
             while cursor <= end_date:
                 if cursor.weekday() < 5:
+                    configured = self.intraday_by_key.get((ident, cursor))
+                    if isinstance(configured, Problem):
+                        cursor += timedelta(days=1)
+                        continue
+                    if isinstance(configured, HistoricalIntraday):
+                        if configured.bars:
+                            open_px = configured.open_price or configured.bars[0].open
+                            high_px = max(bar.high for bar in configured.bars)
+                            low_px = min(bar.low for bar in configured.bars)
+                            close_px = configured.bars[-1].close
+                            vol = sum((bar.volume_shares or Decimal(0) for bar in configured.bars), Decimal(0))
+                            amt = sum((bar.amount or Decimal(0) for bar in configured.bars), Decimal(0))
+                            generated.append(
+                                HistoricalDailyBar(
+                                    trading_date=cursor,
+                                    open=open_px,
+                                    high=max(high_px, open_px),
+                                    low=min(low_px, open_px),
+                                    close=close_px,
+                                    volume_shares=vol,
+                                    amount=amt,
+                                )
+                            )
+                        cursor += timedelta(days=1)
+                        continue
                     generated.append(
                         HistoricalDailyBar(
                             trading_date=cursor,
@@ -245,23 +270,21 @@ class _FineMarketCap(MarketCapability):
             out[ident] = CapitalChanges(ident, self._stamp(), self.actions_by_sec.get(ident, ()))
         return out
 
-    def historical_day_facts(
+    def opening_auctions(
         self,
         securities: tuple[Security, ...],
         trading_date: date,
         deadline: datetime,
         *,
         stop: StopSignal | None = None,
-    ) -> dict[Security, HistoricalDayFacts | Problem]:
+    ) -> dict[Security, HistoricalOpeningAuction | Problem]:
         del deadline, stop
-        out: dict[Security, HistoricalDayFacts | Problem] = {}
+        out: dict[Security, HistoricalOpeningAuction | Problem] = {}
         for sec in securities:
             ident = self._ident(sec)
-            entry = self.day_facts_by_key.get((ident, trading_date))
+            entry = self.opening_auctions_by_key.get((ident, trading_date))
             if entry is not None:
                 out[ident] = entry
-            elif is_ordinary_stock(ident):
-                out[ident] = HistoricalDayFacts(ident, trading_date, self._stamp(), st=False)
         return out
 
     def dragon_board(
@@ -731,16 +754,6 @@ def test_fine_matching_limit_up_and_limit_down_seal_protection_vs_board_open_fil
     sec_sz = Security("SZ", "000001")
     sec_reseal = Security("SH", "601318")
 
-    for day in (D1, D2, D3):
-        for sec in (sec_sh, sec_sz, sec_reseal):
-            bench.market_cap.day_facts_by_key[(sec, day)] = HistoricalDayFacts(
-                security=sec,
-                trading_date=day,
-                stamp=bench.market_cap._stamp(day),
-                upper_limit=Decimal("11.00"),
-                lower_limit=Decimal("9.00"),
-            )
-
     def _sealed_up_trades(sec: Security, day: date) -> HistoricalTrades:
         return HistoricalTrades(
             security=sec,
@@ -1195,6 +1208,7 @@ def test_fine_matching_limit_up_and_limit_down_seal_protection_vs_board_open_fil
                 "start_date": D1.isoformat(),
                 "end_date": D3.isoformat(),
                 "matching": {"matching_mode": "fine"},
+                "approximations": {"book_pricing": True, "static_facts": True, "non_pit_sources": False},
             },
         )
         assert resp.status_code == 200, resp.text
@@ -1335,6 +1349,7 @@ def test_fine_matching_limit_up_and_limit_down_seal_protection_vs_board_open_fil
                 "start_date": D2.isoformat(),
                 "end_date": D2.isoformat(),
                 "matching": {"matching_mode": "fine"},
+                "approximations": {"book_pricing": True, "static_facts": True, "non_pit_sources": False},
             },
         )
         assert cancel_resp.status_code == 200, cancel_resp.text
@@ -1351,13 +1366,6 @@ def test_fine_matching_multi_tick_partial_fills_unit_liquidity_custom_slippage_a
     sec_etf = Security("SH", "510300")
     sec_sh = Security("SH", "600519")
 
-    bench.market_cap.day_facts_by_key[(sec_etf, D1)] = HistoricalDayFacts(
-        security=sec_etf,
-        trading_date=D1,
-        stamp=bench.market_cap._stamp(D1),
-        upper_limit=Decimal("3.800"),
-        lower_limit=Decimal("3.100"),
-    )
     bench.market_cap.intraday_by_key[(sec_etf, D1)] = HistoricalIntraday(
         security=sec_etf,
         trading_date=D1,
@@ -1400,13 +1408,6 @@ def test_fine_matching_multi_tick_partial_fills_unit_liquidity_custom_slippage_a
         ),
     )
 
-    bench.market_cap.day_facts_by_key[(sec_sh, D1)] = HistoricalDayFacts(
-        security=sec_sh,
-        trading_date=D1,
-        stamp=bench.market_cap._stamp(D1),
-        upper_limit=Decimal("11.00"),
-        lower_limit=Decimal("9.00"),
-    )
     bench.market_cap.trades_by_key[(sec_sh, D1)] = HistoricalTrades(
         security=sec_sh,
         trading_date=D1,
@@ -2842,14 +2843,6 @@ def test_fine_matching_minute_precision_interpolation_no_peek_and_tail_ticks(
     sec_sh = Security("SH", "600519")
     sec_sz = Security("SZ", "000001")
     sec_star = Security("SH", "688001")
-
-    bench.market_cap.day_facts_by_key[(sec_sh, D1)] = HistoricalDayFacts(
-        security=sec_sh,
-        trading_date=D1,
-        stamp=bench.market_cap._stamp(D1),
-        upper_limit=Decimal("11.00"),
-        lower_limit=Decimal("9.00"),
-    )
 
     sh_ticks: list[HistoricalTradeTick] = [
         HistoricalTradeTick(

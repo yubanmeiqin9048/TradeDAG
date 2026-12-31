@@ -27,6 +27,7 @@ from tradedag.kernel.types import deadline_after
 from tradedag.market.models import MarketData
 from tradedag.trading.ledger.state import LedgerState
 from tradedag.trading.models import (
+    BOOK_PRICING_MODES,
     Batch,
     DryRunPreviewSkip,
     FeeRule,
@@ -75,6 +76,18 @@ _SIDE_LABEL: dict[Side, str] = {
     "sell": "卖出",
 }
 _TOTAL_ASSET_SIZING_MODES = frozenset({"total_assets_pct", "target_weight_pct", "equal_weight_batch"})
+_PLANNER_FACT_FIELDS = (
+    "name",
+    "ordinary_a_share",
+    "exchange_traded_etf",
+    "t_plus_zero",
+    "st",
+    "suspended",
+    "upper_limit",
+    "lower_limit",
+)
+_PLANNER_QUOTE_FIELDS = ("last", "open", "previous_close")
+_PLANNER_VALUATION_QUOTE_FIELDS = ("last", "previous_close")
 
 
 class _LedgerStateAdapter:
@@ -298,6 +311,50 @@ class Planner:
             raise Rejected(Problem("blocked", "未确认当前为交易日"))
         return self.market.quote(security, deadline), self.market.facts(security, deadline)
 
+    def _fetch_quotes_for_deadline(
+        self,
+        securities: tuple[Security, ...],
+        deadline: datetime,
+        *,
+        fields: tuple[str, ...],
+    ) -> dict[Security, Quote | Problem]:
+        if not securities:
+            return {}
+        try:
+            fetched = self.market.quote_many(securities, deadline, fields=fields)
+        except Rejected as exc:
+            if len(securities) == 1:
+                return {securities[0]: exc.problem}
+            out: dict[Security, Quote | Problem] = {}
+            for sec in securities:
+                try:
+                    out[sec] = self.market.quote(sec, deadline)
+                except Rejected as item_exc:
+                    out[sec] = item_exc.problem
+            return out
+        return {sec: fetched.get(sec, Problem("missing_input", "缺少行情依据", subject=sec)) for sec in securities}
+
+    def _fetch_facts_for_deadline(
+        self,
+        securities: tuple[Security, ...],
+        deadline: datetime,
+    ) -> dict[Security, SecurityFacts | Problem]:
+        if not securities:
+            return {}
+        try:
+            fetched = self.market.facts_many(securities, deadline, fields=_PLANNER_FACT_FIELDS)
+        except Rejected as exc:
+            if len(securities) == 1:
+                return {securities[0]: exc.problem}
+            out: dict[Security, SecurityFacts | Problem] = {}
+            for sec in securities:
+                try:
+                    out[sec] = self.market.facts(sec, deadline)
+                except Rejected as item_exc:
+                    out[sec] = item_exc.problem
+            return out
+        return {sec: fetched.get(sec, Problem("missing_input", "缺少证券状态依据", subject=sec)) for sec in securities}
+
     def _prepare_market_inputs(
         self,
         batch: Batch,
@@ -309,11 +366,14 @@ class Planner:
         dict[Security, Quote],
     ]:
         deadlines: dict[Security, datetime] = {}
+        book_pricing_secs: set[Security] = set()
         asset_needed_uids: set[str] = set()
         for intent in batch.intents:
             if intent.deadline > now:
                 sec = intent.position.security
                 deadlines[sec] = max(deadlines.get(sec, intent.deadline), intent.deadline)
+                if not self._discrete_backtest and intent.rule.pricing.mode in BOOK_PRICING_MODES:
+                    book_pricing_secs.add(sec)
                 if intent.sizing.mode in _TOTAL_ASSET_SIZING_MODES or (
                     (intent.sizing.min_delta is not None or intent.min_delta_value is not None)
                     and intent.sizing.min_delta_unit == "weight_pct"
@@ -336,21 +396,62 @@ class Planner:
                     for pos in self._ledger_view.positions(tx, valuation_uids):
                         if pos.position.security not in deadlines:
                             extra_valuation_secs[pos.position.security] = max_deadline
+
         inputs: dict[Security, tuple[Quote, SecurityFacts] | Problem] = {}
-        for sec, end in deadlines.items():
-            try:
-                inputs[sec] = self._market_inputs(sec, end)
-            except Rejected as exc:
-                inputs[sec] = exc.problem
+        if deadlines:
+            if self.market.trading_day(self.clock.now().astimezone(BEIJING).date()) != "open":
+                closed_problem = Problem("blocked", "未确认当前为交易日")
+                for sec in deadlines:
+                    inputs[sec] = closed_problem
+            else:
+                by_deadline: dict[datetime, list[Security]] = defaultdict(list)
+                for sec, end in deadlines.items():
+                    by_deadline[end].append(sec)
+                for end, secs in by_deadline.items():
+                    quotes_by_sec: dict[Security, Quote | Problem] = {}
+                    batch_quote_secs = tuple(sec for sec in secs if sec not in book_pricing_secs)
+                    if batch_quote_secs:
+                        quotes_by_sec.update(
+                            self._fetch_quotes_for_deadline(batch_quote_secs, end, fields=_PLANNER_QUOTE_FIELDS)
+                        )
+                    for sec in secs:
+                        if sec in book_pricing_secs:
+                            try:
+                                quotes_by_sec[sec] = self.market.quote(sec, end)
+                            except Rejected as exc:
+                                quotes_by_sec[sec] = exc.problem
+                    ok_secs = tuple(sec for sec in secs if isinstance(quotes_by_sec.get(sec), Quote))
+                    facts_by_sec = self._fetch_facts_for_deadline(ok_secs, end) if ok_secs else {}
+                    for sec in secs:
+                        q_entry = quotes_by_sec.get(sec)
+                        if not isinstance(q_entry, Quote):
+                            inputs[sec] = (
+                                q_entry
+                                if isinstance(q_entry, Problem)
+                                else Problem("missing_input", "缺少行情依据", subject=sec)
+                            )
+                            continue
+                        f_entry = facts_by_sec.get(sec)
+                        if not isinstance(f_entry, SecurityFacts):
+                            inputs[sec] = (
+                                f_entry
+                                if isinstance(f_entry, Problem)
+                                else Problem("missing_input", "缺少证券状态依据", subject=sec)
+                            )
+                            continue
+                        inputs[sec] = (q_entry, f_entry)
+
         valuation_quotes: dict[Security, Quote] = {}
         for sec, data in inputs.items():
             if isinstance(data, tuple):
                 valuation_quotes[sec] = data[0]
-        for sec, end in extra_valuation_secs.items():
-            try:
-                valuation_quotes[sec] = self.market.quote(sec, end)
-            except Rejected:
-                continue
+        if extra_valuation_secs:
+            extra_by_deadline: dict[datetime, list[Security]] = defaultdict(list)
+            for sec, end in extra_valuation_secs.items():
+                extra_by_deadline[end].append(sec)
+            for end, secs in extra_by_deadline.items():
+                fetched = self._fetch_quotes_for_deadline(tuple(secs), end, fields=_PLANNER_VALUATION_QUOTE_FIELDS)
+                valuation_quotes.update({sec: entry for sec, entry in fetched.items() if isinstance(entry, Quote)})
         named_intents = []
         for intent in batch.intents:
             data = inputs.get(intent.position.security)
