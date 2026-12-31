@@ -73,7 +73,6 @@ class _MatchingMarketCap(MarketCapability):
         out: dict[Security, Quote | Problem] = {}
         for sec in securities:
             ident = self._ident(sec)
-            tick = Decimal("0.001") if is_etf_security(ident) else Decimal("0.01")
             px = Decimal("3.450") if is_etf_security(ident) else Decimal("10.00")
             out[ident] = Quote(
                 security=ident,
@@ -82,8 +81,6 @@ class _MatchingMarketCap(MarketCapability):
                 open=px,
                 previous_close=px,
                 change_pct=Decimal(0),
-                upper_limit=px + Decimal(100) * tick,
-                lower_limit=px - Decimal(100) * tick,
                 bids=(),
                 asks=(),
                 book_stamp=None,
@@ -112,6 +109,8 @@ class _MatchingMarketCap(MarketCapability):
                 continue
             etf = is_etf_security(ident)
             ordinary = is_ordinary_stock(ident)
+            tick = Decimal("0.001") if etf else Decimal("0.01")
+            px = Decimal("3.450") if etf else Decimal("10.00")
             out[ident] = SecurityFacts(
                 security=Security(ident.market, ident.code, sec.name or f"测试{ident.code}"),
                 stamp=self._stamp(),
@@ -126,6 +125,8 @@ class _MatchingMarketCap(MarketCapability):
                 exchange_traded_etf=etf,
                 t_plus_zero=False,
                 blocks=frozenset({"沪深300"}),
+                upper_limit=(px * Decimal("1.1")).quantize(tick),
+                lower_limit=(px * Decimal("0.9")).quantize(tick),
             )
         return out
 

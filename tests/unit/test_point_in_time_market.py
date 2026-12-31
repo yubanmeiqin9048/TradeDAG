@@ -542,9 +542,10 @@ def test_cross_sectional_quote_pre_auction_auction_intraday_and_no_lookahead(
     try:
         dl = datetime.combine(D3, time(9, 21), BEIJING)
         q_pre = pit.quote(STOCK_SH, dl)
+        f_pre = pit.facts(STOCK_SH, dl)
         assert q_pre.previous_close == Decimal("10.00")
-        assert q_pre.upper_limit == Decimal("11.00")
-        assert q_pre.lower_limit == Decimal("9.00")
+        assert f_pre.upper_limit == Decimal("11.00")
+        assert f_pre.lower_limit == Decimal("9.00")
         assert (
             q_pre.open is None
             and q_pre.high is None
@@ -726,6 +727,16 @@ def test_historical_price_limits_rules_for_boards_ipo_st_and_etf(
     cap.static_facts[Security("SZ", "300750")] = SecurityFacts(
         STOCK_CHINEXT, cap._stamp(), True, False, False, finance_stamp=cap._stamp(), listing_date=date(2018, 6, 11)
     )
+    cap.static_facts[Security("SH", "588000")] = SecurityFacts(
+        ETF_STAR,
+        cap._stamp(),
+        False,
+        False,
+        False,
+        exchange_traded_etf=True,
+        upper_limit=Decimal("1.200"),
+        lower_limit=Decimal("0.800"),
+    )
     cap.live_quotes[Security("SH", "588000")] = Quote(
         security=ETF_STAR,
         stamp=cap._stamp(),
@@ -733,8 +744,6 @@ def test_historical_price_limits_rules_for_boards_ipo_st_and_etf(
         open=Decimal("1.000"),
         previous_close=Decimal("1.000"),
         change_pct=Decimal(0),
-        upper_limit=Decimal("1.200"),
-        lower_limit=Decimal("0.800"),
         bids=(),
         asks=(),
         book_stamp=None,
@@ -754,27 +763,27 @@ def test_historical_price_limits_rules_for_boards_ipo_st_and_etf(
         usage=usage_off,
     )
     try:
-        q_cn_pre = pit_off.quote(STOCK_CHINEXT, datetime.combine(pre_reform, time(10, 1), BEIJING))
-        assert (q_cn_pre.upper_limit, q_cn_pre.lower_limit) == (Decimal("11.00"), Decimal("9.00"))
+        f_cn_pre = pit_off.facts(STOCK_CHINEXT, datetime.combine(pre_reform, time(10, 1), BEIJING))
+        assert (f_cn_pre.upper_limit, f_cn_pre.lower_limit) == (Decimal("11.00"), Decimal("9.00"))
 
         pit_off.set_as_of(datetime.combine(post_reform, time(10, 0), BEIJING))
-        q_cn_post = pit_off.quote(STOCK_CHINEXT, datetime.combine(post_reform, time(10, 1), BEIJING))
-        assert (q_cn_post.upper_limit, q_cn_post.lower_limit) == (Decimal("12.00"), Decimal("8.00"))
+        f_cn_post = pit_off.facts(STOCK_CHINEXT, datetime.combine(post_reform, time(10, 1), BEIJING))
+        assert (f_cn_post.upper_limit, f_cn_post.lower_limit) == (Decimal("12.00"), Decimal("8.00"))
 
         pit_off.set_as_of(datetime.combine(star_ipo_day1, time(10, 0), BEIJING))
-        q_star_1 = pit_off.quote(STOCK_STAR, datetime.combine(star_ipo_day1, time(10, 1), BEIJING))
-        assert (q_star_1.upper_limit, q_star_1.lower_limit) == (None, None)
+        f_star_1 = pit_off.facts(STOCK_STAR, datetime.combine(star_ipo_day1, time(10, 1), BEIJING))
+        assert (f_star_1.upper_limit, f_star_1.lower_limit) == (None, None)
 
         pit_off.set_as_of(datetime.combine(star_ipo_day6, time(10, 0), BEIJING))
-        q_star_6 = pit_off.quote(STOCK_STAR, datetime.combine(star_ipo_day6, time(10, 1), BEIJING))
-        assert (q_star_6.upper_limit, q_star_6.lower_limit) == (Decimal("12.00"), Decimal("8.00"))
+        f_star_6 = pit_off.facts(STOCK_STAR, datetime.combine(star_ipo_day6, time(10, 1), BEIJING))
+        assert (f_star_6.upper_limit, f_star_6.lower_limit) == (Decimal("12.00"), Decimal("8.00"))
 
         pit_off.set_as_of(datetime.combine(D3, time(10, 0), BEIJING))
         deadline = datetime.combine(D3, time(10, 1), BEIJING)
         st_facts = pit_off.facts(STOCK_ST, deadline)
         assert st_facts.st is None
         unknown = pit_off.quote(STOCK_ST, deadline)
-        assert (unknown.upper_limit, unknown.lower_limit) == (None, None)
+        assert (st_facts.upper_limit, st_facts.lower_limit) == (None, None)
         assert (
             price_at(
                 STOCK_ST,
@@ -805,11 +814,11 @@ def test_historical_price_limits_rules_for_boards_ipo_st_and_etf(
                 pit_off.as_of,
                 allow_optional_limits=False,
             )
-        q_etf_facts = pit_off.quote(ETF_SH, datetime.combine(D3, time(10, 1), BEIJING))
-        assert (q_etf_facts.upper_limit, q_etf_facts.lower_limit) == (Decimal("2.200"), Decimal("1.800"))
+        f_etf_facts = pit_off.facts(ETF_SH, datetime.combine(D3, time(10, 1), BEIJING))
+        assert (f_etf_facts.upper_limit, f_etf_facts.lower_limit) == (Decimal("2.200"), Decimal("1.800"))
 
-        q_etf_none = pit_off.quote(ETF_STAR, datetime.combine(D3, time(10, 1), BEIJING))
-        assert (q_etf_none.upper_limit, q_etf_none.lower_limit) == (None, None)
+        f_etf_none = pit_off.facts(ETF_STAR, datetime.combine(D3, time(10, 1), BEIJING))
+        assert (f_etf_none.upper_limit, f_etf_none.lower_limit) == (None, None)
         assert not usage_off.static_facts_used
     finally:
         svc1.close()
@@ -824,17 +833,17 @@ def test_historical_price_limits_rules_for_boards_ipo_st_and_etf(
         usage=usage_on,
     )
     try:
-        q_st_pre = pit_on.quote(STOCK_ST, datetime.combine(st_pre_reform, time(10, 1), BEIJING))
-        assert (q_st_pre.upper_limit, q_st_pre.lower_limit) == (Decimal("10.50"), Decimal("9.50"))
+        f_st_pre = pit_on.facts(STOCK_ST, datetime.combine(st_pre_reform, time(10, 1), BEIJING))
+        assert (f_st_pre.upper_limit, f_st_pre.lower_limit) == (Decimal("10.50"), Decimal("9.50"))
         assert usage_on.static_facts_used
 
         pit_on.set_as_of(datetime.combine(st_post_reform, time(10, 0), BEIJING))
-        q_st_post = pit_on.quote(STOCK_ST, datetime.combine(st_post_reform, time(10, 1), BEIJING))
-        assert (q_st_post.upper_limit, q_st_post.lower_limit) == (Decimal("11.00"), Decimal("9.00"))
+        f_st_post = pit_on.facts(STOCK_ST, datetime.combine(st_post_reform, time(10, 1), BEIJING))
+        assert (f_st_post.upper_limit, f_st_post.lower_limit) == (Decimal("11.00"), Decimal("9.00"))
 
         pit_on.set_as_of(datetime.combine(D3, time(10, 0), BEIJING))
-        q_etf_approx = pit_on.quote(ETF_STAR, datetime.combine(D3, time(10, 1), BEIJING))
-        assert (q_etf_approx.upper_limit, q_etf_approx.lower_limit) == (Decimal("2.400"), Decimal("1.600"))
+        f_etf_approx = pit_on.facts(ETF_STAR, datetime.combine(D3, time(10, 1), BEIJING))
+        assert (f_etf_approx.upper_limit, f_etf_approx.lower_limit) == (Decimal("2.400"), Decimal("1.600"))
     finally:
         svc2.close()
         store2.close()
@@ -892,8 +901,9 @@ def test_ex_right_previous_close_overrides_unadjusted_1m_prev_close_and_zero_auc
     )
     try:
         q_auc = pit.quote(STOCK_SH, datetime.combine(D3, time(9, 27), BEIJING))
+        f_auc = pit.facts(STOCK_SH, datetime.combine(D3, time(9, 27), BEIJING))
         assert q_auc.previous_close == Decimal("10.00")
-        assert (q_auc.upper_limit, q_auc.lower_limit) == (Decimal("11.00"), Decimal("9.00"))
+        assert (f_auc.upper_limit, f_auc.lower_limit) == (Decimal("11.00"), Decimal("9.00"))
         assert q_auc.open is None and q_auc.last is None and q_auc.auction_price is None
 
         pit.set_as_of(datetime.combine(D3, time(9, 31), BEIJING))
@@ -901,8 +911,8 @@ def test_ex_right_previous_close_overrides_unadjusted_1m_prev_close_and_zero_auc
         assert q_931.open == Decimal("10.30")
         assert q_931.last == Decimal("10.32")
 
-        q_etf = pit.quote(etf_no_live, datetime.combine(D3, time(9, 32), BEIJING))
-        assert (q_etf.upper_limit, q_etf.lower_limit) == (Decimal("2.200"), Decimal("1.800"))
+        f_etf = pit.facts(etf_no_live, datetime.combine(D3, time(9, 32), BEIJING))
+        assert (f_etf.upper_limit, f_etf.lower_limit) == (Decimal("2.200"), Decimal("1.800"))
     finally:
         svc.close()
         store.close()
@@ -2014,7 +2024,10 @@ def test_pre_open_quote_and_suspended_facts_skip_redundant_intraday_calls(
     try:
         intraday_calls.clear()
         pit_daily.cache.daily_bars_range(cached_day_sec, D3, D3, real_clock.now() + timedelta(minutes=1))
-        assert pit_daily.facts(cached_day_sec, t_pre + timedelta(minutes=1)).suspended is False
+        susp_facts = pit_daily.facts_many((cached_day_sec,), t_pre + timedelta(minutes=1), fields=("suspended",))[
+            cached_day_sec
+        ]
+        assert isinstance(susp_facts, SecurityFacts) and susp_facts.suspended is False
         assert intraday_calls == []
     finally:
         svc_daily.close()
@@ -2097,7 +2110,7 @@ def test_shared_static_facts_cache_reuses_across_instances_and_clears(
         pit2.facts_many((STOCK_SH,), dl, fields=("name", "listing_date", "industry", "blocks"))
         f_sz2 = pit2.facts(Security("SZ", "000001"), dl, financial=False)
         assert f_sz2.st is False
-        assert facts_calls[2:] == [((ident_sz,), ("name",))]
+        assert facts_calls[2:] == [((ident_sz,), ("name", "listing_date"))]
 
         cache2.clear()
         pit3 = PointInTimeMarketData(cache2, as_of=t, approximations=HistoricalApproximations(static_facts=True))

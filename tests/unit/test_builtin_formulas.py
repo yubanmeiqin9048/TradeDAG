@@ -59,9 +59,7 @@ def prepared(key: str, output: str | None):
     definition = CATALOG[key]
     snapshot, inputs = fixture(definition, output, 100, volume=40000)
     history = replace(inputs.history, bars=tuple(replace(b, high=D(12)) for b in inputs.history.bars))
-    quote = Quote(
-        SECURITY, STAMP, D(12), D(10), D(10), D(20), D(11), D(9), (), (), None, D(15), D(200000), D(2400000), None, ()
-    )
+    quote = Quote(SECURITY, STAMP, D(12), D(10), D(10), D(20), (), (), None, D(15), D(200000), D(2400000), None, ())
     quote = replace(quote, auction_price=D(10), auction_amount=D(100000), main_net_inflow=D(5000), flow_stamp=STAMP)
     facts = SecurityFacts(
         replace(SECURITY, name="普通股"),
@@ -74,6 +72,8 @@ def prepared(key: str, output: str | None):
         STAMP,
         industry="云服务",
         blocks=frozenset({"云服务", "人工智能"}),
+        upper_limit=D(11),
+        lower_limit=D(9),
     )
     if key == "dragon-board":
         dates = tuple(NOW.date() - timedelta(days=offset) for offset in reversed(range(10)))
@@ -395,8 +395,6 @@ def test_position_return_workflow_thresholds_include_equality(value, expected):
             D(10),
             D(10),
             D(20),
-            D(11),
-            D(9),
             (),
             (),
             None,
@@ -628,17 +626,20 @@ def test_ma_signal_only_fires_on_cross_and_volume_needs_nonzero_average():
 
 
 @pytest.mark.parametrize(
-    "key,output,field",
+    "key,output,owner,field",
     [
-        ("vwap-deviation", "均价", "volume_shares"),
-        ("high-drawdown", "日内回撤", "high"),
-        ("limit-status", "距涨停", "upper_limit"),
+        ("vwap-deviation", "均价", "current", "volume_shares"),
+        ("high-drawdown", "日内回撤", "current", "high"),
+        ("limit-status", "距涨停", "facts", "upper_limit"),
     ],
 )
-def test_missing_current_fields_are_not_zero(key, output, field):
+def test_missing_current_fields_are_not_zero(key, output, owner, field):
     snapshot, inputs = prepared(key, output)
     with pytest.raises(Rejected, match="缺失"):
-        evaluate(snapshot, replace(inputs, current=replace(inputs.current, **{field: None})))
+        if owner == "facts":
+            evaluate(snapshot, replace(inputs, facts=replace(inputs.facts, **{field: None})))
+        else:
+            evaluate(snapshot, replace(inputs, current=replace(inputs.current, **{field: None})))
 
 
 def test_zero_volume_flat_prices_and_signal_boundaries():
@@ -810,12 +811,8 @@ def test_selected_output_only_requires_its_own_dependencies():
     assert (
         deps.event_days == 0
         and deps.minimum_bars == 0
-        and set(deps.current_fields)
-        == {
-            "last",
-            "previous_close",
-            "upper_limit",
-        }
+        and set(deps.current_fields) == {"last", "previous_close"}
+        and set(deps.fact_fields) == {"upper_limit"}
     )
     snapshot, _ = prepared("limit-status", "封单额")
     deps = dependencies(select(snapshot.definition, snapshot.use))

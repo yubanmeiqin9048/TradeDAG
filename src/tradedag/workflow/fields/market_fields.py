@@ -225,6 +225,15 @@ def _eval_fact_field(
                 problem=replace(prob, node_id=ctx.node_id, subject=member.subject, field=ff),
             )
             continue
+        field_problem = next((p for p in raw.problems if p.field == ff), None)
+        if field_problem is not None:
+            if field_problem.code not in MEMBER_EVAL_ERROR_CODES:
+                raise Rejected(replace(field_problem, node_id=ctx.node_id, subject=member.subject))
+            out[member.subject] = FieldResult(
+                updated,
+                problem=replace(field_problem, node_id=ctx.node_id, subject=member.subject),
+            )
+            continue
         ctx.add_member_evidence(member.subject, raw.stamp)
         if raw.finance_stamp is not None:
             ctx.add_member_evidence(member.subject, raw.finance_stamp)
@@ -250,6 +259,21 @@ def _eval_fact_field(
                 value=float((raw.finance_stamp.trading_date - raw.listing_date).days),
                 data_backed=True,
             )
+        elif ff in ("upper_limit", "lower_limit"):
+            limit_val = getattr(raw, ff)
+            if limit_val is None or not math.isfinite(limit_val) or limit_val <= 0:
+                out[member.subject] = FieldResult(
+                    updated,
+                    problem=Problem(
+                        "missing_input",
+                        f"行情字段 {spec.label} 缺失",
+                        node_id=ctx.node_id,
+                        subject=member.subject,
+                        field=ff,
+                    ),
+                )
+                continue
+            out[member.subject] = FieldResult(updated, value=float(limit_val), data_backed=True)
         else:
             shares = getattr(raw, ff)
             if shares is None or not math.isfinite(shares) or shares <= 0:
@@ -468,10 +492,10 @@ MARKET_FIELD_SPECS: tuple[FieldSpec, ...] = (
         "涨停价",
         True,
         "当日涨停价（元，指数不适用）",
-        quote_field="upper_limit",
+        fact_field="upper_limit",
         keywords=("涨停",),
-        prefetch=FieldPrefetchSpec(quote_fields=("upper_limit",)),
-        evaluate=_eval_quote_field,
+        prefetch=FieldPrefetchSpec(fact_fields=("upper_limit",)),
+        evaluate=_eval_fact_field,
     ),
     FieldSpec(
         "market",
@@ -482,10 +506,10 @@ MARKET_FIELD_SPECS: tuple[FieldSpec, ...] = (
         "跌停价",
         True,
         "当日跌停价（元，指数不适用）",
-        quote_field="lower_limit",
+        fact_field="lower_limit",
         keywords=("跌停",),
-        prefetch=FieldPrefetchSpec(quote_fields=("lower_limit",)),
-        evaluate=_eval_quote_field,
+        prefetch=FieldPrefetchSpec(fact_fields=("lower_limit",)),
+        evaluate=_eval_fact_field,
     ),
     FieldSpec(
         "market",

@@ -109,8 +109,6 @@ class OfflineMarketCapability(MarketCapability):
                 open=Decimal(10),
                 previous_close=Decimal(10),
                 change_pct=(last / Decimal(10) - 1) * 100,
-                upper_limit=Decimal(11),
-                lower_limit=Decimal(9),
                 bids=(),
                 asks=(),
                 book_stamp=book,
@@ -135,6 +133,7 @@ class OfflineMarketCapability(MarketCapability):
         financial = bool(set(fields) & {"circulating_shares", "total_shares"})
         want_st = "st" in fields
         want_suspended = "suspended" in fields
+        want_limits = bool(set(fields) & {"upper_limit", "lower_limit"})
         out: dict[Security, SecurityFacts | Problem] = {}
         for security in securities:
             self.calls.append(("facts", (security, fields)))
@@ -153,6 +152,8 @@ class OfflineMarketCapability(MarketCapability):
                 finance_stamp=self._stamp() if financial and stock else None,
                 exchange_traded_etf=etf,
                 t_plus_zero=t_plus_zero,
+                upper_limit=Decimal(11) if want_limits else None,
+                lower_limit=Decimal(9) if want_limits else None,
             )
         return out
 
@@ -430,8 +431,13 @@ class Scene:
                 app, base_url=BASE + "/api/workbench/", client=("127.0.0.1", 1122), headers={"Origin": BASE}
             ) as http,
         ):
+            self._app = app
             self.http = http
             yield self
+
+    def clear_market_facts_cache(self) -> None:
+        with self._app.state.market_updates.market._current() as service:
+            service._cache._facts.clear()
 
     def wake_scheduler(self) -> None:
         self.scheduler_wake.set()

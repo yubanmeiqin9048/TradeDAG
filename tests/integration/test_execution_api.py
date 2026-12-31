@@ -105,8 +105,6 @@ class _Market(MarketData):
             None,
             D(10),
             None,
-            D(15),
-            D(8),
             levels,
             levels,
             self.stamp("盘口"),
@@ -119,7 +117,15 @@ class _Market(MarketData):
 
     def facts(self, security: Security, deadline: datetime, *, financial: bool = False) -> SecurityFacts:
         del deadline, financial
-        return SecurityFacts(replace(security, name="股票"), self.stamp("状态"), True, False, False)
+        return SecurityFacts(
+            replace(security, name="股票"),
+            self.stamp("状态"),
+            True,
+            False,
+            False,
+            upper_limit=D(15),
+            lower_limit=D(8),
+        )
 
     def quote_many(
         self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...]

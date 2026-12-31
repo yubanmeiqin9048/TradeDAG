@@ -98,8 +98,6 @@ def _quote(sec: Security, last: Decimal) -> Quote:
         open=last,
         previous_close=Decimal("10.00"),
         change_pct=(last / Decimal("10.00") - 1) * 100,
-        upper_limit=Decimal(2000),
-        lower_limit=Decimal(1),
         bids=(),
         asks=(),
         book_stamp=stamp,

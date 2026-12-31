@@ -80,8 +80,6 @@ class _MatchingMarketCapability(OfflineMarketCapability):
                 open=Decimal("10.00"),
                 previous_close=Decimal("10.00"),
                 change_pct=(last / Decimal("10.00") - 1) * 100,
-                upper_limit=scene_ref.upper_limit.get(security, Decimal("11.00")),
-                lower_limit=scene_ref.lower_limit.get(security, Decimal("9.00")),
                 bids=scene_ref.bids.get(security, (BookLevel(1, Decimal("9.99"), Decimal(1000)),)) if want_book else (),
                 asks=scene_ref.asks.get(security, (BookLevel(1, Decimal("10.05"), Decimal(1000)),))
                 if want_book
@@ -126,6 +124,8 @@ class _MatchingMarketCapability(OfflineMarketCapability):
                 finance_stamp=stamp if financial and stock else None,
                 exchange_traded_etf=etf,
                 t_plus_zero=self.t_plus_zero.get(security, False if stock else None),
+                upper_limit=scene_ref.upper_limit.get(security, Decimal("11.00")) if "upper_limit" in fields else None,
+                lower_limit=scene_ref.lower_limit.get(security, Decimal("9.00")) if "lower_limit" in fields else None,
             )
         return out
 

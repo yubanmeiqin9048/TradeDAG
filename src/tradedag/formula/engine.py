@@ -358,6 +358,35 @@ def _validate_inputs(plan: Selection, use: FormulaUse, output: str | None, input
                         )
                     )
             todo.extend(reversed(node.args))
+    if plan.deps.fact_fields and inputs.facts is not None:
+        facts_in = inputs.facts
+        fact_problems = {p.field: p for p in facts_in.problems if p.field in plan.deps.fact_fields}
+        todo_facts = [root] if fact_problems else []
+        seen_facts: set[Expr] = set()
+        while todo_facts:
+            node = todo_facts.pop()
+            if node in seen_facts:
+                continue
+            seen_facts.add(node)
+            fact_field = FACTS.get(node.op)
+            if fact_field is None and node.op.startswith(("NAMELIKE:", "NAMEINCLUDE:")):
+                fact_field = "name"
+            elif fact_field is None and node.op.startswith("INBLOCK:"):
+                fact_field = "blocks"
+            if fact_field is not None and fact_field in fact_problems:
+                problem = fact_problems[fact_field]
+                raise Rejected(
+                    replace(
+                        location,
+                        code=problem.code,
+                        message=problem.message,
+                        field=fact_field,
+                        line=node.token.line,
+                        column=node.token.column,
+                        function=node.op,
+                    )
+                )
+            todo_facts.extend(reversed(node.args))
     bars: tuple[Bar, ...] = ()
     if plan.deps.minimum_bars:
         history = inputs.history
@@ -598,6 +627,12 @@ def _run_plans(
                     values = _Constant(replace(where, field=field), width)
                 else:
                     values = _Constant(float((stamp.trading_date - listing).days), width)
+            elif field in ("upper_limit", "lower_limit"):
+                limit_val = getattr(facts, field)
+                if limit_val is None or not math.isfinite(limit_val) or limit_val <= 0:
+                    values = _Constant(replace(where, field=field), width)
+                else:
+                    values = _Constant(float(limit_val), width)
             else:
                 shares = getattr(facts, field)
                 if shares is None or not math.isfinite(shares) or shares <= 0:

@@ -537,7 +537,7 @@ def test_market_capability_exports_and_cli_check(tmp_path: Path) -> None:
     from tradedag_sdk.market import StopSignal as MarketStopSignal
 
     assert MARKET_CAPABILITY_ID == "market"
-    assert MARKET_API_VERSION == 6
+    assert MARKET_API_VERSION == 7
     assert callable(MarketCapability.auction)
     assert MarketStopSignal is StopSignal
     assert set(MarketCapability.__abstractmethods__) == {

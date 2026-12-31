@@ -118,7 +118,7 @@ def _compile(
         where = replace(problem, line=node.token.line, column=node.token.column, function=node.op, output=parser.output)
         if node.op in HISTORY or node.op in EVENT_FIELDS:
             shape, bars = "series", 1
-        elif node.op == "FINANCE(42)":
+        elif node.op in {"FINANCE(42)", "涨停价", "跌停价"}:
             shape = "snapshot"
         elif node.op in FACTS or node.op in STATIC_FIELDS or node.op.partition(":")[0] in TEXT_FUNCTIONS:
             shape = "constant"

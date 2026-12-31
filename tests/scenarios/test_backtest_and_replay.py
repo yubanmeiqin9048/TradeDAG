@@ -69,8 +69,6 @@ def _historical_quote(
     *,
     last: Decimal | None,
     previous_close: Decimal = Decimal("10.00"),
-    lower_limit: Decimal | None = Decimal("9.00"),
-    upper_limit: Decimal | None = Decimal("11.00"),
 ) -> Quote:
     stamp = Stamp("q-pit", at, at, at.date(), "mem_market")
     return Quote(
@@ -80,8 +78,6 @@ def _historical_quote(
         open=last,
         previous_close=previous_close,
         change_pct=None,
-        upper_limit=upper_limit,
-        lower_limit=lower_limit,
         bids=(),
         asks=(),
         book_stamp=None,
@@ -93,7 +89,14 @@ def _historical_quote(
     )
 
 
-def _historical_facts(security: Security, at: datetime, *, is_etf: bool = False) -> SecurityFacts:
+def _historical_facts(
+    security: Security,
+    at: datetime,
+    *,
+    is_etf: bool = False,
+    lower_limit: Decimal | None = Decimal("9.00"),
+    upper_limit: Decimal | None = Decimal("11.00"),
+) -> SecurityFacts:
     stamp = Stamp("f-pit", at, at, at.date(), "mem_market")
     return SecurityFacts(
         security=security,
@@ -103,6 +106,8 @@ def _historical_facts(security: Security, at: datetime, *, is_etf: bool = False)
         suspended=False,
         exchange_traded_etf=is_etf,
         t_plus_zero=False if not is_etf else None,
+        upper_limit=upper_limit,
+        lower_limit=lower_limit,
     )
 
 
@@ -197,10 +202,8 @@ def test_book_pricing_approximation_handles_sides_ticks_offsets_clamping_and_tog
         at_1030,
         last=Decimal("3.456"),
         previous_close=Decimal("3.450"),
-        lower_limit=None,
-        upper_limit=None,
     )
-    etf_facts = _historical_facts(ETF_SH, at_1030, is_etf=True)
+    etf_facts = _historical_facts(ETF_SH, at_1030, is_etf=True, lower_limit=None, upper_limit=None)
     etf_buy = price_at(
         ETF_SH,
         TradeRule(0, Pricing("counterparty", rank=3)),
@@ -288,7 +291,6 @@ class _ReplayMarketCap(MarketCapability):
         out: dict[Security, Quote | Problem] = {}
         for sec in securities:
             ident = self._ident(sec)
-            tick = Decimal("0.001") if is_etf_security(ident) else Decimal("0.01")
             px = Decimal("3.450") if is_etf_security(ident) else Decimal("10.00")
             out[ident] = Quote(
                 security=ident,
@@ -297,8 +299,6 @@ class _ReplayMarketCap(MarketCapability):
                 open=px,
                 previous_close=px,
                 change_pct=Decimal(0),
-                upper_limit=px + Decimal(10) * tick,
-                lower_limit=px - Decimal(10) * tick,
                 bids=(),
                 asks=(),
                 book_stamp=None,
@@ -327,6 +327,8 @@ class _ReplayMarketCap(MarketCapability):
                 continue
             etf = is_etf_security(ident)
             ordinary = is_ordinary_stock(ident)
+            tick = Decimal("0.001") if etf else Decimal("0.01")
+            px = Decimal("3.450") if etf else Decimal("10.00")
             out[ident] = SecurityFacts(
                 security=Security(ident.market, ident.code, sec.name or f"测试{ident.code}"),
                 stamp=self._stamp(),
@@ -341,6 +343,8 @@ class _ReplayMarketCap(MarketCapability):
                 exchange_traded_etf=etf,
                 t_plus_zero=False,
                 blocks=frozenset({"沪深300"}),
+                upper_limit=(px * Decimal("1.1")).quantize(tick),
+                lower_limit=(px * Decimal("0.9")).quantize(tick),
             )
         return out
 

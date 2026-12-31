@@ -91,8 +91,6 @@ class MemoryMarketCapability(MarketCapability):
             open=prev,
             previous_close=prev,
             change_pct=self.change_pcts.get(security, Decimal("2.04")),
-            upper_limit=price * Decimal("1.10"),
-            lower_limit=price * Decimal("0.90"),
             bids=(BookLevel(1, price, Decimal(10000)),),
             asks=(BookLevel(1, price, Decimal(10000)),),
             book_stamp=stamp,
@@ -173,6 +171,8 @@ class MemoryMarketCapability(MarketCapability):
                 listing_date=date(2015, 1, 1),
                 total_shares=Decimal(1_000_000_000),
                 circulating_shares=Decimal(800_000_000),
+                upper_limit=((self.prices.get(security) or Decimal(10)) * Decimal("1.10")).quantize(Decimal("0.01")),
+                lower_limit=((self.prices.get(security) or Decimal(10)) * Decimal("0.90")).quantize(Decimal("0.01")),
             )
             for security in securities
         }

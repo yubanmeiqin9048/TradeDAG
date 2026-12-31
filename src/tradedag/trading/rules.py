@@ -269,6 +269,11 @@ def price_at(
             source_kind = "frozen"
             observed_at = None
         base = resolved_base_price
+    elif pricing.mode in ("upper_limit", "lower_limit"):
+        limit_problem = next((p for p in facts.problems if p.field == pricing.mode), None)
+        if limit_problem is not None:
+            raise Rejected(limit_problem)
+        base = getattr(facts, pricing.mode)
     else:
         base = getattr(quote, pricing.mode)
 
@@ -280,19 +285,22 @@ def price_at(
         require_exact_tick=require_exact_tick,
     )
     msg = "无有效的当日价格依据、价格步长或涨跌停边界"
+    limit_problem = next((p for p in facts.problems if p.field in ("upper_limit", "lower_limit")), None)
+    if limit_problem is not None and not used_book_approximation:
+        raise Rejected(limit_problem)
     if used_book_approximation:
-        checked = clamp_known_limits(price, quote.lower_limit, quote.upper_limit, tick=tick, message=msg)
+        checked = clamp_known_limits(price, facts.lower_limit, facts.upper_limit, tick=tick, message=msg)
         if on_book_approximation is not None:
             on_book_approximation()
-    elif allow_optional_limits and quote.lower_limit is None and quote.upper_limit is None:
+    elif allow_optional_limits and facts.lower_limit is None and facts.upper_limit is None:
         if price is None or not is_valid_price(price, tick):
             raise Rejected(Problem("invalid", msg))
         checked = price
     else:
         checked = check_limit_bounds(
             price,
-            quote.lower_limit,
-            quote.upper_limit,
+            facts.lower_limit,
+            facts.upper_limit,
             tick=tick,
             message=msg,
             clamp=pricing.clamp_to_limits,
@@ -311,10 +319,13 @@ def verify_plan_submission_price(
     提交前复核固定计划限价合法性；人工确认保留固定限价不因盘口波动失效，自动提交额外核验实时定价依据时效。
     """
     _require_market_status(security, quote, facts, now)
+    limit_problem = next((p for p in facts.problems if p.field in ("upper_limit", "lower_limit")), None)
+    if limit_problem is not None:
+        raise Rejected(limit_problem)
     check_limit_bounds(
         plan.limit_price,
-        quote.lower_limit,
-        quote.upper_limit,
+        facts.lower_limit,
+        facts.upper_limit,
         tick=price_tick(security),
         message="原计划限价超出当日涨跌停或价格单位无效",
     )

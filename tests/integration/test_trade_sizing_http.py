@@ -43,8 +43,6 @@ class _SizingMarket(OfflineMarketCapability):
                 open=px,
                 previous_close=px,
                 change_pct=Decimal(0),
-                upper_limit=px * 2,
-                lower_limit=Decimal("0.01"),
                 asks=levels,
                 bids=levels,
                 amount=px * Decimal(100_000),
@@ -60,14 +58,19 @@ class _SizingMarket(OfflineMarketCapability):
         stop: StopSignal | None = None,
     ) -> dict[Security, SecurityFacts | Problem]:
         raw = super().facts(securities, deadline, fields=fields, stop=stop)
-        if "suspended" not in fields:
-            return raw
-        return {
-            security: replace(entry, suspended=True)
-            if isinstance(entry, SecurityFacts) and security.code in self.suspended
-            else entry
-            for security, entry in raw.items()
-        }
+        out: dict[Security, SecurityFacts | Problem] = {}
+        for security, entry in raw.items():
+            if not isinstance(entry, SecurityFacts):
+                out[security] = entry
+                continue
+            px = self.prices.get(security.code, Decimal(10))
+            out[security] = replace(
+                entry,
+                suspended=True if "suspended" in fields and security.code in self.suspended else entry.suspended,
+                upper_limit=px * 2 if "upper_limit" in fields else entry.upper_limit,
+                lower_limit=Decimal("0.01") if "lower_limit" in fields else entry.lower_limit,
+            )
+        return out
 
 
 class _HttpScene(Scene):

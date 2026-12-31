@@ -226,7 +226,7 @@ def test_etf_market_status_identity_and_st_exemption() -> None:
     now = datetime(2026, 11, 20, 10, 0, tzinfo=BEIJING)
     stamp = Stamp("s1", now, now, now.date(), "test")
 
-    def make_quote(sec: Security, price: str, lo: str, hi: str) -> Quote:
+    def make_quote(sec: Security, price: str) -> Quote:
         p = Decimal(price)
         return Quote(
             security=sec,
@@ -235,8 +235,6 @@ def test_etf_market_status_identity_and_st_exemption() -> None:
             open=p,
             previous_close=p,
             change_pct=Decimal(0),
-            upper_limit=Decimal(hi),
-            lower_limit=Decimal(lo),
             bids=(BookLevel(1, p, Decimal(1000)),),
             asks=(BookLevel(1, p, Decimal(1000)),),
             book_stamp=stamp,
@@ -247,7 +245,7 @@ def test_etf_market_status_identity_and_st_exemption() -> None:
             problems=(),
         )
 
-    etf_quote = make_quote(SH_ETF, "1.235", "1.111", "1.359")
+    etf_quote = make_quote(SH_ETF, "1.235")
     etf_rule = TradeRule(1, Pricing("fixed", price=Decimal("1.235")), "auto")
 
     valid_etf_facts = SecurityFacts(
@@ -257,6 +255,8 @@ def test_etf_market_status_identity_and_st_exemption() -> None:
         st=None,
         suspended=False,
         exchange_traded_etf=True,
+        upper_limit=Decimal("1.359"),
+        lower_limit=Decimal("1.111"),
     )
     resolved = price_at(SH_ETF, etf_rule, etf_quote, valid_etf_facts, now)
     assert resolved.price == Decimal("1.235")
@@ -287,7 +287,7 @@ def test_etf_market_status_identity_and_st_exemption() -> None:
         price_at(SH_ETF, etf_rule, etf_quote, replace(valid_etf_facts, suspended=None), now)
     assert missing_suspended_etf.value.problem.code == "missing_input"
 
-    stock_quote = make_quote(MAIN_STOCK, "10.00", "9.00", "11.00")
+    stock_quote = make_quote(MAIN_STOCK, "10.00")
     stock_rule = TradeRule(1, Pricing("fixed", price=Decimal("10.00")), "auto")
     stock_facts = SecurityFacts(
         security=MAIN_STOCK,
@@ -296,6 +296,8 @@ def test_etf_market_status_identity_and_st_exemption() -> None:
         st=None,
         suspended=False,
         exchange_traded_etf=False,
+        upper_limit=Decimal("11.00"),
+        lower_limit=Decimal("9.00"),
     )
     with pytest.raises(Rejected) as stock_missing_st:
         price_at(MAIN_STOCK, stock_rule, stock_quote, stock_facts, now)
@@ -316,7 +318,7 @@ def test_etf_market_status_identity_and_st_exemption() -> None:
         price_at(
             bad_sec,
             etf_rule,
-            make_quote(bad_sec, "1.235", "1.111", "1.359"),
+            make_quote(bad_sec, "1.235"),
             replace(valid_etf_facts, security=bad_sec),
             now,
         )
@@ -396,6 +398,7 @@ def test_etf_and_stock_per_tick_pricing_offsets_and_bounds_via_http(tmp_path: Pa
         assert confirm_ok["acceptance"] == "accepted"
 
         s.upper_limit[SZ_ETF] = Decimal("1.250")
+        s.clear_market_facts_cache()
         s.advance(s.clock.now() + timedelta(seconds=6))
         resp = s.http.post(
             f"plans/{by_key[(u_pct['unit_id'], '159915')]['plan_id']}/confirm",
@@ -405,6 +408,7 @@ def test_etf_and_stock_per_tick_pricing_offsets_and_bounds_via_http(tmp_path: Pa
         assert resp.json()["code"] == "invalid"
 
         s.upper_limit[SZ_ETF] = Decimal("1.3595")
+        s.clear_market_facts_cache()
         s.advance(s.clock.now() + timedelta(seconds=6))
         _, bad_limit_plans = _run_and_get_plans(s, wid, rev)
         assert all(p["position"]["security"]["code"] != "159915" for p in bad_limit_plans)

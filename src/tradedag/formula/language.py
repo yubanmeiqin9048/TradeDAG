@@ -34,8 +34,6 @@ CURRENT = {
     "竞价未匹配比": "auction_unmatched_ratio",
     "当日主力净流入": "main_net_inflow",
     "折溢价率": "premium_rate",
-    "涨停价": "upper_limit",
-    "跌停价": "lower_limit",
     "DYNAINFO(3)": "previous_close",
     "DYNAINFO(4)": "open",
     "DYNAINFO(5)": "high",
@@ -51,6 +49,8 @@ FACTS = {
     "CAPITAL": "circulating_shares",
     "TOTALCAPITAL": "total_shares",
     "FINANCE(42)": "listing_date",
+    "涨停价": "upper_limit",
+    "跌停价": "lower_limit",
 }
 STATIC_FIELDS = {
     "FINANCE(3)": "security_type",

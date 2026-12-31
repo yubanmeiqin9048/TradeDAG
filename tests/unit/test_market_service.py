@@ -44,8 +44,6 @@ def _quote(
     last: Decimal | None = Decimal("8.4"),
     opening: Decimal | None = Decimal("8.08"),
     previous_close: Decimal | None = Decimal(8),
-    upper_limit: Decimal | None = Decimal("8.80"),
-    lower_limit: Decimal | None = Decimal("7.20"),
     with_book: bool = True,
     problems: tuple[Problem, ...] = (),
     source: str = "raw",
@@ -61,8 +59,6 @@ def _quote(
         open=opening,
         previous_close=previous_close,
         change_pct=pct,
-        upper_limit=upper_limit,
-        lower_limit=lower_limit,
         bids=bids,
         asks=(),
         book_stamp=book_stamp,
@@ -80,11 +76,16 @@ def _facts(
     *,
     name: str | None = "普通股",
     ordinary: bool | None = True,
+    etf: bool | None = False,
+    t_plus_zero: bool | None = False,
     st: bool | None = False,
     suspended: bool | None = False,
     financial: bool = False,
     circulating: Decimal | None = Decimal(120000),
     total: Decimal | None = Decimal(200000),
+    upper_limit: Decimal | None = Decimal("8.80"),
+    lower_limit: Decimal | None = Decimal("7.20"),
+    problems: tuple[Problem, ...] = (),
     source: str = "raw",
 ) -> SecurityFacts:
     evidence = _stamp(clock, source=source)
@@ -98,6 +99,11 @@ def _facts(
         circulating_shares=circulating if financial else None,
         total_shares=total if financial else None,
         finance_stamp=fin_stamp,
+        exchange_traded_etf=etf,
+        t_plus_zero=t_plus_zero,
+        upper_limit=upper_limit,
+        lower_limit=lower_limit,
+        problems=problems,
     )
 
 
@@ -185,13 +191,10 @@ class FakeReader(MarketCapability):
         if self.quotes_fn is not None:
             return self.quotes_fn(securities, deadline, fields=fields, stop=stop)
         want_book = "book" in fields
-        limits = "upper_limit" in fields or want_book
         return {
             sec: _quote(
                 self.clock,
                 sec,
-                upper_limit=Decimal("8.80") if limits else None,
-                lower_limit=Decimal("7.20") if limits else None,
                 with_book=want_book,
             )
             for sec in securities
@@ -210,15 +213,20 @@ class FakeReader(MarketCapability):
             return self.facts_fn(securities, deadline, fields=fields, stop=stop)
         financial = bool(set(fields) & {"circulating_shares", "total_shares"})
         need_name = "name" in fields
+        need_limits = bool(set(fields) & {"upper_limit", "lower_limit"})
         return {
             sec: _facts(
                 self.clock,
                 sec,
                 name="普通股" if need_name else None,
-                ordinary=True if need_name else None,
+                ordinary=True if need_name or "ordinary_a_share" in fields else None,
+                etf=False if "exchange_traded_etf" in fields else None,
+                t_plus_zero=False if "t_plus_zero" in fields else None,
                 st=False if "st" in fields else None,
                 suspended=False if "suspended" in fields else None,
                 financial=financial,
+                upper_limit=Decimal("8.80") if need_limits else None,
+                lower_limit=Decimal("7.20") if need_limits else None,
             )
             for sec in securities
         }
@@ -402,9 +410,8 @@ def test_dynainfo_trial_preserves_quote_failures_after_cache_reuse(failure: str)
             Problem("read_failed", "涨跌停边界读取失败。", subject=STOCK, field=f)
             for f in ("upper_limit", "lower_limit")
         )
-        reader.quotes_fn = lambda secs, dl, *, fields, stop=None: {
-            sec: _quote(clock, sec, upper_limit=None, lower_limit=None, with_book=True, problems=problems)
-            for sec in secs
+        reader.facts_fn = lambda secs, dl, *, fields, stop=None: {
+            sec: _facts(clock, sec, upper_limit=None, lower_limit=None, problems=problems) for sec in secs
         }
     else:
         problems = tuple(Problem("read_failed", "五档盘口不可用。", subject=STOCK, field=f) for f in ("bids", "asks"))
@@ -416,7 +423,7 @@ def test_dynainfo_trial_preserves_quote_failures_after_cache_reuse(failure: str)
     if failure == "limits":
         assert service.quote(STOCK, END) is first
     else:
-        assert service.quote_many((STOCK,), END, fields=("last", "upper_limit"))[STOCK] is first
+        assert service.quote_many((STOCK,), END, fields=("last",))[STOCK] is first
 
     def trial(token: str) -> float:
         snapshot, _ = expression(f"结果:{token};")
@@ -469,8 +476,8 @@ def test_quote_many_dedup_partial_cache_member_problem_and_expiry() -> None:
     assert reader.calls[-1] == ("quotes", ((other,), ("last",)))
 
     reader.quotes_fn = None
-    with_limits = service.quote_many((STOCK,), END, fields=("upper_limit",))[STOCK]
-    assert isinstance(with_limits, Quote) and with_limits.upper_limit == Decimal("8.80")
+    with_limits = service.facts_many((STOCK,), END, fields=("upper_limit",))[STOCK]
+    assert isinstance(with_limits, SecurityFacts) and with_limits.upper_limit == Decimal("8.80")
 
     clock.at += timedelta(seconds=6)
     s1, s2 = STOCK, other
@@ -496,11 +503,21 @@ def test_facts_five_second_and_daily_financial_and_cached_name() -> None:
     service = MarketService(clock, reader)
     other = Security("SZ", "000002")
 
-    basic_fields = ("name", "ordinary_a_share", "exchange_traded_etf", "t_plus_zero", "st", "suspended")
+    basic_fields = (
+        "name",
+        "ordinary_a_share",
+        "exchange_traded_etf",
+        "t_plus_zero",
+        "st",
+        "suspended",
+        "upper_limit",
+        "lower_limit",
+    )
     fin_fields = (*basic_fields, "circulating_shares", "total_shares", "listing_date")
 
     basic = service.facts(STOCK, END)
     assert basic.circulating_shares is None and service.cached_name(STOCK) == "普通股"
+    assert (basic.upper_limit, basic.lower_limit) == (Decimal("8.80"), Decimal("7.20"))
     assert reader.calls == [("facts", ((STOCK,), basic_fields))]
 
     clock.at += timedelta(seconds=5)
@@ -509,12 +526,13 @@ def test_facts_five_second_and_daily_financial_and_cached_name() -> None:
 
     fin = service.facts(STOCK, END, financial=True)
     assert fin.circulating_shares == Decimal(120000) and fin.finance_stamp is not None
-    assert reader.calls[-1] == ("facts", ((STOCK,), fin_fields))
+    assert reader.calls[-1] == ("facts", ((STOCK,), ("circulating_shares", "total_shares", "listing_date")))
 
     clock.at += timedelta(seconds=6)
     reused_fin = service.facts(STOCK, END, financial=True)
     assert reused_fin.finance_stamp == fin.finance_stamp
-    assert reader.calls[-1] == ("facts", ((STOCK,), basic_fields))
+    assert (reused_fin.upper_limit, reused_fin.lower_limit) == (Decimal("8.80"), Decimal("7.20"))
+    assert reader.calls[-1] == ("facts", ((STOCK,), ("suspended",)))
 
     clock.at += timedelta(days=1)
     assert service.cached_name(STOCK) is None
@@ -532,6 +550,54 @@ def test_facts_five_second_and_daily_financial_and_cached_name() -> None:
     stock_cap = capital[STOCK]
     assert isinstance(stock_cap, SecurityFacts) and stock_cap.finance_stamp == next_day.finance_stamp
     assert reader.calls[-1] == ("facts", ((other,), ("circulating_shares",)))
+
+
+def test_facts_limits_daily_cache_pre_open_none_and_problem_retry() -> None:
+    clock = Clock()
+    clock.at = START.replace(hour=9, minute=10)
+    reader = FakeReader(clock)
+    service = MarketService(clock, reader)
+    no_limit_stock = Security("SH", "688815")
+    dl = lambda: clock.at + timedelta(minutes=1)
+
+    reader.facts_fn = lambda secs, *_a, **_kw: {
+        sec: _facts(clock, sec, upper_limit=None, lower_limit=None) for sec in secs
+    }
+    pre_open = service.facts_many((no_limit_stock,), dl(), fields=("upper_limit", "lower_limit"))[no_limit_stock]
+    assert isinstance(pre_open, SecurityFacts) and pre_open.upper_limit is None
+    assert len(reader.calls) == 1
+
+    clock.at = START.replace(hour=9, minute=20)
+    post_open_none = service.facts_many((no_limit_stock,), dl(), fields=("upper_limit", "lower_limit"))[no_limit_stock]
+    assert isinstance(post_open_none, SecurityFacts) and post_open_none.upper_limit is None
+    assert len(reader.calls) == 2
+
+    clock.at = START.replace(hour=10, minute=0)
+    cached_none = service.facts_many((no_limit_stock,), dl(), fields=("upper_limit", "lower_limit"))[no_limit_stock]
+    assert isinstance(cached_none, SecurityFacts) and cached_none.upper_limit is None
+    assert len(reader.calls) == 2
+
+    problem = Problem("read_failed", "涨跌停读取失败", subject=STOCK, field="upper_limit")
+    reader.facts_fn = lambda secs, *_a, **_kw: {
+        sec: _facts(clock, sec, upper_limit=None, lower_limit=None, problems=(problem,)) for sec in secs
+    }
+    failed = service.facts_many((STOCK,), dl(), fields=("upper_limit", "lower_limit"))[STOCK]
+    assert isinstance(failed, SecurityFacts) and failed.problems == (problem,)
+    calls_after_fail = len(reader.calls)
+
+    reader.facts_fn = lambda secs, *_a, **_kw: {
+        sec: _facts(clock, sec, upper_limit=Decimal("11.00"), lower_limit=Decimal("9.00")) for sec in secs
+    }
+    recovered = service.facts_many((STOCK,), dl(), fields=("upper_limit", "lower_limit"))[STOCK]
+    assert isinstance(recovered, SecurityFacts)
+    assert (recovered.upper_limit, recovered.lower_limit) == (Decimal("11.00"), Decimal("9.00"))
+    assert len(reader.calls) == calls_after_fail + 1
+    assert reader.calls[-1] == ("facts", ((STOCK,), ("upper_limit", "lower_limit")))
+
+    clock.at = START.replace(hour=14, minute=30)
+    cached_ok = service.facts_many((STOCK,), dl(), fields=("upper_limit", "lower_limit"))[STOCK]
+    assert isinstance(cached_ok, SecurityFacts) and cached_ok.upper_limit == Decimal("11.00")
+    assert len(reader.calls) == calls_after_fail + 1
 
 
 @pytest.mark.parametrize("prefetch", [(), ("name",), ("total_shares",)])
@@ -767,8 +833,6 @@ def test_quote_many_and_facts_many_cache_checks_field_coverage() -> None:
                 open=Decimal("8.08") if "open" in wanted else None,
                 previous_close=Decimal("8.0") if "previous_close" in wanted else None,
                 change_pct=Decimal(5) if "change_pct" in wanted else None,
-                upper_limit=Decimal("8.80") if "upper_limit" in wanted else None,
-                lower_limit=Decimal("7.20") if "lower_limit" in wanted else None,
                 bids=(),
                 asks=(),
                 book_stamp=None,
@@ -861,8 +925,9 @@ def test_quote_many_and_facts_many_cache_checks_field_coverage() -> None:
                 "t_plus_zero",
                 "st",
                 "suspended",
+                "upper_limit",
+                "lower_limit",
                 "circulating_shares",
-                "total_shares",
                 "listing_date",
             ),
         ),
@@ -1202,7 +1267,7 @@ def test_market_service_v6_batch_primitives_history_many_facts_and_ranges() -> N
 
     q_book = service.quote(sec_a, dl)
     assert q_book.book_stamp is not None
-    assert reader.calls[-1] == ("quotes", ((sec_a,), ("book", "upper_limit", "lower_limit")))
+    assert reader.calls[-1] == ("quotes", ((sec_a,), ("book",)))
 
     f_batch = service.facts_many((sec_a, sec_b), dl, fields=("st", "suspended"))
     assert reader.calls[-1] == ("facts", ((sec_a, sec_b), ("st", "suspended")))

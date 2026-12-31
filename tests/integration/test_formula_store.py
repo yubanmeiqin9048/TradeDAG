@@ -354,8 +354,6 @@ def test_trial_collects_selected_evidence_and_locates_read_errors(
         Decimal(10),
         Decimal(10),
         Decimal(20),
-        None,
-        None,
         (),
         (),
         None,

@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal as D
 
 import pytest
-from tradedag_sdk.data import Bar, History, InputSpec, Quote, Stamp
+from tradedag_sdk.data import Bar, History, InputSpec, Quote, SecurityFacts, Stamp
 
 from tradedag.formula.builtins import BUILTIN_FORMULAS
 from tradedag.formula.engine import evaluate, evaluate_expression, matches
@@ -54,8 +54,6 @@ def _quote(last: float = 10.0, prev: float = 10.0, *, problems: tuple[Problem, .
         D(str(prev)),
         D(str(prev)),
         pct,
-        D("11.00"),
-        D("9.00"),
         (),
         (),
         None,
@@ -214,18 +212,17 @@ def test_tongdaxin_codes_and_removed_aliases() -> None:
     q = replace(
         _quote(10.5, 10.0),
         auction_amount=D(123456),
-        upper_limit=D(11),
-        lower_limit=D(9),
     )
+    f = SecurityFacts(SEC, STAMP, True, False, False, upper_limit=D(11), lower_limit=D(9))
     etf_q = replace(_quote(4.185, 4.100), security=etf, iopv=D("4.1234"))
     assert evaluate_expression(
         compile_expression("DYNAINFO(15)", SPEC), SPEC, FormulaInputs(SEC, None, q, None)
     ) == pytest.approx(123456.0)
     assert evaluate_expression(
-        compile_expression("涨停价", SPEC), SPEC, FormulaInputs(SEC, None, q, None)
+        compile_expression("涨停价", SPEC), SPEC, FormulaInputs(SEC, None, q, None, facts=f)
     ) == pytest.approx(11.0)
     assert evaluate_expression(
-        compile_expression("跌停价", SPEC), SPEC, FormulaInputs(SEC, None, q, None)
+        compile_expression("跌停价", SPEC), SPEC, FormulaInputs(SEC, None, q, None, facts=f)
     ) == pytest.approx(9.0)
     assert evaluate_expression(
         compile_expression("DYNAINFO(54)", SPEC), SPEC, FormulaInputs(etf, None, etf_q, None)

@@ -1,5 +1,5 @@
 """
-行情来源能力 v6 公开契约；全量采用纯批量原语，插件自行处理分批、分页、涨跌停推算、串行与重试，返回标准数据模型。
+行情来源能力 v7 公开契约；全量采用纯批量原语，当日涨跌停价统一归入辅助事实（`SecurityFacts`），插件自行处理分批、分页、串行与重试，返回标准数据模型。
 """
 
 from __future__ import annotations
@@ -36,12 +36,12 @@ from .plugin import StopSignal
 from .types import Problem, Rejected, Security
 
 MARKET_CAPABILITY_ID = "market"
-MARKET_API_VERSION = 6
+MARKET_API_VERSION = 7
 
 
 class MarketCapability(ABC):
     """
-    由插件 `Plugin.capability("market")` 返回的行情能力对象契约（v6 纯批量原语）。
+    由插件 `Plugin.capability("market")` 返回的行情能力对象契约（v7 纯批量原语）。
 
     仅承担原生批量读取，不包含交易日历、缓存或宿主新鲜度策略；
     不承担插件级资源关闭，释放由宿主排空宿主行情服务后调用 `Plugin.close()` 完成。
@@ -127,8 +127,11 @@ class MarketCapability(ABC):
     ) -> dict[Security, SecurityFacts | Problem]:
         """
         按所需字段批量读取证券辅助事实（统一支持 `name`、`ordinary_a_share`、`exchange_traded_etf`、`t_plus_zero`、
-        `st`、`suspended`、`circulating_shares`、`total_shares`、`listing_date`、`industry`、`blocks`）。
-        仅 `"suspended"` 在 `fields` 中时查询停牌位，仅 `"st"` 在 `fields` 中时填充风险警示状态；
+        `st`、`suspended`、`upper_limit`、`lower_limit`、`circulating_shares`、`total_shares`、`listing_date`、
+        `industry`、`blocks`）。
+        仅 `"suspended"` 在 `fields` 中时查询停牌位，仅 `"st"` 在 `fields` 中时填充风险警示状态，
+        仅 `"upper_limit"` 或 `"lower_limit"` 在 `fields` 中时读取当日涨跌停价（无涨跌幅限制或参考指数为 None，
+        字段级软失败记录在 `SecurityFacts.problems` 中，不覆盖其余正常字段）；
         字段 `name` 对应 `SecurityFacts.security.name`，未取得当日名称时为 None，不沿用请求名称。
         成员级故障以 Problem 返回，公共故障整体抛 Rejected。
 

@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from tradedag_sdk.data import Bar, History, InputSpec, Quote, Stamp
+from tradedag_sdk.data import Bar, History, InputSpec, Quote, SecurityFacts, Stamp
 
 from tradedag.formula.builtins import BUILTIN_FORMULAS
 from tradedag.formula.engine import evaluate, matches
@@ -141,8 +141,6 @@ def test_dynainfo_selects_current_quote_without_history(code, field, expected):
         None,
         None,
         None,
-        None,
-        None,
         (),
         (),
         None,
@@ -168,8 +166,6 @@ def test_dynainfo_change_is_a_ratio(pct, expected):
         None,
         None,
         pct,
-        None,
-        None,
         (),
         (),
         None,
@@ -193,8 +189,6 @@ def test_dynainfo_missing_field_rejects_instead_of_falling_back(code, field, mis
         Decimal(10),
         Decimal(9),
         Decimal(20),
-        None,
-        None,
         (),
         (),
         None,
@@ -238,26 +232,9 @@ def test_dynainfo_requires_quote_of_selected_security():
 def test_quote_read_failure_precedes_other_missing_dependencies(text: str) -> None:
     snapshot, inputs = expression(text)
     problem = Problem("read_failed", "涨停来源读取失败", subject=SECURITY, field="upper_limit")
-    quote = Quote(
-        SECURITY,
-        STAMP,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        (),
-        (),
-        None,
-        problems=(problem,),
-        high=None,
-        volume_shares=None,
-        amount=None,
-        low=None,
-    )
+    facts = SecurityFacts(SECURITY, STAMP, True, False, False, problems=(problem,))
     with pytest.raises(Rejected) as caught:
-        evaluate(snapshot, replace(inputs, current=quote, history=None))
+        evaluate(snapshot, replace(inputs, facts=facts, history=None))
     failure = caught.value.problem
     assert (failure.code, failure.field, failure.function) == ("read_failed", "upper_limit", "涨停价")
     assert failure.column == text.index("涨停价") + 1
@@ -275,18 +252,24 @@ def test_unselected_output_does_not_consume_quote_failure() -> None:
         None,
         None,
         None,
-        None,
-        None,
         (),
         (),
         None,
-        problems=(Problem("read_failed", "涨停来源读取失败", subject=SECURITY, field="upper_limit"),),
+        problems=(),
         high=None,
         volume_shares=None,
         amount=None,
         low=None,
     )
-    assert next(iter(evaluate(snapshot, replace(inputs, current=quote)).values())) == 11
+    facts = SecurityFacts(
+        SECURITY,
+        STAMP,
+        True,
+        False,
+        False,
+        problems=(Problem("read_failed", "涨停来源读取失败", subject=SECURITY, field="upper_limit"),),
+    )
+    assert next(iter(evaluate(snapshot, replace(inputs, current=quote, facts=facts)).values())) == 11
 
 
 def test_dynainfo_parameter_fixes_dependency_for_each_use():
@@ -298,8 +281,6 @@ def test_dynainfo_parameter_fixes_dependency_for_each_use():
         Decimal(12),
         None,
         Decimal(10),
-        None,
-        None,
         None,
         (),
         (),
@@ -353,8 +334,6 @@ def test_dynainfo_combines_with_explicit_history_last_value():
         None,
         None,
         None,
-        None,
-        None,
         (),
         (),
         None,
@@ -376,8 +355,6 @@ def test_const_fixes_last_value_and_preserves_missing_input():
         SECURITY,
         STAMP,
         Decimal(13),
-        None,
-        None,
         None,
         None,
         None,
@@ -633,8 +610,6 @@ def test_between_compares_current_quote_without_history() -> None:
         None,
         None,
         None,
-        None,
-        None,
         (),
         (),
         None,
@@ -775,8 +750,6 @@ def test_multiple_outputs_do_not_hide_common_read_failure_behind_short_history()
     quote = Quote(
         SECURITY,
         STAMP,
-        None,
-        None,
         None,
         None,
         None,

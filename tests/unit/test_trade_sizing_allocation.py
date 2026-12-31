@@ -36,14 +36,16 @@ class _SizingMarket(Market):
             base,
             last=eff_last,
             previous_close=eff_last,
-            upper_limit=eff_px * 2,
-            lower_limit=D("0.01"),
             asks=levels,
             bids=bid_levels,
         )
 
     def facts(self, security: Security, deadline: datetime, *, financial: bool = False) -> SecurityFacts:
         base = super().facts(security, deadline, financial=financial)
+        px = self._scene.price_by_code.get(security.code)
+        eff_px = px if px is not None else self._scene.last_by_code.get(security.code)
+        if eff_px is not None:
+            base = replace(base, upper_limit=eff_px * 2, lower_limit=D("0.01"))
         if security.code in self._scene.suspended_codes:
             return replace(base, suspended=True)
         return base

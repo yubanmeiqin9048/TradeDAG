@@ -63,8 +63,6 @@ class _DynamicMarket(Market):
             base,
             last=px,
             previous_close=px,
-            upper_limit=px * 2,
-            lower_limit=D("0.01"),
             asks=asks,
             bids=bids,
         )
@@ -81,7 +79,9 @@ class _DynamicMarket(Market):
         return result
 
     def facts(self, security: Security, deadline: datetime, *, financial: bool = False) -> SecurityFacts:
-        return super().facts(security, deadline, financial=financial)
+        base = super().facts(security, deadline, financial=financial)
+        px = self.price_by_code.get(security.code, D(10))
+        return replace(base, upper_limit=px * 2, lower_limit=D("0.01"))
 
 
 def _make_intent(

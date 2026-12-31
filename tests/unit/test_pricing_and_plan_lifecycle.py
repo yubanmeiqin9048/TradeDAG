@@ -26,8 +26,6 @@ def _quote(now: datetime, *, last: D | None = D("10.04"), age_seconds: int = 0) 
         open=D("10.02"),
         previous_close=D("10.00"),
         change_pct=D("0.40"),
-        upper_limit=D("11.00"),
-        lower_limit=D("9.00"),
         bids=tuple(BookLevel(i, D("10.00") - D("0.01") * (i - 1), D(1000)) for i in range(1, 6)),
         asks=tuple(BookLevel(i, D("10.05") + D("0.01") * (i - 1), D(1000)) for i in range(1, 6)),
         book_stamp=book_stamp,
@@ -39,10 +37,15 @@ def _quote(now: datetime, *, last: D | None = D("10.04"), age_seconds: int = 0) 
     )
 
 
-def _facts(now: datetime) -> SecurityFacts:
+def _facts(
+    now: datetime,
+    *,
+    upper_limit: D | None = D("11.00"),
+    lower_limit: D | None = D("9.00"),
+) -> SecurityFacts:
     sec = Security("SH", "600001")
     stamp = Stamp("f-1", now, now, now.astimezone(BEIJING).date(), "mem")
-    return SecurityFacts(sec, stamp, True, False, False)
+    return SecurityFacts(sec, stamp, True, False, False, upper_limit=upper_limit, lower_limit=lower_limit)
 
 
 @pytest.mark.parametrize(
@@ -207,8 +210,6 @@ def test_price_at_clamps_etf_with_milli_tick_and_rejects_missing_limits_or_bad_f
         open=D("4.350"),
         previous_close=D("4.000"),
         change_pct=D("9.00"),
-        upper_limit=D("4.400"),
-        lower_limit=D("3.600"),
         bids=(),
         asks=(),
         book_stamp=None,
@@ -225,6 +226,8 @@ def test_price_at_clamps_etf_with_milli_tick_and_rejects_missing_limits_or_bad_f
         False,
         False,
         exchange_traded_etf=True,
+        upper_limit=D("4.400"),
+        lower_limit=D("3.600"),
     )
     res = price_at(
         etf,
@@ -237,13 +240,13 @@ def test_price_at_clamps_etf_with_milli_tick_and_rejects_missing_limits_or_bad_f
     assert res.price == D("4.400")
 
     sec = Security("SH", "600001")
-    no_limit_quote = replace(_quote(now), upper_limit=None)
+    no_limit_facts = replace(_facts(now), upper_limit=None)
     with pytest.raises(Rejected) as exc_missing:
         price_at(
             sec,
             TradeRule(0, Pricing("open", offset_mode="pct", offset_value=D("0.025"), clamp_to_limits=True)),
-            no_limit_quote,
-            _facts(now),
+            _quote(now),
+            no_limit_facts,
             now,
             side="buy",
         )
@@ -277,8 +280,6 @@ def test_http_workflow_clamp_to_limits_roundtrip_and_plan_generation(tmp_path) -
                 open=D("10.80"),
                 last=D("10.85"),
                 previous_close=D("10.00"),
-                upper_limit=D("11.00"),
-                lower_limit=D("9.00"),
             )
             if isinstance(entry, Quote)
             else entry
@@ -706,8 +707,6 @@ def test_http_pricing_modes_offsets_and_frozen_vs_realtime_freshness(tmp_path) -
                 last=last,
                 open=D("10.02"),
                 previous_close=D("10.00"),
-                upper_limit=D("11.00"),
-                lower_limit=D("9.00"),
                 bids=tuple(BookLevel(i, bid1 - D("0.01") * (i - 1), D(1000)) for i in range(1, 6)) if want_book else (),
                 asks=tuple(BookLevel(i, ask1 + D("0.01") * (i - 1), D(1000)) for i in range(1, 6)) if want_book else (),
             )
@@ -887,8 +886,6 @@ def test_http_pricing_modes_offsets_and_frozen_vs_realtime_freshness(tmp_path) -
                 last=D("10.03"),
                 open=D("10.02"),
                 previous_close=D("10.00"),
-                upper_limit=D("11.00"),
-                lower_limit=D("9.00"),
                 bids=(BookLevel(1, D("10.00"), D(1000)),) if want_book else (),
                 asks=(BookLevel(1, D("10.05"), D(1000)),) if want_book else (),
             )
@@ -979,8 +976,6 @@ def test_http_same_source_replace_stale_confirm_and_concurrent_contention(tmp_pa
                 last=ask_price,
                 open=D("10.00"),
                 previous_close=D("10.00"),
-                upper_limit=D("11.00"),
-                lower_limit=D("9.00"),
                 bids=(BookLevel(1, ask_price - D("0.01"), D(1000)),) if want_book else (),
                 asks=(BookLevel(1, ask_price, D(1000)),) if want_book else (),
             )
@@ -1188,8 +1183,6 @@ def test_http_unknown_send_partial_fill_reopen_reconcile_and_inflight_serial(tmp
                 last=D("10.00"),
                 open=D("10.00"),
                 previous_close=D("10.00"),
-                upper_limit=D("11.00"),
-                lower_limit=D("9.00"),
                 bids=(BookLevel(1, D("9.99"), D(1000)),) if want_book else (),
                 asks=(BookLevel(1, D("10.00"), D(1000)),) if want_book else (),
             )

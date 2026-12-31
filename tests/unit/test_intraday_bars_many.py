@@ -465,7 +465,7 @@ def test_point_in_time_facts_many_suspended_uses_intraday_batch(tmp_path: Path) 
     store = MarketHistoryCacheStore(tmp_path)
     store.put_daily_bars_range(
         "demo_mkt",
-        6,
+        7,
         HistoricalDailyBars(
             security=sec_daily,
             start_date=day,
@@ -602,12 +602,14 @@ def test_point_in_time_quote_many_prefetches_limit_static_facts_batch(tmp_path: 
         calendar=XshgCalendar(),
     )
     try:
-        got = pit.quote_many((sec1, sec2, sec_has_limit), t_at + timedelta(seconds=10), fields=("last",))
+        got = pit.facts_many(
+            (sec1, sec2, sec_has_limit), t_at + timedelta(seconds=10), fields=("upper_limit", "lower_limit")
+        )
         assert facts_calls == [((sec1, sec2), ("listing_date",))]
-        q1, q2, q3 = got[sec1], got[sec2], got[sec_has_limit]
-        assert isinstance(q1, Quote) and q1.upper_limit == Decimal("11.00")
-        assert isinstance(q2, Quote) and q2.lower_limit == Decimal("9.00")
-        assert isinstance(q3, Quote) and q3.upper_limit == Decimal("11.00")
+        f1, f2, f3 = got[sec1], got[sec2], got[sec_has_limit]
+        assert isinstance(f1, SecurityFacts) and f1.upper_limit == Decimal("11.00")
+        assert isinstance(f2, SecurityFacts) and f2.lower_limit == Decimal("9.00")
+        assert isinstance(f3, SecurityFacts) and f3.upper_limit == Decimal("11.00")
     finally:
         svc.close()
         store.close()
@@ -624,15 +626,15 @@ def test_point_in_time_quote_many_prefetches_limit_static_facts_batch(tmp_path: 
     try:
         facts_calls.clear()
         facts_error = Problem("read_failed", "静态事实暂不可用")
-        got2 = pit2.quote_many((sec1, sec2), t_at + timedelta(seconds=10), fields=("last",))
+        got2 = pit2.facts_many((sec1, sec2), t_at + timedelta(seconds=10), fields=("upper_limit", "lower_limit"))
         assert facts_calls == [((sec1, sec2), ("listing_date",))]
         t1, t2 = got2[sec1], got2[sec2]
-        assert isinstance(t1, Quote) and t1.upper_limit == Decimal("11.00")
-        assert isinstance(t2, Quote) and t2.lower_limit == Decimal("9.00")
+        assert isinstance(t1, SecurityFacts) and t1.upper_limit == Decimal("11.00")
+        assert isinstance(t2, SecurityFacts) and t2.lower_limit == Decimal("9.00")
 
         facts_error = Problem("timeout", "静态事实超时")
         with pytest.raises(Rejected) as exc_info:
-            pit2.quote_many((sec1, sec2), t_at + timedelta(seconds=10), fields=("last",))
+            pit2.facts_many((sec1, sec2), t_at + timedelta(seconds=10), fields=("upper_limit", "lower_limit"))
         assert exc_info.value.problem.code == "timeout"
     finally:
         svc2.close()

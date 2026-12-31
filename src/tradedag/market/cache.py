@@ -5,7 +5,7 @@ from collections.abc import Callable, Generator, Sequence
 from concurrent.futures import Future
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 from threading import TIMEOUT_MAX, Condition, Event, Lock
 from time import monotonic
@@ -20,9 +20,11 @@ DEFAULT_EVENT_DAYS_CAPACITY = 256
 
 CAPITAL_FIELDS = frozenset({"circulating_shares", "total_shares"})
 FINANCE_FIELDS = CAPITAL_FIELDS | {"listing_date"}
+LIMIT_FIELDS = frozenset({"upper_limit", "lower_limit"})
 DIRECTORY_FIELDS = frozenset(
     {"name", "industry", "blocks", "ordinary_a_share", "exchange_traded_etf", "t_plus_zero", "st"}
 )
+_LIMIT_NONE_CACHE_CUTOFF = time(9, 15)
 
 _CORE_QUOTE_FIELDS = frozenset(
     {
@@ -30,8 +32,6 @@ _CORE_QUOTE_FIELDS = frozenset(
         "open",
         "previous_close",
         "change_pct",
-        "upper_limit",
-        "lower_limit",
         "high",
         "low",
         "volume_shares",
@@ -340,6 +340,11 @@ class _FactsSlot:
     blocks: frozenset[str] | None = None
     suspended: bool | None = None
     suspended_stamp: Stamp | None = None
+    limits_day: date | None = None
+    limits_stamp: Stamp | None = None
+    limits_fields: frozenset[str] = frozenset()
+    upper_limit: Decimal | None = None
+    lower_limit: Decimal | None = None
     finance_day: date | None = None
     finance_stamp: Stamp | None = None
     finance_fields: frozenset[str] = frozenset()
@@ -606,8 +611,6 @@ class MarketCache:
             open=None,
             previous_close=None,
             change_pct=None,
-            upper_limit=None,
-            lower_limit=None,
             bids=(),
             asks=(),
             book_stamp=None,
@@ -726,6 +729,8 @@ class MarketCache:
         slot = self._facts.get(_identity(security))
         if slot is None or slot.live is None or not fresh(self._clock, slot.live.stamp):
             return None
+        if slot.live.problems:
+            return None
         if not financial:
             return slot.live
         day = self._today()
@@ -741,81 +746,24 @@ class MarketCache:
             )
         return None
 
-    def today_capital_facts(self, security: Security) -> SecurityFacts | None:
+    def store_live_facts(
+        self,
+        security: Security,
+        fetched: SecurityFacts,
+        fetched_fields: frozenset[str],
+        requested_fields: frozenset[str],
+    ) -> SecurityFacts:
         """
-        返回当日已缓存的股本财务字段视图，供单股状态刷新复用。
+        按字段差量合并单股实时辅助事实，并将无字段级故障的当日目录、涨跌停与股本无损写入槽位。
         """
-        slot = self._facts.get(_identity(security))
-        day = self._today()
-        if (
-            slot is not None
-            and slot.finance_day == day
-            and slot.finance_stamp is not None
-            and slot.finance_fields >= CAPITAL_FIELDS
-        ):
-            return SecurityFacts(
-                security=_identity(security),
-                stamp=slot.finance_stamp,
-                ordinary_a_share=slot.ordinary_a_share if slot.directory_day == day else None,
-                st=None,
-                suspended=None,
-                circulating_shares=slot.circulating_shares,
-                total_shares=slot.total_shares,
-                finance_stamp=slot.finance_stamp,
-                listing_date=slot.listing_date,
-                exchange_traded_etf=slot.exchange_traded_etf if slot.directory_day == day else None,
-                t_plus_zero=slot.t_plus_zero if slot.directory_day == day else None,
-            )
-        return None
-
-    def store_live_facts(self, security: Security, facts: SecurityFacts, *, fetched_financial: bool) -> None:
-        """
-        保存单股五秒实时辅助事实，并将当日有效名称、品种身份、当日回转标志与股本无损合并进事实槽位。
-        """
-        ident = _identity(security)
-        day = self._today()
-
-        def merge(current: _FactsSlot | None) -> _FactsSlot:
-            prev = current or _FactsSlot()
-            fields = frozenset(
-                field
-                for field in DIRECTORY_FIELDS
-                if (facts.security.name if field == "name" else getattr(facts, field)) is not None
-            )
-            directory = _merge_directory(prev, facts, day, fields)
-
-            fin_same = prev.finance_day == day
-            fin_day = day if fin_same else None
-            fin_stamp = prev.finance_stamp if fin_same else None
-            fin_fields = prev.finance_fields if fin_same else frozenset()
-            circ = prev.circulating_shares if fin_same else None
-            total = prev.total_shares if fin_same else None
-            listing = prev.listing_date if fin_same else None
-            if fetched_financial and facts.finance_stamp is not None and facts.finance_stamp.trading_date == day:
-                fin_day = day
-                fin_stamp = facts.finance_stamp
-                fin_fields = fin_fields | CAPITAL_FIELDS
-                circ = facts.circulating_shares
-                total = facts.total_shares
-                if facts.listing_date is not None:
-                    fin_fields = fin_fields | {"listing_date"}
-                    listing = facts.listing_date
-
-            return replace(
-                directory,
-                live=facts,
-                suspended=facts.suspended if facts.suspended is not None else prev.suspended,
-                suspended_stamp=facts.stamp if facts.suspended is not None else prev.suspended_stamp,
-                last_assembled=None,
-                finance_day=fin_day,
-                finance_stamp=fin_stamp,
-                finance_fields=fin_fields,
-                circulating_shares=circ,
-                total_shares=total,
-                listing_date=listing,
-            )
-
-        self._facts.update(ident, merge)
+        merged = self._merge_facts_slot(
+            security,
+            fetched,
+            fetched_fields,
+            requested_fields,
+            update_live=True,
+        )
+        return merged
 
     def lookup_facts_many(
         self, security: Security, requested_fields: frozenset[str]
@@ -837,7 +785,13 @@ class MarketCache:
             or not fresh(self._clock, slot.suspended_stamp)
         ):
             missing.add("suspended")
-        missing.update(requested_fields - DIRECTORY_FIELDS - FINANCE_FIELDS - {"suspended"})
+        req_limits = requested_fields & LIMIT_FIELDS
+        if req_limits:
+            if slot is None or slot.limits_day != day or slot.limits_stamp is None:
+                missing.update(req_limits)
+            else:
+                missing.update(req_limits - slot.limits_fields)
+        missing.update(requested_fields - DIRECTORY_FIELDS - LIMIT_FIELDS - FINANCE_FIELDS - {"suspended"})
         req_fin = requested_fields & FINANCE_FIELDS
         if req_fin:
             if slot is None or slot.finance_day != day or slot.finance_stamp is None:
@@ -852,9 +806,23 @@ class MarketCache:
             susp_stale = cached_obj.suspended is not None and (
                 slot.suspended_stamp is None or not fresh(self._clock, slot.suspended_stamp)
             )
-            if not susp_stale and requested_fields <= cached_fields and cached_obj.stamp.trading_date == day:
+            if (
+                not susp_stale
+                and not cached_obj.problems
+                and requested_fields <= cached_fields
+                and cached_obj.stamp.trading_date == day
+                and ("suspended" not in requested_fields or fresh(self._clock, cached_obj.stamp))
+            ):
                 return cached_obj, frozenset()
-        return self._assemble_batch_facts(_identity(security), slot, day), frozenset()
+        return (
+            self._assemble_batch_facts(
+                _identity(security),
+                slot,
+                day,
+                requested_fields=requested_fields,
+            ),
+            frozenset(),
+        )
 
     def store_batch_facts(
         self,
@@ -864,17 +832,63 @@ class MarketCache:
         requested_fields: frozenset[str],
     ) -> SecurityFacts:
         """
-        按拉取到的字段子集无损合并当日目录与股本财务事实，并返回合并后的完整视图。
+        按拉取到的字段子集无损合并当日目录、涨跌停与股本财务事实，并返回合并后的完整视图。
         """
+        return self._merge_facts_slot(
+            security,
+            fetched,
+            fetched_fields,
+            requested_fields,
+            update_live=False,
+        )
+
+    def _merge_facts_slot(
+        self,
+        security: Security,
+        fetched: SecurityFacts,
+        fetched_fields: frozenset[str],
+        requested_fields: frozenset[str],
+        *,
+        update_live: bool,
+    ) -> SecurityFacts:
         ident = _identity(security)
         day = self._today()
         got_fin = fetched_fields & FINANCE_FIELDS
-
+        got_limits = fetched_fields & LIMIT_FIELDS
+        has_unscoped_problem = any(p.field is None for p in fetched.problems)
+        problem_fields = (
+            fetched_fields if has_unscoped_problem else {p.field for p in fetched.problems if p.field is not None}
+        )
         merged_result: list[SecurityFacts] = []
 
         def merge(current: _FactsSlot | None) -> _FactsSlot:
             prev = current or _FactsSlot()
-            directory = _merge_directory(prev, fetched, day, fetched_fields)
+            directory = _merge_directory(prev, fetched, day, fetched_fields - problem_fields)
+
+            limits_same = prev.limits_day == day
+            limits_day = day if limits_same else None
+            limits_stamp = prev.limits_stamp if limits_same else None
+            limits_fields = prev.limits_fields if limits_same else frozenset()
+            upper_limit = prev.upper_limit if limits_same else None
+            lower_limit = prev.lower_limit if limits_same else None
+            if got_limits and fetched.stamp.trading_date == day:
+                allow_none = fetched.stamp.received_at.astimezone(BEIJING).time() >= _LIMIT_NONE_CACHE_CUTOFF and not (
+                    problem_fields & LIMIT_FIELDS
+                )
+                newly_covered: set[str] = set()
+                if "upper_limit" in got_limits and "upper_limit" not in problem_fields:
+                    upper_limit = fetched.upper_limit
+                    if upper_limit is not None or allow_none:
+                        newly_covered.add("upper_limit")
+                if "lower_limit" in got_limits and "lower_limit" not in problem_fields:
+                    lower_limit = fetched.lower_limit
+                    if lower_limit is not None or allow_none:
+                        newly_covered.add("lower_limit")
+                if newly_covered:
+                    limits_day = day
+                    limits_stamp = fetched.stamp
+                    limits_fields = limits_fields | frozenset(newly_covered)
+
             fin_same = prev.finance_day == day
             fin_day = day if fin_same else None
             fin_stamp = prev.finance_stamp if fin_same else None
@@ -883,20 +897,22 @@ class MarketCache:
             total = prev.total_shares if fin_same else None
             listing = prev.listing_date if fin_same else None
             if got_fin and fetched.finance_stamp is not None and fetched.finance_stamp.trading_date == day:
-                fin_day = day
-                fin_stamp = fetched.finance_stamp
-                fin_fields = fin_fields | got_fin
-                if "circulating_shares" in got_fin:
-                    circ = fetched.circulating_shares
-                if "total_shares" in got_fin:
-                    total = fetched.total_shares
-                if "listing_date" in got_fin:
-                    listing = fetched.listing_date
+                clean_fin = got_fin - problem_fields
+                if clean_fin:
+                    fin_day = day
+                    fin_stamp = fetched.finance_stamp
+                    fin_fields = fin_fields | clean_fin
+                    if "circulating_shares" in clean_fin:
+                        circ = fetched.circulating_shares
+                    if "total_shares" in clean_fin:
+                        total = fetched.total_shares
+                    if "listing_date" in clean_fin:
+                        listing = fetched.listing_date
 
             suspended = prev.suspended
             suspended_stamp = prev.suspended_stamp
             if "suspended" in fetched_fields:
-                if fresh(self._clock, fetched.stamp):
+                if "suspended" not in problem_fields and fresh(self._clock, fetched.stamp):
                     suspended = fetched.suspended
                     suspended_stamp = fetched.stamp
                 else:
@@ -908,6 +924,11 @@ class MarketCache:
                 live=prev.live,
                 suspended=suspended,
                 suspended_stamp=suspended_stamp,
+                limits_day=limits_day,
+                limits_stamp=limits_stamp,
+                limits_fields=limits_fields,
+                upper_limit=upper_limit,
+                lower_limit=lower_limit,
                 finance_day=fin_day,
                 finance_stamp=fin_stamp,
                 finance_fields=fin_fields,
@@ -915,12 +936,37 @@ class MarketCache:
                 total_shares=total,
                 listing_date=listing,
             )
-            assembled = self._assemble_batch_facts(ident, next_slot, day, fallback_stamp=fetched.stamp)
-            covered = fin_fields | {field for field in DIRECTORY_FIELDS if getattr(directory, field) is not None}
+            assembled = self._assemble_batch_facts(
+                ident,
+                next_slot,
+                day,
+                requested_fields=requested_fields,
+                fallback_stamp=fetched.stamp,
+                problems=fetched.problems,
+                override_suspended=(
+                    fetched.suspended
+                    if "suspended" in fetched_fields and not fresh(self._clock, fetched.stamp)
+                    else None
+                ),
+                use_fetched_stamp_for_live=(
+                    update_live and "suspended" in fetched_fields and not fresh(self._clock, fetched.stamp)
+                ),
+            )
+            covered = (
+                fin_fields
+                | limits_fields
+                | {field for field in DIRECTORY_FIELDS if getattr(directory, field) is not None}
+            )
             if suspended is not None and suspended_stamp is not None and fresh(self._clock, suspended_stamp):
                 covered = covered | {"suspended"}
             merged_result.append(assembled)
-            return replace(next_slot, last_assembled=(covered | requested_fields, assembled))
+            live_entry = (
+                (assembled if not assembled.problems and fresh(self._clock, assembled.stamp) else None)
+                if update_live
+                else prev.live
+            )
+            last_assembled = None if assembled.problems else (covered | (requested_fields - problem_fields), assembled)
+            return replace(next_slot, live=live_entry, last_assembled=last_assembled)
 
         self._facts.update(ident, merge)
         return merged_result[0] if merged_result else fetched
@@ -931,24 +977,37 @@ class MarketCache:
         slot: _FactsSlot,
         day: date,
         *,
+        requested_fields: frozenset[str] = frozenset(),
         fallback_stamp: Stamp | None = None,
+        problems: tuple[Problem, ...] = (),
+        override_suspended: bool | None = None,
+        use_fetched_stamp_for_live: bool = False,
     ) -> SecurityFacts:
         dir_ok = slot.directory_day == day
+        limits_ok = slot.limits_day == day
         fin_ok = slot.finance_day == day
         susp_ok = slot.suspended_stamp is not None and fresh(self._clock, slot.suspended_stamp)
-        stamp = (
-            (slot.directory_stamp if dir_ok and slot.directory_stamp is not None else None)
-            or (slot.finance_stamp if fin_ok and slot.finance_stamp is not None else None)
-            or (slot.suspended_stamp if susp_ok else None)
-            or fallback_stamp
-        )
+        if use_fetched_stamp_for_live and fallback_stamp is not None:
+            stamp = fallback_stamp
+        elif "suspended" in requested_fields and susp_ok:
+            stamp = slot.suspended_stamp
+        else:
+            stamp = (
+                (slot.limits_stamp if (requested_fields & LIMIT_FIELDS) and limits_ok and slot.limits_stamp else None)
+                or (slot.directory_stamp if dir_ok and slot.directory_stamp is not None else None)
+                or (slot.limits_stamp if limits_ok and slot.limits_stamp is not None else None)
+                or (slot.finance_stamp if fin_ok and slot.finance_stamp is not None else None)
+                or (slot.suspended_stamp if susp_ok else None)
+                or fallback_stamp
+            )
         assert stamp is not None
+        suspended_val = override_suspended if use_fetched_stamp_for_live else (slot.suspended if susp_ok else None)
         return SecurityFacts(
             security=Security(ident.market, ident.code, slot.name if dir_ok else None),
             stamp=stamp,
             ordinary_a_share=slot.ordinary_a_share if dir_ok else None,
             st=slot.st if dir_ok else None,
-            suspended=slot.suspended if susp_ok else None,
+            suspended=suspended_val,
             circulating_shares=slot.circulating_shares if fin_ok else None,
             total_shares=slot.total_shares if fin_ok else None,
             finance_stamp=slot.finance_stamp if fin_ok else None,
@@ -957,6 +1016,9 @@ class MarketCache:
             exchange_traded_etf=slot.exchange_traded_etf if dir_ok else None,
             t_plus_zero=slot.t_plus_zero if dir_ok else None,
             blocks=slot.blocks if dir_ok else None,
+            upper_limit=slot.upper_limit if limits_ok else None,
+            lower_limit=slot.lower_limit if limits_ok else None,
+            problems=problems,
         )
 
     def cached_name(self, security: Security) -> str | None:

@@ -914,6 +914,7 @@ def test_submission_refreshes_same_day_sellable_conservatively_when_facts_change
         assert plan["same_day_sellable"] is True
 
         s.market_capability.t_plus_zero[T0_ETF] = None
+        s.clear_market_facts_cache()
         s.advance(s.clock.now() + timedelta(seconds=10))
         order = s.call("POST", f"plans/{plan['plan_id']}/confirm")
         submitted_plan = s.call("GET", f"plans/{plan['plan_id']}")

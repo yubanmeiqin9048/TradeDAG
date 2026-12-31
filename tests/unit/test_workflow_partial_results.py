@@ -4,7 +4,7 @@ from decimal import Decimal
 from unittest.mock import Mock
 
 import pytest
-from tradedag_sdk.data import Bar, History, InputSpec, Quote, Stamp
+from tradedag_sdk.data import Bar, History, InputSpec, Quote, SecurityFacts, Stamp
 
 from tests.support.market_fake import configure_batches
 from tests.unit.test_formula_engine import NOW, expression
@@ -215,8 +215,6 @@ def test_input_collection_only_skips_member_scoped_missing_data(workflow_setup, 
             None,
             None,
             None,
-            None,
-            None,
             (),
             (),
             None,
@@ -249,32 +247,25 @@ def test_dynainfo_limit_read_failure_blocks_node_but_missing_limit_only_skips_me
     formulas.dependencies.side_effect = lambda definition, use: dependencies(select(definition, use))
     formulas.evaluate.side_effect = evaluate
 
-    def quote(security, deadline):
+    def facts(security, deadline, *, financial=False):
+        del deadline, financial
         problems = (
             (Problem("read_failed", "涨停来源读取失败", subject=security, field="upper_limit"),)
             if read_failed and security == BAD
             else ()
         )
-        return Quote(
+        return SecurityFacts(
             security,
             Stamp(security.code, clock.now(), None, clock.now().date(), "行情"),
-            Decimal(7),
-            None,
-            None,
-            None,
-            None if security == BAD else Decimal(8),
-            None,
-            (),
-            (),
-            None,
+            True,
+            False,
+            False,
+            upper_limit=None if security == BAD else Decimal(8),
+            lower_limit=None,
             problems=problems,
-            high=None,
-            volume_shares=None,
-            amount=None,
-            low=None,
         )
 
-    market.quote.side_effect = quote
+    market.facts.side_effect = facts
     wid, revision = _ready(svc, _filters())
     run = svc.trigger(wid, "entry", revision, "limits")
     _finished(svc, run.run_id)
@@ -303,8 +294,6 @@ def test_skipped_quote_deadline_does_not_expire_valid_members(missing_first: boo
             security,
             Stamp(security.code, NOW + timedelta(seconds=age), None, NOW.date(), "行情"),
             price,
-            None,
-            None,
             None,
             None,
             None,
@@ -390,8 +379,6 @@ def test_independent_rule_order_and_unknown_rule_do_not_change_quote_reads_or_va
                     "-".join(fields), NOW - timedelta(seconds=30 if "high" in fields else 0), None, NOW.date(), "行情"
                 ),
                 Decimal(7),
-                None,
-                None,
                 None,
                 None,
                 None,

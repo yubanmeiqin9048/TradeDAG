@@ -259,8 +259,6 @@ def _quote(sec: Security, last: float | None, prev: float = 10.0, *, problems: t
         Decimal(str(prev)),
         Decimal(str(prev)),
         pct,
-        Decimal("11.00"),
-        Decimal("9.00"),
         (),
         (),
         None,

@@ -723,25 +723,33 @@ class PointInTimeMarketData:
         if cached is not None:
             return cached.value
         ratio: Decimal | None = None
-        try:
-            fetched = self._cache.market.quote_many((ident,), real_dl, fields=("upper_limit", "previous_close"))
-        except Rejected as exc:
-            if exc.problem.code not in ("missing_input", "unsupported", "read_failed"):
-                raise
-            fetched = {}
-        entry = fetched.get(ident)
+        upper: Decimal | None = None
+        static_limits = self._try_static_facts(ident, ("upper_limit",), real_dl)
         if (
-            isinstance(entry, Quote)
-            and entry.upper_limit is not None
-            and entry.previous_close is not None
-            and entry.upper_limit.is_finite()
-            and entry.previous_close.is_finite()
-            and entry.upper_limit > 0
-            and entry.previous_close > 0
+            static_limits is not None
+            and static_limits.upper_limit is not None
+            and static_limits.upper_limit.is_finite()
+            and static_limits.upper_limit > 0
         ):
-            candidate = (entry.upper_limit / entry.previous_close - Decimal(1)).quantize(
-                Decimal("0.01"), rounding=ROUND_HALF_UP
-            )
+            upper = static_limits.upper_limit
+        prev_close: Decimal | None = None
+        if upper is not None:
+            try:
+                fetched = self._cache.market.quote_many((ident,), real_dl, fields=("previous_close",))
+            except Rejected as exc:
+                if exc.problem.code not in ("missing_input", "unsupported", "read_failed"):
+                    raise
+                fetched = {}
+            entry = fetched.get(ident)
+            if (
+                isinstance(entry, Quote)
+                and entry.previous_close is not None
+                and entry.previous_close.is_finite()
+                and entry.previous_close > 0
+            ):
+                prev_close = entry.previous_close
+        if upper is not None and prev_close is not None:
+            candidate = (upper / prev_close - Decimal(1)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             if Decimal(0) < candidate < Decimal(1):
                 ratio = candidate
         if ratio is None and is_etf_security(ident):
@@ -919,6 +927,53 @@ class PointInTimeMarketData:
             return upper, lower
         return None, None
 
+    def _previous_close_for_limits(
+        self,
+        security: Security,
+        at: datetime,
+        real_dl: datetime,
+        *,
+        intraday_problem: Problem | None = None,
+        capital_problem: Problem | None = None,
+    ) -> Decimal | None:
+        day = at.date()
+        if at.time() < _OPEN_AUCTION_TIME:
+            previous_close = self._previous_close_from_daily(
+                security, day, real_dl, preloaded_capital_problem=capital_problem
+            )
+            if previous_close is not None:
+                return previous_close
+            if intraday_problem is not None:
+                if intraday_problem.code in _ISOLATED_INTRADAY_CODES:
+                    return None
+                raise Rejected(intraday_problem)
+            try:
+                intraday = self._get_intraday(security, day, real_dl)
+            except Rejected as exc:
+                if exc.problem.code in _ISOLATED_INTRADAY_CODES:
+                    return None
+                raise
+            return self._effective_previous_close(
+                security, day, intraday, real_dl, preloaded_capital_problem=capital_problem
+            )
+        if intraday_problem is not None:
+            if intraday_problem.code in _ISOLATED_INTRADAY_CODES:
+                return self._previous_close_from_daily(
+                    security, day, real_dl, preloaded_capital_problem=capital_problem
+                )
+            raise Rejected(intraday_problem)
+        try:
+            intraday = self._get_intraday(security, day, real_dl)
+        except Rejected as exc:
+            if exc.problem.code in _ISOLATED_INTRADAY_CODES:
+                return self._previous_close_from_daily(
+                    security, day, real_dl, preloaded_capital_problem=capital_problem
+                )
+            raise
+        return self._effective_previous_close(
+            security, day, intraday, real_dl, preloaded_capital_problem=capital_problem
+        )
+
     def _synthesize_quote(
         self,
         security: Security,
@@ -926,7 +981,6 @@ class PointInTimeMarketData:
         real_dl: datetime,
         *,
         day_facts: HistoricalDayFacts | None,
-        limit_static_prefetched: bool = False,
         preloaded_capital_problem: Problem | None = None,
     ) -> Quote:
         day = at.date()
@@ -942,14 +996,6 @@ class PointInTimeMarketData:
                     security, day, intraday, real_dl, preloaded_capital_problem=preloaded_capital_problem
                 )
                 source = intraday.stamp.source or source
-            upper_limit, lower_limit = self._resolve_price_limits(
-                security,
-                day,
-                previous_close,
-                day_facts,
-                real_dl,
-                limit_static_prefetched=limit_static_prefetched,
-            )
             stamp = self._virtual_stamp(at, source=source)
             return Quote(
                 security=security,
@@ -958,8 +1004,6 @@ class PointInTimeMarketData:
                 open=None,
                 previous_close=previous_close,
                 change_pct=None,
-                upper_limit=upper_limit,
-                lower_limit=lower_limit,
                 bids=(),
                 asks=(),
                 book_stamp=None,
@@ -973,14 +1017,6 @@ class PointInTimeMarketData:
         intraday = self._get_intraday(security, day, real_dl)
         previous_close = self._effective_previous_close(
             security, day, intraday, real_dl, preloaded_capital_problem=preloaded_capital_problem
-        )
-        upper_limit, lower_limit = self._resolve_price_limits(
-            security,
-            day,
-            previous_close,
-            day_facts,
-            real_dl,
-            limit_static_prefetched=limit_static_prefetched,
         )
         stamp = self._virtual_stamp(at, source=intraday.stamp.source or self._source_id())
 
@@ -1068,8 +1104,6 @@ class PointInTimeMarketData:
             open=open_px,
             previous_close=previous_close,
             change_pct=change_pct,
-            upper_limit=upper_limit,
-            lower_limit=lower_limit,
             bids=(),
             asks=(),
             book_stamp=None,
@@ -1118,20 +1152,6 @@ class PointInTimeMarketData:
             preload_problem = intraday_problems.get(_identity(security))
             if preload_problem is not None and preload_problem.code not in _ISOLATED_INTRADAY_CODES:
                 raise Rejected(preload_problem)
-        need_limit_static = tuple(
-            dict.fromkeys(
-                ident
-                for security in unique
-                if is_ordinary_stock(ident := _identity(security))
-                and ident not in intraday_problems
-                and not _has_valid_price_limits(day_facts_map.get(ident))
-            )
-        )
-        prefetched_limit_static: set[Security] = set()
-        if need_limit_static:
-            limit_fields = ("listing_date", "st") if self._approximations.static_facts else ("listing_date",)
-            self._fetch_static_facts_batch(need_limit_static, limit_fields, real_dl, tolerate_read_failed=True)
-            prefetched_limit_static.update(need_limit_static)
         active_idents = tuple(
             dict.fromkeys(ident for security in unique if (ident := _identity(security)) not in intraday_problems)
         )
@@ -1149,7 +1169,6 @@ class PointInTimeMarketData:
                     at,
                     real_dl,
                     day_facts=day_facts_map.get(ident),
-                    limit_static_prefetched=ident in prefetched_limit_static,
                     preloaded_capital_problem=capital_problems.get(ident),
                 )
             except Rejected as exc:
@@ -1858,6 +1877,7 @@ class PointInTimeMarketData:
         capital_problem: Problem | None = None,
         share_fallback_entry: SecurityFacts | Problem | None = None,
         share_fallback_prefetched: bool = False,
+        limit_static_prefetched: bool = False,
     ) -> SecurityFacts:
         day = at.date()
         ordinary = is_ordinary_stock(security)
@@ -1969,6 +1989,30 @@ class PointInTimeMarketData:
             if used_static:
                 self._usage.record_static_facts()
 
+        upper_limit: Decimal | None = None
+        lower_limit: Decimal | None = None
+        if "upper_limit" in requested_fields or "lower_limit" in requested_fields:
+            if _has_valid_price_limits(day_facts):
+                upper_limit, lower_limit = self._resolve_price_limits(
+                    security, day, None, day_facts, real_dl, limit_static_prefetched=limit_static_prefetched
+                )
+            elif not is_index_security(security):
+                prev_close = self._previous_close_for_limits(
+                    security,
+                    at,
+                    real_dl,
+                    intraday_problem=intraday_problem,
+                    capital_problem=capital_problem,
+                )
+                upper_limit, lower_limit = self._resolve_price_limits(
+                    security,
+                    day,
+                    prev_close,
+                    day_facts,
+                    real_dl,
+                    limit_static_prefetched=limit_static_prefetched,
+                )
+
         return SecurityFacts(
             security=resolved_sec,
             stamp=stamp,
@@ -1983,6 +2027,8 @@ class PointInTimeMarketData:
             exchange_traded_etf=etf,
             t_plus_zero=t_plus_zero,
             blocks=blocks,
+            upper_limit=upper_limit,
+            lower_limit=lower_limit,
         )
 
     def facts(self, security: Security, deadline: datetime, *, financial: bool = False) -> SecurityFacts:
@@ -1992,7 +2038,17 @@ class PointInTimeMarketData:
         _validate_market_security(security)
         real_dl = self.real_deadline(deadline)
         at = self.as_of
-        requested = {"name", "suspended", "st", "t_plus_zero", "industry", "blocks", "listing_date"}
+        requested = {
+            "name",
+            "suspended",
+            "st",
+            "t_plus_zero",
+            "industry",
+            "blocks",
+            "listing_date",
+            "upper_limit",
+            "lower_limit",
+        }
         if financial:
             requested.update({"circulating_shares", "total_shares"})
         day_facts = self._get_day_facts(security, at.date(), real_dl)
@@ -2001,12 +2057,11 @@ class PointInTimeMarketData:
             if financial:
                 static_fields.extend(["industry", "blocks", "t_plus_zero", "st"])
             else:
-                static_fields = ["name"]
                 if is_ordinary_stock(security) and (day_facts is None or day_facts.st is None):
                     static_fields.append("st")
                 if is_etf_security(security):
                     static_fields.append("t_plus_zero")
-        static = self._try_static_facts(security, tuple(static_fields), real_dl)
+        static = self._try_static_facts(security, tuple(dict.fromkeys(static_fields)), real_dl)
         return self._build_facts(
             security,
             at,
@@ -2020,7 +2075,7 @@ class PointInTimeMarketData:
         self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...]
     ) -> dict[Security, SecurityFacts | Problem]:
         """
-        按因子字段在当前虚拟时刻 `as_of` 批量读取辅助事实；历史股本来自逐日事实或股本变动阶跃，静态字段按开关门控。
+        按因子字段在当前虚拟时刻 `as_of` 批量读取辅助事实；历史股本来自逐日事实或股本变动阶跃，当日涨跌停优先取逐日事实，静态字段按开关门控。
         """
         unique = tuple(dict.fromkeys(_identity(sec) for sec in securities))
         for security in unique:
@@ -2045,14 +2100,17 @@ class PointInTimeMarketData:
                 for sec in unique
             }
 
-        need_day_facts = bool(requested & {"circulating_shares", "total_shares", "suspended", "st"})
+        need_limits = bool(requested & {"upper_limit", "lower_limit"})
+        need_day_facts = bool(
+            requested & {"circulating_shares", "total_shares", "suspended", "st", "upper_limit", "lower_limit"}
+        )
         day_facts_map = self._get_day_facts_batch(unique, at.date(), real_dl) if need_day_facts else {}
 
         capital_problems: dict[Security, Problem] = {}
         share_fallback_map: dict[Security, SecurityFacts | Problem] = {}
         share_fallback_prefetched: set[Security] = set()
+        need_capital_set: list[Security] = []
         if requested & {"circulating_shares", "total_shares"}:
-            need_capital: list[Security] = []
             for sec in unique:
                 df = day_facts_map.get(sec)
                 need_circ = "circulating_shares" in requested and (
@@ -2062,11 +2120,20 @@ class PointInTimeMarketData:
                     df is None or df.total_shares is None or df.total_shares <= 0
                 )
                 if need_circ or need_total:
-                    need_capital.append(sec)
-            if need_capital:
-                capital_problems = self._get_capital_changes_batch(tuple(need_capital), at.date(), real_dl)
+                    need_capital_set.append(sec)
+        if need_limits:
+            for sec in unique:
+                if (
+                    not is_index_security(sec)
+                    and not _has_valid_price_limits(day_facts_map.get(sec))
+                    and sec not in need_capital_set
+                ):
+                    need_capital_set.append(sec)
+        if need_capital_set:
+            capital_problems = self._get_capital_changes_batch(tuple(need_capital_set), at.date(), real_dl)
+            if requested & {"circulating_shares", "total_shares"}:
                 need_share_fallback: list[Security] = []
-                for sec in need_capital:
+                for sec in need_capital_set:
                     if not is_ordinary_stock(sec) or sec in capital_problems:
                         continue
                     cached_cap = self._capital_cache.get(sec)
@@ -2101,9 +2168,9 @@ class PointInTimeMarketData:
                     share_fallback_prefetched.update(need_share_fallback)
 
         intraday_problems: dict[Security, Problem] = {}
+        need_intraday: list[Security] = []
+        day = at.date()
         if "suspended" in requested:
-            day = at.date()
-            need_intraday: list[Security] = []
             for sec in unique:
                 if _has_open_auction_record(day_facts_map.get(sec)):
                     continue
@@ -2111,8 +2178,26 @@ class PointInTimeMarketData:
                 if cached_daily is not None and cached_daily.close.is_finite() and cached_daily.close > 0:
                     continue
                 need_intraday.append(sec)
-            if need_intraday:
-                intraday_problems = self._get_intraday_batch(tuple(need_intraday), day, real_dl)
+        if need_limits and at.time() >= _OPEN_AUCTION_TIME:
+            for sec in unique:
+                if (
+                    not is_index_security(sec)
+                    and not _has_valid_price_limits(day_facts_map.get(sec))
+                    and sec not in need_intraday
+                ):
+                    need_intraday.append(sec)
+        if need_intraday:
+            intraday_problems = self._get_intraday_batch(tuple(need_intraday), day, real_dl)
+
+        prefetched_limit_static: set[Security] = set()
+        if need_limits:
+            need_limit_static = tuple(
+                sec for sec in unique if is_ordinary_stock(sec) and not _has_valid_price_limits(day_facts_map.get(sec))
+            )
+            if need_limit_static:
+                limit_fields = ("listing_date", "st") if self._approximations.static_facts else ("listing_date",)
+                self._fetch_static_facts_batch(need_limit_static, limit_fields, real_dl, tolerate_read_failed=True)
+                prefetched_limit_static.update(need_limit_static)
 
         candidate_static_fields = (
             ("name", "listing_date", "industry", "blocks", "t_plus_zero", "st")
@@ -2158,6 +2243,7 @@ class PointInTimeMarketData:
                 capital_problem=capital_problems.get(sec),
                 share_fallback_entry=share_fallback_map.get(sec),
                 share_fallback_prefetched=sec in share_fallback_prefetched,
+                limit_static_prefetched=sec in prefetched_limit_static,
             )
         return out
 

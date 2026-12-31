@@ -501,8 +501,6 @@ def _make_market_plugin(clock: _SwitchableClock) -> PluginDescriptor:
                     open=Decimal("10.00"),
                     previous_close=Decimal("10.00"),
                     change_pct=Decimal(0),
-                    upper_limit=Decimal("11.00"),
-                    lower_limit=Decimal("9.00"),
                     bids=levels,
                     asks=levels,
                     book_stamp=st if want_book else None,
@@ -525,7 +523,18 @@ def _make_market_plugin(clock: _SwitchableClock) -> PluginDescriptor:
         ) -> dict[Security, SecurityFacts | Problem]:
             del deadline, fields, stop
             st = self._stamp()
-            return {security: SecurityFacts(security, st, True, False, False) for security in securities}
+            return {
+                security: SecurityFacts(
+                    security,
+                    st,
+                    True,
+                    False,
+                    False,
+                    upper_limit=Decimal("15.00"),
+                    lower_limit=Decimal("8.00"),
+                )
+                for security in securities
+            }
 
         def histories(
             self,

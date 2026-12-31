@@ -722,8 +722,6 @@ def test_default_registry_market_single_selection_and_multi_capability_drain_ord
                     open=Decimal("10.0"),
                     previous_close=Decimal("10.0"),
                     change_pct=Decimal(0),
-                    upper_limit=Decimal("11.0"),
-                    lower_limit=Decimal("9.0"),
                     bids=(BookLevel(1, Decimal("10.0"), Decimal(100)),),
                     asks=(BookLevel(1, Decimal("10.0"), Decimal(100)),),
                     book_stamp=evidence,

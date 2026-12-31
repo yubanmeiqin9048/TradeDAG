@@ -564,8 +564,6 @@ def test_selected_holding_outputs_do_not_require_calendar(desk, monkeypatch):
         None,
         None,
         None,
-        None,
-        None,
         (),
         (),
         None,

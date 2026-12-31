@@ -59,8 +59,6 @@ def _make_quote(security: Security, price: int, at) -> Quote:
         None,
         None,
         None,
-        None,
-        None,
         (),
         (),
         None,

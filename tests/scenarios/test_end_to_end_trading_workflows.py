@@ -63,8 +63,6 @@ def _make_quote(
         open=prev_close,
         previous_close=prev_close,
         change_pct=change_pct,
-        upper_limit=(prev_close * Decimal("1.10")).quantize(Decimal("0.01")),
-        lower_limit=(prev_close * Decimal("0.90")).quantize(Decimal("0.01")),
         bids=bids or (BookLevel(1, last, Decimal(50000)),),
         asks=asks or (BookLevel(1, last, Decimal(50000)),),
         book_stamp=stamp,

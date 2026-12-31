@@ -73,8 +73,6 @@ def _quote(
     last: Decimal | None = Decimal("8.4"),
     opening: Decimal | None = Decimal("8.08"),
     previous_close: Decimal | None = Decimal(8),
-    upper_limit: Decimal | None = Decimal("8.80"),
-    lower_limit: Decimal | None = Decimal("7.20"),
     with_book: bool = True,
     problems: tuple[Problem, ...] = (),
     source: str = "raw",
@@ -90,8 +88,6 @@ def _quote(
         open=opening,
         previous_close=previous_close,
         change_pct=pct,
-        upper_limit=upper_limit,
-        lower_limit=lower_limit,
         bids=bids,
         asks=(),
         book_stamp=book_stamp,
@@ -111,6 +107,8 @@ def _facts(
     ordinary: bool | None = True,
     st: bool | None = False,
     suspended: bool | None = False,
+    upper_limit: Decimal | None = Decimal("8.80"),
+    lower_limit: Decimal | None = Decimal("7.20"),
     financial: bool = False,
     circulating: Decimal | None = Decimal(120000),
     total: Decimal | None = Decimal(200000),
@@ -124,6 +122,8 @@ def _facts(
         ordinary_a_share=ordinary,
         st=st,
         suspended=suspended,
+        upper_limit=upper_limit,
+        lower_limit=lower_limit,
         circulating_shares=circulating if financial else None,
         total_shares=total if financial else None,
         finance_stamp=fin_stamp,
@@ -164,13 +164,10 @@ class _FakeReader(MarketCapability):
         if self.quotes_fn is not None:
             return self.quotes_fn(securities, deadline, fields=fields, stop=stop)
         want_book = "book" in fields
-        limits = "upper_limit" in fields or want_book
         return {
             sec: _quote(
                 self.clock,
                 sec,
-                upper_limit=Decimal("8.80") if limits else None,
-                lower_limit=Decimal("7.20") if limits else None,
                 with_book=want_book,
             )
             for sec in securities
@@ -197,6 +194,8 @@ class _FakeReader(MarketCapability):
                 ordinary=True if need_name else None,
                 st=False if "st" in fields else None,
                 suspended=False if "suspended" in fields else None,
+                upper_limit=Decimal("8.80") if "upper_limit" in fields else None,
+                lower_limit=Decimal("7.20") if "lower_limit" in fields else None,
                 financial=financial,
             )
             for sec in securities

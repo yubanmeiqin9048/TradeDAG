@@ -189,8 +189,8 @@ def test_field_catalog_http_exports_etf_security_rules(tmp_path: Path) -> None:
         assert tuple(rules["sz_etf_prefixes"]) == EXPECTED_SZ_ETF_PREFIXES
 
 
-def test_market_v6_contract_models_and_cli_check(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert MARKET_API_VERSION == 6
+def test_market_v7_contract_models_and_cli_check(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert MARKET_API_VERSION == 7
 
     now = datetime(2026, 11, 20, 10, 0, tzinfo=BEIJING)
     stamp = Stamp("s1", now, now, date(2026, 11, 20), "test")
@@ -202,8 +202,6 @@ def test_market_v6_contract_models_and_cli_check(tmp_path: Path, capsys: pytest.
         open=Decimal("3.800"),
         previous_close=Decimal("3.790"),
         change_pct=Decimal("0.66"),
-        upper_limit=Decimal("4.169"),
-        lower_limit=Decimal("3.411"),
         bids=(),
         asks=(),
         book_stamp=None,
@@ -221,8 +219,6 @@ def test_market_v6_contract_models_and_cli_check(tmp_path: Path, capsys: pytest.
         open=Decimal("3.800"),
         previous_close=Decimal("3.790"),
         change_pct=Decimal("0.66"),
-        upper_limit=Decimal("4.169"),
-        lower_limit=Decimal("3.411"),
         bids=(),
         asks=(),
         book_stamp=None,
@@ -245,7 +241,7 @@ def test_market_v6_contract_models_and_cli_check(tmp_path: Path, capsys: pytest.
 
     demo_dir = Path(__file__).resolve().parents[2] / "examples" / "market_plugins" / "demo"
     assert cli_main(["check", str(demo_dir)]) == 0
-    assert "market:v6" in capsys.readouterr().out
+    assert "market:v7" in capsys.readouterr().out
 
     v3_dir = tmp_path / "old_market_v3"
     pkg_dir = v3_dir / "old_market_v3"
@@ -371,8 +367,6 @@ def test_market_service_accepts_etfs_and_merges_iopv_and_etf_facts() -> None:
                         open=Decimal("3.800"),
                         previous_close=Decimal("3.790"),
                         change_pct=Decimal("0.69"),
-                        upper_limit=Decimal("4.169"),
-                        lower_limit=Decimal("3.411"),
                         bids=(),
                         asks=(),
                         book_stamp=st,
@@ -391,8 +385,6 @@ def test_market_service_accepts_etfs_and_merges_iopv_and_etf_facts() -> None:
                         open=Decimal("3.800") if "last" in wanted else None,
                         previous_close=Decimal("3.790") if "last" in wanted else None,
                         change_pct=Decimal("0.66") if "last" in wanted else None,
-                        upper_limit=Decimal("4.169") if "last" in wanted else None,
-                        lower_limit=Decimal("3.411") if "last" in wanted else None,
                         bids=(),
                         asks=(),
                         book_stamp=None,

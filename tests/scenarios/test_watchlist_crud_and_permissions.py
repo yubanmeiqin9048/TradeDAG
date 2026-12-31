@@ -100,8 +100,6 @@ class MemoryMarketCapability(MarketCapability):
             open=prev,
             previous_close=prev,
             change_pct=Decimal("2.04"),
-            upper_limit=price * Decimal("1.10"),
-            lower_limit=price * Decimal("0.90"),
             bids=(BookLevel(1, price, Decimal(1000)),),
             asks=(BookLevel(1, price + Decimal("0.01"), Decimal(1000)),),
             book_stamp=stamp,

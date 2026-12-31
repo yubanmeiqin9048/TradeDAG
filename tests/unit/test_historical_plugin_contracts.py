@@ -214,10 +214,10 @@ def test_market_v5_historical_models_capability_managed_reader_and_service() -> 
     from tradedag.market.service import MarketRouter, MarketService
     from tradedag.plugin_host import ManagedMarketReader
 
-    assert MARKET_API_VERSION == 6
+    assert MARKET_API_VERSION == 7
     spec = default_capability_registry().get(MARKET_CAPABILITY_ID)
     assert spec is not None
-    assert spec.api_version == 6
+    assert spec.api_version == 7
     assert set(MarketCapability.__abstractmethods__) == {
         "quotes",
         "facts",
@@ -593,7 +593,7 @@ class Plugin(Plugin):
     abstract_mkt_dir = _write_pkg_plugin(
         tmp_path,
         "abstract_mkt",
-        "market = 6",
+        "market = 7",
         """from datetime import datetime
 from tradedag_sdk import ConfigField, ConfigValue, History, InputSpec, Plugin, Problem, Quote, Security, SecurityFacts, StopSignal
 from tradedag_sdk.market import MarketCapability
@@ -684,7 +684,7 @@ class Plugin(Plugin):
     bad_mkt_sig_dir = _write_pkg_plugin(
         tmp_path,
         "bad_mkt_sig",
-        "market = 6",
+        "market = 7",
         """from datetime import date, datetime
 from tradedag_sdk import ConfigField, ConfigValue, History, InputSpec, Plugin, Problem, Quote, Security, SecurityFacts, StopSignal
 from tradedag_sdk.market import CapitalChanges, HistoricalDailyBars, HistoricalIntraday, MarketCapability
@@ -738,7 +738,7 @@ class Plugin(Plugin):
 
     ok_demo_mkt, msg_demo_mkt = check_plugin(repo_root / "examples" / "market_plugins" / "demo")
     assert ok_demo_mkt is True, msg_demo_mkt
-    assert "market:v6" in msg_demo_mkt
+    assert "market:v7" in msg_demo_mkt
 
 
 def test_plugin_manager_rejects_runtime_capability_with_mismatched_v2_signature(tmp_path: Path) -> None:

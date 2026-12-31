@@ -56,8 +56,6 @@ def _quote(sec: Security, last: float | None, prev: float = 10.0, *, problems: t
         D(str(prev)),
         D(str(prev)),
         pct,
-        D("11.00"),
-        D("9.00"),
         (),
         (),
         None,

@@ -181,8 +181,6 @@ class _Market(MarketData):
             None,
             D(10),
             None,
-            D(15),
-            D(8),
             levels,
             levels,
             self.stamp("盘口"),
@@ -195,7 +193,15 @@ class _Market(MarketData):
 
     def facts(self, security: Security, deadline: datetime, *, financial: bool = False) -> SecurityFacts:
         del deadline, financial
-        return SecurityFacts(replace(security, name="股票"), self.stamp("状态"), True, False, False)
+        return SecurityFacts(
+            replace(security, name="股票"),
+            self.stamp("状态"),
+            True,
+            False,
+            False,
+            upper_limit=D(15),
+            lower_limit=D(8),
+        )
 
     def quote_many(
         self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...]
@@ -1004,13 +1010,13 @@ def test_send_unknown_preserves_order_and_reservation_and_fixed_plan_invariants(
             NOW + timedelta(minutes=3),
         )
         (plan2,) = execution.plan_batch(Batch("batch-2", "wf-2", "run-2", (intent2,)))
-        orig_quote = market.quote
+        orig_facts = market.facts
         with monkeypatch.context() as patch:
             patch.setattr(
                 market,
-                "quote",
-                lambda security, deadline: replace(
-                    orig_quote(security, deadline),
+                "facts",
+                lambda security, deadline, *, financial=False: replace(
+                    orig_facts(security, deadline, financial=financial),
                     upper_limit=plan2.limit_price - D("0.10"),
                 ),
             )

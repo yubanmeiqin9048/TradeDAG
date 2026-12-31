@@ -443,7 +443,7 @@ class MarketService(XshgCalendar):
         last_book = self._cache.cached_book_quote(security)
 
         def read(reader: MarketCapability, stop: StopSignal) -> Quote:
-            raw_map = reader.quotes((security,), deadline, fields=("book", "upper_limit", "lower_limit"), stop=stop)
+            raw_map = reader.quotes((security,), deadline, fields=("book",), stop=stop)
             if security not in raw_map:
                 raise Rejected(Problem("missing_input", "来源未返回该证券的数据。", subject=security))
             entry = raw_map[security]
@@ -550,7 +550,7 @@ class MarketService(XshgCalendar):
 
     def facts(self, security: Security, deadline: datetime, *, financial: bool = False) -> SecurityFacts:
         """
-        读取单只证券辅助事实，按五秒复用实时状态、按当日复用股本财务事实，并与同证券并发读取合并。
+        读取单只证券辅助事实，按五秒复用停牌实时状态、按当日差量复用目录、涨跌停与股本事实，并与同证券并发读取合并。
         """
         _validate_market_security(security)
         self._remaining(deadline)
@@ -558,27 +558,41 @@ class MarketService(XshgCalendar):
         if cached is not None:
             return cached
         ident = _identity(security)
+        ordered_fields: tuple[str, ...] = (
+            (
+                "name",
+                "ordinary_a_share",
+                "exchange_traded_etf",
+                "t_plus_zero",
+                "st",
+                "suspended",
+                "upper_limit",
+                "lower_limit",
+                "circulating_shares",
+                "total_shares",
+                "listing_date",
+            )
+            if financial
+            else (
+                "name",
+                "ordinary_a_share",
+                "exchange_traded_etf",
+                "t_plus_zero",
+                "st",
+                "suspended",
+                "upper_limit",
+                "lower_limit",
+            )
+        )
+        requested_fields = frozenset(ordered_fields)
         with self._coalescer.acquire(("facts", ident), self.clock, deadline):
             cached = self._cache.fresh_facts(security, financial=financial)
             if cached is not None:
                 return cached
-            prior_capital = self._cache.today_capital_facts(security) if financial else None
-            fetch_financial = financial and prior_capital is None
-            req_fields: tuple[str, ...] = (
-                (
-                    "name",
-                    "ordinary_a_share",
-                    "exchange_traded_etf",
-                    "t_plus_zero",
-                    "st",
-                    "suspended",
-                    "circulating_shares",
-                    "total_shares",
-                    "listing_date",
-                )
-                if fetch_financial
-                else ("name", "ordinary_a_share", "exchange_traded_etf", "t_plus_zero", "st", "suspended")
-            )
+            hit, missing = self._cache.lookup_facts_many(security, requested_fields)
+            if hit is not None:
+                return hit
+            req_fields = tuple(field for field in ordered_fields if field in missing)
 
             def read(reader: MarketCapability, stop: StopSignal) -> SecurityFacts:
                 raw_map = reader.facts((ident,), deadline, fields=req_fields, stop=stop)
@@ -592,16 +606,7 @@ class MarketService(XshgCalendar):
                 return self._normalize_facts(security, entry)
 
             result = self._call(deadline, read)
-            if not fetch_financial and prior_capital is not None:
-                result = replace(
-                    result,
-                    circulating_shares=prior_capital.circulating_shares,
-                    total_shares=prior_capital.total_shares,
-                    finance_stamp=prior_capital.finance_stamp,
-                    listing_date=result.listing_date or prior_capital.listing_date,
-                )
-            self._cache.store_live_facts(security, result, fetched_financial=fetch_financial)
-            return result
+            return self._cache.store_live_facts(security, result, missing, requested_fields)
 
     def facts_many(
         self, securities: tuple[Security, ...], deadline: datetime, *, fields: tuple[str, ...]

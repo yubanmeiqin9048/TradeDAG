@@ -129,8 +129,6 @@ def test_tiered_position_return_multi_unit_disconnected_top_and_auth_reopen(
                     open=Decimal("10.00"),
                     previous_close=Decimal("10.00"),
                     change_pct=(last / Decimal("10.00") - 1) * 100,
-                    upper_limit=Decimal("12.00"),
-                    lower_limit=Decimal("8.00"),
                     bids=(),
                     asks=(),
                     book_stamp=scene.market_capability._stamp() if want_book else None,

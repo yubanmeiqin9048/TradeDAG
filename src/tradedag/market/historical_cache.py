@@ -72,6 +72,8 @@ def _merge_security_facts(
     fetched: SecurityFacts,
     covered: frozenset[str],
 ) -> SecurityFacts:
+    kept_problems = tuple(p for p in prev.problems if p.field not in covered)
+    merged_problems = tuple(dict.fromkeys((*kept_problems, *fetched.problems)))
     return SecurityFacts(
         security=Security(
             ident.market,
@@ -92,6 +94,9 @@ def _merge_security_facts(
         else prev.exchange_traded_etf,
         t_plus_zero=fetched.t_plus_zero if "t_plus_zero" in covered else prev.t_plus_zero,
         blocks=fetched.blocks if "blocks" in covered else prev.blocks,
+        upper_limit=fetched.upper_limit if "upper_limit" in covered else prev.upper_limit,
+        lower_limit=fetched.lower_limit if "lower_limit" in covered else prev.lower_limit,
+        problems=merged_problems,
     )
 
 

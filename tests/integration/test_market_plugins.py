@@ -83,8 +83,6 @@ def _make_market_capability(
                     open=price,
                     previous_close=Decimal("10.00"),
                     change_pct=(price / Decimal("10.00") - 1) * 100,
-                    upper_limit=Decimal("11.00") if price <= Decimal("11.00") else Decimal("14.00"),
-                    lower_limit=Decimal("9.00"),
                     bids=(BookLevel(1, price, Decimal(1000)),) if want_book else (),
                     asks=(BookLevel(1, price, Decimal(1000)),) if want_book else (),
                     book_stamp=evidence if want_book else None,
@@ -116,6 +114,12 @@ def _make_market_capability(
                     ordinary_a_share=True,
                     st=False if "st" in fields else None,
                     suspended=False if "suspended" in fields else None,
+                    upper_limit=(price * Decimal("1.10")).quantize(Decimal("0.01"))
+                    if "upper_limit" in fields
+                    else None,
+                    lower_limit=(price * Decimal("0.90")).quantize(Decimal("0.01"))
+                    if "lower_limit" in fields
+                    else None,
                     circulating_shares=Decimal(1000000) if financial else None,
                     total_shares=Decimal(2000000) if financial else None,
                     finance_stamp=evidence if financial else None,

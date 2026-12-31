@@ -54,8 +54,6 @@ def _quote(sec: Security, now: datetime, last: Decimal) -> Quote:
         last,
         last,
         Decimal(0),
-        last * Decimal("1.1"),
-        last * Decimal("0.9"),
         (),
         (),
         None,

@@ -107,8 +107,6 @@ class Quote:
     open: Decimal | None
     previous_close: Decimal | None
     change_pct: Decimal | None
-    upper_limit: Decimal | None
-    lower_limit: Decimal | None
     bids: tuple[BookLevel, ...]
     asks: tuple[BookLevel, ...]
     book_stamp: Stamp | None
@@ -161,6 +159,8 @@ class SecurityFacts:
     当前辅助事实；security.name 为当日行情名称，未知时为 None，不沿用请求名称。
     ordinary_a_share 与 exchange_traded_etf 分别表达当日证券目录确认的普通 A 股与场内 ETF 身份；
     t_plus_zero 表达是否支持当日回转交易（普通 A 股为 False，场内 ETF 按实测依据返回 True/False，未知为 None）。
+    upper_limit 与 lower_limit 表达当日涨跌停价（元，普通 A 股两位小数、场内 ETF 三位小数；无涨跌幅限制或参考指数为 None）。
+    problems 随快照固定字段级读取失败，field 为对应 SecurityFacts 字段名；消费方只检查实际依赖的字段，不能把来源失败降级为正常缺值。
     其他未知字段同样为 None，不以空名单证明正常。
     股本按需读取，单位股；finance_stamp 保留股本和上市日期的独立采集依据。
     """
@@ -178,6 +178,9 @@ class SecurityFacts:
     exchange_traded_etf: bool | None = None
     t_plus_zero: bool | None = None
     blocks: frozenset[str] | None = None
+    upper_limit: Decimal | None = None
+    lower_limit: Decimal | None = None
+    problems: tuple[Problem, ...] = ()
 
 
 @dataclass(frozen=True)

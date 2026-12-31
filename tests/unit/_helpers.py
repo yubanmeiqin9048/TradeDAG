@@ -281,8 +281,6 @@ def _make_market_capability(
                     open=price,
                     previous_close=Decimal("10.00"),
                     change_pct=(price / Decimal("10.00") - 1) * 100,
-                    upper_limit=Decimal("11.00") if price <= Decimal("11.00") else Decimal("14.00"),
-                    lower_limit=Decimal("9.00"),
                     bids=(BookLevel(1, price, Decimal(1000)),) if want_book else (),
                     asks=(BookLevel(1, price, Decimal(1000)),) if want_book else (),
                     book_stamp=evidence if want_book else None,
@@ -306,6 +304,7 @@ def _make_market_capability(
             financial = bool(set(fields) & {"circulating_shares", "total_shares"})
             want_st = "st" in fields
             want_suspended = "suspended" in fields
+            want_limits = bool(set(fields) & {"upper_limit", "lower_limit"})
             out: dict[Security, SecurityFacts | Problem] = {}
             for security in securities:
                 now = clock.now()
@@ -319,6 +318,10 @@ def _make_market_capability(
                     circulating_shares=Decimal(1000000) if financial else None,
                     total_shares=Decimal(2000000) if financial else None,
                     finance_stamp=evidence if financial else None,
+                    upper_limit=(Decimal("11.00") if price <= Decimal("11.00") else Decimal("14.00"))
+                    if want_limits
+                    else None,
+                    lower_limit=Decimal("9.00") if want_limits else None,
                 )
             return out
 

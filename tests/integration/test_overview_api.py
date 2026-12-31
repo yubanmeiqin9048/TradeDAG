@@ -66,8 +66,6 @@ class _MatchingMarketCapability(OfflineMarketCapability):
                 open=Decimal("10.00"),
                 previous_close=Decimal("10.00"),
                 change_pct=(last / Decimal("10.00") - 1) * 100,
-                upper_limit=scene_ref.upper_limit.get(security, Decimal("11.00")),
-                lower_limit=scene_ref.lower_limit.get(security, Decimal("9.00")),
                 bids=scene_ref.bids.get(security, (BookLevel(1, Decimal("9.99"), Decimal(1000)),)) if want_book else (),
                 asks=scene_ref.asks.get(security, (BookLevel(1, Decimal("10.05"), Decimal(1000)),))
                 if want_book
@@ -112,6 +110,8 @@ class _MatchingMarketCapability(OfflineMarketCapability):
                 finance_stamp=stamp if financial and stock else None,
                 exchange_traded_etf=etf,
                 t_plus_zero=self.t_plus_zero.get(security, False if stock else None),
+                upper_limit=scene_ref.upper_limit.get(security, Decimal("11.00")) if "upper_limit" in fields else None,
+                lower_limit=scene_ref.lower_limit.get(security, Decimal("9.00")) if "lower_limit" in fields else None,
             )
         return out
 
@@ -659,8 +659,6 @@ def test_overview_range_environment_filters_and_missing_quotes_honest_unknown(tm
                 open=Decimal("10.50"),
                 previous_close=None,
                 change_pct=None,
-                upper_limit=Decimal("11.00"),
-                lower_limit=Decimal("9.00"),
                 bids=(),
                 asks=(),
                 book_stamp=st,
@@ -689,8 +687,6 @@ def test_overview_range_environment_filters_and_missing_quotes_honest_unknown(tm
                 open=Decimal("10.00"),
                 previous_close=Decimal("10.00"),
                 change_pct=None,
-                upper_limit=Decimal("11.00"),
-                lower_limit=Decimal("9.00"),
                 bids=(),
                 asks=(),
                 book_stamp=st,
@@ -974,8 +970,6 @@ def test_overview_quote_fetch_provides_cold_start_budget() -> None:
                 open=Decimal("100.100"),
                 previous_close=Decimal("100.100"),
                 change_pct=Decimal("0.023"),
-                upper_limit=None,
-                lower_limit=None,
                 bids=(),
                 asks=(),
                 book_stamp=None,

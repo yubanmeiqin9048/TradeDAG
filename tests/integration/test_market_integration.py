@@ -73,8 +73,6 @@ def _quote(
     last: Decimal | None = Decimal("8.4"),
     opening: Decimal | None = Decimal("8.08"),
     previous_close: Decimal | None = Decimal(8),
-    upper_limit: Decimal | None = Decimal("8.80"),
-    lower_limit: Decimal | None = Decimal("7.20"),
     with_book: bool = True,
     problems: tuple[Problem, ...] = (),
     source: str = "raw",
@@ -90,8 +88,6 @@ def _quote(
         open=opening,
         previous_close=previous_close,
         change_pct=pct,
-        upper_limit=upper_limit,
-        lower_limit=lower_limit,
         bids=bids,
         asks=(),
         book_stamp=book_stamp,
@@ -114,6 +110,9 @@ def _facts(
     financial: bool = False,
     circulating: Decimal | None = Decimal(120000),
     total: Decimal | None = Decimal(200000),
+    upper_limit: Decimal | None = Decimal("8.80"),
+    lower_limit: Decimal | None = Decimal("7.20"),
+    problems: tuple[Problem, ...] = (),
     source: str = "raw",
 ) -> SecurityFacts:
     evidence = _stamp(clock, source=source)
@@ -127,6 +126,9 @@ def _facts(
         circulating_shares=circulating if financial else None,
         total_shares=total if financial else None,
         finance_stamp=fin_stamp,
+        upper_limit=upper_limit,
+        lower_limit=lower_limit,
+        problems=problems,
     )
 
 
@@ -164,13 +166,10 @@ class _FakeReader(MarketCapability):
         if self.quotes_fn is not None:
             return self.quotes_fn(securities, deadline, fields=fields, stop=stop)
         want_book = "book" in fields
-        limits = "upper_limit" in fields or want_book
         return {
             sec: _quote(
                 self.clock,
                 sec,
-                upper_limit=Decimal("8.80") if limits else None,
-                lower_limit=Decimal("7.20") if limits else None,
                 with_book=want_book,
             )
             for sec in securities
@@ -189,6 +188,7 @@ class _FakeReader(MarketCapability):
             return self.facts_fn(securities, deadline, fields=fields, stop=stop)
         financial = bool(set(fields) & {"circulating_shares", "total_shares"})
         need_name = "name" in fields
+        need_limits = bool(set(fields) & {"upper_limit", "lower_limit"})
         return {
             sec: _facts(
                 self.clock,
@@ -198,6 +198,8 @@ class _FakeReader(MarketCapability):
                 st=False if "st" in fields else None,
                 suspended=False if "suspended" in fields else None,
                 financial=financial,
+                upper_limit=Decimal("8.80") if need_limits else None,
+                lower_limit=Decimal("7.20") if need_limits else None,
             )
             for sec in securities
         }
@@ -316,16 +318,16 @@ def test_factor_quote_does_not_satisfy_execution_book_and_limit_dependencies() -
     market = MarketService(clock, reader, source="offline_market")
 
     factor = market.quote_many((_STOCK,), _END, fields=("last",))[_STOCK]
-    assert isinstance(factor, Quote) and factor.upper_limit is None and factor.book_stamp is None
+    assert isinstance(factor, Quote) and factor.book_stamp is None
 
-    limit = market.quote_many((_STOCK,), _END, fields=("upper_limit",))[_STOCK]
-    assert isinstance(limit, Quote) and limit.upper_limit == Decimal("8.80")
-    assert [name for name, _ in reader.calls] == ["quotes", "quotes"]
+    limit = market.facts_many((_STOCK,), _END, fields=("upper_limit",))[_STOCK]
+    assert isinstance(limit, SecurityFacts) and limit.upper_limit == Decimal("8.80")
+    assert [name for name, _ in reader.calls] == ["quotes", "facts"]
 
     execution = market.quote(_STOCK, _END)
     assert execution.bids and execution.book_stamp is not None
-    assert [name for name, _ in reader.calls] == ["quotes", "quotes", "quotes"]
-    assert factor.upper_limit is None and factor.book_stamp is None
+    assert [name for name, _ in reader.calls] == ["quotes", "facts", "quotes"]
+    assert factor.book_stamp is None
 
 
 @pytest.mark.parametrize("failure", ["limits_error", "depth", "missing_limit"])
@@ -343,29 +345,42 @@ def test_dynainfo_trial_preserves_required_quote_failure_after_cache_reuse(failu
         for sec in secs:
             if sec == other:
                 out[sec] = _quote(clock, sec)
-            elif failure == "limits_error":
-                problems = tuple(
-                    Problem("read_failed", "涨跌停边界读取失败。", subject=sec, field=field)
-                    for field in ("upper_limit", "lower_limit")
-                )
-                out[sec] = _quote(clock, sec, upper_limit=None, lower_limit=None, with_book=True, problems=problems)
             elif failure == "depth":
                 problems = tuple(
                     Problem("read_failed", "五档盘口不可用。", subject=sec, field=field) for field in ("bids", "asks")
                 )
                 out[sec] = _quote(clock, sec, with_book=False, problems=problems)
             else:
-                out[sec] = _quote(clock, sec, upper_limit=None, lower_limit=None, with_book=True, problems=())
+                out[sec] = _quote(clock, sec, with_book=True, problems=())
+        return out
+
+    def read_facts(
+        secs: tuple[Security, ...], dl: datetime, *, fields: tuple[str, ...], stop: StopSignal | None = None
+    ) -> dict[Security, SecurityFacts | Problem]:
+        del dl, fields, stop
+        out: dict[Security, SecurityFacts | Problem] = {}
+        for sec in secs:
+            if sec == other or failure == "depth":
+                out[sec] = _facts(clock, sec)
+            elif failure == "limits_error":
+                problems = tuple(
+                    Problem("read_failed", "涨跌停边界读取失败。", subject=sec, field=field)
+                    for field in ("upper_limit", "lower_limit")
+                )
+                out[sec] = _facts(clock, sec, upper_limit=None, lower_limit=None, problems=problems)
+            else:
+                out[sec] = _facts(clock, sec, upper_limit=None, lower_limit=None, problems=())
         return out
 
     reader.quotes_fn = read_quotes
+    reader.facts_fn = read_facts
     first = market.quote(_STOCK, _END)
     market.quote(other, _END)
     if failure != "depth":
         assert market.quote(_STOCK, _END) is first
         assert market.quote(_STOCK, _END).problems == first.problems
     else:
-        assert market.quote_many((_STOCK,), _END, fields=("last", "upper_limit"))[_STOCK] is first
+        assert market.quote_many((_STOCK,), _END, fields=("last",))[_STOCK] is first
 
     def trial(token: str) -> float:
         snapshot, _ = _expression(f"结果:{token};")
@@ -418,17 +433,22 @@ def test_reference_offset_is_rounded_to_cent_tick_before_price_validation() -> N
 def test_delisting_quote_remains_available_but_cannot_price_orders(name: str) -> None:
     clock = _Clock()
     reader = _FakeReader(clock)
-    reader.quotes_fn = lambda secs, dl, *, fields, stop=None: {
-        sec: _quote(clock, sec, upper_limit=None, lower_limit=None) for sec in secs
-    }
+    reader.quotes_fn = lambda secs, dl, *, fields, stop=None: {sec: _quote(clock, sec) for sec in secs}
     reader.facts_fn = lambda secs, dl, *, fields, stop=None: {
-        sec: _facts(clock, sec, name=name, financial=bool(set(fields) & {"circulating_shares", "total_shares"}))
+        sec: _facts(
+            clock,
+            sec,
+            name=name,
+            financial=bool(set(fields) & {"circulating_shares", "total_shares"}),
+            upper_limit=None,
+            lower_limit=None,
+        )
         for sec in secs
     }
     market = MarketService(clock, reader, source="offline_market")
     quote = market.quote(_STOCK, _END)
     facts = market.facts(_STOCK, _END)
-    assert quote.upper_limit is quote.lower_limit is None
+    assert facts.upper_limit is facts.lower_limit is None
     assert (quote.last, quote.open, quote.previous_close) == (Decimal("8.4"), Decimal("8.08"), Decimal(8))
     assert quote.bids and quote.book_stamp and quote.problems == ()
     for pricing in (Pricing("lower_limit"), Pricing("fixed", price=Decimal(8)), Pricing("bid", rank=1)):
