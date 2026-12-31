@@ -972,7 +972,7 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path, monkeypatch:
         s.call("POST", f"allocations/{aid}/confirm")
 
         def make_formula(fid: str, name: str, expr: str, window: int = 1) -> dict[str, Any]:
-            s.call(
+            saved = s.call(
                 "PUT",
                 f"formulas/{fid}",
                 {
@@ -983,11 +983,22 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path, monkeypatch:
                     "outputs": [{"name": "值", "kind": "number"}],
                 },
             )
+            req = saved["definition"]["input_requirement"]
+            inputs = (
+                None
+                if req["mode"] == "none"
+                else {
+                    "period": "day",
+                    "adjustment": "none",
+                    "include_in_progress": False,
+                    "window": window if req["uses_recursive_window"] else None,
+                }
+            )
             return {
                 "formula_id": fid,
                 "outputs": ["值"],
                 "parameters": {},
-                "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": window},
+                "inputs": inputs,
             }
 
         ma60_use = make_formula("ma60", "MA60", "MA(C,60)", window=60)
@@ -1011,7 +1022,7 @@ def test_incomputable_port_gate_and_rejudge_journey(tmp_path: Path, monkeypatch:
             "formula_id": "mixed_multi",
             "outputs": ["A", "B"],
             "parameters": {},
-            "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": 1},
+            "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": None},
         }
 
         def route_cfg(
@@ -1385,7 +1396,7 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(
         s.call("POST", f"allocations/{aid}/confirm")
 
         def make_formula(fid: str, name: str, expr: str, window: int = 5) -> dict[str, Any]:
-            s.call(
+            saved = s.call(
                 "PUT",
                 f"formulas/{fid}",
                 {
@@ -1396,11 +1407,22 @@ def test_nested_routing_explicit_set_merges_and_batch_planning_journey(
                     "outputs": [{"name": "值", "kind": "number"}],
                 },
             )
+            req = saved["definition"]["input_requirement"]
+            inputs = (
+                None
+                if req["mode"] == "none"
+                else {
+                    "period": "day",
+                    "adjustment": "none",
+                    "include_in_progress": False,
+                    "window": window if req["uses_recursive_window"] else None,
+                }
+            )
             return {
                 "formula_id": fid,
                 "outputs": ["值"],
                 "parameters": {},
-                "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": window},
+                "inputs": inputs,
             }
 
         ma_use = make_formula("ma5", "MA5", "MA(C,5)", window=5)
@@ -1662,7 +1684,7 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
         s.call("POST", f"allocations/{aid}/confirm")
 
         def make_formula(fid: str, name: str, expr: str, window: int = 1) -> dict[str, Any]:
-            s.call(
+            saved = s.call(
                 "PUT",
                 f"formulas/{fid}",
                 {
@@ -1673,11 +1695,22 @@ def test_rank_score_routing_take_position_explicit_resort_and_sort_blocking_jour
                     "outputs": [{"name": "值", "kind": "number"}],
                 },
             )
+            req = saved["definition"]["input_requirement"]
+            inputs = (
+                None
+                if req["mode"] == "none"
+                else {
+                    "period": "day",
+                    "adjustment": "none",
+                    "include_in_progress": False,
+                    "window": window if req["uses_recursive_window"] else None,
+                }
+            )
             return {
                 "formula_id": fid,
                 "outputs": ["值"],
                 "parameters": {},
-                "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": window},
+                "inputs": inputs,
             }
 
         last_use = make_formula("last_px", "现价", "DYNAINFO(7)", window=1)
@@ -2010,7 +2043,7 @@ def test_inspect_returns_non_blocking_rule_warnings_and_allows_saving(tmp_path: 
                 "formula_id": "ma_param",
                 "outputs": ["val"],
                 "parameters": {"N": {"kind": "constant", "value": n}},
-                "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": 30},
+                "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": None},
             }
 
         def make_rule(port_id: str, name: str, n: int, threshold: float) -> dict[str, Any]:

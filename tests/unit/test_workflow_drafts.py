@@ -252,12 +252,7 @@ def _formula_route_graph(
                                                 "formula_id": formula_id,
                                                 "outputs": ["PASS"],
                                                 "parameters": {"P": {"kind": "constant", "value": param_p}},
-                                                "inputs": {
-                                                    "period": "day",
-                                                    "adjustment": "forward",
-                                                    "include_in_progress": True,
-                                                    "window": 60,
-                                                },
+                                                "inputs": None,
                                             },
                                             "output": "PASS",
                                         },

@@ -1,6 +1,7 @@
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from typing import Literal
 
 import pytest
 from tradedag_sdk.data import Bar, History, InputSpec, Quote, SecurityFacts, Stamp
@@ -13,16 +14,37 @@ from tradedag.formula.models import (
     FormulaInputs,
     FormulaSnapshot,
     FormulaUse,
+    KlineInput,
     Output,
     Parameter,
 )
-from tradedag.formula.validation import dependencies, select, validate_definition
+from tradedag.formula.validation import dependencies, enrich_definition, inspect_expression, select, validate_definition
 from tradedag.kernel.types import Problem, Rejected, Security
 
 SECURITY = Security("SZ", "000001")
 NOW = datetime(2026, 11, 20, 8, tzinfo=UTC)
 STAMP = Stamp("bars", NOW, None, NOW.date(), "固定输入")
 CATALOG = {d.formula_id: d for d in BUILTIN_FORMULAS}
+
+
+def _kline_for(
+    definition: Definition,
+    output: str | None,
+    count: int,
+    period: Literal["day", "1m", "5m", "15m", "30m", "60m"] = "1m",
+) -> KlineInput | None:
+    try:
+        enriched = enrich_definition(definition)
+    except Rejected:
+        return KlineInput(period, "none", False, None)
+    if output is not None:
+        matched = next((o.input_requirement for o in enriched.outputs if o.name == output), None)
+        req = matched or enriched.input_requirement
+    else:
+        req = enriched.input_requirement
+    if req.mode == "none":
+        return None
+    return KlineInput(period, "none", False, count if req.uses_recursive_window else None)
 
 
 def fixture(definition: Definition, output: str | None, count: int, close: int = 12, volume: int = 30000):
@@ -51,7 +73,7 @@ def fixture(definition: Definition, output: str | None, count: int, close: int =
         definition.formula_id,
         (output,) if output is not None else (),
         {p.name: ConstantValue(p.default) for p in definition.parameters},
-        spec,
+        _kline_for(definition, output, count),
     )
     return FormulaSnapshot("snap", "run", definition, use), FormulaInputs(
         SECURITY, History(SECURITY, spec, STAMP, bars), None, None
@@ -241,10 +263,14 @@ def test_quote_read_failure_precedes_other_missing_dependencies(text: str) -> No
 
 
 def test_unselected_output_does_not_consume_quote_failure() -> None:
-    snapshot, inputs = expression("涨停:涨停价;结果:DYNAINFO(7);")
-    snapshot = replace(
-        snapshot, definition=replace(snapshot.definition, outputs=(Output("涨停", "number"), Output("结果", "number")))
+    definition = Definition(
+        "f",
+        "试算",
+        "涨停:涨停价;结果:DYNAINFO(7);",
+        (),
+        (Output("涨停", "number"), Output("结果", "number")),
     )
+    snapshot, inputs = fixture(definition, "结果", 3)
     quote = Quote(
         SECURITY,
         STAMP,
@@ -273,8 +299,14 @@ def test_unselected_output_does_not_consume_quote_failure() -> None:
 
 
 def test_dynainfo_parameter_fixes_dependency_for_each_use():
-    snap, inputs = expression("结果:DYNAINFO(N);")
-    definition = replace(snap.definition, parameters=(Parameter("N", "integer", 3, 1, 14),))
+    definition = Definition(
+        "f",
+        "试算",
+        "结果:DYNAINFO(N);",
+        (Parameter("N", "integer", 3, 1, 14),),
+        (Output("结果", "number"),),
+    )
+    snap, inputs = fixture(definition, "结果", 3)
     quote = Quote(
         SECURITY,
         STAMP,
@@ -480,11 +512,15 @@ def test_last_value_and_position_context_preserve_unit_identity():
 
 
 def test_unselected_outputs_need_no_market_or_position_read():
-    from tradedag.formula.models import Output
-
-    snap, inputs = expression("结果:1;其他:持仓成本价+CONST(C)+DYNAINFO(7);")
-    definition = replace(snap.definition, outputs=(*snap.definition.outputs, Output("其他", "number")))
-    assert next(iter(evaluate(replace(snap, definition=definition), replace(inputs, history=None)).values())) == 1
+    definition = Definition(
+        "f",
+        "试算",
+        "结果:1;其他:持仓成本价+CONST(C)+DYNAINFO(7);",
+        (),
+        (Output("结果", "number"), Output("其他", "number")),
+    )
+    snap, inputs = fixture(definition, "结果", 3)
+    assert next(iter(evaluate(snap, replace(inputs, history=None)).values())) == 1
 
 
 def test_signal_type_does_not_coerce_finite_nonzero_to_one():
@@ -549,10 +585,11 @@ def test_sum_and_barscount_use_fixed_window_and_first_valid_value(text: str, exp
 def test_cumulative_functions_only_use_selected_history_window() -> None:
     for text, expected in (("SUM(C,0)", 32), ("BARSCOUNT(C)", 3)):
         snapshot, inputs = expression(f"结果:{text};", count=4)
-        spec = replace(snapshot.use.inputs, window=3)
+        assert snapshot.use.inputs is not None
+        kline = replace(snapshot.use.inputs, window=3)
         assert inputs.history
-        snapshot = replace(snapshot, use=replace(snapshot.use, inputs=spec))
-        inputs = replace(inputs, history=replace(inputs.history, spec=spec))
+        snapshot = replace(snapshot, use=replace(snapshot.use, inputs=kline))
+        inputs = replace(inputs, history=replace(inputs.history, spec=kline.to_market_spec(3)))
         assert next(iter(evaluate(snapshot, inputs).values())) == expected
 
 
@@ -638,21 +675,40 @@ def test_longcross_requires_strictly_lower_previous_periods(prices: list[int], e
 
 
 def test_longcross_tracks_both_series_and_parameter_window() -> None:
-    snapshot, inputs = expression("结果:LONGCROSS(C,MA(C,2),N);", count=4)
-    definition = replace(snapshot.definition, parameters=(Parameter("N", "integer", 2, 1, 3),))
-    snapshot = replace(snapshot, definition=definition, use=replace(snapshot.use, parameters={"N": ConstantValue(2.0)}))
+    definition = Definition(
+        "f",
+        "试算",
+        "结果:LONGCROSS(C,MA(C,2),N);",
+        (Parameter("N", "integer", 2, 1, 3),),
+        (Output("结果", "number"),),
+    )
+    snapshot, inputs = fixture(definition, "结果", 4, volume=125)
     assert inputs.history
     bars = tuple(
         replace(bar, close=Decimal(price)) for bar, price in zip(inputs.history.bars, [10, 9, 8, 12], strict=True)
     )
     assert dependencies(select(snapshot.definition, snapshot.use)).minimum_bars == 4
     assert next(iter(evaluate(snapshot, replace(inputs, history=replace(inputs.history, bars=bars))).values())) == 1
-    with pytest.raises(Rejected) as caught:
-        select(definition, replace(snapshot.use, parameters={"N": ConstantValue(3.0)}))
-    assert caught.value.problem.parameter == "window"
+    assert (
+        dependencies(select(definition, replace(snapshot.use, parameters={"N": ConstantValue(3.0)}))).minimum_bars == 5
+    )
     with pytest.raises(Rejected) as caught:
         evaluate(snapshot, replace(inputs, history=replace(inputs.history, bars=bars[1:])))
     assert caught.value.problem.code == "history_short"
+
+    recursive_def = Definition(
+        "f-rec",
+        "递推",
+        "结果:LONGCROSS(C,EMA(C,2),N);",
+        (Parameter("N", "integer", 2, 1, 3),),
+        (Output("结果", "number"),),
+    )
+    with pytest.raises(Rejected) as short_win:
+        select(
+            recursive_def,
+            FormulaUse("f-rec", ("结果",), {"N": ConstantValue(3.0)}, KlineInput("1m", "none", False, 3)),
+        )
+    assert short_win.value.problem.parameter == "window"
 
 
 @pytest.mark.parametrize("text", ["BETWEEN(C,9,13)", "LONGCROSS(C,O,2)"])
@@ -722,7 +778,7 @@ def test_multiple_outputs_only_require_selected_dependencies_and_locate_failures
             Output(name, "signal" if name == "信号" else "number") for name in ("正常", "失败", "行情", "持仓", "信号")
         ),
     )
-    use = FormulaUse("multi", ("正常",), {}, InputSpec("day", "none", False, 5))
+    use = FormulaUse("multi", ("正常",), {}, None)
     snap = FormulaSnapshot("snap", "run", definition, use)
     inputs = FormulaInputs(SECURITY, None, None, None)
     assert evaluate(snap, inputs) == {"正常": 1}
@@ -796,11 +852,13 @@ def test_dependencies_distinguishes_constant_only_from_data_backed_formulas(
         params,
         tuple(Output(name, "number") for name in outputs),
     )
+    enriched = enrich_definition(definition)
+    req = enriched.input_requirement
     use = FormulaUse(
         "const-check",
         outputs,
         {p.name: ConstantValue(p.default) for p in params},
-        InputSpec("day", "none", False, 5),
+        None if req.mode == "none" else KlineInput("day", "none", False, 5 if req.uses_recursive_window else None),
     )
     assert dependencies(select(definition, use)).constant_only is expected_constant
 
@@ -813,10 +871,58 @@ def test_dependencies_reports_constant_outputs_per_selected_output() -> None:
         (),
         (Output("A", "number"), Output("B", "number"), Output("D", "number")),
     )
-    use = FormulaUse("mixed-const", ("A", "B", "D"), {}, InputSpec("day", "none", False, 1))
+    use = FormulaUse("mixed-const", ("A", "B", "D"), {}, KlineInput("day", "none", False, None))
     deps = dependencies(select(definition, use))
     assert deps.constant_only is False
     assert deps.constant_outputs == ("B", "D")
+
+
+def test_kline_input_distinguishes_no_history_fixed_window_and_recursive_formulas() -> None:
+    n_change = CATALOG["builtin-n-day-change"]
+    assert n_change.input_requirement.mode == "kline"
+    assert n_change.input_requirement.uses_recursive_window is False
+    use_n6 = FormulaUse("builtin-n-day-change", ("涨幅",), {"N": ConstantValue(6)}, KlineInput("day", "none", False))
+    assert dependencies(select(n_change, use_n6)).minimum_bars == 7
+    use_n150 = FormulaUse(
+        "builtin-n-day-change", ("涨幅",), {"N": ConstantValue(150)}, KlineInput("day", "none", False)
+    )
+    assert dependencies(select(n_change, use_n150)).minimum_bars == 151
+    with pytest.raises(Rejected) as bad_fixed:
+        select(
+            n_change,
+            FormulaUse(
+                "builtin-n-day-change", ("涨幅",), {"N": ConstantValue(6)}, KlineInput("day", "none", False, 120)
+            ),
+        )
+    assert bad_fixed.value.problem.parameter == "window"
+
+    macd = CATALOG["builtin-macd-cross"]
+    assert macd.input_requirement.uses_recursive_window is True
+    with pytest.raises(Rejected) as missing_win:
+        select(
+            macd,
+            FormulaUse(
+                "builtin-macd-cross",
+                ("DIF",),
+                {p.name: ConstantValue(p.default) for p in macd.parameters},
+                KlineInput("day", "none", False, None),
+            ),
+        )
+    assert missing_win.value.problem.parameter == "window"
+
+    open_auc = CATALOG["builtin-open-auction"]
+    assert open_auc.input_requirement.mode == "none"
+    assert open_auc.input_requirement.uses_recursive_window is False
+    assert dependencies(select(open_auc, FormulaUse("builtin-open-auction", ("开盘涨幅",), {}, None))).minimum_bars == 0
+    with pytest.raises(Rejected) as extra_inputs:
+        select(open_auc, FormulaUse("builtin-open-auction", ("开盘涨幅",), {}, KlineInput("day", "none", False)))
+    assert extra_inputs.value.problem.field == "inputs"
+
+    assert inspect_expression("DYNAINFO(7) > 10").mode == "none"
+    fixed_expr = inspect_expression("C / REF(C, 6) - 1")
+    assert fixed_expr.mode == "kline" and fixed_expr.uses_recursive_window is False and fixed_expr.minimum_bars == 7
+    rec_expr = inspect_expression("EMA(C, 12)")
+    assert rec_expr.mode == "kline" and rec_expr.uses_recursive_window is True
 
 
 def test_hod_and_lod_rank_values_support_zero_period_and_nesting() -> None:

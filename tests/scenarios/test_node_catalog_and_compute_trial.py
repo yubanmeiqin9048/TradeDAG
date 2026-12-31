@@ -531,7 +531,7 @@ def test_http_node_types_fields_search_compute_run_and_batch_trial(tmp_path: Pat
                                         "period": "day",
                                         "adjustment": "none",
                                         "include_in_progress": False,
-                                        "window": 10,
+                                        "window": None,
                                     },
                                 },
                             },
@@ -546,12 +546,7 @@ def test_http_node_types_fields_search_compute_run_and_batch_trial(tmp_path: Pat
                                         "parameters": {
                                             "BASE": {"kind": "field", "namespace": "computed", "field": "五日均线"}
                                         },
-                                        "inputs": {
-                                            "period": "day",
-                                            "adjustment": "none",
-                                            "include_in_progress": False,
-                                            "window": 10,
-                                        },
+                                        "inputs": None,
                                     },
                                     "output": "偏离率",
                                     "fallback": {"kind": "constant", "value": 0.0},
@@ -734,7 +729,7 @@ def test_http_node_types_fields_search_compute_run_and_batch_trial(tmp_path: Pat
                     "formula_id": "draft-sig",
                     "outputs": [],
                     "parameters": {},
-                    "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": 10},
+                    "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": None},
                 },
             },
         )
@@ -763,6 +758,66 @@ def test_http_node_types_fields_search_compute_run_and_batch_trial(tmp_path: Pat
         draft_items = {item["subject"]["code"]: item for item in trial_draft.json()["items"]}
         assert draft_items["600519"]["outputs"]["结果"] == pytest.approx(0.08)
         assert draft_items["000001"]["outputs"]["结果"] == pytest.approx(-0.04)
+
+        inspect_none = client.post(
+            "/api/workbench/formulas/inspect-expression",
+            json={"text": "均线偏离 - 大盘涨幅", "external_variables": ["均线偏离", "大盘涨幅"]},
+        )
+        assert inspect_none.status_code == 200, inspect_none.text
+        assert inspect_none.json()["input_requirement"]["mode"] == "none"
+
+        inspect_fixed = client.post(
+            "/api/workbench/formulas/inspect-expression",
+            json={"text": "C / REF(C, 6) - 1"},
+        )
+        assert inspect_fixed.status_code == 200, inspect_fixed.text
+        fixed_req = inspect_fixed.json()["input_requirement"]
+        assert fixed_req["mode"] == "kline"
+        assert fixed_req["uses_recursive_window"] is False
+        assert fixed_req["minimum_bars"] == 7
+
+        inspect_rec = client.post(
+            "/api/workbench/formulas/inspect-expression",
+            json={"text": "EMA(C, 12)"},
+        )
+        assert inspect_rec.status_code == 200, inspect_rec.text
+        assert inspect_rec.json()["input_requirement"]["uses_recursive_window"] is True
+
+        n_change_def = client.get("/api/workbench/formulas/builtin-n-day-change").json()
+        assert n_change_def["input_requirement"]["uses_recursive_window"] is False
+        trial_n6 = client.post(
+            "/api/workbench/formulas/trial-batch",
+            json={
+                "mode": "security",
+                "securities": [{"market": "SH", "code": "600519"}],
+                "definition": n_change_def,
+                "use": {
+                    "formula_id": "builtin-n-day-change",
+                    "outputs": ["涨幅"],
+                    "parameters": {"N": {"kind": "constant", "value": 6}},
+                    "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": None},
+                },
+            },
+        )
+        assert trial_n6.status_code == 200, trial_n6.text
+        assert trial_n6.json()["items"][0]["status"] == "ok"
+
+        bad_n6 = client.post(
+            "/api/workbench/formulas/trial-batch",
+            json={
+                "mode": "security",
+                "securities": [{"market": "SH", "code": "600519"}],
+                "definition": n_change_def,
+                "use": {
+                    "formula_id": "builtin-n-day-change",
+                    "outputs": ["涨幅"],
+                    "parameters": {"N": {"kind": "constant", "value": 6}},
+                    "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": 120},
+                },
+            },
+        )
+        assert bad_n6.status_code == 422 or bad_n6.status_code == 400
+        assert bad_n6.json()["parameter"] == "window"
 
         clock.advance(10)
         fail_flag["fail"] = True

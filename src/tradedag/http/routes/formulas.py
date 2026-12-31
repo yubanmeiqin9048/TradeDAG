@@ -11,11 +11,18 @@ from tradedag_sdk.types import Clock, Problem, Rejected
 
 from tradedag.formula.models import Definition, FormulaSnapshot, Reference, SavedFormula
 from tradedag.formula.service import FormulaService
-from tradedag.formula.validation import validate_definition
-from tradedag.http.forms import BatchTrialItem, BatchTrialRequest, BatchTrialResponse, FormulaValidation
+from tradedag.formula.validation import inspect_expression, validate_definition
+from tradedag.http.forms import (
+    BatchTrialItem,
+    BatchTrialRequest,
+    BatchTrialResponse,
+    FormulaValidation,
+    InspectExpressionRequest,
+)
 from tradedag.kernel.types import EntryImpact, Page, SortOrder
 from tradedag.market.models import MarketData
 from tradedag.trading.models import Ledger
+from tradedag.workflow.fields import BUILTIN_EXPRESSION_FIELD_MAP
 from tradedag.workflow.service import WorkflowService
 from tradedag.workflow.trial import run_batch_trial
 
@@ -78,6 +85,18 @@ def validate(body: Definition) -> FormulaValidation:
     校验公式定义语法、输入要求与输出声明。
     """
     req = validate_definition(body)
+    return FormulaValidation(valid=True, input_requirement=req)
+
+
+@router.post("/formulas/inspect-expression", operation_id="inspect_expression")
+def inspect_inline_expression(body: InspectExpressionRequest) -> FormulaValidation:
+    """
+    按公式 AST 推导内联表达式的行情输入模式与是否需要预热/回看窗口。
+    """
+    req = inspect_expression(
+        body.text,
+        external_variables=set(BUILTIN_EXPRESSION_FIELD_MAP) | set(body.external_variables),
+    )
     return FormulaValidation(valid=True, input_requirement=req)
 
 

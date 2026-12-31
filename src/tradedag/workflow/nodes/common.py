@@ -24,6 +24,7 @@ from tradedag.formula.models import (
     Formulas,
     FormulaSnapshot,
     FormulaUse,
+    KlineInput,
     PositionContext,
     SetStatSummary,
     SetStatValue,
@@ -40,7 +41,7 @@ from ..collections import compare_value, not_evaluated_tree
 from ..condition_history import RouteGatingInput
 from ..fields import (
     BUILTIN_EXPRESSION_FIELD_MAP,
-    DEFAULT_EXPRESSION_INPUT_SPEC,
+    DEFAULT_KLINE_INPUT,
     LIVE_QUOTE_FIELDS,
     MEMBER_EVAL_ERROR_CODES,
     UNIT_SCOPED_NAMESPACES,
@@ -168,7 +169,7 @@ class RoundCache:
         self._contexts: dict[tuple[PositionKey, date, Decimal | None, bool], tuple[PositionContext, Stamp]] = {}
         self._holding_peaks: dict[tuple[PositionKey, date], tuple[Decimal, Stamp]] = {}
         self._dependencies: dict[
-            tuple[str, tuple[tuple[str, float | str], ...], InputSpec, tuple[str, ...]], Dependencies
+            tuple[str, tuple[tuple[str, float | str], ...], KlineInput | None, tuple[str, ...]], Dependencies
         ] = {}
         self._formula_keys: dict[str, tuple[str, tuple[tuple[str, float | str], ...]]] = {}
         self._limit_events: dict[tuple[date, ...], LimitEvents] = {}
@@ -670,7 +671,7 @@ def value_spec_uses_position(spec: ValueSpec) -> bool:
         try:
             sel = compile_expression(
                 spec.text,
-                spec.input_spec or DEFAULT_EXPRESSION_INPUT_SPEC,
+                spec.input_spec,
                 external_variables=set(BUILTIN_EXPRESSION_FIELD_MAP),
             )
             if sel.deps.position_fields or any(
@@ -724,7 +725,7 @@ def value_spec_is_realtime(
         try:
             sel = compile_expression(
                 spec.text,
-                spec.input_spec or DEFAULT_EXPRESSION_INPUT_SPEC,
+                spec.input_spec,
                 external_variables=set(BUILTIN_EXPRESSION_FIELD_MAP) | set(computed_names),
             )
             if set(sel.deps.current_fields) & LIVE_QUOTE_FIELDS:
@@ -1224,7 +1225,7 @@ class BatchEvaluator:
         self,
         m: Member,
         dep: Dependencies,
-        spec: InputSpec,
+        spec: InputSpec | None,
         *,
         security_override: Security | None = None,
         history_errors: Mapping[Security, Problem] | None = None,
@@ -1249,6 +1250,7 @@ class BatchEvaluator:
         if dep.history_fields or dep.minimum_bars:
             if history_errors and sec in history_errors:
                 raise Rejected(history_errors[sec])
+            assert spec is not None
             h = self.get_history(sec, spec, m)
             proof.add(h.stamp, self.ttl if any(not b.complete for b in h.bars) else None)
         events = None
@@ -1394,16 +1396,19 @@ class BatchEvaluator:
             rows, dep.fact_fields, formula_id=snap.use.formula_id, security_override=effective_security
         )
         history_errors: dict[Security, Problem] = {}
+        market_spec: InputSpec | None = None
         if dep.history_fields or dep.minimum_bars:
+            assert eval_snap.use.inputs is not None
+            market_spec = eval_snap.use.inputs.to_market_spec(dep.minimum_bars)
             history_errors = self.fetch_history_batch(
-                rows, eval_snap.use.inputs, formula_id=snap.use.formula_id, security_override=effective_security
+                rows, market_spec, formula_id=snap.use.formula_id, security_override=effective_security
             )
         for m in rows:
             try:
                 fixed[m.subject] = self.acquire_static_inputs(
                     m,
                     dep,
-                    eval_snap.use.inputs,
+                    market_spec,
                     security_override=effective_security,
                     history_errors=history_errors,
                 )
@@ -1512,10 +1517,22 @@ class BatchEvaluator:
         self.fetch_facts_batch(
             rows, dep.fact_fields, formula_id=snap.use.formula_id, security_override=effective_security
         )
+        history_errors: dict[Security, Problem] = {}
+        market_spec: InputSpec | None = None
+        if dep.history_fields or dep.minimum_bars:
+            assert eval_snap.use.inputs is not None
+            market_spec = eval_snap.use.inputs.to_market_spec(dep.minimum_bars)
+            history_errors = self.fetch_history_batch(
+                rows, market_spec, formula_id=snap.use.formula_id, security_override=effective_security
+            )
         for m in rows:
             try:
                 fixed[m.subject] = self.acquire_static_inputs(
-                    m, dep, eval_snap.use.inputs, security_override=effective_security
+                    m,
+                    dep,
+                    market_spec,
+                    security_override=effective_security,
+                    history_errors=history_errors,
                 )
             except Rejected as exc:
                 member_problems[m.subject] = self._classify_input_error(snap, m, exc)
@@ -1730,22 +1747,36 @@ def evaluate_expression_value(
     """
     按批求值内联表达式操作数，自动解析内置业务字段变量并复用本轮行情与事实缓存。
     """
-    input_spec = op.input_spec or DEFAULT_EXPRESSION_INPUT_SPEC
     ext_vars: set[str] = set(BUILTIN_EXPRESSION_FIELD_MAP)
     for m in members:
         ext_vars.update(cv.name for cv in m.computed_fields)
         ext_vars.update(local_computed.get(m.subject, ()))
         if m.watchlist_snapshot is not None:
             ext_vars.update(sf.name for sf in m.watchlist_snapshot.snapshot_fields)
-    selection = compile_expression(op.text, input_spec, external_variables=ext_vars)
+    selection = compile_expression(op.text, op.input_spec, external_variables=ext_vars)
     dep = selection.deps
+    effective_kline = op.input_spec or (DEFAULT_KLINE_INPUT if (dep.history_fields or dep.minimum_bars) else None)
+    market_spec = (
+        effective_kline.to_market_spec(dep.minimum_bars)
+        if effective_kline is not None and (dep.history_fields or dep.minimum_bars)
+        else None
+    )
     member_problems: dict[Subject, Problem] = {}
     fixed: dict[Subject, FormulaInputs] = {}
 
     evaluator.fetch_facts_batch(members, dep.fact_fields, security_override=op.security)
+    history_errors: dict[Security, Problem] = {}
+    if market_spec is not None:
+        history_errors = evaluator.fetch_history_batch(members, market_spec, security_override=op.security)
     for m in members:
         try:
-            fixed[m.subject] = evaluator.acquire_static_inputs(m, dep, input_spec, security_override=op.security)
+            fixed[m.subject] = evaluator.acquire_static_inputs(
+                m,
+                dep,
+                market_spec,
+                security_override=op.security,
+                history_errors=history_errors,
+            )
         except Rejected as exc:
             if exc.problem.code not in MEMBER_EVAL_ERROR_CODES:
                 raise Rejected(replace(exc.problem, node_id=evaluator.node_id)) from exc
@@ -1809,7 +1840,7 @@ def evaluate_expression_value(
         proof = evaluator.member_evidence[sub]
         evaluator.check_deadline(min(evaluator.evidence.deadline, proof.deadline))
         try:
-            val = evaluate_expression(selection, input_spec, fixed[sub], security=op.security)
+            val = evaluate_expression(selection, effective_kline, fixed[sub], security=op.security)
         except Rejected as exc:
             if exc.problem.code not in MEMBER_EVAL_ERROR_CODES:
                 raise Rejected(replace(exc.problem, node_id=evaluator.node_id, subject=sub)) from exc

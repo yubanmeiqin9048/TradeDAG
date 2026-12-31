@@ -8,6 +8,7 @@ import { type AvailableField, type Definition } from "@/shared/api/resources";
 import {
   constantOperand,
   defaultComparison,
+  defaultInputs,
   emptyCompareCondition,
   emptyUse,
   fieldRefOperand,
@@ -146,7 +147,7 @@ it.each([
     routeCfg(
       [{
         kind: "compare",
-        left: formulaOperand({ ...emptyUse(), formula_id: formula.formula_id, outputs: [output] }, output),
+        left: formulaOperand({ ...emptyUse(), formula_id: formula.formula_id, outputs: [output], inputs: defaultInputs() }, output),
         comparison: expectedComparison,
       }],
       "all",
@@ -175,7 +176,19 @@ const boardFilter: Catalog["formulas"][number] = {
 
 it("条件分流节点选择仅筛选公式时自动使用信号是/否判断，不配置数值比较符", async () => {
   let saved: NodeConfig;
-  const inputs = { ...emptyUse().inputs, window: 60 };
+  const inputs = { period: "day" as const, adjustment: "none" as const, include_in_progress: false, window: 60 };
+  const boardFilterNoInput: Catalog["formulas"][number] = {
+    ...boardFilter,
+    input_requirement: {
+      mode: "none",
+      uses_history: false,
+      uses_event_fields: false,
+      uses_dragon_board: false,
+      uses_position_fields: false,
+      uses_recursive_window: false,
+      minimum_bars: 0,
+    },
+  };
   function Editor() {
     const [config, setConfig] = useState<NodeConfig>(
       routeCfg([{
@@ -185,14 +198,14 @@ it("条件分流节点选择仅筛选公式时自动使用信号是/否判断，
       }], "any"),
     );
     saved = config;
-    return <NodeForm config={config} catalog={{ ...catalog, formulas: [...catalog.formulas, boardFilter] }} inputs={[]} onChange={setConfig} />;
+    return <NodeForm config={config} catalog={{ ...catalog, formulas: [...catalog.formulas, boardFilterNoInput] }} inputs={[]} onChange={setConfig} />;
   }
   render(<Editor />);
   fireEvent.click(screen.getByRole("button", { name: /条件 1/ }));
   await selectOption(screen.getByRole("combobox", { name: "左侧 选择公式" }), /板块排除/);
   expect(saved!).toEqual(routeCfg([{
     kind: "compare",
-    left: formulaOperand({ formula_id: boardFilter.formula_id, outputs: [], parameters: { STAR: constantOperand(1) }, inputs }, null),
+    left: formulaOperand({ formula_id: boardFilter.formula_id, outputs: [], parameters: { STAR: constantOperand(1) }, inputs: null }, null),
     comparison: { operator: "eq", threshold: constantOperand(1), upper: null },
   }], "any", "板块排除(1) = 是"));
   expect(screen.getByRole("radiogroup", { name: "比较 信号判断" })).toBeInTheDocument();
@@ -942,13 +955,14 @@ test("RouteForm 对后端返回的遮蔽、重复与区间矛盾警告在对应�
   expect(view.container.querySelector("[data-rule-warning]")).toBeNull();
 });
 
-it("公式选择器按所选输出自适应隐藏无 K 线输入并约束逐日事件为已收盘日线", async () => {
+it("公式选择器按所选输出自适应隐藏无 K 线输入、固定窗口隐藏窗口根数，并仅对递推/回看公式显示预热或回看窗口", async () => {
   const noInputReq = {
     mode: "none" as const,
     uses_history: false,
     uses_event_fields: false,
     uses_dragon_board: false,
     uses_position_fields: false,
+    uses_recursive_window: false,
     minimum_bars: 0,
   };
   const klineReq = {
@@ -957,7 +971,17 @@ it("公式选择器按所选输出自适应隐藏无 K 线输入并约束逐日�
     uses_event_fields: false,
     uses_dragon_board: false,
     uses_position_fields: false,
+    uses_recursive_window: false,
     minimum_bars: 1,
+  };
+  const recursiveKlineReq = {
+    mode: "kline" as const,
+    uses_history: true,
+    uses_event_fields: false,
+    uses_dragon_board: false,
+    uses_position_fields: false,
+    uses_recursive_window: true,
+    minimum_bars: 2,
   };
   const dragonReq = {
     mode: "closed_day" as const,
@@ -965,6 +989,16 @@ it("公式选择器按所选输出自适应隐藏无 K 线输入并约束逐日�
     uses_event_fields: true,
     uses_dragon_board: true,
     uses_position_fields: false,
+    uses_recursive_window: false,
+    minimum_bars: 1,
+  };
+  const streakReq = {
+    mode: "closed_day" as const,
+    uses_history: false,
+    uses_event_fields: true,
+    uses_dragon_board: false,
+    uses_position_fields: false,
+    uses_recursive_window: true,
     minimum_bars: 1,
   };
   const sealReq = {
@@ -973,6 +1007,7 @@ it("公式选择器按所选输出自适应隐藏无 K 线输入并约束逐日�
     uses_event_fields: true,
     uses_dragon_board: false,
     uses_position_fields: false,
+    uses_recursive_window: false,
     minimum_bars: 1,
   };
   const turnover: Definition = {
@@ -998,6 +1033,26 @@ it("公式选择器按所选输出自适应隐藏无 K 线输入并约束逐日�
     builtin: true,
     input_requirement: dragonReq,
   };
+  const limitEvents: Definition = {
+    formula_id: "builtin-limit-up-events",
+    name: "行情技术 · 涨停与炸板事件",
+    text: "连板数:BARSLASTCOUNT(收盘封板);",
+    parameters: [],
+    outputs: [{ name: "连板数", kind: "number", input_requirement: streakReq }],
+    archived: false,
+    builtin: true,
+    input_requirement: streakReq,
+  };
+  const macdDef: Definition = {
+    formula_id: "builtin-macd-cross",
+    name: "行情技术 · MACD",
+    text: "DIF:EMA(C,12)-EMA(C,26);",
+    parameters: [],
+    outputs: [{ name: "DIF", kind: "number", input_requirement: recursiveKlineReq }],
+    archived: false,
+    builtin: true,
+    input_requirement: recursiveKlineReq,
+  };
   const sealRatio: Definition = {
     formula_id: "builtin-seal-ratio",
     name: "行情技术 · 封成比",
@@ -1012,7 +1067,7 @@ it("公式选择器按所选输出自适应隐藏无 K 线输入并约束逐日�
   let saved: NodeConfig;
   const customCatalog: Catalog = {
     ...catalog,
-    formulas: [turnover, dragon, sealRatio],
+    formulas: [turnover, dragon, limitEvents, macdDef, sealRatio],
   };
   function Editor({ initial }: { initial: NodeConfig }) {
     const [config, setConfig] = useState<NodeConfig>(initial);
@@ -1030,7 +1085,7 @@ it("公式选择器按所选输出自适应隐藏无 K 线输入并约束逐日�
               formula_id: turnover.formula_id,
               outputs: ["实时换手"],
               parameters: {},
-              inputs: { period: "5m", adjustment: "forward", include_in_progress: true, window: 60 },
+              inputs: null,
             },
             "实时换手",
           ),
@@ -1044,7 +1099,29 @@ it("公式选择器按所选输出自适应隐藏无 K 线输入并约束逐日�
   expect(screen.queryByRole("button", { name: /已收盘日线输入/ })).not.toBeInTheDocument();
 
   await selectOption(screen.getByRole("combobox", { name: "左侧 公式输出" }), "末根换手");
-  expect(screen.getByRole("button", { name: /K 线输入/ })).toBeInTheDocument();
+  const klineTrigger = screen.getByRole("button", { name: /K 线输入/ });
+  expect(klineTrigger).toBeInTheDocument();
+  expect(klineTrigger).not.toHaveTextContent(/120 根/);
+  expect(saved!).toMatchObject({
+    rules: [
+      {
+        condition: {
+          items: [
+            {
+              kind: "compare",
+              left: {
+                kind: "formula",
+                use: {
+                  formula_id: turnover.formula_id,
+                  inputs: { period: "day", adjustment: "none", include_in_progress: false, window: null },
+                },
+              },
+            },
+          ],
+        },
+      },
+    ],
+  });
 
   await selectOption(screen.getByRole("combobox", { name: "左侧 选择公式" }), /近期龙虎榜/);
   expect(saved!).toMatchObject({
@@ -1058,7 +1135,7 @@ it("公式选择器按所选输出自适应隐藏无 K 线输入并约束逐日�
                 kind: "formula",
                 use: {
                   formula_id: dragon.formula_id,
-                  inputs: { period: "day", include_in_progress: false, window: 60 },
+                  inputs: { period: "day", adjustment: "none", include_in_progress: false, window: null },
                 },
               },
             },
@@ -1070,14 +1147,22 @@ it("公式选择器按所选输出自适应隐藏无 K 线输入并约束逐日�
   const closedDayTrigger = screen.getByRole("button", { name: /已收盘日线输入/ });
   fireEvent.click(closedDayTrigger);
   expect(screen.getByRole("combobox", { name: "左侧 K 线周期" })).toBeDisabled();
-  expect(screen.getByLabelText("左侧 窗口根数")).toHaveValue("60");
+  expect(screen.queryByLabelText("左侧 回看窗口")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("左侧 预热窗口")).not.toBeInTheDocument();
   expect(screen.queryByRole("radiogroup", { name: "左侧 复权方式" })).not.toBeInTheDocument();
   expect(screen.queryByLabelText("左侧 含进行中 K 线")).not.toBeInTheDocument();
   expect(screen.getByText(/龙虎榜最多回看 60 个交易日/)).toBeInTheDocument();
 
+  await selectOption(screen.getByRole("combobox", { name: "左侧 选择公式" }), /涨停与炸板事件/);
+  expect(screen.getByLabelText("左侧 回看窗口")).toHaveValue("120");
+
+  await selectOption(screen.getByRole("combobox", { name: "左侧 选择公式" }), /MACD/);
+  expect(screen.getByLabelText("左侧 预热窗口")).toHaveValue("120");
+
   await selectOption(screen.getByRole("combobox", { name: "左侧 选择公式" }), /封成比/);
   expect(screen.getByRole("radiogroup", { name: "左侧 复权方式" })).toBeInTheDocument();
   expect(screen.queryByLabelText("左侧 含进行中 K 线")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("左侧 回看窗口")).not.toBeInTheDocument();
   cleanup();
 
   render(
@@ -1090,7 +1175,7 @@ it("公式选择器按所选输出自适应隐藏无 K 线输入并约束逐日�
               formula_id: dragon.formula_id,
               outputs: ["上榜次数"],
               parameters: { DAYS: constantOperand(10) },
-              inputs: { period: "5m", adjustment: "none", include_in_progress: true, window: 30 },
+              inputs: { period: "5m", adjustment: "none", include_in_progress: true, window: null },
             },
             "上榜次数",
           ),
@@ -1107,7 +1192,7 @@ it("公式选择器按所选输出自适应隐藏无 K 线输入并约束逐日�
     rules: [
       {
         condition: {
-          items: [{ kind: "compare", left: { kind: "formula", use: { inputs: { period: "day", include_in_progress: false, window: 30 } } } }],
+          items: [{ kind: "compare", left: { kind: "formula", use: { inputs: { period: "day", include_in_progress: false, window: null } } } }],
         },
       },
     ],

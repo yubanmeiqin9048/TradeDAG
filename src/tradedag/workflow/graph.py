@@ -31,7 +31,7 @@ from .diagnostics import diagnose_graph, diagnose_route_rules
 from .fields import (
     ADVICE_FIELDS_BY_NAME,
     BUILTIN_EXPRESSION_FIELD_MAP,
-    DEFAULT_EXPRESSION_INPUT_SPEC,
+    DEFAULT_KLINE_INPUT,
     EVENT_FIELDS_BY_NAME,
     MARKET_FIELDS_BY_NAME,
     OPEN_ORDER_FIELDS_BY_NAME,
@@ -161,7 +161,7 @@ def _operand_is_real(
     if isinstance(op, ExpressionValue):
         try:
             ext = {meta.name for meta in computed_fields} | set(BUILTIN_EXPRESSION_FIELD_MAP)
-            sel = compile_expression(op.text, op.input_spec or DEFAULT_EXPRESSION_INPUT_SPEC, external_variables=ext)
+            sel = compile_expression(op.text, op.input_spec, external_variables=ext)
             if sel.deps.constant_only:
                 return False
             if _expression_has_non_variable_data(sel):
@@ -781,7 +781,7 @@ def _validate_operand(
         try:
             sel = compile_expression(
                 op.text,
-                op.input_spec or DEFAULT_EXPRESSION_INPUT_SPEC,
+                op.input_spec,
                 external_variables=unambiguous_computed | available_builtin_vars,
             )
         except Rejected as exc:
@@ -1042,7 +1042,7 @@ def _validate_position_limit_scalar(
         return
     if isinstance(op, ExpressionValue):
         ext = {m.name for m in computed_fields} | set(BUILTIN_EXPRESSION_FIELD_MAP)
-        sel = compile_expression(op.text, op.input_spec or DEFAULT_EXPRESSION_INPUT_SPEC, external_variables=ext)
+        sel = compile_expression(op.text, op.input_spec, external_variables=ext)
         if sel.deps.position_fields:
             invalid("设置单元仓位节点顶层表达式不能直接引用逐股持仓字段", "value", node_id)
         for var in sel.deps.variable_fields:
@@ -1961,7 +1961,7 @@ def revision_impact(w: Workflow, previous: Graph, graph: Graph, ordered: tuple[S
 
 
 __all__ = [
-    "DEFAULT_EXPRESSION_INPUT_SPEC",
+    "DEFAULT_KLINE_INPUT",
     "Context",
     "InputBinding",
     "PortState",

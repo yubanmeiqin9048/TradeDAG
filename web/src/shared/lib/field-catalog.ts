@@ -56,7 +56,8 @@ const EMPTY_FIELD_CATALOG: FieldCatalog = {
   },
   node_types: [],
   node_templates: {
-    default_inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 120 },
+    default_inputs: { period: "day", adjustment: "none", include_in_progress: false, window: null },
+    default_recursive_window: 120,
     default_confirmation: { mode: "immediate", count: 1, seconds: 0 },
     trigger_defaults: { run_seconds: 300, result_seconds: 60, plan_seconds: 60 },
     schedules: {} as NodeTemplatesCatalog["schedules"],

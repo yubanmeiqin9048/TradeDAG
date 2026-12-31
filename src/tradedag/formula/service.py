@@ -85,10 +85,14 @@ class FormulaService:
         target_sec = use.security or inputs.subject
         if (
             history is None
+            or use.inputs is None
             or not isinstance(target_sec, Security)
             or history.security != target_sec
             or use.inputs.include_in_progress
-            or history.spec != use.inputs
+            or history.spec.period != use.inputs.period
+            or history.spec.adjustment != use.inputs.adjustment
+            or history.spec.include_in_progress != use.inputs.include_in_progress
+            or (use.inputs.window is not None and history.spec.window != use.inputs.window)
             or inputs.current is not None
             or inputs.position is not None
             or inputs.facts is not None
@@ -112,6 +116,7 @@ class FormulaService:
             use.outputs,
             tuple(static_params),
             use.inputs,
+            history.spec,
             target_sec,
             history.stamp,
         )

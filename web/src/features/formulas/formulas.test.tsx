@@ -28,6 +28,7 @@ const KLINE_REQ: FormulaInputRequirement = {
   uses_event_fields: false,
   uses_dragon_board: false,
   uses_position_fields: false,
+  uses_recursive_window: false,
   minimum_bars: 1,
 };
 
@@ -37,6 +38,7 @@ const NONE_REQ: FormulaInputRequirement = {
   uses_event_fields: false,
   uses_dragon_board: false,
   uses_position_fields: false,
+  uses_recursive_window: false,
   minimum_bars: 0,
 };
 
@@ -46,6 +48,7 @@ const DRAGON_REQ: FormulaInputRequirement = {
   uses_event_fields: true,
   uses_dragon_board: true,
   uses_position_fields: false,
+  uses_recursive_window: false,
   minimum_bars: 1,
 };
 
@@ -295,7 +298,7 @@ it("仅筛选内置公式可只读试算，按是否满足展示结果和输入�
         formula_id: boardFilter.formula_id,
         outputs: [],
         parameters: { STAR: constantOperand(1) },
-        inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 120 },
+        inputs: null,
       },
     }),
   );
@@ -684,7 +687,7 @@ it("试算与引用卡片按公式依赖自适应：无 K 线公式隐藏周期�
   expect(screen.getByRole("combobox", { name: "试算周期" })).toBeDisabled();
   expect(screen.queryByRole("combobox", { name: "试算复权" })).not.toBeInTheDocument();
   expect(screen.queryByLabelText("含未完成的当前 K 线")).not.toBeInTheDocument();
-  expect(screen.getByLabelText("试算窗口")).toBeInTheDocument();
+  expect(screen.queryByLabelText("试算窗口")).not.toBeInTheDocument();
   expect(screen.getByText(/龙虎榜最多 60 日/)).toBeInTheDocument();
 
   fireEvent.change(screen.getByLabelText("试算证券代码"), { target: { value: "600519" } });
@@ -693,7 +696,7 @@ it("试算与引用卡片按公式依赖自适应：无 K 线公式隐藏周期�
     expect(trialSpy).toHaveBeenLastCalledWith(
       expect.objectContaining({
         use: expect.objectContaining({
-          inputs: { period: "day", adjustment: "none", include_in_progress: false, window: 120 },
+          inputs: { period: "day", adjustment: "none", include_in_progress: false, window: null },
         }),
       }),
     ),

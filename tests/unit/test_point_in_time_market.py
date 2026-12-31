@@ -41,6 +41,7 @@ from tradedag.formula.models import (
     FormulaOutputValue,
     FormulaSnapshot,
     FormulaUse,
+    KlineInput,
     Output,
     PositionContext,
 )
@@ -1565,18 +1566,18 @@ def test_workflow_calculation_routing_and_formula_engine_integration_no_lookahea
 
         builtins = {f.formula_id: f for f in BUILTIN_FORMULAS}
         ma_def = Definition("ma2", "二日均线", "均线:MA(C,2);", (), (Output("均线", "number"),))
-        ma_use = FormulaUse("ma2", ("均线",), {}, InputSpec("day", "forward", True, 2))
-        dd_use = FormulaUse("builtin-high-drawdown", ("自买入回撤",), {}, InputSpec("day", "forward", True, 3))
+        ma_use = FormulaUse("ma2", ("均线",), {}, KlineInput("day", "forward", True, None))
+        dd_use = FormulaUse("builtin-high-drawdown", ("自买入回撤",), {}, None)
         db_use = FormulaUse(
             "builtin-dragon-board",
             ("上榜次数",),
             {"DAYS": ConstantValue(1)},
-            InputSpec("day", "none", False, 1),
+            KlineInput("day", "none", False, None),
         )
-        lim_use = FormulaUse("builtin-limit-status", ("收盘涨停",), {}, InputSpec("day", "none", False, 1))
-        seal_use = FormulaUse("builtin-limit-status", ("封单额",), {}, InputSpec("day", "none", False, 1))
+        lim_use = FormulaUse("builtin-limit-status", ("收盘涨停",), {}, KlineInput("day", "none", False, None))
+        seal_use = FormulaUse("builtin-limit-status", ("封单额",), {}, KlineInput("day", "none", False, None))
         blk_def = Definition("blk_wine", "酿酒板块", "命中:INBLOCK('酿酒行业');", (), (Output("命中", "signal"),))
-        blk_use = FormulaUse("blk_wine", ("命中",), {}, InputSpec("day", "none", False, 1))
+        blk_use = FormulaUse("blk_wine", ("命中",), {}, None)
 
         snapshots = dict(
             [

@@ -483,13 +483,16 @@ export function sameUse(a: AnyFormulaUse, b: AnyFormulaUse): boolean {
   }
   const aSec = a.security ? `${a.security.market}.${a.security.code}` : null;
   const bSec = b.security ? `${b.security.market}.${b.security.code}` : null;
-  return (
-    aSec === bSec &&
-    a.inputs.period === b.inputs.period &&
-    a.inputs.adjustment === b.inputs.adjustment &&
-    a.inputs.include_in_progress === b.inputs.include_in_progress &&
-    a.inputs.window === b.inputs.window
-  );
+  const sameInputs =
+    a.inputs == null && b.inputs == null
+      ? true
+      : a.inputs != null &&
+        b.inputs != null &&
+        a.inputs.period === b.inputs.period &&
+        a.inputs.adjustment === b.inputs.adjustment &&
+        a.inputs.include_in_progress === b.inputs.include_in_progress &&
+        (a.inputs.window ?? null) === (b.inputs.window ?? null);
+  return aSec === bSec && sameInputs;
 }
 
 export function evaluationLeaves(item: ConditionEvaluation): ConditionEvaluation[] {

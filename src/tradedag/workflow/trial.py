@@ -34,7 +34,7 @@ from tradedag.watchlist import WatchlistService
 
 from .collections import combine, order_key
 from .environments.live import pin_providers
-from .fields import BUILTIN_EXPRESSION_FIELD_MAP, DEFAULT_EXPRESSION_INPUT_SPEC, MARKET_FIELDS_BY_NAME
+from .fields import BUILTIN_EXPRESSION_FIELD_MAP, MARKET_FIELDS_BY_NAME
 from .graph import dump, uses
 from .models import (
     ComputeNode,
@@ -666,7 +666,7 @@ def _run_batch_trial_pinned(
             ext_vars = {cv.name for m in members for cv in m.computed_fields} | set(BUILTIN_EXPRESSION_FIELD_MAP)
             compile_expression(
                 spec_to_eval.text,
-                spec_to_eval.input_spec or DEFAULT_EXPRESSION_INPUT_SPEC,
+                spec_to_eval.input_spec,
                 external_variables=ext_vars,
             )
         elif isinstance(spec_to_eval, FieldRefValue):

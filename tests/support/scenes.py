@@ -559,7 +559,7 @@ class Scene:
         assert r["status"] == expected_status, (r, self.call("GET", f"runs/{rid}/results"))
 
     def formula(self, text: str) -> dict[str, Any]:
-        self.call(
+        saved = self.call(
             "PUT",
             "formulas/value",
             {
@@ -570,11 +570,22 @@ class Scene:
                 "outputs": [{"name": "值", "kind": "number"}],
             },
         )
+        req = saved["definition"]["input_requirement"]
+        inputs = (
+            None
+            if req["mode"] == "none"
+            else {
+                "period": "day",
+                "adjustment": "none",
+                "include_in_progress": False,
+                "window": 120 if req["uses_recursive_window"] else None,
+            }
+        )
         return {
             "formula_id": "value",
             "outputs": ["值"],
             "parameters": {},
-            "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": 1},
+            "inputs": inputs,
         }
 
 

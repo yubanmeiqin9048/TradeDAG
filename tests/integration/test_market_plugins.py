@@ -315,6 +315,19 @@ def _call(http: TestClient, method: str, path: str, body: dict[str, Any] | None 
 
 
 def _trial_payload(expression: str, subject: dict[str, Any], *, output_name: str = "结果") -> dict[str, Any]:
+    from tradedag.formula.validation import inspect_expression
+
+    req = inspect_expression(expression)
+    inputs = (
+        None
+        if req.mode == "none"
+        else {
+            "period": "day",
+            "adjustment": "none",
+            "include_in_progress": False,
+            "window": 120 if req.uses_recursive_window else None,
+        }
+    )
     target: dict[str, Any] = (
         {"mode": "holding", "positions": [subject]}
         if "unit_id" in subject
@@ -333,7 +346,7 @@ def _trial_payload(expression: str, subject: dict[str, Any], *, output_name: str
             "formula_id": "trial_tmp",
             "outputs": [output_name],
             "parameters": {},
-            "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": 1},
+            "inputs": inputs,
         },
     }
 
@@ -403,7 +416,7 @@ def _create_workflow(http: TestClient, unit_id: str, *, with_sort: bool = True) 
         "formula_id": "last_px",
         "outputs": ["值"],
         "parameters": {},
-        "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": 1},
+        "inputs": None,
     }
     wf = _call(http, "POST", "workflows", {"name": "行情验证图"})
     wid = wf["workflow_id"]

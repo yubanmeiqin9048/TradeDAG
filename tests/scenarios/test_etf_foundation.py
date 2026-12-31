@@ -789,7 +789,7 @@ def test_http_watchlists_securities_node_reference_security_and_formula_trial_fo
             "formula_id": "trial-etf-close",
             "outputs": ["价"],
             "parameters": {},
-            "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": 5},
+            "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": None},
         }
         single_etf_trial = s.call(
             "POST",

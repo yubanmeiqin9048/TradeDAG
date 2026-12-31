@@ -70,6 +70,7 @@ describe("推导参数与输出", () => {
     uses_event_fields: false,
     uses_dragon_board: false,
     uses_position_fields: false,
+    uses_recursive_window: false,
     minimum_bars: 1,
   };
 

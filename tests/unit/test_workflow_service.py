@@ -226,8 +226,6 @@ def test_strategy_hits_round_counts_distinct_complete_sources(workflow_setup, se
 def test_observe_trade_and_historical_original_rank(workflow_setup):
     from types import SimpleNamespace
 
-    from tradedag_sdk.data import InputSpec
-
     from tradedag.formula.models import Definition, Dependencies, FieldRefValue, FormulaSnapshot, FormulaUse, Output
     from tradedag.kernel.types import Security
     from tradedag.sources.models import SourceResult
@@ -254,8 +252,8 @@ def test_observe_trade_and_historical_original_rank(workflow_setup):
     sources.candidates.side_effect = lambda p, s, d, deadline: SourceResult(
         p, s, d, "complete", tuple(stocks if s == "a" else stocks[1:]), now, snapshot_id="source-snapshot"
     )
-    use = FormulaUse("f", ("n",), {}, InputSpec("day", "none", False, 1))
-    const = FormulaUse("c", ("n",), {}, use.inputs)
+    use = FormulaUse("f", ("n",), {}, None)
+    const = FormulaUse("c", ("n",), {}, None)
     formulas.snapshot.side_effect = lambda tx, r, u: FormulaSnapshot(
         "snap" + u.formula_id, r, Definition(u.formula_id, "公式", "n:1;", (), (Output("n", "number"),)), u
     )
@@ -421,9 +419,7 @@ def test_trigger_revalidates_port_wiring_before_starting_run(workflow_setup):
 
 
 def test_inspect_enforces_signal_comparisons_and_discrete_diagnostics(workflow_setup):
-    from tradedag_sdk.data import InputSpec
-
-    from tradedag.formula.models import Definition, FormulaUse, Output
+    from tradedag.formula.models import Definition, FormulaUse, KlineInput, Output
     from tradedag.formula.validation import dependencies, select
     from tradedag.workflow.models import (
         CompareCondition,
@@ -435,7 +431,7 @@ def test_inspect_enforces_signal_comparisons_and_discrete_diagnostics(workflow_s
 
     service, *_ = workflow_setup
     definition = Definition("sig-check", "信号测试", "涨停:C>O;", (), (Output("涨停", "signal"),))
-    use = FormulaUse("sig-check", ("涨停",), {}, InputSpec("day", "none", False, 5))
+    use = FormulaUse("sig-check", ("涨停",), {}, KlineInput("day", "none", False, None))
     deps = dependencies(select(definition, use))
     assert deps.signal_outputs == ("涨停",)
     service.formulas.validate_use.return_value = deps

@@ -89,6 +89,7 @@ const DEFAULT_KLINE_REQ: FormulaInputRequirement = {
   uses_event_fields: false,
   uses_dragon_board: false,
   uses_position_fields: false,
+  uses_recursive_window: false,
   minimum_bars: 1,
 };
 

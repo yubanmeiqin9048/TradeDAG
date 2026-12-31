@@ -143,11 +143,13 @@ export function ReferencesCard({ formulaId, definition }: { formulaId: string; d
                 ? resolveDefinitionInputRequirement(definition, r.use.outputs.length > 0 ? r.use.outputs : undefined)
                 : undefined;
               const periodLabel =
-                req?.mode === "none"
+                !r.use.inputs || req?.mode === "none"
                   ? null
-                  : req?.mode === "closed_day" && r.use.inputs.period === "day" && !r.use.inputs.include_in_progress
+                  : req?.mode === "closed_day" &&
+                      r.use.inputs.period === "day" &&
+                      !r.use.inputs.include_in_progress
                     ? "已收盘日线"
-                    : INPUT_PERIOD_LABEL[r.use.inputs.period];
+                    : INPUT_PERIOD_LABEL[r.use.inputs.period ?? "day"];
               return (
                 <li
                   key={`${r.workflow_id}-${r.revision_id}-${r.node_id}-${i}`}

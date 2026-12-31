@@ -11,7 +11,8 @@ from tradedag_sdk.data import History, InputSpec, Quote, SecurityFacts, Stamp
 from tradedag_sdk.types import PositionKey, Problem, Rejected, Security, Subject
 
 from tradedag.formula.language import POSITION, language_catalog
-from tradedag.formula.models import FieldNamespace, FieldRefValue, PositionContext, ValueUnit
+from tradedag.formula.models import FieldNamespace, FieldRefValue, KlineInput, PositionContext, ValueUnit
+from tradedag.formula.validation import DEFAULT_KLINE_INPUT, DEFAULT_RECURSIVE_WINDOW
 from tradedag.kernel.types import CHANGE_TOPICS, security_rules_catalog
 from tradedag.market.models import MarketData
 from tradedag.trading.models import FillRecord, OpenOrderSnapshot, Position, Unit
@@ -72,7 +73,6 @@ type FieldCategory = Literal[
 ]
 
 UNIT_SCOPED_NAMESPACES: frozenset[FieldNamespace] = frozenset({"unit", "position", "trade", "open_order"})
-DEFAULT_EXPRESSION_INPUT_SPEC = InputSpec("day", "none", False, 120)
 MEMBER_EVAL_ERROR_CODES: frozenset[str] = frozenset(
     {"missing_input", "history_short", "warmup_short", "division_by_zero", "overflow"}
 )
@@ -1028,12 +1028,13 @@ def node_templates_catalog() -> dict[str, Any]:
     default_trigger = TriggerNode("trigger", "触发入口", ManualSchedule("manual"))
     route_ports = node_ports(RouteNode("route", ()))
     return {
-        "default_inputs": InputSpec(
-            DEFAULT_EXPRESSION_INPUT_SPEC.period,
-            DEFAULT_EXPRESSION_INPUT_SPEC.adjustment,
-            DEFAULT_EXPRESSION_INPUT_SPEC.include_in_progress,
-            DEFAULT_EXPRESSION_INPUT_SPEC.window,
+        "default_inputs": KlineInput(
+            DEFAULT_KLINE_INPUT.period,
+            DEFAULT_KLINE_INPUT.adjustment,
+            DEFAULT_KLINE_INPUT.include_in_progress,
+            DEFAULT_KLINE_INPUT.window,
         ),
+        "default_recursive_window": DEFAULT_RECURSIVE_WINDOW,
         "default_confirmation": ConfirmationRule(),
         "trigger_defaults": {
             "run_seconds": default_trigger.run_seconds,
@@ -1079,7 +1080,8 @@ __all__ = [
     "ADVICE_FIELDS_BY_NAME",
     "ADVICE_FIELD_SPECS",
     "BUILTIN_EXPRESSION_FIELD_MAP",
-    "DEFAULT_EXPRESSION_INPUT_SPEC",
+    "DEFAULT_KLINE_INPUT",
+    "DEFAULT_RECURSIVE_WINDOW",
     "EVENT_FIELDS_BY_NAME",
     "EVENT_FIELD_SPECS",
     "FIELD_REGISTRY",

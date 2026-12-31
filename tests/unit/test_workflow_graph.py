@@ -2,10 +2,9 @@ from dataclasses import replace
 from typing import Literal
 
 import pytest
-from tradedag_sdk.data import InputSpec
 
 import tradedag.workflow.models as wf_contracts
-from tradedag.formula.models import ConstantValue, FieldRefValue, FormulaOutputValue, FormulaUse, ValueSpec
+from tradedag.formula.models import ConstantValue, FieldRefValue, FormulaOutputValue, FormulaUse, KlineInput, ValueSpec
 from tradedag.http.routes.workflows import field_catalog
 from tradedag.kernel.types import Rejected
 from tradedag.workflow.graph import analyze, diagnose_graph, diagnose_route_rules, revision_impact, uses
@@ -38,7 +37,7 @@ from tradedag.workflow.models import (
 SRC = SourceNode("source", "niulai", "s")
 POS = PositionsNode("positions", ("unit",))
 RULE = TradeRule(1, Pricing("counterparty", rank=1))
-VALUE = FormulaUse("f", ("out",), {}, InputSpec("day", "none", False, 1))
+VALUE = FormulaUse("f", ("out",), {}, KlineInput("day", "none", False, None))
 SORT = SortNode("sort", "lexicographic", (SortTerm(FormulaOutputValue(VALUE, "out"), "descending", 1),))
 JOIN = SetNode("set", "union")
 DIFF = SetNode("set", "difference")
@@ -802,7 +801,7 @@ def test_incomputable_trade_gate_rejects_definitely_illegal_paths():
         analyze(g_const_sort, constant_uses={dump(const_use)})
     assert (caught.value.problem.node_id, caught.value.problem.edge_id) == ("t", "e3")
 
-    mixed_use = FormulaUse("mixed", ("A", "B"), {}, InputSpec("day", "none", False, 1))
+    mixed_use = FormulaUse("mixed", ("A", "B"), {}, KlineInput("day", "none", False, None))
     const_use_b = {dump(replace(mixed_use, outputs=("B",)))}
 
     def _mixed_graph(combine: Literal["all", "any"], port_id: str, b_threshold: ValueSpec) -> Graph:
@@ -1337,10 +1336,8 @@ def test_rank_and_score_capability_propagation_and_illegal_reference_rejection()
 
 
 def test_route_diagnostics_detects_shadowing_duplicate_and_contradiction_without_blocking():
-    ret_use = FormulaUse(
-        "builtin-position-return", ("return_pct",), {"scale": ConstantValue(1.0)}, InputSpec("day", "none", False, 1)
-    )
-    held_use = FormulaUse("builtin-position-held-days", ("held_days",), {}, InputSpec("day", "none", False, 1))
+    ret_use = FormulaUse("builtin-position-return", ("return_pct",), {"scale": ConstantValue(1.0)}, None)
+    held_use = FormulaUse("builtin-position-held-days", ("held_days",), {}, None)
 
     def ge_rule(port_id: str, name: str, threshold: float) -> RouteRule:
         return RouteRule(
@@ -1505,12 +1502,12 @@ def test_route_diagnostics_detects_shadowing_duplicate_and_contradiction_without
 
 
 def test_route_diagnostics_does_not_false_positive_on_different_params_inputs_outputs_or_complex_formulas():
-    ma5 = FormulaUse("ma", ("MA",), {"period": ConstantValue(5.0)}, InputSpec("day", "none", False, 30))
-    ma20 = FormulaUse("ma", ("MA",), {"period": ConstantValue(20.0)}, InputSpec("day", "none", False, 30))
-    ma20_week = FormulaUse("ma", ("MA",), {"period": ConstantValue(20.0)}, InputSpec("60m", "none", False, 30))
-    macd_dif = FormulaUse("macd", ("dif",), {"fast": ConstantValue(12.0)}, InputSpec("day", "none", False, 60))
-    macd_dea = FormulaUse("macd", ("dea",), {"fast": ConstantValue(12.0)}, InputSpec("day", "none", False, 60))
-    held = FormulaUse("held", ("held_days",), {}, InputSpec("day", "none", False, 1))
+    ma5 = FormulaUse("ma", ("MA",), {"period": ConstantValue(5.0)}, KlineInput("day", "none", False, None))
+    ma20 = FormulaUse("ma", ("MA",), {"period": ConstantValue(20.0)}, KlineInput("day", "none", False, None))
+    ma20_week = FormulaUse("ma", ("MA",), {"period": ConstantValue(20.0)}, KlineInput("60m", "none", False, None))
+    macd_dif = FormulaUse("macd", ("dif",), {"fast": ConstantValue(12.0)}, KlineInput("day", "none", False, 60))
+    macd_dea = FormulaUse("macd", ("dea",), {"fast": ConstantValue(12.0)}, KlineInput("day", "none", False, 60))
+    held = FormulaUse("held", ("held_days",), {}, None)
 
     diff_param_shadow = RouteNode(
         "route",
@@ -1682,8 +1679,8 @@ def test_route_diagnostics_does_not_false_positive_on_different_params_inputs_ou
 
 
 def test_signal_output_validation_only_allows_boolean_eq_and_forbids_numeric_rhs():
-    sig_use = FormulaUse("limit-status", ("收盘涨停",), {}, InputSpec("day", "none", False, 5))
-    num_use = FormulaUse("price", ("现价",), {}, InputSpec("day", "none", False, 5))
+    sig_use = FormulaUse("limit-status", ("收盘涨停",), {}, KlineInput("day", "none", False, None))
+    num_use = FormulaUse("price", ("现价",), {}, None)
     signals = {"limit-status": frozenset({"收盘涨停"})}
 
     def graph_with_condition(cond: CompareCondition) -> Graph:
@@ -1758,7 +1755,7 @@ def test_signal_output_validation_only_allows_boolean_eq_and_forbids_numeric_rhs
 
 
 def test_signal_route_diagnostics_projects_to_discrete_boolean_domain():
-    sig_use = FormulaUse("limit-status", ("收盘涨停",), {}, InputSpec("day", "none", False, 5))
+    sig_use = FormulaUse("limit-status", ("收盘涨停",), {}, KlineInput("day", "none", False, None))
     signals = {"limit-status": frozenset({"收盘涨停"})}
     sig_yes = CompareCondition(FormulaOutputValue(sig_use, "收盘涨停"), Comparison("eq", ConstantValue(1.0)))
     sig_no = CompareCondition(FormulaOutputValue(sig_use, "收盘涨停"), Comparison("eq", ConstantValue(0.0)))
@@ -2106,7 +2103,7 @@ def test_route_defaults_confirmation_field_operands_and_unit_scope_validation():
 def test_unit_ids_collects_fixed_unit_from_formula_condition_parameters() -> None:
     from tradedag.workflow.graph import unit_ids
 
-    inp = InputSpec("day", "none", False, 1)
+    inp = KlineInput("day", "none", False, None)
     nested_param = FormulaOutputValue(
         FormulaUse(
             "inner",

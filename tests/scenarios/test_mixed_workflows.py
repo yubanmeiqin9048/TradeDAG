@@ -446,7 +446,7 @@ def test_mixed_positions_preserve_unit_identity_and_opposite_side_scopes(tmp_pat
             "formula_id": "price_sort",
             "outputs": ["值"],
             "parameters": {},
-            "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": 1},
+            "inputs": None,
         }
         wf = s.call("POST", "workflows", {"name": "混选持仓与反向隔离"})
         wid, rev = wf["workflow_id"], wf["revision_id"]

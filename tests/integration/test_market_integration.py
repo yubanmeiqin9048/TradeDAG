@@ -35,9 +35,10 @@ from tradedag.formula.models import (
     FormulaInputs,
     FormulaSnapshot,
     FormulaUse,
+    KlineInput,
     Output,
 )
-from tradedag.formula.validation import dependencies, select
+from tradedag.formula.validation import dependencies, enrich_definition, select
 from tradedag.market.service import MarketService
 from tradedag.trading.rules import price_at
 from tradedag.workflow.models import Pricing, TradeRule
@@ -280,11 +281,20 @@ def _formula_fixture(
         )
         for i, price in enumerate(prices)
     )
+    enriched = enrich_definition(definition)
+    req = (
+        next((o.input_requirement for o in enriched.outputs if o.name == output), enriched.input_requirement)
+        if output is not None
+        else enriched.input_requirement
+    )
+    kline = (
+        None if req.mode == "none" else KlineInput("1m", "none", False, count if req.uses_recursive_window else None)
+    )
     use = FormulaUse(
         definition.formula_id,
         (output,) if output is not None else (),
         {p.name: ConstantValue(p.default) for p in definition.parameters},
-        spec,
+        kline,
     )
     return FormulaSnapshot("snap", "run", definition, use), FormulaInputs(
         _STOCK, History(_STOCK, spec, _FIXED_STAMP, bars), None, None

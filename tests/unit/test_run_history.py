@@ -259,13 +259,13 @@ def test_member_trace_and_historical_route_revision_preserved_after_reopen(tmp_p
             "formula_id": "f_price",
             "outputs": ["价"],
             "parameters": {},
-            "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": 1},
+            "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": None},
         }
         div_use = {
             "formula_id": "f_div",
             "outputs": ["值"],
             "parameters": {},
-            "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": 1},
+            "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": None},
         }
 
         def cmp_rule(port_id: str, name: str, use_obj: dict, output: str, threshold: float) -> dict:

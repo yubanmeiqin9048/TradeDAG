@@ -8,7 +8,7 @@ import {
   type Definition,
   type FieldNamespace,
   type FormulaInputRequirement,
-  type InputSpec,
+  type KlineInput,
   type ValueUnit,
 } from "@/shared/api/resources";
 import { FormulaEditor, type FormulaEditorHandle } from "@/shared/components/formula-editor";
@@ -24,17 +24,20 @@ import type { ExternalFieldSpec } from "@/shared/lib/formula-language";
 import {
   constantOperand,
   defaultInputs,
+  defaultRecursiveWindow,
   expressionOperand,
   fieldRefOperand,
   formulaOperand,
   inferReferenceMarket,
   isMarketReferenceCode,
+  normalizeInputsForRequirement,
   resolveDefinitionInputRequirement,
   SET_STAT_LABELS,
   setStatOperand,
   type CompareCondition,
   type Comparison,
   type ConditionGroup,
+  type ExpressionValue,
   type FieldRefValue,
   type FormulaOutputValue,
   type FormulaUse,
@@ -157,9 +160,15 @@ export interface EditorContext {
   availableFields?: readonly AvailableField[];
 }
 
-const PERIOD_OPTIONS: [InputSpec["period"], string][] = INPUT_PERIOD_OPTIONS.map((o) => [o.value, o.label]);
+const PERIOD_OPTIONS: [NonNullable<KlineInput["period"]>, string][] = INPUT_PERIOD_OPTIONS.map((o) => [
+  o.value,
+  o.label,
+]);
 
-const ADJUST_OPTIONS: [InputSpec["adjustment"], string][] = INPUT_ADJUSTMENT_OPTIONS.map((o) => [o.value, o.label]);
+const ADJUST_OPTIONS: [NonNullable<KlineInput["adjustment"]>, string][] = INPUT_ADJUSTMENT_OPTIONS.map((o) => [
+  o.value,
+  o.label,
+]);
 
 const CATEGORY_LABEL: Record<AvailableField["category"], string> = {
   computed: "计算",
@@ -579,19 +588,39 @@ export function KlineInputSpecEditor({
   ariaPrefix = "",
   onChange,
 }: {
-  spec: InputSpec;
+  spec: KlineInput | null | undefined;
   inputRequirement?: FormulaInputRequirement;
   ariaPrefix?: string;
-  onChange: (next: InputSpec) => void;
+  onChange: (next: KlineInput) => void;
 }) {
   const mode = inputRequirement?.mode ?? "kline";
   if (mode === "none") return null;
 
+  const fallback = defaultInputs();
+  const period = spec?.period ?? fallback.period ?? "day";
+  const adjustment = spec?.adjustment ?? fallback.adjustment ?? "none";
+  const includeInProgress = spec?.include_in_progress ?? fallback.include_in_progress ?? false;
+  const rawWindow = spec?.window ?? null;
+
   const prefix = ariaPrefix ? `${ariaPrefix} ` : "";
-  const periodLabel = INPUT_PERIOD_LABEL[spec.period];
-  const adjustLabel = INPUT_ADJUSTMENT_LABEL[spec.adjustment];
+  const periodLabel = INPUT_PERIOD_LABEL[period];
+  const adjustLabel = INPUT_ADJUSTMENT_LABEL[adjustment];
   const closedDay = mode === "closed_day";
-  const closedDayMismatch = closedDay && (spec.period !== "day" || spec.include_in_progress);
+  const closedDayMismatch = closedDay && (period !== "day" || includeInProgress);
+  const needsWindow = inputRequirement?.uses_recursive_window ?? rawWindow != null;
+  const unexpectedWindow = !needsWindow && rawWindow != null;
+  const windowLabel = closedDay ? "回看窗口" : "预热窗口";
+  const windowShort = closedDay ? "回看" : "预热";
+  const displayWindow = rawWindow ?? (inputRequirement?.uses_dragon_board ? Math.min(60, defaultRecursiveWindow()) : defaultRecursiveWindow());
+
+  const emit = (patch: Partial<KlineInput>) =>
+    onChange({
+      period,
+      adjustment,
+      include_in_progress: includeInProgress,
+      window: needsWindow ? displayWindow : null,
+      ...patch,
+    });
 
   return (
     <Collapsible className="group border-t border-border-soft/75 pt-1.5">
@@ -608,18 +637,25 @@ export function KlineInputSpecEditor({
                   closedDayMismatch ? "bg-warn-surface text-warn-fg" : "bg-inset",
                 )}
               >
-                {closedDayMismatch ? `${periodLabel}${spec.include_in_progress ? " · 含当前" : ""}` : "已收盘日线"}
+                {closedDayMismatch ? `${periodLabel}${includeInProgress ? " · 含当前" : ""}` : "已收盘日线"}
               </span>
               {inputRequirement?.uses_history && <span className="rounded bg-inset px-1.5 py-0.5">{adjustLabel}</span>}
-              <span className="rounded bg-inset px-1.5 py-0.5">{spec.window} 根</span>
+              {needsWindow && (
+                <span className="rounded bg-inset px-1.5 py-0.5">
+                  {windowShort} {displayWindow} 根
+                </span>
+              )}
             </>
           ) : (
             <>
               <span className="rounded bg-inset px-1.5 py-0.5">{periodLabel}</span>
               <span className="rounded bg-inset px-1.5 py-0.5">{adjustLabel}</span>
-              <span className="rounded bg-inset px-1.5 py-0.5">
-                {spec.window} 根{spec.include_in_progress ? " · 含当前" : ""}
-              </span>
+              {needsWindow && (
+                <span className="rounded bg-inset px-1.5 py-0.5">
+                  {windowShort} {displayWindow} 根
+                </span>
+              )}
+              {includeInProgress && <span className="rounded bg-inset px-1.5 py-0.5">含当前</span>}
             </>
           )}
         </span>
@@ -633,40 +669,63 @@ export function KlineInputSpecEditor({
               size="sm"
               variant="secondary"
               className="h-6 flex-none px-2 text-2xs"
-              onClick={() => onChange({ ...spec, period: "day", include_in_progress: false })}
+              onClick={() => emit({ period: "day", include_in_progress: false })}
             >
               改为已收盘日线
             </Button>
           </div>
         )}
-        <div className="grid grid-cols-2 gap-2">
+        {unexpectedWindow && (
+          <div className="flex items-center justify-between gap-2 rounded-md border border-warn-border bg-warn-surface px-2.5 py-1.5 text-2xs text-warn-fg">
+            <span>固定窗口计算由参数自动确定根数，不能设置窗口根数。</span>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              className="h-6 flex-none px-2 text-2xs"
+              onClick={() => emit({ window: null })}
+            >
+              清除窗口
+            </Button>
+          </div>
+        )}
+        <div className={cn("grid gap-2", needsWindow && "grid-cols-2")}>
           <Field label="周期">
             <Select
               ariaLabel={`${prefix}K 线周期`}
-              value={spec.period}
+              value={period}
               options={closedDay ? [["day", "日线"]] : PERIOD_OPTIONS}
               disabled={closedDay && !closedDayMismatch}
-              onChange={(period) =>
-                onChange(closedDay ? { ...spec, period, include_in_progress: false } : { ...spec, period })
+              onChange={(nextPeriod) =>
+                emit(closedDay ? { period: nextPeriod, include_in_progress: false } : { period: nextPeriod })
               }
             />
           </Field>
-          <Field label="窗口根数">
-            <NumberInput
-              aria-label={`${prefix}窗口根数`}
-              integer
-              value={spec.window}
-              onChange={(window) => onChange({ ...spec, window: Math.max(1, Math.trunc(window)) })}
-            />
-          </Field>
+          {needsWindow && (
+            <Field
+              label={windowLabel}
+              tip={
+                closedDay
+                  ? "无界回看计算（如连板数）向上追溯的最大已收盘交易日数。"
+                  : "递推或累计函数（如 EMA、SMA、BARSLASTCOUNT）用于预热与追溯的历史 K 线根数。"
+              }
+            >
+              <NumberInput
+                aria-label={`${prefix}${windowLabel}`}
+                integer
+                value={displayWindow}
+                onChange={(nextWindow) => emit({ window: Math.max(1, Math.trunc(nextWindow)) })}
+              />
+            </Field>
+          )}
         </div>
         {(!closedDay || inputRequirement?.uses_history) && (
           <Field label="复权">
             <Segmented
               label={`${prefix}复权方式`}
-              value={spec.adjustment}
+              value={adjustment}
               options={ADJUST_OPTIONS}
-              onChange={(adjustment) => onChange({ ...spec, adjustment })}
+              onChange={(nextAdj) => emit({ adjustment: nextAdj })}
             />
           </Field>
         )}
@@ -679,8 +738,8 @@ export function KlineInputSpecEditor({
           <Check
             label="包含未完成的当前 K 线"
             ariaLabel={`${prefix}含进行中 K 线`}
-            checked={spec.include_in_progress}
-            onChange={(checked) => onChange({ ...spec, include_in_progress: checked })}
+            checked={includeInProgress}
+            onChange={(checked) => emit({ include_in_progress: checked })}
           />
         )}
       </CollapsibleContent>
@@ -992,14 +1051,13 @@ export function ValueSpecEditor({
       if (firstDef) {
         const out = firstDef.outputs.find((o) => allowSignal || o.kind === "number")?.name ?? "";
         const req = resolveDefinitionInputRequirement(firstDef, out ? [out] : undefined);
-        const baseInputs = defaultInputs();
         onChange(
           formulaOperand(
             {
               formula_id: firstDef.formula_id,
               outputs: out ? [out] : [],
               parameters: Object.fromEntries(firstDef.parameters.map((p) => [p.name, constantOperand(p.default)])),
-              inputs: req.mode === "closed_day" ? { ...baseInputs, period: "day", include_in_progress: false } : baseInputs,
+              inputs: normalizeInputsForRequirement(null, req),
             },
             out || null,
           ),
@@ -1078,34 +1136,14 @@ export function ValueSpecEditor({
       )}
 
       {value.kind === "expression" && (
-        <div className="flex flex-col gap-2">
-          <InlineExpressionEditor
-            value={value.text}
-            fields={fields}
-            ariaLabel={`${prefix}表达式`}
-            searchAriaLabel={`${prefix}搜索待插入字段`}
-            onChange={(text) => onChange({ ...value, text })}
-          />
-          <ReferenceSecurityPicker
-            security={value.security}
-            ariaPrefix={ariaPrefix}
-            onChange={(security) => onChange({ ...value, security })}
-          />
-          <KlineInputSpecEditor
-            spec={value.input_spec ?? defaultInputs()}
-            ariaPrefix={ariaPrefix}
-            onChange={(input_spec) => onChange({ ...value, input_spec })}
-          />
-          {showFallback && (
-            <MissingFallbackEditor
-              fallback={value.fallback}
-              unit={defaultUnit}
-              ariaPrefix={ariaPrefix}
-              fields={fields}
-              onChange={(fallback) => onChange({ ...value, fallback })}
-            />
-          )}
-        </div>
+        <ExpressionSubEditor
+          value={value}
+          fields={fields}
+          ariaPrefix={ariaPrefix}
+          defaultUnit={defaultUnit}
+          showFallback={showFallback}
+          onChange={onChange}
+        />
       )}
 
       {value.kind === "formula" && (
@@ -1334,6 +1372,133 @@ export function SetStatSubEditor({
   );
 }
 
+function ExpressionSubEditor({
+  value,
+  fields,
+  ariaPrefix,
+  defaultUnit,
+  showFallback,
+  onChange,
+}: {
+  value: ExpressionValue;
+  fields: readonly AvailableField[];
+  ariaPrefix: string;
+  defaultUnit: ValueUnit;
+  showFallback: boolean;
+  onChange: (next: ExpressionValue) => void;
+}) {
+  const prefix = ariaPrefix ? `${ariaPrefix} ` : "";
+  const [liveReq, setLiveReq] = useState<{ text: string; req: FormulaInputRequirement } | null>(null);
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
+  const externalVars = useMemo(
+    () => Array.from(new Set(fields.map((f) => f.expression_token).filter(Boolean))),
+    [fields],
+  );
+  const externalVarsKey = externalVars.join("\0");
+
+  useEffect(() => {
+    const trimmed = value.text.trim();
+    if (!trimmed) {
+      setLiveReq(null);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      Promise.resolve(
+        api.inspectExpression(
+          { text: trimmed, external_variables: externalVars },
+          controller.signal,
+        ),
+      )
+        .then((res) => {
+          if (controller.signal.aborted || !res?.input_requirement) return;
+          const req = res.input_requirement;
+          setLiveReq({ text: trimmed, req });
+          const cur = valueRef.current;
+          if (cur.text.trim() !== trimmed) return;
+          if (req.mode === "none") {
+            if (cur.input_spec != null) {
+              onChangeRef.current({ ...cur, input_spec: null });
+            }
+          } else if (req.uses_recursive_window) {
+            if (cur.input_spec == null || cur.input_spec.window == null) {
+              onChangeRef.current({
+                ...cur,
+                input_spec: normalizeInputsForRequirement(cur.input_spec, req),
+              });
+            }
+          } else if (cur.input_spec?.window != null) {
+            onChangeRef.current({
+              ...cur,
+              input_spec: normalizeInputsForRequirement(cur.input_spec, req),
+            });
+          }
+        })
+        .catch(() => {
+          // 语法未写完或离线测试未 mock 时保持已有配置，避免编辑闪烁
+        });
+    }, 250);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [value.text, externalVarsKey]);
+
+  const trimmedText = value.text.trim();
+  const activeReq = liveReq && liveReq.text === trimmedText ? liveReq.req : undefined;
+  const fallbackReq: FormulaInputRequirement | undefined =
+    activeReq ??
+    (value.input_spec != null
+      ? {
+          mode: "kline",
+          uses_history: true,
+          uses_event_fields: false,
+          uses_dragon_board: false,
+          uses_position_fields: false,
+          uses_recursive_window: value.input_spec.window != null,
+          minimum_bars: 1,
+        }
+      : undefined);
+
+  return (
+    <div className="flex flex-col gap-2">
+      <InlineExpressionEditor
+        value={value.text}
+        fields={fields}
+        ariaLabel={`${prefix}表达式`}
+        searchAriaLabel={`${prefix}搜索待插入字段`}
+        onChange={(text) => onChange({ ...value, text })}
+      />
+      <ReferenceSecurityPicker
+        security={value.security}
+        ariaPrefix={ariaPrefix}
+        onChange={(security) => onChange({ ...value, security })}
+      />
+      {(activeReq ? activeReq.mode !== "none" : value.input_spec != null) && (
+        <KlineInputSpecEditor
+          spec={value.input_spec}
+          inputRequirement={fallbackReq}
+          ariaPrefix={ariaPrefix}
+          onChange={(input_spec) => onChange({ ...value, input_spec })}
+        />
+      )}
+      {showFallback && (
+        <MissingFallbackEditor
+          fallback={value.fallback}
+          unit={defaultUnit}
+          ariaPrefix={ariaPrefix}
+          fields={fields}
+          onChange={(fallback) => onChange({ ...value, fallback })}
+        />
+      )}
+    </div>
+  );
+}
+
 function FieldRefSubEditor({
   value,
   fields,
@@ -1450,13 +1615,10 @@ function FormulaOutputSubEditor({
         : undefined,
     [def, value.use.outputs],
   );
-  const inputsFor = (d: Definition | undefined, outputs: readonly string[]): InputSpec => {
-    if (!d) return value.use.inputs;
+  const inputsFor = (d: Definition | undefined, outputs: readonly string[]): KlineInput | null => {
+    if (!d) return value.use.inputs ?? null;
     const req = resolveDefinitionInputRequirement(d, d.outputs.length > 0 && outputs.length > 0 ? outputs : undefined);
-    if (req.mode === "closed_day") {
-      return { ...value.use.inputs, period: "day", include_in_progress: false };
-    }
-    return value.use.inputs;
+    return normalizeInputsForRequirement(value.use.inputs, req);
   };
   const otherOutputs = (def?.outputs ?? []).filter(
     (o) => (allowSignal || o.kind === "number") && !value.use.outputs.includes(o.name),

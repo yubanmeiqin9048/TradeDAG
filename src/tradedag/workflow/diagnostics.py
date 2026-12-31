@@ -177,12 +177,16 @@ def _norm_param_value(v: ValueSpec) -> object:
 
 def _canonical_formula_operand_key(use: FormulaUse, output: str | None) -> str:
     params = sorted((k, _norm_param_value(v)) for k, v in use.parameters.items())
-    inputs = [
-        use.inputs.period,
-        use.inputs.adjustment,
-        bool(use.inputs.include_in_progress),
-        int(use.inputs.window),
-    ]
+    inputs = (
+        [
+            use.inputs.period,
+            use.inputs.adjustment,
+            bool(use.inputs.include_in_progress),
+            int(use.inputs.window) if use.inputs.window is not None else None,
+        ]
+        if use.inputs is not None
+        else None
+    )
     sec = [use.security.market, use.security.code] if use.security is not None else None
     return json.dumps(
         ["formula", use.formula_id, output, params, inputs, sec], ensure_ascii=False, separators=(",", ":")

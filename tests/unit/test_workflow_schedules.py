@@ -226,7 +226,7 @@ def test_persistent_permissions_across_four_combinations_edits_day_cross_pause_a
             "formula_id": "f_perm",
             "outputs": ["信号"],
             "parameters": {},
-            "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": 1},
+            "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": None},
         }
         wf = s.call("POST", "workflows", {"name": "持久许可"})
         wid = wf["workflow_id"]

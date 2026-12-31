@@ -47,6 +47,28 @@ class Parameter:
 
 @with_config(ConfigDict(extra="forbid"))
 @dataclass(frozen=True)
+class KlineInput:
+    """
+    公式引用或内联表达式的 K 线行情口径配置；仅递推或无界回看计算指定 window，固定窗口计算留空由后端按参数推导。
+    """
+
+    period: Annotated[Literal["day", "1m", "5m", "15m", "30m", "60m"], Field(description="K 线周期")] = "day"
+    adjustment: Annotated[Literal["none", "forward", "backward"], Field(description="复权方式")] = "none"
+    include_in_progress: Annotated[bool, Field(description="是否包含当前未完成的进行中 K 线")] = False
+    window: Annotated[
+        int | None,
+        Field(ge=1, description="递推预热或无界回看窗口根数；仅递推/累计公式填写，固定窗口公式必须为空"),
+    ] = None
+
+    def to_market_spec(self, bars: int) -> InputSpec:
+        """
+        结合公式推导出的最低实际根数构造行情读取契约 InputSpec。
+        """
+        return InputSpec(self.period, self.adjustment, self.include_in_progress, bars)
+
+
+@with_config(ConfigDict(extra="forbid"))
+@dataclass(frozen=True)
 class FormulaInputRequirement:
     """
     后端按公式 AST 推导的行情输入口径需求，替代前端离线词法数据流猜测。
@@ -60,6 +82,10 @@ class FormulaInputRequirement:
     uses_event_fields: Annotated[bool, Field(description="是否依赖逐日涨停/封单/龙虎榜事件字段")] = False
     uses_dragon_board: Annotated[bool, Field(description="是否依赖龙虎榜上榜事件（最多回看 60 日）")] = False
     uses_position_fields: Annotated[bool, Field(description="是否依赖持仓字段")] = False
+    uses_recursive_window: Annotated[
+        bool,
+        Field(description="是否依赖递推（EMA/SMA）或无界回看/累计窗口，需显式配置预热/回看根数"),
+    ] = False
     minimum_bars: Annotated[int, Field(ge=0, description="默认参数下所需的最低 K 线或事件回看根数")] = 0
 
 
@@ -196,8 +222,8 @@ class ExpressionValue:
 
     text: Annotated[str, Field(min_length=1, description="通达信子集表达式文本")]
     input_spec: Annotated[
-        InputSpec | None,
-        Field(description="涉及历史 K 线时使用的周期、复权、进行中 K 线及窗口口径"),
+        KlineInput | None,
+        Field(description="涉及历史 K 线或逐日事件时使用的周期、复权、进行中 K 线及可选预热窗口口径"),
     ] = None
     security: Annotated[Security | None, Field(description="可选的基准证券或指数；为空表示当前股票")] = None
     fallback: Annotated[
@@ -220,7 +246,10 @@ class FormulaUse:
         dict[str, ValueSpec],
         Field(description="所有输出共用的显式实际参数，统一以 ValueSpec 表达"),
     ]
-    inputs: Annotated[InputSpec, Field(description="所有输出共用的行情输入规范")]
+    inputs: Annotated[
+        KlineInput | None,
+        Field(description="依赖历史 K 线或逐日事件时的行情输入口径；无历史依赖时为空"),
+    ] = None
     security: Annotated[Security | None, Field(description="可选的基准证券或指数；为空表示针对当前股票")] = None
 
 
@@ -517,6 +546,7 @@ __all__ = [
     "FormulaUse",
     "FormulaValidation",
     "Formulas",
+    "KlineInput",
     "Output",
     "Parameter",
     "PositionContext",

@@ -9,7 +9,7 @@ from decimal import Decimal
 from typing import Literal
 
 from pydantic import Field, StrictBool, StrictInt, StrictStr
-from tradedag_sdk.data import InputSpec, Stamp
+from tradedag_sdk.data import Stamp
 from tradedag_sdk.types import PositionKey, Problem, Security, Subject
 
 from tradedag.advice.models import AdviceCapabilityStatus
@@ -27,6 +27,7 @@ from tradedag.formula.models import (
     FormulaInputRequirement,
     FormulaUse,
     FormulaValidation,
+    KlineInput,
     ValueSpec,
     ValueUnit,
 )
@@ -537,7 +538,8 @@ class NodeTemplatesCatalog(Form):
     后端下发的节点模式切换模板、动态端口变体及默认输入口径，消除前端镜像默认配置与端口表。
     """
 
-    default_inputs: InputSpec = Field(description="公式引用与内联表达式默认 K 线输入口径")
+    default_inputs: KlineInput = Field(description="公式引用与内联表达式默认 K 线输入口径")
+    default_recursive_window: int = Field(ge=1, description="递推或无界回看计算默认预热/回看窗口根数")
     default_confirmation: ConfirmationRule = Field(description="条件分流规则默认确认设置")
     trigger_defaults: TriggerDefaultsCatalog = Field(description="触发节点默认轮次/结果/计划秒数")
     schedules: dict[Literal["manual", "daily", "interval", "watchlist_event", "order_event"], EntrySchedule] = Field(
@@ -578,6 +580,15 @@ class GraphInspection(Form):
     valid: bool = Field(description="草稿图是否通过全部后端校验")
     issues: tuple[Problem, ...] = Field(default=(), description="后端收集到的全部校验问题")
     warnings: tuple[GraphWarning, ...] = Field(default=(), description="条件分流规则静态诊断警告，不阻止保存")
+
+
+class InspectExpressionRequest(Form):
+    """
+    内联通达信表达式输入需求推导请求；按 AST 返回所需行情模式与是否需配置预热/回看窗口。
+    """
+
+    text: str = Field(min_length=1, description="待分析的内联表达式文本")
+    external_variables: tuple[str, ...] = Field(default=(), description="当前节点上下文可用的外部业务字段名")
 
 
 class BatchTrialRequest(Form):
@@ -815,6 +826,8 @@ __all__ = [
     "FormulaLanguageCatalog",
     "FormulaValidation",
     "GraphInspection",
+    "InspectExpressionRequest",
+    "KlineInput",
     "LanguageSnippetSpec",
     "Name",
     "NodeTemplatesCatalog",

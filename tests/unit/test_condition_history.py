@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 
-from tradedag_sdk.data import InputSpec, Quote, Stamp
+from tradedag_sdk.data import Quote, Stamp
 
 from tests.unit.test_workflow_service import _finished, _ready
 from tradedag.formula.models import (
@@ -15,6 +15,7 @@ from tradedag.formula.models import (
     FormulaOutputValue,
     FormulaSnapshot,
     FormulaUse,
+    KlineInput,
     Output,
 )
 from tradedag.kernel.types import BEIJING, PositionKey, Problem, Rejected, Security
@@ -42,7 +43,7 @@ from tradedag.workflow.models import (
 
 SEC_A = Security("SZ", "000001", "平安银行")
 SEC_B = Security("SZ", "000002", "万科A")
-INPUT_SPEC = InputSpec("day", "none", False, 1)
+INPUT_SPEC = KlineInput("day", "none", False, None)
 
 
 def _quote(sec: Security, now: datetime, last: Decimal) -> Quote:

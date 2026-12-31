@@ -4,7 +4,7 @@ from decimal import Decimal
 from unittest.mock import Mock
 
 import pytest
-from tradedag_sdk.data import Bar, History, InputSpec, Quote, SecurityFacts, Stamp
+from tradedag_sdk.data import Bar, History, Quote, SecurityFacts, Stamp
 
 from tests.support.market_fake import configure_batches
 from tests.unit.test_formula_engine import NOW, expression
@@ -20,6 +20,7 @@ from tradedag.formula.models import (
     FormulaOutputValue,
     FormulaSnapshot,
     FormulaUse,
+    KlineInput,
     Output,
     PositionContext,
 )
@@ -474,8 +475,8 @@ def _position_setup(workflow_setup, count: int):
 def test_all_ten_positions_missing_ma60_publish_incomputable_and_rejudge_by_held_days(workflow_setup) -> None:
     svc, _, market, formulas, ledger, execution, clock, positions = _position_setup(workflow_setup, 10)
     now = clock.now()
-    ma60_use = FormulaUse("ma60", ("均线",), {}, InputSpec("day", "none", False, 60))
-    held_use = FormulaUse("held", ("持有天数",), {}, InputSpec("day", "none", False, 1))
+    ma60_use = FormulaUse("ma60", ("均线",), {}, KlineInput("day", "none", False, None))
+    held_use = FormulaUse("held", ("持有天数",), {}, None)
     ma60_def = Definition("ma60", "MA60", "均线:MA(C,60);", (), (Output("均线", "number"),))
     held_def = Definition("held", "持有交易日数", "持有天数:持有交易日数;", (), (Output("持有天数", "number"),))
 
@@ -595,9 +596,9 @@ def test_mixed_union_and_pure_constant_rejudge_enforce_runtime_trade_eligibility
     svc, _, market, formulas, ledger, execution, clock, positions = _position_setup(workflow_setup, 3)
     now = clock.now()
     p0 = positions[0].position
-    ma60_use = FormulaUse("ma60", ("均线",), {}, InputSpec("day", "none", False, 60))
-    held_use = FormulaUse("held", ("持有天数",), {}, InputSpec("day", "none", False, 1))
-    const_use = FormulaUse("const", ("常量",), {}, InputSpec("day", "none", False, 1))
+    ma60_use = FormulaUse("ma60", ("均线",), {}, KlineInput("day", "none", False, None))
+    held_use = FormulaUse("held", ("持有天数",), {}, None)
+    const_use = FormulaUse("const", ("常量",), {}, None)
     defs = {
         "ma60": Definition("ma60", "MA60", "均线:MA(C,60);", (), (Output("均线", "number"),)),
         "held": Definition("held", "持有天数", "持有天数:持有交易日数;", (), (Output("持有天数", "number"),)),
@@ -695,8 +696,8 @@ def test_mixed_union_and_pure_constant_rejudge_enforce_runtime_trade_eligibility
 def test_public_failures_abort_route_without_publishing_incomputable_port(workflow_setup, failure_kind: str) -> None:
     svc, sources, market, formulas, ledger, execution, clock, _ = _position_setup(workflow_setup, 3)
     now = clock.now()
-    held_use = FormulaUse("held", ("持有天数",), {}, InputSpec("day", "none", False, 1))
-    ma_use = FormulaUse("ma", ("均线",), {}, InputSpec("day", "none", False, 5))
+    held_use = FormulaUse("held", ("持有天数",), {}, None)
+    ma_use = FormulaUse("ma", ("均线",), {}, KlineInput("day", "none", False, None))
     held_def = Definition("held", "持有天数", "持有天数:持有交易日数;", (), (Output("持有天数", "number"),))
     ma_def = Definition("ma", "MA5", "均线:MA(C,5);", (), (Output("均线", "number"),))
 
@@ -856,9 +857,9 @@ def test_nested_route_incomputable_port_does_not_leak_upstream_unknown_members(w
     svc, _, market, formulas, ledger, execution, clock, positions = _position_setup(workflow_setup, 2)
     now = clock.now()
     p_ok, p_bad = positions[0].position, positions[1].position
-    ma60_use = FormulaUse("ma60", ("均线",), {}, InputSpec("day", "none", False, 60))
-    vol_use = FormulaUse("vol", ("量比",), {}, InputSpec("5m", "none", False, 5))
-    held_use = FormulaUse("held", ("持有天数",), {}, InputSpec("day", "none", False, 1))
+    ma60_use = FormulaUse("ma60", ("均线",), {}, KlineInput("day", "none", False, None))
+    vol_use = FormulaUse("vol", ("量比",), {}, KlineInput("5m", "none", False, None))
+    held_use = FormulaUse("held", ("持有天数",), {}, None)
     defs = {
         "ma60": Definition("ma60", "MA60", "均线:MA(C,60);", (), (Output("均线", "number"),)),
         "vol": Definition("vol", "量比", "量比:MA(V,5);", (), (Output("量比", "number"),)),
@@ -998,7 +999,7 @@ def test_all_unknown_take_and_set_stay_partial_for_downstream_union_and_intersec
     formulas.evaluate.side_effect = evaluate_fn
     from tradedag.workflow.models import SourceNode, TradeNode, TradeSizing
 
-    use = FormulaUse("f", ("out",), {}, InputSpec("day", "none", False, 1))
+    use = FormulaUse("f", ("out",), {}, KlineInput("day", "none", False, None))
     route = RouteNode(
         "route",
         (
@@ -1087,7 +1088,7 @@ def test_difference_subtrahend_unknown_keeps_minuend_metadata_and_never_emits_tr
         return {"out": -1}
 
     formulas.evaluate.side_effect = evaluate_fn
-    use = FormulaUse("f", ("out",), {}, InputSpec("day", "none", False, 1))
+    use = FormulaUse("f", ("out",), {}, KlineInput("day", "none", False, None))
     route = RouteNode(
         "route",
         (
@@ -1189,7 +1190,7 @@ def test_same_route_multi_ports_into_same_set_fanout_nested_and_empty_merges(wor
         return {"out": values[inputs.subject]}
 
     formulas.evaluate.side_effect = evaluate_fn
-    use = FormulaUse("f", ("out",), {}, InputSpec("day", "none", False, 1))
+    use = FormulaUse("f", ("out",), {}, KlineInput("day", "none", False, None))
     r1 = RouteNode(
         "route",
         (
@@ -1319,7 +1320,7 @@ def test_position_multipath_merge_no_share_inflation_and_distinct_units_preserve
         Position(p_u1, 100, 100, 0, Decimal(10)),
         Position(p_u2, 300, 300, 0, Decimal(20)),
     )
-    held_use = FormulaUse("held", ("持有天数",), {}, InputSpec("day", "none", False, 1))
+    held_use = FormulaUse("held", ("持有天数",), {}, None)
     held_def = Definition("held", "持有天数", "持有天数:持有交易日数;", (), (Output("持有天数", "number"),))
     formulas.snapshot.side_effect = lambda tx, rid, u: FormulaSnapshot("snap-held", rid, held_def, u)
     formulas.dependencies.side_effect = lambda d, u: dependencies(select(d, u))
@@ -1404,9 +1405,9 @@ def test_unknown_members_do_not_consume_take_slots_and_intersection_preserves_re
     svc, _, market, formulas, ledger, execution, clock, positions = _position_setup(workflow_setup, 4)
     now = clock.now()
     p0, p1, p2, _p3 = (p.position for p in positions)
-    ma_use = FormulaUse("ma", ("均线",), {}, InputSpec("day", "none", False, 5))
-    held_use = FormulaUse("held", ("持有天数",), {}, InputSpec("day", "none", False, 1))
-    const_use = FormulaUse("const", ("常量",), {}, InputSpec("day", "none", False, 1))
+    ma_use = FormulaUse("ma", ("均线",), {}, KlineInput("day", "none", False, None))
+    held_use = FormulaUse("held", ("持有天数",), {}, None)
+    const_use = FormulaUse("const", ("常量",), {}, None)
     defs = {
         "ma": Definition("ma", "MA5", "均线:MA(C,5);", (), (Output("均线", "number"),)),
         "held": Definition("held", "持有天数", "持有天数:持有交易日数;", (), (Output("持有天数", "number"),)),

@@ -174,7 +174,7 @@ def test_formula_validation_and_trial_for_iopv_premium_rate_and_is_etf(tmp_path:
                     "formula_id": "f-is-etf",
                     "outputs": ["品种"],
                     "parameters": {},
-                    "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": 1},
+                    "inputs": None,
                 },
             },
         )
@@ -220,7 +220,7 @@ def test_formula_validation_and_trial_for_iopv_premium_rate_and_is_etf(tmp_path:
                     "formula_id": "f-iopv",
                     "outputs": ["净值", "溢价", "低溢价"],
                     "parameters": {},
-                    "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": 1},
+                    "inputs": None,
                 },
             },
         )
@@ -261,7 +261,7 @@ def test_formula_validation_and_trial_for_iopv_premium_rate_and_is_etf(tmp_path:
                     "formula_id": "f-only-iopv",
                     "outputs": ["净值"],
                     "parameters": {},
-                    "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": 1},
+                    "inputs": None,
                 },
             },
         )
@@ -302,7 +302,7 @@ def test_builtin_exclude_board_keeps_star_etfs_and_documents_ordinary_stock_scop
                         "GEM": {"kind": "constant", "value": 1, "unit": "number"},
                         "STAR": {"kind": "constant", "value": 1, "unit": "number"},
                     },
-                    "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": 1},
+                    "inputs": None,
                 },
             },
         )

@@ -6,7 +6,7 @@ import {
   type BatchTrialResponse,
   type Definition,
   type FormulaInputRequirement,
-  type InputSpec,
+  type KlineInput,
 } from "@/shared/api/resources";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
@@ -23,6 +23,7 @@ import { useFieldCatalog } from "@/shared/lib/field-catalog";
 import {
   constantOperand,
   defaultInputs,
+  defaultRecursiveWindow,
   inferReferenceMarket,
   isMarketReferenceCode,
   marketForCode,
@@ -92,7 +93,8 @@ export function TrialCard({
   const [code, setCode] = useState("");
   const [unitId, setUnitId] = useState("");
   const [collectionText, setCollectionText] = useState("SH.600519, SZ.000001, SH.000300");
-  const [inputs, setInputs] = useState<InputSpec>(() => defaultInputs());
+  const [inputs, setInputs] = useState<KlineInput>(() => defaultInputs());
+  const [recursiveWindow, setRecursiveWindow] = useState<number>(() => defaultRecursiveWindow());
   const [params, setParams] = useState<Record<string, number>>({});
   const [batchResult, setBatchResult] = useState<BatchTrialResponse | null>(null);
   const batchTrial = useAction(api.trialFormulaBatch);
@@ -110,17 +112,22 @@ export function TrialCard({
       resolveDefinitionInputRequirement(def, def.outputs.length > 0 ? activeOutputs : undefined),
     [def, activeOutputs, liveInputRequirement],
   );
-  const effectiveInputs: InputSpec =
+  const effectiveInputs: KlineInput | null =
     inputReq.mode === "none"
-      ? defaultInputs()
+      ? null
       : inputReq.mode === "closed_day"
         ? {
-            ...inputs,
             period: "day",
-            adjustment: inputReq.uses_history ? inputs.adjustment : "none",
+            adjustment: inputReq.uses_history ? (inputs.adjustment ?? "none") : "none",
             include_in_progress: false,
+            window: inputReq.uses_recursive_window ? recursiveWindow : null,
           }
-        : inputs;
+        : {
+            period: inputs.period ?? "day",
+            adjustment: inputs.adjustment ?? "none",
+            include_in_progress: inputs.include_in_progress ?? false,
+            window: inputReq.uses_recursive_window ? recursiveWindow : null,
+          };
 
   const hasCustomParams = Object.keys(params).length > 0;
   const parsedCollection = useMemo(() => parseSecurityList(collectionText), [collectionText]);
@@ -128,24 +135,28 @@ export function TrialCard({
     () => parsedCollection.find((item) => !isMarketReferenceCode(item.market, item.code)),
     [parsedCollection],
   );
+  const windowIssue =
+    inputReq.mode !== "none" && inputReq.uses_recursive_window && (effectiveInputs?.window ?? 0) < 1
+      ? "窗口根数需不少于 1"
+      : null;
   const trialDisabledReason =
     trialMode === "collection"
       ? parsedCollection.length === 0
         ? "输入至少一只沪深普通 A 股、场内 ETF 或参考指数代码（如 SH.600519, SH.510300, SH.000300）后试算"
         : invalidCollectionItem
           ? `证券「${invalidCollectionItem.market}.${invalidCollectionItem.code}」不是受支持的沪深普通 A 股、场内 ETF 或参考指数`
-          : outputIssue ?? (inputReq.mode !== "none" && effectiveInputs.window < 1 ? "窗口根数需不少于 1" : null)
+          : outputIssue ?? windowIssue
       : trialMode === "holding"
         ? !unitId.trim() || !/^\d{6}$/.test(code)
           ? "填写交易单元标识与 6 位沪深普通 A 股或场内 ETF 代码后试算"
           : marketForCode(code) !== market
             ? "请输入受支持的 6 位沪深普通 A 股或场内 ETF 代码"
-            : outputIssue ?? (inputReq.mode !== "none" && effectiveInputs.window < 1 ? "窗口根数需不少于 1" : null)
+            : outputIssue ?? windowIssue
         : !/^\d{6}$/.test(code)
           ? "填写 6 位证券代码后试算（Ctrl+Enter）"
           : !isMarketReferenceCode(market, code)
             ? "请输入受支持的 6 位沪深普通 A 股、场内 ETF 或参考指数代码"
-            : outputIssue ?? (inputReq.mode !== "none" && effectiveInputs.window < 1 ? "窗口根数需不少于 1" : null);
+            : outputIssue ?? windowIssue;
   const valid = trialDisabledReason === null;
 
   const executeTrial = async () => {
@@ -312,11 +323,11 @@ export function TrialCard({
               <>
                 <Field label="周期">
                   <Select
-                    value={inputReq.mode === "closed_day" ? "day" : inputs.period}
+                    value={inputReq.mode === "closed_day" ? "day" : (inputs.period ?? "day")}
                     items={INPUT_PERIOD_LABEL}
                     disabled={inputReq.mode === "closed_day"}
                     onValueChange={(next) => {
-                      if (next) setInputs({ ...inputs, period: next as InputSpec["period"] });
+                      if (next) setInputs({ ...inputs, period: next as NonNullable<KlineInput["period"]> });
                     }}
                   >
                     <SelectTrigger aria-label="试算周期" className="w-24">
@@ -325,8 +336,8 @@ export function TrialCard({
                     <SelectContent>
                       <SelectGroup>
                         {(inputReq.mode === "closed_day"
-                          ? (["day"] as InputSpec["period"][])
-                          : (Object.keys(INPUT_PERIOD_LABEL) as InputSpec["period"][])
+                          ? (["day"] as NonNullable<KlineInput["period"]>[])
+                          : (Object.keys(INPUT_PERIOD_LABEL) as NonNullable<KlineInput["period"]>[])
                         ).map((k) => (
                           <SelectItem key={k} value={k}>
                             {INPUT_PERIOD_LABEL[k]}
@@ -339,10 +350,10 @@ export function TrialCard({
                 {(inputReq.mode === "kline" || inputReq.uses_history) && (
                   <Field label="复权">
                     <Select
-                      value={inputs.adjustment}
+                      value={inputs.adjustment ?? "none"}
                       items={INPUT_ADJUSTMENT_LABEL}
                       onValueChange={(next) => {
-                        if (next) setInputs({ ...inputs, adjustment: next as InputSpec["adjustment"] });
+                        if (next) setInputs({ ...inputs, adjustment: next as NonNullable<KlineInput["adjustment"]> });
                       }}
                     >
                       <SelectTrigger aria-label="试算复权" className="w-24">
@@ -350,7 +361,7 @@ export function TrialCard({
                       </SelectTrigger>
                       <SelectContent>
                         <SelectGroup>
-                          {(Object.keys(INPUT_ADJUSTMENT_LABEL) as InputSpec["adjustment"][]).map((k) => (
+                          {(Object.keys(INPUT_ADJUSTMENT_LABEL) as NonNullable<KlineInput["adjustment"]>[]).map((k) => (
                             <SelectItem key={k} value={k}>
                               {INPUT_ADJUSTMENT_LABEL[k]}
                             </SelectItem>
@@ -360,21 +371,23 @@ export function TrialCard({
                     </Select>
                   </Field>
                 )}
-                <Field label="窗口（根）">
-                  <span className="w-20">
-                    <NumberInput
-                      aria-label="试算窗口"
-                      integer
-                      value={inputs.window}
-                      onChange={(v) => setInputs({ ...inputs, window: v })}
-                    />
-                  </span>
-                </Field>
+                {inputReq.uses_recursive_window && (
+                  <Field label={inputReq.mode === "closed_day" ? "回看窗口（根）" : "预热窗口（根）"}>
+                    <span className="w-20">
+                      <NumberInput
+                        aria-label="试算窗口"
+                        integer
+                        value={recursiveWindow}
+                        onChange={(v) => setRecursiveWindow(v)}
+                      />
+                    </span>
+                  </Field>
+                )}
                 {inputReq.mode === "kline" ? (
                   <FormLabel className="flex h-8 cursor-pointer items-center gap-2 text-2xs font-normal text-muted-foreground">
                     <Checkbox
                       className="size-3.5"
-                      checked={inputs.include_in_progress}
+                      checked={inputs.include_in_progress ?? false}
                       onCheckedChange={(checked) => setInputs({ ...inputs, include_in_progress: checked })}
                     />
                     含未完成的当前 K 线

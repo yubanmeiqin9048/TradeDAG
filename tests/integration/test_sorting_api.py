@@ -1199,7 +1199,7 @@ def test_portfolio_workflows_backups_formulas_sorting_http(tmp_path: Path) -> No
             "formula_id": "f_sort",
             "outputs": ["价"],
             "parameters": {},
-            "inputs": {"period": "day", "adjustment": "forward", "include_in_progress": True, "window": 5},
+            "inputs": {"period": "day", "adjustment": "forward", "include_in_progress": True, "window": None},
         }
         wl_id = s.call("POST", "watchlists", {"name": "排序池", "lifetime": "permanent"})["watchlist_id"]
         for idx in (1, 2):

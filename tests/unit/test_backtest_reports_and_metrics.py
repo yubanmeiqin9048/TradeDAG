@@ -677,7 +677,7 @@ def test_multi_workflow_async_backtest_preview_immutability_sse_backup_exclusion
             "formula_id": "exit_signal_v1",
             "outputs": ["价"],
             "parameters": {},
-            "inputs": {"period": "day", "adjustment": "forward", "include_in_progress": True, "window": 5},
+            "inputs": None,
         }
         graph2 = {
             "nodes": [
@@ -1082,7 +1082,7 @@ def test_graded_trace_retention_locked_canvas_review_and_ledger_filters(
             "formula_id": "entry_filter_v1",
             "outputs": ["现价"],
             "parameters": {},
-            "inputs": {"period": "day", "adjustment": "forward", "include_in_progress": True, "window": 5},
+            "inputs": None,
         }
         graph = {
             "nodes": [

@@ -7,7 +7,6 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
-from tradedag_sdk.data import InputSpec
 from tradedag_sdk.types import Problem, Rejected
 
 from .language import (
@@ -33,10 +32,13 @@ from .models import (
     FormulaInputMode,
     FormulaInputRequirement,
     FormulaUse,
+    KlineInput,
     ValueSpec,
 )
 
 INLINE_FORMULA_ID = "__inline_expression__"
+DEFAULT_KLINE_INPUT = KlineInput("day", "none", False, None)
+DEFAULT_RECURSIVE_WINDOW = 120
 
 
 def _compile_parameter_map(parameters: Mapping[str, ValueSpec]) -> tuple[tuple[str, float | None], ...]:
@@ -195,13 +197,14 @@ def _requirement_for_root(root: Expr, info: dict[Expr, tuple[str, int, bool]]) -
     uses_dragon_board = "dragon_board" in event_fields
     uses_position_fields = any(op in POSITION for op in ops)
     mode: FormulaInputMode = "closed_day" if uses_event_fields else "kline" if uses_history else "none"
-    _, bars, _ = info[root]
+    _, bars, recursive = info[root]
     return FormulaInputRequirement(
         mode=mode,
         uses_history=uses_history,
         uses_event_fields=uses_event_fields,
         uses_dragon_board=uses_dragon_board,
         uses_position_fields=uses_position_fields,
+        uses_recursive_window=recursive,
         minimum_bars=bars,
     )
 
@@ -217,6 +220,7 @@ def enrich_definition(definition: Definition) -> Definition:
     uses_event_fields = any(r.uses_event_fields for r in all_reqs)
     uses_dragon_board = any(r.uses_dragon_board for r in all_reqs)
     uses_position_fields = any(r.uses_position_fields for r in all_reqs)
+    uses_recursive_window = any(r.uses_recursive_window for r in all_reqs)
     mode: FormulaInputMode = "closed_day" if uses_event_fields else "kline" if uses_history else "none"
     overall = FormulaInputRequirement(
         mode=mode,
@@ -224,6 +228,7 @@ def enrich_definition(definition: Definition) -> Definition:
         uses_event_fields=uses_event_fields,
         uses_dragon_board=uses_dragon_board,
         uses_position_fields=uses_position_fields,
+        uses_recursive_window=uses_recursive_window,
         minimum_bars=max((r.minimum_bars for r in all_reqs), default=0),
     )
     enriched_outputs = tuple(
@@ -248,9 +253,115 @@ def select(definition: Definition, use: FormulaUse) -> dict[str | None, Selectio
     return dict(_selected(definition, use.formula_id, use.outputs, parameters, use.inputs))
 
 
+def inspect_expression(
+    text: str,
+    *,
+    external_variables: AbstractSet[str] = frozenset(),
+) -> FormulaInputRequirement:
+    """
+    按与公式库一致的通达信子集校验内联表达式并返回其 AST 推导的行情输入需求。
+    """
+    if not text.strip():
+        raise Rejected(Problem("invalid", "表达式不能为空", line=1, column=1))
+    definition = Definition(INLINE_FORMULA_ID, "内联表达式", text, (), ())
+    outputs, info = _compile(definition, {}, external_variables=external_variables)
+    return _requirement_for_root(outputs[None], info)
+
+
+def _validate_kline_inputs(
+    formula_id: str,
+    roots: tuple[tuple[str | None, Expr], ...],
+    info: dict[Expr, tuple[str, int, bool]],
+    inputs: KlineInput | None,
+    *,
+    allow_default_for_fixed: bool,
+) -> KlineInput | None:
+    selected_infos = [(name, root, *info[root]) for name, root in roots]
+    any_history = any(bars > 0 or recursive for _, _, _, bars, recursive in selected_infos)
+    any_recursive = any(recursive for _, _, _, _, recursive in selected_infos)
+    if not any_history:
+        if inputs is not None:
+            raise Rejected(
+                Problem(
+                    "invalid",
+                    "当前计算不依赖历史 K 线或逐日事件，无需配置 K 线输入",
+                    formula_id=formula_id,
+                    field="inputs",
+                )
+            )
+        return None
+    effective = (
+        inputs
+        if inputs is not None
+        else (DEFAULT_KLINE_INPUT if (allow_default_for_fixed and not any_recursive) else None)
+    )
+    if effective is None:
+        if any_recursive:
+            raise Rejected(
+                Problem(
+                    "invalid",
+                    "包含递推或无界回看计算，必须设置预热/回看窗口根数",
+                    formula_id=formula_id,
+                    parameter="window",
+                )
+            )
+        raise Rejected(
+            Problem(
+                "invalid",
+                "当前公式输出依赖历史 K 线或逐日事件，须配置 K 线输入口径",
+                formula_id=formula_id,
+                field="inputs",
+            )
+        )
+    if not any_recursive:
+        if effective.window is not None:
+            raise Rejected(
+                Problem(
+                    "invalid",
+                    "固定窗口计算由参数自动确定所需根数，不能设置窗口根数",
+                    formula_id=formula_id,
+                    parameter="window",
+                )
+            )
+        return effective
+    if effective.window is None:
+        raise Rejected(
+            Problem(
+                "invalid",
+                "包含递推或无界回看计算，必须设置预热/回看窗口根数",
+                formula_id=formula_id,
+                parameter="window",
+            )
+        )
+    if effective.window < 1:
+        raise Rejected(
+            Problem(
+                "invalid",
+                "预热/回看窗口至少需要 1 根",
+                formula_id=formula_id,
+                parameter="window",
+            )
+        )
+    for name, root, _, bars, _ in selected_infos:
+        if effective.window < bars:
+            raise Rejected(
+                Problem(
+                    "invalid",
+                    f"预热/回看窗口至少需要 {bars} 根",
+                    formula_id=formula_id,
+                    output=name,
+                    parameter="window",
+                    function=root.op,
+                    line=root.token.line,
+                    column=root.token.column,
+                )
+            )
+    return effective
+
+
 def compile_expression(
     text: str,
-    spec: InputSpec,
+    spec: KlineInput | None = None,
     *,
     external_variables: AbstractSet[str] = frozenset(),
 ) -> Selection:
@@ -265,13 +376,20 @@ def compile_expression(
 @lru_cache(maxsize=256)
 def _compiled_expression(
     text: str,
-    spec: InputSpec,
+    spec: KlineInput | None,
     external_variables: frozenset[str],
 ) -> Selection:
     definition = Definition(INLINE_FORMULA_ID, "内联表达式", text, (), ())
     outputs, info = _compile(definition, {}, external_variables=external_variables)
-    use = FormulaUse(INLINE_FORMULA_ID, (), {}, spec)
-    return _select(definition, use, None, outputs, info)
+    effective = _validate_kline_inputs(
+        INLINE_FORMULA_ID,
+        ((None, outputs[None]),),
+        info,
+        spec,
+        allow_default_for_fixed=True,
+    )
+    use = FormulaUse(INLINE_FORMULA_ID, (), {}, effective)
+    return _select(definition, use, None, outputs, info, effective)
 
 
 @lru_cache(maxsize=256)
@@ -280,18 +398,34 @@ def _selected(
     formula_id: str,
     names: tuple[str, ...],
     parameters: tuple[tuple[str, float | None], ...],
-    inputs: InputSpec,
+    inputs: KlineInput | None,
 ) -> tuple[tuple[str | None, Selection], ...]:
     param_map = dict(parameters)
     outputs, info = _compile(definition, param_map)
-    use = FormulaUse(formula_id, names, {}, inputs)
+    if formula_id != definition.formula_id:
+        raise Rejected(Problem("invalid", "公式身份不匹配", formula_id=definition.formula_id))
     if len(set(names)) != len(names):
-        raise Rejected(Problem("invalid", "须选择至少一个且不重复的输出", formula_id=use.formula_id, field="outputs"))
+        raise Rejected(Problem("invalid", "须选择至少一个且不重复的输出", formula_id=formula_id, field="outputs"))
     if definition.outputs and not names and None not in outputs:
-        raise Rejected(Problem("invalid", "须选择至少一个且不重复的输出", formula_id=use.formula_id, field="outputs"))
+        raise Rejected(Problem("invalid", "须选择至少一个且不重复的输出", formula_id=formula_id, field="outputs"))
     if not definition.outputs and names:
-        raise Rejected(Problem("invalid", "仅筛选公式不能选择输出", formula_id=use.formula_id, field="outputs"))
-    return tuple((name, _select(definition, use, name, outputs, info)) for name in names or (None,))
+        raise Rejected(Problem("invalid", "仅筛选公式不能选择输出", formula_id=formula_id, field="outputs"))
+    target_names: tuple[str | None, ...] = names or (None,)
+    roots: list[tuple[str | None, Expr]] = []
+    for name in target_names:
+        if name not in outputs:
+            message = f"缺少输出 {name}" if name is not None else "缺少末尾未命名筛选表达式"
+            raise Rejected(Problem("invalid", message, formula_id=definition.formula_id, output=name))
+        roots.append((name, outputs[name]))
+    effective = _validate_kline_inputs(
+        formula_id,
+        tuple(roots),
+        info,
+        inputs,
+        allow_default_for_fixed=False,
+    )
+    use = FormulaUse(formula_id, names, {}, effective)
+    return tuple((name, _select(definition, use, name, outputs, info, effective)) for name in target_names)
 
 
 def dependencies(plans: dict[str | None, Selection]) -> Dependencies:
@@ -324,8 +458,8 @@ def _select(
     name: str | None,
     outputs: dict[str | None, Expr],
     info: dict[Expr, tuple[str, int, bool]],
+    spec: KlineInput | None,
 ) -> Selection:
-    spec = use.inputs
     where = Problem(
         "invalid",
         "公式身份、输出或输入规范不匹配",
@@ -337,21 +471,8 @@ def _select(
     if name not in outputs:
         message = f"缺少输出 {name}" if name is not None else "缺少末尾未命名筛选表达式"
         raise Rejected(replace(where, message=message))
-    if spec.window < 1:
-        raise Rejected(replace(where, message="输入窗口至少需要 1 根", parameter="window"))
     root = outputs[name]
     _, bars, recursive = info[root]
-    if spec.window < bars:
-        raise Rejected(
-            replace(
-                where,
-                message=f"输入窗口至少需要 {bars} 根",
-                parameter="window",
-                function=root.op,
-                line=root.token.line,
-                column=root.token.column,
-            )
-        )
     ops: set[str] = set()
     seen: set[Expr] = set()
     todo = [root]
@@ -366,7 +487,7 @@ def _select(
     pos = {POSITION[op] for op in ops if op in POSITION}
     facts = {FACTS[op] for op in ops if op in FACTS}
     event_fields = {EVENT_FIELDS[op] for op in ops if op in EVENT_FIELDS}
-    if event_fields and (spec.period != "day" or spec.include_in_progress):
+    if event_fields and (spec is None or spec.period != "day" or spec.include_in_progress):
         raise Rejected(replace(where, message="逐日事件字段仅支持已收盘日线输入", field="inputs"))
     if any(op.startswith(("NAMELIKE:", "NAMEINCLUDE:")) for op in ops):
         facts.add("name")
@@ -374,7 +495,7 @@ def _select(
         facts.add("blocks")
     if "return_pct" in pos:
         cur.add("last")
-    min_bars = spec.window if recursive else bars
+    min_bars = spec.window if (recursive and spec is not None and spec.window is not None) else bars
     board_days = min_bars if "dragon_board" in event_fields else 0
     if board_days > 60:
         raise Rejected(replace(where, message="龙虎榜最多回看 60 个交易日", field="inputs"))

@@ -17,6 +17,7 @@ from tradedag.formula.models import (
     FormulaOutputValue,
     FormulaSnapshot,
     FormulaUse,
+    KlineInput,
     Output,
     PositionContext,
 )
@@ -57,7 +58,7 @@ from tradedag.workflow.nodes.route import calculate_route
 from tradedag.workflow.nodes.transform import calculate_sort
 from tradedag.workflow.service import WorkflowReferences
 
-USE = FormulaUse("factor", ("out",), {}, InputSpec("day", "none", False, 10))
+USE = FormulaUse("factor", ("out",), {}, None)
 SKIP = replace(USE, formula_id="unused")
 SEC = Security("SH", "600000")
 
@@ -508,12 +509,13 @@ def test_factor_inputs_batch_quotes_after_all_histories(public_failure: bool) ->
     service.clock = Clock()
     service.formulas.dependencies.return_value = Dependencies(("close",), ("last",), (), 1)
     service.formulas.evaluate.return_value = {"out": 1}
+    hist_use = replace(USE, inputs=KlineInput("day", "none", False, None))
     snapshot = FormulaSnapshot(
-        "snapshot", "run", Definition("factor", "值", "out:1;", (), (Output("out", "number"),)), USE
+        "snapshot", "run", Definition("factor", "值", "out:C+DYNAINFO(7);", (), (Output("out", "number"),)), hist_use
     )
     securities = (SEC, Security("SZ", "000001"))
     rows = tuple(Member(sec, (), (), None, None, None, None) for sec in securities)
-    config = _route_config(CompareCondition(FormulaOutputValue(USE, "out"), Comparison("ge", ConstantValue(0))))
+    config = _route_config(CompareCondition(FormulaOutputValue(hist_use, "out"), Comparison("ge", ConstantValue(0))))
     evidence = Evidence(service.clock.now() + timedelta(seconds=60))
     collected = []
 
@@ -557,13 +559,13 @@ def test_factor_inputs_batch_quotes_after_all_histories(public_failure: bool) ->
     if public_failure:
         with pytest.raises(Rejected) as caught:
             calculate_route(
-                service, "route", config, rows, {dump(USE): snapshot}, RoundCache(), evidence, 5, lambda: None
+                service, "route", config, rows, {dump(hist_use): snapshot}, RoundCache(), evidence, 5, lambda: None
             )
-        assert (caught.value.problem.node_id, caught.value.problem.formula_id) == ("route", USE.formula_id)
+        assert (caught.value.problem.node_id, caught.value.problem.formula_id) == ("route", hist_use.formula_id)
         service.formulas.evaluate.assert_not_called()
     else:
         result = calculate_route(
-            service, "route", config, rows, {dump(USE): snapshot}, RoundCache(), evidence, 5, lambda: None
+            service, "route", config, rows, {dump(hist_use): snapshot}, RoundCache(), evidence, 5, lambda: None
         )
         assert len(result.by_port["rule-1"]) == 2 and result.by_port["other"] == () and result.skipped == ()
         assert evidence.deadline == service.clock.now() + timedelta(seconds=5)
@@ -1285,8 +1287,8 @@ def test_short_circuit_skips_expensive_market_data_fetches_and_marks_not_evaluat
     s_short = Security("SH", "600001")
     s_need = Security("SH", "600002")
 
-    use_cheap = FormulaUse("cheap", ("out",), {}, InputSpec("day", "none", False, 1))
-    use_expensive = FormulaUse("expensive", ("out",), {}, InputSpec("day", "none", False, 60))
+    use_cheap = FormulaUse("cheap", ("out",), {}, None)
+    use_expensive = FormulaUse("expensive", ("out",), {}, KlineInput("day", "none", False, None))
 
     formulas.snapshot.side_effect = _snap
 
@@ -1567,7 +1569,8 @@ def test_multi_output_short_circuit_skips_expensive_second_output_fetch(workflow
             (Output("甲", "number"), Output("乙", "number")),
         )
     )
-    use_m = FormulaUse("multi_lazy", ("甲", "乙"), {}, InputSpec("day", "none", False, 60))
+    use_m_a = FormulaUse("multi_lazy", ("甲",), {}, None)
+    use_m_b = FormulaUse("multi_lazy", ("乙",), {}, KlineInput("day", "none", False, None))
     config = RouteNode(
         "route",
         (
@@ -1581,11 +1584,11 @@ def test_multi_output_short_circuit_skips_expensive_second_output_fetch(workflow
                             "all",
                             (
                                 CompareCondition(
-                                    FormulaOutputValue(replace(use_m, outputs=("甲",)), "甲"),
+                                    FormulaOutputValue(use_m_a, "甲"),
                                     Comparison("ge", ConstantValue(10)),
                                 ),
                                 CompareCondition(
-                                    FormulaOutputValue(replace(use_m, outputs=("乙",)), "乙"),
+                                    FormulaOutputValue(use_m_b, "乙"),
                                     Comparison("ge", ConstantValue(0)),
                                 ),
                             ),
@@ -1779,7 +1782,7 @@ def test_cross_factor_and_same_formula_different_params_comparison_with_frozen_s
     formulas.save_formula(ma_def)
     formulas.save_formula(close_def)
 
-    spec = InputSpec("day", "none", False, 10)
+    spec = KlineInput("day", "none", False, None)
     ma2 = FormulaUse("ma_custom", ("均线",), {"N": ConstantValue(2)}, spec)
     ma4 = FormulaUse("ma_custom", ("均线",), {"N": ConstantValue(4)}, spec)
     close_use = FormulaUse("close_custom", ("收盘",), {}, spec)
@@ -1909,21 +1912,20 @@ def test_between_inverted_runtime_bounds_and_missing_upper_bound(workflow_setup)
     formulas.save_formula(Definition("f_hi", "上限", "值:10;", (), (Output("值", "number"),)))
     formulas.save_formula(Definition("f_bad", "缺上限", "值:1/0;", (), (Output("值", "number"),)))
 
-    spec = InputSpec("day", "none", False, 1)
     inv_cond = CompareCondition(
-        FormulaOutputValue(FormulaUse("f_val", ("值",), {}, spec), "值"),
+        FormulaOutputValue(FormulaUse("f_val", ("值",), {}, None), "值"),
         Comparison(
             "between",
-            FormulaOutputValue(FormulaUse("f_lo", ("值",), {}, spec), "值"),
-            FormulaOutputValue(FormulaUse("f_hi", ("值",), {}, spec), "值"),
+            FormulaOutputValue(FormulaUse("f_lo", ("值",), {}, None), "值"),
+            FormulaOutputValue(FormulaUse("f_hi", ("值",), {}, None), "值"),
         ),
     )
     bad_upper_cond = CompareCondition(
-        FormulaOutputValue(FormulaUse("f_val", ("值",), {}, spec), "值"),
+        FormulaOutputValue(FormulaUse("f_val", ("值",), {}, None), "值"),
         Comparison(
             "between",
             ConstantValue(10),
-            FormulaOutputValue(FormulaUse("f_bad", ("值",), {}, spec), "值"),
+            FormulaOutputValue(FormulaUse("f_bad", ("值",), {}, None), "值"),
         ),
     )
     sources.candidates.side_effect = None
@@ -1983,7 +1985,6 @@ def test_invalid_operand_reference_or_compile_error_blocks_save_and_start(workfl
     svc, db, _, _, _, _, _, _ = workflow_setup
     formulas = FormulaService(db, WorkflowReferences())
     svc.formulas = formulas
-    spec = InputSpec("day", "none", False, 1)
 
     formulas.save_formula(Definition("f_left", "左", "值:10;", (), (Output("值", "number"),)))
     formulas.save_formula(Definition("f_right", "右", "值:5;", (), (Output("值", "number"),)))
@@ -2003,10 +2004,10 @@ def test_invalid_operand_reference_or_compile_error_blocks_save_and_start(workfl
                                 "all",
                                 (
                                     CompareCondition(
-                                        FormulaOutputValue(FormulaUse("f_left", ("值",), {}, spec), "值"),
+                                        FormulaOutputValue(FormulaUse("f_left", ("值",), {}, None), "值"),
                                         Comparison(
                                             "gt",
-                                            FormulaOutputValue(FormulaUse("missing_formula", ("值",), {}, spec), "值"),
+                                            FormulaOutputValue(FormulaUse("missing_formula", ("值",), {}, None), "值"),
                                         ),
                                     ),
                                 ),
@@ -2039,10 +2040,10 @@ def test_invalid_operand_reference_or_compile_error_blocks_save_and_start(workfl
                                 "all",
                                 (
                                     CompareCondition(
-                                        FormulaOutputValue(FormulaUse("f_left", ("值",), {}, spec), "值"),
+                                        FormulaOutputValue(FormulaUse("f_left", ("值",), {}, None), "值"),
                                         Comparison(
                                             "gt",
-                                            FormulaOutputValue(FormulaUse("f_right", ("值",), {}, spec), "值"),
+                                            FormulaOutputValue(FormulaUse("f_right", ("值",), {}, None), "值"),
                                         ),
                                     ),
                                 ),
@@ -2093,9 +2094,8 @@ def test_constant_vs_constant_cannot_lift_trade_restriction_at_runtime(workflow_
     formulas.save_formula(Definition("f_ma", "均线", "均线:MA(C,20);", (), (Output("均线", "number"),)))
     formulas.save_formula(Definition("f_held", "持有天数", "天数:持有交易日数;", (), (Output("天数", "number"),)))
 
-    spec = InputSpec("day", "none", False, 20)
-    ma_use = FormulaUse("f_ma", ("均线",), {}, spec)
-    held_use = FormulaUse("f_held", ("天数",), {}, InputSpec("day", "none", False, 1))
+    ma_use = FormulaUse("f_ma", ("均线",), {}, KlineInput("day", "none", False, None))
+    held_use = FormulaUse("f_held", ("天数",), {}, None)
 
     route_main = RouteNode(
         "route",
@@ -2240,9 +2240,9 @@ def test_route_input_total_matched_port_stop_reason_and_empty_input(workflow_set
 
     formulas.save_formula(Definition("f_close", "收盘价", "价:C;", (), (Output("价", "number"),)))
     formulas.save_formula(Definition("f_ma4", "四日均线", "均:MA(C,4);", (), (Output("均", "number"),)))
-    spec = InputSpec("day", "none", False, 10)
-    close_op = FormulaOutputValue(FormulaUse("f_close", ("价",), {}, spec), "价")
-    ma4_op = FormulaOutputValue(FormulaUse("f_ma4", ("均",), {}, spec), "均")
+    kline = KlineInput("day", "none", False, None)
+    close_op = FormulaOutputValue(FormulaUse("f_close", ("价",), {}, kline), "价")
+    ma4_op = FormulaOutputValue(FormulaUse("f_ma4", ("均",), {}, kline), "均")
 
     s_hit1 = Security("SH", "600001")
     s_hit2 = Security("SH", "600002")
@@ -2389,9 +2389,8 @@ def test_member_trace_distinguishes_position_units_and_records_union_and_blocked
 
     formulas.save_formula(Definition("f_held", "持有天数", "天数:持有交易日数;", (), (Output("天数", "number"),)))
     formulas.save_formula(Definition("f_bad", "除零异常", "值:1/0;", (), (Output("值", "number"),)))
-    spec = InputSpec("day", "none", False, 1)
-    held_op = FormulaOutputValue(FormulaUse("f_held", ("天数",), {}, spec), "天数")
-    bad_op = FormulaOutputValue(FormulaUse("f_bad", ("值",), {}, spec), "值")
+    held_op = FormulaOutputValue(FormulaUse("f_held", ("天数",), {}, None), "天数")
+    bad_op = FormulaOutputValue(FormulaUse("f_bad", ("值",), {}, None), "值")
 
     sec = Security("SH", "600000")
     p_u1 = PositionKey("u1", sec)
@@ -2995,10 +2994,10 @@ def test_intra_round_reuses_inputs_and_factors_across_rules_nodes_and_sort_with_
 
     formulas.evaluate.side_effect = fake_evaluate
 
-    spec10 = InputSpec("day", "none", False, 10)
-    combo_multi = FormulaUse("f_combo", ("ma", "sig"), {"N": ConstantValue(5.0)}, spec10)
-    combo_single = FormulaUse("f_combo", ("ma",), {"N": ConstantValue(5.0)}, spec10)
-    pos_use = FormulaUse("f_pos", ("ret",), {}, InputSpec("day", "none", False, 1))
+    kline10 = KlineInput("day", "none", False, None)
+    combo_multi = FormulaUse("f_combo", ("ma", "sig"), {"N": ConstantValue(5.0)}, kline10)
+    combo_single = FormulaUse("f_combo", ("ma",), {"N": ConstantValue(5.0)}, kline10)
+    pos_use = FormulaUse("f_pos", ("ret",), {}, None)
 
     r1 = RouteNode(
         "route",
@@ -3166,7 +3165,9 @@ def test_intra_round_cache_isolates_params_input_specs_and_evidence_with_identic
         )
 
     formulas.snapshot.side_effect = unique_snap
-    formulas.dependencies.return_value = Dependencies(("close",), (), (), 1, ())
+    formulas.dependencies.side_effect = lambda d, u: Dependencies(
+        ("close",), (), (), u.inputs.window if u.inputs and u.inputs.window else 1, ()
+    )
 
     eval_calls: list[tuple[float, int, Subject]] = []
 
@@ -3174,6 +3175,7 @@ def test_intra_round_cache_isolates_params_input_specs_and_evidence_with_identic
         n_spec = snap.use.parameters["N"]
         assert isinstance(n_spec, ConstantValue)
         n_param = float(n_spec.value)
+        assert snap.use.inputs is not None and snap.use.inputs.window is not None
         window = snap.use.inputs.window
         eval_calls.append((n_param, window, inputs.subject))
         offset = 0.0 if inputs.subject == s1 else -10.0
@@ -3183,9 +3185,11 @@ def test_intra_round_cache_isolates_params_input_specs_and_evidence_with_identic
 
     spec10 = InputSpec("day", "none", False, 10)
     spec20 = InputSpec("day", "none", False, 20)
-    use_n5_w10 = FormulaUse("ma", ("ma",), {"N": ConstantValue(5.0)}, spec10)
-    use_n20_w10 = FormulaUse("ma", ("ma",), {"N": ConstantValue(20.0)}, spec10)
-    use_n5_w20 = FormulaUse("ma", ("ma",), {"N": ConstantValue(5.0)}, spec20)
+    kline10 = KlineInput("day", "none", False, 10)
+    kline20 = KlineInput("day", "none", False, 20)
+    use_n5_w10 = FormulaUse("ma", ("ma",), {"N": ConstantValue(5.0)}, kline10)
+    use_n20_w10 = FormulaUse("ma", ("ma",), {"N": ConstantValue(20.0)}, kline10)
+    use_n5_w20 = FormulaUse("ma", ("ma",), {"N": ConstantValue(5.0)}, kline20)
 
     r1 = RouteNode(
         "route",
@@ -3306,8 +3310,8 @@ def test_intra_round_cache_isolates_params_input_specs_and_evidence_with_identic
 
     from tradedag.formula.validation import compile_expression
 
-    sel1 = compile_expression("C > O", spec10, external_variables={"持仓成本价"})
-    sel2 = compile_expression("C > O", spec10, external_variables={"持仓成本价"})
+    sel1 = compile_expression("C > O", KlineInput("day", "none", False, None), external_variables={"持仓成本价"})
+    sel2 = compile_expression("C > O", KlineInput("day", "none", False, None), external_variables={"持仓成本价"})
     assert sel1 is sel2
 
     def run_pipeline(shared: bool):
@@ -3362,11 +3366,9 @@ def test_round_cache_wider_problem_does_not_poison_narrower_quote_or_facts_looku
     clock = Clock()
     now = clock.now()
     s1 = Security("SH", "600001")
-    spec = InputSpec("day", "none", False, 1)
-
-    use_q_wide = FormulaUse("q_wide", ("v",), {}, spec)
-    use_q_narrow = FormulaUse("q_narrow", ("v",), {}, spec)
-    use_q_super = FormulaUse("q_super", ("v",), {}, spec)
+    use_q_wide = FormulaUse("q_wide", ("v",), {}, None)
+    use_q_narrow = FormulaUse("q_narrow", ("v",), {}, None)
+    use_q_super = FormulaUse("q_super", ("v",), {}, None)
     snaps_q = {
         dump(u): FormulaSnapshot(
             f"snap-{u.formula_id}",
@@ -3470,9 +3472,9 @@ def test_round_cache_wider_problem_does_not_poison_narrower_quote_or_facts_looku
     assert len(q_calls_c) == 2
     assert len(q_calls_f) == 3
 
-    use_f_wide = FormulaUse("f_wide", ("v",), {}, spec)
-    use_f_narrow = FormulaUse("f_narrow", ("v",), {}, spec)
-    use_f_super = FormulaUse("f_super", ("v",), {}, spec)
+    use_f_wide = FormulaUse("f_wide", ("v",), {}, None)
+    use_f_narrow = FormulaUse("f_narrow", ("v",), {}, None)
+    use_f_super = FormulaUse("f_super", ("v",), {}, None)
     snaps_f = {
         dump(u): FormulaSnapshot(
             f"snap-{u.formula_id}",
@@ -3859,8 +3861,6 @@ def test_combine_index_by_security_merges_open_orders_and_unit_ids() -> None:
 
 
 def test_route_uses_position_fields_detects_formula_condition_parameters(workflow_setup) -> None:
-    from tradedag_sdk.data import InputSpec
-
     from tradedag.formula.models import FormulaOutputValue, FormulaUse
     from tradedag.workflow.nodes.route import route_uses_position_fields
 
@@ -3871,7 +3871,7 @@ def test_route_uses_position_fields_detects_formula_condition_parameters(workflo
                 "f_param",
                 ("v",),
                 {"p": FieldRefValue("position", "shares", unit_scope="current")},
-                InputSpec("day", "none", False, 1),
+                None,
             ),
             "v",
         ),
@@ -3888,12 +3888,12 @@ def test_route_uses_position_fields_detects_formula_condition_parameters(workflo
                             "f_inner",
                             ("x",),
                             {"inner_p": FieldRefValue("position", "shares", unit_scope="current")},
-                            InputSpec("day", "none", False, 1),
+                            None,
                         ),
                         "x",
                     )
                 },
-                InputSpec("day", "none", False, 1),
+                None,
             ),
             "v",
         ),
@@ -3914,7 +3914,12 @@ def test_evaluate_leaf_fetches_history_many_once_and_classifies_history_short(wo
         Member(sec_short, (), (), None, None, None, None),
     )
     definition = Definition("batch_hist", "批量历史", "out:C;", (), (Output("out", "number"),))
-    snap = FormulaSnapshot("snap-batch-hist", "r1", definition, replace(USE, formula_id="batch_hist"))
+    snap = FormulaSnapshot(
+        "snap-batch-hist",
+        "r1",
+        definition,
+        replace(USE, formula_id="batch_hist", inputs=KlineInput("day", "none", False, None)),
+    )
     seen_batches: list[tuple[Security, ...]] = []
     stamp = Stamp("h-ok", service.clock.now(), None, service.clock.now().date(), "mem")
 

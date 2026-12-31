@@ -494,9 +494,7 @@ def test_verify_plan_submission_price_manual_keeps_fixed_price_when_book_moves_a
 
 
 def test_graph_validates_all_pricing_modes_offsets_and_collects_formula_uses() -> None:
-    from tradedag_sdk.data import InputSpec
-
-    from tradedag.formula.models import ExpressionValue, FormulaOutputValue, FormulaUse
+    from tradedag.formula.models import ExpressionValue, FormulaOutputValue, FormulaUse, KlineInput
     from tradedag.workflow.graph import analyze, uses
     from tradedag.workflow.models import (
         ComputedField,
@@ -515,7 +513,7 @@ def test_graph_validates_all_pricing_modes_offsets_and_collects_formula_uses() -
     assert default_trade_pricing("rebalance") == Pricing("counterparty", rank=1)
 
     sec = Security("SH", "600001")
-    use = FormulaUse("f-px", ("target",), {}, InputSpec("day", "forward", False, 20))
+    use = FormulaUse("f-px", ("target",), {}, KlineInput("day", "forward", False, None))
     trade_formula = TradeNode(
         "trade",
         "rebalance",
@@ -885,7 +883,7 @@ def test_http_pricing_modes_offsets_and_frozen_vs_realtime_freshness(tmp_path) -
                                 "period": "day",
                                 "adjustment": "forward",
                                 "include_in_progress": False,
-                                "window": 5,
+                                "window": None,
                             },
                         },
                     },

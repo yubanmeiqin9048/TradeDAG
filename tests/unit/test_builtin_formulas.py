@@ -19,6 +19,7 @@ from tradedag.formula.models import (
     FormulaOutputValue,
     FormulaSnapshot,
     FormulaUse,
+    KlineInput,
     PositionContext,
 )
 from tradedag.formula.service import FormulaService
@@ -84,7 +85,7 @@ def prepared(key: str, output: str | None):
                 for bar, offset in zip(history.bars[-10:], reversed(range(10)), strict=True)
             ),
         )
-        snapshot = replace(snapshot, use=replace(snapshot.use, inputs=spec))
+        snapshot = replace(snapshot, use=replace(snapshot.use, inputs=KlineInput("day", "none", False, None)))
         inputs = replace(
             inputs,
             dragon_boards=tuple(
@@ -112,7 +113,17 @@ def prepared(key: str, output: str | None):
                 for bar, day in zip(history.bars[-len(dates) :], dates, strict=True)
             ),
         )
-        snapshot = replace(snapshot, use=replace(snapshot.use, inputs=spec))
+        out_req = (
+            next((o.input_requirement for o in definition.outputs if o.name == output), definition.input_requirement)
+            if output is not None
+            else definition.input_requirement
+        )
+        kline = (
+            None
+            if out_req.mode == "none"
+            else KlineInput("day", "none", False, len(dates) if out_req.uses_recursive_window else None)
+        )
+        snapshot = replace(snapshot, use=replace(snapshot.use, inputs=kline))
         events = tuple(
             LimitEvent(SECURITY, day, "broken" if index == 3 else "sealed", D(100), 2 if index == 3 else 0)
             for index, day in enumerate(dates)
@@ -854,7 +865,10 @@ def test_workflow_collects_selected_name_or_capital_dependencies(key, output, fi
         measurement = result_member.evaluations[0].condition.items[0].measurement
         assert measurement is not None and measurement.left_value == pytest.approx(0.001)
         service.market.facts.assert_called_once_with(SECURITY, evidence.deadline, financial=True)
-        service.market.history.assert_called_once_with(SECURITY, snapshot.use.inputs, NOW, evidence.deadline)
+        assert snapshot.use.inputs is not None
+        service.market.history.assert_called_once_with(
+            SECURITY, snapshot.use.inputs.to_market_spec(6), NOW, evidence.deadline
+        )
     else:
         service.market.facts.assert_called_once_with(SECURITY, evidence.deadline)
         service.market.history.assert_not_called()
@@ -906,7 +920,7 @@ def test_initialization_installs_builtins_and_reopen_preserves_edits_and_snapsho
     changed = library.save_formula(
         replace(CATALOG["rsi"], formula_id="custom-rsi", text="RSI:50;", archived=True, builtin=False)
     ).definition
-    use = FormulaUse(changed.formula_id, ("RSI",), {"N": ConstantValue(6)}, InputSpec("day", "none", False, 1))
+    use = FormulaUse(changed.formula_id, ("RSI",), {"N": ConstantValue(6)}, None)
     with db.write() as tx:
         old = library.snapshot(tx, "old-run", use)
     reopened = FormulaService(WorkbenchDatabase.open(db.directory, components=ALL_SCHEMA_COMPONENTS), ReferencesView())

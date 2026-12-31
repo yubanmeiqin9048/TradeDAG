@@ -47,7 +47,7 @@ export type ConditionStatus = S["ConditionStatus"];
 export type ConditionEvaluation = S["ConditionEvaluation"];
 export type RuleEvaluation = S["RuleEvaluation"];
 export type RouteRule = S["RouteRule-Input"];
-export type InputSpec = S["InputSpec"];
+export type KlineInput = S["KlineInput"];
 export type TradeRule = S["TradeRule-Input"];
 export type TradeAction = S["TradeAction"];
 export type TradeUnitScope = S["TradeUnitScope"];
@@ -116,8 +116,37 @@ export function removeAnnotation(g: Graph, annotationId: string): Graph {
   };
 }
 
-export function defaultInputs(): InputSpec {
+export function defaultInputs(): KlineInput {
   return structuredClone(getNodeTemplates().default_inputs);
+}
+
+export function defaultRecursiveWindow(): number {
+  return getNodeTemplates().default_recursive_window;
+}
+
+/** 按公式或表达式的输入需求规范化 K 线口径：无历史依赖返回 null，固定窗口清空 window，递推/回看保证有效正整数 window。 */
+export function normalizeInputsForRequirement(
+  current: KlineInput | null | undefined,
+  req: S["FormulaInputRequirement"],
+): KlineInput | null {
+  if (req.mode === "none") return null;
+  const base = current ? { ...current } : defaultInputs();
+  const period: KlineInput["period"] = req.mode === "closed_day" ? "day" : (base.period ?? "day");
+  const include_in_progress = req.mode === "closed_day" ? false : (base.include_in_progress ?? false);
+  const adjustment: KlineInput["adjustment"] =
+    req.mode === "closed_day" && !req.uses_history ? "none" : (base.adjustment ?? "none");
+  if (!req.uses_recursive_window) {
+    return { period, adjustment, include_in_progress, window: null };
+  }
+  const fallbackWindow = req.uses_dragon_board
+    ? Math.min(60, defaultRecursiveWindow())
+    : defaultRecursiveWindow();
+  const rawWindow = base.window ?? fallbackWindow;
+  const minWindow = Math.max(1, req.minimum_bars || 1);
+  const window = req.uses_dragon_board
+    ? Math.min(60, Math.max(minWindow, rawWindow))
+    : Math.max(minWindow, rawWindow);
+  return { period, adjustment, include_in_progress, window };
 }
 
 export function emptyUse(): FormulaUse {
@@ -125,7 +154,7 @@ export function emptyUse(): FormulaUse {
     formula_id: "",
     outputs: [],
     parameters: {},
-    inputs: defaultInputs(),
+    inputs: null,
   };
 }
 
@@ -268,6 +297,7 @@ export function resolveDefinitionInputRequirement(
     uses_event_fields: false,
     uses_dragon_board: false,
     uses_position_fields: false,
+    uses_recursive_window: false,
     minimum_bars: 1,
   };
   if (!def || !selectedOutputs || selectedOutputs.length === 0 || def.outputs.length === 0) {
@@ -282,6 +312,7 @@ export function resolveDefinitionInputRequirement(
   }
   const usesEventFields = reqs.some((r) => r.uses_event_fields);
   const usesPositionFields = reqs.some((r) => r.uses_position_fields);
+  const usesRecursiveWindow = reqs.some((r) => r.uses_recursive_window);
   const minimumBars = reqs.reduce((acc, r) => Math.max(acc, r.minimum_bars), 0);
   if (reqs.some((r) => r.mode === "closed_day")) {
     return {
@@ -290,6 +321,7 @@ export function resolveDefinitionInputRequirement(
       uses_event_fields: usesEventFields,
       uses_dragon_board: reqs.some((r) => r.uses_dragon_board),
       uses_position_fields: usesPositionFields,
+      uses_recursive_window: usesRecursiveWindow,
       minimum_bars: minimumBars,
     };
   }
@@ -300,6 +332,7 @@ export function resolveDefinitionInputRequirement(
       uses_event_fields: usesEventFields,
       uses_dragon_board: false,
       uses_position_fields: usesPositionFields,
+      uses_recursive_window: usesRecursiveWindow,
       minimum_bars: minimumBars,
     };
   }
@@ -309,6 +342,7 @@ export function resolveDefinitionInputRequirement(
     uses_event_fields: false,
     uses_dragon_board: false,
     uses_position_fields: usesPositionFields,
+    uses_recursive_window: false,
     minimum_bars: 0,
   };
 }

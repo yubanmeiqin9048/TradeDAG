@@ -52,7 +52,7 @@ def _price_formula(scene: Scene, formula_id: str = "last_price") -> dict[str, An
         "formula_id": formula_id,
         "outputs": ["价"],
         "parameters": {},
-        "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": 1},
+        "inputs": None,
     }
 
 

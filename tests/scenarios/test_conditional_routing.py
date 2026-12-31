@@ -53,13 +53,13 @@ def _formula_use(
     outputs: list[str],
     *,
     parameters: dict[str, float] | None = None,
-    window: int = 1,
+    inputs: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
         "formula_id": formula_id,
         "outputs": outputs,
         "parameters": {k: {"kind": "constant", "value": v} for k, v in (parameters or {}).items()},
-        "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": window},
+        "inputs": inputs,
     }
 
 
@@ -463,14 +463,25 @@ def test_short_circuit_high_priority_unknown_and_public_market_failure_isolation
         unit = s.setup_unit("短路与故障单元", 50000)
 
         def put_formula(
-            fid: str, name: str, text: str, outputs: list[dict[str, Any]], window: int = 1
+            fid: str, name: str, text: str, outputs: list[dict[str, Any]], window: int | None = None
         ) -> dict[str, Any]:
-            s.call(
+            saved = s.call(
                 "PUT",
                 f"formulas/{fid}",
                 {"formula_id": fid, "name": name, "text": text, "parameters": [], "outputs": outputs},
             )
-            return _formula_use(fid, [o["name"] for o in outputs], window=window)
+            req = saved["definition"]["input_requirement"]
+            inputs = (
+                None
+                if req["mode"] == "none"
+                else {
+                    "period": "day",
+                    "adjustment": "none",
+                    "include_in_progress": False,
+                    "window": (window or 120) if req["uses_recursive_window"] else None,
+                }
+            )
+            return _formula_use(fid, [o["name"] for o in outputs], inputs=inputs)
 
         ma5_use = put_formula("f_ma5", "短期均线", "均线:MA(C,5);", [{"name": "均线", "kind": "number"}], window=5)
         exp_use = put_formula(
@@ -546,7 +557,7 @@ def test_short_circuit_high_priority_unknown_and_public_market_failure_isolation
                                         _const(0),
                                     ),
                                     _compare_item(
-                                        _formula_op({**multi_use, "outputs": ["现"]}, "现"),
+                                        _formula_op({**multi_use, "outputs": ["现"], "inputs": None}, "现"),
                                         "ge",
                                         _const(10),
                                     ),
@@ -708,8 +719,8 @@ def test_incomputable_rejudge_four_outcomes_mixed_union_difference_fanout_and_no
 
         unit = s.setup_unit("综合汇合单元", 50000)
 
-        def put_formula(fid: str, name: str, expr: str, window: int = 1) -> dict[str, Any]:
-            s.call(
+        def put_formula(fid: str, name: str, expr: str, window: int | None = None) -> dict[str, Any]:
+            saved = s.call(
                 "PUT",
                 f"formulas/{fid}",
                 {
@@ -720,7 +731,18 @@ def test_incomputable_rejudge_four_outcomes_mixed_union_difference_fanout_and_no
                     "outputs": [{"name": "值", "kind": "number"}],
                 },
             )
-            return _formula_use(fid, ["值"], window=window)
+            req = saved["definition"]["input_requirement"]
+            inputs = (
+                None
+                if req["mode"] == "none"
+                else {
+                    "period": "day",
+                    "adjustment": "none",
+                    "include_in_progress": False,
+                    "window": (window or 120) if req["uses_recursive_window"] else None,
+                }
+            )
+            return _formula_use(fid, ["值"], inputs=inputs)
 
         ma60_use = put_formula("ma60", "MA60", "MA(C,60)", window=60)
         ma10_use = put_formula("ma10", "MA10", "MA(C,10)", window=10)

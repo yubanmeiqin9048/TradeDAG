@@ -8,7 +8,7 @@ from typing import Any, cast
 from unittest.mock import Mock
 
 import pytest
-from tradedag_sdk import BEIJING, InputSpec, Problem, Quote, Rejected, Security, Stamp
+from tradedag_sdk import BEIJING, Problem, Quote, Rejected, Security, Stamp
 
 from tests.support.scenes import Clock
 from tradedag.advice.models import AdviceResult
@@ -22,6 +22,7 @@ from tradedag.formula.models import (
     FormulaOutputValue,
     Formulas,
     FormulaUse,
+    KlineInput,
     PositionContext,
     SetStatValue,
 )
@@ -636,7 +637,7 @@ def test_position_limit_graph_validation_rules() -> None:
     pl_formula = PositionLimitNode(
         unit_scope="fixed",
         unit_ids=("u1",),
-        value=FormulaOutputValue(FormulaUse("f1", ("out",), {}, InputSpec("day", "none", False, 60), IDX_300), "out"),
+        value=FormulaOutputValue(FormulaUse("f1", ("out",), {}, KlineInput("day", "none", False, 60), IDX_300), "out"),
     )
     assert len(uses(pl_formula)) == 1
 

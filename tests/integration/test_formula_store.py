@@ -27,6 +27,7 @@ from tradedag.formula.models import (
     FormulaOutputValue,
     FormulaSnapshot,
     FormulaUse,
+    KlineInput,
     Output,
     Parameter,
     PositionContext,
@@ -151,7 +152,7 @@ def _engine_fixture(
         definition.formula_id,
         (output,) if output is not None else (),
         {p.name: ConstantValue(p.default) for p in definition.parameters},
-        spec,
+        KlineInput("1m", "none", False, None),
     )
     return FormulaSnapshot("snap", "run", definition, use), FormulaInputs(
         ENGINE_SECURITY, History(ENGINE_SECURITY, spec, ENGINE_STAMP, bars), None, None
@@ -187,7 +188,7 @@ def test_current_definition_cannot_break_saved_graph_or_change_old_run(
         current.formula_id,
         ("放量突破",),
         {"N": ConstantValue(20), "MULT": ConstantValue(2)},
-        InputSpec("day", "none", False, 21),
+        KlineInput("day", "none", False, None),
     )
     refs.saved = (Reference("graph", "revision", "node", "candidate", use),)
     with uow.write() as tx:
@@ -226,7 +227,7 @@ def test_referenced_filter_only_formula_cannot_change_to_named_output(
         original.formula_id,
         (),
         {p.name: ConstantValue(p.default) for p in original.parameters},
-        InputSpec("day", "none", False, 1),
+        None,
     )
     refs.saved = (Reference("graph", "revision", "node", "candidate", use),)
     updated = service.save_formula(replace(original, name="更新标题")).definition
@@ -267,7 +268,13 @@ def test_formula_routes_trial_draft_and_archive_keep_saved_use(
         draft.formula_id,
         ("放量突破",),
         {"N": ConstantValue(20), "MULT": ConstantValue(2)},
-        InputSpec("day", "none", False, 21),
+        None,
+    )
+    saved_use = FormulaUse(
+        custom.formula_id,
+        ("放量突破",),
+        {"N": ConstantValue(20), "MULT": ConstantValue(2)},
+        KlineInput("day", "none", False, None),
     )
     trial = {
         "mode": "security",
@@ -281,9 +288,7 @@ def test_formula_routes_trial_draft_and_archive_keep_saved_use(
     assert (item["outputs"]["放量突破"], reply.json()["stamps"]) == (1, [])
     assert item["matched"] is None
     board = service.get_formula("builtin-exclude-board")
-    condition_use = FormulaUse(
-        board.formula_id, (), {p.name: ConstantValue(p.default) for p in board.parameters}, use.inputs
-    )
+    condition_use = FormulaUse(board.formula_id, (), {p.name: ConstantValue(p.default) for p in board.parameters}, None)
     for code, matched in (("600000", True), ("688001", False)):
         reply = client.post(
             prefix + "/trial-batch",
@@ -300,7 +305,7 @@ def test_formula_routes_trial_draft_and_archive_keep_saved_use(
     assert client.get(prefix + "/custom-volume-breakout").json()["text"] == custom.text
     assert client.post(prefix + "/custom-volume-breakout/archive").json()["archived"] is True
     with uow.read() as tx:
-        service.validate_use(tx, use, "candidate")
+        service.validate_use(tx, saved_use, "candidate")
 
 
 @pytest.mark.parametrize(
@@ -355,7 +360,7 @@ def test_trial_collects_selected_evidence_and_locates_read_errors(
         (),
         tuple(Output(name, "number") for name in ("现值", "开盘", "持仓值", "失败", "昨收", "涨幅", "最低")),
     )
-    use = FormulaUse("trial", (output,), {}, InputSpec("day", "none", False, 1))
+    use = FormulaUse("trial", (output,), {}, KlineInput("day", "none", False, None) if output == "失败" else None)
     subject = key if output == "持仓值" else sec
     if expected == "read_failed":
         with pytest.raises(Rejected) as caught:
@@ -412,7 +417,7 @@ def test_multiple_output_references_protect_all_names_and_restore_snapshot(
         (Output("甲", "number"), Output("乙", "number"), Output("未选", "number")),
     )
     service.save_formula(definition)
-    use = FormulaUse("multi", ("甲", "乙"), {}, InputSpec("day", "none", False, 5))
+    use = FormulaUse("multi", ("甲", "乙"), {}, None)
     refs.saved = (Reference("graph", "revision", "filter", "candidate", use),)
     with uow.write() as tx:
         service.validate_use(tx, use, "candidate")
@@ -553,6 +558,7 @@ def test_trial_returns_named_outputs_with_one_dependency_collection(
     snapshot, inputs = _engine_fixture(definition, "甲", 3)
     use = replace(snapshot.use, outputs=("甲", "乙"))
     market = Mock(history=Mock(return_value=inputs.history))
+    configure_batches(market)
     assert isinstance(inputs.subject, Security)
     outcome = run_batch_trial(
         service,
@@ -595,7 +601,7 @@ def test_formula_store_typed_crud_and_tx_boundary(kind: str, tmp_path: Path) -> 
         (Output("得分", "number"),),
     )
     updated_definition = replace(definition, name="自定义因子修订", archived=True)
-    use = FormulaUse("custom-alpha", ("得分",), {"K": ConstantValue(1.0)}, InputSpec("day", "none", False, 5))
+    use = FormulaUse("custom-alpha", ("得分",), {"K": ConstantValue(1.0)}, KlineInput("day", "none", False, None))
     snap = FormulaSnapshot("snap-1", "run-1", definition, use)
 
     try:
@@ -700,7 +706,7 @@ def test_formula_save_and_snapshot_rollback_and_post_commit_notifications(kind: 
             "alpha",
             ("分数",),
             {"K": ConstantValue(2.0)},
-            InputSpec("day", "none", False, 5),
+            KlineInput("day", "none", False, None),
         )
         wf = workflows.create("实盘策略")
         graph = Graph(

@@ -108,7 +108,7 @@ def test_trace_run_stock_search_by_code_and_name_frozen_after_edits_and_reopen(t
             "formula_id": "trace_metric",
             "outputs": ["价"],
             "parameters": {},
-            "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": 1},
+            "inputs": None,
         }
 
         wf = s.call("POST", "workflows", {"name": "追溯测试流"})

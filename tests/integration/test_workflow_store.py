@@ -10,7 +10,7 @@ from typing import Any, cast
 from unittest.mock import Mock, create_autospec
 
 import pytest
-from tradedag_sdk import InputSpec, Security
+from tradedag_sdk import Security
 from tradedag_sdk.types import Clock, Problem, Rejected
 
 from tests.support.market_fake import configure_batches
@@ -493,8 +493,8 @@ def test_same_second_savepoint_rolls_back_failing_entry_and_suppresses_stale_not
     formulas.save_formula(Definition("f-ok", "正常公式", "out:1;", (), (Output("out", "number"),)))
     formulas.save_formula(Definition("f-bad", "失败公式", "out:1;", (), (Output("out", "number"),)))
 
-    use_ok = FormulaUse("f-ok", ("out",), {}, InputSpec("day", "none", False, 10))
-    use_bad = FormulaUse("f-bad", ("out",), {}, InputSpec("day", "none", False, 10))
+    use_ok = FormulaUse("f-ok", ("out",), {}, None)
+    use_bad = FormulaUse("f-bad", ("out",), {}, None)
     real_snapshot = formulas.snapshot
     snap_calls: list[str] = []
     reverted_snapshot_ids: list[str] = []

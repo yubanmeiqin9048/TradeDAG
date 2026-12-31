@@ -24,7 +24,7 @@ from tradedag.formula.models import (
 )
 from tradedag.formula.validation import compile_expression
 
-from .fields import BUILTIN_EXPRESSION_FIELD_MAP, DEFAULT_EXPRESSION_INPUT_SPEC
+from .fields import BUILTIN_EXPRESSION_FIELD_MAP
 from .graph import dump
 from .models import (
     ROUTE_INCOMPUTABLE_PORT_ID,
@@ -89,7 +89,7 @@ def _iter_value_spec_computed_refs(
             try:
                 sel = compile_expression(
                     spec.text,
-                    spec.input_spec or DEFAULT_EXPRESSION_INPUT_SPEC,
+                    spec.input_spec,
                     external_variables=ext,
                 )
             except Rejected:

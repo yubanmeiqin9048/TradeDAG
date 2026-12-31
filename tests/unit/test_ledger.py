@@ -539,7 +539,7 @@ def test_management_router_serves_p05_contract_and_paginates_after_filter(desk):
 def test_selected_holding_outputs_do_not_require_calendar(desk, monkeypatch):
     from unittest.mock import Mock
 
-    from tradedag_sdk.data import InputSpec, Quote, Stamp
+    from tradedag_sdk.data import Quote, Stamp
 
     from tests.support.market_fake import configure_batches
     from tradedag.formula.models import Definition, FormulaUse, Output
@@ -583,7 +583,7 @@ def test_selected_holding_outputs_do_not_require_calendar(desk, monkeypatch):
     )
 
     def trial(output):
-        use = FormulaUse("f", (output,), {}, InputSpec("day", "none", False, 1))
+        use = FormulaUse("f", (output,), {}, None)
         outcome = run_batch_trial(
             service,
             None,

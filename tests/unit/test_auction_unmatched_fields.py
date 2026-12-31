@@ -227,7 +227,6 @@ def test_field_catalog_and_formula_evaluation_for_auction_unmatched() -> None:
     )
     assert value_spec_is_realtime(ExpressionValue("竞价未匹配比 < -3%"), {}, formulas, frozenset()) is False
 
-    spec = InputSpec("day", "none", False, 1)
     clock = Clock()
     q_sell = replace(
         _quote(clock, STOCK, with_book=False),
@@ -250,21 +249,21 @@ def test_field_catalog_and_formula_evaluation_for_auction_unmatched() -> None:
         problems=(Problem("read_failed", "竞价未匹配读取失败", subject=STOCK, field="auction_unmatched_ratio"),),
     )
 
-    expr_ratio = compile_expression("竞价未匹配比 < -3%", spec)
+    expr_ratio = compile_expression("竞价未匹配比 < -3%")
     assert expr_ratio.deps.current_fields == ("auction_unmatched_ratio",)
-    assert evaluate_expression(expr_ratio, spec, FormulaInputs(STOCK, None, q_sell, None)) == 1.0
-    assert evaluate_expression(expr_ratio, spec, FormulaInputs(STOCK, None, q_zero, None)) == 0.0
-    assert evaluate_expression(expr_ratio, spec, FormulaInputs(STOCK, None, q_buy, None)) == 0.0
+    assert evaluate_expression(expr_ratio, None, FormulaInputs(STOCK, None, q_sell, None)) == 1.0
+    assert evaluate_expression(expr_ratio, None, FormulaInputs(STOCK, None, q_zero, None)) == 0.0
+    assert evaluate_expression(expr_ratio, None, FormulaInputs(STOCK, None, q_buy, None)) == 0.0
 
-    expr_amount = compile_expression("竞价未匹配额", spec)
-    assert evaluate_expression(expr_amount, spec, FormulaInputs(STOCK, None, q_sell, None)) == pytest.approx(-282800.0)
-    assert evaluate_expression(expr_amount, spec, FormulaInputs(STOCK, None, q_zero, None)) == pytest.approx(0.0)
-    assert evaluate_expression(expr_amount, spec, FormulaInputs(STOCK, None, q_buy, None)) == pytest.approx(161600.0)
+    expr_amount = compile_expression("竞价未匹配额")
+    assert evaluate_expression(expr_amount, None, FormulaInputs(STOCK, None, q_sell, None)) == pytest.approx(-282800.0)
+    assert evaluate_expression(expr_amount, None, FormulaInputs(STOCK, None, q_zero, None)) == pytest.approx(0.0)
+    assert evaluate_expression(expr_amount, None, FormulaInputs(STOCK, None, q_buy, None)) == pytest.approx(161600.0)
 
-    expr_coalesce = compile_expression("COALESCE(竞价未匹配比, 0)", spec)
-    assert evaluate_expression(expr_coalesce, spec, FormulaInputs(STOCK, None, q_missing, None)) == pytest.approx(0.0)
+    expr_coalesce = compile_expression("COALESCE(竞价未匹配比, 0)")
+    assert evaluate_expression(expr_coalesce, None, FormulaInputs(STOCK, None, q_missing, None)) == pytest.approx(0.0)
     with pytest.raises(Rejected) as failed:
-        evaluate_expression(expr_coalesce, spec, FormulaInputs(STOCK, None, q_failed, None))
+        evaluate_expression(expr_coalesce, None, FormulaInputs(STOCK, None, q_failed, None))
     assert failed.value.problem.code == "read_failed"
     assert failed.value.problem.field == "auction_unmatched_ratio"
 
@@ -275,7 +274,7 @@ def test_field_catalog_and_formula_evaluation_for_auction_unmatched() -> None:
         (),
         (Output("卖压", "signal"), Output("未匹配额", "number")),
     )
-    use = FormulaUse("f-auction-imbalance", ("卖压", "未匹配额"), {}, spec)
+    use = FormulaUse("f-auction-imbalance", ("卖压", "未匹配额"), {}, None)
     snap = FormulaSnapshot("snap-1", "r1", definition, use)
     res = evaluate(snap, FormulaInputs(STOCK, None, q_sell, None))
     assert res["卖压"] == 1.0
@@ -365,7 +364,7 @@ def test_workflow_route_and_trial_batch_with_auction_unmatched(tmp_path: Path) -
                     "formula_id": "f-unmatched",
                     "outputs": ["比值", "净额", "卖压"],
                     "parameters": {},
-                    "inputs": {"period": "day", "adjustment": "none", "include_in_progress": False, "window": 1},
+                    "inputs": None,
                 },
             },
         )

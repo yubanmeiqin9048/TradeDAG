@@ -36,6 +36,7 @@ from tradedag.formula.models import (
     FormulaInputs,
     FormulaSnapshot,
     FormulaUse,
+    KlineInput,
     Output,
     Parameter,
 )
@@ -280,7 +281,7 @@ def _formula_fixture(
         definition.formula_id,
         (output,) if output is not None else (),
         {p.name: ConstantValue(p.default) for p in definition.parameters},
-        spec,
+        KlineInput("1m", "none", False, None),
     )
     return FormulaSnapshot("snap", "run", definition, use), FormulaInputs(
         _STOCK, History(_STOCK, spec, _FIXED_STAMP, bars), None, None
@@ -373,12 +374,14 @@ def test_history_filter_caches_false_but_not_in_progress_or_failed_inputs() -> N
     service = FormulaService(Mock(), Mock())
     snapshot, inputs = _formula_fixture(Definition("signal", "判断", "C<1;", (), ()), None, 3)
     assert inputs.history is not None
-    live_spec = replace(snapshot.use.inputs, include_in_progress=True)
-    live = replace(snapshot, use=replace(snapshot.use, inputs=live_spec))
+    assert snapshot.use.inputs is not None
+    live_kline = replace(snapshot.use.inputs, include_in_progress=True)
+    live_market_spec = live_kline.to_market_spec(3)
+    live = replace(snapshot, use=replace(snapshot.use, inputs=live_kline))
     with patch.object(formulas, "matches", wraps=formulas.matches) as compute:
         for _ in range(2):
             assert not service.matches(snapshot, inputs)
-            assert not service.matches(live, replace(inputs, history=replace(inputs.history, spec=live_spec)))
+            assert not service.matches(live, replace(inputs, history=replace(inputs.history, spec=live_market_spec)))
             with pytest.raises(Rejected):
                 service.matches(snapshot, replace(inputs, history=replace(inputs.history, bars=())))
         assert compute.call_count == 5

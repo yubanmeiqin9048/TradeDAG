@@ -220,10 +220,11 @@ export type Definition = S["Definition"];
 export type DefinitionInput = S["Definition"];
 export type FormulaInputRequirement = S["FormulaInputRequirement"];
 export type FormulaValidation = S["FormulaValidation"];
+export type InspectExpressionRequest = S["InspectExpressionRequest"];
 export type Reference = S["Reference"];
-export type InputSpec = S["InputSpec"];
-export type InputPeriod = InputSpec["period"];
-export type InputAdjustment = InputSpec["adjustment"];
+export type KlineInput = S["KlineInput"];
+export type InputPeriod = KlineInput["period"];
+export type InputAdjustment = KlineInput["adjustment"];
 export type ValueUnit = S["ValueUnit"];
 export type FieldNamespace = S["FieldNamespace"];
 export type ValueSpec = S["ValueSpec-Input"];
@@ -415,6 +416,8 @@ export const api = {
     openapiCall("GET", "/api/workbench/formulas/{formula_id}/impact", { path: { formula_id: id } }),
   validateFormula: (def: DefinitionInput, signal?: AbortSignal) =>
     openapiCall("POST", "/api/workbench/formulas/validate", { body: def, signal }),
+  inspectExpression: (body: InspectExpressionRequest, signal?: AbortSignal) =>
+    openapiCall("POST", "/api/workbench/formulas/inspect-expression", { body, signal }),
   trialFormulaBatch: (body: BatchTrialRequest) =>
     openapiCall("POST", "/api/workbench/formulas/trial-batch", { body }),
   archiveFormula: (id: string) =>

@@ -9,7 +9,7 @@ from itertools import repeat
 from typing import overload
 from zoneinfo import ZoneInfo
 
-from tradedag_sdk.data import Bar, InputSpec, Quote
+from tradedag_sdk.data import Bar, Quote
 from tradedag_sdk.types import (
     PositionKey,
     Problem,
@@ -31,9 +31,9 @@ from .language import (
     Expr,
     current_quote_fields,
 )
-from .models import FormulaInputs, FormulaSnapshot, FormulaUse, Parameter
+from .models import FormulaInputs, FormulaSnapshot, FormulaUse, KlineInput, Parameter
 from .rolling import Cell, expanding_rank, longcross, rolling
-from .validation import INLINE_FORMULA_ID, Selection, select
+from .validation import DEFAULT_KLINE_INPUT, INLINE_FORMULA_ID, Selection, select
 
 BINARY: dict[str, Callable[[float, float], float]] = {
     "OR": lambda a, b: bool(a or b),
@@ -392,11 +392,11 @@ def _validate_inputs(plan: Selection, use: FormulaUse, output: str | None, input
         history = inputs.history
         if history is None:
             raise Rejected(location)
-        bars = history.bars[-use.inputs.window :]
+        bars = history.bars[-plan.deps.minimum_bars :]
         if len(bars) < plan.deps.minimum_bars:
             code = "history_short" if len(bars) < plan.structural_minimum else "warmup_short"
             raise Rejected(replace(location, code=code, message=f"历史不足 {plan.deps.minimum_bars} 根"))
-        if not use.inputs.include_in_progress and any(not bar.complete for bar in bars):
+        if use.inputs is not None and not use.inputs.include_in_progress and any(not bar.complete for bar in bars):
             raise Rejected(replace(location, message="窗口中存在未完成的 K 线"))
     if plan.deps.event_days and inputs.limit_events is None:
         raise Rejected(replace(location, field="limit_events"))
@@ -431,7 +431,7 @@ def matches(snapshot: FormulaSnapshot, inputs: FormulaInputs) -> bool:
 
 def evaluate_expression(
     selection: Selection,
-    spec: InputSpec,
+    spec: KlineInput | None,
     inputs: FormulaInputs,
     *,
     security: Security | None = None,
@@ -439,7 +439,8 @@ def evaluate_expression(
     """
     对已编译的内联表达式在固定输入上求值并返回单个有限数值（条件表达式返回 1.0 或 0.0）。
     """
-    use = FormulaUse(INLINE_FORMULA_ID, (), {}, spec, security=security)
+    effective = spec or (DEFAULT_KLINE_INPUT if selection.deps.minimum_bars else None)
+    use = FormulaUse(INLINE_FORMULA_ID, (), {}, effective, security=security)
     plans: dict[str | None, Selection] = {None: selection}
     bars = _validate_inputs(selection, use, None, inputs)
     value = _run_plans(plans, use, (), inputs, bars)[None]

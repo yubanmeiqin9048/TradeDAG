@@ -16,6 +16,7 @@ from tradedag.formula.models import (
     FormulaOutputValue,
     FormulaSnapshot,
     FormulaUse,
+    KlineInput,
 )
 from tradedag.formula.validation import dependencies, select
 from tradedag.kernel.types import BEIJING, Problem, Rejected, Security
@@ -51,6 +52,7 @@ SEC_A = Security("SH", "600519", "贵州茅台")
 SEC_B = Security("SZ", "000001", "平安银行")
 HS300 = Security("SH", "000300", "沪深300")
 SPEC = InputSpec("day", "none", False, 10)
+KLINE = KlineInput("day", "none", False, None)
 
 
 def _quote(sec: Security, last: float | None, prev: float = 10.0, *, problems: tuple[Problem, ...] = ()) -> Quote:
@@ -107,6 +109,9 @@ def _mock_service(quotes: Mapping[Security, Quote | Problem], histories: Mapping
         s: quotes.get(s, Problem("missing_input", "无报价", subject=s)) for s in secs
     }
     service.market.history.side_effect = lambda sec, spec, as_of, dl: histories[sec]
+    service.market.history_many.side_effect = lambda secs, spec, as_of, dl, *, refresh=False: {
+        s: histories[s] for s in secs
+    }
     service.market.facts_many.side_effect = lambda secs, dl, *, fields: {
         s: Problem("missing_input", "无事实", subject=s) for s in secs
     }
@@ -119,15 +124,15 @@ def test_compute_node_sequential_fields_dynamic_param_and_downstream_route_sort(
         "builtin-price-deviation",
         ("偏离率",),
         {"BASE": FieldRefValue("computed", "五日均线")},
-        SPEC,
+        None,
     )
     compute_cfg = ComputeNode(
         "compute",
         (
-            ComputedField("五日均线", ExpressionValue("MA(CLOSE, 5)", SPEC)),
+            ComputedField("五日均线", ExpressionValue("MA(CLOSE, 5)", KLINE)),
             ComputedField("均线偏离", FormulaOutputValue(ma_use, "偏离率")),
             ComputedField("基准涨幅", FieldRefValue("market", "change_rate", security=HS300), unit="percent"),
-            ComputedField("超额涨幅", ExpressionValue("DYNAINFO(14) - 基准涨幅", SPEC), unit="percent"),
+            ComputedField("超额涨幅", ExpressionValue("DYNAINFO(14) - 基准涨幅"), unit="percent"),
         ),
     )
     quotes = {
@@ -365,12 +370,12 @@ def test_compute_node_evaluates_kline_bar_expressions() -> None:
     compute_cfg = ComputeNode(
         "compute",
         (
-            ComputedField("K收", ExpressionValue("CLOSE", SPEC)),
-            ComputedField("K开", ExpressionValue("OPEN", SPEC)),
-            ComputedField("K高", ExpressionValue("HIGH", SPEC)),
-            ComputedField("K低", ExpressionValue("LOW", SPEC)),
-            ComputedField("K量", ExpressionValue("VOL", SPEC)),
-            ComputedField("K额", ExpressionValue("AMOUNT", SPEC)),
+            ComputedField("K收", ExpressionValue("CLOSE", KLINE)),
+            ComputedField("K开", ExpressionValue("OPEN", KLINE)),
+            ComputedField("K高", ExpressionValue("HIGH", KLINE)),
+            ComputedField("K低", ExpressionValue("LOW", KLINE)),
+            ComputedField("K量", ExpressionValue("VOL", KLINE)),
+            ComputedField("K额", ExpressionValue("AMOUNT", KLINE)),
         ),
     )
     histories = {SEC_A: _history(SEC_A, [10.0, 11.5])}
